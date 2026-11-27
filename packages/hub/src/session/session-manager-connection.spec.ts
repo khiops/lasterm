@@ -831,6 +831,56 @@ describe("Connect (#648)", { timeout: 20_000 }, () => {
 		expect(h.remote.connections).toBe(1);
 	});
 
+	it("asks again when the binary changes under the question, ahead of the saved pin", async () => {
+		const cached = join(getBinaryCacheDir(), `lasterm-agent-linux-x64-${HUB_VERSION}`);
+		rmSync(cached, { force: true });
+		cleanups.push(() => rmSync(cached, { force: true }));
+		const actual =
+			await vi.importActual<typeof import("./agent-deployer.js")>("./agent-deployer.js");
+		const deploy = vi.mocked(deployAgentIfNeeded);
+		deploy.mockImplementation(actual.deployAgentIfNeeded);
+		cleanups.push(() => {
+			deploy.mockResolvedValue({
+				deployed: false,
+				remoteMatchesHubVersionCache: false,
+				remotePath: "lasterm-agent",
+				os: null,
+				arch: null,
+			});
+		});
+		const h = await hubWith({ daemon: true, pinned: false, os: "linux" });
+		h.ctx.metaDal.updateHostOsArch(h.host.id, "linux", "x64");
+		const first = "a".repeat(64);
+		const second = "b".repeat(64);
+		h.remote.installedAgentSha = first;
+		const binaryQuestions = () =>
+			h.heard.filter((m) => m.type === "AGENT_BINARY_VERIFY") as unknown as Array<{
+				promptId: string;
+				remoteSha256: string;
+			}>;
+
+		const outcome = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+		if (outcome.kind !== "connecting") throw new Error(outcome.kind);
+		await until("the host-key question", () => h.heard.some((m) => m.type === "HOST_VERIFY"));
+		const hostQuestion = h.heard.find((m) => m.type === "HOST_VERIFY") as HostVerifyMessage;
+		h.sm.handleHostVerifyResponse(hostQuestion.promptId, "trust_once", h.window.id);
+		await until("the first binary question", () => binaryQuestions().length === 1);
+		expect(binaryQuestions()[0]?.remoteSha256).toBe(first);
+
+		// The resumed dial finds a different binary, which the saved pin already
+		// trusts. Only the digest shown in this question may authorise this dial.
+		h.remote.installedAgentSha = second;
+		h.ctx.metaDal.updateHostAgentSha256(h.host.id, second);
+		h.sm.handleAgentVerifyResponse(binaryQuestions()[0]?.promptId ?? "", "trust_once", h.window.id);
+		await until("the changed binary is asked about again", () => binaryQuestions().length === 2);
+		expect(binaryQuestions()[1]?.remoteSha256).toBe(second);
+		h.sm.handleAgentVerifyResponse(binaryQuestions()[1]?.promptId ?? "", "trust_once", h.window.id);
+
+		await expect(outcome.done).resolves.toBe(true);
+		expect(binaryQuestions().map((q) => q.remoteSha256)).toEqual([first, second]);
+		expect(h.remote.connections).toBe(4);
+	});
+
 	it("says it is connected already, and opens nothing more", async () => {
 		const h = await hubWith({ daemon: false });
 		await connected(h);

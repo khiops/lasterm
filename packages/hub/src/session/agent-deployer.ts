@@ -1169,8 +1169,24 @@ export async function deployAgentIfNeeded(
 			);
 		}
 
+		// The answer this very binary was already given, on the way here: a
+		// decision was asked for, the connection was closed while it was
+		// considered, and this is the resumed attempt. Check this dial's answer
+		// before any older trust: a remote binary that changed while the question
+		// was open was never the one anybody approved, even if it matches a pin or
+		// a hash trusted earlier in this session.
+		if (approvedSha256 && approvedSha256 === remoteSha) {
+			return {
+				deployed: false,
+				remoteMatchesHubVersionCache: false,
+				remotePath: existingPath,
+				os,
+				arch,
+			};
+		}
+
 		// Session trust: already trusted this exact hash this session
-		if (sessionTrustedSha256 && sessionTrustedSha256 === remoteSha) {
+		if (!approvedSha256 && sessionTrustedSha256 && sessionTrustedSha256 === remoteSha) {
 			return {
 				deployed: false,
 				remoteMatchesHubVersionCache: false,
@@ -1181,22 +1197,7 @@ export async function deployAgentIfNeeded(
 		}
 
 		// Pinned trust: pinned hash matches remote — all good
-		if (pinnedSha256 && pinnedSha256 === remoteSha) {
-			return {
-				deployed: false,
-				remoteMatchesHubVersionCache: false,
-				remotePath: existingPath,
-				os,
-				arch,
-			};
-		}
-
-		// The answer this very binary was already given, on the way here: a
-		// decision was asked for, the connection was closed while it was
-		// considered, and this is the resumed attempt. The comparison is against
-		// the hash that was *shown*: a remote binary that changed while the
-		// question was open was never the one anybody approved.
-		if (approvedSha256 && approvedSha256 === remoteSha) {
+		if (!approvedSha256 && pinnedSha256 && pinnedSha256 === remoteSha) {
 			return {
 				deployed: false,
 				remoteMatchesHubVersionCache: false,

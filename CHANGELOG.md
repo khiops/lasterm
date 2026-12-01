@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.26.0](https://github.com/khiops/lasterm/compare/v0.25.0...v0.26.0) (2026-11-28)
+
+
+### Features
+
+* **desktop:** Open in lasterm from File Explorer's right-click menu ([#1242](https://github.com/khiops/lasterm/issues/1242)) ([142664d](https://github.com/khiops/lasterm/commit/142664d6d3e9c7b5093534239dd369b93c87b1d1))
+
+
+### Documentation
+
+* **root:** Store news line for Open in lasterm from File Explorer ([#1243](https://github.com/khiops/lasterm/issues/1243)) ([4f4d827](https://github.com/khiops/lasterm/commit/4f4d827fb2483c95465827f0a727b07c221afc84))
+
 ## [0.25.0](https://github.com/khiops/lasterm/compare/v0.24.0...v0.25.0) (2026-11-27)
 
 

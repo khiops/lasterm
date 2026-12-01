@@ -2334,7 +2334,9 @@ Hub                        Agent (remote daemon)
 
 On stdio the agent ended with the connection. The reconnect starts a new agent, and the hub
 sends it a SPAWN for each terminal that had not ended, naming its `channel_id`: a new shell under
-the same id. The backoff and the five-minute limit are in SPEC.md § 5.5.
+the same id. After the five-minute retry limit, the hub closes a stdio session and marks its
+terminals dead. A remote daemon's session stays disconnected. The next Connect reconciles its
+terminals with the daemon's list as usual. See SPEC.md § 5.5.
 
 ### 5.4 Daemon Reconnect (Hub Restart)
 

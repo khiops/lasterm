@@ -234,6 +234,8 @@ export interface SessionState {
 	id: string;
 	hostId: string;
 	status: SessionStatus;
+	/** Whether the lost SSH connection left its terminals with a remote daemon. */
+	sshTerminalsKept?: boolean;
 }
 
 export interface SharedSessionContext {

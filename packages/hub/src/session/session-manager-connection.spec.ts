@@ -1440,6 +1440,69 @@ describe("Disconnect (#648)", { timeout: 20_000 }, () => {
 // ─── A host that comes back on its own ───────────────────────────────────────
 
 describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
+	async function expireAfterRejectedReconnect(h: Harness): Promise<void> {
+		const route = routeOf(h, h.host);
+		h.ctx.metaDal.updateHostFingerprint(h.host.id, otherFingerprint(), route);
+		const realNow = Date.now;
+		let elapsed = 0;
+		const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + elapsed);
+		try {
+			h.remote.dropLinks();
+			await until("the lost link schedules a reconnect", () =>
+				h.ctx.reconnectTimers.has(h.host.id),
+			);
+			elapsed = 300_001;
+			await until(
+				"the reconnect dial fails and the hub stops trying",
+				() =>
+					h.remote.connections === 2 &&
+					!h.ctx.reconnectTimers.has(h.host.id) &&
+					!h.ctx.reconnectAbortControllers.has(h.host.id),
+			);
+		} finally {
+			clock.mockRestore();
+			h.ctx.metaDal.updateHostFingerprint(h.host.id, HOST_FINGERPRINT, route);
+		}
+	}
+
+	it("takes up a daemon terminal on Connect after the automatic reconnect deadline (#1233)", async () => {
+		const h = await hubWith({ daemon: true });
+		const first = await connected(h);
+		expect(first.usedRemoteDaemon).toBe(true);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no spawned terminal");
+		const unknown = generateId();
+		h.remote.held = [channelId, unknown];
+
+		await expireAfterRejectedReconnect(h);
+		const statusAtDeadline = h.ctx.metaDal.getChannel(channelId)?.status;
+		const sessionAtDeadline = sessionStates(h).at(-1)?.status;
+		await connected(h);
+		await until("the daemon receives orphan cleanup", () => h.remote.destroys.includes(unknown));
+		expect(h.remote.destroys, `channel status at reconnect deadline: ${statusAtDeadline}`).toEqual([
+			unknown,
+		]);
+		expect(statusAtDeadline).toBe("live");
+		expect(sessionAtDeadline).toBe("disconnected");
+		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
+		expect(h.remote.spawns).toBe(1);
+	});
+
+	it("ends a terminal at the automatic reconnect deadline when its daemon setting fell back to stdio (#1233)", async () => {
+		const h = await hubWith({ daemon: true, os: "windows" });
+		h.remote.daemonSocket = "silent";
+		h.remote.detach = "breakaway-refused";
+		const first = await connected(h);
+		expect(first.reachedThrough).toBe("stdio");
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no spawned terminal");
+
+		await expireAfterRejectedReconnect(h);
+
+		expect(sessionStates(h).at(-1)?.status).toBe("closed");
+		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("dead");
+	});
+
 	it("is still reconnected after a lost link", async () => {
 		const h = await hubWith({ daemon: true });
 		const first = await connected(h);

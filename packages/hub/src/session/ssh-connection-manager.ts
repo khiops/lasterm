@@ -469,6 +469,19 @@ export class SshConnectionManager {
 
 	// ─── Reconnect ────────────────────────────────────────────────────────────
 
+	/** Running out of retries says nothing about the terminals a daemon still holds. */
+	private giveUpReconnect(hostId: string, sessionId: string): void {
+		const session = this.ctx.sessions.get(hostId);
+		if (session?.id !== sessionId || this.ctx.agents.get(hostId)?.connected === true) return;
+		const keepsTerminals =
+			session.sshTerminalsKept ??
+			hostKeepsDaemon(
+				this.ctx.metaDal.getHost(hostId),
+				this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
+			);
+		if (!keepsTerminals) this.lifecycle.closeSession(hostId, sessionId);
+	}
+
 	scheduleReconnect(
 		hostId: string,
 		sessionId: string,
@@ -486,7 +499,7 @@ export class SshConnectionManager {
 		const reconnectFence = captureQuitFence(this.ctx);
 		const elapsed = Date.now() - startTime;
 		if (elapsed >= RECONNECT_TIMEOUT_MS) {
-			this.lifecycle.closeSession(hostId, sessionId);
+			this.giveUpReconnect(hostId, sessionId);
 			return;
 		}
 
@@ -634,10 +647,7 @@ export class SshConnectionManager {
 
 				const nextElapsed = Date.now() - startTime;
 				if (nextElapsed >= RECONNECT_TIMEOUT_MS) {
-					// Only close if this is still the session we were reconnecting.
-					if (this.ctx.sessions.get(hostId)?.id === sessionId) {
-						this.lifecycle.closeSession(hostId, sessionId);
-					}
+					this.giveUpReconnect(hostId, sessionId);
 				} else {
 					this.scheduleReconnect(hostId, sessionId, attemptIndex + 1, startTime);
 				}

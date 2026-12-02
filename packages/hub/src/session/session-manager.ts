@@ -3755,14 +3755,10 @@ export class SessionManager {
 		}
 		const agent = this.ctx.agents.get(hostId);
 		// Share a pending stdio replacement only while the host still wants a daemon.
-		const adoption =
-			agent === undefined && this.ctx.sessions.get(hostId)?.sshTerminalsKept === false
-				? this.lifecycle.adoptionSettled(hostId)
-				: undefined;
+		const adoption = this.pendingStdioReplacement(hostId);
 		const switchToStdio =
 			adoption !== undefined &&
 			!hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true);
-		if (switchToStdio) this.closeAcquisition(hostId);
 		if (adoption !== undefined && !switchToStdio && !this.ctx.acquisitions.has(hostId)) {
 			return {
 				kind: "connecting",
@@ -3771,20 +3767,11 @@ export class SessionManager {
 					() => this.ctx.agents.get(hostId)?.connected === true,
 					(error: unknown) => {
 						options.onFailure?.(error);
-						if (
-							error instanceof SshDaemonInventoryError ||
-							error instanceof SshTargetChangedError
-						) {
-							this.promptClientFor(options.clientId).send({
-								type: "ERROR",
-								code:
-									error instanceof SshTargetChangedError
-										? ErrorCode.HOST_CHANGED
-										: "SSH_CONNECT_FAILED",
-								hostId,
-								message: error.message,
-							});
-						}
+						this.notifyStdioReplacementFailure(
+							this.promptClientFor(options.clientId),
+							hostId,
+							error,
+						);
 						return false;
 					},
 				),
@@ -3802,6 +3789,24 @@ export class SessionManager {
 			ended: 0,
 			done: this.reachHostOnRequest(hostId, host, options.clientId, options.onFailure),
 		};
+	}
+
+	private pendingStdioReplacement(hostId: string): Promise<void> | undefined {
+		return !this.ctx.agents.has(hostId) && this.ctx.sessions.get(hostId)?.sshTerminalsKept === false
+			? this.lifecycle.adoptionSettled(hostId)
+			: undefined;
+	}
+
+	private notifyStdioReplacementFailure(client: WsClient, hostId: string, error: unknown): void {
+		if (error instanceof SshDaemonInventoryError || error instanceof SshTargetChangedError) {
+			client.send({
+				type: "ERROR",
+				code:
+					error instanceof SshTargetChangedError ? ErrorCode.HOST_CHANGED : "SSH_CONNECT_FAILED",
+				hostId,
+				message: error.message,
+			});
+		}
 	}
 
 	/**
@@ -4265,7 +4270,14 @@ export class SessionManager {
 		this.cancelReconnect(hostId);
 
 		const inFlight = this.ctx.acquisitions.get(hostId);
-		if (inFlight !== undefined) {
+		const pendingStdioReplacement = this.pendingStdioReplacement(hostId) !== undefined;
+		if (
+			inFlight !== undefined &&
+			pendingStdioReplacement &&
+			!hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true)
+		) {
+			this.closeAcquisition(hostId);
+		} else if (inFlight !== undefined) {
 			const joined = Acq.join(inFlight, client.id);
 			if (joined !== null) {
 				try {
@@ -4273,6 +4285,9 @@ export class SessionManager {
 					return this.ctx.agents.get(hostId)?.connected === true;
 				} catch (err) {
 					onFailure?.(err);
+					if (pendingStdioReplacement && inFlight.initiatorClientId !== client.id) {
+						this.notifyStdioReplacementFailure(client, hostId, err);
+					}
 					return false;
 				} finally {
 					Acq.release(this.ctx, joined, () => this.holdsHost(hostId));

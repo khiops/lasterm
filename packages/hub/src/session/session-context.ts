@@ -94,6 +94,8 @@ export interface Lease {
 export interface SessionAcquisition {
 	readonly id: string;
 	readonly hostId: string;
+	/** The client to which the initiating connection reports its result. */
+	readonly initiatorClientId?: string;
 	state: "CONNECTING" | "RECONNECTING" | "CLOSING" | "FAILED";
 	readonly controller: AbortController;
 	/** Shared promise all waiters await. Resolved by commit(), rejected by fail()/close(). */

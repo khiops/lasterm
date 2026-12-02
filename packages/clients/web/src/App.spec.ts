@@ -825,6 +825,51 @@ describe("the window's shortcuts", () => {
 		},
 	);
 
+	it("keeps Ctrl+Shift+W behind the palette after Shift+Tab reaches its last control", async () => {
+		await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		focusPane("P1");
+		await press("P", { ctrl: true, shift: true });
+		expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+
+		const tab = await press("Tab", { shift: true });
+		// happy-dom does not perform a browser's default focus move. Model the
+		// escape this test guards against only when the palette did not prevent it.
+		if (!tab.defaultPrevented) focusPane("P2");
+		await press("W", { ctrl: true, shift: true });
+
+		expect(tab.defaultPrevented).toBe(true);
+		expect(document.activeElement?.closest(".palette-card")).not.toBeNull();
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(dialogs()).toEqual(["Command Palette"]);
+	});
+
+	it("keeps Ctrl+Shift+W behind Edit Host", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Edit Host");
+		const modal = document.querySelector(".host-modal");
+
+		const event = await press("W", { ctrl: true, shift: true });
+
+		expect(document.activeElement?.closest(".host-modal")).not.toBeNull();
+
+		expect(event.defaultPrevented).toBe(true);
+		expect(modal?.getAttribute("aria-modal")).toBe("true");
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(dialogs()).toContain("Edit Host");
+	});
+
 	it("starts a profile on Ctrl+Shift+1 outside a terminal, but not while a modal dialog has the keyboard", async () => {
 		await oneTerminal();
 		const start = vi.spyOn(useProfilesStore(), "spawnNthHostProfile").mockResolvedValue();
@@ -2690,8 +2735,8 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 	});
 
 	// The window's shortcuts wait behind the question (#1220).
-	it("closes no pane behind the question on Ctrl+Shift+W", async () => {
-		await mountWindow({
+	it("opens a usable shortcuts overlay above the question and closes no pane behind it", async () => {
+		const { hub } = await mountWindow({
 			hosts: [ALPHA, PI],
 			channels: [live("T1"), live("T2")],
 			layout: {
@@ -2704,10 +2749,27 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
 
 		const event = await press("W", { ctrl: true, shift: true });
-
 		expect(event.defaultPrevented).toBe(true);
 		expect(panesShown()).toEqual(["P1", "P2"]);
 		expect(asking()).toBe(true);
+
+		await press("/", { ctrl: true });
+		const overlay = document.querySelector(".shortcuts-overlay");
+		const confirmation = document.querySelector(".confirm-overlay");
+		if (overlay === null || confirmation === null) throw new Error("both dialogs must be open");
+		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
+		expect(Number(getComputedStyle(overlay).zIndex)).toBeGreaterThan(
+			Number(getComputedStyle(confirmation).zIndex),
+		);
+
+		await press("Escape");
+		expect(asking()).toBe(true);
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+		expect(panesShown()).toEqual(["P1", "P2"]);
+
+		await click("Cancel");
+		expect(asking()).toBe(false);
+		expect(replaces(hub)).toEqual([]);
 	});
 
 	it("puts the keyboard on Cancel, and Escape cancels, sending nothing (#1189)", async () => {

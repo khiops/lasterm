@@ -110,12 +110,13 @@ export class AgentConnectionManager {
 		const existing = this.ctx.sessions.get(hostId);
 		// A detached session is still the host's: its agent is connected and its
 		// orphan terminals run under it. A terminal opened now joins it (#955).
+		// A reconnect can also make an established SSH session starting again.
 		if (
 			existing &&
 			(existing.status === "active" ||
 				existing.status === "detached" ||
 				existing.status === "disconnected" ||
-				(!isSsh && existing.status === "starting"))
+				(existing.status === "starting" && (!isSsh || existing.sshTerminalsKept !== undefined)))
 		) {
 			return existing;
 		}
@@ -626,7 +627,12 @@ export class AgentConnectionManager {
 			}
 
 			const host = this.ctx.metaDal.getHost(hostId);
-			if (host?.type === "ssh" || (agent instanceof SshAgent && agent.usedRemoteDaemon)) {
+			if (
+				host?.type === "ssh" ||
+				(agent instanceof SshAgent &&
+					agent.usedRemoteDaemon &&
+					hasLiveHostTerminals(this.ctx, hostId))
+			) {
 				this.announceDisconnected(hostId, session.id);
 				if (host?.type === "ssh" && !this.ctx.stoppingAgents.has(hostId)) {
 					this.sshMgr.scheduleReconnect(hostId, session.id, 0, Date.now());

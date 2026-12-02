@@ -1602,6 +1602,7 @@ export class SessionManager {
 			// taken up (#1165): it is not the host's yet, so this SPAWN joins the acquisition.
 			if ((!agent?.connected || this.ctx.acquisitions.has(hostId)) && host.type === "ssh") {
 				// ── SSH: no live agent — use acquisition state machine ────────────────
+				const wasStdio = this.ctx.sessions.get(hostId)?.sshTerminalsKept === false;
 				const existing = this.ctx.acquisitions.get(hostId);
 
 				if (existing !== undefined) {
@@ -1617,7 +1618,6 @@ export class SessionManager {
 							acqId: acq.id,
 						});
 						// The pane stops its own clock until the hub answers (#1034).
-						const wasStdio = this.ctx.sessions.get(hostId)?.sshTerminalsKept === false;
 						client.send({ type: "HOST_CONNECTING", hostId } satisfies HostConnectingMessage);
 						try {
 							session = await acq.connectPromise;
@@ -1632,34 +1632,11 @@ export class SessionManager {
 							return null;
 						}
 						// Re-validate: session must still be current after the await (invariant 7).
-						const curAfterFollow = this.ctx.sessions.get(hostId);
-						if (!curAfterFollow || curAfterFollow.id !== session.id) {
+						if (this.ctx.sessions.get(hostId) !== session) {
 							client.send({
 								type: "ERROR",
 								code: "SSH_CONNECT_FAILED",
 								message: "SSH session was closed during connect",
-							} satisfies ErrorMessage);
-							return null;
-						}
-						// A daemon has taken over a lost stdio connection. Choose again with
-						// its inventory known and the current saved preference.
-						if (wasStdio && session.sshTerminalsKept === true && this.ctx.clients.has(clientId)) {
-							return this.spawnOnHost(
-								clientId,
-								client,
-								msg,
-								hostId,
-								spawnFence,
-								reuseChannelId,
-								reused,
-							);
-						}
-						agent = this.ctx.agents.get(hostId);
-						if (!agent?.connected) {
-							client.send({
-								type: "ERROR",
-								code: "SSH_CONNECT_FAILED",
-								message: "SSH connection failed",
 							} satisfies ErrorMessage);
 							return null;
 						}
@@ -1688,7 +1665,13 @@ export class SessionManager {
 					try {
 						// getOrCreateSession is async; the session object is created here.
 						const sessionState = await this.agentMgr.getOrCreateSession(hostId, true, spawnFence);
-						const neverConnected = sessionState.status === "starting";
+						const neverConnected =
+							sessionState.status === "starting" && sessionState.sshTerminalsKept === undefined;
+						const ownsSession = (): boolean =>
+							this.ctx.acquisitions.get(hostId) === connectingAcq &&
+							connectingAcq.state === "CONNECTING" &&
+							!connectingAcq.controller.signal.aborted &&
+							this.ctx.sessions.get(hostId) === sessionState;
 						// The pane stops its own clock until the hub answers: each wait of
 						// the connection below has its own bound, and the host's may be
 						// longer than the pane's 15 s (#1034). Every way out of the
@@ -1710,9 +1693,8 @@ export class SessionManager {
 							);
 						} catch (err) {
 							// On connect failure: remove the session if it was freshly started.
-							if (sessionState.status === "starting") {
-								this.broadcaster.updateSessionStatus(hostId, sessionState.id, "closed");
-								this.ctx.sessions.delete(hostId);
+							if (neverConnected && ownsSession()) {
+								this.settleFailedConnect(hostId, sessionState, neverConnected);
 							}
 							this.failConnectingAcq(
 								connectingAcq,
@@ -1753,12 +1735,7 @@ export class SessionManager {
 						// Guard: map identity + state + signal + session currency.
 						// B4 fix: ctx.agents.set is done HERE, inside the guard; the acq is
 						// deleted by commit() after the daemon's list is taken up (#1165).
-						if (
-							this.ctx.acquisitions.get(hostId) === connectingAcq &&
-							connectingAcq.state === "CONNECTING" &&
-							!connectingAcq.controller.signal.aborted &&
-							this.ctx.sessions.get(hostId)?.id === sessionState.id
-						) {
+						if (ownsSession()) {
 							// P2: the agent is visible (connected) while the adoption below runs and
 							// the acq stays open until it is over: a SPAWN meeting both joins the
 							// acq instead of taking the fast path (#1165).
@@ -1769,35 +1746,40 @@ export class SessionManager {
 								if (err instanceof AgentRefusedHub) {
 									this.releaseAgent(hostId, connectedAgent);
 									void connectedAgent.close();
-									this.settleFailedConnect(hostId, sessionState, neverConnected);
+									if (ownsSession()) this.settleFailedConnect(hostId, sessionState, neverConnected);
 								}
 								throw err;
 							}
-							Acq.commit(this.ctx, connectingAcq, sessionState);
-							clearContext(this.ctx, connectingAcq.id);
-							agent = connectedAgent;
-							session = sessionState;
-						} else {
+						}
+						if (!ownsSession()) {
 							// Guard failed — session aborted/replaced during connect (invariant 7).
 							// connectedAgent was wired but the acq is stale — close it.
-							connectedAgent.close();
-							const curSession = this.ctx.sessions.get(hostId);
-							if (curSession?.id === sessionState.id) {
-								this.ctx.sessions.delete(hostId);
-							}
+							void connectedAgent.close();
 							this.failConnectingAcq(
 								connectingAcq,
 								new Error("SSH connect aborted"),
 								lease,
 								releaseConnectingLease,
 							);
-							client.send({
-								type: "ERROR",
-								code: "SSH_CONNECT_FAILED",
-								message: "SSH session was closed during connect",
-							} satisfies ErrorMessage);
+							client.send(
+								this.ctx.userDisconnectedHosts.has(hostId)
+									? hostDisconnectedMessage(
+											hostId,
+											host.label,
+											this.ctx.sessions.get(hostId)?.status ?? "closed",
+											reuseChannelId,
+										)
+									: ({
+											type: "ERROR",
+											code: "SSH_CONNECT_FAILED",
+											message: "SSH session was closed during connect",
+										} satisfies ErrorMessage),
+							);
 							return null;
 						}
+						Acq.commit(this.ctx, connectingAcq, sessionState);
+						clearContext(this.ctx, connectingAcq.id);
+						session = sessionState;
 					} catch (err) {
 						this.failConnectingAcq(connectingAcq, err, lease, releaseConnectingLease);
 						if (err instanceof AgentRefusedHub || err instanceof SshDaemonInventoryError) {
@@ -1816,8 +1798,7 @@ export class SessionManager {
 					}
 
 					// Re-validate after leader's own await (invariant 7 belt-and-suspenders).
-					const curAfterLead = this.ctx.sessions.get(hostId);
-					if (!curAfterLead || curAfterLead.id !== session.id) {
+					if (this.ctx.sessions.get(hostId) !== session) {
 						client.send({
 							type: "ERROR",
 							code: "SSH_CONNECT_FAILED",
@@ -1825,14 +1806,38 @@ export class SessionManager {
 						} satisfies ErrorMessage);
 						return null;
 					}
-					if (!agent?.connected) {
+				}
+				// Whether this SPAWN led or joined, a daemon has only now established
+				// which terminals it keeps. Choose again using the saved preference.
+				if (wasStdio && session.sshTerminalsKept === true && this.ctx.clients.has(clientId)) {
+					if (!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))) {
 						client.send({
 							type: "ERROR",
-							code: "SSH_CONNECT_FAILED",
-							message: "SSH connection failed",
-						} satisfies ErrorMessage);
+							code: ErrorCode.HOST_CHANGED,
+							message: "The host changed while connecting. Try opening the terminal again.",
+							hostId,
+							...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
+						});
 						return null;
 					}
+					return this.spawnOnHost(
+						clientId,
+						client,
+						msg,
+						hostId,
+						spawnFence,
+						reuseChannelId,
+						reused,
+					);
+				}
+				agent = this.ctx.agents.get(hostId);
+				if (!agent?.connected) {
+					client.send({
+						type: "ERROR",
+						code: "SSH_CONNECT_FAILED",
+						message: "SSH connection failed",
+					} satisfies ErrorMessage);
+					return null;
 				}
 			} else {
 				// ── Non-SSH or SSH with live agent — fast path ────────────────────────
@@ -4283,15 +4288,15 @@ export class SessionManager {
 		let reached: AgentConnection | undefined;
 		/** Yes was stored for this attempt, and goes back if it fails after (#701). */
 		let yesStored = false;
-		const ownsSession = (id: string): boolean =>
+		const ownsSession = (candidate: SessionState): boolean =>
 			this.ctx.acquisitions.get(hostId) === acq &&
 			acq.state === "CONNECTING" &&
 			!acq.controller.signal.aborted &&
-			this.ctx.sessions.get(hostId)?.id === id;
+			this.ctx.sessions.get(hostId) === candidate;
 		try {
 			session = await this.agentMgr.getOrCreateSession(hostId, true, fence);
-			if (!ownsSession(session.id)) throw new Error("SSH connect aborted");
-			neverConnected = session.status === "starting";
+			if (!ownsSession(session)) throw new Error("SSH connect aborted");
+			neverConnected = session.status === "starting" && session.sshTerminalsKept === undefined;
 			// Said at once: the host is being reached, not lost.
 			this.broadcaster.updateSessionStatus(hostId, session.id, "starting");
 			const agent = await this._connectSshAgent(
@@ -4305,7 +4310,7 @@ export class SessionManager {
 				daemonOnly !== undefined,
 			);
 			reached = agent;
-			if (!ownsSession(session.id)) {
+			if (!ownsSession(session)) {
 				throw new Error("SSH connect aborted");
 			}
 			if (
@@ -4379,7 +4384,9 @@ export class SessionManager {
 			}
 			if (this.ctx.acquisitions.get(hostId) === acq) {
 				try {
-					this.settleFailedConnect(hostId, session, neverConnected);
+					if (session !== undefined && ownsSession(session)) {
+						this.settleFailedConnect(hostId, session, neverConnected);
+					}
 				} catch (cause) {
 					this.ctx.hubLogger?.log("error", "Could not save the session after a failed connection", {
 						hostId,
@@ -4490,7 +4497,7 @@ export class SessionManager {
 		session: SessionState | undefined,
 		neverConnected: boolean,
 	): void {
-		if (session === undefined || this.ctx.sessions.get(hostId)?.id !== session.id) return;
+		if (session === undefined || this.ctx.sessions.get(hostId) !== session) return;
 		if (neverConnected) {
 			this.broadcaster.updateSessionStatus(hostId, session.id, "closed");
 			this.ctx.sessions.delete(hostId);

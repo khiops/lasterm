@@ -38,6 +38,7 @@ import { registerChannelRoutes } from "../api/channels.js";
 import { registerConfigRoutes } from "../api/config.js";
 import { registerHostConnectionRoutes, transfersText } from "../api/host-connection.js";
 import { registerHostRoutes } from "../api/hosts.js";
+import { registerSessionRoutes } from "../api/sessions.js";
 import { HUB_VERSION } from "../build-version.js";
 import { ConfigResolver } from "../config.js";
 import { openTestDatabases } from "../storage/db.js";
@@ -1719,6 +1720,27 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(saved.statusCode).toBe(200);
 	}
 
+	async function leaveStdioDisconnected(h: Harness): Promise<void> {
+		h.remote.dropLinks();
+		await until("the lost stdio link schedules recovery", () =>
+			h.ctx.reconnectTimers.has(h.host.id),
+		);
+		h.remote.holdsAuthentication = true;
+		const connect = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+		if (connect.kind !== "connecting") throw new Error(connect.kind);
+		try {
+			await until(
+				"Connect waits for SSH authentication",
+				() => h.remote.releaseAuthentication !== null,
+			);
+			h.remote.dropLinks();
+			await expect(connect.done).resolves.toBe(false);
+		} finally {
+			h.remote.holdsAuthentication = false;
+		}
+		expect(h.ctx.reconnectTimers.has(h.host.id)).toBe(false);
+	}
+
 	function mockLocalDaemon() {
 		return vi.spyOn(agentLauncher, "connectOrLaunch").mockImplementation(() => {
 			const [hub, daemon] = duplexPair();
@@ -1923,27 +1945,34 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["an automatic retry", "a prior Connect"] as const)(
+	it.each(["an automatic retry", "a prior Connect", "a prior Open"] as const)(
 		"starts a fresh stdio attempt for a Connect under No during inventory from %s (#1233)",
 		async (source) => {
 			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
 			expect((await connected(h)).reachedThrough).toBe("stdio");
+			const sessionId = sessionOf(h)?.id;
 			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-			if (channelId === null) throw new Error("no stdio terminal");
-			h.remote.dropLinks();
-			await until("the lost stdio link schedules recovery", () =>
-				h.ctx.reconnectTimers.has(h.host.id),
-			);
+			if (sessionId === undefined || channelId === null) throw new Error("no stdio terminal");
+			if (source === "a prior Open") {
+				await leaveStdioDisconnected(h);
+			} else {
+				h.remote.dropLinks();
+				await until("the lost stdio link schedules recovery", () =>
+					h.ctx.reconnectTimers.has(h.host.id),
+				);
+			}
 			const api = Fastify({ logger: false });
 			cleanups.push(() => api.close());
 			registerHostRoutes(api, h.metaDal, h.sm);
 			registerHostConnectionRoutes(api, h.metaDal, h.sm);
+			registerSessionRoutes(api, h.metaDal, h.sm);
 			const url = `/api/hosts/${h.host.id}`;
 			const savePreference = (keepsDaemon: boolean) =>
 				api.inject({ method: "PUT", url, payload: { ssh_remote_daemon: keepsDaemon } });
 			expect((await savePreference(true)).statusCode).toBe(200);
 			h.remote.holdsList = true;
 			if (source === "a prior Connect") expect(h.sm.connectHost(h.host.id).kind).toBe("connecting");
+			const open = source === "a prior Open" ? spawnFromWindow(h, generateId()) : undefined;
 			await until("the daemon is asked for inventory", () => h.remote.listStream !== null);
 			const sent = vi.spyOn(SshAgent.prototype, "send");
 			try {
@@ -1951,7 +1980,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				const response = await api.inject({ method: "POST", url: `${url}/connect` });
 				expect(response.statusCode).toBe(202);
 				h.remote.releaseList();
-				await until("the new connection is active", () => agentOf(h)?.connected === true);
+				if (open !== undefined) await expect(open).resolves.toBeNull();
+				await until(
+					"the requested connection settles",
+					() =>
+						!h.ctx.acquisitions.has(h.host.id) && !h.ctx.reconnectAbortControllers.has(h.host.id),
+				);
 				expect(agentOf(h)?.reachedThrough).toBe("stdio");
 				await until("the old stdio channel is started again", () =>
 					sent.mock.calls.some(
@@ -1959,7 +1993,15 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 							frame.type === "SPAWN" && "channelId" in frame && frame.channelId === channelId,
 					),
 				);
-				expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
+				const sessions = await api.inject({
+					method: "GET",
+					url: `/api/sessions?host_id=${h.host.id}`,
+				});
+				expect(sessions.statusCode).toBe(200);
+				expect(sessions.json()).toEqual([
+					expect.objectContaining({ id: sessionId, status: "active" }),
+				]);
+				expect(h.metaDal.getChannel(channelId)).toMatchObject({ status: "live", sessionId });
 				expect(h.remote.destroys).toEqual([]);
 			} finally {
 				h.remote.releaseList();
@@ -1968,54 +2010,65 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it("uses No for Opens waiting for Connect to reconcile the old stdio run (#1233)", async () => {
-		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
-		expect((await connected(h)).reachedThrough).toBe("stdio");
-		const previous = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-		if (previous === null) throw new Error("no stdio terminal");
-		h.remote.dropLinks();
-		await until("the lost stdio link schedules recovery", () =>
-			h.ctx.reconnectTimers.has(h.host.id),
-		);
-		const api = Fastify({ logger: false });
-		cleanups.push(() => api.close());
-		registerHostRoutes(api, h.metaDal, h.sm);
-		const savePreference = (keepsDaemon: boolean) =>
-			api.inject({
-				method: "PUT",
-				url: `/api/hosts/${h.host.id}`,
-				payload: { ssh_remote_daemon: keepsDaemon },
-			});
-		expect((await savePreference(true)).statusCode).toBe(200);
-		h.remote.holdsList = true;
-		const connect = h.sm.connectHost(h.host.id);
-		if (connect.kind !== "connecting") throw new Error(connect.kind);
-		await until("Connect asks for inventory", () => h.remote.listStream !== null);
-		const window = await connectWindow(h);
-		const requestIds = [generateId(), generateId()];
-		const opened = Promise.all(requestIds.map((id) => spawnFromWindow(h, id, window)));
-		try {
-			await until(
-				"both Opens join Connect",
-				() => window.messages.filter(({ type }) => type === "HOST_CONNECTING").length === 2,
-			);
-			expect((await savePreference(false)).statusCode).toBe(200);
-		} finally {
-			h.remote.releaseList();
-		}
-		await expect(connect.done).resolves.toBe(true);
-		const terminals = await opened;
-		expect(terminals).toEqual([expect.any(String), expect.any(String)]);
-		expect(new Set(terminals).size).toBe(2);
-		expect(h.metaDal.getChannel(previous)?.status).toBe("dead");
-		expect(h.remote.destroys).toEqual([]);
-		expect(h.remote.spawns).toBe(0);
-		expect(agentOf(h)?.reachedThrough).toBe("stdio");
-	});
+	it.each(["Connect", "the first Open"] as const)(
+		"uses No for Opens waiting for %s to reconcile the old stdio run (#1233)",
+		async (source) => {
+			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+			expect((await connected(h)).reachedThrough).toBe("stdio");
+			const previous = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (previous === null) throw new Error("no stdio terminal");
+			if (source === "Connect") {
+				h.remote.dropLinks();
+				await until("the lost stdio link schedules recovery", () =>
+					h.ctx.reconnectTimers.has(h.host.id),
+				);
+			} else {
+				await leaveStdioDisconnected(h);
+			}
+			const api = Fastify({ logger: false });
+			cleanups.push(() => api.close());
+			registerHostRoutes(api, h.metaDal, h.sm);
+			const savePreference = (keepsDaemon: boolean) =>
+				api.inject({
+					method: "PUT",
+					url: `/api/hosts/${h.host.id}`,
+					payload: { ssh_remote_daemon: keepsDaemon },
+				});
+			expect((await savePreference(true)).statusCode).toBe(200);
+			h.remote.holdsList = true;
+			const window = await connectWindow(h);
+			const connect = source === "Connect" ? h.sm.connectHost(h.host.id) : undefined;
+			if (connect !== undefined && connect.kind !== "connecting") throw new Error(connect.kind);
+			const openedFirst = spawnFromWindow(h, generateId(), window);
+			await until("the acquisition asks for inventory", () => h.remote.listStream !== null);
+			const opened = Promise.all([openedFirst, spawnFromWindow(h, generateId(), window)]);
+			try {
+				await until(
+					"both Opens are waiting",
+					() => window.messages.filter(({ type }) => type === "HOST_CONNECTING").length === 2,
+				);
+				expect((await savePreference(false)).statusCode).toBe(200);
+			} finally {
+				h.remote.releaseList();
+			}
+			if (connect !== undefined) await expect(connect.done).resolves.toBe(true);
+			const terminals = await opened;
+			expect(terminals).toEqual([expect.any(String), expect.any(String)]);
+			expect(new Set(terminals).size).toBe(2);
+			expect(h.metaDal.getChannel(previous)?.status).toBe("dead");
+			expect(h.remote.destroys).toEqual([]);
+			expect(h.remote.spawns).toBe(0);
+			expect(agentOf(h)?.reachedThrough).toBe("stdio");
+		},
+	);
 
-	it.each(["open", "restart"] as const)(
-		"can %s locally after the last SSH terminal exits (#1233)",
-		async (action) => {
+	it.each([
+		["open", "stays connected"],
+		["restart", "stays connected"],
+		["restart", "drops"],
+	] as const)(
+		"can %s locally after the last SSH terminal exits and the SSH connection %s (#1233)",
+		async (action, connection) => {
 			const h = await hubWith({ daemon: true, os: "linux" });
 			h.metaDal.updateHost(h.host.id, { sshUser: "pi" });
 			await connected(h);
@@ -2045,6 +2098,10 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(edit.statusCode).toBe(200);
 			const local = mockLocalDaemon();
 			try {
+				if (connection === "drops") {
+					h.remote.dropLinks();
+					await until("the old SSH agent is removed", () => !(agentOf(h) instanceof SshAgent));
+				}
 				if (action === "open") await expect(spawn()).resolves.not.toBeNull();
 				else expect((await h.restart(channelId)).statusCode).toBe(200);
 				expect(local).toHaveBeenCalledOnce();
@@ -2059,41 +2116,52 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it("expires the lost stdio terminals when a retry cannot save a new daemon connection (#1233)", async () => {
-		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
-		expect((await connected(h)).reachedThrough).toBe("stdio");
-		const sessionId = sessionOf(h)?.id;
-		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-		if (sessionId === undefined || channelId === null) throw new Error("no started terminal");
-		const socketOpens = h.remote.socketOpens;
-		const startingTime = Date.now();
-		const clock = vi.spyOn(Date, "now").mockReturnValue(startingTime);
-		const updateStatus = h.ctx.metaDal.updateSessionStatus.bind(h.ctx.metaDal);
-		let failed = false;
-		const status = vi.spyOn(h.ctx.metaDal, "updateSessionStatus").mockImplementation((id, next) => {
-			if (next === "active") {
-				failed = true;
+	it.each(["saving the active status", "saving the discovered shells"] as const)(
+		"expires the lost stdio terminals when a daemon retry fails while %s (#1233)",
+		async (stage) => {
+			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+			expect((await connected(h)).reachedThrough).toBe("stdio");
+			const sessionId = sessionOf(h)?.id;
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (sessionId === undefined || channelId === null) throw new Error("no started terminal");
+			const socketOpens = h.remote.socketOpens;
+			const startingTime = Date.now();
+			const clock = vi.spyOn(Date, "now").mockReturnValue(startingTime);
+			const updateStatus = h.ctx.metaDal.updateSessionStatus.bind(h.ctx.metaDal);
+			h.remote.helloShells = ["bash"];
+			let disconnectionsAtFailure: number | undefined;
+			const fail = (): never => {
+				disconnectionsAtFailure = h.remote.disconnections;
 				clock.mockReturnValue(startingTime + 300_000);
 				throw new Error("SQLITE_IOERR");
+			};
+			const failure =
+				stage === "saving the active status"
+					? vi.spyOn(h.ctx.metaDal, "updateSessionStatus").mockImplementation((id, next) => {
+							if (next === "active") fail();
+							return updateStatus(id, next);
+						})
+					: vi.spyOn(h.ctx.metaDal, "updateHostDiscoveredShells").mockImplementationOnce(fail);
+			try {
+				h.remote.dropLinks();
+				await until("the reconnect is queued", () => h.ctx.reconnectTimers.has(h.host.id));
+				await saveHostDaemonPreference(h, true);
+				await until(
+					"the daemon preparation fails, closes its connection and exhausts the retry budget",
+					() =>
+						disconnectionsAtFailure !== undefined &&
+						h.remote.disconnections > disconnectionsAtFailure &&
+						!h.ctx.reconnectAbortControllers.has(h.host.id),
+				);
+				expect(h.remote.socketOpens).toBe(socketOpens + 1);
+				expect(h.metaDal.getSession(sessionId)?.status).toBe("closed");
+				expect(h.metaDal.getChannel(channelId)?.status).toBe("dead");
+			} finally {
+				failure.mockRestore();
+				clock.mockRestore();
 			}
-			return updateStatus(id, next);
-		});
-		try {
-			h.remote.dropLinks();
-			await until("the reconnect is queued", () => h.ctx.reconnectTimers.has(h.host.id));
-			h.metaDal.updateHost(h.host.id, { sshRemoteDaemon: true });
-			await until(
-				"activation fails at the deadline",
-				() => failed && !h.ctx.reconnectAbortControllers.has(h.host.id),
-			);
-			expect(h.remote.socketOpens).toBe(socketOpens + 1);
-			expect(h.metaDal.getSession(sessionId)?.status).toBe("closed");
-			expect(h.metaDal.getChannel(channelId)?.status).toBe("dead");
-		} finally {
-			status.mockRestore();
-			clock.mockRestore();
-		}
-	});
+		},
+	);
 
 	it.each([
 		"lost link",
@@ -2570,7 +2638,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["Open during automatic recovery", "Open after the deadline", "Restart"] as const)(
+	it.each([
+		"Open during automatic recovery",
+		"Restart during automatic recovery",
+		"Open after the deadline",
+		"Restart after the deadline",
+	] as const)(
 		"refuses %s after the host becomes local during inventory (#1233)",
 		async (action) => {
 			const h = await hubWith({ daemon: true, os: "linux" });
@@ -2580,27 +2653,25 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			if (sessionId === undefined || channelId === null) throw new Error("no started terminal");
 			h.remote.held = [channelId];
 			const recordingId = await saveTerminalOutput(h, channelId);
-			if (action !== "Open during automatic recovery") await expireAfterRejectedReconnect(h);
+			const automatic = action.endsWith("during automatic recovery");
+			const restarting = action.startsWith("Restart");
+			if (!automatic) await expireAfterRejectedReconnect(h);
 			h.remote.holdsList = true;
-			if (action === "Open during automatic recovery") {
+			if (automatic) {
 				h.remote.dropLinks();
 				await until("the automatic retry requests inventory", () => h.remote.listStream !== null);
 			}
-			const window = action === "Restart" ? undefined : await connectWindow(h);
-			const checkingInventory =
-				action === "Open during automatic recovery"
-					? vi.spyOn(lifecycleOf(h), "adoptionSettled")
-					: undefined;
+			const window = restarting ? undefined : await connectWindow(h);
+			const checkingInventory = automatic ? vi.spyOn(lifecycleOf(h), "adoptionSettled") : undefined;
 			const requestId = generateId();
 			const local = mockLocalDaemon();
 			try {
-				const refused =
-					action === "Restart"
-						? h.restart(channelId).then((response) => response.statusCode === 503)
-						: spawnFromWindow(h, requestId, window).then((result) => result === null);
+				const refused = restarting
+					? h.restart(channelId).then((response) => response.statusCode === 503)
+					: spawnFromWindow(h, requestId, window).then((result) => result === null);
 				try {
 					if (checkingInventory !== undefined) {
-						await until("the requested Open waits for inventory", () =>
+						await until("the requested operation waits for inventory", () =>
 							checkingInventory.mock.calls.some(([hostId]) => hostId === h.host.id),
 						);
 					} else {
@@ -3850,24 +3921,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect((await connected(h)).reachedThrough).toBe("stdio");
 		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 		if (channelId === null) throw new Error("no stdio terminal");
-		h.remote.dropLinks();
-		await until("the lost stdio link schedules recovery", () =>
-			h.ctx.reconnectTimers.has(h.host.id),
-		);
-		h.remote.holdsAuthentication = true;
-		const connect = h.sm.connectHost(h.host.id, { clientId: h.window.id });
-		if (connect.kind !== "connecting") throw new Error(connect.kind);
-		try {
-			await until(
-				"Connect waits for SSH authentication",
-				() => h.remote.releaseAuthentication !== null,
-			);
-			h.remote.dropLinks();
-			await expect(connect.done).resolves.toBe(false);
-		} finally {
-			h.remote.holdsAuthentication = false;
-		}
-		expect(h.ctx.reconnectTimers.has(h.host.id)).toBe(false);
+		await leaveStdioDisconnected(h);
 		expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
 		h.sm.removeClient(h.window.id);
 		expect(h.ctx.clients.size).toBe(0);

@@ -18,6 +18,7 @@ import type {
 	CwdChangeMessage,
 	ErrorMessage,
 	HelloMessage,
+	Host,
 	InputDroppedMessage,
 	LogConfig,
 	OutputMessage,
@@ -26,12 +27,13 @@ import type {
 } from "@lasterm/shared";
 import { DEFAULT_CHANNEL_NAME, ErrorCode, generateId, getSocketPath } from "@lasterm/shared";
 import { HUB_VERSION } from "../build-version.js";
+import { sameSshTarget } from "../ssh-route.js";
 import type { AgentConnection } from "./agent-connection.js";
 import { connectOrLaunch } from "./agent-launcher.js";
 import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { daemonAuthFrame } from "./daemon-auth.js";
 import { LastermAgent } from "./lasterm-agent.js";
-import { assertQuitFence, captureQuitFence } from "./quit-fence.js";
+import { assertQuitFence, captureQuitFence, type QuitFence } from "./quit-fence.js";
 import { hostKeepsDaemon } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
@@ -334,6 +336,39 @@ export class AgentConnectionManager {
 
 	// ─── Event wiring ─────────────────────────────────────────────────────────
 
+	/** Wire the connection before announcing it, and release it if preparation fails. */
+	finishSshConnection(
+		host: Host,
+		sessionId: string,
+		agent: SshAgent,
+		announceActive: boolean,
+		adoptWith?: QuitFence,
+	): void {
+		const hostId = host.id;
+		const session = this.ctx.sessions.get(hostId);
+		try {
+			if (
+				session?.sshTerminalsKept === true &&
+				!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))
+			) {
+				throw new Error("The host changed while connecting. Connect again.");
+			}
+			this.wireAgentEvents(hostId, sessionId, agent);
+			if (adoptWith !== undefined) this.ctx.commits.adoptAgent(adoptWith, hostId, agent);
+			if (announceActive) this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
+		} catch (error) {
+			if (this.ctx.agents.get(hostId) === agent) {
+				this.ctx.agents.delete(hostId);
+				this.ctx.recorder?.onAgentLost(hostId);
+			}
+			void agent.close();
+			if (session?.id === sessionId && session.status === "active") {
+				this.announceDisconnected(hostId, sessionId);
+			}
+			throw error;
+		}
+	}
+
 	wireAgentEvents(hostId: string, sessionId: string, agent: AgentConnection): void {
 		if (agent instanceof SshAgent) this.recordSshConnection(hostId, agent);
 		const deployedThisSession = agent.deployedThisSession;
@@ -509,9 +544,9 @@ export class AgentConnectionManager {
 			}
 
 			const host = this.ctx.metaDal.getHost(hostId);
-			if (host?.type === "ssh") {
+			if (host?.type === "ssh" || (agent instanceof SshAgent && agent.usedRemoteDaemon)) {
 				this.announceDisconnected(hostId, session.id);
-				if (!this.ctx.stoppingAgents.has(hostId)) {
+				if (host?.type === "ssh" && !this.ctx.stoppingAgents.has(hostId)) {
 					this.sshMgr.scheduleReconnect(hostId, session.id, 0, Date.now());
 				}
 			} else {

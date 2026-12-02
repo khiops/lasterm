@@ -480,7 +480,18 @@ export class SshConnectionManager {
 				this.ctx.metaDal.getHost(hostId),
 				this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
 			);
-		if (!keepsTerminals) this.lifecycle.closeSession(hostId, sessionId);
+		if (!keepsTerminals) {
+			this.lifecycle.closeSession(hostId, sessionId);
+		} else if (session.status === "active") {
+			try {
+				this.broadcaster.updateSessionStatus(hostId, sessionId, "disconnected");
+			} catch (error) {
+				this.ctx.hubLogger?.log("warn", "Could not save the session at the reconnect deadline", {
+					hostId,
+					message: String(error),
+				});
+			}
+		}
 	}
 
 	scheduleReconnect(
@@ -632,14 +643,7 @@ export class SshConnectionManager {
 					return;
 				}
 
-				try {
-					this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-					this.agentMgr.wireAgentEvents(hostId, sessionId, sshAgent);
-					this.ctx.commits.adoptAgent(reconnectFence, hostId, sshAgent);
-				} catch (error) {
-					void sshAgent.close();
-					throw error;
-				}
+				this.agentMgr.finishSshConnection(host, sessionId, sshAgent, true, reconnectFence);
 
 				// A daemon still holds its terminals: take them up as they are. Only
 				// an agent this connection started has nothing, and gets them again.

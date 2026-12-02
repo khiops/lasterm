@@ -621,7 +621,7 @@ describe("SshConnectionManager — reconnect reaches the daemon", () => {
 			ctx,
 			{ updateSessionStatus: vi.fn() } as never,
 			lifecycle as never,
-			{ wireAgentEvents: vi.fn() } as never,
+			{ finishSshConnection: vi.fn() } as never,
 		);
 		mgr.scheduleReconnect(hostId, "session-1", 0, Date.now());
 		await new Promise((resolve) => setTimeout(resolve, 1_100));
@@ -671,7 +671,7 @@ describe("SshConnectionManager — reconnect cache-only promptAuth", () => {
 
 		const broadcaster = { updateSessionStatus: vi.fn() } as never;
 		const lifecycle = { closeSession: vi.fn(), reAttachChannels: vi.fn() } as never;
-		const agentMgr = { wireAgentEvents: vi.fn() } as never;
+		const agentMgr = { finishSshConnection: vi.fn() } as never;
 
 		const mgr = new SshConnectionManager(ctx, broadcaster, lifecycle, agentMgr);
 
@@ -1228,7 +1228,7 @@ describe("Fix A: reconnect abort-awareness — closeSession during in-flight sta
 			closeSession: vi.fn(),
 			reAttachChannels: vi.fn(),
 		};
-		const agentMgr = { wireAgentEvents: vi.fn() };
+		const agentMgr = { finishSshConnection: vi.fn() };
 
 		const mgr = new SshConnectionManager(
 			ctx,

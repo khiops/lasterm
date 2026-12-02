@@ -1,4 +1,4 @@
-import { sshAddress, targetRoute } from "../ssh-route.js";
+import { sameSshTarget, sshAddress, targetRoute } from "../ssh-route.js";
 import { agentAdaptsInput, agentStreamsPaste } from "./input-modes.js";
 import { PasteRelay } from "./paste-relay.js";
 /**
@@ -630,7 +630,7 @@ export class SessionManager {
 					return false;
 				}
 
-				this.finishSshConnection(hostId, sessionId, sshAgent, true, reconnectFence);
+				this.agentMgr.finishSshConnection(host, sessionId, sshAgent, true, reconnectFence);
 				await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent);
 				return true;
 			} catch {
@@ -4176,10 +4176,17 @@ export class SessionManager {
 				undefined,
 				daemonOnly !== undefined,
 			);
-			if (daemonOnly !== undefined) reached = agent;
+			reached = agent;
 			if (!ownsSession(session.id)) {
-				void agent.close();
 				throw new Error("SSH connect aborted");
+			}
+			if (
+				session.sshTerminalsKept === true &&
+				!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))
+			) {
+				const message = "The host changed while connecting. Connect again.";
+				client.send({ type: "ERROR", code: ErrorCode.HOST_CHANGED, hostId, message });
+				throw new Error(message);
 			}
 			if (daemonOnly !== undefined) {
 				const listed = await this.keepTheDaemonReached(
@@ -4202,7 +4209,6 @@ export class SessionManager {
 				return true;
 			}
 			this.ctx.commits.adoptAgent(fence, hostId, agent);
-			reached = agent;
 			const adopted = await this.lifecycle.adoptWhatTheDaemonHolds(hostId, agent);
 			// A cancellation owns its outcome. A link lost during the inventory
 			// still needs to settle this acquisition and release its waiters.
@@ -4442,24 +4448,6 @@ export class SessionManager {
 		if (jump === undefined || agent.lastJumpFingerprint === null) return;
 		if (!pinJumpKey(this.ctx.metaDal, jump, agent.lastJumpFingerprint, expectedRoute))
 			console.error(`[lasterm-ssh] skipped jump pin for host ${jump.pinTo.hostId}`);
-	}
-
-	/** Own the new connection until its session and event wiring are ready. */
-	private finishSshConnection(
-		hostId: string,
-		sessionId: string,
-		agent: SshAgent,
-		announceActive: boolean,
-		adoptWith?: QuitFence,
-	): void {
-		try {
-			if (announceActive) this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-			this.agentMgr.wireAgentEvents(hostId, sessionId, agent);
-			if (adoptWith !== undefined) this.ctx.commits.adoptAgent(adoptWith, hostId, agent);
-		} catch (error) {
-			void agent.close();
-			throw error;
-		}
 	}
 
 	private async _connectSshAgent(
@@ -4705,6 +4693,7 @@ export class SessionManager {
 				) {
 					throw Object.assign(new Error("SSH connect aborted"), { name: "AbortError" });
 				}
+				if (resumeHeld && !sameSshTarget(host, this.ctx.metaDal.getHost(hostId))) hostChanged();
 				if (action === "trust_permanent") {
 					if (!this.ctx.metaDal.updateHostFingerprint(hostId, retryFp, hostKey)) hostChanged();
 				} else if (hostKey !== null) {
@@ -4773,7 +4762,7 @@ export class SessionManager {
 					retryAgent.close();
 					throw Object.assign(new Error("SSH connect aborted"), { name: "AbortError" });
 				}
-				this.finishSshConnection(hostId, sessionId, retryAgent, !daemonOnly);
+				this.agentMgr.finishSshConnection(host, sessionId, retryAgent, !daemonOnly);
 				// B4: do NOT set ctx.agents here — caller sets it, inside its commit guard.
 				return retryAgent;
 			}
@@ -4800,7 +4789,7 @@ export class SessionManager {
 		}
 
 		// First connection succeeded without TOFU/mismatch prompt
-		this.finishSshConnection(hostId, sessionId, sshAgent, !daemonOnly);
+		this.agentMgr.finishSshConnection(host, sessionId, sshAgent, !daemonOnly);
 		// B4: do NOT set ctx.agents here — caller sets it, inside its commit guard.
 		return sshAgent;
 	}
@@ -4859,19 +4848,5 @@ async function closeAgentWithTimeout(agent: import("./agent-connection.js").Agen
 function sameDestination(then: Host, now: Host): boolean {
 	return (
 		sameSshTarget(then, now) && then.os === now.os && then.sshRemoteDaemon === now.sshRemoteDaemon
-	);
-}
-
-function sameSshTarget(then: Host, now: Host): boolean {
-	return (
-		then.type === now.type &&
-		then.sshHost === now.sshHost &&
-		then.sshPort === now.sshPort &&
-		then.sshUser === now.sshUser &&
-		then.sshConfigHost === now.sshConfigHost &&
-		then.sshProxyHostId === now.sshProxyHostId &&
-		then.sshProxySpec === now.sshProxySpec &&
-		then.sshProxyUser === now.sshProxyUser &&
-		then.sshProxyPort === now.sshProxyPort
 	);
 }

@@ -1269,7 +1269,8 @@ IDs, cached output and recordings. This applies when the server rotates its key 
 outage, even if a connection test trusted the new key. The hub takes up the terminals when it
 receives the complete list within five seconds. An inventory timeout skips reconciliation for
 that connection. If an already published daemon connection drops while it is still listing its
-terminals, the new link loss starts its own retry loop (#1259).
+terminals, the new link loss starts its own retry loop if the host is still eligible for SSH
+retries (#1259).
 If the host is edited to local, opening or restarting a terminal on that host fails while the
 session still has kept SSH terminals. Restore the host's SSH settings before reconnecting them.
 After recovery, once the last kept terminal ends, opening or restarting a terminal uses the
@@ -1338,7 +1339,9 @@ request again with `force`. A host whose daemon keeps them is never asked about.
 Connect goes through the same acquisition as a SPAWN (`session-acquisition.ts`), so a SPAWN, a
 restart or an attach that comes meanwhile waits for that connection rather than open a second
 one beside it, which a daemon would take for a newer connection of the same hub and keep in
-place of the first (#127). A reconnect the hub had waiting after a lost link gives way to it.
+place of the first (#127). A reconnect the hub had waiting after a lost link gives way to Connect.
+Connect joins an automatic retry that is checking a daemon's inventory to replace lost stdio if
+the host still requests a daemon. With No saved, Connect starts a fresh stdio attempt instead.
 
 **After a Disconnect, the hub leaves the host alone** until someone acts on it. It keeps the
 host in `userDisconnectedHosts` and:

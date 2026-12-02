@@ -413,19 +413,6 @@ export class SessionManager {
 					}
 					agents.set(hostId, agent);
 					const session = sessions.get(hostId);
-					if (session !== undefined && agent.connected) {
-						if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
-						else delete session.sshTerminalsKept;
-						if (
-							agent instanceof SshAgent &&
-							agent.usedRemoteDaemon &&
-							agent.authenticatedPeer !== undefined
-						) {
-							session.sshDaemonPeer = agent.authenticatedPeer;
-						} else {
-							delete session.sshDaemonPeer;
-						}
-					}
 					// Uploads that waited for this host's connection go on (#860), told
 					// once the commit is done, whoever made the connection.
 					const transfers = this.transfers;
@@ -448,9 +435,23 @@ export class SessionManager {
 							agent.sftpSupport?.offered === false ||
 							agent.socketForwardingRefused ||
 							agent.remoteDaemonUnavailable !== null) &&
-						sessions.get(hostId)?.status === "active"
+						session?.status === "active"
 					) {
 						this.broadcaster.announceSessionState(hostId);
+					}
+					// Preserve the previous transport and peer if publishing this connection fails.
+					if (session !== undefined && agent.connected) {
+						if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
+						else delete session.sshTerminalsKept;
+						if (
+							agent instanceof SshAgent &&
+							agent.usedRemoteDaemon &&
+							agent.authenticatedPeer !== undefined
+						) {
+							session.sshDaemonPeer = agent.authenticatedPeer;
+						} else {
+							delete session.sshDaemonPeer;
+						}
 					}
 				},
 				persistSession(fence, hostId, state) {
@@ -1033,7 +1034,8 @@ export class SessionManager {
 		if (this.hostUnreachableFor(channelId) !== null) return false;
 		// A restart asked for is someone acting on its host, which reconnects
 		// it if they had disconnected it (#648).
-		const restartHostId = this.ctx.metaDal.getChannelWithHost(channelId)?.hostId;
+		const restartTarget = this.ctx.metaDal.getChannelWithHost(channelId);
+		const restartHostId = restartTarget?.hostId;
 		if (this.ctx.startingChannels.has(channelId)) return false;
 		let hostToReach: Host | undefined;
 		if (restartHostId !== undefined) {
@@ -1060,6 +1062,7 @@ export class SessionManager {
 					transport === "released" ||
 					(host.type === "ssh" &&
 						this.ctx.clients.size === 0 &&
+						restartTarget?.channel.status === "dead" &&
 						this.ctx.agents.get(host.id)?.connected !== true)
 				) {
 					hostToReach = host;
@@ -1614,6 +1617,7 @@ export class SessionManager {
 							acqId: acq.id,
 						});
 						// The pane stops its own clock until the hub answers (#1034).
+						const wasStdio = this.ctx.sessions.get(hostId)?.sshTerminalsKept === false;
 						client.send({ type: "HOST_CONNECTING", hostId } satisfies HostConnectingMessage);
 						try {
 							session = await acq.connectPromise;
@@ -1636,6 +1640,19 @@ export class SessionManager {
 								message: "SSH session was closed during connect",
 							} satisfies ErrorMessage);
 							return null;
+						}
+						// A daemon has taken over a lost stdio connection. Choose again with
+						// its inventory known and the current saved preference.
+						if (wasStdio && session.sshTerminalsKept === true && this.ctx.clients.has(clientId)) {
+							return this.spawnOnHost(
+								clientId,
+								client,
+								msg,
+								hostId,
+								spawnFence,
+								reuseChannelId,
+								reused,
+							);
 						}
 						agent = this.ctx.agents.get(hostId);
 						if (!agent?.connected) {
@@ -3732,15 +3749,16 @@ export class SessionManager {
 			};
 		}
 		const agent = this.ctx.agents.get(hostId);
-		// Join an unpublished daemon that an automatic retry is verifying. A
-		// foreground attempt is joined through its acquisition below.
+		// Share a pending stdio replacement only while the host still wants a daemon.
 		const adoption =
-			agent === undefined &&
-			!this.ctx.acquisitions.has(hostId) &&
-			this.ctx.sessions.get(hostId)?.sshTerminalsKept === false
+			agent === undefined && this.ctx.sessions.get(hostId)?.sshTerminalsKept === false
 				? this.lifecycle.adoptionSettled(hostId)
 				: undefined;
-		if (adoption !== undefined) {
+		const switchToStdio =
+			adoption !== undefined &&
+			!hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true);
+		if (switchToStdio) this.closeAcquisition(hostId);
+		if (adoption !== undefined && !switchToStdio && !this.ctx.acquisitions.has(hostId)) {
 			return {
 				kind: "connecting",
 				ended: 0,

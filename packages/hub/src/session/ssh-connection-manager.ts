@@ -52,10 +52,11 @@ import { captureQuitFence } from "./quit-fence.js";
 import {
 	hostKeepsDaemon,
 	rememberSocketForwardingRefused,
-	socketForwardingRefusedOn,
+	socketForwardingRefusedForRoute,
 } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
+	holdsSshDaemonTerminals,
 	type PromptContext,
 	type SharedSessionContext,
 	trustedOnceFor,
@@ -469,6 +470,30 @@ export class SshConnectionManager {
 
 	// ─── Reconnect ────────────────────────────────────────────────────────────
 
+	/** Running out of retries says nothing about the terminals a daemon still holds. */
+	private giveUpReconnect(hostId: string, sessionId: string): void {
+		const session = this.ctx.sessions.get(hostId);
+		if (session?.id !== sessionId || this.ctx.agents.get(hostId)?.connected === true) return;
+		const keepsTerminals =
+			session.sshTerminalsKept ??
+			hostKeepsDaemon(
+				this.ctx.metaDal.getHost(hostId),
+				this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
+			);
+		if (!keepsTerminals) {
+			this.lifecycle.closeSession(hostId, sessionId);
+		} else if (session.status === "active") {
+			try {
+				this.broadcaster.updateSessionStatus(hostId, sessionId, "disconnected");
+			} catch (error) {
+				this.ctx.hubLogger?.log("warn", "Could not save the session at the reconnect deadline", {
+					hostId,
+					message: String(error),
+				});
+			}
+		}
+	}
+
 	scheduleReconnect(
 		hostId: string,
 		sessionId: string,
@@ -486,7 +511,7 @@ export class SshConnectionManager {
 		const reconnectFence = captureQuitFence(this.ctx);
 		const elapsed = Date.now() - startTime;
 		if (elapsed >= RECONNECT_TIMEOUT_MS) {
-			this.lifecycle.closeSession(hostId, sessionId);
+			this.giveUpReconnect(hostId, sessionId);
 			return;
 		}
 
@@ -557,11 +582,7 @@ export class SshConnectionManager {
 						rememberSocketForwardingRefused(this.ctx.socketForwardingRefusals, reached);
 					},
 					relayFirst: (reached) =>
-						socketForwardingRefusedOn(
-							reached,
-							this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
-							this.ctx.socketForwardingRefusals,
-						),
+						socketForwardingRefusedForRoute(reached, this.ctx.socketForwardingRefusals),
 				};
 
 				// The same route as the first connection: a host behind a bastion is
@@ -584,12 +605,15 @@ export class SshConnectionManager {
 				// exactly this — were left running where nothing could reach them.
 				// Through the relay from the start where its server was seen to
 				// refuse the forwarding (#755).
+				const resumeHeld = holdsSshDaemonTerminals(this.ctx, session);
 				const sshAgent = new SshAgent(
 					host,
 					this.buildCacheOnlyPromptAuth(),
 					deployOpts,
 					agentLaunchConfig(this.ctx),
 					hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
+					resumeHeld,
+					resumeHeld ? session.sshDaemonPeer : undefined,
 				);
 				const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
 				const storedFp = this.ctx.metaDal.getHostFingerprint(hostId, hostKey);
@@ -619,9 +643,15 @@ export class SshConnectionManager {
 					return;
 				}
 
-				this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-				this.agentMgr.wireAgentEvents(hostId, sessionId, sshAgent);
-				this.ctx.commits.adoptAgent(reconnectFence, hostId, sshAgent);
+				const finishing = this.agentMgr.finishSshConnection(
+					host,
+					sessionId,
+					sshAgent,
+					true,
+					reconnectFence,
+					ac.signal,
+				);
+				if (finishing !== undefined) await finishing;
 
 				// A daemon still holds its terminals: take them up as they are. Only
 				// an agent this connection started has nothing, and gets them again.
@@ -634,10 +664,7 @@ export class SshConnectionManager {
 
 				const nextElapsed = Date.now() - startTime;
 				if (nextElapsed >= RECONNECT_TIMEOUT_MS) {
-					// Only close if this is still the session we were reconnecting.
-					if (this.ctx.sessions.get(hostId)?.id === sessionId) {
-						this.lifecycle.closeSession(hostId, sessionId);
-					}
+					this.giveUpReconnect(hostId, sessionId);
 				} else {
 					this.scheduleReconnect(hostId, sessionId, attemptIndex + 1, startTime);
 				}

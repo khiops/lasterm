@@ -94,6 +94,8 @@ export interface Lease {
 export interface SessionAcquisition {
 	readonly id: string;
 	readonly hostId: string;
+	/** The client to which the initiating connection reports its result. */
+	readonly initiatorClientId?: string;
 	state: "CONNECTING" | "RECONNECTING" | "CLOSING" | "FAILED";
 	readonly controller: AbortController;
 	/** Shared promise all waiters await. Resolved by commit(), rejected by fail()/close(). */
@@ -234,6 +236,33 @@ export interface SessionState {
 	id: string;
 	hostId: string;
 	status: SessionStatus;
+	/** Whether this hub last reached this session's terminals through a remote daemon. */
+	sshTerminalsKept?: boolean;
+	sshDaemonPeer?: SshDaemonPeer;
+}
+
+/** The authenticated SSH account and server that hold a session's terminals. */
+export interface SshDaemonPeer {
+	readonly username: string;
+	readonly fingerprint: string;
+}
+
+/** A new transport must reach the daemon that may still hold these terminals. */
+export function holdsSshDaemonTerminals(
+	ctx: Pick<SharedSessionContext, "channels">,
+	session: SessionState | undefined,
+): boolean {
+	return session?.sshTerminalsKept === true && hasLiveHostTerminals(ctx, session.hostId);
+}
+
+export function hasLiveHostTerminals(
+	ctx: Pick<SharedSessionContext, "channels">,
+	hostId: string,
+): boolean {
+	for (const channel of ctx.channels.values()) {
+		if (channel.hostId === hostId && channel.status !== "dead") return true;
+	}
+	return false;
 }
 
 export interface SharedSessionContext {

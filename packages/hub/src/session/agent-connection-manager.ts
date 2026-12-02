@@ -18,6 +18,7 @@ import type {
 	CwdChangeMessage,
 	ErrorMessage,
 	HelloMessage,
+	Host,
 	InputDroppedMessage,
 	LogConfig,
 	OutputMessage,
@@ -26,15 +27,17 @@ import type {
 } from "@lasterm/shared";
 import { DEFAULT_CHANNEL_NAME, ErrorCode, generateId, getSocketPath } from "@lasterm/shared";
 import { HUB_VERSION } from "../build-version.js";
+import { sameSshTarget } from "../ssh-route.js";
 import type { AgentConnection } from "./agent-connection.js";
 import { connectOrLaunch } from "./agent-launcher.js";
 import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { daemonAuthFrame } from "./daemon-auth.js";
 import { LastermAgent } from "./lasterm-agent.js";
-import { assertQuitFence, captureQuitFence } from "./quit-fence.js";
+import { assertQuitFence, captureQuitFence, type QuitFence } from "./quit-fence.js";
 import { hostKeepsDaemon } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
+	hasLiveHostTerminals,
 	type SessionState,
 	type SharedSessionContext,
 } from "./session-context.js";
@@ -42,6 +45,12 @@ import { seedShellProfiles } from "./shell-profile-seed.js";
 import { SshAgent } from "./ssh-agent.js";
 import type { SshConnectionManager } from "./ssh-connection-manager.js";
 import type { StateBroadcaster } from "./state-broadcaster.js";
+
+export class SshTargetChangedError extends Error {
+	constructor() {
+		super("The host changed while connecting. Connect again.");
+	}
+}
 
 export class AgentVersionMismatchError extends Error {
 	readonly code = "AGENT_VERSION_MISMATCH" as const;
@@ -101,12 +110,13 @@ export class AgentConnectionManager {
 		const existing = this.ctx.sessions.get(hostId);
 		// A detached session is still the host's: its agent is connected and its
 		// orphan terminals run under it. A terminal opened now joins it (#955).
+		// A reconnect can also make an established SSH session starting again.
 		if (
 			existing &&
 			(existing.status === "active" ||
 				existing.status === "detached" ||
 				existing.status === "disconnected" ||
-				(!isSsh && existing.status === "starting"))
+				(existing.status === "starting" && (!isSsh || existing.sshTerminalsKept !== undefined)))
 		) {
 			return existing;
 		}
@@ -334,6 +344,133 @@ export class AgentConnectionManager {
 
 	// ─── Event wiring ─────────────────────────────────────────────────────────
 
+	/** Wire the connection before announcing it, and release it if preparation fails. */
+	finishSshConnection(
+		host: Host,
+		sessionId: string,
+		agent: SshAgent,
+		announceActive: boolean,
+		adoptWith?: QuitFence,
+		signal?: AbortSignal,
+	): void | Promise<void> {
+		const hostId = host.id;
+		const session = this.ctx.sessions.get(hostId);
+		if (
+			announceActive &&
+			agent.usedRemoteDaemon &&
+			session?.id === sessionId &&
+			session.sshTerminalsKept === false &&
+			hasLiveHostTerminals(this.ctx, hostId)
+		) {
+			let fence: QuitFence;
+			try {
+				fence = adoptWith ?? captureQuitFence(this.ctx);
+				assertQuitFence(this.ctx, fence);
+			} catch (error) {
+				void agent.close();
+				throw error;
+			}
+			const acquisition = adoptWith === undefined ? this.ctx.acquisitions.get(hostId) : undefined;
+			const foregroundCompletion = acquisition?.connectPromise.then(
+				() => undefined,
+				(error: unknown) => {
+					signal?.throwIfAborted();
+					throw error;
+				},
+			);
+			// After AUTH, the daemon flushes queued output before sending its inventory.
+			// Existing terminals can belong to another host entry for the same daemon.
+			const receiveQueuedOutput = (msg: ProtocolMessage) => {
+				if (msg.type === "OUTPUT" && !signal?.aborted && this.ctx.channels.has(msg.channelId)) {
+					this.receiveAgentOutput(msg);
+				}
+			};
+			agent.on("message", receiveQueuedOutput);
+			const prepared = this.lifecycle.stageSshDaemonInventory(
+				hostId,
+				agent,
+				signal,
+				() => {
+					assertQuitFence(this.ctx, fence);
+					const ownsAttempt =
+						signal === undefined ||
+						(adoptWith === undefined
+							? this.ctx.acquisitions.get(hostId)?.controller.signal === signal
+							: this.ctx.reconnectAbortControllers.get(hostId)?.signal === signal);
+					if (
+						!ownsAttempt ||
+						this.ctx.stoppingAgents.has(hostId) ||
+						this.ctx.sessions.get(hostId) !== session
+					) {
+						throw new DOMException("SSH connect aborted", "AbortError");
+					}
+					const currentHost = this.ctx.metaDal.getHost(hostId);
+					if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
+						throw new SshTargetChangedError();
+					}
+					agent.off("message", receiveQueuedOutput);
+					this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
+				},
+				foregroundCompletion,
+			);
+			return prepared.finally(() => {
+				agent.off("message", receiveQueuedOutput);
+			});
+		}
+		this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
+	}
+
+	private publishSshConnection(
+		host: Host,
+		sessionId: string,
+		agent: SshAgent,
+		announceActive: boolean,
+		adoptWith?: QuitFence,
+	): void {
+		const hostId = host.id;
+		const session = this.ctx.sessions.get(hostId);
+		const previousTransport = session?.sshTerminalsKept;
+		const previousPeer = session?.sshDaemonPeer;
+		try {
+			if (session?.sshTerminalsKept === true) {
+				const currentHost = this.ctx.metaDal.getHost(hostId);
+				if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
+					throw new SshTargetChangedError();
+				}
+				const detected = agent.detectedDaemonPlatform;
+				if (currentHost.os === null && detected) {
+					this.ctx.metaDal.updateHostOsArch(hostId, detected.os, detected.arch);
+				}
+			}
+			this.wireAgentEvents(hostId, sessionId, agent);
+			if (adoptWith !== undefined) this.ctx.commits.adoptAgent(adoptWith, hostId, agent);
+			if (announceActive) this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
+		} catch (error) {
+			if (this.ctx.agents.get(hostId) === agent) {
+				this.ctx.agents.delete(hostId);
+				if (session?.id === sessionId) {
+					if (previousTransport === undefined) delete session.sshTerminalsKept;
+					else session.sshTerminalsKept = previousTransport;
+					if (previousPeer === undefined) delete session.sshDaemonPeer;
+					else session.sshDaemonPeer = previousPeer;
+				}
+				this.ctx.recorder?.onAgentLost(hostId);
+			}
+			void agent.close();
+			if (session?.id === sessionId && session.status === "active") {
+				this.announceDisconnected(hostId, sessionId);
+			}
+			throw error;
+		}
+	}
+
+	private receiveAgentOutput(msg: OutputMessage): void {
+		this.broadcaster.broadcastToChannel(msg.channelId, msg);
+		this.ctx.scheduler.onOutput(msg.channelId);
+		this.ctx.chunker.onOutput(msg.channelId, msg.data);
+		this.ctx.recorder?.onOutput(msg.channelId, msg.data);
+	}
+
 	wireAgentEvents(hostId: string, sessionId: string, agent: AgentConnection): void {
 		if (agent instanceof SshAgent) this.recordSshConnection(hostId, agent);
 		const deployedThisSession = agent.deployedThisSession;
@@ -384,11 +521,7 @@ export class AgentConnectionManager {
 					reachedRunningDaemon,
 				);
 			} else if (msg.type === "OUTPUT") {
-				const outputMsg = msg as OutputMessage;
-				this.broadcaster.broadcastToChannel(outputMsg.channelId, outputMsg);
-				this.ctx.scheduler.onOutput(outputMsg.channelId);
-				this.ctx.chunker.onOutput(outputMsg.channelId, outputMsg.data);
-				this.ctx.recorder?.onOutput(outputMsg.channelId, outputMsg.data);
+				this.receiveAgentOutput(msg);
 			} else if (msg.type === "SNAPSHOT_RES") {
 				const res = msg as AgentSnapshotResMessage;
 				this.ctx.scheduler.onSnapshotResponse(res.channelId);
@@ -509,9 +642,14 @@ export class AgentConnectionManager {
 			}
 
 			const host = this.ctx.metaDal.getHost(hostId);
-			if (host?.type === "ssh") {
+			if (
+				host?.type === "ssh" ||
+				(agent instanceof SshAgent &&
+					agent.usedRemoteDaemon &&
+					hasLiveHostTerminals(this.ctx, hostId))
+			) {
 				this.announceDisconnected(hostId, session.id);
-				if (!this.ctx.stoppingAgents.has(hostId)) {
+				if (host?.type === "ssh" && !this.ctx.stoppingAgents.has(hostId)) {
 					this.sshMgr.scheduleReconnect(hostId, session.id, 0, Date.now());
 				}
 			} else {

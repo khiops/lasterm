@@ -445,6 +445,7 @@ export class SshAgent extends AgentConnection {
 	 * and where neither says (#755).
 	 */
 	remoteOs: HostOs | null = null;
+	private remoteArch: Host["arch"] = null;
 
 	/**
 	 * Where the agent this connection reached lives on the remote, once the
@@ -598,6 +599,7 @@ export class SshAgent extends AgentConnection {
 		this.reachedThrough = null;
 		this.remoteDaemonUnavailable = null;
 		this.remoteOs = null;
+		this.remoteArch = null;
 		this.authenticatedPeer = undefined;
 		this.keySigner = null;
 		if (!this.host.sshHost) {
@@ -730,6 +732,10 @@ export class SshAgent extends AgentConnection {
 			connectConfig.sock = route.stream;
 		}
 
+		const differentDaemonKey = (fingerprint: string): boolean =>
+			this.expectedDaemonPeer !== undefined &&
+			fingerprint !== "" &&
+			fingerprint !== this.expectedDaemonPeer.fingerprint;
 		connectConfig.hostVerifier = ((key: Buffer) => {
 			const fingerprint = fingerprintOf(key);
 			keyVerification.capturedFingerprint = fingerprint;
@@ -739,6 +745,7 @@ export class SshAgent extends AgentConnection {
 				port,
 			);
 			if (keyVerification.revoked) return false;
+			if (differentDaemonKey(fingerprint)) return false;
 
 			if (sessionTrustedFingerprint && sessionTrustedFingerprint === fingerprint) {
 				// Session-trusted (trust_once): accepted for this hub session, skip TOFU prompt.
@@ -837,6 +844,12 @@ export class SshAgent extends AgentConnection {
 						);
 						return;
 					}
+					if (differentDaemonKey(keyVerification.capturedFingerprint)) {
+						rejectOnce(
+							new Error("This SSH server differs from the one holding the saved terminals."),
+						);
+						return;
+					}
 					if (keyVerification.tofu) {
 						// TOFU rejection — caller will prompt user for first-connect trust decision.
 						rejectOnce(new Error("SSH_TOFU"));
@@ -897,16 +910,6 @@ export class SshAgent extends AgentConnection {
 						rejectOnce(Object.assign(new Error("SSH connect aborted"), { name: "AbortError" }));
 						return;
 					}
-					if (
-						this.expectedDaemonPeer &&
-						keyVerification.capturedFingerprint !== this.expectedDaemonPeer.fingerprint
-					) {
-						rejectOnce(
-							new Error("This SSH server differs from the one holding the saved terminals."),
-						);
-						this.cleanup();
-						return;
-					}
 					this.authenticatedPeer = { username, fingerprint: keyVerification.capturedFingerprint };
 					// Whether the server offers SFTP is asked once, now, beside the
 					// deploy's first commands (#722). An upload waits for the answer, and
@@ -944,6 +947,7 @@ export class SshAgent extends AgentConnection {
 					): void => {
 						const hostOs = os ?? this.host.os;
 						this.remoteOs = hostOs;
+						this.remoteArch = arch;
 						const helloTimeoutMs =
 							(connectTimeoutMs ??
 								(hostOs === "windows" ? WINDOWS_HELLO_TIMEOUT_MS : HELLO_TIMEOUT_MS)) +
@@ -1181,6 +1185,7 @@ export class SshAgent extends AgentConnection {
 									buildAgentCommandForDeployResult(result, this.loggingConfig),
 									result.os,
 									this.daemonBinary(result.remotePath),
+									result.arch ?? this.host.arch,
 								);
 							})
 							.catch((deployErr: unknown) => {
@@ -1301,7 +1306,7 @@ export class SshAgent extends AgentConnection {
 		}
 		const agent = await verifiedRelayAgent(
 			client,
-			{ os: this.remoteOs ?? this.host.os, arch: this.host.arch },
+			{ os: this.remoteOs ?? this.host.os, arch: this.remoteArch ?? this.host.arch },
 			toDeployOptions(options, this.host, this.host.sshHost ?? this.host.label),
 		);
 		return agent.kind === "verified" && this.sshConnection === client ? agent.path : null;

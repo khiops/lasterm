@@ -1005,15 +1005,27 @@ export class SessionManager {
 		// A restart asked for is someone acting on its host, which reconnects
 		// it if they had disconnected it (#648).
 		const restartHostId = this.ctx.metaDal.getChannelWithHost(channelId)?.hostId;
-		// A SPAWN, or another restart, is already starting it: a second start of
-		// one terminal is what two windows following the setting would race to
-		// (#592). Claimed for the length of this one, as a SPAWN claims it.
 		if (this.ctx.startingChannels.has(channelId)) return false;
 		if (restartHostId !== undefined) {
 			const host = this.ctx.metaDal.getHost(restartHostId);
-			if (host !== undefined && !this.prepareTerminalTransport(host)) return "busy";
 			this.userActsOnHost(restartHostId, true);
+			if (host !== undefined) {
+				// The inventory must decide whether the old run still exists before
+				// this restart claims the channel and chooses whether to destroy it.
+				const recovery = this.reachHeldDaemonForTerminal(host, requestingClientId);
+				if (recovery !== undefined) {
+					if (!(await recovery)) return false;
+					if (this.ctx.metaDal.getChannelWithHost(channelId)?.hostId !== restartHostId)
+						return false;
+					if (this.hostIsBeingStopped(restartHostId)) return "busy";
+					if (this.isQuitting()) return false;
+				}
+				if (!this.prepareTerminalTransport(host)) return "busy";
+			}
 		}
+		// Two restarts may reach the same host together. Claim the channel
+		// from here through the start, as a SPAWN claims it (#592).
+		if (this.ctx.startingChannels.has(channelId)) return false;
 		this.ctx.startingChannels.add(channelId);
 		let endStart: (() => void) | undefined;
 		try {
@@ -1404,11 +1416,42 @@ export class SessionManager {
 			return null;
 		}
 
-		if (!this.prepareTerminalTransport(host)) {
+		let recoveryFailure: unknown;
+		const recovery = this.reachHeldDaemonForTerminal(host, client, (error) => {
+			recoveryFailure = error;
+		});
+		if (recovery !== undefined) {
+			client.send({ type: "HOST_CONNECTING", hostId } satisfies HostConnectingMessage);
+			if (!(await recovery)) {
+				if (recoveryFailure instanceof AgentRefusedHub) {
+					client.send({
+						type: "ERROR",
+						code: ErrorCode.AGENT_REFUSED_HUB,
+						message: recoveryFailure.message,
+						hostId,
+						...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
+					} satisfies ErrorMessage);
+				} else if (this.ctx.userDisconnectedHosts.has(hostId)) {
+					client.send(
+						hostDisconnectedMessage(
+							hostId,
+							host.label,
+							this.ctx.sessions.get(hostId)?.status ?? "closed",
+							reuseChannelId,
+						),
+					);
+				}
+				return null;
+			}
+		}
+		const stopping = this.hostIsBeingStopped(hostId);
+		if (stopping || !this.prepareTerminalTransport(host)) {
 			client.send({
 				type: "ERROR",
 				code: ErrorCode.HOST_BUSY,
-				message: "Finish the current activity on this host before opening another terminal.",
+				message: stopping
+					? "This host's agent is being stopped."
+					: "Finish the current activity on this host before opening another terminal.",
 				hostId,
 				...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
 			});
@@ -3854,6 +3897,22 @@ export class SessionManager {
 		}
 	}
 
+	/** Resolve held terminals before a start decides which connection it needs. */
+	private reachHeldDaemonForTerminal(
+		host: Host,
+		requester?: string | WsClient,
+		onFailure?: (error: unknown) => void,
+	): Promise<boolean> | undefined {
+		if (
+			host.type !== "ssh" ||
+			!holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id)) ||
+			(this.ctx.agents.get(host.id)?.connected === true && !this.ctx.acquisitions.has(host.id))
+		) {
+			return undefined;
+		}
+		return this.reachHostOnRequest(host.id, host, requester, onFailure);
+	}
+
 	/** Once no terminal needs its daemon, the next start uses the saved transport. */
 	private prepareTerminalTransport(host: Host): boolean {
 		const agent = this.ctx.agents.get(host.id);
@@ -3998,7 +4057,7 @@ export class SessionManager {
 	private async reachHostOnRequest(
 		hostId: string,
 		host: Host,
-		clientId: string | undefined,
+		requester: string | WsClient | undefined,
 		onFailure?: (error: unknown) => void,
 		/** Reach the daemon already running there and nothing else (#701). */
 		daemonOnly?: { readonly onHostStored?: (() => void) | undefined },
@@ -4009,7 +4068,7 @@ export class SessionManager {
 		} catch {
 			return false;
 		}
-		const client = this.promptClientFor(clientId);
+		const client = typeof requester === "object" ? requester : this.promptClientFor(requester);
 		// Someone asked: the attempt a lost link had waiting, or under way, gives
 		// way to theirs, which may ask what that one could not.
 		this.cancelReconnect(hostId);
@@ -4090,7 +4149,14 @@ export class SessionManager {
 			// still needs to settle this acquisition and release its waiters.
 			if (acq.state !== "CONNECTING") return false;
 			if (this.ctx.agents.get(hostId) !== agent || !agent.connected) {
-				throw new Error("The agent connection closed while reading its terminals.");
+				const message = "The agent connection closed while reading its terminals.";
+				client.send({
+					type: "ERROR",
+					code: "SSH_CONNECT_FAILED",
+					message,
+					hostId,
+				} satisfies ErrorMessage);
+				throw new Error(message);
 			}
 			if (!adopted) this.lifecycle.reAttachChannels(hostId, session.id, agent);
 			Acq.commit(this.ctx, acq, session);

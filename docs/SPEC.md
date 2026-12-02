@@ -1093,6 +1093,12 @@ and otherwise records no trust for it. A key that changes under a pinned one is 
 reconnect, unless it is the key that host last accepted for that route earlier in the hub run, and a jump host's key
 is never asked about on the way to another host (§ 4.5b).
 
+Recovery of known daemon terminals in the same hub run requires the original SSH account and
+server-key fingerprint (§ 5.5). A key change during an outage leaves the session disconnected,
+even if the new key is trusted for the saved host. Connect reports the identity mismatch
+without offering to approve that key for the held session. The original key must still pass
+the normal trust and revocation checks.
+
 ## 5. Data Flow Diagrams
 
 ### 5.1 Local PTY — Input/Output
@@ -1254,9 +1260,12 @@ in this run, it uses the host's effective daemon setting. An already scheduled a
 still start or finish after five minutes.
 
 A session with terminals kept by a remote daemon in this hub run reconnects to an existing
-daemon under the same authenticated SSH account and server key. The connection fails if that
-daemon cannot be reached. The hub takes up the terminals when it receives the complete list
-within five seconds. An inventory timeout skips reconciliation for that connection.
+daemon under its original SSH account and server-key fingerprint. If that identity or
+daemon cannot be reached, the hub leaves the session disconnected and preserves its terminal
+IDs, cached output and recordings. This applies when the server rotates its key during the
+outage, even if a connection test trusted the new key. The hub takes up the terminals when it
+receives the complete list within five seconds. An inventory timeout skips reconciliation for
+that connection.
 After recovery, once the last kept terminal ends, opening or restarting a terminal uses the
 saved host preference. When a switch to stdio would close a connection still serving a transfer
 or a terminal launch, the hub reports that the host is busy until that work finishes.

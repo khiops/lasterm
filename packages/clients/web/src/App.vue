@@ -103,6 +103,7 @@
 			:host-label="sshPortsHost.label"
 			:connection-action="sshPortsConnectionAction"
 			:unusable-jump="sshPortsJumpUnavailable"
+			:can-focus="sshPortsCanFocus"
 			@close="closeSshPorts"
 		/>
 
@@ -1890,6 +1891,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		if (dialog && !isInModalDialog(event.target)) {
 			event.stopPropagation();
 			event.preventDefault();
+			if (!sshPortsCanFocus()) return;
 			if (event.key === 'Tab') {
 				tabbables(dialog).at(event.shiftKey ? -1 : 0)?.focus();
 			} else if (event.key === 'Escape') {
@@ -2285,10 +2287,15 @@ function onHostContextMenu(payload: { hostId: string; event: MouseEvent }): void
 	};
 }
 
+function sshPortsCanFocus(): boolean {
+	return !closeDialogObscured.value && desktopCloseAttempt.value === null;
+}
+
 function closeSshPorts(): void {
 	const id = sshPortsHostId.value;
 	sshPortsHostId.value = null;
 	void nextTick(() => {
+		if (!sshPortsCanFocus()) return;
 		const badge = [...document.querySelectorAll<HTMLElement>('.badge-wrapper[data-host-id]')]
 			.find((element) => element.dataset.hostId === id);
 		(badge ?? document.querySelector<HTMLElement>('.add-host-btn'))?.focus();

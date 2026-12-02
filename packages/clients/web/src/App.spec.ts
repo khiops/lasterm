@@ -2668,6 +2668,37 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	expect(document.activeElement).toBe(badge);
 });
 
+it("keeps SSH Ports behind a password prompt when the menu action arrives late", async () => {
+	const { hub } = await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: BRAVO.id,
+		promptType: "password",
+		message: "Password for bravo",
+		promptId: "ssh-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	const password = document.querySelector('.apd-card input[type="password"]');
+	expect(password).not.toBeNull();
+	expect(document.activeElement).toBe(password);
+
+	await click("SSH Ports…");
+	expect(dialogs()).toContain("SSH Ports · bravo");
+	expect(document.activeElement).toBe(password);
+	await press("Tab", {}, document.body);
+	expect(document.activeElement).toBe(password);
+
+	await press("Escape");
+	await press("Tab", {}, document.body);
+	expect(document.activeElement).toBe(button("Add port"));
+});
+
 it("keeps a native close request pending while the SSH password prompt has focus", async () => {
 	const listeners = new Map<string, tauriEvent.EventCallback<unknown>>();
 	const listen = vi.mocked(tauriEvent.listen).mockImplementation(async (event, handler) => {

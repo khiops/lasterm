@@ -18,6 +18,8 @@ export function useModalFocus(options: {
 	close: () => void;
 	/** Where the keyboard lands on open, when not the first control. */
 	initial?: () => HTMLElement | null;
+	/** Whether the dialog can take focus when its deferred initial focus runs. */
+	canFocus?: () => boolean;
 	/** Where it goes on close when what it came from is gone: a deleted item's button. */
 	fallback?: () => HTMLElement | null;
 }): { onKeydown: (event: KeyboardEvent) => void } {
@@ -30,6 +32,7 @@ export function useModalFocus(options: {
 				const active = document.activeElement;
 				returnTo = active instanceof HTMLElement && active !== document.body ? active : null;
 				void nextTick(() => {
+					if (options.canFocus?.() === false) return;
 					(options.initial?.() ?? firstTabbable(options.root.value))?.focus();
 				});
 				return;

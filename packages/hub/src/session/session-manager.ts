@@ -1007,7 +1007,7 @@ export class SessionManager {
 		const restartHostId = this.ctx.metaDal.getChannelWithHost(channelId)?.hostId;
 		if (this.ctx.startingChannels.has(channelId)) return false;
 		if (restartHostId !== undefined) {
-			const host = this.ctx.metaDal.getHost(restartHostId);
+			let host = this.ctx.metaDal.getHost(restartHostId);
 			this.userActsOnHost(restartHostId, true);
 			if (host !== undefined) {
 				// The inventory must decide whether the old run still exists before
@@ -1019,6 +1019,9 @@ export class SessionManager {
 						return false;
 					if (this.hostIsBeingStopped(restartHostId)) return "busy";
 					if (this.isQuitting()) return false;
+					const currentHost = this.ctx.metaDal.getHost(restartHostId);
+					if (currentHost === undefined || !sameSshTarget(host, currentHost)) return false;
+					host = currentHost;
 				}
 				if (!this.prepareTerminalTransport(host)) return "busy";
 			}
@@ -1336,8 +1339,8 @@ export class SessionManager {
 			return null;
 		}
 		this.ctx.hubLogger?.log("debug", "handleSpawn: resolvedHostId", { hostId });
-		const host = this.ctx.metaDal.getHost(hostId);
-		if (!host) {
+		const resolvedHost = this.ctx.metaDal.getHost(hostId);
+		if (!resolvedHost) {
 			this.ctx.hubLogger?.log("warn", "handleSpawn: host not found", { hostId });
 			const errorMsg: ErrorMessage = {
 				type: "ERROR",
@@ -1348,6 +1351,7 @@ export class SessionManager {
 			client.send(errorMsg);
 			return null;
 		}
+		let host = resolvedHost;
 
 		this.ctx.hubLogger?.log("debug", "handleSpawn: host found", {
 			hostId,
@@ -1417,12 +1421,21 @@ export class SessionManager {
 		}
 
 		let recoveryFailure: unknown;
-		const recovery = this.reachHeldDaemonForTerminal(host, client, (error) => {
+		let recoveryAnswered = false;
+		const recoveryClient: WsClient = {
+			...client,
+			send: (frame) => {
+				if (frame.type === "ERROR") recoveryAnswered = true;
+				client.send(frame);
+			},
+		};
+		const recovery = this.reachHeldDaemonForTerminal(host, recoveryClient, (error) => {
 			recoveryFailure = error;
 		});
 		if (recovery !== undefined) {
 			client.send({ type: "HOST_CONNECTING", hostId } satisfies HostConnectingMessage);
 			if (!(await recovery)) {
+				if (recoveryAnswered) return null;
 				if (recoveryFailure instanceof AgentRefusedHub) {
 					client.send({
 						type: "ERROR",
@@ -1440,9 +1453,29 @@ export class SessionManager {
 							reuseChannelId,
 						),
 					);
+				} else {
+					client.send({
+						type: "ERROR",
+						code: sshConnectErrorCode(recoveryFailure),
+						message:
+							recoveryFailure instanceof Error ? recoveryFailure.message : "SSH connection failed",
+						hostId,
+						...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
+					} satisfies ErrorMessage);
 				}
 				return null;
 			}
+			const currentHost = this.ctx.metaDal.getHost(hostId);
+			if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
+				client.send({
+					type: "ERROR",
+					code: "SSH_CONNECT_FAILED",
+					message: "The host changed while connecting. Try opening the terminal again.",
+					hostId,
+				} satisfies ErrorMessage);
+				return null;
+			}
+			host = currentHost;
 		}
 		const stopping = this.hostIsBeingStopped(hostId);
 		if (stopping || !this.prepareTerminalTransport(host)) {
@@ -3905,12 +3938,16 @@ export class SessionManager {
 	): Promise<boolean> | undefined {
 		if (
 			host.type !== "ssh" ||
-			!holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id)) ||
-			(this.ctx.agents.get(host.id)?.connected === true && !this.ctx.acquisitions.has(host.id))
+			(this.ctx.agents.get(host.id)?.connected === true && !this.ctx.acquisitions.has(host.id)) ||
+			!holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id))
 		) {
 			return undefined;
 		}
-		return this.reachHostOnRequest(host.id, host, requester, onFailure);
+		return this.reachHostOnRequest(host.id, host, requester, onFailure).then(async (reached) => {
+			// A completed list can arrange for an outdated daemon to be replaced.
+			if (reached && this.retirement.isUnderWay(host.id)) await this.retirement.settled(host.id);
+			return reached;
+		});
 	}
 
 	/** Once no terminal needs its daemon, the next start uses the saved transport. */
@@ -4185,8 +4222,16 @@ export class SessionManager {
 				}
 			}
 			if (this.ctx.acquisitions.get(hostId) === acq) {
-				this.settleFailedConnect(hostId, session, neverConnected);
-				this.failConnectingAcq(acq, err, lease, () => this.holdsHost(hostId));
+				try {
+					this.settleFailedConnect(hostId, session, neverConnected);
+				} catch (cause) {
+					this.ctx.hubLogger?.log("error", "Could not save the session after a failed connection", {
+						hostId,
+						cause: String(cause),
+					});
+				} finally {
+					this.failConnectingAcq(acq, err, lease, () => this.holdsHost(hostId));
+				}
 			}
 			onFailure?.(err);
 			return false;
@@ -4775,6 +4820,13 @@ async function closeAgentWithTimeout(agent: import("./agent-connection.js").Agen
  */
 function sameDestination(then: Host, now: Host): boolean {
 	return (
+		sameSshTarget(then, now) && then.os === now.os && then.sshRemoteDaemon === now.sshRemoteDaemon
+	);
+}
+
+function sameSshTarget(then: Host, now: Host): boolean {
+	return (
+		then.type === now.type &&
 		then.sshHost === now.sshHost &&
 		then.sshPort === now.sshPort &&
 		then.sshUser === now.sshUser &&
@@ -4782,8 +4834,6 @@ function sameDestination(then: Host, now: Host): boolean {
 		then.sshProxyHostId === now.sshProxyHostId &&
 		then.sshProxySpec === now.sshProxySpec &&
 		then.sshProxyUser === now.sshProxyUser &&
-		then.sshProxyPort === now.sshProxyPort &&
-		then.os === now.os &&
-		then.sshRemoteDaemon === now.sshRemoteDaemon
+		then.sshProxyPort === now.sshProxyPort
 	);
 }

@@ -1255,7 +1255,8 @@ still start or finish after five minutes.
 
 A session with terminals kept by a remote daemon in this hub run reconnects to an existing
 daemon under the same authenticated SSH account and server key. The connection fails if that
-daemon cannot be reached. The hub takes up the terminals when it receives the complete list.
+daemon cannot be reached. The hub takes up the terminals when it receives the complete list
+within five seconds. An inventory timeout skips reconciliation for that connection.
 After recovery, once the last kept terminal ends, opening or restarting a terminal uses the
 saved host preference. Disconnect can cancel a pending recovery, leaving the original session
 disconnected and its terminals available for another Connect.

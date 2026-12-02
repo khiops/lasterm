@@ -1074,6 +1074,8 @@ export interface AgentBinaryVerifyMessage {
 	mismatch: boolean;
 	/** Previous pinned SHA256 (only when mismatch=true) */
 	pinnedSha256?: string;
+	/** SHA256 shown by the preceding approval, when the binary found now differs from it. */
+	previousSha256?: string;
 }
 
 /** Client → Hub: user's trust decision for an unknown remote agent binary. */

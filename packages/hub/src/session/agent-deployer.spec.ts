@@ -2855,6 +2855,7 @@ describe("deployAgentIfNeeded — agent already present", () => {
 
 		expect(error).toBeInstanceOf(AgentBinaryDecisionNeeded);
 		expect((error as AgentBinaryDecisionNeeded).remoteSha256).toBe(REMOTE_SHA_DIFFERENT);
+		expect((error as AgentBinaryDecisionNeeded).previousSha256).toBe("sha256-of-what-was-shown");
 	});
 
 	it.each([

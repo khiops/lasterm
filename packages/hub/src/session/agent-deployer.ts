@@ -66,6 +66,7 @@ export type BinaryVerifyPromptFn = (
 	arch: HostArch,
 	mismatch: boolean,
 	pinnedSha256?: string,
+	previousSha256?: string,
 ) => Promise<"trust_permanent" | "trust_once" | "reject">;
 
 export type AgentBinaryFetcher = (options: FetchAgentBinaryOptions) => Promise<string>;
@@ -86,6 +87,7 @@ export class AgentBinaryDecisionNeeded extends Error {
 	readonly arch: HostArch;
 	readonly mismatch: boolean;
 	readonly pinnedSha256?: string;
+	readonly previousSha256?: string;
 
 	constructor(facts: {
 		hostId: string;
@@ -96,6 +98,7 @@ export class AgentBinaryDecisionNeeded extends Error {
 		arch: HostArch;
 		mismatch: boolean;
 		pinnedSha256?: string;
+		previousSha256?: string;
 	}) {
 		super(
 			`The remote agent at ${facts.remotePath} (sha256: ${facts.remoteSha256}) needs a decision.`,
@@ -109,6 +112,7 @@ export class AgentBinaryDecisionNeeded extends Error {
 		this.arch = facts.arch;
 		this.mismatch = facts.mismatch;
 		if (facts.pinnedSha256 !== undefined) this.pinnedSha256 = facts.pinnedSha256;
+		if (facts.previousSha256 !== undefined) this.previousSha256 = facts.previousSha256;
 	}
 }
 
@@ -1220,6 +1224,7 @@ export async function deployAgentIfNeeded(
 			arch,
 			mismatch: pinnedSha256 != null && pinnedSha256 !== remoteSha,
 			...(pinnedSha256 != null ? { pinnedSha256 } : {}),
+			...(approvedSha256 && approvedSha256 !== remoteSha ? { previousSha256: approvedSha256 } : {}),
 		});
 	}
 

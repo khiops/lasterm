@@ -857,7 +857,29 @@ describe("Connect (#648)", { timeout: 20_000 }, () => {
 			h.heard.filter((m) => m.type === "AGENT_BINARY_VERIFY") as unknown as Array<{
 				promptId: string;
 				remoteSha256: string;
+				mismatch: boolean;
+				pinnedSha256?: string;
+				previousSha256?: string;
 			}>;
+		let transportsClosed = 0;
+		const originalEmit = SshAgent.prototype.emit;
+		const emit = vi.spyOn(SshAgent.prototype, "emit").mockImplementation(function (
+			this: SshAgent,
+			event: string | symbol,
+			...args: unknown[]
+		) {
+			if (event === "close") transportsClosed++;
+			return originalEmit.call(this, event, ...args);
+		});
+		cleanups.push(() => emit.mockRestore());
+		const closedAtBinaryPrompt: number[] = [];
+		const send = h.window.send;
+		h.window.send = (message) => {
+			if (message.type === "AGENT_BINARY_VERIFY") {
+				closedAtBinaryPrompt.push(transportsClosed);
+			}
+			send(message);
+		};
 
 		const outcome = h.sm.connectHost(h.host.id, { clientId: h.window.id });
 		if (outcome.kind !== "connecting") throw new Error(outcome.kind);
@@ -866,6 +888,8 @@ describe("Connect (#648)", { timeout: 20_000 }, () => {
 		h.sm.handleHostVerifyResponse(hostQuestion.promptId, "trust_once", h.window.id);
 		await until("the first binary question", () => binaryQuestions().length === 1);
 		expect(binaryQuestions()[0]?.remoteSha256).toBe(first);
+		// The host-key dial closed first; each binary question follows its own dial's close.
+		expect(closedAtBinaryPrompt).toEqual([2]);
 
 		// The resumed dial finds a different binary, which the saved pin already
 		// trusts. Only the digest shown in this question may authorise this dial.
@@ -873,7 +897,13 @@ describe("Connect (#648)", { timeout: 20_000 }, () => {
 		h.ctx.metaDal.updateHostAgentSha256(h.host.id, second);
 		h.sm.handleAgentVerifyResponse(binaryQuestions()[0]?.promptId ?? "", "trust_once", h.window.id);
 		await until("the changed binary is asked about again", () => binaryQuestions().length === 2);
-		expect(binaryQuestions()[1]?.remoteSha256).toBe(second);
+		expect(closedAtBinaryPrompt).toEqual([2, 3]);
+		expect(binaryQuestions()[1]).toMatchObject({
+			remoteSha256: second,
+			previousSha256: first,
+			pinnedSha256: second,
+			mismatch: false,
+		});
 		h.sm.handleAgentVerifyResponse(binaryQuestions()[1]?.promptId ?? "", "trust_once", h.window.id);
 
 		await expect(outcome.done).resolves.toBe(true);

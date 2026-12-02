@@ -4262,6 +4262,7 @@ export class SessionManager {
 			found.arch,
 			found.mismatch,
 			found.pinnedSha256,
+			found.previousSha256,
 		);
 		// Cancelled, as a Disconnect does: the question was withdrawn, and
 		// whoever started this answers it (#1034).

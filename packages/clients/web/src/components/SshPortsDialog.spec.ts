@@ -47,9 +47,11 @@ it("manages and copies the selected host's rules", async () => {
 
 	async function click(label: string): Promise<void> {
 		const button = [...document.querySelectorAll<HTMLButtonElement>(".ports-dialog button")].find(
-			(element) => element.textContent?.trim() === label,
+			(element) => element.getAttribute("aria-label") === label,
 		);
 		if (!button || button.disabled) throw new Error(`Unavailable action ${label}`);
+		expect(button.title).toBe(label);
+		expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		button.click();
 		await nextTick();
 	}
@@ -67,6 +69,7 @@ it("manages and copies the selected host's rules", async () => {
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
 	await click("Add port");
 	expect(inputField("Remote address").value).toBe("127.0.0.1");
+	expect(document.activeElement).toBe(inputField("Remote address"));
 	change(inputField("Remote port"), "5522");
 	await nextTick();
 	expect(inputField("Local port").value).toBe("5522");

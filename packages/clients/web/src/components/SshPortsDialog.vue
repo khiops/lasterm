@@ -3,7 +3,18 @@
 		<div class="ports-overlay" @click.self="emit('close')">
 			<section ref="root" class="ports-dialog" role="dialog" aria-modal="true"
 				aria-labelledby="ssh-ports-title" @keydown="onKeydown">
-				<h2 id="ssh-ports-title">SSH Ports · {{ hostLabel }}</h2>
+				<header class="ports-header">
+					<h2 id="ssh-ports-title">SSH Ports · {{ hostLabel }}</h2>
+					<div class="ports-actions">
+						<button class="btn btn-primary" type="button" title="Add port" aria-label="Add port"
+							:disabled="busy || Boolean(draft)" @click="add">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+						</button>
+						<button class="btn" type="button" title="Close" aria-label="Close" @click="emit('close')">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+						</button>
+					</div>
+				</header>
 				<p class="ports-description">
 					Enabled ports can be used by processes on the computer running this hub.
 				</p>
@@ -29,12 +40,27 @@
 							<span class="ports-state" :data-status="rule.status">{{ statuses[rule.status] }}</span>
 						</div>
 						<div class="ports-actions">
-							<button type="button" class="btn btn-secondary" :disabled="busy || rule.status !== 'listening'"
-								@click="copy(rule)">Copy local address</button>
-							<button type="button" class="btn btn-secondary" :disabled="busy || rule.status === 'reconnect_required'"
-								@click="test(rule)">Test connection</button>
-							<button type="button" class="btn btn-secondary" :disabled="busy" @click="edit(rule)">Edit</button>
-							<button type="button" class="btn btn-secondary" :disabled="busy" @click="remove(rule)">Remove</button>
+							<button type="button" class="btn" title="Copy local address" aria-label="Copy local address"
+								:disabled="busy || rule.status !== 'listening'" @click="copy(rule)">
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 4H6a2 2 0 0 0-2 2v10" />
+								</svg>
+							</button>
+							<button type="button" class="btn" title="Test connection" aria-label="Test connection"
+								:disabled="busy || rule.status === 'reconnect_required'" @click="test(rule)">
+								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
+							</button>
+							<button type="button" class="btn" title="Edit" aria-label="Edit" :disabled="busy" @click="edit(rule)">
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="m13.5 6.5 4 4M4 20l5-.9L20 8l-4-4L4.9 15Z" />
+								</svg>
+							</button>
+							<button type="button" class="btn btn-remove" title="Remove" aria-label="Remove" :disabled="busy"
+								@click="remove(rule)">
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6" />
+								</svg>
+							</button>
 						</div>
 						<p v-if="results[rule.id]" class="ports-result" role="status">{{ resultLabel(results[rule.id]!) }}</p>
 					</li>
@@ -42,7 +68,7 @@
 				<form v-if="draft" class="ports-form" @submit.prevent="save">
 					<div class="ports-fields">
 						<label>Remote address
-							<input v-model="draft.remoteHost" required maxlength="254" />
+							<input ref="remoteAddress" v-model="draft.remoteHost" required maxlength="254" />
 						</label>
 						<label>Remote port
 							<input v-model="draft.remotePort" required type="number" min="1" max="65535"
@@ -54,14 +80,14 @@
 						</label>
 					</div>
 					<div class="ports-actions">
-						<button class="btn btn-primary" type="submit" :disabled="busy">Save port</button>
-						<button class="btn btn-secondary" type="button" @click="draft = null">Cancel</button>
+						<button class="btn btn-primary" type="submit" title="Save port" aria-label="Save port" :disabled="busy">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+						</button>
+						<button class="btn" type="button" title="Cancel" aria-label="Cancel" @click="draft = null">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+						</button>
 					</div>
 				</form>
-				<footer class="ports-footer">
-					<button class="btn btn-primary" type="button" :disabled="busy || Boolean(draft)" @click="add">Add port</button>
-					<button class="btn btn-secondary" type="button" @click="emit('close')">Close</button>
-				</footer>
 			</section>
 		</div>
 	</Teleport>
@@ -69,7 +95,7 @@
 
 <script setup lang="ts">
 import type { SshPortInput, SshPortStatus, SshPortTestResult, SshPortView } from "@lasterm/shared";
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { useAuthStore } from "../stores/auth.js";
 import { hubFetch } from "../utils/hub-fetch.js";
@@ -89,6 +115,7 @@ const results = ref<Record<string, SshPortTestResult>>({});
 const loading = ref(true);
 const busy = ref(false);
 const error = ref("");
+const remoteAddress = ref<HTMLInputElement | null>(null);
 const draft = ref<{
 	id?: string;
 	remoteHost: string;
@@ -96,6 +123,7 @@ const draft = ref<{
 	localPort: string | number;
 	followsRemote: boolean;
 } | null>(null);
+watch(remoteAddress, (input) => input?.focus(), { flush: "post" });
 let disposed = false;
 let refreshTimer: ReturnType<typeof setTimeout>;
 let revision = 0;
@@ -299,15 +327,15 @@ h2 { font-size: 15px; }
 .ports-warning { font-size: 12px; padding: 8px 0; }
 .ports-list { list-style: none; padding: 0; margin: 0; }
 .ports-rule { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--nt-border); }
-.ports-rule-line, .ports-actions, .ports-footer, .ports-fields, .ports-enable {
+.ports-header, .ports-rule-line, .ports-actions, .ports-fields, .ports-enable {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 8px;
 }
+.ports-header { justify-content: space-between; }
 .ports-rule-line code { overflow-wrap: anywhere; }
 .ports-state { font-size: 12px; margin-inline-start: auto; }
-.ports-footer { justify-content: flex-end; }
 .ports-form { display: grid; gap: 12px; }
 .ports-fields { align-items: flex-end; }
 .ports-fields label { display: grid; gap: 4px; font-size: 12px; }
@@ -321,4 +349,31 @@ h2 { font-size: 15px; }
 	width: 100%;
 }
 .ports-fields input[type="number"] { width: 7em; }
+.btn {
+	display: inline-grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--nt-fg);
+	cursor: pointer;
+}
+.btn svg {
+	width: 16px;
+	height: 16px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.btn-primary { background: var(--nt-accent); color: var(--nt-accent-fg); }
+.btn:not(.btn-primary, :disabled):hover { background: var(--nt-tab-hover); }
+.btn-remove:not(:disabled):hover { color: var(--nt-danger); }
+.btn-primary:not(:disabled):hover { box-shadow: inset 0 0 0 1px currentColor; }
+.btn:focus-visible { outline: 2px solid var(--nt-accent); outline-offset: 2px; }
+.btn:disabled { opacity: 0.5; cursor: default; }
 </style>

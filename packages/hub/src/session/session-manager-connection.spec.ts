@@ -976,7 +976,9 @@ it("restores enabled ports with their SSH session", { timeout: 15_000 }, async (
 	expect(renamed.statusCode).toBe(200);
 	await status("listening");
 	const beforeEdit = net.createConnection(port, "127.0.0.1");
-	cleanups.push(() => beforeEdit.destroy());
+	cleanups.push(() => {
+		beforeEdit.destroy();
+	});
 	await once(beforeEdit, "connect");
 	beforeEdit.resume();
 	const routeClosed = once(beforeEdit, "close");

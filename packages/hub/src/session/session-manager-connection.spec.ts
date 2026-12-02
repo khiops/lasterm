@@ -1071,7 +1071,9 @@ it("closes a live forwarded flow and frees its port while the hub shuts down", a
 	const holdClose = new Promise<void>((resolve) => {
 		allowClose = resolve;
 	});
+	let channelClosedAtTeardown: boolean | undefined;
 	const closingAgent = vi.spyOn(agent, "close").mockImplementation(async () => {
+		channelClosedAtTeardown = h.remote.holdingStreamClosed;
 		await holdClose;
 		await close();
 	});
@@ -1084,6 +1086,7 @@ it("closes a live forwarded flow and frees its port while the hub shuts down", a
 		h.sm.beginQuit();
 		shutdown = h.sm.shutdown();
 		await until("shutdown reaches SSH teardown", () => closingAgent.mock.calls.length > 0);
+		expect(channelClosedAtTeardown).toBe(true);
 		expect(agent.connected).toBe(true);
 		await until(
 			"the TCP client closes while the SSH transport is still alive",
@@ -1293,6 +1296,51 @@ it("restores enabled ports with their SSH session", { timeout: 15_000 }, async (
 	});
 	expect(stopped.json()).toMatchObject({ enabled: false, status: "disabled" });
 	await status("disabled");
+});
+
+it("keeps the previous forwarding authority when reconnecting from a terminal", async () => {
+	const h = await hubWith({ daemon: false, os: "linux", windowId: generateId() });
+	await connected(h);
+	const { api, host, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const saved = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(saved.statusCode, saved.body).toBe(201);
+	const expectPort = async (status: string) => {
+		const response = await api.inject({ method: "GET", url });
+		expect(response.json()[0]).toMatchObject({ local_port: port, enabled: true, status });
+	};
+	await vi.waitFor(() => expectPort("listening"));
+	const disconnected = await api.inject({ method: "POST", url: `${host}/disconnect` });
+	expect(disconnected.statusCode, disconnected.body).toBe(200);
+	await until("the original SSH connection is gone", () => agentOf(h) === undefined);
+	const edited = await api.inject({
+		method: "PUT",
+		url: host,
+		payload: { ssh_user: "changed-account" },
+	});
+	expect(edited.statusCode, edited.body).toBe(200);
+	const resumed = await api.inject({
+		method: "POST",
+		url: `${host}/connect`,
+		payload: { client_id: h.window.id, resume_terminal: true },
+	});
+	expect(resumed.statusCode, resumed.body).toBe(202);
+	await until(
+		"the terminal reconnect obtains its SSH transport",
+		() => agentOf(h)?.authenticatedPeer?.username === "changed-account",
+	);
+	await expectPort("reconnect_required");
+	const accepted = await api.inject({
+		method: "POST",
+		url: `${host}/reconnect`,
+		payload: { client_id: h.window.id },
+	});
+	expect(accepted.statusCode, accepted.body).toBe(202);
+	await vi.waitFor(() => expectPort("listening"));
 });
 
 it("keeps ports suspended when a Connect retry uses a route saved after the request", async () => {

@@ -564,9 +564,12 @@ export const useHostsStore = defineStore("hosts", () => {
 	 */
 	function connectHost(
 		hostId: string,
-		options: { readonly daemonOnly?: boolean } = {},
+		options: { readonly daemonOnly?: boolean; readonly resumeTerminal?: boolean } = {},
 	): Promise<HostConnectionAnswer> {
-		return postHostConnection(hostId, "connect", options.daemonOnly ? { daemon_only: true } : {});
+		return postHostConnection(hostId, "connect", {
+			...(options.daemonOnly && { daemon_only: true }),
+			...(options.resumeTerminal && { resume_terminal: true }),
+		});
 	}
 
 	/** Close the host's connection and open it again; `force` ends what that ends (#648). */

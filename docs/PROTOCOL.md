@@ -2674,6 +2674,11 @@ saved enable choice. Invalid fields return 400, an absent host or rule returns
 404, a Local host returns 409, and a port claimed by another enabled rule returns
 409 with `SSH_PORT_CLAIMED`. The hub binds only to `127.0.0.1`.
 
+The terminal's Reconnect banner sends `resume_terminal: true` in the
+`POST /api/hosts/:id/connect` body when it needs to connect a disconnected
+host before attaching. This preserves the saved forwarding authority.
+`resume_terminal` is optional and must be a boolean when supplied.
+
 Test accepts an empty JSON object or a request without a body and Content-Type.
 Its response has `result` (`connected`, `failed`, or `unavailable`),
 `checked_at` as a UTC ISO timestamp, and an optional `diagnostic`.

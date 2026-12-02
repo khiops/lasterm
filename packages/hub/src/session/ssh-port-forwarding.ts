@@ -1,4 +1,5 @@
 import { createServer, type Server, type Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
 	Host,
 	SshPortInput,
@@ -6,10 +7,13 @@ import type {
 	SshPortTestResult,
 	SshPortView,
 } from "@lasterm/shared";
+import type { ClientChannel } from "ssh2";
 import type { MetaDAL } from "../storage/meta.js";
 import type { SshPortRule } from "../storage/ssh-ports-dal.js";
 import { type SshAgent, SshTcpOpenError } from "./ssh-agent.js";
 import { savedForwardingRoute } from "./ssh-port-route.js";
+
+const CHANNEL_CLOSE_TIMEOUT_MS = 1_000;
 
 interface AcceptedTransport {
 	agent: SshAgent;
@@ -23,7 +27,7 @@ interface Binding {
 	status: SshPortStatus;
 	abort: AbortController;
 	server?: Server;
-	flows: Set<Socket>;
+	flows: Map<Socket, ClientChannel | undefined>;
 }
 
 interface HostPorts {
@@ -43,6 +47,7 @@ export class SshPortForwarding {
 	private readonly accepted = new Map<string, AcceptedTransport>();
 	private readonly bindings = new Map<string, Binding>();
 	private readonly closing = new Map<number, Promise<void>>();
+	private readonly closingChannels = new Set<Promise<void>>();
 	private closed = false;
 
 	constructor(
@@ -128,6 +133,17 @@ export class SshPortForwarding {
 		this.accepted.clear();
 		for (const bind of this.bindings.values()) this.retire(bind);
 		await Promise.all(this.closing.values());
+		if (!this.closingChannels.size) return;
+		// Give the peer time to acknowledge channel closure before closing SSH itself.
+		const timeout = new AbortController();
+		try {
+			await Promise.race([
+				Promise.all(this.closingChannels),
+				delay(CHANNEL_CLOSE_TIMEOUT_MS, undefined, { signal: timeout.signal }),
+			]);
+		} finally {
+			timeout.abort();
+		}
 	}
 
 	list(hostId: string): SshPortView[] {
@@ -250,7 +266,7 @@ export class SshPortForwarding {
 				agent: state.ready.agent,
 				status: "starting",
 				abort: new AbortController(),
-				flows: new Set(),
+				flows: new Map(),
 			};
 			this.bindings.set(rule.id, binding);
 			void this.start(binding);
@@ -289,23 +305,32 @@ export class SshPortForwarding {
 		const abort = new AbortController();
 		socket.on("error", () => socket.destroy());
 		socket.once("close", () => {
+			const stream = flows.get(socket);
 			flows.delete(socket);
 			abort.abort();
+			if (stream) this.closeChannel(stream);
 		});
 		try {
 			if (binding.abort.signal.aborted || this.context(rule.host_id).ready?.agent !== agent) {
 				socket.destroy();
 				return;
 			}
-			flows.add(socket);
-			const stream = await agent.openTcpPort(rule.remote_host, rule.remote_port, abort.signal);
+			flows.set(socket, undefined);
+			const stream = await agent.openTcpPort(
+				rule.remote_host,
+				rule.remote_port,
+				AbortSignal.any([binding.abort.signal, abort.signal]),
+			);
 			stream.on("error", () => socket.destroy());
-			stream.once("close", () => socket.destroySoon());
-			socket.once("close", () => stream.destroy());
 			if (socket.destroyed) {
-				stream.destroy();
+				this.closeChannel(stream);
 				return;
 			}
+			flows.set(socket, stream);
+			stream.once("close", () => {
+				if (flows.get(socket) === stream) flows.set(socket, undefined);
+				socket.destroySoon();
+			});
 			socket.pipe(stream).pipe(socket);
 			socket.resume();
 		} catch {
@@ -313,11 +338,22 @@ export class SshPortForwarding {
 		}
 	}
 
+	private closeChannel(stream: ClientChannel): void {
+		const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+		this.closingChannels.add(closed);
+		void closed.then(() => this.closingChannels.delete(closed));
+		stream.destroy();
+	}
+
 	private retire(binding: Binding): void {
 		const { rule, server } = binding;
 		this.bindings.delete(rule.id);
 		binding.abort.abort();
-		for (const socket of binding.flows) socket.destroy();
+		for (const [socket, stream] of binding.flows) {
+			binding.flows.delete(socket);
+			if (stream) this.closeChannel(stream);
+			socket.destroy();
+		}
 		if (!server) return;
 		const closed = new Promise<void>((resolve) => server.close(() => resolve()));
 		this.closing.set(rule.local_port, closed);

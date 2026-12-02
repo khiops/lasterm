@@ -1866,7 +1866,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
 	if (sshPortsHost.value) {
 		const dialog = document.querySelector('.ports-dialog');
-		if (dialog && (!(event.target instanceof Node) || !dialog.contains(event.target))) {
+		if (dialog && !isInModalDialog(event.target)) {
 			event.stopPropagation();
 			event.preventDefault();
 			if (event.key === 'Tab') {

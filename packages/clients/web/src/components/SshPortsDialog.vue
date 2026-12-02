@@ -224,11 +224,13 @@ function toggle(rule: SshPortView, event: Event): void {
 	const control = event.target as HTMLInputElement;
 	const enabled = control.checked;
 	control.checked = rule.enabled;
-	void act(async () => {
-		const response = await check(await request(`/${rule.id}`, "PATCH", { enabled }));
-		const updated = (await response.json()) as SshPortView;
-		if (!disposed) rules.value = rules.value.map((row) => row.id === updated.id ? updated : row);
-	});
+	void act(() => updateRule(rule.id, { enabled }));
+}
+
+async function updateRule(id: string, patch: Partial<SshPortInput>): Promise<void> {
+	const response = await check(await request(`/${id}`, "PATCH", patch));
+	const updated = (await response.json()) as SshPortView;
+	if (!disposed) rules.value = rules.value.map((row) => row.id === id ? updated : row);
 }
 
 function add(): void {
@@ -255,7 +257,7 @@ function save(): void {
 	};
 	void act(async () => {
 		if (entry.id) {
-			await check(await request(`/${entry.id}`, "PATCH", input));
+			await updateRule(entry.id, input);
 			delete results.value[entry.id];
 		} else {
 			await check(await request("", "POST", { ...input, enabled: false }));
@@ -267,6 +269,7 @@ function save(): void {
 function remove(rule: SshPortView): void {
 	void act(async () => {
 		await check(await request(`/${rule.id}`, "DELETE"));
+		if (!disposed) rules.value = rules.value.filter((row) => row.id !== rule.id);
 		delete results.value[rule.id];
 		if (draft.value?.id === rule.id) draft.value = null;
 	});

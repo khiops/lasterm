@@ -207,9 +207,17 @@ export function registerHostConnectionRoutes(
 			act: (hostId, request, body) => {
 				const daemonOnly = readDaemonOnly(body);
 				if (typeof daemonOnly !== "boolean") return daemonOnly;
+				const resumeTerminal = (body as { resume_terminal?: unknown } | null)?.resume_terminal;
+				if (resumeTerminal !== undefined && typeof resumeTerminal !== "boolean") {
+					return { error: "resume_terminal must be true or false." };
+				}
 				return sessionManager.connectHost(hostId, {
 					...(request.clientId !== undefined && { clientId: request.clientId }),
-					...(sessionManager.sshPorts && !daemonOnly && { authorizeSshPorts: true }),
+					...(sessionManager.sshPorts &&
+						!daemonOnly &&
+						!resumeTerminal && {
+							authorizeSshPorts: true,
+						}),
 					...(daemonOnly && {
 						daemonOnly: true,
 						// Yes stored once its daemon answered: every window reads it again.

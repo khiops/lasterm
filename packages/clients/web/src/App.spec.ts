@@ -2626,6 +2626,33 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	await press("r", { alt: true });
 	await press("r", { alt: true }, document.body);
 	expect(searchShortcut).toHaveBeenCalledTimes(1);
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: ALPHA.id,
+		promptType: "password",
+		message: "Password for another connection",
+		promptId: "ssh-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	const password = document.querySelector<HTMLInputElement>('.apd-card input[type="password"]');
+	expect(password).not.toBeNull();
+	expect(document.activeElement).toBe(password);
+	if (!password) throw new Error("Missing SSH password prompt.");
+	password.value = "fixture-password";
+	password.dispatchEvent(new Event("input", { bubbles: true }));
+	await press("Enter");
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([
+		{
+			type: "AUTH_PROMPT_RESPONSE",
+			hostId: ALPHA.id,
+			promptId: "ssh-password",
+			deliveryEpoch: 1,
+			secret: "fixture-password",
+			rememberSession: false,
+		},
+	]);
+	expect(dialogs()).toContain("SSH Ports · bravo");
 	await click("Close", document.querySelector(".ports-dialog") ?? document);
 	expect(document.activeElement).toBe(badge);
 });

@@ -73,6 +73,29 @@ it("manages and copies the selected host's rules", async () => {
 		field.value = value;
 		field.dispatchEvent(new Event("input", { bubbles: true }));
 	};
+	async function beforeListReturns(
+		action: () => void | Promise<void>,
+		verify: () => void | Promise<void>,
+	) {
+		let notifyRead!: () => void;
+		let releaseRead!: () => void;
+		const started = new Promise<void>((resolve) => {
+			notifyRead = resolve;
+		});
+		const finished = new Promise<void>((resolve) => {
+			releaseRead = resolve;
+		});
+		heldList = { reached: notifyRead, wait: finished };
+		try {
+			await action();
+			await started;
+			await nextTick();
+			await verify();
+		} finally {
+			heldList = undefined;
+			releaseRead();
+		}
+	}
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
 	await click("Add port");
 	expect(inputField("Remote address").value).toBe("127.0.0.1");
@@ -108,39 +131,39 @@ it("manages and copies the selected host's rules", async () => {
 	expect(clipboard).toHaveBeenCalledWith("127.0.0.1:9000");
 	await click("Edit");
 	change(inputField("Remote address"), "service.example");
-	document
-		.querySelector("form")
-		?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+	change(inputField("Local port"), "9001");
+	await beforeListReturns(
+		() => click("Save port"),
+		async () => {
+			await click("Copy local address");
+			expect(clipboard).toHaveBeenLastCalledWith("127.0.0.1:9001");
+		},
+	);
 	await vi.waitFor(() => expect(document.body.textContent).toContain("service.example:7070"));
 	expect(writes[2]?.body).toEqual({
-		local_port: 9000,
+		local_port: 9001,
 		remote_host: "service.example",
 		remote_port: 7070,
 	});
-	let listStarted!: () => void;
-	const readStarted = new Promise<void>((resolve) => {
-		listStarted = resolve;
-	});
-	let finishList!: () => void;
-	const finishRead = new Promise<void>((resolve) => {
-		finishList = resolve;
-	});
-	heldList = { reached: listStarted, wait: finishRead };
-	try {
-		enablePort?.click();
-		await readStarted;
-		await nextTick();
-		expect(
-			row?.querySelector<HTMLButtonElement>('button[aria-label="Copy local address"]')?.disabled,
-		).toBe(true);
-		expect(row?.querySelector("[data-status]")?.textContent).toBe("Disabled");
-	} finally {
-		heldList = undefined;
-		finishList();
-	}
+	await beforeListReturns(
+		() => enablePort?.click(),
+		() => {
+			expect(
+				row?.querySelector<HTMLButtonElement>('button[aria-label="Copy local address"]')?.disabled,
+			).toBe(true);
+			expect(row?.querySelector("[data-status]")?.textContent).toBe("Disabled");
+		},
+	);
+	enablePort?.click();
+	await vi.waitFor(() =>
+		expect(row?.querySelector("[data-status]")?.textContent).toBe("Listening"),
+	);
 	await click("Edit");
-	await click("Remove");
+	await beforeListReturns(
+		() => click("Remove"),
+		() => expect(document.querySelector('button[aria-label="Copy local address"]')).toBeNull(),
+	);
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
 	expect(document.querySelector(".ports-form")).toBeNull();
-	expect(writes[4]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
+	expect(writes[5]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
 });

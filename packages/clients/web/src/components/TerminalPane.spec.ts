@@ -4316,7 +4316,7 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 		);
 	});
 
-	it("connects that host on its Reconnect, before attaching", async () => {
+	it("connects that host on its Reconnect without reauthorizing forwarding, before attaching", async () => {
 		await openLive();
 		useHostsStore().setDisconnectedByUser([HOST]);
 		await settle();
@@ -4327,7 +4327,7 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 
 		button("Reconnect")?.click();
 		await settle();
-		expect(connect).toHaveBeenCalledWith(HOST);
+		expect(connect).toHaveBeenCalledWith(HOST, { resumeTerminal: true });
 		expect(attaches()).toHaveLength(1);
 
 		connected({ ok: true, status: 200, body: {} });

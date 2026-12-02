@@ -56,7 +56,9 @@ account, or effective bastion stops forwarding. If any ports were listening,
 Lasterm shows one notice for that host. **SSH Ports…** shows **Reconnect
 required** until an explicit new connection to the changed route succeeds.
 Choose **Connect** if the host is disconnected, or **Reconnect** if it already
-has a connection. Correct an unusable bastion first. A connection refused to
+has a connection, using the host's controls. The terminal's **Reconnect** banner
+resumes the terminal and preserves the saved forwarding authority. Correct an
+unusable bastion first. A connection refused to
 preserve held daemon terminals leaves the ports suspended. Restoring the prior
 SSH route can recover those terminals.
 

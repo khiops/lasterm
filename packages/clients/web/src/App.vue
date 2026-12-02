@@ -83,6 +83,7 @@
 			:y="hostContextMenu?.y ?? 0"
 			@close="hostContextMenu = null"
 			@edit="onEditHost"
+			@ssh-ports="sshPortsHostId = $event"
 			@delete="onDeleteHost"
 			@connect="onConnectHost"
 			@reconnect="onReconnectHost"
@@ -91,6 +92,15 @@
 			@keep-agent="onKeepAgent"
 			@replace-agent="onReplaceAgent"
 			@new-group="onNewGroupForHost"
+		/>
+		<SshPortsDialog
+			v-if="sshPortsHost"
+			:key="sshPortsHost.id"
+			:host-id="sshPortsHost.id"
+			:host-label="sshPortsHost.label"
+			:connection-action="sshPortsConnectionAction"
+			:unusable-jump="sshPortsJumpUnavailable"
+			@close="closeSshPorts"
 		/>
 
 		<GroupContextMenu
@@ -441,6 +451,7 @@ import GroupActionDialog from './components/GroupActionDialog.vue';
 import GroupContextMenu from './components/GroupContextMenu.vue';
 import { stopAgentWithConsent } from './utils/stop-agent.js';
 import HostContextMenu from './components/HostContextMenu.vue';
+import SshPortsDialog from './components/SshPortsDialog.vue';
 import HostKeyWarning from './components/HostKeyWarning.vue';
 import HostModal from './components/HostModal.vue';
 import HostRail from './components/HostRail.vue';
@@ -1070,6 +1081,21 @@ const hostContextMenu = ref<{
 	x: number;
 	y: number;
 } | null>(null);
+const sshPortsHostId = ref<string | null>(null);
+const sshPortsHost = computed(() => hostsStore.hosts.find(
+	(host) => host.id === sshPortsHostId.value && host.type === 'ssh',
+));
+const sshPortsConnectionAction = computed(() => {
+	const status = hostsStore.getHostStatus(sshPortsHostId.value ?? '');
+	return status === 'offline' || status === 'disconnected' ? 'Connect' : 'Reconnect';
+});
+const sshPortsJumpUnavailable = computed(() => {
+	const jumpId = sshPortsHost.value?.sshProxyHostId;
+	return Boolean(jumpId && !hostsStore.hosts.some((host) => host.id === jumpId && host.type === 'ssh'));
+});
+watch(sshPortsHost, (host) => {
+	if (host === undefined && sshPortsHostId.value !== null) closeSshPorts();
+});
 const groupContextMenu = ref<{
 	groupId: string;
 	groupName: string;
@@ -1832,6 +1858,12 @@ function isPtyFocused(): boolean {
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
+	if (sshPortsHost.value) {
+		if (shortcut !== null || (event.ctrlKey && event.shiftKey && /^[1-9]$/.test(event.code.slice(-1)))) {
+			event.preventDefault();
+		}
+		return;
+	}
 	if (shortcut !== null) {
 		event.preventDefault();
 		// A modal dialog keeps the keyboard: nothing takes it behind the dialog (#637).
@@ -2214,6 +2246,16 @@ function onHostContextMenu(payload: { hostId: string; event: MouseEvent }): void
 		x: payload.event.clientX,
 		y: payload.event.clientY,
 	};
+}
+
+function closeSshPorts(): void {
+	const id = sshPortsHostId.value;
+	sshPortsHostId.value = null;
+	void nextTick(() => {
+		const badge = [...document.querySelectorAll<HTMLElement>('.badge-wrapper[data-host-id]')]
+			.find((element) => element.dataset.hostId === id);
+		(badge ?? document.querySelector<HTMLElement>('.add-host-btn'))?.focus();
+	});
 }
 
 /**

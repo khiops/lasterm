@@ -33,6 +33,38 @@ The hub uploads the agent over SFTP where the server offers it (`Subsystem sftp 
 and over an exec channel otherwise (#722), with the same checks before anything runs it. Nothing
 requires SFTP; a host without it shows a note in its status.
 
+## SSH Ports
+
+Open **SSH Ports…** from a saved SSH host's menu to reach a service from this
+computer over the existing SSH connection. Add a rule with the destination as
+seen from the remote host. The remote address defaults to `127.0.0.1` and the
+local port defaults to the entered remote port. Turn on **Enabled** to start a
+rule. When the host is connected the hub opens the port immediately. Otherwise
+it opens on a connection to the saved route. Copy the local address from a
+listening rule and use it in the local client.
+
+The hub listens at IPv4 `127.0.0.1` only. Processes on the computer running the
+hub can reach the listener. The SSH server can limit TCP forwarding with
+`AllowTcpForwarding` or `PermitOpen`. **Listening** describes the local port.
+**Test connection** makes one TCP attempt to the saved destination and displays
+its result and time. A successful result confirms the TCP connection opened.
+
+A temporary SSH outage ends the forwarded TCP streams. Lasterm reopens enabled
+ports on the same local addresses when it reconnects on the same SSH route.
+Clients can then make fresh TCP connections. A change to the SSH address,
+account, or effective bastion stops forwarding. If any ports were listening,
+Lasterm shows one notice for that host. **SSH Ports…** shows **Reconnect
+required** until an explicit new connection to the changed route succeeds.
+Choose **Connect** if the host is disconnected, or **Reconnect** if it already
+has a connection. Correct an unusable bastion first. A connection refused to
+preserve held daemon terminals leaves the ports suspended. Restoring the prior
+SSH route can recover those terminals.
+
+Unchecking **Enabled**, removing the rule, or disconnecting the host closes the
+associated streams. Enabled rules keep their local port reserved against other
+Lasterm rules while disconnected. If another application occupies the port,
+free the port and toggle the rule off and on, or edit the local port.
+
 ## Keeping the agent running (#79)
 
 A POSIX host that keeps its agent running as a daemon is reached through a `direct-streamlocal`

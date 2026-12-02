@@ -2576,6 +2576,49 @@ describe("keeping the agent left on a host, from its menu (#701)", () => {
 	});
 });
 
+it("opens SSH ports for the host that owns the menu", async () => {
+	const root = `/api/hosts/${BRAVO.id}/ssh-ports`;
+	const row = {
+		id: "rule",
+		enabled: true,
+		local_port: 5522,
+		remote_host: "localhost",
+		remote_port: 8080,
+		status: "listening",
+	};
+	const { hub } = await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: {
+			[`GET ${root}`]: () => json([row]),
+			[`POST ${root}/rule/test`]: () =>
+				json({
+					result: "failed",
+					diagnostic: "destination_failed",
+					checked_at: "2026-12-01T10:00:00Z",
+				}),
+		},
+	});
+	useHostsStore().selectHost(ALPHA.id);
+	await settle();
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	await click("SSH Ports…");
+	expect(dialogs()).toContain("SSH Ports · bravo");
+	expect(useHostsStore().selectedHostId).toBe(ALPHA.id);
+	expect(document.querySelector(".ports-list")?.textContent).toContain("127.0.0.1:5522");
+	expect(document.querySelector(".ports-list")?.textContent).toContain("localhost:8080");
+	await click("Test connection");
+	expect(document.querySelector(".ports-result")?.textContent).toContain(
+		"Destination connection failed",
+	);
+	expect(document.querySelector("[data-status='listening']")).not.toBeNull();
+	const before = hub.sent.filter((msg) => msg.type === "SPAWN").length;
+	await press("1", { ctrl: true, shift: true, code: "Digit1" }, document.body);
+	expect(hub.sent.filter((msg) => msg.type === "SPAWN")).toHaveLength(before);
+	await click("Close", document.querySelector(".ports-dialog") ?? document);
+	expect(document.activeElement).toBe(badge);
+});
+
 describe("updating an older agent, from the host's menu (#1185)", () => {
 	const PI: HostRow = {
 		id: "01HZZZZZZZZZZZZZZZZZZZZP01",

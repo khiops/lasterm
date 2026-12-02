@@ -1,0 +1,106 @@
+import type { SshPortView } from "@lasterm/shared";
+import { createPinia } from "pinia";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { createApp, h, nextTick } from "vue";
+import { hubFetch } from "../utils/hub-fetch.js";
+import SshPortsDialog from "./SshPortsDialog.vue";
+
+vi.mock("../utils/hub-fetch.js", () => ({ hubFetch: vi.fn() }));
+
+it("manages and copies the selected host's rules", async () => {
+	const root = document.createElement("div");
+	document.body.append(root);
+	const writes: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
+	let saved: SshPortView | undefined;
+	vi.mocked(hubFetch).mockImplementation(async (url, init) => {
+		const path = new URL(String(url), "http://localhost").pathname;
+		const method = init?.method ?? "GET";
+		if (method === "GET") return Response.json(saved ? [saved] : []);
+		const body =
+			init?.body === undefined ? {} : (JSON.parse(String(init.body)) as Record<string, unknown>);
+		writes.push({ method, path, body });
+		if (method === "DELETE") {
+			saved = undefined;
+			return new Response(null, { status: 204 });
+		}
+		const input = { ...saved, ...body } as SshPortView;
+		saved = { ...input, id: "rule", status: input.enabled ? "listening" : "disabled" };
+		return Response.json(saved, { status: method === "POST" ? 201 : 200 });
+	});
+	const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+	const app = createApp({
+		render: () =>
+			h(SshPortsDialog, {
+				hostId: "chosen",
+				hostLabel: "Chosen",
+				connectionAction: "Reconnect",
+				unusableJump: false,
+			}),
+	});
+	app.use(createPinia()).mount(root);
+	onTestFinished(() => {
+		app.unmount();
+		root.remove();
+		clipboard.mockRestore();
+		vi.mocked(hubFetch).mockReset();
+	});
+
+	async function click(label: string): Promise<void> {
+		const button = [...document.querySelectorAll<HTMLButtonElement>(".ports-dialog button")].find(
+			(element) => element.textContent?.trim() === label,
+		);
+		if (!button || button.disabled) throw new Error(`Unavailable action ${label}`);
+		button.click();
+		await nextTick();
+	}
+	const inputField = (label: string) => {
+		const field = [...document.querySelectorAll<HTMLLabelElement>(".ports-fields label")]
+			.find((element) => element.textContent?.trim() === label)
+			?.querySelector("input");
+		if (!field) throw new Error(`Missing field ${label}`);
+		return field;
+	};
+	const change = (field: HTMLInputElement, value: string) => {
+		field.value = value;
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+	};
+	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
+	await click("Add port");
+	expect(inputField("Remote address").value).toBe("127.0.0.1");
+	change(inputField("Remote port"), "5522");
+	await nextTick();
+	expect(inputField("Local port").value).toBe("5522");
+	change(inputField("Local port"), "9000");
+	change(inputField("Remote port"), "7070");
+	await nextTick();
+	expect(inputField("Local port").value).toBe("9000");
+	document
+		.querySelector("form")
+		?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+	await vi.waitFor(() => expect(document.querySelector("[data-status='disabled']")).not.toBeNull());
+	expect(writes[0]).toEqual({
+		method: "POST",
+		path: "/api/hosts/chosen/ssh-ports",
+		body: { local_port: 9000, remote_host: "127.0.0.1", remote_port: 7070, enabled: false },
+	});
+	document.querySelector<HTMLInputElement>("input[type='checkbox']")?.click();
+	await vi.waitFor(() =>
+		expect(document.querySelector("[data-status='listening']")).not.toBeNull(),
+	);
+	await click("Copy local address");
+	expect(clipboard).toHaveBeenCalledWith("127.0.0.1:9000");
+	await click("Edit");
+	change(inputField("Remote address"), "service.example");
+	document
+		.querySelector("form")
+		?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+	await vi.waitFor(() => expect(document.body.textContent).toContain("service.example:7070"));
+	expect(writes[2]?.body).toEqual({
+		local_port: 9000,
+		remote_host: "service.example",
+		remote_port: 7070,
+	});
+	await click("Remove");
+	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
+	expect(writes[3]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
+});

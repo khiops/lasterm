@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { HostConnectionOutcome, SessionManager } from "../session/session-manager.js";
 import type { MetaDAL } from "../storage/meta.js";
 import type { AnnounceHostsChange } from "./hosts-changed.js";
+import { registerSshPortRoutes } from "./ssh-ports.js";
 
 /** What a connect, reconnect or disconnect request asks for (#648). */
 export interface HostConnectionRequest {
@@ -159,10 +160,12 @@ export function registerHostConnectionRoutes(
 	sessionManager: Pick<
 		SessionManager,
 		"connectHost" | "reconnectHost" | "disconnectHost" | "stopKeepingAgent"
-	>,
+	> &
+		Partial<Pick<SessionManager, "sshPorts">>,
 	/** Stop keeping an agent stores No on the host: every client hears of it (#783). */
 	announce: AnnounceHostsChange = () => {},
 ): void {
+	if (sessionManager.sshPorts) registerSshPortRoutes(server, metaDal, sessionManager.sshPorts);
 	server.post<{ Params: { id: string }; Body: unknown }>(
 		"/api/hosts/:id/agent/stop-keeping",
 		async (request, reply) => {
@@ -206,6 +209,7 @@ export function registerHostConnectionRoutes(
 				if (typeof daemonOnly !== "boolean") return daemonOnly;
 				return sessionManager.connectHost(hostId, {
 					...(request.clientId !== undefined && { clientId: request.clientId }),
+					...(sessionManager.sshPorts && !daemonOnly && { authorizeSshPorts: true }),
 					...(daemonOnly && {
 						daemonOnly: true,
 						// Yes stored once its daemon answered: every window reads it again.

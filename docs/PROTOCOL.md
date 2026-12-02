@@ -2652,6 +2652,41 @@ that leaves `~/.ssh` answers 400 `INVALID_PATH`.
 | DELETE | `/api/channels/:id` | ● | `{ ok: true }`. A live channel is ended, and stored `dead` with `end_reason: "killed"`. A dead one is removed with its output: `{ ok: true, purged: true }`, answered once its row is gone; the output follows in the spool GC's bounded batches (STORAGE.md § 7.2). 409 `{ error: { code: "CHANNEL_STARTING", message } }` while a SPAWN or a restart is starting it again (§ 4.4) |
 | DELETE | `/api/channels/dead` | ● | Remove all dead channels, or a host's with `{ host_id }` → `{ ok: true, purged, purged_ids }`: the count and the ids of the channels the hub deleted, chosen when it handled the request; a client removes exactly those. A dead channel a SPAWN or a restart is starting again is left out (§ 4.4). Their output as above |
 
+#### SSH Ports
+
+Authenticated routes under `/api/hosts/:id/ssh-ports` manage local TCP forwarding
+for one saved SSH host.
+
+| Method | Suffix | Result |
+|---|---|---|
+| GET | none | 200, array of rule views |
+| POST | none | 201, new rule view |
+| PATCH | `/:ruleId` | 200, updated rule view |
+| DELETE | `/:ruleId` | 204 |
+| POST | `/:ruleId/test` | 200, dated TCP result |
+
+POST requires `local_port`, `remote_host`, `remote_port`, and `enabled`.
+PATCH updates a nonempty subset of those fields. Both port numbers are integers
+in 1–65535. A rule view adds `id` and `status`, which is `disabled`, `waiting`,
+`reconnect_required`, `starting`, `listening`, `port_in_use`, or `listen_failed`.
+A route awaiting explicit renewal reports `reconnect_required` regardless of the
+saved enable choice. Invalid fields return 400, an absent host or rule returns
+404, a Local host returns 409, and a port claimed by another enabled rule returns
+409 with `SSH_PORT_CLAIMED`. The hub binds only to `127.0.0.1`.
+
+Test accepts an empty JSON object or a request without a body and Content-Type.
+Its response has `result` (`connected`, `failed`, or `unavailable`),
+`checked_at` as a UTC ISO timestamp, and an optional `diagnostic`.
+Diagnostics include `forwarding_denied`, `destination_failed`, `timeout`,
+`busy`, `other`, `stale`, and `reconnect_required`. Test uses the saved remote
+destination. A result from a retired transport or edited rule reports `stale`
+when the rule still exists. Listening status measures the local bind. A test
+measures opening one TCP channel to the destination.
+
+When a saved route edit interrupts listening ports, the hub sends one
+`ERROR` message with code `SSH_PORTS_ROUTE_CHANGED` and the affected
+`hostId` to connected windows for the route-change notice.
+
 #### Host Files
 
 The files of the host a terminal runs on (#832), for any authenticated client, a reader of the

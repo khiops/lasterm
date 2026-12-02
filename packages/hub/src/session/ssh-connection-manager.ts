@@ -98,6 +98,7 @@ export class SshConnectionManager {
 		private readonly broadcaster: StateBroadcaster,
 		private readonly lifecycle: ChannelLifecycleManager,
 		private readonly agentMgr: AgentConnectionManager,
+		private readonly connectionAccepted: (hostId: string, agent: SshAgent) => void = () => {},
 	) {}
 
 	private _authPromptWireType(
@@ -658,6 +659,7 @@ export class SshConnectionManager {
 				if (!(await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent))) {
 					this.lifecycle.reAttachChannels(hostId, sessionId, sshAgent);
 				}
+				if (!ac.signal.aborted) this.connectionAccepted(hostId, sshAgent);
 			} catch {
 				// If the attempt was aborted by closeSession(), do nothing — session is already closed.
 				if (ac.signal.aborted) return;

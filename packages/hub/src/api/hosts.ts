@@ -467,11 +467,16 @@ export function registerHostRoutes(
 	sessionManager: Pick<
 		SessionManager,
 		"hostIsBeingStopped" | "daemonPolicyWouldBeRevoked" | "deleteHost"
-	>,
+	> &
+		Partial<Pick<SessionManager, "sshPorts">>,
 	announce: AnnounceHostsChange = () => {},
 ): void {
-	registerHostCrudRoutes(server, metaDal, sessionManager, announce);
+	const hostChanged: AnnounceHostsChange = (scope) => {
+		if (scope === "hosts") sessionManager.sshPorts?.hostsChanged();
+		announce(scope);
+	};
+	registerHostCrudRoutes(server, metaDal, sessionManager, hostChanged);
 	registerHostWelcomeRoutes(server, metaDal);
-	registerHostSshImportRoutes(server, metaDal, announce);
+	registerHostSshImportRoutes(server, metaDal, hostChanged);
 	registerHostProfileRoutes(server, metaDal);
 }

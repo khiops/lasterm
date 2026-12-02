@@ -2060,6 +2060,21 @@ describe("Auth enforcement", () => {
 		expect(body.error).toBe("AUTH_REQUIRED");
 	});
 
+	it("protects saved SSH port routes with the bearer check", async () => {
+		const hosts = new MetaDAL(authDbs.meta);
+		const remote = hosts.createHost({ type: "ssh", label: "Remote", sshHost: "example.com" });
+		const url = `/api/hosts/${remote.id}/ssh-ports`;
+		const anonymous = await authServer.inject({ method: "GET", url });
+		expect(anonymous.statusCode).toBe(401);
+		const authorized = await authServer.inject({
+			method: "GET",
+			url,
+			headers: { authorization: `Bearer ${TEST_TOKEN}` },
+		});
+		expect(authorized.statusCode, authorized.body).toBe(200);
+		expect(authorized.json()).toEqual([]);
+	});
+
 	it("rejects GET /api/config/ui without auth", async () => {
 		const res = await authServer.inject({ method: "GET", url: "/api/config/ui" });
 		expect(res.statusCode).toBe(401);

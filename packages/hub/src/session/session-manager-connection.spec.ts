@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type net from "node:net";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import websocket from "@fastify/websocket";
 import {
 	type AgentSpawnMessage,
@@ -348,7 +349,13 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 									type: "ATTACH_OK",
 									channelId: msg.channelId,
 									requestId: msg.requestId,
-									snapshot: { serialized: "", cols: 80, rows: 24, cursorX: 0, cursorY: 0 },
+									snapshot: {
+										serialized: "daemon screen",
+										cols: 80,
+										rows: 24,
+										cursorX: 0,
+										cursorY: 0,
+									},
 									lastSeq: 0,
 								}),
 							),
@@ -1957,6 +1964,14 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			).statusCode,
 		).toBe(200);
 		const dialed = h.remote.connections;
+		const local = mockLocalDaemon();
+		try {
+			await expect(spawnFromWindow(h, generateId())).resolves.toBeNull();
+			expect((await h.restart(channelId)).statusCode).toBe(503);
+			expect(local).not.toHaveBeenCalled();
+		} finally {
+			local.mockRestore();
+		}
 		h.sm.handleHostVerifyResponse(prompt.promptId, "trust_once", h.window.id);
 		await expect(outcome.done).resolves.toBe(false);
 		expect(h.remote.connections).toBe(dialed);
@@ -1965,6 +1980,65 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.metaDal.getChannel(channelId)).toMatchObject({ sessionId, status: "live" });
 		expectSavedOutput(h, channelId, recordingId);
 	});
+
+	it.each(["connect", "reconnect"] as const)(
+		"reports a host edit during the passphrase prompt for %s (#1233)",
+		async (action) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const sessionId = sessionOf(h)?.id;
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (sessionId === undefined || channelId === null) throw new Error("no started terminal");
+			h.remote.held = [channelId];
+			const recordingId = await saveTerminalOutput(h, channelId);
+			await expireAfterRejectedReconnect(h);
+			h.metaDal.updateHost(h.host.id, { sshKeyPath: ENCRYPTED_KEY_PATH });
+			const window = await connectWindow(h);
+
+			const api = Fastify({ logger: false });
+			cleanups.push(() => api.close());
+			registerHostRoutes(api, h.metaDal, h.sm);
+			registerHostConnectionRoutes(api, h.metaDal, h.sm);
+			const url = `/api/hosts/${h.host.id}`;
+			const response = await api.inject({
+				method: "POST",
+				url: `${url}/${action}`,
+				payload: { client_id: window.clientId },
+			});
+			expect(response.statusCode).toBe(202);
+			await until("the passphrase question arrives", () =>
+				window.messages.some((frame) => frame.type === "AUTH_PROMPT"),
+			);
+			const prompt = window.messages.find(
+				(frame): frame is AuthPromptMessage => frame.type === "AUTH_PROMPT",
+			);
+			if (prompt?.promptType !== "passphrase") throw new Error("no passphrase question");
+			const edit = await api.inject({
+				method: "PUT",
+				url,
+				payload: { type: "local", ssh_host: null, ssh_auth: null },
+			});
+			expect(edit.statusCode).toBe(200);
+			window.socket.send(
+				encodeMessage({
+					type: "AUTH_PROMPT_RESPONSE",
+					hostId: prompt.hostId,
+					secret: "not-a-real-secret",
+					promptId: prompt.promptId,
+					deliveryEpoch: prompt.deliveryEpoch,
+				}),
+			);
+			await until("the rejected connection settles", () => !h.ctx.acquisitions.has(h.host.id));
+			expect(window.messages.filter((frame) => frame.type === "ERROR")).toEqual([
+				expect.objectContaining({ type: "ERROR", code: "HOST_CHANGED", hostId: h.host.id }),
+			]);
+			expect(agentOf(h)).toBeUndefined();
+			expect(h.metaDal.getSession(sessionId)?.status).toBe("disconnected");
+			expect(h.metaDal.getChannel(channelId)).toMatchObject({ sessionId, status: "live" });
+			expectSavedOutput(h, channelId, recordingId);
+			expect(h.remote.destroys).toEqual([]);
+		},
+	);
 
 	it.each(["Open", "Restart"] as const)(
 		"refuses %s after the host becomes local during inventory (#1233)",
@@ -2182,9 +2256,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			await connected(h);
 			await until("the daemon receives orphan cleanup", () => h.remote.destroys.length >= 2);
 			expect(
-				h.remote.destroys,
+				[...h.remote.destroys].sort(),
 				`channel status at reconnect deadline: ${statusAtDeadline}`,
-			).toEqual([unknown, ended]);
+			).toEqual([unknown, ended].sort());
 			expect(statusAtDeadline).toBe("live");
 			expect(sessionAtDeadline).toBe("disconnected");
 			expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
@@ -2813,13 +2887,14 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		if (channelId === null) throw new Error("no spawned terminal");
 		h.remote.held = [channelId];
 		await expireAfterRejectedReconnect(h);
-		h.ctx.metaDal.updateHost(h.host.id, { os: null, arch: null });
+		h.ctx.metaDal.updateHost(h.host.id, { os: null, arch: "arm64" });
 		expect(h.ctx.metaDal.getHost(h.host.id)?.os).toBeNull();
 		const deployCount = deployMock.mock.calls.length;
 		const launches = h.remote.daemonLaunches;
 		const windowsCommandsBefore = h.remote.windowsArgs.length;
 		const agent = await connected(h);
 		expect(agent).toMatchObject({ remoteOs: "windows", reachedThrough: "relay" });
+		expect(h.metaDal.getHost(h.host.id)).toMatchObject({ os: "windows", arch: "x64" });
 		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
 		expect(h.remote.daemonLaunches).toBe(launches);
 		expect(h.remote.windowsArgs.slice(windowsCommandsBefore)).toEqual(["--attach --wait 0"]);
@@ -2835,8 +2910,11 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		});
 		expect(kept.statusCode).toBe(202);
 		await until("Keep records Yes", () => h.metaDal.getHost(h.host.id)?.sshRemoteDaemon === true);
-		expect(h.metaDal.getHost(h.host.id)).toMatchObject({ os: "windows", sshRemoteDaemon: true });
-		expect(h.metaDal.getHost(h.host.id)?.arch).not.toBeNull();
+		expect(h.metaDal.getHost(h.host.id)).toMatchObject({
+			os: "windows",
+			arch: "x64",
+			sshRemoteDaemon: true,
+		});
 		expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
 	});
 
@@ -3385,6 +3463,11 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const attaching = h.sm.handleAttach(h.window.id, channelId);
 			try {
 				await vi.waitFor(() => expect(h.remote.listStream).not.toBeNull(), { timeout: 1_000 });
+				// Let the real recovery timer run past a mistakenly short two-second cap.
+				if (elapsed === 5_800) await delay(3_000);
+				expect(h.heard).not.toContainEqual(
+					expect.objectContaining({ type: "ATTACH_OK", channelId }),
+				);
 				now += elapsed;
 				h.remote.releaseList();
 				await vi.waitFor(() => expect(h.remote.attaches).toEqual([channelId]), { timeout: 500 });
@@ -3395,13 +3478,15 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 								type: "ATTACH_OK",
 								channelId,
 								cached: !responds,
+								snapshot: responds
+									? expect.objectContaining({ serialized: "daemon screen", cols: 80, rows: 24 })
+									: savedScreen,
 								...(!responds && {
-									snapshot: savedScreen,
 									tail: [Uint8Array.from(Buffer.from(savedTail))],
 								}),
 							}),
 						),
-					{ timeout: replyDelay + 1_000 },
+					{ timeout: responds ? replyDelay + 1_000 : 450 },
 				);
 				await expect(attaching).resolves.toBe(true);
 				expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");

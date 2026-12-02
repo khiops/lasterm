@@ -72,7 +72,7 @@ import { RecordingsDAL } from "../storage/recordings.js";
 import { SpoolDAL } from "../storage/spool.js";
 import type { TransferConnectOutcome } from "../transfers/transfer-service.js";
 import { type AgentConnection, AgentRefusedHub } from "./agent-connection.js";
-import { AgentConnectionManager } from "./agent-connection-manager.js";
+import { AgentConnectionManager, SshTargetChangedError } from "./agent-connection-manager.js";
 import { AgentBinaryDecisionNeeded, DeployError, getBinaryCacheDir } from "./agent-deployer.js";
 import { stopLocalAgent } from "./agent-launcher.js";
 import { AgentRetirement, isOlderVersion } from "./agent-retirement.js";
@@ -4493,15 +4493,23 @@ export class SessionManager {
 				? undefined
 				: trustedOnceFor(this.ctx.trustedOnceFingerprints, hostId, hostKey);
 
-		const hostChanged = (): never => {
-			const message = "The host changed while connecting. Connect again.";
+		const hostChanged = (error = new SshTargetChangedError()): never => {
 			client.send({
 				type: "ERROR",
-				code: "SSH_CONNECT_FAILED",
-				message,
+				code: ErrorCode.HOST_CHANGED,
+				message: error.message,
 				hostId,
 			} satisfies ErrorMessage);
-			throw new Error(message);
+			throw error;
+		};
+		const finish = (agent: SshAgent): SshAgent => {
+			try {
+				this.agentMgr.finishSshConnection(host, sessionId, agent, !daemonOnly);
+			} catch (error) {
+				if (error instanceof SshTargetChangedError) hostChanged(error);
+				throw error;
+			}
+			return agent;
 		};
 		const deployOpts = this._buildDeployOpts(hostId, host, approvedAgentSha);
 
@@ -4777,9 +4785,8 @@ export class SessionManager {
 					retryAgent.close();
 					throw Object.assign(new Error("SSH connect aborted"), { name: "AbortError" });
 				}
-				this.agentMgr.finishSshConnection(host, sessionId, retryAgent, !daemonOnly);
 				// B4: do NOT set ctx.agents here — caller sets it, inside its commit guard.
-				return retryAgent;
+				return finish(retryAgent);
 			}
 			// A prompt cancelled is no failure: it is said as what it is, and a
 			// pane shows no reason for it (#812).
@@ -4804,9 +4811,8 @@ export class SessionManager {
 		}
 
 		// First connection succeeded without TOFU/mismatch prompt
-		this.agentMgr.finishSshConnection(host, sessionId, sshAgent, !daemonOnly);
 		// B4: do NOT set ctx.agents here — caller sets it, inside its commit guard.
-		return sshAgent;
+		return finish(sshAgent);
 	}
 
 	// ─── Internal: elevation config ───────────────────────────────────────────

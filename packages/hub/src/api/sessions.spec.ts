@@ -1035,6 +1035,7 @@ describe("terminal work arriving after deletion or a lost connection (#910)", ()
 	}
 
 	it("V6 cancels an open waiting on the reconnect after retirement", async () => {
+		new MetaDAL(dbs.meta).updateHost(hostId, { sshRemoteDaemon: true });
 		const { ctx, agent, heard } = fixture();
 		let resume!: () => void;
 		let entered!: () => void;
@@ -3547,6 +3548,7 @@ describe("GET /api/sessions/:id (#932)", () => {
 describe("a purge while a dead terminal is being brought back (#1118)", () => {
 	/** A dead terminal of the Pi, a SPAWN bringing it back sent and unanswered. */
 	async function respawnSent() {
+		new MetaDAL(dbs.meta).updateHost(hostId, { sshRemoteDaemon: true });
 		const agent = connectedAgent();
 		const { channelId, heard } = liveTerminalOn(agent);
 		agent.emit("message", { type: "CHANNEL_EXIT", channelId, exitCode: 0 });

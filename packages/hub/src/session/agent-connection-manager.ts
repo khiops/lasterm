@@ -45,6 +45,12 @@ import { SshAgent } from "./ssh-agent.js";
 import type { SshConnectionManager } from "./ssh-connection-manager.js";
 import type { StateBroadcaster } from "./state-broadcaster.js";
 
+export class SshTargetChangedError extends Error {
+	constructor() {
+		super("The host changed while connecting. Connect again.");
+	}
+}
+
 export class AgentVersionMismatchError extends Error {
 	readonly code = "AGENT_VERSION_MISMATCH" as const;
 
@@ -352,11 +358,11 @@ export class AgentConnectionManager {
 			if (session?.sshTerminalsKept === true) {
 				const currentHost = this.ctx.metaDal.getHost(hostId);
 				if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
-					throw new Error("The host changed while connecting. Connect again.");
+					throw new SshTargetChangedError();
 				}
 				const detected = agent.detectedDaemonPlatform;
-				if (currentHost.os === null && detected !== null) {
-					this.ctx.metaDal.updateHostOsArch(hostId, detected.os, currentHost.arch ?? detected.arch);
+				if (currentHost.os === null && detected) {
+					this.ctx.metaDal.updateHostOsArch(hostId, detected.os, detected.arch);
 				}
 			}
 			this.wireAgentEvents(hostId, sessionId, agent);

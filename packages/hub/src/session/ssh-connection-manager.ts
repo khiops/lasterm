@@ -632,9 +632,14 @@ export class SshConnectionManager {
 					return;
 				}
 
-				this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-				this.agentMgr.wireAgentEvents(hostId, sessionId, sshAgent);
-				this.ctx.commits.adoptAgent(reconnectFence, hostId, sshAgent);
+				try {
+					this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
+					this.agentMgr.wireAgentEvents(hostId, sessionId, sshAgent);
+					this.ctx.commits.adoptAgent(reconnectFence, hostId, sshAgent);
+				} catch (error) {
+					void sshAgent.close();
+					throw error;
+				}
 
 				// A daemon still holds its terminals: take them up as they are. Only
 				// an agent this connection started has nothing, and gets them again.

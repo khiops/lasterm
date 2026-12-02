@@ -1258,7 +1258,9 @@ daemon under the same authenticated SSH account and server key. The connection f
 daemon cannot be reached. The hub takes up the terminals when it receives the complete list
 within five seconds. An inventory timeout skips reconciliation for that connection.
 After recovery, once the last kept terminal ends, opening or restarting a terminal uses the
-saved host preference. Disconnect can cancel a pending recovery, leaving the original session
+saved host preference. When a switch to stdio would close a connection still serving a transfer
+or a terminal launch, the hub reports that the host is busy until that work finishes.
+Disconnect can cancel a pending recovery, leaving the original session
 disconnected and its terminals available for another Connect.
 When the saved preference no longer requests a daemon and the automatic retry has yet to
 connect an agent, an attaching pane receives cached output. An explicit Connect can take over.

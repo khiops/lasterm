@@ -195,6 +195,8 @@ export function answeringSpawn(client: WsClient, requestId: string | undefined):
 }
 
 const ATTACH_TIMEOUT_MS = 5_000;
+/** A pane allows ten seconds for the reply, including the trip to the hub. */
+const ATTACH_RESPONSE_BUDGET_MS = 8_000;
 const AGENT_CLOSE_TIMEOUT_MS = 2_000;
 /** How long an agent has to say what its environment is (#576). */
 const ENV_QUERY_TIMEOUT_MS = 5_000;
@@ -628,9 +630,7 @@ export class SessionManager {
 					return false;
 				}
 
-				this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-				this.agentMgr.wireAgentEvents(hostId, sessionId, sshAgent);
-				ctx.commits.adoptAgent(reconnectFence, hostId, sshAgent);
+				this.finishSshConnection(hostId, sessionId, sshAgent, true, reconnectFence);
 				await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent);
 				return true;
 			} catch {
@@ -2186,7 +2186,11 @@ export class SessionManager {
 		}
 	}
 
-	async handleAttach(clientId: string, channelId: string): Promise<boolean> {
+	async handleAttach(
+		clientId: string,
+		channelId: string,
+		deadline = performance.now() + ATTACH_RESPONSE_BUDGET_MS,
+	): Promise<boolean> {
 		const client = this.ctx.clients.get(clientId);
 		if (!client) return false;
 		if (this.isQuitting()) {
@@ -2248,6 +2252,23 @@ export class SessionManager {
 		}
 
 		const wasOrphan = channel.status === "orphan";
+		const remaining = (): number => Math.max(0, deadline - performance.now());
+		const waitForRecovery = async (recovery: Promise<unknown>): Promise<void> => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([
+					recovery,
+					new Promise((resolve) => {
+						timer = setTimeout(
+							resolve,
+							Math.min(SessionManager.ATTACH_RECONNECT_BUDGET, remaining()),
+						);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+		};
 		channel.clients.add(clientId);
 		client.attachedChannels.add(channelId);
 
@@ -2263,21 +2284,11 @@ export class SessionManager {
 		// after it, as after a reconnect below.
 		const adoption = this.lifecycle.adoptionSettled(channel.hostId);
 		if (adoption !== undefined) {
-			let budget: ReturnType<typeof setTimeout> | undefined;
-			try {
-				await Promise.race([
-					adoption.catch(() => undefined),
-					new Promise((resolve) => {
-						budget = setTimeout(resolve, SessionManager.ATTACH_RECONNECT_BUDGET);
-					}),
-				]);
-			} finally {
-				clearTimeout(budget);
-			}
+			await waitForRecovery(adoption.catch(() => undefined));
 			const current = this.ctx.channels.get(channelId);
 			if (current !== channel || current.status === "dead") {
 				this.letGoOfStaleAttach(client, channel, channelId);
-				return this.handleAttach(clientId, channelId);
+				return this.handleAttach(clientId, channelId, deadline);
 			}
 			if (!this.ctx.clients.has(clientId) || !client.attachedChannels.has(channelId)) return false;
 		}
@@ -2302,17 +2313,9 @@ export class SessionManager {
 		// reconnection happens after a hub restart: at startup nobody is there
 		// to answer for a password, and here someone just asked for this
 		// terminal (#79).
-		if (!agent?.connected) {
-			// Reaching the host takes an SSH connection, and the client gives an
-			// attach ten seconds before it gives up — a pane that never hears back
-			// stays on "Connecting…" for ever, never becomes ready, and swallows
-			// every keystroke. So this waits for less than that, and answers from
-			// the spool when the host is slower: the pane says it is not connected
-			// and offers Reconnect, which by then has a connection waiting.
-			await Promise.race([
-				this.reconnectForAttach(channel.hostId),
-				new Promise((resolve) => setTimeout(resolve, SessionManager.ATTACH_RECONNECT_BUDGET)),
-			]);
+		if (!agent?.connected && remaining() > 0) {
+			// Recovery shares the pane's response budget with the remote Attach.
+			await waitForRecovery(this.reconnectForAttach(channel.hostId));
 			// Reaching the host took up what its daemon holds, and judged this
 			// terminal with the rest: ended and forgotten, if the daemon no
 			// longer had it, and every window told. A pane that heard it may
@@ -2324,12 +2327,13 @@ export class SessionManager {
 			const current = this.ctx.channels.get(channelId);
 			if (current !== channel || current.status === "dead") {
 				this.letGoOfStaleAttach(client, channel, channelId);
-				return this.handleAttach(clientId, channelId);
+				return this.handleAttach(clientId, channelId, deadline);
 			}
+			if (!this.ctx.clients.has(clientId) || !client.attachedChannels.has(channelId)) return false;
 			agent = this.ctx.agents.get(channel.hostId);
 		}
 
-		if (!agent?.connected) {
+		if (!agent?.connected || remaining() === 0) {
 			const { snapshot, tail, truncated } = this.lifecycle.buildAttachPayload(channelId);
 			const attachOk: UiAttachOkMessage = {
 				type: "ATTACH_OK",
@@ -2408,10 +2412,13 @@ export class SessionManager {
 						this.ctx.pendingRequests.delete(byChannel);
 					}
 				};
-				const timer = setTimeout(() => {
-					settle();
-					reject(new Error("Agent ATTACH timeout"));
-				}, ATTACH_TIMEOUT_MS);
+				const timer = setTimeout(
+					() => {
+						settle();
+						reject(new Error("Agent ATTACH timeout"));
+					},
+					Math.min(ATTACH_TIMEOUT_MS, remaining()),
+				);
 
 				const answer = (incoming: ProtocolMessage): void => {
 					if (incoming.type === "ATTACH_OK") {
@@ -2445,7 +2452,7 @@ export class SessionManager {
 				// question never saw (#599): the attach starts over on it instead.
 				if (!this.lifecycle.answerStillApplies(channelId, askedAt)) {
 					this.letGoOfStaleAttach(client, channel, channelId);
-					return this.handleAttach(clientId, channelId);
+					return this.handleAttach(clientId, channelId, deadline);
 				}
 				this.lifecycle.retireChannel(channelId, channel.sessionId);
 				channel.clients.delete(clientId);
@@ -4422,6 +4429,24 @@ export class SessionManager {
 			console.error(`[lasterm-ssh] skipped jump pin for host ${jump.pinTo.hostId}`);
 	}
 
+	/** Own the new connection until its session and event wiring are ready. */
+	private finishSshConnection(
+		hostId: string,
+		sessionId: string,
+		agent: SshAgent,
+		announceActive: boolean,
+		adoptWith?: QuitFence,
+	): void {
+		try {
+			if (announceActive) this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
+			this.agentMgr.wireAgentEvents(hostId, sessionId, agent);
+			if (adoptWith !== undefined) this.ctx.commits.adoptAgent(adoptWith, hostId, agent);
+		} catch (error) {
+			void agent.close();
+			throw error;
+		}
+	}
+
 	private async _connectSshAgent(
 		hostId: string,
 		host: import("@lasterm/shared").Host,
@@ -4733,8 +4758,7 @@ export class SessionManager {
 					retryAgent.close();
 					throw Object.assign(new Error("SSH connect aborted"), { name: "AbortError" });
 				}
-				if (!daemonOnly) this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-				this.agentMgr.wireAgentEvents(hostId, sessionId, retryAgent);
+				this.finishSshConnection(hostId, sessionId, retryAgent, !daemonOnly);
 				// B4: do NOT set ctx.agents here — caller sets it, inside its commit guard.
 				return retryAgent;
 			}
@@ -4761,8 +4785,7 @@ export class SessionManager {
 		}
 
 		// First connection succeeded without TOFU/mismatch prompt
-		if (!daemonOnly) this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-		this.agentMgr.wireAgentEvents(hostId, sessionId, sshAgent);
+		this.finishSshConnection(hostId, sessionId, sshAgent, !daemonOnly);
 		// B4: do NOT set ctx.agents here — caller sets it, inside its commit guard.
 		return sshAgent;
 	}

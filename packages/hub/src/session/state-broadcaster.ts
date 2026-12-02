@@ -225,12 +225,11 @@ export class StateBroadcaster {
 		sessionId: string,
 		status: import("@lasterm/shared").SessionStatus,
 	): void {
+		this.ctx.metaDal.updateSessionStatus(sessionId, status);
 		const state = this.ctx.sessions.get(hostId);
 		if (state && state.id === sessionId) {
 			state.status = status;
 		}
-		this.ctx.metaDal.updateSessionStatus(sessionId, status);
-
 		const stateMsg: SessionStateMessage = {
 			type: "SESSION_STATE",
 			sessionId,

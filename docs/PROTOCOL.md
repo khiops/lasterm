@@ -2335,10 +2335,12 @@ Hub                        Agent (remote daemon)
 On stdio the agent ended with the connection. The reconnect starts a new agent, and the hub
 sends it a SPAWN for each terminal that had not ended, naming its `channel_id`: a new shell under
 the same id. Once the loop observes its five-minute retry budget has elapsed, it schedules no
-further attempt and closes a session whose connection used stdio. A previously scheduled attempt
+further attempt and closes a session whose connection used stdio, or whose transport is unknown
+and whose effective daemon preference is No. A previously scheduled attempt
 can still run after the threshold. Terminals kept by a remote daemon stay with their disconnected
 session. Recovery in the same hub run requires the SSH account and server-key fingerprint
-used by the held session. A changed server key leaves the session disconnected. After
+used by the held session. A changed server key leaves the session disconnected. Editing the host
+to local prevents opening or restarting terminals on it while the session holds SSH terminals. After
 reconnecting, the hub reconciles the terminals when the daemon supplies its
 complete list within five seconds. An inventory timeout skips reconciliation for that
 connection. See SPEC.md § 5.5.

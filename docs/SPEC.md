@@ -991,7 +991,7 @@ All protocol messages use **snake_case** for field names (e.g., `channel_id`, `c
 | active | detached | All clients DETACH from all channels in session AND no channels LIVE |
 | disconnected | starting | Its user's Connect or Reconnect (§ 5.5b) |
 | disconnected | active | SSH reconnect succeeds + HELLO received |
-| disconnected | closed | The reconnect loop observes five minutes elapsed for terminals that ran over stdio (§ 5.5) |
+| disconnected | closed | The reconnect loop observes five minutes elapsed after a stdio connection, or after a connection of unknown type with effective daemon preference No (§ 5.5) |
 | detached | active | Any client sends ATTACH for a channel in this session, or starts a terminal on its host (it joins this session) |
 | detached | closed | Session detach timeout (configurable, default 1h) |
 
@@ -1266,6 +1266,8 @@ IDs, cached output and recordings. This applies when the server rotates its key 
 outage, even if a connection test trusted the new key. The hub takes up the terminals when it
 receives the complete list within five seconds. An inventory timeout skips reconciliation for
 that connection.
+If the host is edited to local, opening or restarting a terminal on that host fails while the
+session still has kept SSH terminals. Restore the host's SSH settings before reconnecting them.
 After recovery, once the last kept terminal ends, opening or restarting a terminal uses the
 saved host preference. When a switch to stdio would close a connection still serving a transfer
 or a terminal launch, the hub reports that the host is busy until that work finishes.

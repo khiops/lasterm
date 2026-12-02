@@ -1008,6 +1008,7 @@ export class SessionManager {
 		if (this.ctx.startingChannels.has(channelId)) return false;
 		if (restartHostId !== undefined) {
 			let host = this.ctx.metaDal.getHost(restartHostId);
+			if (host !== undefined && this.hostIsLocalWithHeldSshTerminals(host)) return false;
 			this.userActsOnHost(restartHostId, true);
 			if (host !== undefined) {
 				// The inventory must decide whether the old run still exists before
@@ -1352,6 +1353,16 @@ export class SessionManager {
 			return null;
 		}
 		let host = resolvedHost;
+		if (this.hostIsLocalWithHeldSshTerminals(host)) {
+			client.send({
+				type: "ERROR",
+				code: ErrorCode.HOST_CHANGED,
+				message: "This host still has saved SSH terminals. Restore its SSH settings to use them.",
+				hostId,
+				...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
+			} satisfies ErrorMessage);
+			return null;
+		}
 
 		this.ctx.hubLogger?.log("debug", "handleSpawn: host found", {
 			hostId,
@@ -3934,6 +3945,12 @@ export class SessionManager {
 		}
 	}
 
+	private hostIsLocalWithHeldSshTerminals(host: Host): boolean {
+		return (
+			host.type === "local" && holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id))
+		);
+	}
+
 	/** Resolve held terminals before a start decides which connection it needs. */
 	private reachHeldDaemonForTerminal(
 		host: Host,
@@ -4138,8 +4155,14 @@ export class SessionManager {
 		let reached: AgentConnection | undefined;
 		/** Yes was stored for this attempt, and goes back if it fails after (#701). */
 		let yesStored = false;
+		const ownsSession = (id: string): boolean =>
+			this.ctx.acquisitions.get(hostId) === acq &&
+			acq.state === "CONNECTING" &&
+			!acq.controller.signal.aborted &&
+			this.ctx.sessions.get(hostId)?.id === id;
 		try {
 			session = await this.agentMgr.getOrCreateSession(hostId, true, fence);
+			if (!ownsSession(session.id)) throw new Error("SSH connect aborted");
 			neverConnected = session.status === "starting";
 			// Said at once: the host is being reached, not lost.
 			this.broadcaster.updateSessionStatus(hostId, session.id, "starting");
@@ -4154,12 +4177,7 @@ export class SessionManager {
 				daemonOnly !== undefined,
 			);
 			if (daemonOnly !== undefined) reached = agent;
-			if (
-				this.ctx.acquisitions.get(hostId) !== acq ||
-				acq.state !== "CONNECTING" ||
-				acq.controller.signal.aborted ||
-				this.ctx.sessions.get(hostId)?.id !== session.id
-			) {
+			if (!ownsSession(session.id)) {
 				void agent.close();
 				throw new Error("SSH connect aborted");
 			}

@@ -678,6 +678,8 @@ export interface UiAttachOkMessage {
 	 */
 	cwd?: string | null;
 	cwdSource?: CwdSource;
+	/** The host a session nested in the terminal is on, when it reported one (#1196). */
+	otherHost?: string;
 	/** The program holding the terminal, when it is not the shell. */
 	foreground?: string;
 	/**
@@ -1000,6 +1002,8 @@ export interface StateSyncMessage {
 		/** As in ATTACH_OK (#834): on a channel that has not ended, once its agent said it. */
 		cwd?: string | null;
 		cwdSource?: CwdSource;
+		/** As in ATTACH_OK (#1196). */
+		otherHost?: string;
 		foreground?: string;
 		/** As in ATTACH_OK (#838): on a channel that has not ended. */
 		filesPanel?: FilesPanelState;

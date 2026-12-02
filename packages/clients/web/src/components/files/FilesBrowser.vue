@@ -423,11 +423,19 @@ const files = computed(() => filesPanel.terminalFiles(props.channelId, props.fol
 const live = computed(() => filesPanel.liveCwdFor(props.channelId));
 
 /**
- * The folder to list: the terminal's directory while following it and it is known, the folder
- * browsed otherwise; none for where the hub opens it, the host's fallback folder or the home.
+ * The folder the terminal reports into the list, below the hub's opening folder: the folder of
+ * its own that a session on another host left, or a remembered folder the host no longer has.
+ */
+const aside = computed(() => filesPanel.terminalFiles(props.channelId, props.followByDefault).aside);
+
+/**
+ * The folder to list: the terminal's directory while following it and it is known; otherwise the
+ * folder browsed, or else the folder given up for the terminal when it shows another host (#1196);
+ * none for where the hub opens it, the host's fallback folder or the home.
  */
 const wanted = computed<string | undefined>(() => {
 	if (followShown.value) return live.value?.cwd ?? undefined;
+	if (aside.value !== undefined) return aside.value ?? undefined;
 	return files.value.path ?? undefined;
 });
 
@@ -504,6 +512,9 @@ async function load(): Promise<void> {
 	if (!answer.ok) {
 		failure.value = { code: answer.code, message: answer.message };
 		listing.value = null;
+		if (answer.code === "NOT_FOUND" && aside.value !== undefined) {
+			filesPanel.resolveAside(props.channelId, true);
+		}
 		return;
 	}
 	failure.value = null;
@@ -536,8 +547,13 @@ function reload(): void {
 function browseTo(path: string): void {
 	if (path === listing.value?.path && !followShown.value) return;
 	if (followShown.value) emit("announce", "Not following the terminal");
-	// Follow disabled for now: the preference stays, to follow with the first report.
-	filesPanel.browse(props.channelId, path, block.value !== null && files.value.following);
+	// A program that cannot report a directory keeps the preference while disabled. A manual
+	// move during a session on another host pauses it, as any other manual move does.
+	filesPanel.browse(
+		props.channelId,
+		path,
+		block.value !== null && block.value !== "nested" && files.value.following,
+	);
 }
 
 function goUp(): void {

@@ -557,6 +557,15 @@ describe("why Follow is disabled (#1196)", () => {
 		expect(followBlock(facts({ live: { cwd: "/home/pi", source: "process" } }))).toBeNull();
 	});
 
+	it("keeps a stale resync directory blocked even before the shell program is known", () => {
+		const remote = { cwd: "/home/pi", source: "shell" as const, remote: { host: "db01" } };
+		expect(followBlock(facts({ live: remote, program: undefined }))).toBe("remote");
+		expect(followBlock(facts({ live: { ...remote, cwd: null }, program: undefined }))).toBe(
+			"remote",
+		);
+		expect(followBlock(facts({ live: remote, program: "pwsh" }))).toBe("powershell");
+	});
+
 	it("tells what makes each work", () => {
 		expect(followBlockText("agent", "pi")).toContain("host menu › Update agent");
 		expect(followBlockText("powershell", "pc")).toContain("Report its directory");
@@ -564,7 +573,7 @@ describe("why Follow is disabled (#1196)", () => {
 		expect(followBlockText("wsl", "pc")).toContain("wslpath -w");
 		expect(followBlockText("unread", "pc")).toContain("OSC 9;9");
 		expect(followBlockText("nested", "pi")).toBe(
-			"This terminal is in a session on another host, and Lasterm follows directories on pi only. Follow works again when that session ends",
+			"This terminal is in a session on another host, and Lasterm follows directories on pi only. Follow works again when the terminal next reports a directory on its own host. A remote prompt that does not report a host leaves Follow available",
 		);
 	});
 });

@@ -140,6 +140,47 @@ describe("following the directory, per terminal", () => {
 		expect(store.terminalFiles(A, false)).toEqual({ following: true, path: null });
 	});
 
+	it("keeps the Follow preference through automatic remote reports, and pauses on a manual move", () => {
+		const store = panelOn(A);
+		store.browseAside(A, "/srv/app");
+		expect(store.terminalFiles(A, true)).toEqual({
+			following: true,
+			path: null,
+			aside: "/srv/app",
+		});
+		expect(store.terminalFiles(A, false)).toEqual({
+			following: false,
+			path: null,
+			aside: "/srv/app",
+		});
+		// Another automatic report follows the remote directory, not the user's preference.
+		store.browseAside(A, "/copied");
+		expect(store.terminalFiles(A, true)).toEqual({ following: true, path: null, aside: "/copied" });
+		// A manual move clears the aside and pauses Follow where the user went.
+		store.browse(A, "/srv/app");
+		expect(store.terminalFiles(A, true)).toEqual({ following: false, path: "/srv/app" });
+	});
+
+	it("paused before, keeps pausing, back on the folder browsed", () => {
+		const store = panelOn(A);
+		store.browse(A, "/home/pi");
+		store.browseAside(A, "/srv/app");
+		expect(store.terminals[A]).toEqual({ following: false, path: "/home/pi", aside: "/srv/app" });
+		expect(store.terminalFiles(A, true)).toEqual({
+			following: false,
+			path: "/home/pi",
+			aside: "/srv/app",
+		});
+		// Back on the terminal's own host: the folder browsed again, the host one gone.
+		store.resolveAside(A);
+		expect(store.terminalFiles(A, true)).toEqual({ following: false, path: "/home/pi" });
+		setActivePinia(createPinia());
+		expect(useFilesPanelStore().terminalFiles(A, true)).toEqual({
+			following: false,
+			path: "/home/pi",
+		});
+	});
+
 	it("keeps each terminal's own, in this browser", () => {
 		const store = panelOn(A, B);
 		store.browse(A, "/srv");
@@ -184,6 +225,25 @@ describe("the terminals' live directories (#834)", () => {
 		// A hub that does not relay it: ATTACH_OK without the fields.
 		expect(liveCwdOf({ channelId: A, snapshot: {} })).toBeNull();
 		expect(liveCwdOf({ cwd: "/x", source: "guess" })).toBeNull();
+	});
+
+	// A resync while the terminal is on another host must not look like a fresh local report.
+	it("keeps the other host through resync, and clears it only on a real local change", () => {
+		const store = panelOn(A);
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		store.takeCwd({ channelId: A, cwd: null, cwdSource: "shell" }, false);
+		expect(store.liveCwdFor(A)?.otherHost).toBe("db01");
+		// A stale local directory in a resync is not a new report from the terminal.
+		store.takeCwd({ channelId: A, cwd: "/home/pi", cwdSource: "shell" }, false);
+		expect(store.liveCwdFor(A)?.otherHost).toBeUndefined();
+		expect(store.liveCwdFor(A)?.remote).toEqual({ host: "db01" });
+		// A second identical resync is still not a fresh local report.
+		store.takeCwd({ channelId: A, cwd: "/home/pi", cwdSource: "shell" }, false);
+		expect(store.liveCwdFor(A)?.remote).toEqual({ host: "db01" });
+		// The next real change on the terminal's own host clears both.
+		store.takeCwd({ channelId: A, cwd: "/home/pi", source: "shell" });
+		expect(store.liveCwdFor(A)?.otherHost).toBeUndefined();
+		expect(store.liveCwdFor(A)?.remote).toBeUndefined();
 	});
 
 	it("keeps the last one per terminal, and forgets it when the terminal ends", () => {

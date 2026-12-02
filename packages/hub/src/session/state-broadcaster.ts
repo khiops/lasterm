@@ -564,7 +564,9 @@ export class StateBroadcaster {
 	}
 
 	/** What ATTACH_OK says of a terminal's working directory (#834). */
-	cwdFieldsOf(channelId: string): Pick<UiAttachOkMessage, "cwd" | "cwdSource" | "foreground"> {
+	cwdFieldsOf(
+		channelId: string,
+	): Pick<UiAttachOkMessage, "cwd" | "cwdSource" | "foreground" | "otherHost"> {
 		return cwdFields(this.ctx.channels.get(channelId)?.liveCwd);
 	}
 

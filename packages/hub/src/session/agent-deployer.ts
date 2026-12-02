@@ -394,8 +394,11 @@ export async function readRemoteSystem(
 }
 
 /** Detect OS and architecture of the remote host, when an agent target exists for it. */
-export async function detectRemoteOsArch(client: SshClient): Promise<OsDetectResult | null> {
-	return (await readRemoteSystem(client))?.parsed ?? null;
+export async function detectRemoteOsArch(
+	client: SshClient,
+	timeoutMs?: number,
+): Promise<OsDetectResult | null> {
+	return (await readRemoteSystem(client, timeoutMs))?.parsed ?? null;
 }
 
 /** Why no agent target could be resolved for this remote. */

@@ -236,6 +236,13 @@ export interface SessionState {
 	status: SessionStatus;
 	/** Whether this hub last reached this session's terminals through a remote daemon. */
 	sshTerminalsKept?: boolean;
+	sshDaemonPeer?: SshDaemonPeer;
+}
+
+/** The authenticated SSH account and server that hold a session's terminals. */
+export interface SshDaemonPeer {
+	readonly username: string;
+	readonly fingerprint: string;
 }
 
 /** A new transport must reach the daemon that may still hold these terminals. */

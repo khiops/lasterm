@@ -594,13 +594,15 @@ export class SshConnectionManager {
 				// exactly this — were left running where nothing could reach them.
 				// Through the relay from the start where its server was seen to
 				// refuse the forwarding (#755).
+				const resumeHeld = holdsSshDaemonTerminals(this.ctx, session);
 				const sshAgent = new SshAgent(
 					host,
 					this.buildCacheOnlyPromptAuth(),
 					deployOpts,
 					agentLaunchConfig(this.ctx),
 					hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
-					holdsSshDaemonTerminals(this.ctx, session),
+					resumeHeld,
+					resumeHeld ? session.sshDaemonPeer : undefined,
 				);
 				const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
 				const storedFp = this.ctx.metaDal.getHostFingerprint(hostId, hostKey);

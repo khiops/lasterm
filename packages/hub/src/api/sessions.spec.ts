@@ -67,6 +67,7 @@ vi.mock("../session/ssh-agent.js", async (importOriginal) => {
 		connected = true;
 		usedRemoteDaemon = true;
 		remoteAgentPath = "/home/pi/.local/bin/lasterm-agent";
+		verifyDaemonStopPath = vi.fn(async () => null);
 		/** The host's system, as the connection ran its agent there (#755). */
 		remoteOs: string | null = null;
 		remoteDaemonUnavailable: string | null = null;

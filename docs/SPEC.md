@@ -1253,14 +1253,14 @@ keep a daemon fell back to stdio. When the hub has no connection history for the
 in this run, it uses the host's effective daemon setting. An already scheduled attempt can
 still start or finish after five minutes.
 
-A session known to have reached a remote daemon in this hub run reconnects to an existing
-daemon. The connection fails if that daemon cannot be reached. The hub takes up the terminals
-when it receives the daemon's complete list.
-The saved host preference applies when there are no kept terminals to recover. Disconnect
-can cancel a pending recovery, leaving the original session disconnected and its terminals
-available for another Connect.
-A pane attaching during an automatic retry is answered from the cache while the retry is
-pending. An explicit Connect can take over from an automatic retry.
+A session with terminals kept by a remote daemon in this hub run reconnects to an existing
+daemon under the same authenticated SSH account and server key. The connection fails if that
+daemon cannot be reached. The hub takes up the terminals when it receives the complete list.
+After recovery, once the last kept terminal ends, opening or restarting a terminal uses the
+saved host preference. Disconnect can cancel a pending recovery, leaving the original session
+disconnected and its terminals available for another Connect.
+When the saved preference no longer requests a daemon and the automatic retry has yet to
+connect an agent, an attaching pane receives cached output. An explicit Connect can take over.
 
 A host that vanishes without closing TCP (power lost, rebooted at another address, the
 network cut) sends no close, and its connection would look up until a write to it failed,

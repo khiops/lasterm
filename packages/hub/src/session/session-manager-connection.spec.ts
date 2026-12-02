@@ -2015,6 +2015,95 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
+	it("keeps queued output from the same daemon across two SSH hosts (#1263)", async () => {
+		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+		expect((await connected(h)).reachedThrough).toBe("stdio");
+		expect(
+			await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id }),
+		).not.toBeNull();
+
+		const api = Fastify({ logger: false });
+		cleanups.push(() => api.close());
+		registerHostRoutes(api, h.metaDal, h.sm);
+		registerHostConnectionRoutes(api, h.metaDal, h.sm);
+		const duplicate = await api.inject({
+			method: "POST",
+			url: `/api/hosts/${h.host.id}/duplicate`,
+		});
+		expect(duplicate.statusCode).toBe(201);
+		const { id: daemonHostId, label: daemonHostLabel } = duplicate.json<{
+			id: string;
+			label: string;
+		}>();
+		const edited = await api.inject({
+			method: "PUT",
+			url: `/api/hosts/${daemonHostId}`,
+			payload: { ssh_remote_daemon: true },
+		});
+		expect(edited.statusCode).toBe(200);
+		answerKeyQuestions(h, "trust_permanent");
+		const opened = h.sm.connectHost(daemonHostId, { clientId: h.window.id });
+		if (opened.kind !== "connecting") throw new Error(opened.kind);
+		await expect(opened.done).resolves.toBe(true);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: daemonHostId });
+		if (channelId === null) throw new Error("no daemon terminal");
+		h.remote.held = [channelId];
+		h.sm.recorder.startAutomatic({
+			channelId,
+			hostId: daemonHostId,
+			hostLabel: daemonHostLabel,
+			cols: 80,
+			rows: 24,
+		});
+		const recordingId = h.sm.recordingIdOf(channelId);
+		if (recordingId === null) throw new Error("no recording");
+		const disconnected = await api.inject({
+			method: "POST",
+			url: `/api/hosts/${daemonHostId}/disconnect`,
+		});
+		expect(disconnected.statusCode).toBe(200);
+		expect(h.ctx.agents.has(daemonHostId)).toBe(false);
+
+		await leaveStdioDisconnected(h);
+		await saveHostDaemonPreference(h, true);
+		h.remote.holdsList = true;
+		const recovery = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+		if (recovery.kind !== "connecting") throw new Error(recovery.kind);
+		await until(
+			"the daemon receives AUTH on the original host",
+			() => h.remote.listStream !== null,
+		);
+		const stream = h.remote.listStream;
+		if (!stream) throw new Error("no daemon stream");
+		const queuedOutput = "from the daemon queue before inventory";
+		const liveOutput = "output after inventory";
+		const sendOutput = (data: string, seq: number) => {
+			stream.write(
+				Buffer.from(
+					encodeFrame({ type: "OUTPUT", channelId, seq, ts: "", data: Buffer.from(data) }),
+				),
+			);
+		};
+		try {
+			expect(agentOf(h)).toBeUndefined();
+			sendOutput(queuedOutput, 1);
+		} finally {
+			h.remote.releaseList();
+		}
+		await expect(recovery.done).resolves.toBe(true);
+		sendOutput(liveOutput, 2);
+		const recording = () => h.sm.recorder.exportPart(recordingId)?.body ?? "";
+		await until("the recording receives output after inventory", () =>
+			recording().includes(liveOutput),
+		);
+		const recorded = recording();
+		expect(recorded).toContain(queuedOutput);
+		expect(recorded.split(queuedOutput)).toHaveLength(2);
+		expect(recorded.split(liveOutput)).toHaveLength(2);
+		expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
+		expect(h.remote.destroys).not.toContain(channelId);
+	});
+
 	it.each([
 		["the same window", "inventory times out"],
 		["another window", "inventory times out"],

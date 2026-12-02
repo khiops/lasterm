@@ -378,7 +378,15 @@ export class AgentConnectionManager {
 					throw error;
 				},
 			);
-			return this.lifecycle.stageSshDaemonInventory(
+			// After AUTH, the daemon flushes queued output before sending its inventory.
+			// Existing terminals can belong to another host entry for the same daemon.
+			const receiveQueuedOutput = (msg: ProtocolMessage) => {
+				if (msg.type === "OUTPUT" && !signal?.aborted && this.ctx.channels.has(msg.channelId)) {
+					this.receiveAgentOutput(msg);
+				}
+			};
+			agent.on("message", receiveQueuedOutput);
+			const prepared = this.lifecycle.stageSshDaemonInventory(
 				hostId,
 				agent,
 				signal,
@@ -400,10 +408,14 @@ export class AgentConnectionManager {
 					if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
 						throw new SshTargetChangedError();
 					}
+					agent.off("message", receiveQueuedOutput);
 					this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
 				},
 				foregroundCompletion,
 			);
+			return prepared.finally(() => {
+				agent.off("message", receiveQueuedOutput);
+			});
 		}
 		this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
 	}
@@ -450,6 +462,13 @@ export class AgentConnectionManager {
 			}
 			throw error;
 		}
+	}
+
+	private receiveAgentOutput(msg: OutputMessage): void {
+		this.broadcaster.broadcastToChannel(msg.channelId, msg);
+		this.ctx.scheduler.onOutput(msg.channelId);
+		this.ctx.chunker.onOutput(msg.channelId, msg.data);
+		this.ctx.recorder?.onOutput(msg.channelId, msg.data);
 	}
 
 	wireAgentEvents(hostId: string, sessionId: string, agent: AgentConnection): void {
@@ -502,11 +521,7 @@ export class AgentConnectionManager {
 					reachedRunningDaemon,
 				);
 			} else if (msg.type === "OUTPUT") {
-				const outputMsg = msg as OutputMessage;
-				this.broadcaster.broadcastToChannel(outputMsg.channelId, outputMsg);
-				this.ctx.scheduler.onOutput(outputMsg.channelId);
-				this.ctx.chunker.onOutput(outputMsg.channelId, outputMsg.data);
-				this.ctx.recorder?.onOutput(outputMsg.channelId, outputMsg.data);
+				this.receiveAgentOutput(msg);
 			} else if (msg.type === "SNAPSHOT_RES") {
 				const res = msg as AgentSnapshotResMessage;
 				this.ctx.scheduler.onSnapshotResponse(res.channelId);

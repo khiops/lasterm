@@ -48,7 +48,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 
 export type CloseModalAction = "quit" | "tray";
@@ -56,6 +56,7 @@ export type CloseModalAction = "quit" | "tray";
 const props = defineProps<{
 	visible: boolean;
 	busy?: boolean;
+	fallbackFocus?: () => HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -63,9 +64,14 @@ const emit = defineEmits<{
 	cancel: [];
 }>();
 
-const remember = ref(false);
+const remember = defineModel<boolean>("remember", { default: false });
 const root = ref<HTMLElement | null>(null);
-const { onKeydown } = useModalFocus({ open: () => props.visible, root, close: onCancel });
+const { onKeydown } = useModalFocus({
+	open: () => props.visible,
+	root,
+	close: onCancel,
+	fallback: () => props.fallbackFocus?.() ?? null,
+});
 
 function select(action: CloseModalAction): void {
 	emit("select", { action, remember: remember.value });
@@ -75,13 +81,6 @@ function onCancel(): void {
 	if (props.busy) return;
 	emit("cancel");
 }
-
-watch(
-	() => props.visible,
-	(visible) => {
-		if (visible) remember.value = false;
-	},
-);
 </script>
 
 <style scoped>

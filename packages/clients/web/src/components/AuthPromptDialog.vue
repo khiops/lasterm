@@ -2,10 +2,13 @@
 	<Teleport to="body">
 		<div
 			v-if="prompt"
+			ref="root"
 			class="apd-backdrop"
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="apd-title"
+			:data-prompt-id="prompt.promptId"
+			@keydown.stop="onKeydown"
 		>
 			<div class="apd-card">
 				<h3 id="apd-title" class="apd-title">{{ dialogTitle }}</h3>
@@ -20,7 +23,6 @@
 					:data-prompt-id="prompt.promptId"
 					autocomplete="off"
 					@keydown.enter="handleSubmit"
-					@keydown.escape="handleCancel"
 				/>
 
 				<label
@@ -55,11 +57,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { useAuthPromptStore } from "../stores/auth-prompt.js";
+import { trapTab } from "../utils/focusable.js";
 
 const authPromptStore = useAuthPromptStore();
 const prompt = computed(() => authPromptStore.currentPrompt);
 
 const inputValue = ref("");
+const root = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);
 
 const dialogTitle = computed(() => {
@@ -99,6 +103,16 @@ watch(
 
 function promptIdFromEvent(event: Event): string | undefined {
 	return (event.currentTarget as HTMLElement | null)?.dataset.promptId;
+}
+
+function onKeydown(event: KeyboardEvent): void {
+	if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+	if (event.key === "Escape" && !event.shiftKey) {
+		event.preventDefault();
+		handleCancel(event);
+		return;
+	}
+	trapTab(event, root.value);
 }
 
 function handleSubmit(event: Event): void {

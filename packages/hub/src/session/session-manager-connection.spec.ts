@@ -978,6 +978,35 @@ it("forwards an enabled SSH port over the existing connection", async () => {
 			socket.destroy();
 		}
 	}
+	const { id } = created.json<{ id: string }>();
+	const nextPort = await unusedLoopbackPort();
+	const edited = await api.inject({
+		method: "PATCH",
+		url: `${url}/${id}`,
+		payload: { local_port: nextPort },
+	});
+	expect(edited.statusCode, edited.body).toBe(200);
+	expect(edited.json()).toMatchObject({ id, local_port: nextPort, status: "starting" });
+	await vi.waitFor(async () => {
+		const listing = await api.inject({ method: "GET", url });
+		expect(listing.json()[0]).toMatchObject({ id, local_port: nextPort, status: "listening" });
+	});
+	const moved = net.createConnection({ host: "127.0.0.1", port: nextPort, allowHalfOpen: true });
+	try {
+		await once(moved, "connect");
+		moved.end("after the port change");
+		const chunks: Buffer[] = [];
+		for await (const chunk of moved) chunks.push(chunk as Buffer);
+		expect(Buffer.concat(chunks).toString()).toBe("service: after the port change");
+	} finally {
+		moved.destroy();
+	}
+	const retired = net.createConnection(port, "127.0.0.1");
+	try {
+		await expect(once(retired, "connect")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+	} finally {
+		retired.destroy();
+	}
 	expect(h.remote.connections).toBe(originalConnections);
 });
 

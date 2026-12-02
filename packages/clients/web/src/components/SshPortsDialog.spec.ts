@@ -31,8 +31,10 @@ it("manages and copies the selected host's rules", async () => {
 			return new Response(null, { status: 204 });
 		}
 		const input = { ...saved, ...body } as SshPortView;
+		const movingListener = input.enabled && saved?.local_port !== input.local_port;
 		saved = { ...input, id: "rule", status: input.enabled ? "listening" : "disabled" };
-		return Response.json(saved, { status: method === "POST" ? 201 : 200 });
+		const response: SshPortView = movingListener ? { ...saved, status: "starting" } : saved;
+		return Response.json(response, { status: method === "POST" ? 201 : 200 });
 	});
 	const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
 	const app = createApp({
@@ -134,12 +136,19 @@ it("manages and copies the selected host's rules", async () => {
 	change(inputField("Local port"), "9001");
 	await beforeListReturns(
 		() => click("Save port"),
-		async () => {
-			await click("Copy local address");
-			expect(clipboard).toHaveBeenLastCalledWith("127.0.0.1:9001");
+		() => {
+			expect(row?.querySelector(".ports-endpoints code")?.textContent).toBe("127.0.0.1:9001");
+			expect(row?.querySelector("[data-status]")?.textContent).toBe("Starting…");
+			expect(
+				row?.querySelector<HTMLButtonElement>('button[aria-label="Copy local address"]')?.disabled,
+			).toBe(true);
 		},
 	);
-	await vi.waitFor(() => expect(document.body.textContent).toContain("service.example:7070"));
+	await vi.waitFor(() =>
+		expect(row?.querySelector("[data-status]")?.textContent).toBe("Listening"),
+	);
+	await click("Copy local address");
+	expect(clipboard).toHaveBeenLastCalledWith("127.0.0.1:9001");
 	expect(writes[2]?.body).toEqual({
 		local_port: 9001,
 		remote_host: "service.example",

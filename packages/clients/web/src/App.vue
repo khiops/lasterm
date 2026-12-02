@@ -39,8 +39,11 @@
 		<!-- A newer desktop version in the Microsoft Store (#1214) -->
 		<UpdateDialog />
 		<CloseModal
-			:visible="closeModalVisible"
+			v-if="!closeDialogObscured"
+			v-model:remember="desktopCloseRemember"
+			:visible="desktopCloseAttempt !== null"
 			:busy="false"
+			:fallback-focus="closeModalFallbackFocus"
 			@select="onCloseModalSelect"
 			@cancel="onCloseModalCancel"
 		/>
@@ -507,10 +510,13 @@ import {
 } from './composables/useWindowEffects.js';
 import { useWindowTitle } from './composables/useWindowTitle.js';
 import { useServiceWorker } from './pwa/service-worker.js';
+import { useAgentVerifyStore } from './stores/agent-verify.js';
+import { useAuthPromptStore } from './stores/auth-prompt.js';
 import { useAuthStore } from './stores/auth.js';
 import { useChannelsStore } from './stores/channels.js';
 import { useConfigStore } from './stores/config.js';
 import { useFilesPanelStore } from './stores/files-panel.js';
+import { useHostVerifyStore } from './stores/host-verify.js';
 import { useHostsStore } from './stores/hosts.js';
 import { useProfilesStore } from './stores/profiles.js';
 import { useSessionStore } from './stores/session.js';
@@ -558,7 +564,7 @@ import {
 	focusZoneOrder,
 	zoneAfter,
 } from './utils/focus-zones.js';
-import { isRendered, isTabbable, tabbables } from './utils/focusable.js';
+import { firstTabbable, isRendered, isTabbable, tabbables } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
@@ -970,8 +976,8 @@ const showSettings = toRef(useSettingsStore(), 'panelOpen');
 // The desktop's update state (#1214), followed from the start.
 const desktopUpdates = useDesktopUpdatesStore();
 const desktopVersion = ref<string | undefined>(undefined);
-const closeModalVisible = ref(false);
 const desktopCloseAttempt = ref<number | null>(null);
+const desktopCloseRemember = ref(false);
 const showConfigureDialog = ref(false);
 const configureChannelId = ref<string | null>(null);
 const showHostModal = ref(false);
@@ -985,6 +991,18 @@ let hubExitUnlisten: (() => void) | null = null;
 /** Set once the desktop reports that its hub died (#143). */
 const hubExitCode = ref<number | null | undefined>(undefined);
 let desktopCloseExpiryUnlisten: (() => void) | null = null;
+const authPromptStore = useAuthPromptStore();
+const hostVerifyStore = useHostVerifyStore();
+const agentVerifyStore = useAgentVerifyStore();
+// These dialogs sit above the close choice. Keep the acknowledged attempt pending until it can
+// take the keyboard in front.
+const closeDialogObscured = computed(() =>
+	hubExitCode.value !== undefined ||
+	authPromptStore.currentPrompt !== null ||
+	hostVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.deployError !== null,
+);
 
 watch(
 	() => authStore.clientId,
@@ -1520,8 +1538,10 @@ onMounted(async () => {
 				try {
 					const { invoke } = await import('@tauri-apps/api/core');
 					await invoke('acknowledge_desktop_close', { attemptId: event.payload.attemptId });
+					if (desktopCloseAttempt.value !== event.payload.attemptId) {
+						desktopCloseRemember.value = false;
+					}
 					desktopCloseAttempt.value = event.payload.attemptId;
-					closeModalVisible.value = true;
 				} catch (error) {
 					console.warn('[desktop] failed to acknowledge close presentation:', error);
 				}
@@ -1533,7 +1553,6 @@ onMounted(async () => {
 		desktopCloseExpiryUnlisten = await listen<{ attemptId: number }>('desktop-close-expired', (event) => {
 			if (desktopCloseAttempt.value === event.payload.attemptId) {
 				desktopCloseAttempt.value = null;
-				closeModalVisible.value = false;
 			}
 		});
 	} catch (error) {
@@ -1628,7 +1647,6 @@ async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember:
 			action: decision.action,
 			remember: decision.remember,
 		});
-		closeModalVisible.value = false;
 		desktopCloseAttempt.value = null;
 	} catch (error) {
 		console.error('[desktop] failed to answer close choice:', error);
@@ -1639,12 +1657,15 @@ async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember:
 
 function onCloseModalCancel(): void {
 	const attemptId = desktopCloseAttempt.value;
-	closeModalVisible.value = false;
 	desktopCloseAttempt.value = null;
 	if (attemptId === null) return;
 	void import('@tauri-apps/api/core').then(({ invoke }) =>
 		invoke('cancel_desktop_close', { attemptId }),
 	);
+}
+
+function closeModalFallbackFocus(): HTMLElement | null {
+	return firstTabbable(document.querySelector('.ports-dialog')) ?? activePaneTarget();
 }
 
 async function syncShutdownCallerClientId(clientId: string | null): Promise<void> {

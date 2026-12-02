@@ -445,7 +445,6 @@ export class SshAgent extends AgentConnection {
 	 * and where neither says (#755).
 	 */
 	remoteOs: HostOs | null = null;
-	private remoteArch: Host["arch"] = null;
 
 	/**
 	 * Where the agent this connection reached lives on the remote, once the
@@ -599,7 +598,6 @@ export class SshAgent extends AgentConnection {
 		this.reachedThrough = null;
 		this.remoteDaemonUnavailable = null;
 		this.remoteOs = null;
-		this.remoteArch = null;
 		this.authenticatedPeer = undefined;
 		this.keySigner = null;
 		if (!this.host.sshHost) {
@@ -947,7 +945,6 @@ export class SshAgent extends AgentConnection {
 					): void => {
 						const hostOs = os ?? this.host.os;
 						this.remoteOs = hostOs;
-						this.remoteArch = arch;
 						const helloTimeoutMs =
 							(connectTimeoutMs ??
 								(hostOs === "windows" ? WINDOWS_HELLO_TIMEOUT_MS : HELLO_TIMEOUT_MS)) +
@@ -1185,7 +1182,6 @@ export class SshAgent extends AgentConnection {
 									buildAgentCommandForDeployResult(result, this.loggingConfig),
 									result.os,
 									this.daemonBinary(result.remotePath),
-									result.arch ?? this.host.arch,
 								);
 							})
 							.catch((deployErr: unknown) => {
@@ -1295,21 +1291,6 @@ export class SshAgent extends AgentConnection {
 	 */
 	get sshConnection(): Client | null {
 		return this.connected ? this.client : null;
-	}
-
-	/** Verify the installed binary for an explicitly forced stop after a read-only reach. */
-	async verifyDaemonStopPath(): Promise<string | null> {
-		const client = this.sshConnection;
-		const options = this.deployOptions;
-		if (!this.daemonOnly || !this.usedRemoteDaemon || client === null || options === undefined) {
-			return null;
-		}
-		const agent = await verifiedRelayAgent(
-			client,
-			{ os: this.remoteOs ?? this.host.os, arch: this.remoteArch ?? this.host.arch },
-			toDeployOptions(options, this.host, this.host.sshHost ?? this.host.label),
-		);
-		return agent.kind === "verified" && this.sshConnection === client ? agent.path : null;
 	}
 
 	protected describeAgent(): string {

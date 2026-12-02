@@ -225,10 +225,13 @@ export class StateBroadcaster {
 		sessionId: string,
 		status: import("@lasterm/shared").SessionStatus,
 	): void {
-		this.ctx.metaDal.updateSessionStatus(sessionId, status);
 		const state = this.ctx.sessions.get(hostId);
-		if (state && state.id === sessionId) {
-			state.status = status;
+		// Inactive transitions reflect lost or cancelled work even if storage is
+		// temporarily unavailable. Announce an active connection only once saved.
+		if (status !== "active" && state?.id === sessionId) state.status = status;
+		this.ctx.metaDal.updateSessionStatus(sessionId, status);
+		if (status === "active" && state?.id === sessionId) {
+			state.status = "active";
 		}
 		const stateMsg: SessionStateMessage = {
 			type: "SESSION_STATE",

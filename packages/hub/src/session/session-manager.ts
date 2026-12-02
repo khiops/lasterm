@@ -196,7 +196,7 @@ export function answeringSpawn(client: WsClient, requestId: string | undefined):
 
 const ATTACH_TIMEOUT_MS = 5_000;
 /** A pane allows ten seconds for the reply, including the trip to the hub. */
-const ATTACH_RESPONSE_BUDGET_MS = 8_000;
+const ATTACH_RESPONSE_BUDGET_MS = 9_500;
 const AGENT_CLOSE_TIMEOUT_MS = 2_000;
 /** How long an agent has to say what its environment is (#576). */
 const ENV_QUERY_TIMEOUT_MS = 5_000;
@@ -3014,7 +3014,7 @@ export class SessionManager {
 			// cannot say whether other hubs hold terminals there: only a forced
 			// request goes on to the agent's own `--stop`, over SSH.
 			if (stop.kind === "unsent" && options.force && !this.isQuitting()) {
-				stopped = (await this.runDaemonStopCommand(hostId, agent, true)).kind === "stopped";
+				stopped = (await this.runDaemonStopCommand(hostId, agent)).kind === "stopped";
 			}
 			if (this.isQuitting()) return error(409, "HUB_QUITTING", "The hub is quitting.");
 			let updated: Host | undefined;
@@ -3159,7 +3159,7 @@ export class SessionManager {
 	 * reject after the daemon is gone: the connection closing during the run
 	 * counts as the stop, and is the only thing that does besides a zero exit.
 	 *
-	 * `unknown_path`: no installed binary was known or verified.
+	 * `unknown_path`: the connection does not know the installed binary's path.
 	 * `not_run`: the connection changed or the command could not be built.
 	 * `failed`: the command ended without the daemon being confirmed gone, with
 	 * its exit code, or null when it did not report one.
@@ -3167,7 +3167,6 @@ export class SessionManager {
 	private async runDaemonStopCommand(
 		hostId: string,
 		agent: SshAgent,
-		verifyMissingPath: boolean,
 	): Promise<
 		| { readonly kind: "stopped" }
 		| { readonly kind: "unknown_path" }
@@ -3179,9 +3178,7 @@ export class SessionManager {
 		const onMessage = (msg: ProtocolMessage): void => {
 			if (msg.type === "ERROR" && msg.code === ErrorCode.DISPLACED) displaced = true;
 		};
-		const remotePath =
-			agent.remoteAgentPath ??
-			(verifyMissingPath ? await agent.verifyDaemonStopPath().catch(() => null) : null);
+		const remotePath = agent.remoteAgentPath;
 		if (remotePath === null) return { kind: "unknown_path" };
 		if (this.ctx.agents.get(hostId) !== agent || this.isQuitting()) return { kind: "not_run" };
 		let stopCommand: string | null;
@@ -3390,7 +3387,7 @@ export class SessionManager {
 				break;
 		}
 
-		const run = await this.runDaemonStopCommand(hostId, agent, options.force === true);
+		const run = await this.runDaemonStopCommand(hostId, agent);
 		if (run.kind === "unknown_path") {
 			return { replaced: false, message: "This hub does not know where that agent is installed." };
 		}

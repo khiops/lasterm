@@ -132,6 +132,10 @@ interface MockHost {
 	connections: number;
 	disconnections: number;
 	authentications: number;
+	tcpDestinations: Array<{ host: string; port: number }>;
+	holdingStreamClosed: boolean;
+	/** The one SSH destination this server carries while acting as a bastion. */
+	proxyTarget?: { host: string; port: number };
 	holdsAuthentication: boolean;
 	releaseAuthentication: (() => void) | null;
 	/** Times its daemon's socket was reached. */
@@ -442,6 +446,8 @@ function mockHost(
 		connections: 0,
 		disconnections: 0,
 		authentications: 0,
+		tcpDestinations: [],
+		holdingStreamClosed: false,
 		holdsAuthentication: false,
 		releaseAuthentication: null,
 		socketOpens: 0,
@@ -582,6 +588,33 @@ function mockHost(
 		});
 		conn.on("ready", () => {
 			conn.on("tcpip", (accept, reject, info) => {
+				result.tcpDestinations.push({ host: info.destIP, port: info.destPort });
+				if (result.proxyTarget) {
+					if (
+						info.destIP !== result.proxyTarget.host ||
+						info.destPort !== result.proxyTarget.port
+					) {
+						reject();
+						return;
+					}
+					const stream = accept();
+					const target = net.createConnection(result.proxyTarget.port, "127.0.0.1");
+					stream.on("error", () => target.destroy());
+					target.on("error", () => stream.destroy());
+					stream.once("close", () => target.destroy());
+					target.once("close", () => stream.destroy());
+					stream.pipe(target).pipe(stream);
+					return;
+				}
+				if (info.destIP === "holding.example" && info.destPort === 5522) {
+					const stream = accept();
+					stream.once("close", () => {
+						result.holdingStreamClosed = true;
+					});
+					stream.write("holding the TCP connection open");
+					stream.resume();
+					return;
+				}
 				if (info.destIP !== "service.example" || info.destPort !== 5522) {
 					reject();
 					return;
@@ -946,6 +979,135 @@ it("forwards an enabled SSH port over the existing connection", async () => {
 		}
 	}
 	expect(h.remote.connections).toBe(originalConnections);
+});
+
+it("forwards a saved port on the final SSH host through its bastion", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const bastion = await mockHost(false);
+	cleanups.push(() => bastion.close());
+	bastion.proxyTarget = { host: "127.0.0.1", port: h.remote.port };
+	const jump = h.metaDal.createHost({
+		type: "ssh",
+		label: "Bastion",
+		sshHost: "127.0.0.1",
+		sshPort: bastion.port,
+		sshAuth: "key",
+		sshKeyPath: CLIENT_KEY_PATH,
+	});
+	h.metaDal.updateHostFingerprint(
+		jump.id,
+		HOST_FINGERPRINT,
+		targetRoute(jump, (id) => sshAddress(h.metaDal.getHost(id))),
+	);
+	h.metaDal.updateHost(h.host.id, { sshProxyHostId: jump.id });
+	const routedHost = h.metaDal.getHost(h.host.id);
+	if (!routedHost) throw new Error("Missing target host");
+	h.metaDal.updateHostFingerprint(
+		routedHost.id,
+		HOST_FINGERPRINT,
+		targetRoute(routedHost, (id) => sshAddress(h.metaDal.getHost(id))),
+	);
+	const { api, host, url } = sshPortsApi(h);
+	expect((await api.inject({ method: "POST", url: `${host}/connect` })).statusCode).toBe(202);
+	await until(
+		"the SSH connection through the bastion is accepted",
+		() => agentOf(h) !== undefined && !h.ctx.acquisitions.has(h.host.id),
+	);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	await vi.waitFor(async () => {
+		const view = await api.inject({ method: "GET", url });
+		expect(view.json()[0]?.status).toBe("listening");
+	});
+	const socket = net.createConnection({ host: "127.0.0.1", port, allowHalfOpen: true });
+	try {
+		await once(socket, "connect");
+		socket.end("through the bastion");
+		const reply = await (async () => {
+			const chunks: Buffer[] = [];
+			for await (const chunk of socket) chunks.push(chunk as Buffer);
+			return Buffer.concat(chunks).toString();
+		})().then(
+			(data) => ({ data }),
+			(error: unknown) => ({ error }),
+		);
+		expect(bastion.tcpDestinations).toEqual([{ host: "127.0.0.1", port: h.remote.port }]);
+		expect(h.remote.tcpDestinations).toEqual([{ host: "service.example", port: 5522 }]);
+		expect(reply).toEqual({ data: "service: through the bastion" });
+	} finally {
+		socket.destroy();
+	}
+	expect(bastion.connections).toBe(1);
+	expect(h.remote.connections).toBe(1);
+});
+
+it("closes a live forwarded flow and frees its port while the hub shuts down", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const agent = await connected(h);
+	const { api, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "holding.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	await vi.waitFor(async () => {
+		const view = await api.inject({ method: "GET", url });
+		expect(view.json()[0]?.status).toBe("listening");
+	});
+	const socket = net.createConnection(port, "127.0.0.1");
+	let localClosed = false;
+	socket.once("close", () => {
+		localClosed = true;
+	});
+	const close = agent.close.bind(agent);
+	let allowClose!: () => void;
+	const holdClose = new Promise<void>((resolve) => {
+		allowClose = resolve;
+	});
+	const closingAgent = vi.spyOn(agent, "close").mockImplementation(async () => {
+		await holdClose;
+		await close();
+	});
+	let shutdown: Promise<void> | undefined;
+	try {
+		const [data] = await once(socket, "data");
+		expect(String(data)).toBe("holding the TCP connection open");
+		expect(localClosed).toBe(false);
+		expect(h.remote.holdingStreamClosed).toBe(false);
+		h.sm.beginQuit();
+		shutdown = h.sm.shutdown();
+		await until("shutdown reaches SSH teardown", () => closingAgent.mock.calls.length > 0);
+		expect(agent.connected).toBe(true);
+		await until(
+			"the TCP client closes while the SSH transport is still alive",
+			() => localClosed,
+			1_000,
+		);
+		await until(
+			"the service channel closes before SSH teardown",
+			() => h.remote.holdingStreamClosed,
+			1_000,
+		);
+		const replacement = net.createServer();
+		try {
+			replacement.listen(port, "127.0.0.1");
+			await once(replacement, "listening");
+		} finally {
+			await new Promise<void>((resolve) => replacement.close(() => resolve()));
+		}
+	} finally {
+		socket.destroy();
+		allowClose();
+		await shutdown;
+		closingAgent.mockRestore();
+	}
 });
 
 it("keeps a forwarded response queued on the local socket when the SSH channel closes", async () => {

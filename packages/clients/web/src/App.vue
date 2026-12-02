@@ -8,10 +8,10 @@
 		<AuthPromptDialog />
 
 		<!-- Host key warning dialog — SSH host key mismatch (TOFU), rendered via Teleport -->
-		<HostKeyWarning />
+		<HostKeyWarning :fallback-focus="activePaneTarget" />
 
 		<!-- Agent binary verify dialog — remote agent SHA256 TOFU, rendered via Teleport -->
-		<AgentBinaryVerify />
+		<AgentBinaryVerify :fallback-focus="activePaneTarget" />
 
 		<!-- Agent deploy failed dialog — AGENT_NOT_AVAILABLE error with retry, rendered via Teleport -->
 		<AgentDeployFailed />
@@ -41,6 +41,7 @@
 		<CloseModal
 			:visible="closeModalVisible"
 			:busy="false"
+			:fallback-focus="activePaneTarget"
 			@select="onCloseModalSelect"
 			@cancel="onCloseModalCancel"
 		/>
@@ -1895,7 +1896,12 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 
 	// Inside a dialog, Esc is the dialog's: Settings' own sends the keyboard from its detail back
 	// to its menu, and closes it from there (#637).
-	if (event.key === 'Escape' && showSettings.value && !isInModalDialog(event.target)) {
+	if (
+		event.key === 'Escape' &&
+		showSettings.value &&
+		(dialog === null || dialog.classList.contains('settings-panel')) &&
+		!(event.target instanceof Element && event.target.closest('.settings-panel') !== null)
+	) {
 		showSettings.value = false;
 	}
 }
@@ -1986,9 +1992,25 @@ function runAppAction(action: AppActionId): void {
 
 // ─── Keyboard: tabs, panes and focus zones (#637) ────────────────────────────
 
-/** The modal dialog the keyboard is in, if it is in one. */
-function modalDialogOf(target: EventTarget | null): Element | null {
-	return target instanceof Element ? target.closest('[aria-modal="true"]') : null;
+/** The topmost visible modal, even if the keyboard fell to body or a lower dialog. */
+function modalDialogOf(_target: EventTarget | null): Element | null {
+	let top: Element | null = null;
+	let topLayer = Number.NEGATIVE_INFINITY;
+	for (const dialog of document.querySelectorAll('[aria-modal="true"]')) {
+		const layers = [dialog, dialog.parentElement].filter((el) => el !== null);
+		const layer = Math.max(
+			...layers.map((el) => {
+				const value = Number(getComputedStyle(el).zIndex);
+				return Number.isFinite(value) ? value : 0;
+			}),
+		);
+		// Equal layers use document order; raiseOnOpen makes the usual order explicit.
+		if (top === null || layer >= topLayer) {
+			top = dialog;
+			topLayer = layer;
+		}
+	}
+	return top;
 }
 
 function isInModalDialog(target: EventTarget | null): boolean {

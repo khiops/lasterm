@@ -103,6 +103,7 @@ watch(overlay.isOpen, (open) => {
 });
 
 const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
 	open: () => overlay.isOpen.value,
 	root: dialogEl,
 	close: overlay.close,

@@ -668,6 +668,7 @@ const emit = defineEmits<{
 
 const dialogEl = ref<HTMLElement | null>(null);
 const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
 	open: () => props.visible,
 	root: dialogEl,
 	close: () => emit("close"),

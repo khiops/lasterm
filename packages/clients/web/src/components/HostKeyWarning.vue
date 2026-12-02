@@ -3,11 +3,15 @@
 		<div
 			v-if="prompt"
 			class="hkw-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="hkw-title"
+			@keydown="onKeydown"
 		>
-			<div class="hkw-card">
+			<div
+					ref="dialogEl"
+					class="hkw-card"
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="hkw-title"
+				>
 				<div class="hkw-header">
 					<span class="hkw-icon" aria-hidden="true">&#9888;</span>
 					<h3 id="hkw-title" class="hkw-title">
@@ -111,11 +115,24 @@
 import { computed, ref } from "vue";
 import { useAuthStore } from "../stores/auth.js";
 import { useHostVerifyStore } from "../stores/host-verify.js";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 
+const props = defineProps<{
+	/** Where the keyboard goes on close when what had it before is gone. */
+	fallbackFocus?: () => HTMLElement | null;
+}>();
 const store = useHostVerifyStore();
 const prompt = computed(() => store.currentPrompt);
+const dialogEl = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
+	open: () => prompt.value !== null,
+	root: dialogEl,
+	close: () => store.reject(prompt.value?.promptId),
+	fallback: () => props.fallbackFocus?.() ?? null,
+});
 
 const copiedOld = ref(false);
 const copiedNew = ref(false);

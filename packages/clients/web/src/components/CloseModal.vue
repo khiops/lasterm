@@ -2,10 +2,12 @@
 	<Teleport to="body">
 		<div v-if="visible" class="close-overlay" @click.self="onCancel">
 			<div
+				ref="dialogEl"
 				class="close-dialog"
 				role="dialog"
 				aria-modal="true"
 				aria-label="Close Lasterm"
+				@keydown="onKeydown"
 			>
 				<div class="close-header">
 					<h3 class="close-title">Close Lasterm</h3>
@@ -47,12 +49,15 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { useModalFocus } from "../composables/useModalFocus.js";
 
 export type CloseModalAction = "quit" | "tray";
 
 const props = defineProps<{
 	visible: boolean;
 	busy?: boolean;
+	/** Where the keyboard goes on close when what had it before is gone. */
+	fallbackFocus?: () => HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -61,6 +66,15 @@ const emit = defineEmits<{
 }>();
 
 const remember = ref(false);
+const dialogEl = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
+	open: () => props.visible,
+	root: dialogEl,
+	close: onCancel,
+	fallback: () => props.fallbackFocus?.() ?? null,
+	initial: () => dialogEl.value?.querySelector<HTMLElement>(".close-actions .btn-secondary") ?? null,
+});
 
 function select(action: CloseModalAction): void {
 	emit("select", { action, remember: remember.value });

@@ -112,6 +112,7 @@ import {
 	type WindowSetup,
 } from "./App.fixture.js";
 import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
+import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
 import { useProfilesStore } from "./stores/profiles.js";
 import { useToastStore } from "./stores/toast.js";
@@ -859,15 +860,70 @@ describe("the window's shortcuts", () => {
 		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
 		await click("Edit Host");
 		const modal = document.querySelector(".host-modal");
+		(document.activeElement as HTMLElement | null)?.blur();
+		expect(document.activeElement).toBe(document.body);
 
 		const event = await press("W", { ctrl: true, shift: true });
 
-		expect(document.activeElement?.closest(".host-modal")).not.toBeNull();
+		expect(document.activeElement).toBe(document.body);
 
 		expect(event.defaultPrevented).toBe(true);
 		expect(modal?.getAttribute("aria-modal")).toBe("true");
 		expect(panesShown()).toEqual(["P1", "P2"]);
 		expect(dialogs()).toContain("Edit Host");
+	});
+
+	it("gives the teleported SSH key picker the keyboard, then returns it to Browse", async () => {
+		const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });
+		hub.answers.set("GET /api/ssh-keys", () => json({ path: "/home/me/.ssh", entries: [] }));
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Edit Host");
+		const browse = document.querySelector<HTMLButtonElement>(".browse-btn");
+		expect(browse).not.toBeNull();
+		if (!browse) return;
+		browse.focus();
+
+		browse.click();
+		await settle();
+
+		expect(document.querySelector(".ssh-picker-dialog")).not.toBeNull();
+		expect(document.activeElement?.closest(".ssh-picker-dialog")).not.toBeNull();
+		await press("Escape");
+		await settle();
+		expect(document.querySelector(".ssh-picker-dialog")).toBeNull();
+		expect(dialogs()).toContain("Edit Host");
+		expect(document.activeElement).toBe(browse);
+
+		await press("Escape");
+		expect(dialogs()).not.toContain("Edit Host");
+	});
+
+	it("returns to the pane when help closes below an SSH trust question", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press("/", { ctrl: true });
+		const hostVerify = useHostVerifyStore();
+		hostVerify.handleHostVerify(
+			"host-1",
+			"build.example",
+			"SHA256:new",
+			"SHA256",
+			"",
+			"prompt-1",
+			true,
+		);
+		await settle(4);
+		expect(document.activeElement?.closest(".hkw-card")).not.toBeNull();
+
+		await press("/", { ctrl: true });
+		await settle(4);
+		expect(dialogs()).not.toContain("Keyboard shortcuts");
+		expect(document.activeElement?.closest(".hkw-card")).not.toBeNull();
+
+		await press("Escape");
+		await settle(4);
+		expect(hostVerify.currentPrompt).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
 	});
 
 	it("starts a profile on Ctrl+Shift+1 outside a terminal, but not while a modal dialog has the keyboard", async () => {

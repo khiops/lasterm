@@ -2129,8 +2129,16 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				expect(response.statusCode).toBe(202);
 				const transfer = h.sm.connectForTransfer(h.host.id, h.window.id);
 				if (failure === "finishes its inventory") {
+					const ended = generateId();
+					h.metaDal.createChannel({ id: ended, sessionId, status: "dead", cols: 80, rows: 24 });
+					h.remote.held = [ended];
 					h.remote.releaseList();
 					await expect(transfer).resolves.toEqual({ connected: true });
+					await until(
+						"the daemon receives the ended channel cleanup",
+						() => h.remote.destroys.length > 0,
+					);
+					expect(h.remote.destroys).toEqual([ended]);
 					expect(agentOf(h)?.reachedThrough).toBe("streamlocal");
 					expect(h.remote.connections).toBe(2);
 					expect(h.metaDal.getChannel(channelId)?.status).toBe("dead");
@@ -3832,11 +3840,13 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 			if (channelId === null) throw new Error("no spawned terminal");
 			h.remote.held = [channelId];
-			h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: preference });
+			const recordingId = await saveTerminalOutput(h, channelId);
 			h.remote.daemonSocket = "silent";
 			const deployCount = deployMock.mock.calls.length;
 			const before = startingCommands(h);
 			h.remote.dropLinks();
+			await until("the lost link schedules recovery", () => h.ctx.reconnectTimers.has(h.host.id));
+			h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: preference });
 			await until(
 				"retry failed and returned to the queue",
 				() => h.remote.connections === 2 && h.ctx.reconnectTimers.has(h.host.id),
@@ -3845,6 +3855,13 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(deployMock.mock.calls).toHaveLength(deployCount);
 			expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
 			expect(sessionOf(h)?.status).toBe("disconnected");
+			expectSavedOutput(h, channelId, recordingId);
+			h.remote.daemonSocket = "running";
+			await connected(h);
+			h.sm.handleInput(h.window.id, channelId, Buffer.from("echo after the daemon returns\r"));
+			await until("the original process receives input again", () => h.remote.inputs.length === 1);
+			expect(h.remote.inputs).toEqual([{ channelId, text: "echo after the daemon returns\r" }]);
+			expectSavedOutput(h, channelId, recordingId);
 		},
 	);
 

@@ -991,7 +991,7 @@ All protocol messages use **snake_case** for field names (e.g., `channel_id`, `c
 | active | detached | All clients DETACH from all channels in session AND no channels LIVE |
 | disconnected | starting | Its user's Connect or Reconnect (§ 5.5b) |
 | disconnected | active | SSH reconnect succeeds + HELLO received |
-| disconnected | closed | Reconnect timeout (5 min) for terminals that ran over stdio (§ 5.5) |
+| disconnected | closed | The reconnect loop observes five minutes elapsed for terminals that ran over stdio (§ 5.5) |
 | detached | active | Any client sends ATTACH for a channel in this session, or starts a terminal on its host (it joins this session) |
 | detached | closed | Session detach timeout (configurable, default 1h) |
 
@@ -1243,14 +1243,21 @@ SSH connection drops (network issue, or a host that stopped answering)
   │  └─ stdio: the agent ended with the connection, so each terminal not DEAD is started
   │     again, a new shell under its own id (SPAWN with channel_id)
   │
-  └─ Timeout (5min): the hub stops retrying
+  └─ At least five minutes elapsed when the budget is checked: no new retry is scheduled
      ├─ Remote daemon: session stays DISCONNECTED. The next Connect takes up its terminals.
      └─ Stdio: session CLOSED, channels DEAD. Cached content remains viewable.
 ```
 
 The deadline uses the mode of the lost connection, including when a host configured to
 keep a daemon fell back to stdio. When the hub has no connection history for the session
-in this run, it uses the host's effective daemon setting.
+in this run, it uses the host's effective daemon setting. An already scheduled attempt can
+still start or finish after five minutes.
+
+A session known to have reached a remote daemon in this hub run recovers its remaining
+terminals by reaching an existing daemon. Recovery fails if that daemon cannot be reached.
+The saved host preference applies when there are no kept terminals to recover. Disconnect
+can cancel a pending recovery, leaving the original session disconnected and its terminals
+available for another Connect.
 
 A host that vanishes without closing TCP (power lost, rebooted at another address, the
 network cut) sends no close, and its connection would look up until a write to it failed,

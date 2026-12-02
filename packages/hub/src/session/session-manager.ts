@@ -124,6 +124,7 @@ import * as Acq from "./session-acquisition.js";
 import {
 	agentLaunchConfig,
 	type ChannelState,
+	holdsSshDaemonTerminals,
 	type Lease,
 	type SessionAcquisition,
 	type SessionMetaDAL,
@@ -587,6 +588,7 @@ export class SessionManager {
 					deployOpts,
 					agentLaunchConfig(ctx),
 					hostKeepsDaemon(host, ctx.configResolver?.sshConfig?.remoteDaemon === true),
+					holdsSshDaemonTerminals(ctx, sessionBefore),
 				);
 
 				const hostKey = targetRoute(host, (id) => sshAddress(ctx.metaDal.getHost(id)));
@@ -2837,6 +2839,7 @@ export class SessionManager {
 			return error(409, ErrorCode.HOST_BUSY, "This host is busy.");
 		}
 		this.ctx.stoppingAgents.add(hostId);
+		let stopStarted = false;
 		try {
 			const agent = this.ctx.agents.get(hostId);
 			if (!agent?.connected)
@@ -2882,6 +2885,7 @@ export class SessionManager {
 				};
 			}
 			const interruptUploads = this.uploadsInterrupter(hostId, transfers);
+			stopStarted = true;
 			const stop = await requestDaemonStop(agent, {
 				force: options.force,
 				isHubQuitting: () => this.isQuitting(),
@@ -2957,6 +2961,7 @@ export class SessionManager {
 			this.ctx.stoppingAgents.delete(hostId);
 			const session = this.ctx.sessions.get(hostId);
 			if (
+				stopStarted &&
 				!this.isQuitting() &&
 				session?.status === "disconnected" &&
 				!this.ctx.agents.has(hostId) &&
@@ -3624,6 +3629,7 @@ export class SessionManager {
 		if (transfers > 0) this.transfers?.interruptOn(hostId);
 		const session = this.ctx.sessions.get(hostId);
 		const agent = this.ctx.agents.get(hostId);
+		const daemonHoldsTerminals = holdsSshDaemonTerminals(this.ctx, session);
 		// Nothing connected, nothing on its way, nothing waiting to come back.
 		if (session === undefined && agent === undefined && !this.ctx.acquisitions.has(hostId)) {
 			return { kind: "disconnected", ended: 0 };
@@ -3633,11 +3639,11 @@ export class SessionManager {
 		this.ctx.userDisconnectedHosts.add(hostId);
 		this.cancelReconnect(hostId);
 		this.closeAcquisition(hostId);
-		// A session still starting has nothing to keep: it never connected.
+		// A pending Connect may be taking up an existing daemon session.
 		if (
 			terminalsOutliveConnection(facts) &&
 			session !== undefined &&
-			session.status !== "starting"
+			(session.status !== "starting" || daemonHoldsTerminals)
 		) {
 			if (agent !== undefined) this.dropConnection(hostId, agent);
 			else this.broadcaster.updateSessionStatus(hostId, session.id, "disconnected");
@@ -3781,12 +3787,11 @@ export class SessionManager {
 							connected: agent.connected,
 							usedRemoteDaemon: agent instanceof SshAgent && agent.usedRemoteDaemon,
 						},
-			// A host whose server refuses the forwarding still keeps its daemon,
-			// reached through the relay (#755).
 			hostKeepsDaemon: hostKeepsDaemon(
 				host,
 				this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
 			),
+			sshTerminalsKept: this.ctx.sessions.get(hostId)?.sshTerminalsKept,
 			liveTerminals,
 		};
 	}
@@ -3826,6 +3831,7 @@ export class SessionManager {
 		this.letGoOfConnection(hostId, agent);
 		const session = this.ctx.sessions.get(hostId);
 		if (session !== undefined) {
+			if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
 			this.broadcaster.updateSessionStatus(hostId, session.id, "disconnected");
 		}
 	}
@@ -4204,10 +4210,12 @@ export class SessionManager {
 		// Only where something may still be holding the terminal. On stdio the
 		// agent died with its connection, so dialling out would reach a machine
 		// nobody asked for — and ask for a password — to find nothing.
-		const keepsDaemon = hostKeepsDaemon(
-			this.ctx.metaDal.getHost(hostId),
-			this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
-		);
+		const keepsDaemon =
+			this.ctx.sessions.get(hostId)?.sshTerminalsKept ??
+			hostKeepsDaemon(
+				this.ctx.metaDal.getHost(hostId),
+				this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
+			);
 		if (!keepsDaemon) return false;
 
 		const inFlight = this.reconnectForAttachInFlight.get(hostId);
@@ -4313,13 +4321,16 @@ export class SessionManager {
 
 		console.error(`[lasterm-ssh] creating SshAgent for host ${host.id}`);
 		if (this.hostIsBeingStopped(hostId)) throw new Error("This host's agent is being stopped.");
+		const session = this.ctx.sessions.get(hostId);
+		const reachExistingDaemon =
+			daemonOnly || (session?.id === sessionId && holdsSshDaemonTerminals(this.ctx, session));
 		const sshAgent = new SshAgent(
 			host,
 			promptAuth,
 			deployOpts,
 			agentLaunchConfig(this.ctx),
 			hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
-			daemonOnly,
+			reachExistingDaemon,
 		);
 
 		console.error(`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label}`);
@@ -4506,7 +4517,7 @@ export class SessionManager {
 					deployOpts,
 					agentLaunchConfig(this.ctx),
 					hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
-					daemonOnly,
+					reachExistingDaemon,
 				);
 				console.error(`[lasterm-ssh] creating SshAgent for host ${host.id} (retry)`);
 				console.error(

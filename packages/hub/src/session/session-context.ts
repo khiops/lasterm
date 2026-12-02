@@ -238,6 +238,18 @@ export interface SessionState {
 	sshTerminalsKept?: boolean;
 }
 
+/** A new transport must reach the daemon that may still hold these terminals. */
+export function holdsSshDaemonTerminals(
+	ctx: Pick<SharedSessionContext, "channels">,
+	session: SessionState | undefined,
+): boolean {
+	if (session?.sshTerminalsKept !== true) return false;
+	for (const channel of ctx.channels.values()) {
+		if (channel.hostId === session.hostId && channel.status !== "dead") return true;
+	}
+	return false;
+}
+
 export interface SharedSessionContext {
 	/** Hub-owned latch. Once QUITTING, revival work can never be committed again. */
 	quitState: "RUNNING" | "QUITTING";

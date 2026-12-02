@@ -56,6 +56,7 @@ import {
 } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
+	holdsSshDaemonTerminals,
 	type PromptContext,
 	type SharedSessionContext,
 	trustedOnceFor,
@@ -603,6 +604,7 @@ export class SshConnectionManager {
 					deployOpts,
 					agentLaunchConfig(this.ctx),
 					hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
+					holdsSshDaemonTerminals(this.ctx, session),
 				);
 				const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
 				const storedFp = this.ctx.metaDal.getHostFingerprint(hostId, hostKey);

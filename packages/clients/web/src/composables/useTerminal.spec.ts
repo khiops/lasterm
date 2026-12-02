@@ -399,7 +399,7 @@ describe("one size per terminal (#831)", () => {
 // shows it, drawn at the size it was drawn for, only for the terminal it still
 // shows and only from its latest request, and then speaks to nothing: typing
 // and resizing go nowhere until a terminal attaches again.
-describe("an ended terminal's last output (#927)", () => {
+describe("terminal reattachment and last output (#927)", () => {
 	const MOUSE_OFF = "\u001b[?1000l";
 	const SCREEN = { serialized: "SCREEN", cols: 100, rows: 30, cursorX: 0, cursorY: 0 };
 	const bytes = (text: string) => new TextEncoder().encode(text);
@@ -615,6 +615,27 @@ describe("an ended terminal's last output (#927)", () => {
 		// Asking for S settled the attach for T at once: nothing it got is written (#929).
 		expect(await first).toBe("ATTACH_SUPERSEDED");
 		expect(xterm.events).toEqual(["<reset>", "S-OUT", MOUSE_OFF]);
+	});
+
+	it("accepts a live snapshot after SSH recovery outlasts the first ten seconds (#1233)", async () => {
+		const slow = pane();
+		const attached = slow.terminal.reattachChannel("T").then(
+			(result) => result.cached,
+			(err: { code?: string }) => err.code,
+		);
+		await vi.advanceTimersByTimeAsync(10_500);
+		slow.hub.hear({
+			type: "ATTACH_OK",
+			channelId: "T",
+			snapshot: SCREEN,
+			tail: [],
+			writeLockHolder: null,
+			cached: false,
+			cols: 100,
+			rows: 30,
+		});
+		expect(await attached).toBe(false);
+		expect(xterm.events).toContain("SCREEN");
 	});
 
 	// After #929's D12 a pane meets this mix only through orderings its fixture

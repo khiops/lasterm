@@ -1238,7 +1238,8 @@ export function useTerminal(
 				keepScreenIfEnded: opts?.keepScreenIfEnded === true && !elsewhere,
 				...(opts?.endShown !== undefined && { endShown: opts.endShown }),
 				stillWanted: opts?.stillWanted ?? (() => true),
-				timer: setTimeout(() => onDeadline(entry), 10_000),
+				// The hub may spend six seconds recovering SSH and five on the snapshot.
+				timer: setTimeout(() => onDeadline(entry), 12_000),
 				resolve,
 				reject,
 			};

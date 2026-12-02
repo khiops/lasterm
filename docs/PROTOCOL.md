@@ -1108,6 +1108,10 @@ carries nothing (`snapshot: null`, `tail: []`, no `truncated`), not the stream f
 since a pane keeps the screen it shows when an ATTACH_OK has no snapshot. Its output after the
 snapshot includes what the hub had received and not yet stored.
 
+For SSH recovery the hub allows up to six seconds to reach the terminal and up to five more
+seconds for the agent to answer, with an eleven-second total limit. The pane waits up to twelve
+seconds for the hub's reply, including time on the wire.
+
 The answer is what a pane shows, and a pane attaches again whenever its socket is replaced: an
 ATTACH_OK from the terminal leaves it uncovered, one with `cached: true` shows it is not connected,
 and `CHANNEL_DEAD` shows it has ended, whatever the pane showed before.

@@ -346,6 +346,8 @@ export class AgentConnectionManager {
 	): void {
 		const hostId = host.id;
 		const session = this.ctx.sessions.get(hostId);
+		const previousTransport = session?.sshTerminalsKept;
+		const previousPeer = session?.sshDaemonPeer;
 		try {
 			if (
 				session?.sshTerminalsKept === true &&
@@ -359,6 +361,12 @@ export class AgentConnectionManager {
 		} catch (error) {
 			if (this.ctx.agents.get(hostId) === agent) {
 				this.ctx.agents.delete(hostId);
+				if (session?.id === sessionId) {
+					if (previousTransport === undefined) delete session.sshTerminalsKept;
+					else session.sshTerminalsKept = previousTransport;
+					if (previousPeer === undefined) delete session.sshDaemonPeer;
+					else session.sshDaemonPeer = previousPeer;
+				}
 				this.ctx.recorder?.onAgentLost(hostId);
 			}
 			void agent.close();

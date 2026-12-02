@@ -195,8 +195,9 @@ export function answeringSpawn(client: WsClient, requestId: string | undefined):
 }
 
 const ATTACH_TIMEOUT_MS = 5_000;
-/** A pane allows ten seconds for the reply, including the trip to the hub. */
-const ATTACH_RESPONSE_BUDGET_MS = 9_500;
+const ATTACH_RECONNECT_BUDGET_MS = 6_000;
+/** Both phases fit before the pane's twelve-second reply deadline. */
+const ATTACH_RESPONSE_BUDGET_MS = ATTACH_RECONNECT_BUDGET_MS + ATTACH_TIMEOUT_MS;
 const AGENT_CLOSE_TIMEOUT_MS = 2_000;
 /** How long an agent has to say what its environment is (#576). */
 const ENV_QUERY_TIMEOUT_MS = 5_000;
@@ -408,11 +409,18 @@ export class SessionManager {
 					}
 					agents.set(hostId, agent);
 					const session = sessions.get(hostId);
-					if (session !== undefined && agent instanceof SshAgent && agent.connected) {
-						session.sshTerminalsKept = agent.usedRemoteDaemon;
-						if (agent.usedRemoteDaemon && agent.authenticatedPeer !== undefined)
+					if (session !== undefined && agent.connected) {
+						if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
+						else delete session.sshTerminalsKept;
+						if (
+							agent instanceof SshAgent &&
+							agent.usedRemoteDaemon &&
+							agent.authenticatedPeer !== undefined
+						) {
 							session.sshDaemonPeer = agent.authenticatedPeer;
-						else delete session.sshDaemonPeer;
+						} else {
+							delete session.sshDaemonPeer;
+						}
 					}
 					// Uploads that waited for this host's connection go on (#860), told
 					// once the commit is done, whoever made the connection.
@@ -2282,10 +2290,7 @@ export class SessionManager {
 				await Promise.race([
 					recovery,
 					new Promise((resolve) => {
-						timer = setTimeout(
-							resolve,
-							Math.min(SessionManager.ATTACH_RECONNECT_BUDGET, remaining()),
-						);
+						timer = setTimeout(resolve, Math.min(ATTACH_RECONNECT_BUDGET_MS, remaining()));
 					}),
 				]);
 			} finally {
@@ -2771,7 +2776,6 @@ export class SessionManager {
 	 * arrives late is worse than a cached one, because the pane that gave up
 	 * never becomes ready and refuses input with nothing on screen to say so.
 	 */
-	private static readonly ATTACH_RECONNECT_BUDGET = 6_000;
 
 	/**
 	 * Ask a host's agent which variables a terminal would start with in `mode`,

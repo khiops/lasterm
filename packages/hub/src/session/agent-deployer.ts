@@ -1061,8 +1061,7 @@ export async function verifiedRelayAgent(
 			? { kind: "verified", path, localCopy: true }
 			: {
 					kind: "refused",
-					reason:
-						"the agent on this host is not one this hub can vouch for (a different version); Connect installs this hub's",
+					reason: "the agent on this host is not one this hub can vouch for (a different version)",
 				};
 	}
 	if (remoteSha === options.sessionTrustedSha256 || remoteSha === options.pinnedSha256) {

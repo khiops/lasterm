@@ -2337,7 +2337,8 @@ sends it a SPAWN for each terminal that had not ended, naming its `channel_id`: 
 the same id. Once the loop observes its five-minute retry budget has elapsed, it schedules no
 further attempt and closes a session whose connection used stdio. A previously scheduled attempt
 can still run after the threshold. Terminals kept by a remote daemon stay with their disconnected
-session, and the next successful Connect reconciles them with the daemon's list. See SPEC.md § 5.5.
+session. After reconnecting, the hub reconciles the terminals when the daemon supplies its
+complete list. See SPEC.md § 5.5.
 
 ### 5.4 Daemon Reconnect (Hub Restart)
 

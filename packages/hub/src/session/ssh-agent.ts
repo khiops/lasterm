@@ -542,12 +542,9 @@ export class SshAgent extends AgentConnection {
 					relayCommand(agent.path, endpoint, this.host.os ?? null, waitMs),
 				);
 			} catch (err) {
-				if (err instanceof RelayFailed && err.predates) {
+				if (err instanceof RelayFailed && err.predates && !agent.localCopy) {
 					throw new RelayFailed(
-						err.reason +
-							(agent.localCopy
-								? "; Connect installs this hub's"
-								: "; this hub has no copy of its own agent to install"),
+						`${err.reason}; this hub has no copy of its own agent to install`,
 						true,
 					);
 				}

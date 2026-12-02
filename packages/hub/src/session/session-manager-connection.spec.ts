@@ -150,6 +150,8 @@ interface MockHost {
 	neverLists: boolean;
 	/** The daemon connection whose list is held, to say things before it. */
 	listStream: Stream | null;
+	/** The latest authenticated daemon stream, including when its list was sent. */
+	lastDaemonStream: Stream | null;
 	/** The version its agent says in HELLO. */
 	agentVersion: string;
 	/** How many more socket channels fail before one opens (#701). */
@@ -228,6 +230,7 @@ function serveAgent(stream: Stream, remote?: MockHost): void {
 	stream.on("data", (data: Buffer) => {
 		for (const msg of reader.push(data)) {
 			if (msg.type === "AUTH" && remote) {
+				remote.lastDaemonStream = stream;
 				if (remote.refusesAuth) {
 					stream.write(
 						Buffer.from(
@@ -341,6 +344,7 @@ function mockHost(daemon: boolean, refusesForwarding = false): Promise<MockHost>
 		releaseList: () => {},
 		neverLists: false,
 		listStream: null,
+		lastDaemonStream: null,
 		agentVersion: HUB_VERSION,
 		rejectsOpens: 0,
 		spawns: 0,
@@ -1653,6 +1657,62 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
 	});
 
+	it("remembers the daemon when another connection displaced it (#1233)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null || h.remote.lastDaemonStream === null)
+			throw new Error("no daemon terminal");
+		h.remote.held = [channelId];
+		h.remote.lastDaemonStream.write(
+			Buffer.from(encodeFrame({ type: "ERROR", code: "DISPLACED", message: "replaced" })),
+		);
+		await until("the displaced agent is removed", () => agentOf(h) === undefined);
+		h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
+
+		expect((await connected(h)).usedRemoteDaemon).toBe(true);
+		h.sm.handleInput(h.window.id, channelId, Buffer.from("echo same channel\r"));
+		await until(
+			"the daemon received input on the original channel",
+			() => h.remote.inputs.length === 1,
+		);
+		expect(h.remote.inputs).toEqual([{ channelId, text: "echo same channel\r" }]);
+		expect(h.remote.spawns).toBe(1);
+		expect(h.ctx.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+	});
+
+	it("keeps a restored daemon session when Disconnect cancels Connect (#1233)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const sessionId = sessionOf(h)?.id;
+		if (sessionId === undefined) throw new Error("no session");
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no spawned terminal");
+		h.remote.held = [channelId];
+		await expireAfterRejectedReconnect(h);
+		await h.sm.startup();
+		expect(sessionOf(h)?.sshTerminalsKept).toBeUndefined();
+		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("orphan");
+		const route = routeOf(h, h.host);
+		h.ctx.metaDal.updateHostFingerprint(h.host.id, otherFingerprint(), route);
+		const outcome = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+		if (outcome.kind !== "connecting") throw new Error(outcome.kind);
+		await until("Connect waits for host-key approval", () =>
+			h.heard.some((m) => m.type === "HOST_VERIFY"),
+		);
+
+		expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
+		await expect(outcome.done).resolves.toBe(false);
+		expect(h.ctx.metaDal.getSession(sessionId)?.status).toBe("disconnected");
+		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("orphan");
+		h.ctx.metaDal.updateHostFingerprint(h.host.id, HOST_FINGERPRINT, route);
+		await connected(h);
+		h.sm.handleInput(h.window.id, channelId, Buffer.from("echo recovered\r"));
+		await until("the daemon received input after recovery", () => h.remote.inputs.length === 1);
+		expect(h.remote.inputs).toEqual([{ channelId, text: "echo recovered\r" }]);
+		expect(h.remote.destroys).toEqual([]);
+	});
+
 	it("restores retries if an admitted stop loses the link and cannot save its result (#1233)", async () => {
 		const h = await hubWith({ daemon: true });
 		h.remote.acknowledgesStop = true;
@@ -2475,7 +2535,7 @@ describe("Keep the agent left here and connect (#701)", { timeout: 20_000 }, () 
 			);
 		});
 
-		it("says Connect installs this hub's agent when it has a copy of its own", async () => {
+		it("reports that the verified binary predates the relay", async () => {
 			const cached = join(getBinaryCacheDir(), `lasterm-agent-linux-x64-${HUB_VERSION}`);
 			mkdirSync(getBinaryCacheDir(), { recursive: true });
 			writeFileSync(cached, "this hub's own agent");
@@ -2486,7 +2546,7 @@ describe("Keep the agent left here and connect (#701)", { timeout: 20_000 }, () 
 					h.remote.relayPredates = true;
 				});
 				expect(message).toBe(
-					"Lasterm could not reach an agent on this host: its relay failed: the agent on this host predates the relay; Connect installs this hub's.",
+					"Lasterm could not reach an agent on this host: its relay failed: the agent on this host predates the relay.",
 				);
 			} finally {
 				rmSync(cached, { force: true });
@@ -2527,7 +2587,7 @@ describe("Keep the agent left here and connect (#701)", { timeout: 20_000 }, () 
 					h.remote.installedAgentSha = pinned;
 					h.ctx.metaDal.updateHostAgentSha256(h.host.id, pinned);
 				});
-				expect(message).toMatch(/not one this hub can vouch for .*Connect installs this hub's/);
+				expect(message).toContain("not one this hub can vouch for (a different version)");
 				expect(h.remote.execs.filter((c) => c.includes("--attach"))).toEqual([]);
 			} finally {
 				rmSync(cached, { force: true });

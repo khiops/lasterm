@@ -510,7 +510,6 @@ export class AgentConnectionManager {
 
 			const host = this.ctx.metaDal.getHost(hostId);
 			if (host?.type === "ssh") {
-				if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
 				this.announceDisconnected(hostId, session.id);
 				if (!this.ctx.stoppingAgents.has(hostId)) {
 					this.sshMgr.scheduleReconnect(hostId, session.id, 0, Date.now());

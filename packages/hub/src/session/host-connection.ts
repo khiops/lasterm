@@ -10,7 +10,7 @@ export interface HostConnectionFacts {
 	readonly agent: { readonly connected: boolean; readonly usedRemoteDaemon: boolean } | undefined;
 	/** Whether the host keeps a remote daemon, by its own setting and the hub's (#79). */
 	readonly hostKeepsDaemon: boolean;
-	/** What the last SSH connection actually used, if this hub saw it go away. */
+	/** What the last SSH connection actually used, if this hub reached it. */
 	readonly sshTerminalsKept?: boolean | undefined;
 	/** Its terminals this hub holds that have not ended. */
 	readonly liveTerminals: number;

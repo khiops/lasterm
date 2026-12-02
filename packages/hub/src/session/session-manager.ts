@@ -405,6 +405,10 @@ export class SessionManager {
 						throw new Error("This host's agent is being stopped.");
 					}
 					agents.set(hostId, agent);
+					const session = sessions.get(hostId);
+					if (session !== undefined && agent instanceof SshAgent && agent.connected) {
+						session.sshTerminalsKept = agent.usedRemoteDaemon;
+					}
 					// Uploads that waited for this host's connection go on (#860), told
 					// once the commit is done, whoever made the connection.
 					const transfers = this.transfers;
@@ -3629,7 +3633,6 @@ export class SessionManager {
 		if (transfers > 0) this.transfers?.interruptOn(hostId);
 		const session = this.ctx.sessions.get(hostId);
 		const agent = this.ctx.agents.get(hostId);
-		const daemonHoldsTerminals = holdsSshDaemonTerminals(this.ctx, session);
 		// Nothing connected, nothing on its way, nothing waiting to come back.
 		if (session === undefined && agent === undefined && !this.ctx.acquisitions.has(hostId)) {
 			return { kind: "disconnected", ended: 0 };
@@ -3643,7 +3646,7 @@ export class SessionManager {
 		if (
 			terminalsOutliveConnection(facts) &&
 			session !== undefined &&
-			(session.status !== "starting" || daemonHoldsTerminals)
+			(session.status !== "starting" || facts.liveTerminals > 0)
 		) {
 			if (agent !== undefined) this.dropConnection(hostId, agent);
 			else this.broadcaster.updateSessionStatus(hostId, session.id, "disconnected");
@@ -3831,7 +3834,6 @@ export class SessionManager {
 		this.letGoOfConnection(hostId, agent);
 		const session = this.ctx.sessions.get(hostId);
 		if (session !== undefined) {
-			if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
 			this.broadcaster.updateSessionStatus(hostId, session.id, "disconnected");
 		}
 	}

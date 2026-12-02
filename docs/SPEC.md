@@ -1244,7 +1244,7 @@ SSH connection drops (network issue, or a host that stopped answering)
   │     again, a new shell under its own id (SPAWN with channel_id)
   │
   └─ At least five minutes elapsed when the budget is checked: no new retry is scheduled
-     ├─ Remote daemon: session stays DISCONNECTED. The next Connect takes up its terminals.
+     ├─ Remote daemon: session stays DISCONNECTED. A later Connect can take up its listed terminals.
      └─ Stdio: session CLOSED, channels DEAD. Cached content remains viewable.
 ```
 
@@ -1253,8 +1253,9 @@ keep a daemon fell back to stdio. When the hub has no connection history for the
 in this run, it uses the host's effective daemon setting. An already scheduled attempt can
 still start or finish after five minutes.
 
-A session known to have reached a remote daemon in this hub run recovers its remaining
-terminals by reaching an existing daemon. Recovery fails if that daemon cannot be reached.
+A session known to have reached a remote daemon in this hub run reconnects to an existing
+daemon. The connection fails if that daemon cannot be reached. The hub takes up the terminals
+when it receives the daemon's complete list.
 The saved host preference applies when there are no kept terminals to recover. Disconnect
 can cancel a pending recovery, leaving the original session disconnected and its terminals
 available for another Connect.

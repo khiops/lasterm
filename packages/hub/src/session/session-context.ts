@@ -234,7 +234,7 @@ export interface SessionState {
 	id: string;
 	hostId: string;
 	status: SessionStatus;
-	/** Whether the lost SSH connection left its terminals with a remote daemon. */
+	/** Whether this hub last reached this session's terminals through a remote daemon. */
 	sshTerminalsKept?: boolean;
 }
 

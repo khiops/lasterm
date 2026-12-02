@@ -34,33 +34,35 @@
 									@change="toggle(rule, $event)" />
 								Enabled
 							</label>
-							<code>127.0.0.1:{{ rule.local_port }}</code>
-							<span class="ports-description">to</span>
-							<code>{{ endpoint(rule) }}</code>
+							<div class="ports-endpoints">
+								<code>127.0.0.1:{{ rule.local_port }}</code>
+								<span class="ports-description">to</span>
+								<code>{{ endpoint(rule) }}</code>
+							</div>
 							<span class="ports-state" :data-status="rule.status">{{ statuses[rule.status] }}</span>
-						</div>
-						<div class="ports-actions">
-							<button type="button" class="btn" title="Copy local address" aria-label="Copy local address"
-								:disabled="busy || rule.status !== 'listening'" @click="copy(rule)">
-								<svg viewBox="0 0 24 24" aria-hidden="true">
-									<rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 4H6a2 2 0 0 0-2 2v10" />
-								</svg>
-							</button>
-							<button type="button" class="btn" title="Test connection" aria-label="Test connection"
-								:disabled="busy || rule.status === 'reconnect_required'" @click="test(rule)">
-								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
-							</button>
-							<button type="button" class="btn" title="Edit" aria-label="Edit" :disabled="busy" @click="edit(rule)">
-								<svg viewBox="0 0 24 24" aria-hidden="true">
-									<path d="m13.5 6.5 4 4M4 20l5-.9L20 8l-4-4L4.9 15Z" />
-								</svg>
-							</button>
-							<button type="button" class="btn btn-remove" title="Remove" aria-label="Remove" :disabled="busy"
-								@click="remove(rule)">
-								<svg viewBox="0 0 24 24" aria-hidden="true">
-									<path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6" />
-								</svg>
-							</button>
+							<div class="ports-actions ports-rule-actions">
+								<button type="button" class="btn" title="Copy local address" aria-label="Copy local address"
+									:disabled="busy || rule.status !== 'listening'" @click="copy(rule)">
+									<svg viewBox="0 0 24 24" aria-hidden="true">
+										<rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 4H6a2 2 0 0 0-2 2v10" />
+									</svg>
+								</button>
+								<button type="button" class="btn" title="Test connection" aria-label="Test connection"
+									:disabled="busy || rule.status === 'reconnect_required'" @click="test(rule)">
+									<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
+								</button>
+								<button type="button" class="btn" title="Edit" aria-label="Edit" :disabled="busy" @click="edit(rule)">
+									<svg viewBox="0 0 24 24" aria-hidden="true">
+										<path d="m13.5 6.5 4 4M4 20l5-.9L20 8l-4-4L4.9 15Z" />
+									</svg>
+								</button>
+								<button type="button" class="btn btn-remove" title="Remove" aria-label="Remove" :disabled="busy"
+									@click="remove(rule)">
+									<svg viewBox="0 0 24 24" aria-hidden="true">
+										<path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6" />
+									</svg>
+								</button>
+							</div>
 						</div>
 						<p v-if="results[rule.id]" class="ports-result" role="status">{{ resultLabel(results[rule.id]!) }}</p>
 					</li>
@@ -327,15 +329,33 @@ h2 { font-size: 15px; }
 .ports-warning { font-size: 12px; padding: 8px 0; }
 .ports-list { list-style: none; padding: 0; margin: 0; }
 .ports-rule { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--nt-border); }
-.ports-header, .ports-rule-line, .ports-actions, .ports-fields, .ports-enable {
+.ports-header, .ports-actions, .ports-fields, .ports-enable {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 8px;
 }
 .ports-header { justify-content: space-between; }
-.ports-rule-line code { overflow-wrap: anywhere; }
-.ports-state { font-size: 12px; margin-inline-start: auto; }
+.ports-rule-line {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr) 8rem max-content;
+	grid-template-areas: "enable endpoints status actions";
+	align-items: center;
+	gap: 8px 12px;
+}
+.ports-enable { grid-area: enable; }
+.ports-endpoints { grid-area: endpoints; overflow-wrap: anywhere; }
+.ports-endpoints span { margin-inline: 5px; }
+.ports-state { grid-area: status; font-size: 12px; }
+.ports-rule-actions { grid-area: actions; justify-self: end; flex-wrap: nowrap; gap: 4px; }
+.ports-result { text-align: end; }
+@media (max-width: 580px) {
+	.ports-rule-line {
+		grid-template-columns: minmax(0, 1fr) max-content;
+		grid-template-areas: "enable status" "endpoints actions";
+	}
+	.ports-state { justify-self: end; }
+}
 .ports-form { display: grid; gap: 12px; }
 .ports-fields { align-items: flex-end; }
 .ports-fields label { display: grid; gap: 4px; font-size: 12px; }

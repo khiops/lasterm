@@ -2675,8 +2675,8 @@ function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'
 function onChannelSpawned(tempId: string, realId: string): void {
 	// Selecting a terminal brings its tab to the front. A terminal started for a
 	// new tab would take the front back from a tab opened since (#1238). Returning
-	// to its tab restores that tab's remembered active pane, which may hold a
-	// different terminal; this terminal is selected only if it is that pane.
+	// to its tab selects the remembered active pane, falling back to the first
+	// terminal leaf when that pane is empty, so it need not select this terminal.
 	const inFront = layout.findTabForChannel(tempId) === layout.activeTab.value?.id;
 	layout.replaceChannelId(tempId, realId);
 	if (inFront) channelsStore.selectChannel(realId);

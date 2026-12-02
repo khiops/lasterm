@@ -673,6 +673,43 @@ describe("an empty pane's host, and a new tab", () => {
 		);
 	}
 
+	async function showTab(index: number): Promise<void> {
+		const target = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[index];
+		if (target === undefined) throw new Error(`no tab ${index}`);
+		target.click();
+		await settle();
+	}
+
+	/** A restored spawn retried in TAB1, with TAB2 in front when its answer arrives. */
+	async function startingInSplit(root: PaneNode, activePane: string): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root, activePane },
+					{ id: "TAB2", root: term("T2", "P2") },
+				],
+				active: 1,
+			},
+			storage: {
+				"lasterm:pending-spawns": JSON.stringify({
+					PENDING: { hostId: HOST_A, sent: true },
+				}),
+			},
+		});
+		hub.answersSpawns = false;
+		await showTab(0);
+		const retry = [...(pane("LP")?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+			(button) => button.textContent?.trim() === "Retry",
+		);
+		if (retry === undefined) throw new Error("no Retry for the restored spawn");
+		retry.click();
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await showTab(1);
+		expect(selectedInSidebar()).toBe("T2");
+		return hub;
+	}
+
 	// A terminal that started brought its tab to the front, over a tab opened since (#1238).
 	it("leaves the tab opened since in front when a terminal still starting starts", async () => {
 		const hub = await twoStarting();
@@ -708,6 +745,36 @@ describe("an empty pane's host, and a new tab", () => {
 
 		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
 		expect(tabs().map((tab) => tab.selected)).toEqual([false, true, false]);
+	});
+
+	it("restores the remembered split pane, not the terminal that started behind", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("T1", "P1"), term("PENDING", "LP")),
+			"P1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("T1");
+	});
+
+	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("PENDING", "LP"), split("horizontal", term("T1", "P1"), vacant("V1"))),
+			"V1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("A1");
 	});
 
 	it("brings the palette's host into view with it where the bar shows one host's tabs", async () => {

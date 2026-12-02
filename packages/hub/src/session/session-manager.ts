@@ -442,7 +442,18 @@ export class SessionManager {
 						agent.connected &&
 						ctx.metaDal.getHost(hostId)?.type === "ssh"
 					) {
-						setImmediate(() => transfers.hostConnected?.(hostId));
+						setImmediate(() => {
+							const notify = () => {
+								if (ctx.agents.get(hostId) !== agent || !agent.connected) return;
+								if (awaitingDaemonInventory && session?.sshTerminalsKept !== true) return;
+								transfers.hostConnected?.(hostId);
+							};
+							const adoption = awaitingDaemonInventory
+								? this.lifecycle.adoptionSettled(hostId)
+								: undefined;
+							if (adoption === undefined) notify();
+							else void adoption.then(notify, () => undefined);
+						});
 					}
 					// The session went active before this agent was the host's: what
 					// only it knows is said again now (#79, #722, #765, #755).
@@ -1026,7 +1037,7 @@ export class SessionManager {
 		// it if they had disconnected it (#648).
 		const restartHostId = this.ctx.metaDal.getChannelWithHost(channelId)?.hostId;
 		if (this.ctx.startingChannels.has(channelId)) return false;
-		let switchedHost: Host | undefined;
+		let hostToReach: Host | undefined;
 		if (restartHostId !== undefined) {
 			let host = this.ctx.metaDal.getHost(restartHostId);
 			if (host !== undefined && this.hostIsLocalWithHeldSshTerminals(host)) return false;
@@ -1047,7 +1058,14 @@ export class SessionManager {
 				}
 				const transport = this.prepareTerminalTransport(host);
 				if (transport === "busy") return "busy";
-				if (transport === "released") switchedHost = host;
+				if (
+					transport === "released" ||
+					(host.type === "ssh" &&
+						this.ctx.clients.size === 0 &&
+						this.ctx.agents.get(host.id)?.connected !== true)
+				) {
+					hostToReach = host;
+				}
 			}
 		}
 		// Two restarts may reach the same host together. Claim the channel
@@ -1056,10 +1074,10 @@ export class SessionManager {
 		this.ctx.startingChannels.add(channelId);
 		let endStart: (() => void) | undefined;
 		try {
-			if (switchedHost !== undefined) {
-				const { id, type } = switchedHost;
+			if (hostToReach !== undefined) {
+				const { id, type } = hostToReach;
 				if (type === "ssh") {
-					if (!(await this.reachHostOnRequest(id, switchedHost, requestingClientId))) return false;
+					if (!(await this.reachHostOnRequest(id, hostToReach, requestingClientId))) return false;
 				} else {
 					const session = this.ctx.sessions.get(id);
 					if (session === undefined) return false;
@@ -1069,7 +1087,7 @@ export class SessionManager {
 						return false;
 					}
 				}
-				if (!sameSshTarget(switchedHost, this.ctx.metaDal.getHost(id))) return false;
+				if (!sameSshTarget(hostToReach, this.ctx.metaDal.getHost(id))) return false;
 			}
 			if (restartHostId !== undefined) {
 				// Nothing restarts on an agent older than this hub that holds
@@ -3708,8 +3726,43 @@ export class SessionManager {
 				}),
 			};
 		}
-		if (this.ctx.agents.get(hostId)?.connected === true) {
+		const agent = this.ctx.agents.get(hostId);
+		if (agent?.connected === true) {
 			this.userActsOnHost(hostId, true);
+			// A daemon replacing a lost stdio connection needs a complete inventory.
+			// Let the existing attempt finish rather than reporting it ready or redialling.
+			if (
+				agent instanceof SshAgent &&
+				agent.usedRemoteDaemon &&
+				this.ctx.sessions.get(hostId)?.sshTerminalsKept === false
+			) {
+				const adoption = this.lifecycle.adoptionSettled(hostId);
+				if (adoption !== undefined) {
+					const automatic = !this.ctx.acquisitions.has(hostId);
+					return {
+						kind: "connecting",
+						ended: 0,
+						done: adoption.then(
+							() =>
+								this.ctx.agents.get(hostId) === agent &&
+								agent.connected &&
+								this.ctx.sessions.get(hostId)?.sshTerminalsKept === true,
+							(error: unknown) => {
+								options.onFailure?.(error);
+								if (automatic && error instanceof SshDaemonInventoryError) {
+									this.promptClientFor(options.clientId).send({
+										type: "ERROR",
+										code: "SSH_CONNECT_FAILED",
+										hostId,
+										message: error.message,
+									});
+								}
+								return false;
+							},
+						),
+					};
+				}
+			}
 			return { kind: "connected" };
 		}
 		// Said by the `starting` that follows at once, with the flag gone.

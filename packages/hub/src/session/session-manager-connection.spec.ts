@@ -2714,6 +2714,10 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const checkingInventory = automatic ? vi.spyOn(lifecycleOf(h), "adoptionSettled") : undefined;
 			const requestId = generateId();
 			const local = mockLocalDaemon();
+			const api = Fastify({ logger: false });
+			cleanups.push(() => api.close());
+			registerHostRoutes(api, h.metaDal, h.sm);
+			const url = `/api/hosts/${h.host.id}`;
 			try {
 				const refused = restarting
 					? h.restart(channelId).then((response) => response.statusCode === 503)
@@ -2726,12 +2730,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					} else {
 						await until("an inventory is pending", () => h.remote.listStream !== null);
 					}
-					const api = Fastify({ logger: false });
-					cleanups.push(() => api.close());
-					registerHostRoutes(api, h.metaDal, h.sm);
 					const edit = await api.inject({
 						method: "PUT",
-						url: `/api/hosts/${h.host.id}`,
+						url,
 						payload: { type: "local", ssh_host: null, ssh_auth: null },
 					});
 					expect(edit.statusCode).toBe(200);
@@ -2752,6 +2753,36 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(h.remote.spawns).toBe(1);
 			expect(h.remote.destroys).toEqual([]);
 			expect(h.metaDal.getChannel(channelId)).toMatchObject({ sessionId, status: "live" });
+			expectSavedOutput(h, channelId, recordingId);
+			expect(sessionOf(h)?.id).toBe(sessionId);
+			h.remote.dropLinks();
+			await until(
+				"the lost SSH daemon leaves its session disconnected",
+				() => agentOf(h) === undefined,
+			);
+			const restore = await api.inject({
+				method: "PUT",
+				url,
+				payload: {
+					type: "ssh",
+					ssh_host: h.host.sshHost,
+					ssh_auth: "key",
+					ssh_key_path: CLIENT_KEY_PATH,
+				},
+			});
+			expect(restore.statusCode).toBe(200);
+			h.remote.holdsList = false;
+			answerKeyQuestions(h, "trust_permanent");
+			await connected(h);
+			expect(sessionOf(h)?.id).toBe(sessionId);
+			h.sm.handleInput(h.window.id, channelId, Buffer.from("echo same process\r"));
+			await until(
+				"the original daemon terminal receives input",
+				() => h.remote.inputs.length === 1,
+			);
+			expect(h.remote.inputs).toEqual([{ channelId, text: "echo same process\r" }]);
+			expect(h.remote.spawns).toBe(1);
+			expect(h.remote.destroys).toEqual([]);
 			expectSavedOutput(h, channelId, recordingId);
 		},
 	);
@@ -3535,8 +3566,8 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["link loss", "Disconnect", "timeout"] as const)(
-		"settles Connect on %s while the daemon lists held terminals (#1233)",
+	it.each(["link loss", "Disconnect", "Connect timeout", "automatic timeout"] as const)(
+		"settles %s while the daemon lists held terminals (#1233)",
 		async (how) => {
 			const h = await hubWith({ daemon: true, os: "linux" });
 			await connected(h);
@@ -3547,10 +3578,19 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			if (channelId === null || secondId === null) throw new Error("expected two terminals");
 			h.remote.held = [channelId, secondId];
 			const recordingId = how !== "link loss" ? await saveTerminalOutput(h, channelId) : undefined;
-			await expireAfterRejectedReconnect(h);
+			const automatic = how === "automatic timeout";
+			const incomplete = how.endsWith("timeout");
+			if (!automatic) await expireAfterRejectedReconnect(h);
 			h.remote.holdsList = true;
-			const outcome = h.sm.connectHost(h.host.id);
-			if (outcome.kind !== "connecting") throw new Error(outcome.kind);
+			if (automatic) {
+				h.remote.dropLinks();
+				await until("the lost daemon link schedules a retry", () =>
+					h.ctx.reconnectTimers.has(h.host.id),
+				);
+				await saveHostDaemonPreference(h, false);
+			}
+			const outcome = automatic ? undefined : h.sm.connectHost(h.host.id);
+			if (outcome !== undefined && outcome.kind !== "connecting") throw new Error(outcome.kind);
 			await until("the daemon has not yet returned its list", () => h.remote.listStream !== null);
 			const partialList = h.remote.listStream;
 			const recovering = agentOf(h);
@@ -3576,10 +3616,15 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			if (how === "Disconnect")
 				expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
 			const heardAfterInterruption = h.heard.length;
-			await expect(outcome.done).resolves.toBe(how === "timeout");
-			expect(h.metaDal.getSession(sessionId)?.status).toBe(
-				how === "timeout" ? "active" : "disconnected",
-			);
+			if (outcome === undefined) {
+				await until(
+					"the automatic inventory attempt settles",
+					() => !h.ctx.reconnectAbortControllers.has(h.host.id),
+				);
+			} else {
+				await expect(outcome.done).resolves.toBe(incomplete);
+			}
+			expect(h.metaDal.getSession(sessionId)?.status).toBe(incomplete ? "active" : "disconnected");
 			if (how === "Disconnect") {
 				expect(h.heard.slice(heardAfterInterruption)).not.toContainEqual(
 					expect.objectContaining({ type: "SESSION_STATE", sessionId }),
@@ -3601,8 +3646,10 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					}),
 				);
 			}
-			if (how === "timeout") {
+			if (incomplete) {
 				expect(h.remote.spawns).toBe(2);
+				expect(sessionOf(h)?.id).toBe(sessionId);
+				if (automatic) expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
 				if (recordingId === undefined) throw new Error("missing recording");
 				expectSavedOutput(h, channelId, recordingId);
 				let finished = false;

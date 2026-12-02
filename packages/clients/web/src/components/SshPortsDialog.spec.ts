@@ -86,7 +86,14 @@ it("manages and copies the selected host's rules", async () => {
 		path: "/api/hosts/chosen/ssh-ports",
 		body: { local_port: 9000, remote_host: "127.0.0.1", remote_port: 7070, enabled: false },
 	});
-	document.querySelector<HTMLInputElement>("input[type='checkbox']")?.click();
+	const enablePort = document.querySelector<HTMLInputElement>(
+		'input[type="checkbox"][aria-label="Enable local port 9000"]',
+	);
+	expect(enablePort?.title).toBe("Enable local port 9000");
+	const row = enablePort?.closest("li");
+	expect(row?.textContent).not.toContain("Enabled");
+	expect(row?.querySelector("[data-status]")?.textContent).toBe("Disabled");
+	enablePort?.click();
 	await vi.waitFor(() =>
 		expect(document.querySelector("[data-status='listening']")).not.toBeNull(),
 	);

@@ -28,12 +28,9 @@
 				<ul v-else class="ports-list">
 					<li v-for="rule in rules" :key="rule.id" class="ports-rule">
 						<div class="ports-rule-line">
-							<label class="ports-enable">
-								<input type="checkbox" :checked="rule.enabled" :disabled="busy"
-									:aria-label="`Enable local port ${rule.local_port}`"
-									@change="toggle(rule, $event)" />
-								Enabled
-							</label>
+							<input class="ports-enable" type="checkbox" :checked="rule.enabled" :disabled="busy"
+								:title="`Enable local port ${rule.local_port}`" :aria-label="`Enable local port ${rule.local_port}`"
+								@change="toggle(rule, $event)" />
 							<div class="ports-endpoints">
 								<code>127.0.0.1:{{ rule.local_port }}</code>
 								<span class="ports-description">to</span>
@@ -329,7 +326,7 @@ h2 { font-size: 15px; }
 .ports-warning { font-size: 12px; padding: 8px 0; }
 .ports-list { list-style: none; padding: 0; margin: 0; }
 .ports-rule { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--nt-border); }
-.ports-header, .ports-actions, .ports-fields, .ports-enable {
+.ports-header, .ports-actions, .ports-fields {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
@@ -343,7 +340,7 @@ h2 { font-size: 15px; }
 	align-items: center;
 	gap: 8px 12px;
 }
-.ports-enable { grid-area: enable; }
+.ports-enable { grid-area: enable; justify-self: start; }
 .ports-endpoints { grid-area: endpoints; overflow-wrap: anywhere; }
 .ports-endpoints span { margin-inline: 5px; }
 .ports-state { grid-area: status; font-size: 12px; }

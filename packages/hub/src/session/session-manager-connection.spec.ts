@@ -31,6 +31,7 @@ import Fastify from "fastify";
 import ssh2, { Server } from "ssh2";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { registerChannelRoutes } from "../api/channels.js";
+import { registerConfigRoutes } from "../api/config.js";
 import { transfersText } from "../api/host-connection.js";
 import { registerHostRoutes } from "../api/hosts.js";
 import { HUB_VERSION } from "../build-version.js";
@@ -729,10 +730,10 @@ async function hubWith(
 	const metaDal = new MetaDAL(dbManager.meta);
 	const config = options.daemonDefault === undefined ? undefined : new ConfigResolver(metaDal);
 	if (config !== undefined) {
-		vi.spyOn(config, "sshConfig", "get").mockReturnValue({
-			...config.sshConfig,
-			remoteDaemon: options.daemonDefault === true,
-		});
+		const configDir = makeTempDir("lasterm-connection-config-");
+		cleanups.push(() => removeTempDir(configDir));
+		config.loadFromFile(configDir);
+		await config.saveGlobalKey("ssh", "remoteDaemon", options.daemonDefault);
 	}
 	const sm = new SessionManager(dbManager, undefined, undefined, config);
 	const internals = sm as unknown as { ctx: SharedSessionContext; sshMgr: SshConnectionManager };
@@ -1656,6 +1657,21 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.sm.recorder.exportPart(recordingId)?.body).toContain(recordedOutput);
 	}
 
+	async function saveGlobalDaemonPreference(h: Harness, remoteDaemon: boolean): Promise<void> {
+		const config = h.ctx.configResolver;
+		if (config === undefined) throw new Error("no configuration resolver");
+		const api = Fastify({ logger: false });
+		cleanups.push(() => api.close());
+		registerConfigRoutes(api, h.metaDal, config);
+		const saved = await api.inject({
+			method: "PUT",
+			url: "/api/config/ssh",
+			payload: { remoteDaemon },
+		});
+		expect(saved.statusCode).toBe(200);
+		expect(saved.json()).toMatchObject({ remoteDaemon });
+	}
+
 	it.each(["after the deadline", "while SSH is still connected"] as const)(
 		"keeps SSH daemon terminals when its host is edited to local %s (#1233)",
 		async (timing) => {
@@ -1816,6 +1832,37 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.metaDal.getSession(sessionId)?.status).toBe("disconnected");
 		expect(h.metaDal.getChannel(channelId)).toMatchObject({ sessionId, status: "live" });
 		expectSavedOutput(h, channelId, recordingId);
+	});
+
+	it("refuses to spawn after the host becomes local during an automatic inventory (#1233)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const sessionId = sessionOf(h)?.id;
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (sessionId === undefined || channelId === null) throw new Error("no started terminal");
+		h.remote.held = [channelId];
+		h.remote.holdsList = true;
+		h.remote.dropLinks();
+		await until("the automatic retry requests inventory", () => h.remote.listStream !== null);
+
+		const opening = h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		try {
+			const api = Fastify({ logger: false });
+			cleanups.push(() => api.close());
+			registerHostRoutes(api, h.metaDal, h.sm);
+			const edit = await api.inject({
+				method: "PUT",
+				url: `/api/hosts/${h.host.id}`,
+				payload: { type: "local", ssh_host: null, ssh_auth: null },
+			});
+			expect(edit.statusCode).toBe(200);
+		} finally {
+			h.remote.releaseList();
+		}
+		await expect(opening).resolves.toBeNull();
+		expect(h.remote.spawns).toBe(1);
+		expect(h.remote.destroys).toEqual([]);
+		expect(h.metaDal.getChannel(channelId)).toMatchObject({ sessionId, status: "live" });
 	});
 
 	it("clears the agent when Connect fails while announcing its adoption (#1233)", async () => {
@@ -2709,7 +2756,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 	it.each(["open", "restart"] as const)(
 		"uses the preference saved during recovery before trying to %s (#1233)",
 		async (action) => {
-			const h = await hubWith({ daemon: true, os: "linux" });
+			const h = await hubWith({ daemon: true, os: "linux", stored: null, daemonDefault: true });
 			await connected(h);
 			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 			if (channelId === null) throw new Error("no started terminal");
@@ -2719,11 +2766,47 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				action === "open"
 					? h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id })
 					: h.sm.restartChannel(channelId, h.window.id);
-			await until("the daemon is asked for its inventory", () => h.remote.listStream !== null);
-			h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
-			h.remote.releaseList();
+			try {
+				await until("the daemon is asked for its inventory", () => h.remote.listStream !== null);
+				await saveGlobalDaemonPreference(h, false);
+			} finally {
+				h.remote.releaseList();
+			}
 			if (action === "open") expect(await started).not.toBeNull();
 			else expect(await started).toBe(true);
+			expect(agentOf(h)?.reachedThrough).toBe("stdio");
+		},
+	);
+
+	it.each(["open", "restart"] as const)(
+		"uses the updated global preference to %s after the last restored daemon terminal exits (#1233)",
+		async (action) => {
+			const h = await hubWith({ daemon: true, os: "linux", stored: null, daemonDefault: true });
+			await connected(h);
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (channelId === null) throw new Error("no started terminal");
+			h.remote.held = [channelId];
+			await expireAfterRejectedReconnect(h);
+			await h.sm.startup();
+			h.remote.answerHeldAttach = true;
+			await expect(h.sm.handleAttach(h.window.id, channelId)).resolves.toBe(true);
+			expect(agentOf(h)?.usedRemoteDaemon).toBe(true);
+			await saveGlobalDaemonPreference(h, false);
+			const stream = h.remote.lastDaemonStream;
+			if (!stream) throw new Error("no restored daemon link");
+			h.remote.held = [];
+			stream.write(Buffer.from(encodeFrame({ type: "CHANNEL_EXIT", channelId, exitCode: 0 })));
+			await until(
+				"the restored shell exits",
+				() => h.metaDal.getChannel(channelId)?.status === "dead",
+			);
+			if (action === "open") {
+				await expect(
+					h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id }),
+				).resolves.not.toBeNull();
+			} else {
+				await expect(h.sm.restartChannel(channelId, h.window.id)).resolves.toBe(true);
+			}
 			expect(agentOf(h)?.reachedThrough).toBe("stdio");
 		},
 	);

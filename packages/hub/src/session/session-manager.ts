@@ -1394,6 +1394,18 @@ export class SessionManager {
 			// A replacement of an outdated agent that the list started: this
 			// start goes on the agent that replaces it, as one asked earlier does.
 			if (this.retirement.isUnderWay(hostId)) await this.retirement.settled(hostId);
+			const currentHost = this.ctx.metaDal.getHost(hostId);
+			if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
+				client.send({
+					type: "ERROR",
+					code: ErrorCode.HOST_CHANGED,
+					message: "The host changed while connecting. Try opening the terminal again.",
+					hostId,
+					...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
+				} satisfies ErrorMessage);
+				return null;
+			}
+			host = currentHost;
 		}
 
 		// Its user disconnected it (#648). A start nobody asked for waits for
@@ -3977,7 +3989,6 @@ export class SessionManager {
 		if (
 			!(agent instanceof SshAgent) ||
 			!agent.connected ||
-			!agent.daemonOnly ||
 			!agent.usedRemoteDaemon ||
 			hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true) ||
 			holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id))

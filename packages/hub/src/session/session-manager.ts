@@ -3038,17 +3038,21 @@ export class SessionManager {
 		return agent instanceof SshAgent && agent.connected ? agent : null;
 	}
 
-	private acceptSshPorts(hostId: string, agent: SshAgent, explicit = false): void {
+	private acceptSshPorts(
+		hostId: string,
+		agent: SshAgent,
+		requestedRoute: string | null = null,
+	): void {
 		// Inventory can start an automatic retirement just before the connection is
 		// accepted. A refused stop keeps this transport. Recheck ownership after it
 		// settles, so a kept agent can accept ports and a retired one is ignored.
 		if (this.retirement.isUnderWay(hostId)) {
 			void this.retirement
 				.settled(hostId)
-				.then(() => this.sshPorts.accept(hostId, agent, explicit));
+				.then(() => this.sshPorts.accept(hostId, agent, requestedRoute));
 			return;
 		}
-		this.sshPorts.accept(hostId, agent, explicit);
+		this.sshPorts.accept(hostId, agent, requestedRoute);
 	}
 
 	private connectedThroughRemoteDaemon(hostId: string): boolean {
@@ -4367,6 +4371,11 @@ export class SessionManager {
 			}
 		}
 
+		// A deployment retry can resolve the bastion again. This gesture authorizes
+		// only the effective route saved when it started its own acquisition.
+		const requestedPortsRoute = authorizeSshPorts
+			? this.sshPorts.routeForAuthorization(host)
+			: null;
 		const { acq, lease } = Acq.acquire(this.ctx, hostId, client.id);
 		if (daemonOnly !== undefined) this.daemonOnlyReaches.add(hostId);
 		let session: SessionState | undefined;
@@ -4446,7 +4455,7 @@ export class SessionManager {
 			}
 			if (!adopted) this.lifecycle.reAttachChannels(hostId, session.id, agent);
 			Acq.commit(this.ctx, acq, session);
-			if (agent instanceof SshAgent) this.acceptSshPorts(hostId, agent, authorizeSshPorts);
+			if (agent instanceof SshAgent) this.acceptSshPorts(hostId, agent, requestedPortsRoute);
 			clearContext(this.ctx, acq.id);
 			return true;
 		} catch (err) {

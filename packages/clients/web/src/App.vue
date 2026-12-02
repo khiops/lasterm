@@ -428,6 +428,7 @@ import {
 	isHostRailBadgeSize,
 	isHostRailColumns,
 	isTransferPanelWidth,
+	parseJumpSpec,
 	TRANSFER_PANEL_WIDTH_MIN,
 } from '@lasterm/shared';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, toRef, watch } from 'vue';
@@ -1090,8 +1091,13 @@ const sshPortsConnectionAction = computed(() => {
 	return status === 'offline' || status === 'disconnected' ? 'Connect' : 'Reconnect';
 });
 const sshPortsJumpUnavailable = computed(() => {
-	const jumpId = sshPortsHost.value?.sshProxyHostId;
-	return Boolean(jumpId && !hostsStore.hosts.some((host) => host.id === jumpId && host.type === 'ssh'));
+	const jumpId = sshPortsHost.value?.sshProxyHostId?.trim();
+	if (jumpId) {
+		const bastion = hostsStore.hosts.find((host) => host.id === jumpId);
+		return bastion?.type !== 'ssh' || !bastion.sshHost || bastion.sshAuth === undefined;
+	}
+	const spec = sshPortsHost.value?.sshProxySpec?.trim();
+	return Boolean(spec && parseJumpSpec(spec).kind !== 'spec');
 });
 watch(sshPortsHost, (host) => {
 	if (host === undefined && sshPortsHostId.value !== null) closeSshPorts();
@@ -1859,6 +1865,16 @@ function isPtyFocused(): boolean {
 function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
 	if (sshPortsHost.value) {
+		const dialog = document.querySelector('.ports-dialog');
+		if (dialog && (!(event.target instanceof Node) || !dialog.contains(event.target))) {
+			event.stopPropagation();
+			event.preventDefault();
+			if (event.key === 'Tab') {
+				tabbables(dialog).at(event.shiftKey ? -1 : 0)?.focus();
+			} else if (event.key === 'Escape') {
+				closeSshPorts();
+			}
+		}
 		if (shortcut !== null || (event.ctrlKey && event.shiftKey && /^[1-9]$/.test(event.code.slice(-1)))) {
 			event.preventDefault();
 		}

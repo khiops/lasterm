@@ -2600,6 +2600,14 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	});
 	useHostsStore().selectHost(ALPHA.id);
 	await settle();
+	const searchShortcut = vi.fn();
+	const backgroundSearch = (event: KeyboardEvent) => {
+		if (event.altKey && event.key === "r") searchShortcut();
+	};
+	document.addEventListener("keydown", backgroundSearch);
+	onTestFinished(() => document.removeEventListener("keydown", backgroundSearch));
+	await press("r", { alt: true }, document.body);
+	expect(searchShortcut).toHaveBeenCalledTimes(1);
 	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
 	await rightClick(badge);
 	await click("SSH Ports…");
@@ -2615,8 +2623,38 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	const before = hub.sent.filter((msg) => msg.type === "SPAWN").length;
 	await press("1", { ctrl: true, shift: true, code: "Digit1" }, document.body);
 	expect(hub.sent.filter((msg) => msg.type === "SPAWN")).toHaveLength(before);
+	await press("r", { alt: true });
+	await press("r", { alt: true }, document.body);
+	expect(searchShortcut).toHaveBeenCalledTimes(1);
 	await click("Close", document.querySelector(".ports-dialog") ?? document);
 	expect(document.activeElement).toBe(badge);
+});
+
+it("asks the user to correct an unusable SSH route before reconnecting its ports", async () => {
+	const root = `/api/hosts/${BRAVO.id}/ssh-ports`;
+	const chainedHost = { ...BRAVO, ssh_proxy_spec: "first.example,second.example" };
+	await mountWindow({
+		hosts: [ALPHA, chainedHost],
+		answers: {
+			[`GET ${root}`]: () =>
+				json([
+					{
+						id: "rule",
+						enabled: true,
+						local_port: 5522,
+						remote_host: "localhost",
+						remote_port: 8080,
+						status: "reconnect_required",
+					},
+				]),
+		},
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	await click("SSH Ports…");
+	expect(document.querySelector(".ports-warning")?.textContent).toContain(
+		"Choose a working SSH bastion",
+	);
 });
 
 describe("updating an older agent, from the host's menu (#1185)", () => {

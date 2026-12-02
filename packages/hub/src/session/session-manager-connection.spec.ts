@@ -1133,6 +1133,68 @@ it("restores enabled ports with their SSH session", { timeout: 15_000 }, async (
 	await status("disabled");
 });
 
+it("keeps ports suspended when a Connect retry uses a route saved after the request", async () => {
+	const h = await hubWith({ daemon: false, os: "linux", windowId: generateId() });
+	const { api, host, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	const saveAccount = (ssh_user: string) =>
+		api.inject({ method: "PUT", url: host, payload: { ssh_user } });
+	expect((await saveAccount("requested-account")).statusCode).toBe(200);
+	const connector = h.sm as unknown as {
+		_connectSshAgent(hostId: string, host: Host, ...args: unknown[]): Promise<unknown>;
+	};
+	const dial = connector._connectSshAgent.bind(h.sm);
+	let entered!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	let retry!: () => void;
+	const allowRetry = new Promise<void>((resolve) => {
+		retry = resolve;
+	});
+	// Simulate the retry's new route resolution after a paused binary approval.
+	// The transport itself still connects to a real SSH server.
+	const paused = vi
+		.spyOn(connector, "_connectSshAgent")
+		.mockImplementationOnce(async (hostId, _, ...args) => {
+			entered();
+			await allowRetry;
+			const latest = h.metaDal.getHost(hostId);
+			if (!latest) throw new Error("Host disappeared during the simulated retry");
+			return dial(hostId, latest, ...args);
+		});
+	try {
+		const answer = await api.inject({
+			method: "POST",
+			url: `${host}/connect`,
+			payload: { client_id: h.window.id },
+		});
+		expect(answer.statusCode, answer.body).toBe(202);
+		await reached;
+		expect((await saveAccount("retried-account")).statusCode).toBe(200);
+	} finally {
+		retry();
+		paused.mockRestore();
+	}
+	await until(
+		"the retried SSH connection is accepted",
+		() =>
+			!h.ctx.acquisitions.has(h.host.id) &&
+			agentOf(h)?.authenticatedPeer?.username === "retried-account",
+	);
+	const pending = await api.inject({ method: "GET", url });
+	expect(pending.json()[0]).toMatchObject({ enabled: true, status: "reconnect_required" });
+	const refused = await api.inject({ method: "POST", url: `${url}/${id}/test` });
+	expect(refused.json()).toMatchObject({ result: "unavailable", diagnostic: "reconnect_required" });
+});
+
 it("tests the saved SSH destination without changing the listener", async () => {
 	const h = await hubWith({ daemon: false, os: "linux" });
 	const { api, url } = sshPortsApi(h);
@@ -1249,6 +1311,55 @@ it("refuses invalid or cross-host SSH port requests", async () => {
 		{ id, ...ports, status: "waiting" },
 	]);
 	expect(h.remote.connections).toBe(0);
+});
+
+it("keeps a still-owned SSH transport eligible after restoring a host converted to Local", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const agent = await connected(h);
+	const { api, host, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	let view = await api.inject({ method: "GET", url });
+	for (let attempt = 0; view.json()[0]?.status === "starting" && attempt < 20; attempt++) {
+		await delay(25);
+		view = await api.inject({ method: "GET", url });
+	}
+	expect(view.json()[0]?.status).toBe("listening");
+	const local = await api.inject({
+		method: "PUT",
+		url: host,
+		payload: { type: "local", ssh_host: null, ssh_auth: null },
+	});
+	expect(local.statusCode, local.body).toBe(200);
+	expect((await api.inject({ method: "GET", url })).statusCode).toBe(409);
+	const refused = net.createConnection(port, "127.0.0.1");
+	await expect(once(refused, "connect")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+	const ssh = await api.inject({
+		method: "PUT",
+		url: host,
+		payload: {
+			type: "ssh",
+			ssh_host: h.host.sshHost,
+			ssh_port: h.host.sshPort,
+			ssh_user: h.host.sshUser,
+			ssh_auth: h.host.sshAuth,
+		},
+	});
+	expect(ssh.statusCode, ssh.body).toBe(200);
+	expect(agentOf(h)).toBe(agent);
+	expect((await api.inject({ method: "GET", url })).json()[0]).toMatchObject({
+		id,
+		enabled: false,
+		status: "disabled",
+	});
+	const probe = await api.inject({ method: "POST", url: `${url}/${id}/test` });
+	expect(probe.json()).toMatchObject({ result: "connected" });
 });
 
 it("releases an SSH port when a saved rule or host is removed", async () => {

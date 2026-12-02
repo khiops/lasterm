@@ -1,5 +1,11 @@
 import { createServer, type Server, type Socket } from "node:net";
-import type { SshPortInput, SshPortStatus, SshPortTestResult, SshPortView } from "@lasterm/shared";
+import type {
+	Host,
+	SshPortInput,
+	SshPortStatus,
+	SshPortTestResult,
+	SshPortView,
+} from "@lasterm/shared";
 import type { MetaDAL } from "../storage/meta.js";
 import type { SshPortRule } from "../storage/ssh-ports-dal.js";
 import { type SshAgent, SshTcpOpenError } from "./ssh-agent.js";
@@ -46,14 +52,28 @@ export class SshPortForwarding {
 		private readonly runtimeError: () => void,
 	) {}
 
-	accept(hostId: string, agent: SshAgent, explicit: boolean): void {
+	routeForAuthorization(host: Host): string | null {
+		try {
+			return savedForwardingRoute(host, this.meta);
+		} catch {
+			this.runtimeError();
+			return null;
+		}
+	}
+
+	accept(hostId: string, agent: SshAgent, requestedRoute: string | null): void {
 		if (this.closed || this.currentAgent(hostId) !== agent) return;
 		this.run(() => {
 			const view = this.context(hostId);
 			// A dial may have completed after its saved route changed.
-			if (explicit && view.requireReconnect && view.route && agent.forwardingRoute === view.route) {
+			if (
+				requestedRoute !== null &&
+				view.requireReconnect &&
+				view.route === requestedRoute &&
+				agent.forwardingRoute === requestedRoute
+			) {
 				try {
-					this.meta.sshPorts.authorizeExisting(hostId, view.route);
+					this.meta.sshPorts.authorizeExisting(hostId, requestedRoute);
 				} catch {
 					this.runtimeError();
 				}
@@ -71,6 +91,10 @@ export class SshPortForwarding {
 	release(hostId: string, agent: unknown): void {
 		if (this.accepted.get(hostId)?.agent !== agent) return;
 		this.accepted.delete(hostId);
+		this.retireHostBindings(hostId, agent);
+	}
+
+	private retireHostBindings(hostId: string, agent: unknown): void {
 		for (const bind of this.bindings.values()) {
 			if (bind.rule.host_id === hostId && bind.agent === agent) this.retire(bind);
 		}
@@ -80,16 +104,20 @@ export class SshPortForwarding {
 		for (const [hostId, transport] of this.accepted) {
 			this.run(() => {
 				const host = this.meta.getHost(hostId);
-				const route = host?.type === "ssh" ? savedForwardingRoute(host, this.meta) : null;
+				if (!host) {
+					this.release(hostId, transport.agent);
+					return;
+				}
+				const route = host.type === "ssh" ? savedForwardingRoute(host, this.meta) : null;
 				if (route !== transport.route) {
 					transport.route = route;
 					transport.epoch += 1;
 					const interrupted = [...this.bindings.values()].some(
 						(bind) => bind.rule.host_id === hostId && bind.status === "listening",
 					);
-					if (host?.type !== "ssh") this.release(hostId, transport.agent);
+					if (host.type !== "ssh") this.retireHostBindings(hostId, transport.agent);
 					else this.reconcile(hostId);
-					if (interrupted && host) this.routeNotice(hostId, host.label);
+					if (interrupted) this.routeNotice(hostId, host.label);
 				}
 			});
 		}

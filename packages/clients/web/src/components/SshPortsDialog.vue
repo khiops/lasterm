@@ -2,7 +2,7 @@
 	<Teleport to="body">
 		<div class="ports-overlay" @click.self="emit('close')">
 			<section ref="root" class="ports-dialog" role="dialog" aria-modal="true"
-				aria-labelledby="ssh-ports-title" @keydown="onKeydown">
+				aria-labelledby="ssh-ports-title" @keydown.stop="onKeydown">
 				<header class="ports-header">
 					<h2 id="ssh-ports-title">SSH Ports · {{ hostLabel }}</h2>
 					<div class="ports-actions">
@@ -16,7 +16,7 @@
 					</div>
 				</header>
 				<p class="ports-description">
-					Enabled ports can be used by processes on the computer running this hub.
+					Listening ports are available on the computer running this hub.
 				</p>
 				<p v-if="rules.some(rule => rule.status === 'reconnect_required')" class="ports-warning" role="status">
 					<span v-if="unusableJump">Choose a working SSH bastion for this host first. </span>
@@ -166,14 +166,17 @@ async function refresh(): Promise<void> {
 		}
 		const rows = (await (await check(response)).json()) as SshPortView[];
 		if (before !== revision || disposed || sequence !== readSequence) return;
+		const byId = new Map(rows.map((row) => [row.id, row]));
 		for (const rule of rules.value) {
-			const next = rows.find((row) => row.id === rule.id);
+			const next = byId.get(rule.id);
 			if (!next || next.remote_host !== rule.remote_host || next.remote_port !== rule.remote_port ||
 				next.local_port !== rule.local_port || next.status === "reconnect_required") {
 				delete results.value[rule.id];
 			}
 		}
 		rules.value = rows;
+		const editingId = draft.value?.id;
+		if (editingId && !byId.has(editingId)) draft.value = null;
 	} catch (reason) {
 		if (!disposed && loading.value) showError(reason);
 	} finally {
@@ -221,7 +224,11 @@ function toggle(rule: SshPortView, event: Event): void {
 	const control = event.target as HTMLInputElement;
 	const enabled = control.checked;
 	control.checked = rule.enabled;
-	void act(async () => { await check(await request(`/${rule.id}`, "PATCH", { enabled })); });
+	void act(async () => {
+		const response = await check(await request(`/${rule.id}`, "PATCH", { enabled }));
+		const updated = (await response.json()) as SshPortView;
+		if (!disposed) rules.value = rules.value.map((row) => row.id === updated.id ? updated : row);
+	});
 }
 
 function add(): void {
@@ -261,6 +268,7 @@ function remove(rule: SshPortView): void {
 	void act(async () => {
 		await check(await request(`/${rule.id}`, "DELETE"));
 		delete results.value[rule.id];
+		if (draft.value?.id === rule.id) draft.value = null;
 	});
 }
 

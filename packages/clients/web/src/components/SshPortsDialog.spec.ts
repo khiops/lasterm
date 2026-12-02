@@ -12,10 +12,17 @@ it("manages and copies the selected host's rules", async () => {
 	document.body.append(root);
 	const writes: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
 	let saved: SshPortView | undefined;
+	let heldList: { reached: () => void; wait: Promise<void> } | undefined;
 	vi.mocked(hubFetch).mockImplementation(async (url, init) => {
 		const path = new URL(String(url), "http://localhost").pathname;
 		const method = init?.method ?? "GET";
-		if (method === "GET") return Response.json(saved ? [saved] : []);
+		if (method === "GET") {
+			if (heldList) {
+				heldList.reached();
+				await heldList.wait;
+			}
+			return Response.json(saved ? [saved] : []);
+		}
 		const body =
 			init?.body === undefined ? {} : (JSON.parse(String(init.body)) as Record<string, unknown>);
 		writes.push({ method, path, body });
@@ -110,7 +117,30 @@ it("manages and copies the selected host's rules", async () => {
 		remote_host: "service.example",
 		remote_port: 7070,
 	});
+	let listStarted!: () => void;
+	const readStarted = new Promise<void>((resolve) => {
+		listStarted = resolve;
+	});
+	let finishList!: () => void;
+	const finishRead = new Promise<void>((resolve) => {
+		finishList = resolve;
+	});
+	heldList = { reached: listStarted, wait: finishRead };
+	try {
+		enablePort?.click();
+		await readStarted;
+		await nextTick();
+		expect(
+			row?.querySelector<HTMLButtonElement>('button[aria-label="Copy local address"]')?.disabled,
+		).toBe(true);
+		expect(row?.querySelector("[data-status]")?.textContent).toBe("Disabled");
+	} finally {
+		heldList = undefined;
+		finishList();
+	}
+	await click("Edit");
 	await click("Remove");
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
-	expect(writes[3]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
+	expect(document.querySelector(".ports-form")).toBeNull();
+	expect(writes[4]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
 });

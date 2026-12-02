@@ -2102,9 +2102,11 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 			if (channelId === null) throw new Error("no spawned terminal");
 			const unknown = generateId();
-			h.remote.held = [channelId, unknown];
+			const ended = generateId();
+			h.remote.held = [channelId, unknown, ended];
 			const id = sessionOf(h)?.id;
 			if (id === undefined) throw new Error("no session");
+			h.metaDal.createChannel({ id: ended, sessionId: id, shell: "bash", status: "dead" });
 			h.sm.recorder.startAutomatic({
 				channelId,
 				hostId: h.host.id,
@@ -2141,11 +2143,11 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				expect.objectContaining({ type: "CHANNEL_STATE", channelId, status: "dead" }),
 			);
 			await connected(h);
-			await until("the daemon receives orphan cleanup", () => h.remote.destroys.includes(unknown));
+			await until("the daemon receives orphan cleanup", () => h.remote.destroys.length >= 2);
 			expect(
 				h.remote.destroys,
 				`channel status at reconnect deadline: ${statusAtDeadline}`,
-			).toEqual([unknown]);
+			).toEqual([unknown, ended]);
 			expect(statusAtDeadline).toBe("live");
 			expect(sessionAtDeadline).toBe("disconnected");
 			expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
@@ -3123,7 +3125,6 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			() => h.remote.inputs.length === 1,
 		);
 		expect(h.remote.inputs).toEqual([{ channelId, text: "echo after retry\r" }]);
-		expect(h.remote.destroys).toEqual([endedId]);
 		expect(h.ctx.metaDal.getChannel(endedId)?.status).toBe("dead");
 		expect(h.remote.spawns).toBe(2);
 	});

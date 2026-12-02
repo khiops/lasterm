@@ -65,6 +65,7 @@ import {
 	spawnEnvMode,
 	wantsLoginShell,
 } from "./spawn-environment.js";
+import { SshAgent } from "./ssh-agent.js";
 import type { StateBroadcaster } from "./state-broadcaster.js";
 
 const SPAWN_TIMEOUT_MS = 10_000;
@@ -1842,8 +1843,11 @@ export class ChannelLifecycleManager {
 	 * listing failures are logged without rejecting.
 	 */
 	private async takeUpWhatTheDaemonLists(hostId: string, agent: AgentConnection): Promise<void> {
+		const session = this.ctx.sessions.get(hostId);
+		const switchingFromStdio = session?.sshTerminalsKept === false && agent instanceof SshAgent;
 		try {
 			const listed = await this.listDaemonChannels(agent);
+			if (switchingFromStdio && this.ctx.agents.get(hostId) !== agent) return;
 			this.takeUpListed(hostId, agent, listed);
 		} catch (stateErr) {
 			// Reachable, and it will not say what it holds. Most likely it wants a
@@ -1854,6 +1858,24 @@ export class ChannelLifecycleManager {
 					stateErr instanceof Error ? stateErr.message : String(stateErr)
 				}`,
 			);
+			if (switchingFromStdio && this.ctx.agents.get(hostId) === agent) {
+				this.ctx.agents.delete(hostId);
+				this.ctx.recorder?.onAgentLost(hostId);
+				void agent.close();
+				if (this.ctx.sessions.get(hostId) === session && session.status === "active") {
+					this.broadcaster.updateSessionStatus(hostId, session.id, "disconnected");
+				}
+				if (!(stateErr instanceof AgentRefusedHub)) {
+					const message = "The daemon did not report its terminals. Connect again.";
+					this.broadcaster.broadcastToAllClients({
+						type: "ERROR",
+						code: "SSH_CONNECT_FAILED",
+						hostId,
+						message,
+					} satisfies ErrorMessage);
+					throw new Error(message, { cause: stateErr });
+				}
+			}
 			if (stateErr instanceof AgentRefusedHub) {
 				this.ctx.userDisconnectedHosts.add(hostId);
 				this.broadcaster.broadcastToAllClients({
@@ -1897,6 +1919,16 @@ export class ChannelLifecycleManager {
 		listed: { readonly states: AgentChannelStateMessage[]; readonly askedAt: number },
 	): void {
 		const destroyed = this.reconcileChannelState(hostId, listed.states, agent, listed.askedAt);
+		const session = this.ctx.sessions.get(hostId);
+		if (
+			session?.sshTerminalsKept === false &&
+			agent instanceof SshAgent &&
+			this.ctx.agents.get(hostId) === agent &&
+			agent.connected
+		) {
+			session.sshTerminalsKept = true;
+			if (agent.authenticatedPeer !== undefined) session.sshDaemonPeer = agent.authenticatedPeer;
+		}
 		const exited = agent.exitedSinceList ?? new Set<string>();
 		agent.exitedSinceList = undefined;
 		agent.daemonInventory = {

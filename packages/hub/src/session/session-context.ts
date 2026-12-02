@@ -250,9 +250,15 @@ export function holdsSshDaemonTerminals(
 	ctx: Pick<SharedSessionContext, "channels">,
 	session: SessionState | undefined,
 ): boolean {
-	if (session?.sshTerminalsKept !== true) return false;
+	return session?.sshTerminalsKept === true && hasLiveHostTerminals(ctx, session.hostId);
+}
+
+export function hasLiveHostTerminals(
+	ctx: Pick<SharedSessionContext, "channels">,
+	hostId: string,
+): boolean {
 	for (const channel of ctx.channels.values()) {
-		if (channel.hostId === session.hostId && channel.status !== "dead") return true;
+		if (channel.hostId === hostId && channel.status !== "dead") return true;
 	}
 	return false;
 }

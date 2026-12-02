@@ -617,27 +617,6 @@ describe("terminal reattachment and last output (#927)", () => {
 		expect(xterm.events).toEqual(["<reset>", "S-OUT", MOUSE_OFF]);
 	});
 
-	it("accepts a live snapshot after SSH recovery outlasts the first ten seconds (#1233)", async () => {
-		const slow = pane();
-		const attached = slow.terminal.reattachChannel("T").then(
-			(result) => result.cached,
-			(err: { code?: string }) => err.code,
-		);
-		await vi.advanceTimersByTimeAsync(11_500);
-		slow.hub.hear({
-			type: "ATTACH_OK",
-			channelId: "T",
-			snapshot: SCREEN,
-			tail: [],
-			writeLockHolder: null,
-			cached: false,
-			cols: 100,
-			rows: 30,
-		});
-		expect(await attached).toBe(false);
-		expect(xterm.events).toContain("SCREEN");
-	});
-
 	// After #929's D12 a pane meets this mix only through orderings its fixture
 	// cannot set up: the rule is checked here, on the composable.
 	it("keeps the screen when every attach sharing the refusal keeps it", async () => {

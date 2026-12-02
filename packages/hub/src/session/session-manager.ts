@@ -124,6 +124,7 @@ import * as Acq from "./session-acquisition.js";
 import {
 	agentLaunchConfig,
 	type ChannelState,
+	hasLiveHostTerminals,
 	holdsSshDaemonTerminals,
 	type Lease,
 	type SessionAcquisition,
@@ -409,7 +410,14 @@ export class SessionManager {
 					}
 					agents.set(hostId, agent);
 					const session = sessions.get(hostId);
-					if (session !== undefined && agent.connected) {
+					// Before an inventory can confirm otherwise, old stdio terminals
+					// still belong to the transport that started them.
+					const awaitingDaemonInventory =
+						session?.sshTerminalsKept === false &&
+						agent instanceof SshAgent &&
+						agent.usedRemoteDaemon &&
+						hasLiveHostTerminals(ctx, hostId);
+					if (session !== undefined && agent.connected && !awaitingDaemonInventory) {
 						if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
 						else delete session.sshTerminalsKept;
 						if (
@@ -1014,13 +1022,14 @@ export class SessionManager {
 		// it if they had disconnected it (#648).
 		const restartHostId = this.ctx.metaDal.getChannelWithHost(channelId)?.hostId;
 		if (this.ctx.startingChannels.has(channelId)) return false;
+		let switchedHost: Host | undefined;
 		if (restartHostId !== undefined) {
 			let host = this.ctx.metaDal.getHost(restartHostId);
 			if (host !== undefined && this.hostIsLocalWithHeldSshTerminals(host)) return false;
 			this.userActsOnHost(restartHostId, true);
 			if (host !== undefined) {
-				// The inventory must decide whether the old run still exists before
-				// this restart claims the channel and chooses whether to destroy it.
+				// Let recovery finish its inventory attempt before deciding whether
+				// to destroy the old run. Use the last known state if the list times out.
 				const recovery = this.reachHeldDaemonForTerminal(host, requestingClientId);
 				if (recovery !== undefined) {
 					if (!(await recovery)) return false;
@@ -1032,7 +1041,9 @@ export class SessionManager {
 					if (currentHost === undefined || !sameSshTarget(host, currentHost)) return false;
 					host = currentHost;
 				}
-				if (!this.prepareTerminalTransport(host)) return "busy";
+				const transport = this.prepareTerminalTransport(host);
+				if (transport === "busy") return "busy";
+				if (transport === "released") switchedHost = host;
 			}
 		}
 		// Two restarts may reach the same host together. Claim the channel
@@ -1041,6 +1052,21 @@ export class SessionManager {
 		this.ctx.startingChannels.add(channelId);
 		let endStart: (() => void) | undefined;
 		try {
+			if (switchedHost !== undefined) {
+				const { id, type } = switchedHost;
+				if (type === "ssh") {
+					if (!(await this.reachHostOnRequest(id, switchedHost, requestingClientId))) return false;
+				} else {
+					const session = this.ctx.sessions.get(id);
+					if (session === undefined) return false;
+					try {
+						await this.agentMgr.connectDaemonAgent(id, session.id);
+					} catch {
+						return false;
+					}
+				}
+				if (!sameSshTarget(switchedHost, this.ctx.metaDal.getHost(id))) return false;
+			}
 			if (restartHostId !== undefined) {
 				// Nothing restarts on an agent older than this hub that holds
 				// nothing of it: it is replaced first (#805).
@@ -1509,7 +1535,7 @@ export class SessionManager {
 			host = currentHost;
 		}
 		const stopping = this.hostIsBeingStopped(hostId);
-		if (stopping || !this.prepareTerminalTransport(host)) {
+		if (stopping || this.prepareTerminalTransport(host) === "busy") {
 			client.send({
 				type: "ERROR",
 				code: ErrorCode.HOST_BUSY,
@@ -3901,6 +3927,7 @@ export class SessionManager {
 	/** What decides how many terminals end with a host's connection. */
 	private connectionFacts(hostId: string, host: Host): HostConnectionFacts {
 		const agent = this.ctx.agents.get(hostId);
+		const sshTerminalsKept = this.ctx.sessions.get(hostId)?.sshTerminalsKept;
 		let liveTerminals = 0;
 		for (const channel of this.ctx.channels.values()) {
 			if (channel.hostId === hostId && channel.status !== "dead") liveTerminals++;
@@ -3911,13 +3938,14 @@ export class SessionManager {
 					? undefined
 					: {
 							connected: agent.connected,
-							usedRemoteDaemon: agent instanceof SshAgent && agent.usedRemoteDaemon,
+							usedRemoteDaemon:
+								agent instanceof SshAgent && agent.usedRemoteDaemon && sshTerminalsKept !== false,
 						},
 			hostKeepsDaemon: hostKeepsDaemon(
 				host,
 				this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
 			),
-			sshTerminalsKept: this.ctx.sessions.get(hostId)?.sshTerminalsKept,
+			sshTerminalsKept,
 			liveTerminals,
 		};
 	}
@@ -3988,26 +4016,27 @@ export class SessionManager {
 	}
 
 	/** Once no terminal needs its daemon, the next start uses the saved transport. */
-	private prepareTerminalTransport(host: Host): boolean {
+	private prepareTerminalTransport(host: Host): "ready" | "busy" | "released" {
 		const agent = this.ctx.agents.get(host.id);
 		if (
 			!(agent instanceof SshAgent) ||
 			!agent.connected ||
 			!agent.usedRemoteDaemon ||
-			hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true) ||
+			(host.type === "ssh" &&
+				hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true)) ||
 			holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id))
 		) {
-			return true;
+			return "ready";
 		}
 		if (
 			this.ctx.acquisitions.has(host.id) ||
 			this.retirement.isStarting(host.id) ||
 			this.transfersOn(host.id) > 0
 		) {
-			return false;
+			return "busy";
 		}
 		this.dropConnection(host.id, agent);
-		return true;
+		return "released";
 	}
 
 	/**

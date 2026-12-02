@@ -1257,7 +1257,10 @@ SSH connection drops (network issue, or a host that stopped answering)
 The deadline uses the mode of the lost connection, including when a host configured to
 keep a daemon fell back to stdio. When the hub has no connection history for the session
 in this run, it uses the host's effective daemon setting. An already scheduled attempt can
-still start or finish after five minutes.
+still start or finish after five minutes. When a retry reaches a daemon for a session whose
+terminals last ran on stdio, the hub changes their transport only after a complete inventory.
+If the link drops or the inventory times out, the old stdio terminals are still counted by
+Disconnect and the retry deadline.
 
 A session with terminals kept by a remote daemon in this hub run reconnects to an existing
 daemon under its original SSH account and server-key fingerprint. If that identity or

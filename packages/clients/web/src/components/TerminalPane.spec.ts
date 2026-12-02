@@ -1651,6 +1651,7 @@ describe("TerminalPane after a Reconnect (#556)", () => {
 
 		button("Reconnect")?.click();
 		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
+		await vi.advanceTimersByTimeAsync(11_500);
 		attachOk(T, "LIVE-SNAP");
 		await settle();
 

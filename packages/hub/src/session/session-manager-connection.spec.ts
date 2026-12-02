@@ -1267,19 +1267,21 @@ describe("a host whose SSH server refuses socket forwarding (#765)", { timeout: 
 
 		// A terminal opened there connects through the relay at once.
 		const probesBefore = h.remote.execs.filter((c) => c.includes("/proc/net/unix")).length;
-		await expect(
-			h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id }),
-		).resolves.not.toBeNull();
+		const terminal = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (terminal === null) throw new Error("no terminal reached through the relay");
+		h.remote.held = [terminal];
 		expect(h.remote.connections).toBe(2);
 		expect(agentOf(h)?.reachedThrough).toBe("relay");
 		expect(h.remote.execs.filter((c) => c.includes("/proc/net/unix")).length).toBe(probesBefore);
 		expect(h.remote.daemonLaunches).toBe(1);
 		expect(h.remote.relays).toBe(2);
 
-		// A dropped link's automatic reconnect relays first too.
+		// Changing the saved preference asks the server about forwarding once again.
 		const relaysBefore = h.remote.relays;
 		const probesBeforeDrop = h.remote.execs.filter((c) => c.includes("/proc/net/unix")).length;
 		h.remote.dropLinks();
+		await until("the lost link schedules a reconnect", () => h.ctx.reconnectTimers.has(h.host.id));
+		h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
 		await until(
 			"the reconnect reaches the daemon again",
 			() => h.remote.relays > relaysBefore,
@@ -1292,7 +1294,19 @@ describe("a host whose SSH server refuses socket forwarding (#765)", { timeout: 
 		);
 		expect(agentOf(h)?.reachedThrough).toBe("relay");
 		expect(h.remote.execs.filter((c) => c.includes("/proc/net/unix")).length).toBe(
-			probesBeforeDrop,
+			probesBeforeDrop + 1,
+		);
+
+		// Subsequent recovery under that same preference can go directly to the relay.
+		const lastAgent = agentOf(h);
+		h.remote.dropLinks();
+		await until(
+			"the automatic retry reaches the daemon again",
+			() => agentOf(h)?.connected === true && agentOf(h) !== lastAgent,
+		);
+		expect(agentOf(h)?.reachedThrough).toBe("relay");
+		expect(h.remote.execs.filter((c) => c.includes("/proc/net/unix")).length).toBe(
+			probesBeforeDrop + 1,
 		);
 
 		// A person's Reconnect asks the server again: the channel first, then
@@ -1453,7 +1467,10 @@ describe("Disconnect (#648)", { timeout: 20_000 }, () => {
 // ─── A host that comes back on its own ───────────────────────────────────────
 
 describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
-	async function expireAfterRejectedReconnect(h: Harness): Promise<void> {
+	async function expireAfterRejectedReconnect(
+		h: Harness,
+		duringOutage?: () => void,
+	): Promise<void> {
 		const route = routeOf(h, h.host);
 		h.ctx.metaDal.updateHostFingerprint(h.host.id, otherFingerprint(), route);
 		const realNow = Date.now;
@@ -1464,6 +1481,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			await until("the lost link schedules a reconnect", () =>
 				h.ctx.reconnectTimers.has(h.host.id),
 			);
+			duringOutage?.();
 			elapsed = 300_001;
 			await until(
 				"the reconnect dial fails and the hub stops trying",
@@ -1536,25 +1554,47 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("dead");
 	});
 
-	it("takes up held daemon terminals after the saved setting changes to No (#1233)", async () => {
-		const h = await hubWith({ daemon: true, os: "linux" });
-		await connected(h);
-		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-		if (channelId === null) throw new Error("no spawned terminal");
-		h.remote.held = [channelId];
-		await expireAfterRejectedReconnect(h);
-		h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
-		const before = startingCommands(h);
+	it.each(["Connect", "Reconnect", "New terminal"] as const)(
+		"%s reaches the original daemon after the saved setting changes to No (#1233)",
+		async (action) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (channelId === null) throw new Error("no spawned terminal");
+			h.remote.held = [channelId];
+			await expireAfterRejectedReconnect(h, () => {
+				h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
+			});
+			const before = startingCommands(h);
+			const deployCount = deployMock.mock.calls.length;
 
-		const resumed = await connected(h);
+			if (action === "New terminal") {
+				await expect(
+					h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id }),
+				).resolves.not.toBeNull();
+			} else {
+				const outcome =
+					action === "Connect" ? h.sm.connectHost(h.host.id) : h.sm.reconnectHost(h.host.id);
+				if (outcome.kind !== "connecting") throw new Error(outcome.kind);
+				expect(outcome.ended).toBe(0);
+				await expect(outcome.done).resolves.toBe(true);
+			}
 
-		expect(resumed.usedRemoteDaemon).toBe(true);
-		expect(h.ctx.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
-		expect(h.ctx.channels.get(channelId)?.status).toBe("live");
-		expect(h.remote.destroys).toEqual([]);
-		expect(h.remote.spawns).toBe(1);
-		expect(startingCommands(h)).toEqual(before);
-	});
+			expect(agentOf(h)?.usedRemoteDaemon).toBe(true);
+			expect(h.ctx.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+			expect(h.ctx.channels.get(channelId)?.status).toBe("live");
+			expect(h.remote.destroys).toEqual([]);
+			expect(h.remote.spawns).toBe(action === "New terminal" ? 2 : 1);
+			expect(startingCommands(h)).toEqual(before);
+			expect(deployMock.mock.calls).toHaveLength(deployCount);
+			h.sm.handleInput(h.window.id, channelId, Buffer.from("echo same process\r"));
+			await until(
+				"the original daemon terminal receives input",
+				() => h.remote.inputs.length === 1,
+			);
+			expect(h.remote.inputs).toEqual([{ channelId, text: "echo same process\r" }]);
+		},
+	);
 
 	it("does not replace a kept daemon that cannot be reached (#1233)", async () => {
 		const h = await hubWith({ daemon: true, os: "linux" });
@@ -1563,6 +1603,8 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		if (channelId === null) throw new Error("no spawned terminal");
 		h.remote.held = [channelId];
 		await expireAfterRejectedReconnect(h);
+		const id = sessionOf(h)?.id;
+		if (id === undefined) throw new Error("no session");
 		h.remote.daemonSocket = "silent";
 		const before = startingCommands(h);
 
@@ -1570,9 +1612,80 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		if (outcome.kind !== "connecting") throw new Error(outcome.kind);
 
 		await expect(outcome.done).resolves.toBe(false);
-		expect(sessionOf(h)?.status).toBe("disconnected");
+		expect(h.ctx.metaDal.getSession(id)?.status).toBe("disconnected");
 		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
 		expect(startingCommands(h)).toEqual(before);
+		expect(errorsHeard(h)).toContainEqual(
+			expect.objectContaining({
+				code: "NO_AGENT_RUNNING",
+				message: "No Lasterm agent is running on this host.",
+			}),
+		);
+		h.remote.daemonSocket = "running";
+		await connected(h);
+		expect(sessionOf(h)?.id).toBe(id);
+		h.sm.handleInput(h.window.id, channelId, Buffer.from("echo recovered\r"));
+		await until("the resumed terminal receives input", () => h.remote.inputs.length === 1);
+		expect(h.remote.inputs).toEqual([{ channelId, text: "echo recovered\r" }]);
+	});
+
+	it.each([
+		[
+			"Stop keeping",
+			(h: Harness) => h.sm.stopKeepingAgent(h.host.id, { endTerminals: true, force: true }),
+			{ kind: "done", response: { outcome: "stopped" } },
+		],
+		["Replace", (h: Harness) => h.sm.replaceAgent(h.host.id, { force: true }), { replaced: true }],
+	] as const)(
+		"%s can verify the stop path after a read-only recovery (#1233)",
+		async (_, stop, expected) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			const verifiedHash = "c".repeat(64);
+			h.remote.installedAgentSha = verifiedHash;
+			h.ctx.metaDal.updateHostAgentSha256(h.host.id, verifiedHash);
+			await connected(h);
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (channelId === null) throw new Error("no spawned terminal");
+			h.remote.held = [channelId];
+			await expireAfterRejectedReconnect(h);
+			const agent = await connected(h);
+			const send = agent.send.bind(agent);
+			vi.spyOn(agent, "send").mockImplementation((message) => {
+				if (message.type === "STOP") throw new Error("agent stream could not send STOP");
+				return send(message);
+			});
+
+			await expect(stop(h)).resolves.toMatchObject(expected);
+			expect(h.remote.execs.filter((command) => command.includes("--stop"))).toEqual([
+				"/usr/local/bin/lasterm-agent --stop --socket /home/pi/.local/state/lasterm/agent.sock",
+			]);
+			expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("dead");
+		},
+	);
+
+	it("refuses an unverified stop path after a read-only recovery (#1233)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		h.remote.installedAgentSha = "d".repeat(64);
+		h.ctx.metaDal.updateHostAgentSha256(h.host.id, "c".repeat(64));
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no spawned terminal");
+		h.remote.held = [channelId];
+		await expireAfterRejectedReconnect(h);
+		const agent = await connected(h);
+		const send = agent.send.bind(agent);
+		vi.spyOn(agent, "send").mockImplementation((message) => {
+			if (message.type === "STOP") throw new Error("agent stream could not send STOP");
+			return send(message);
+		});
+
+		await expect(h.sm.replaceAgent(h.host.id, { force: true })).resolves.toMatchObject({
+			replaced: false,
+			message: "This hub does not know where that agent is installed.",
+		});
+		expect(h.remote.execs.some((command) => command.startsWith("sha256sum "))).toBe(true);
+		expect(h.remote.execs.filter((command) => command.includes("--stop"))).toEqual([]);
+		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
 	});
 
 	it("also reaches the held daemon when the setting changes during automatic retries (#1233)", async () => {
@@ -1592,6 +1705,26 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(agentOf(h)?.usedRemoteDaemon).toBe(true);
 		expect(h.remote.daemonLaunches).toBe(0);
 		expect(h.ctx.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+	});
+
+	it("reads the cache on Attach while an automatic daemon retry is still queued (#1233)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no spawned terminal");
+		h.remote.held = [channelId];
+		h.remote.daemonSocket = "silent";
+		h.remote.dropLinks();
+		await until("the lost link schedules a reconnect", () => h.ctx.reconnectTimers.has(h.host.id));
+		h.ctx.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
+		const timer = h.ctx.reconnectTimers.get(h.host.id);
+
+		await expect(h.sm.handleAttach(h.window.id, channelId)).resolves.toBe(true);
+		expect(h.heard).toContainEqual(
+			expect.objectContaining({ type: "ATTACH_OK", channelId, cached: true }),
+		);
+		expect(h.remote.connections).toBe(1);
+		expect(h.ctx.reconnectTimers.get(h.host.id)).toBe(timer);
 	});
 
 	it("keeps daemon terminals when Disconnect cancels Connect after the deadline (#1233)", async () => {

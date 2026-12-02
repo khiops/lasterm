@@ -52,7 +52,7 @@ import { captureQuitFence } from "./quit-fence.js";
 import {
 	hostKeepsDaemon,
 	rememberSocketForwardingRefused,
-	socketForwardingRefusedOn,
+	socketForwardingRefusedForRoute,
 } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
@@ -571,11 +571,7 @@ export class SshConnectionManager {
 						rememberSocketForwardingRefused(this.ctx.socketForwardingRefusals, reached);
 					},
 					relayFirst: (reached) =>
-						socketForwardingRefusedOn(
-							reached,
-							this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
-							this.ctx.socketForwardingRefusals,
-						),
+						socketForwardingRefusedForRoute(reached, this.ctx.socketForwardingRefusals),
 				};
 
 				// The same route as the first connection: a host behind a bastion is

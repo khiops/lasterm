@@ -1259,6 +1259,8 @@ when it receives the daemon's complete list.
 The saved host preference applies when there are no kept terminals to recover. Disconnect
 can cancel a pending recovery, leaving the original session disconnected and its terminals
 available for another Connect.
+A pane attaching during an automatic retry is answered from the cache while the retry is
+pending. An explicit Connect can take over from an automatic retry.
 
 A host that vanishes without closing TCP (power lost, rebooted at another address, the
 network cut) sends no close, and its connection would look up until a write to it failed,

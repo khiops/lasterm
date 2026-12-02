@@ -1262,6 +1262,21 @@ export class SshAgent extends AgentConnection {
 		return this.connected ? this.client : null;
 	}
 
+	/** Verify the installed binary for an explicitly forced stop after a read-only reach. */
+	async verifyDaemonStopPath(): Promise<string | null> {
+		const client = this.sshConnection;
+		const options = this.deployOptions;
+		if (!this.daemonOnly || !this.usedRemoteDaemon || client === null || options === undefined) {
+			return null;
+		}
+		const agent = await verifiedRelayAgent(
+			client,
+			{ os: this.remoteOs ?? this.host.os, arch: this.host.arch },
+			toDeployOptions(options, this.host, this.host.sshHost ?? this.host.label),
+		);
+		return agent.kind === "verified" && this.sshConnection === client ? agent.path : null;
+	}
+
 	protected describeAgent(): string {
 		return `The agent on ${this.host.label || this.host.sshHost || this.host.id}`;
 	}

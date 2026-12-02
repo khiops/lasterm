@@ -117,7 +117,7 @@ import {
 	rememberSocketForwardingRefused,
 	remoteDaemonPaths,
 	remoteDaemonStopCommand,
-	socketForwardingRefusedOn,
+	socketForwardingRefusedForRoute,
 	windowsDaemonStopCommand,
 } from "./remote-daemon.js";
 import * as Acq from "./session-acquisition.js";
@@ -1132,11 +1132,7 @@ export class SessionManager {
 				rememberSocketForwardingRefused(this.ctx.socketForwardingRefusals, reached);
 			},
 			relayFirst: (reached) =>
-				socketForwardingRefusedOn(
-					reached,
-					this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
-					this.ctx.socketForwardingRefusals,
-				),
+				socketForwardingRefusedForRoute(reached, this.ctx.socketForwardingRefusals),
 			onAgentUpdated: (hid, { besideRunningDaemon }) => {
 				this.ctx.hubLogger?.log(
 					"info",
@@ -2915,13 +2911,8 @@ export class SessionManager {
 			// A STOP with no connection to say it on cannot be refused, so it
 			// cannot say whether other hubs hold terminals there: only a forced
 			// request goes on to the agent's own `--stop`, over SSH.
-			if (
-				stop.kind === "unsent" &&
-				options.force &&
-				agent.remoteAgentPath !== null &&
-				!this.isQuitting()
-			) {
-				stopped = (await this.runDaemonStopCommand(hostId, agent)).kind === "stopped";
+			if (stop.kind === "unsent" && options.force && !this.isQuitting()) {
+				stopped = (await this.runDaemonStopCommand(hostId, agent, true)).kind === "stopped";
 			}
 			if (this.isQuitting()) return error(409, "HUB_QUITTING", "The hub is quitting.");
 			let updated: Host | undefined;
@@ -3066,15 +3057,18 @@ export class SessionManager {
 	 * reject after the daemon is gone: the connection closing during the run
 	 * counts as the stop, and is the only thing that does besides a zero exit.
 	 *
-	 * `not_run`: the stop command could not be built (the host could not say where its agent's socket is), nothing was run.
+	 * `unknown_path`: no installed binary was known or verified.
+	 * `not_run`: the connection changed or the command could not be built.
 	 * `failed`: the command ended without the daemon being confirmed gone, with
 	 * its exit code, or null when it did not report one.
 	 */
 	private async runDaemonStopCommand(
 		hostId: string,
 		agent: SshAgent,
+		verifyMissingPath: boolean,
 	): Promise<
 		| { readonly kind: "stopped" }
+		| { readonly kind: "unknown_path" }
 		| { readonly kind: "not_run" }
 		| { readonly kind: "failed"; readonly exitCode: number | null }
 	> {
@@ -3083,15 +3077,20 @@ export class SessionManager {
 		const onMessage = (msg: ProtocolMessage): void => {
 			if (msg.type === "ERROR" && msg.code === ErrorCode.DISPLACED) displaced = true;
 		};
-		const remotePath = agent.remoteAgentPath;
-		if (remotePath === null) return { kind: "not_run" };
+		const remotePath =
+			agent.remoteAgentPath ??
+			(verifyMissingPath ? await agent.verifyDaemonStopPath().catch(() => null) : null);
+		if (remotePath === null) return { kind: "unknown_path" };
+		if (this.ctx.agents.get(hostId) !== agent || this.isQuitting()) return { kind: "not_run" };
 		let stopCommand: string | null;
 		try {
 			stopCommand = await this.daemonStopCommand(agent, remotePath);
 		} catch {
 			return { kind: "not_run" };
 		}
-		if (stopCommand === null || this.isQuitting()) return { kind: "not_run" };
+		if (stopCommand === null || this.ctx.agents.get(hostId) !== agent || this.isQuitting()) {
+			return { kind: "not_run" };
+		}
 		const closed = new Promise<{ readonly kind: "stopped" } | { readonly kind: "failed" }>(
 			(resolve) => {
 				onClose = () => {
@@ -3289,12 +3288,10 @@ export class SessionManager {
 				break;
 		}
 
-		const remotePath = agent.remoteAgentPath;
-		if (remotePath === null) {
+		const run = await this.runDaemonStopCommand(hostId, agent, options.force === true);
+		if (run.kind === "unknown_path") {
 			return { replaced: false, message: "This hub does not know where that agent is installed." };
 		}
-
-		const run = await this.runDaemonStopCommand(hostId, agent);
 		if (run.kind === "not_run") {
 			return { replaced: false, message: "The host could not say where its agent's socket is." };
 		}
@@ -4222,6 +4219,9 @@ export class SessionManager {
 
 		const inFlight = this.reconnectForAttachInFlight.get(hostId);
 		if (inFlight !== undefined) return inFlight;
+		// A pane opening over its last screen can wait for the hub's scheduled retry.
+		// An explicit Connect can still take over when someone wants to try now.
+		if (hostReconnecting(this.ctx, hostId) !== null) return false;
 		// Several panes attach in the same breath; the first one through may have
 		// finished connecting while this one was deciding.
 		if (this.ctx.agents.get(hostId)?.connected === true) return true;

@@ -71,6 +71,12 @@ import type { StateBroadcaster } from "./state-broadcaster.js";
 const SPAWN_TIMEOUT_MS = 10_000;
 export const HOST_NOT_FOUND_MESSAGE = "That host is no longer in this hub's list.";
 
+export class SshDaemonInventoryError extends Error {
+	constructor(cause: unknown) {
+		super("The daemon did not report its terminals. Connect again.", { cause });
+	}
+}
+
 interface RestartSpawnResult {
 	ok: boolean;
 	channelId: string | null;
@@ -1866,14 +1872,7 @@ export class ChannelLifecycleManager {
 					this.broadcaster.updateSessionStatus(hostId, session.id, "disconnected");
 				}
 				if (!(stateErr instanceof AgentRefusedHub)) {
-					const message = "The daemon did not report its terminals. Connect again.";
-					this.broadcaster.broadcastToAllClients({
-						type: "ERROR",
-						code: "SSH_CONNECT_FAILED",
-						hostId,
-						message,
-					} satisfies ErrorMessage);
-					throw new Error(message, { cause: stateErr });
+					throw new SshDaemonInventoryError(stateErr);
 				}
 			}
 			if (stateErr instanceof AgentRefusedHub) {

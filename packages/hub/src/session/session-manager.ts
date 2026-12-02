@@ -77,7 +77,11 @@ import { AgentBinaryDecisionNeeded, DeployError, getBinaryCacheDir } from "./age
 import { stopLocalAgent } from "./agent-launcher.js";
 import { AgentRetirement, isOlderVersion } from "./agent-retirement.js";
 import { HostKeyRejectedError, notResumedReason, sshConnectErrorCode } from "./auth-cancelled.js";
-import { ChannelLifecycleManager, HOST_NOT_FOUND_MESSAGE } from "./channel-lifecycle-manager.js";
+import {
+	ChannelLifecycleManager,
+	HOST_NOT_FOUND_MESSAGE,
+	SshDaemonInventoryError,
+} from "./channel-lifecycle-manager.js";
 import { inventoryFacts } from "./daemon-inventory.js";
 import { requestDaemonStop } from "./daemon-stop.js";
 import {
@@ -1008,7 +1012,7 @@ export class SessionManager {
 			try {
 				await adoption;
 			} catch (err) {
-				if (err instanceof AgentRefusedHub) return false;
+				if (err instanceof AgentRefusedHub || err instanceof SshDaemonInventoryError) return false;
 				throw err;
 			}
 		}
@@ -1418,7 +1422,8 @@ export class SessionManager {
 			if (refusal !== undefined) {
 				client.send({
 					type: "ERROR",
-					code: ErrorCode.AGENT_REFUSED_HUB,
+					code:
+						refusal instanceof AgentRefusedHub ? ErrorCode.AGENT_REFUSED_HUB : "SSH_CONNECT_FAILED",
 					message: refusal.message,
 					hostId,
 					...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
@@ -1755,10 +1760,13 @@ export class SessionManager {
 						}
 					} catch (err) {
 						this.failConnectingAcq(connectingAcq, err, lease, releaseConnectingLease);
-						if (err instanceof AgentRefusedHub) {
+						if (err instanceof AgentRefusedHub || err instanceof SshDaemonInventoryError) {
 							client.send({
 								type: "ERROR",
-								code: ErrorCode.AGENT_REFUSED_HUB,
+								code:
+									err instanceof AgentRefusedHub
+										? ErrorCode.AGENT_REFUSED_HUB
+										: "SSH_CONNECT_FAILED",
 								message: err.message,
 								hostId,
 								...(reuseChannelId !== undefined && { channelId: reuseChannelId }),
@@ -4276,6 +4284,9 @@ export class SessionManager {
 				hostId,
 				message: err instanceof Error ? err.message : String(err),
 			});
+			if (err instanceof SshDaemonInventoryError && !acq.controller.signal.aborted) {
+				client.send({ type: "ERROR", code: "SSH_CONNECT_FAILED", hostId, message: err.message });
+			}
 			// Nothing stays connected for an attempt that failed after reaching its agent.
 			if (reached !== undefined) {
 				this.releaseAgent(hostId, reached);
@@ -4419,13 +4430,15 @@ export class SessionManager {
 	 * Waits for the adoption of a daemon's list under way on `hostId`, if any.
 	 * Returns the refusal when the daemon refused this hub in it.
 	 */
-	private async adoptionRefusal(hostId: string): Promise<AgentRefusedHub | undefined> {
+	private async adoptionRefusal(
+		hostId: string,
+	): Promise<AgentRefusedHub | SshDaemonInventoryError | undefined> {
 		const adoption = this.lifecycle.adoptionSettled(hostId);
 		if (adoption === undefined) return undefined;
 		try {
 			await adoption;
 		} catch (err) {
-			if (err instanceof AgentRefusedHub) return err;
+			if (err instanceof AgentRefusedHub || err instanceof SshDaemonInventoryError) return err;
 			throw err;
 		}
 		return undefined;

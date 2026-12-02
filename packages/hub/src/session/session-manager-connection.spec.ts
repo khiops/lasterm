@@ -2015,19 +2015,24 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["the same window", "another window"] as const)(
-		"answers Connect in %s when the Open it joins times out during inventory (#1233)",
-		async (destination) => {
+	it.each([
+		["the same window", "inventory times out"],
+		["another window", "inventory times out"],
+		["another window", "saving discovered shells fails"],
+	] as const)(
+		"answers Connect in %s when the Open it joins fails because %s (#1233)",
+		async (destination, cause) => {
 			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
 			expect((await connected(h)).reachedThrough).toBe("stdio");
 			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 			if (channelId === null) throw new Error("no stdio terminal");
 			await leaveStdioDisconnected(h);
 			await saveHostDaemonPreference(h, true);
-			h.remote.neverLists = true;
+			h.remote.holdsList = true;
+			h.remote.helloShells = ["bash"];
 			const openWindow = await connectWindow(h);
 			const requestId = generateId();
-			const open = spawnFromWindow(h, requestId, openWindow);
+			openWindow.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
 			await until("the Open asks the daemon for inventory", () => h.remote.listStream !== null);
 			const connectWindowClient =
 				destination === "the same window" ? openWindow : await connectWindow(h);
@@ -2040,11 +2045,28 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				payload: { client_id: connectWindowClient.clientId },
 			});
 			expect(response.statusCode).toBe(202);
-			await expect(open).resolves.toBeNull();
-			connectWindowClient.socket.send(encodeMessage({ type: "PING" }));
-			await until("the Connect window receives its PONG", () =>
-				connectWindowClient.messages.some((frame) => frame.type === "PONG"),
-			);
+			if (cause === "saving discovered shells fails") {
+				const unavailable = vi
+					.spyOn(h.ctx.metaDal, "updateHostDiscoveredShells")
+					.mockImplementationOnce(() => {
+						throw new Error("SQLITE_IOERR");
+					});
+				try {
+					h.remote.releaseList();
+					await until("the Open and Connect settle", () => !h.ctx.acquisitions.has(h.host.id));
+					expect(unavailable).toHaveBeenCalledOnce();
+				} finally {
+					unavailable.mockRestore();
+				}
+			} else {
+				await until("the Open and Connect settle", () => !h.ctx.acquisitions.has(h.host.id));
+			}
+			for (const window of new Set([openWindow, connectWindowClient])) {
+				window.socket.send(encodeMessage({ type: "PING" }));
+				await until("the window receives its PONG", () =>
+					window.messages.some((frame) => frame.type === "PONG"),
+				);
+			}
 			const failure = { type: "ERROR", code: "SSH_CONNECT_FAILED", hostId: h.host.id };
 			expect(openWindow.messages.filter((frame) => frame.type === "ERROR")).toEqual([
 				expect.objectContaining({ ...failure, requestId }),
@@ -2053,6 +2075,16 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				expect(connectWindowClient.messages.filter((frame) => frame.type === "ERROR")).toEqual([
 					expect.objectContaining(failure),
 				]);
+			}
+			if (cause === "saving discovered shells fails") {
+				for (const { messages } of [openWindow, connectWindowClient]) {
+					expect(messages).toContainEqual(
+						expect.objectContaining({
+							...failure,
+							message: "Could not finish connecting to the daemon. Connect again.",
+						}),
+					);
+				}
 			}
 			expect(h.remote.spawns).toBe(0);
 			expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
@@ -2360,7 +2392,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["times out", "loses its link", "finishes its inventory"] as const)(
+	it.each([
+		"times out",
+		"loses its link",
+		"finishes its inventory",
+		"cannot save the active status",
+	] as const)(
 		"settles a Connect that joined automatic recovery when the daemon %s (#1233)",
 		async (failure) => {
 			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
@@ -2406,16 +2443,34 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					return;
 				}
 				clock.mockReturnValue(start + 300_000);
+				if (failure === "cannot save the active status") {
+					const updateStatus = h.ctx.metaDal.updateSessionStatus.bind(h.ctx.metaDal);
+					const unavailable = vi
+						.spyOn(h.ctx.metaDal, "updateSessionStatus")
+						.mockImplementation((id, status) => {
+							if (status === "active") throw new Error("SQLITE_IOERR");
+							return updateStatus(id, status);
+						});
+					try {
+						h.remote.releaseList();
+						await until(
+							"the inventory attempt ends",
+							() => !h.ctx.reconnectAbortControllers.has(h.host.id),
+						);
+						expect(unavailable).toHaveBeenCalledWith(sessionId, "active");
+					} finally {
+						unavailable.mockRestore();
+					}
+				}
 				if (failure === "loses its link") h.remote.dropLinks();
 				await until(
 					"the inventory attempt ends",
 					() => !h.ctx.reconnectAbortControllers.has(h.host.id),
 				);
 				await expect(transfer).resolves.toMatchObject({ connected: false });
-				await until("the requesting window receives the inventory error", () =>
-					window.messages.some(
-						(frame) => frame.type === "ERROR" && frame.code === "SSH_CONNECT_FAILED",
-					),
+				window.socket.send(encodeMessage({ type: "PING" }));
+				await until("the requesting window processes the PING after the inventory attempt", () =>
+					window.messages.some((frame) => frame.type === "PONG"),
 				);
 				expect(window.messages.filter((frame) => frame.type === "ERROR")).toEqual([
 					expect.objectContaining({ type: "ERROR", code: "SSH_CONNECT_FAILED", hostId: h.host.id }),

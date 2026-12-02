@@ -3798,15 +3798,29 @@ export class SessionManager {
 	}
 
 	private notifyStdioReplacementFailure(client: WsClient, hostId: string, error: unknown): void {
-		if (error instanceof SshDaemonInventoryError || error instanceof SshTargetChangedError) {
-			client.send({
-				type: "ERROR",
-				code:
-					error instanceof SshTargetChangedError ? ErrorCode.HOST_CHANGED : "SSH_CONNECT_FAILED",
+		if (
+			error instanceof AgentRefusedHub ||
+			error instanceof HubQuittingError ||
+			(error instanceof Error && error.name === "AbortError")
+		) {
+			return;
+		}
+		const expected =
+			error instanceof SshDaemonInventoryError || error instanceof SshTargetChangedError;
+		if (!expected) {
+			this.ctx.hubLogger?.log("warn", "Could not finish connecting to the daemon", {
 				hostId,
-				message: error.message,
+				message: error instanceof Error ? error.message : String(error),
 			});
 		}
+		client.send({
+			type: "ERROR",
+			code: error instanceof SshTargetChangedError ? ErrorCode.HOST_CHANGED : "SSH_CONNECT_FAILED",
+			hostId,
+			message: expected
+				? error.message
+				: "Could not finish connecting to the daemon. Connect again.",
+		});
 	}
 
 	/**
@@ -4285,7 +4299,11 @@ export class SessionManager {
 					return this.ctx.agents.get(hostId)?.connected === true;
 				} catch (err) {
 					onFailure?.(err);
-					if (pendingStdioReplacement && inFlight.initiatorClientId !== client.id) {
+					if (
+						pendingStdioReplacement &&
+						!inFlight.controller.signal.aborted &&
+						inFlight.initiatorClientId !== client.id
+					) {
 						this.notifyStdioReplacementFailure(client, hostId, err);
 					}
 					return false;
@@ -4640,6 +4658,7 @@ export class SessionManager {
 			throw error;
 		};
 		const finish = async (agent: SshAgent): Promise<SshAgent> => {
+			let staged = false;
 			try {
 				const finishing = this.agentMgr.finishSshConnection(
 					host,
@@ -4649,16 +4668,14 @@ export class SessionManager {
 					undefined,
 					signal,
 				);
-				if (finishing !== undefined) await finishing;
+				if (finishing !== undefined) {
+					staged = true;
+					await finishing;
+				}
 			} catch (error) {
 				if (error instanceof SshTargetChangedError) hostChanged(error);
-				if (error instanceof SshDaemonInventoryError && !signal?.aborted) {
-					client.send({
-						type: "ERROR",
-						code: "SSH_CONNECT_FAILED",
-						hostId,
-						message: error.message,
-					});
+				if (staged && !signal?.aborted) {
+					this.notifyStdioReplacementFailure(client, hostId, error);
 				}
 				throw error;
 			}

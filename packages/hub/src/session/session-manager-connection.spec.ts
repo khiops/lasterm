@@ -1783,6 +1783,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const local = mockLocalDaemon();
 			try {
 				if (timing === "while SSH is still connected") {
+					expect(agentOf(h)?.connected).toBe(true);
+					await expect(spawnFromWindow(h, generateId())).resolves.toBeNull();
+					expect((await h.restart(channelId)).statusCode).toBe(503);
+					expect(h.remote.spawns).toBe(1);
+					expect(h.remote.destroys).toEqual([]);
+					expectSavedOutput(h, channelId, recordingId);
 					h.remote.dropLinks();
 					await until("the lost SSH link is released", () => !h.ctx.agents.has(h.host.id));
 					expect(h.ctx.metaDal.getSession(sessionId)?.status).toBe("disconnected");
@@ -3073,6 +3079,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const secondId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 			if (channelId === null || secondId === null) throw new Error("expected two terminals");
 			h.remote.held = [channelId, secondId];
+			const recordingId = how === "Disconnect" ? await saveTerminalOutput(h, channelId) : undefined;
 			await expireAfterRejectedReconnect(h);
 			h.remote.holdsList = true;
 			const outcome = h.sm.connectHost(h.host.id);
@@ -3110,6 +3117,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				expect(h.heard.slice(heardAfterInterruption)).not.toContainEqual(
 					expect.objectContaining({ type: "SESSION_STATE", sessionId }),
 				);
+				if (recordingId === undefined) throw new Error("missing recording");
+				expectSavedOutput(h, channelId, recordingId);
+				expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
 			}
 			expect(h.ctx.acquisitions.has(h.host.id)).toBe(false);
 			expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
@@ -3140,6 +3150,18 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			await connected(h);
 			expect(h.ctx.channels.get(channelId)?.status).toBe("live");
 			expect(h.ctx.channels.get(secondId)?.status).toBe("live");
+			if (recordingId !== undefined) {
+				h.remote.echoHeldInput = true;
+				h.sm.handleInput(h.window.id, channelId, Buffer.from("recorded after cancelled inventory"));
+				await until(
+					"the same recording receives output after recovery",
+					() =>
+						h.sm.recorder
+							.exportPart(recordingId)
+							?.body.includes("recorded after cancelled inventory") === true,
+				);
+				expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
+			}
 		},
 	);
 
@@ -3758,12 +3780,33 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 	});
 
 	it.each([
-		{ response: "late live snapshot", replyDelay: 4_900, remainingBudget: undefined },
-		{ response: "earlier live snapshot", replyDelay: 2_700, remainingBudget: undefined },
-		{ response: "cached output", replyDelay: undefined, remainingBudget: 5_900 },
+		{
+			response: "late live snapshot",
+			replyDelay: 4_900,
+			remainingBudget: undefined,
+			responseWait: 4_900,
+		},
+		{
+			response: "earlier live snapshot",
+			replyDelay: 2_700,
+			remainingBudget: undefined,
+			responseWait: 2_700,
+		},
+		{
+			response: "cached output after a silent snapshot",
+			replyDelay: undefined,
+			remainingBudget: undefined,
+			responseWait: 5_000,
+		},
+		{
+			response: "cached output near the existing deadline",
+			replyDelay: undefined,
+			remainingBudget: 5_900,
+			responseWait: 100,
+		},
 	])(
 		"answers Attach with the remaining budget using $response (#1233)",
-		async ({ replyDelay, remainingBudget }) => {
+		async ({ replyDelay, remainingBudget, responseWait }) => {
 			const h = await hubWith({ daemon: true, os: "linux" });
 			await connected(h);
 			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
@@ -3802,8 +3845,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				h.remote.releaseList();
 				await waitForIo("daemon Attach request", () => h.remote.attaches.length > 0);
 				expect(h.remote.attaches).toEqual([channelId]);
-				// The existing deadline leaves exactly 100 ms of the snapshot wait in the cache case.
-				await vi.advanceTimersByTimeAsync((replyDelay ?? 100) - 1);
+				await vi.advanceTimersByTimeAsync(responseWait - 1);
 				expect(attachReplies()).toEqual([]);
 				await vi.advanceTimersByTimeAsync(1);
 				if (responds) await waitForIo("live snapshot", () => attachReplies().length > 0);

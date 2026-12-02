@@ -2169,8 +2169,8 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["with storage available", "with a failed status write"] as const)(
-		"answers both WebSocket opens when replacing lost stdio times out %s (#1233)",
+	it.each(["after Connect settles", "after Connect cannot save its disconnected status"] as const)(
+		"answers both WebSocket opens when the daemon still does not list its terminals %s (#1233)",
 		async (storage) => {
 			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
 			expect((await connected(h)).reachedThrough).toBe("stdio");
@@ -2183,7 +2183,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			h.metaDal.updateHost(h.host.id, { sshRemoteDaemon: true });
 			h.remote.neverLists = true;
 			const rejectedWrite = vi.fn();
-			if (storage === "with a failed status write") {
+			if (storage === "after Connect cannot save its disconnected status") {
 				const update = h.ctx.metaDal.updateSessionStatus.bind(h.ctx.metaDal);
 				const unavailable = vi
 					.spyOn(h.ctx.metaDal, "updateSessionStatus")
@@ -2201,6 +2201,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const outcome = h.sm.connectHost(h.host.id, { clientId: h.window.id });
 			if (outcome.kind !== "connecting") throw new Error(outcome.kind);
 			await expect(outcome.done).resolves.toBe(false);
+			if (storage === "after Connect cannot save its disconnected status") {
+				expect(rejectedWrite).toHaveBeenCalled();
+			}
+			expect(errorsHeard(h)).toContainEqual(
+				expect.objectContaining({ code: "SSH_CONNECT_FAILED", hostId: h.host.id }),
+			);
 
 			const window = await connectWindow(h);
 			const firstId = generateId();
@@ -2213,7 +2219,6 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			);
 			const second = spawnFromWindow(h, secondId, window);
 			await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
-			if (storage === "with a failed status write") expect(rejectedWrite).toHaveBeenCalled();
 			for (const requestId of [firstId, secondId]) {
 				expect(
 					window.messages.filter(

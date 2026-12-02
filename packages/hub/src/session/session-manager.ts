@@ -1015,7 +1015,13 @@ export class SessionManager {
 			try {
 				await adoption;
 			} catch (err) {
-				if (err instanceof AgentRefusedHub || err instanceof SshDaemonInventoryError) return false;
+				if (
+					err instanceof AgentRefusedHub ||
+					err instanceof SshDaemonInventoryError ||
+					err instanceof SshTargetChangedError ||
+					(err instanceof Error && err.name === "AbortError")
+				)
+					return false;
 				throw err;
 			}
 		}

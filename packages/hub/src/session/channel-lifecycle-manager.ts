@@ -151,7 +151,8 @@ export class ChannelLifecycleManager {
 
 	/** The daemon list adoption under way on each host, until it settles (#1113). */
 	private readonly adoptions = new Map<string, Promise<void>>();
-	private readonly verifiedDaemonLists = new WeakMap<AgentConnection, DaemonChannelList>();
+	// Null marks a prepared inventory already applied by automatic recovery.
+	private readonly verifiedDaemonLists = new WeakMap<AgentConnection, DaemonChannelList | null>();
 
 	constructor(
 		private readonly ctx: SharedSessionContext,
@@ -1829,21 +1830,25 @@ export class ChannelLifecycleManager {
 		const verifiedList = this.verifiedDaemonLists.get(agent);
 		if (verifiedList !== undefined) {
 			this.verifiedDaemonLists.delete(agent);
-			if (this.ctx.agents.get(hostId) !== agent || !agent.connected) return true;
-			// The staged connection had no session handlers when the daemon sent
-			// any exits in the same batch as the end of its inventory.
-			const exited = agent.exitedSinceList;
-			const list = exited?.size
-				? {
-						...verifiedList,
-						states: verifiedList.states.filter(({ channelId }) => !exited.has(channelId)),
-					}
-				: verifiedList;
-			this.takeUpListed(hostId, agent, list);
+			if (verifiedList !== null) this.takeUpVerifiedDaemonList(hostId, agent, verifiedList);
 		} else {
 			await this.trackDaemonAdoption(hostId, this.takeUpWhatTheDaemonLists(hostId, agent));
 		}
 		return true;
+	}
+
+	private takeUpVerifiedDaemonList(
+		hostId: string,
+		agent: AgentConnection,
+		listed: DaemonChannelList,
+	): void {
+		if (this.ctx.agents.get(hostId) !== agent || !agent.connected) return;
+		// Exits that shared the batch ending the list arrived before event wiring.
+		const exited = agent.exitedSinceList;
+		const current = exited?.size
+			? { ...listed, states: listed.states.filter(({ channelId }) => !exited.has(channelId)) }
+			: listed;
+		this.takeUpListed(hostId, agent, current);
 	}
 
 	/** Verify the new daemon before the connection becomes the way to a host. */
@@ -1852,6 +1857,7 @@ export class ChannelLifecycleManager {
 		agent: AgentConnection,
 		signal: AbortSignal | undefined,
 		publish: () => void,
+		foregroundCompletion?: Promise<void>,
 	): Promise<void> {
 		const verifyAndPublish = async () => {
 			try {
@@ -1872,13 +1878,22 @@ export class ChannelLifecycleManager {
 				}
 				this.verifiedDaemonLists.set(agent, listed);
 				publish();
+				if (this.ctx.agents.get(hostId) === agent) {
+					this.takeUpVerifiedDaemonList(hostId, agent, listed);
+					this.verifiedDaemonLists.set(agent, null);
+				}
 			} catch (error) {
 				this.verifiedDaemonLists.delete(agent);
 				void agent.close();
 				throw error;
 			}
 		};
-		return this.trackDaemonAdoption(hostId, verifyAndPublish());
+		const preparation = verifyAndPublish();
+		if (foregroundCompletion === undefined) return this.trackDaemonAdoption(hostId, preparation);
+		// Its owner publishes the agent and applies the verified list when the
+		// acquisition completes. Waiters must observe that, not only preparation.
+		void this.trackDaemonAdoption(hostId, foregroundCompletion).catch(() => undefined);
+		return preparation;
 	}
 
 	private async trackDaemonAdoption(hostId: string, adoption: Promise<void>): Promise<void> {

@@ -369,26 +369,40 @@ export class AgentConnectionManager {
 				void agent.close();
 				throw error;
 			}
-			return this.lifecycle.stageSshDaemonInventory(hostId, agent, signal, () => {
-				assertQuitFence(this.ctx, fence);
-				const ownsAttempt =
-					signal === undefined ||
-					(adoptWith === undefined
-						? this.ctx.acquisitions.get(hostId)?.controller.signal === signal
-						: this.ctx.reconnectAbortControllers.get(hostId)?.signal === signal);
-				if (
-					!ownsAttempt ||
-					this.ctx.stoppingAgents.has(hostId) ||
-					this.ctx.sessions.get(hostId) !== session
-				) {
-					throw new DOMException("SSH connect aborted", "AbortError");
-				}
-				const currentHost = this.ctx.metaDal.getHost(hostId);
-				if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
-					throw new SshTargetChangedError();
-				}
-				this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
-			});
+			const acquisition = adoptWith === undefined ? this.ctx.acquisitions.get(hostId) : undefined;
+			const foregroundCompletion = acquisition?.connectPromise.then(
+				() => undefined,
+				(error: unknown) => {
+					signal?.throwIfAborted();
+					throw error;
+				},
+			);
+			return this.lifecycle.stageSshDaemonInventory(
+				hostId,
+				agent,
+				signal,
+				() => {
+					assertQuitFence(this.ctx, fence);
+					const ownsAttempt =
+						signal === undefined ||
+						(adoptWith === undefined
+							? this.ctx.acquisitions.get(hostId)?.controller.signal === signal
+							: this.ctx.reconnectAbortControllers.get(hostId)?.signal === signal);
+					if (
+						!ownsAttempt ||
+						this.ctx.stoppingAgents.has(hostId) ||
+						this.ctx.sessions.get(hostId) !== session
+					) {
+						throw new DOMException("SSH connect aborted", "AbortError");
+					}
+					const currentHost = this.ctx.metaDal.getHost(hostId);
+					if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
+						throw new SshTargetChangedError();
+					}
+					this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
+				},
+				foregroundCompletion,
+			);
 		}
 		this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
 	}

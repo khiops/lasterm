@@ -1869,6 +1869,48 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.remote.spawns).toBe(2);
 	});
 
+	it.each(["an automatic retry", "Connect"] as const)(
+		"Restart waits for %s to reconcile the old stdio run before switching to No (#1233)",
+		async (source) => {
+			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+			expect((await connected(h)).reachedThrough).toBe("stdio");
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (channelId === null) throw new Error("no stdio terminal");
+			h.remote.dropLinks();
+			await until("the lost stdio link schedules recovery", () =>
+				h.ctx.reconnectTimers.has(h.host.id),
+			);
+			h.metaDal.updateHost(h.host.id, { sshRemoteDaemon: true });
+			h.remote.holdsList = true;
+			if (source === "Connect") expect(h.sm.connectHost(h.host.id).kind).toBe("connecting");
+			await until("the automatic retry requests inventory", () => h.remote.listStream !== null);
+			const waiting = vi.spyOn(lifecycleOf(h), "adoptionSettled");
+			const restarted = h.restart(channelId);
+			try {
+				await until("Restart is waiting for inventory", () => waiting.mock.calls.length > 0);
+				const api = Fastify({ logger: false });
+				cleanups.push(() => api.close());
+				registerHostRoutes(api, h.metaDal, h.sm);
+				const saved = await api.inject({
+					method: "PUT",
+					url: `/api/hosts/${h.host.id}`,
+					payload: { ssh_remote_daemon: false },
+				});
+				expect(saved.statusCode).toBe(200);
+				expect(h.remote.held).toEqual([]);
+			} finally {
+				waiting.mockRestore();
+				h.remote.releaseList();
+			}
+			const response = await restarted;
+			expect(response.statusCode).toBe(200);
+			expect(response.json()).toEqual({ channel_id: channelId });
+			expect(h.remote.destroys).toEqual([]);
+			expect(h.remote.spawns).toBe(0);
+			expect(agentOf(h)?.reachedThrough).toBe("stdio");
+		},
+	);
+
 	it.each(["open", "restart"] as const)(
 		"can %s locally after the last SSH terminal exits (#1233)",
 		async (action) => {

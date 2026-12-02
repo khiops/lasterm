@@ -3465,6 +3465,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				await vi.waitFor(() => expect(h.remote.listStream).not.toBeNull(), { timeout: 1_000 });
 				// Let the real recovery timer run past a mistakenly short two-second cap.
 				if (elapsed === 5_800) await delay(3_000);
+				expect(h.remote.attaches).toEqual([]);
 				expect(h.heard).not.toContainEqual(
 					expect.objectContaining({ type: "ATTACH_OK", channelId }),
 				);

@@ -23,6 +23,7 @@ import {
 	type DeployResult,
 	deployAgentIfNeeded,
 	detectRemoteOsArch,
+	type OsDetectResult,
 	probeSftp,
 	type RelayAgent,
 	type SftpSupport,
@@ -445,6 +446,7 @@ export class SshAgent extends AgentConnection {
 	 * and where neither says (#755).
 	 */
 	remoteOs: HostOs | null = null;
+	detectedDaemonPlatform: OsDetectResult | null = null;
 
 	/**
 	 * Where the agent this connection reached lives on the remote, once the
@@ -598,6 +600,7 @@ export class SshAgent extends AgentConnection {
 		this.reachedThrough = null;
 		this.remoteDaemonUnavailable = null;
 		this.remoteOs = null;
+		this.detectedDaemonPlatform = null;
 		this.authenticatedPeer = undefined;
 		this.keySigner = null;
 		if (!this.host.sshHost) {
@@ -1232,6 +1235,7 @@ export class SshAgent extends AgentConnection {
 										? await detectRemoteOsArch(client, connectTimeoutMs)
 										: null;
 								if (resolved) return;
+								this.detectedDaemonPlatform = system;
 								const os = system?.os ?? this.host.os;
 								runAgent(
 									buildAgentCommand("lasterm-agent", os, this.loggingConfig, false),

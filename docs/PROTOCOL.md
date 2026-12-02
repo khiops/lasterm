@@ -1108,9 +1108,9 @@ carries nothing (`snapshot: null`, `tail: []`, no `truncated`), not the stream f
 since a pane keeps the screen it shows when an ATTACH_OK has no snapshot. Its output after the
 snapshot includes what the hub had received and not yet stored.
 
-For SSH recovery the hub allows up to six seconds to reach the terminal and up to five more
-seconds for the agent to answer, with an eleven-second total limit. The pane waits up to twelve
-seconds for the hub's reply, including time on the wire.
+Each wait for SSH recovery or an inventory already in progress is limited to six seconds. The
+agent has up to five seconds to answer. All waits share an eleven-second limit at the hub. The
+pane waits up to twelve seconds for the reply, including time on the wire.
 
 The answer is what a pane shows, and a pane attaches again whenever its socket is replaced: an
 ATTACH_OK from the terminal leaves it uncovered, one with `cached: true` shows it is not connected,

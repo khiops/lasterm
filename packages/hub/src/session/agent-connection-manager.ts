@@ -349,11 +349,15 @@ export class AgentConnectionManager {
 		const previousTransport = session?.sshTerminalsKept;
 		const previousPeer = session?.sshDaemonPeer;
 		try {
-			if (
-				session?.sshTerminalsKept === true &&
-				!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))
-			) {
-				throw new Error("The host changed while connecting. Connect again.");
+			if (session?.sshTerminalsKept === true) {
+				const currentHost = this.ctx.metaDal.getHost(hostId);
+				if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
+					throw new Error("The host changed while connecting. Connect again.");
+				}
+				const detected = agent.detectedDaemonPlatform;
+				if (currentHost.os === null && detected !== null) {
+					this.ctx.metaDal.updateHostOsArch(hostId, detected.os, currentHost.arch ?? detected.arch);
+				}
 			}
 			this.wireAgentEvents(hostId, sessionId, agent);
 			if (adoptWith !== undefined) this.ctx.commits.adoptAgent(adoptWith, hostId, agent);

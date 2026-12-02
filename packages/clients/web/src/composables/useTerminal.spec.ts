@@ -623,7 +623,7 @@ describe("terminal reattachment and last output (#927)", () => {
 			(result) => result.cached,
 			(err: { code?: string }) => err.code,
 		);
-		await vi.advanceTimersByTimeAsync(10_500);
+		await vi.advanceTimersByTimeAsync(11_500);
 		slow.hub.hear({
 			type: "ATTACH_OK",
 			channelId: "T",

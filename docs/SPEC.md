@@ -1258,7 +1258,7 @@ The deadline uses the mode of the lost connection, including when a host configu
 keep a daemon fell back to stdio. When the hub has no connection history for the session
 in this run, it uses the host's effective daemon setting. An already scheduled attempt can
 still start or finish after five minutes. When a retry reaches a daemon for a session whose
-terminals last ran on stdio, the hub changes their transport only after a complete inventory.
+terminals last ran on stdio, the hub publishes the new connection only after a complete inventory.
 If the link drops or the inventory times out, the old stdio terminals are still counted by
 Disconnect and the retry deadline.
 
@@ -1268,7 +1268,8 @@ daemon cannot be reached, the hub leaves the session disconnected and preserves 
 IDs, cached output and recordings. This applies when the server rotates its key during the
 outage, even if a connection test trusted the new key. The hub takes up the terminals when it
 receives the complete list within five seconds. An inventory timeout skips reconciliation for
-that connection.
+that connection. If an already published daemon connection drops while it is still listing its
+terminals, the new link loss starts its own retry loop (#1259).
 If the host is edited to local, opening or restarting a terminal on that host fails while the
 session still has kept SSH terminals. Restore the host's SSH settings before reconnecting them.
 After recovery, once the last kept terminal ends, opening or restarting a terminal uses the

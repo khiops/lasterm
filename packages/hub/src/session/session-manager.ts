@@ -128,7 +128,6 @@ import * as Acq from "./session-acquisition.js";
 import {
 	agentLaunchConfig,
 	type ChannelState,
-	hasLiveHostTerminals,
 	holdsSshDaemonTerminals,
 	type Lease,
 	type SessionAcquisition,
@@ -414,14 +413,7 @@ export class SessionManager {
 					}
 					agents.set(hostId, agent);
 					const session = sessions.get(hostId);
-					// Before an inventory can confirm otherwise, old stdio terminals
-					// still belong to the transport that started them.
-					const awaitingDaemonInventory =
-						session?.sshTerminalsKept === false &&
-						agent instanceof SshAgent &&
-						agent.usedRemoteDaemon &&
-						hasLiveHostTerminals(ctx, hostId);
-					if (session !== undefined && agent.connected && !awaitingDaemonInventory) {
+					if (session !== undefined && agent.connected) {
 						if (agent instanceof SshAgent) session.sshTerminalsKept = agent.usedRemoteDaemon;
 						else delete session.sshTerminalsKept;
 						if (
@@ -443,16 +435,8 @@ export class SessionManager {
 						ctx.metaDal.getHost(hostId)?.type === "ssh"
 					) {
 						setImmediate(() => {
-							const notify = () => {
-								if (ctx.agents.get(hostId) !== agent || !agent.connected) return;
-								if (awaitingDaemonInventory && session?.sshTerminalsKept !== true) return;
+							if (ctx.agents.get(hostId) === agent && agent.connected)
 								transfers.hostConnected?.(hostId);
-							};
-							const adoption = awaitingDaemonInventory
-								? this.lifecycle.adoptionSettled(hostId)
-								: undefined;
-							if (adoption === undefined) notify();
-							else void adoption.then(notify, () => undefined);
 						});
 					}
 					// The session went active before this agent was the host's: what
@@ -661,7 +645,15 @@ export class SessionManager {
 					return false;
 				}
 
-				this.agentMgr.finishSshConnection(host, sessionId, sshAgent, true, reconnectFence);
+				const finishing = this.agentMgr.finishSshConnection(
+					host,
+					sessionId,
+					sshAgent,
+					true,
+					reconnectFence,
+					ac.signal,
+				);
+				if (finishing !== undefined) await finishing;
 				await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent);
 				return true;
 			} catch {
@@ -1723,6 +1715,13 @@ export class SessionManager {
 												message: `The connection to ${host.label} was cancelled.`,
 											} satisfies ErrorMessage),
 								);
+							} else if (err instanceof AgentRefusedHub) {
+								client.send({
+									type: "ERROR",
+									code: ErrorCode.AGENT_REFUSED_HUB,
+									hostId,
+									message: err.message,
+								} satisfies ErrorMessage);
 							}
 							return null;
 						}
@@ -3727,42 +3726,43 @@ export class SessionManager {
 			};
 		}
 		const agent = this.ctx.agents.get(hostId);
+		// Join an unpublished daemon that an automatic retry is verifying. A
+		// foreground attempt is joined through its acquisition below.
+		const adoption =
+			agent === undefined &&
+			!this.ctx.acquisitions.has(hostId) &&
+			this.ctx.sessions.get(hostId)?.sshTerminalsKept === false
+				? this.lifecycle.adoptionSettled(hostId)
+				: undefined;
+		if (adoption !== undefined) {
+			return {
+				kind: "connecting",
+				ended: 0,
+				done: adoption.then(
+					() => this.ctx.agents.get(hostId)?.connected === true,
+					(error: unknown) => {
+						options.onFailure?.(error);
+						if (
+							error instanceof SshDaemonInventoryError ||
+							error instanceof SshTargetChangedError
+						) {
+							this.promptClientFor(options.clientId).send({
+								type: "ERROR",
+								code:
+									error instanceof SshTargetChangedError
+										? ErrorCode.HOST_CHANGED
+										: "SSH_CONNECT_FAILED",
+								hostId,
+								message: error.message,
+							});
+						}
+						return false;
+					},
+				),
+			};
+		}
 		if (agent?.connected === true) {
 			this.userActsOnHost(hostId, true);
-			// A daemon replacing a lost stdio connection needs a complete inventory.
-			// Let the existing attempt finish rather than reporting it ready or redialling.
-			if (
-				agent instanceof SshAgent &&
-				agent.usedRemoteDaemon &&
-				this.ctx.sessions.get(hostId)?.sshTerminalsKept === false
-			) {
-				const adoption = this.lifecycle.adoptionSettled(hostId);
-				if (adoption !== undefined) {
-					const automatic = !this.ctx.acquisitions.has(hostId);
-					return {
-						kind: "connecting",
-						ended: 0,
-						done: adoption.then(
-							() =>
-								this.ctx.agents.get(hostId) === agent &&
-								agent.connected &&
-								this.ctx.sessions.get(hostId)?.sshTerminalsKept === true,
-							(error: unknown) => {
-								options.onFailure?.(error);
-								if (automatic && error instanceof SshDaemonInventoryError) {
-									this.promptClientFor(options.clientId).send({
-										type: "ERROR",
-										code: "SSH_CONNECT_FAILED",
-										hostId,
-										message: error.message,
-									});
-								}
-								return false;
-							},
-						),
-					};
-				}
-			}
 			return { kind: "connected" };
 		}
 		// Said by the `starting` that follows at once, with the flag gone.
@@ -3999,8 +3999,7 @@ export class SessionManager {
 					? undefined
 					: {
 							connected: agent.connected,
-							usedRemoteDaemon:
-								agent instanceof SshAgent && agent.usedRemoteDaemon && sshTerminalsKept !== false,
+							usedRemoteDaemon: agent instanceof SshAgent && agent.usedRemoteDaemon,
 						},
 			hostKeepsDaemon: hostKeepsDaemon(
 				host,
@@ -4337,9 +4336,6 @@ export class SessionManager {
 				hostId,
 				message: err instanceof Error ? err.message : String(err),
 			});
-			if (err instanceof SshDaemonInventoryError && !acq.controller.signal.aborted) {
-				client.send({ type: "ERROR", code: "SSH_CONNECT_FAILED", hostId, message: err.message });
-			}
 			// Nothing stays connected for an attempt that failed after reaching its agent.
 			if (reached !== undefined) {
 				this.releaseAgent(hostId, reached);
@@ -4597,11 +4593,27 @@ export class SessionManager {
 			} satisfies ErrorMessage);
 			throw error;
 		};
-		const finish = (agent: SshAgent): SshAgent => {
+		const finish = async (agent: SshAgent): Promise<SshAgent> => {
 			try {
-				this.agentMgr.finishSshConnection(host, sessionId, agent, !daemonOnly);
+				const finishing = this.agentMgr.finishSshConnection(
+					host,
+					sessionId,
+					agent,
+					!daemonOnly,
+					undefined,
+					signal,
+				);
+				if (finishing !== undefined) await finishing;
 			} catch (error) {
 				if (error instanceof SshTargetChangedError) hostChanged(error);
+				if (error instanceof SshDaemonInventoryError && !signal?.aborted) {
+					client.send({
+						type: "ERROR",
+						code: "SSH_CONNECT_FAILED",
+						hostId,
+						message: error.message,
+					});
+				}
 				throw error;
 			}
 			return agent;

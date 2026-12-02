@@ -1340,6 +1340,7 @@ describe("Fix A: reconnect abort-awareness — closeSession during in-flight sta
 			expect.anything(),
 			true,
 			expect.anything(),
+			expect.objectContaining({ aborted: false }),
 		);
 		expect(vi.mocked(lifecycle).reAttachChannels).toHaveBeenCalled();
 		// Controller must be cleared after success.

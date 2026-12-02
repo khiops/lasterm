@@ -65,7 +65,6 @@ import {
 	spawnEnvMode,
 	wantsLoginShell,
 } from "./spawn-environment.js";
-import { SshAgent } from "./ssh-agent.js";
 import type { StateBroadcaster } from "./state-broadcaster.js";
 
 const SPAWN_TIMEOUT_MS = 10_000;
@@ -75,6 +74,11 @@ export class SshDaemonInventoryError extends Error {
 	constructor(cause: unknown) {
 		super("The daemon did not report its terminals. Connect again.", { cause });
 	}
+}
+
+interface DaemonChannelList {
+	readonly states: AgentChannelStateMessage[];
+	readonly askedAt: number;
 }
 
 interface RestartSpawnResult {
@@ -147,6 +151,7 @@ export class ChannelLifecycleManager {
 
 	/** The daemon list adoption under way on each host, until it settles (#1113). */
 	private readonly adoptions = new Map<string, Promise<void>>();
+	private readonly verifiedDaemonLists = new WeakMap<AgentConnection, DaemonChannelList>();
 
 	constructor(
 		private readonly ctx: SharedSessionContext,
@@ -1821,14 +1826,68 @@ export class ChannelLifecycleManager {
 		agent: AgentConnection & { usedRemoteDaemon?: boolean },
 	): Promise<boolean> {
 		if (agent.usedRemoteDaemon !== true) return false;
-		const adoption = this.takeUpWhatTheDaemonLists(hostId, agent);
+		const verifiedList = this.verifiedDaemonLists.get(agent);
+		if (verifiedList !== undefined) {
+			this.verifiedDaemonLists.delete(agent);
+			if (this.ctx.agents.get(hostId) !== agent || !agent.connected) return true;
+			// The staged connection had no session handlers when the daemon sent
+			// any exits in the same batch as the end of its inventory.
+			const exited = agent.exitedSinceList;
+			const list = exited?.size
+				? {
+						...verifiedList,
+						states: verifiedList.states.filter(({ channelId }) => !exited.has(channelId)),
+					}
+				: verifiedList;
+			this.takeUpListed(hostId, agent, list);
+		} else {
+			await this.trackDaemonAdoption(hostId, this.takeUpWhatTheDaemonLists(hostId, agent));
+		}
+		return true;
+	}
+
+	/** Verify the new daemon before the connection becomes the way to a host. */
+	stageSshDaemonInventory(
+		hostId: string,
+		agent: AgentConnection,
+		signal: AbortSignal | undefined,
+		publish: () => void,
+	): Promise<void> {
+		const verifyAndPublish = async () => {
+			try {
+				let listed: DaemonChannelList;
+				try {
+					signal?.throwIfAborted();
+					listed = await this.listDaemonChannels(agent);
+				} catch (error) {
+					signal?.throwIfAborted();
+					if (error instanceof AgentRefusedHub) this.rejectDaemonAuth(hostId, error);
+					throw new SshDaemonInventoryError(error);
+				}
+				signal?.throwIfAborted();
+				if (!agent.connected) {
+					throw new SshDaemonInventoryError(
+						new Error("The agent connection closed during inventory"),
+					);
+				}
+				this.verifiedDaemonLists.set(agent, listed);
+				publish();
+			} catch (error) {
+				this.verifiedDaemonLists.delete(agent);
+				void agent.close();
+				throw error;
+			}
+		};
+		return this.trackDaemonAdoption(hostId, verifyAndPublish());
+	}
+
+	private async trackDaemonAdoption(hostId: string, adoption: Promise<void>): Promise<void> {
 		this.adoptions.set(hostId, adoption);
 		try {
 			await adoption;
 		} finally {
 			if (this.adoptions.get(hostId) === adoption) this.adoptions.delete(hostId);
 		}
-		return true;
 	}
 
 	/**
@@ -1849,11 +1908,8 @@ export class ChannelLifecycleManager {
 	 * listing failures are logged without rejecting.
 	 */
 	private async takeUpWhatTheDaemonLists(hostId: string, agent: AgentConnection): Promise<void> {
-		const session = this.ctx.sessions.get(hostId);
-		const switchingFromStdio = session?.sshTerminalsKept === false && agent instanceof SshAgent;
 		try {
 			const listed = await this.listDaemonChannels(agent);
-			if (switchingFromStdio && this.ctx.agents.get(hostId) !== agent) return;
 			this.takeUpListed(hostId, agent, listed);
 		} catch (stateErr) {
 			// Reachable, and it will not say what it holds. Most likely it wants a
@@ -1864,28 +1920,19 @@ export class ChannelLifecycleManager {
 					stateErr instanceof Error ? stateErr.message : String(stateErr)
 				}`,
 			);
-			if (switchingFromStdio && this.ctx.agents.get(hostId) === agent) {
-				this.ctx.agents.delete(hostId);
-				this.ctx.recorder?.onAgentLost(hostId);
-				void agent.close();
-				if (this.ctx.sessions.get(hostId) === session && session.status === "active") {
-					this.broadcaster.updateSessionStatus(hostId, session.id, "disconnected");
-				}
-				if (!(stateErr instanceof AgentRefusedHub)) {
-					throw new SshDaemonInventoryError(stateErr);
-				}
-			}
-			if (stateErr instanceof AgentRefusedHub) {
-				this.ctx.userDisconnectedHosts.add(hostId);
-				this.broadcaster.broadcastToAllClients({
-					type: "ERROR",
-					code: ErrorCode.AGENT_REFUSED_HUB,
-					message: stateErr.message,
-					hostId,
-				} satisfies ErrorMessage);
-				throw stateErr;
-			}
+			if (stateErr instanceof AgentRefusedHub) this.rejectDaemonAuth(hostId, stateErr);
 		}
+	}
+
+	private rejectDaemonAuth(hostId: string, error: AgentRefusedHub): never {
+		this.ctx.userDisconnectedHosts.add(hostId);
+		this.broadcaster.broadcastToAllClients({
+			type: "ERROR",
+			code: ErrorCode.AGENT_REFUSED_HUB,
+			message: error.message,
+			hostId,
+		} satisfies ErrorMessage);
+		throw error;
 	}
 
 	/**
@@ -1897,9 +1944,7 @@ export class ChannelLifecycleManager {
 	 * be the way to this host, so a pane can start one before the list
 	 * arrives, which is then not in it (#599): `askedAt` says when.
 	 */
-	async listDaemonChannels(
-		agent: AgentConnection,
-	): Promise<{ readonly states: AgentChannelStateMessage[]; readonly askedAt: number }> {
+	async listDaemonChannels(agent: AgentConnection): Promise<DaemonChannelList> {
 		const askedAt = this.askingAgent();
 		// A daemon waits for this before it says what it holds, since what it
 		// says depends on who is asking (#127). It never gets this hub's token:
@@ -1912,22 +1957,8 @@ export class ChannelLifecycleManager {
 	 * Take up what a daemon listed for this host, and keep that list on the
 	 * agent for the stops asked of it (#701).
 	 */
-	takeUpListed(
-		hostId: string,
-		agent: AgentConnection,
-		listed: { readonly states: AgentChannelStateMessage[]; readonly askedAt: number },
-	): void {
+	takeUpListed(hostId: string, agent: AgentConnection, listed: DaemonChannelList): void {
 		const destroyed = this.reconcileChannelState(hostId, listed.states, agent, listed.askedAt);
-		const session = this.ctx.sessions.get(hostId);
-		if (
-			session?.sshTerminalsKept === false &&
-			agent instanceof SshAgent &&
-			this.ctx.agents.get(hostId) === agent &&
-			agent.connected
-		) {
-			session.sshTerminalsKept = true;
-			if (agent.authenticatedPeer !== undefined) session.sshDaemonPeer = agent.authenticatedPeer;
-		}
 		const exited = agent.exitedSinceList ?? new Set<string>();
 		agent.exitedSinceList = undefined;
 		agent.daemonInventory = {

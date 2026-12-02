@@ -643,7 +643,15 @@ export class SshConnectionManager {
 					return;
 				}
 
-				this.agentMgr.finishSshConnection(host, sessionId, sshAgent, true, reconnectFence);
+				const finishing = this.agentMgr.finishSshConnection(
+					host,
+					sessionId,
+					sshAgent,
+					true,
+					reconnectFence,
+					ac.signal,
+				);
+				if (finishing !== undefined) await finishing;
 
 				// A daemon still holds its terminals: take them up as they are. Only
 				// an agent this connection started has nothing, and gets them again.

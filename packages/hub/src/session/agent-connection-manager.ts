@@ -37,6 +37,7 @@ import { assertQuitFence, captureQuitFence, type QuitFence } from "./quit-fence.
 import { hostKeepsDaemon } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
+	hasLiveHostTerminals,
 	type SessionState,
 	type SharedSessionContext,
 } from "./session-context.js";
@@ -344,6 +345,55 @@ export class AgentConnectionManager {
 
 	/** Wire the connection before announcing it, and release it if preparation fails. */
 	finishSshConnection(
+		host: Host,
+		sessionId: string,
+		agent: SshAgent,
+		announceActive: boolean,
+		adoptWith?: QuitFence,
+		signal?: AbortSignal,
+	): void | Promise<void> {
+		const hostId = host.id;
+		const session = this.ctx.sessions.get(hostId);
+		if (
+			announceActive &&
+			agent.usedRemoteDaemon &&
+			session?.id === sessionId &&
+			session.sshTerminalsKept === false &&
+			hasLiveHostTerminals(this.ctx, hostId)
+		) {
+			let fence: QuitFence;
+			try {
+				fence = adoptWith ?? captureQuitFence(this.ctx);
+				assertQuitFence(this.ctx, fence);
+			} catch (error) {
+				void agent.close();
+				throw error;
+			}
+			return this.lifecycle.stageSshDaemonInventory(hostId, agent, signal, () => {
+				assertQuitFence(this.ctx, fence);
+				const ownsAttempt =
+					signal === undefined ||
+					(adoptWith === undefined
+						? this.ctx.acquisitions.get(hostId)?.controller.signal === signal
+						: this.ctx.reconnectAbortControllers.get(hostId)?.signal === signal);
+				if (
+					!ownsAttempt ||
+					this.ctx.stoppingAgents.has(hostId) ||
+					this.ctx.sessions.get(hostId) !== session
+				) {
+					throw new DOMException("SSH connect aborted", "AbortError");
+				}
+				const currentHost = this.ctx.metaDal.getHost(hostId);
+				if (currentHost === undefined || !sameSshTarget(host, currentHost)) {
+					throw new SshTargetChangedError();
+				}
+				this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
+			});
+		}
+		this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
+	}
+
+	private publishSshConnection(
 		host: Host,
 		sessionId: string,
 		agent: SshAgent,

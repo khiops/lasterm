@@ -272,7 +272,7 @@ export class SshPortForwarding {
 			flows.add(socket);
 			const stream = await agent.openTcpPort(rule.remote_host, rule.remote_port, abort.signal);
 			stream.on("error", () => socket.destroy());
-			stream.once("close", () => socket.destroy());
+			stream.once("close", () => socket.destroySoon());
 			socket.once("close", () => stream.destroy());
 			if (socket.destroyed) {
 				stream.destroy();

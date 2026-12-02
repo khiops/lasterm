@@ -536,7 +536,7 @@ export class SessionManager {
 			this.broadcaster,
 			this.lifecycle,
 			this.agentMgr,
-			(hostId, agent) => this.sshPorts.accept(hostId, agent, false),
+			(hostId, agent) => this.acceptSshPorts(hostId, agent),
 		);
 		// Break the circular reference: AgentConnectionManager needs SshConnectionManager
 		this.agentMgr.sshMgr = this.sshMgr;
@@ -681,7 +681,7 @@ export class SessionManager {
 				);
 				if (finishing !== undefined) await finishing;
 				await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent);
-				if (!ac.signal.aborted) this.sshPorts.accept(hostId, sshAgent, false);
+				if (!ac.signal.aborted) this.acceptSshPorts(hostId, sshAgent);
 				return true;
 			} catch {
 				return false;
@@ -1808,8 +1808,7 @@ export class SessionManager {
 							return null;
 						}
 						Acq.commit(this.ctx, connectingAcq, sessionState);
-						if (connectedAgent instanceof SshAgent)
-							this.sshPorts.accept(hostId, connectedAgent, false);
+						if (connectedAgent instanceof SshAgent) this.acceptSshPorts(hostId, connectedAgent);
 						clearContext(this.ctx, connectingAcq.id);
 						session = sessionState;
 					} catch (err) {
@@ -3037,6 +3036,19 @@ export class SessionManager {
 	connectedSshAgent(hostId: string): SshAgent | null {
 		const agent = this.ctx.agents.get(hostId);
 		return agent instanceof SshAgent && agent.connected ? agent : null;
+	}
+
+	private acceptSshPorts(hostId: string, agent: SshAgent, explicit = false): void {
+		// Inventory can start an automatic retirement just before the connection is
+		// accepted. A refused stop keeps this transport. Recheck ownership after it
+		// settles, so a kept agent can accept ports and a retired one is ignored.
+		if (this.retirement.isUnderWay(hostId)) {
+			void this.retirement
+				.settled(hostId)
+				.then(() => this.sshPorts.accept(hostId, agent, explicit));
+			return;
+		}
+		this.sshPorts.accept(hostId, agent, explicit);
 	}
 
 	private connectedThroughRemoteDaemon(hostId: string): boolean {
@@ -4413,7 +4425,7 @@ export class SessionManager {
 				reached = undefined;
 				yesStored = false;
 				Acq.commit(this.ctx, acq, session);
-				if (agent instanceof SshAgent) this.sshPorts.accept(hostId, agent, false);
+				if (agent instanceof SshAgent) this.acceptSshPorts(hostId, agent);
 				clearContext(this.ctx, acq.id);
 				return true;
 			}
@@ -4434,7 +4446,7 @@ export class SessionManager {
 			}
 			if (!adopted) this.lifecycle.reAttachChannels(hostId, session.id, agent);
 			Acq.commit(this.ctx, acq, session);
-			if (agent instanceof SshAgent) this.sshPorts.accept(hostId, agent, authorizeSshPorts);
+			if (agent instanceof SshAgent) this.acceptSshPorts(hostId, agent, authorizeSshPorts);
 			clearContext(this.ctx, acq.id);
 			return true;
 		} catch (err) {

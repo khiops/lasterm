@@ -171,6 +171,8 @@ interface MockHost {
 	acknowledgesStop: boolean;
 	/** With `acknowledgesStop`: the link drops after STOP, before any STOP_ACCEPTED. */
 	dropsOnStop: boolean;
+	/** Another hub starts a terminal after the empty inventory, so the daemon refuses STOP. */
+	refusesStopForOtherHub: boolean;
 	/** Its daemon refuses this hub's AUTH (#701). */
 	refusesAuth: boolean;
 	/** Its daemon's list waits for `releaseList` (#701). */
@@ -306,6 +308,19 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 			}
 			if (msg.type === "STOP" && remote) {
 				remote.stops.push(msg.force === true);
+				if (remote.refusesStopForOtherHub) {
+					stream.write(
+						Buffer.from(
+							encodeFrame({
+								type: "ERROR",
+								code: "OTHER_HUBS_HOLD_CHANNELS",
+								message: "other hubs hold channels here",
+								otherOwnerChannels: 1,
+							}),
+						),
+					);
+					continue;
+				}
 				if (remote.acknowledgesStop && !remote.dropsOnStop) {
 					stream.write(Buffer.from(encodeFrame({ type: "STOP_ACCEPTED" })));
 				}
@@ -445,6 +460,7 @@ function mockHost(
 		daemonSocket: "running",
 		acknowledgesStop: false,
 		dropsOnStop: false,
+		refusesStopForOtherHub: false,
 		refusesAuth: false,
 		holdsList: false,
 		releaseList: () => {},
@@ -930,6 +946,98 @@ it("forwards an enabled SSH port over the existing connection", async () => {
 		}
 	}
 	expect(h.remote.connections).toBe(originalConnections);
+});
+
+it("keeps a forwarded response queued on the local socket when the SSH channel closes", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	await connected(h);
+	const { api, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const saved = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(saved.statusCode).toBe(201);
+	let view = await api.inject({ method: "GET", url });
+	for (let attempt = 0; view.json()[0]?.status === "starting" && attempt < 20; attempt++) {
+		await delay(25);
+		view = await api.inject({ method: "GET", url });
+	}
+	expect(view.json()[0]?.status).toBe("listening");
+	const write = net.Socket.prototype._write;
+	let queuedWrite: (() => void) | undefined;
+	let forwardingSocket: net.Socket | undefined;
+	const slowLocalWrite = vi.spyOn(net.Socket.prototype, "_write").mockImplementation(function (
+		this: net.Socket,
+		chunk,
+		encoding,
+		callback,
+	) {
+		if (this.localPort === port) {
+			forwardingSocket = this;
+			queuedWrite = () => write.call(this, chunk, encoding, callback);
+			return;
+		}
+		write.call(this, chunk, encoding, callback);
+	});
+	const socket = net.createConnection({ host: "127.0.0.1", port, allowHalfOpen: true });
+	try {
+		await once(socket, "connect");
+		socket.end("pending local write");
+		await until("the forwarded data is waiting to be written", () => queuedWrite !== undefined);
+		await until(
+			"the SSH channel ended with a local write pending",
+			() => forwardingSocket?.writableEnded === true || forwardingSocket?.destroyed === true,
+		);
+		queuedWrite?.();
+		const chunks: Buffer[] = [];
+		for await (const chunk of socket) chunks.push(chunk as Buffer);
+		expect(Buffer.concat(chunks).toString()).toBe("service: pending local write");
+	} finally {
+		slowLocalWrite.mockRestore();
+		socket.destroy();
+	}
+});
+
+it("keeps SSH ports available if an older daemon refuses automatic retirement", async () => {
+	const h = await hubWith({ daemon: true, os: "linux" });
+	h.remote.agentVersion = "0.25.0";
+	h.remote.acknowledgesStop = true;
+	h.remote.refusesStopForOtherHub = true;
+	const { api, url } = sshPortsApi(h);
+	const agent = await connected(h);
+	await until("the hub asks the older daemon to stop", () => h.remote.stops.length > 0);
+	const terminal = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+	expect(terminal).not.toBeNull();
+	expect(agentOf(h)).toBe(agent);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	let response = await api.inject({ method: "GET", url });
+	for (let attempt = 0; response.json()[0]?.status === "starting" && attempt < 20; attempt++) {
+		await delay(25);
+		response = await api.inject({ method: "GET", url });
+	}
+	expect(response.json()[0]).toMatchObject({
+		enabled: true,
+		status: "listening",
+		local_port: port,
+	});
+	const socket = net.createConnection({ host: "127.0.0.1", port, allowHalfOpen: true });
+	try {
+		await once(socket, "connect");
+		socket.end("after retirement refusal");
+		const chunks: Buffer[] = [];
+		for await (const chunk of socket) chunks.push(chunk as Buffer);
+		expect(Buffer.concat(chunks).toString()).toBe("service: after retirement refusal");
+	} finally {
+		socket.destroy();
+	}
 });
 
 it("restores enabled ports with their SSH session", { timeout: 15_000 }, async () => {

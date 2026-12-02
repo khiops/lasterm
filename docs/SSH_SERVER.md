@@ -38,10 +38,10 @@ requires SFTP; a host without it shows a note in its status.
 Open **SSH Ports…** from a saved SSH host's menu to reach a service from this
 computer over the existing SSH connection. Add a rule with the destination as
 seen from the remote host. The remote address defaults to `127.0.0.1` and the
-local port defaults to the entered remote port. Turn on **Enabled** to start a
-rule. When the host is connected the hub opens the port immediately. Otherwise
-it opens on a connection to the saved route. Copy the local address from a
-listening rule and use it in the local client.
+local port defaults to the entered remote port. Check the box beside a rule to
+enable it. When a connection to the authorized route is ready, the hub attempts
+to open the port. Copy the local address from a listening rule and use it in
+the local client.
 
 The hub listens at IPv4 `127.0.0.1` only. Processes on the computer running the
 hub can reach the listener. The SSH server can limit TCP forwarding with
@@ -60,7 +60,7 @@ has a connection. Correct an unusable bastion first. A connection refused to
 preserve held daemon terminals leaves the ports suspended. Restoring the prior
 SSH route can recover those terminals.
 
-Unchecking **Enabled**, removing the rule, or disconnecting the host closes the
+Unchecking the box, removing the rule, or disconnecting the host closes the
 associated streams. Enabled rules keep their local port reserved against other
 Lasterm rules while disconnected. If another application occupies the port,
 free the port and toggle the rule off and on, or edit the local port.

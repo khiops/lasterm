@@ -875,6 +875,7 @@ export class SessionManager {
 	 * GC's bounded batches (#786). Resolves once it is gone; never rejects.
 	 */
 	purgeChannelOutput(channelIds: readonly string[]): Promise<GcPassStats> {
+		this.lifecycle.forgetPurgedInventoryEnds(channelIds);
 		return this.gc.purge(channelIds);
 	}
 

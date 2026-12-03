@@ -3951,6 +3951,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		"until a same-ID start",
 		"until a same-ID restart acknowledges",
 		"until a same-ID restart times out",
+		"until a timed-out restart is confirmed absent",
 		"until a same-ID restart is refused",
 	] as const)("saves a terminal's end when an inventory write fails %s (#1262)", async (outage) => {
 		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
@@ -3963,10 +3964,13 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		await saveHostDaemonPreference(h, true);
 		const window = await connectWindow(h);
 		const writeStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+		const timedOutRestart =
+			outage === "until a same-ID restart times out" ||
+			outage === "until a timed-out restart is confirmed absent";
 		const replacesOld =
 			outage === "until a same-ID start" ||
 			outage === "until a same-ID restart acknowledges" ||
-			outage === "until a same-ID restart times out";
+			timedOutRestart;
 		let writesAvailable = outage === "never";
 		const denied = vi.fn();
 		const storage = vi
@@ -4021,14 +4025,14 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					} finally {
 						titleWrite.mockRestore();
 					}
-				} else if (outage === "until a same-ID restart times out") {
+				} else if (timedOutRestart) {
 					h.remote.holdsSpawn = true;
 					const restart = h.sm.restartChannel(old, h.window.id);
 					await until("the daemon receives the replacement start", () =>
 						h.remote.terminalCommands.some((cmd) => cmd.type === "SPAWN" && cmd.channelId === old),
 					);
-					// The daemon keeps the replacement but its acknowledgement never reaches the hub.
-					h.remote.held = [old, fresh];
+					// An unanswered start leaves the hub to learn whether the daemon kept it.
+					h.remote.held = outage === "until a same-ID restart times out" ? [old, fresh] : [fresh];
 					await expect(restart).resolves.toBe(false);
 					h.remote.holdsSpawn = false;
 				} else {
@@ -4046,10 +4050,30 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					timeout: 5000,
 				});
 				expect(h.metaDal.getChannel(old)?.status).toBe("live");
-				if (outage === "until a same-ID restart times out") {
+				if (timedOutRestart) {
 					const reconnection = h.sm.reconnectHost(h.host.id, { clientId: h.window.id });
 					if (reconnection.kind !== "connecting") throw new Error(reconnection.kind);
 					await expect(reconnection.done).resolves.toBe(true);
+					if (outage === "until a timed-out restart is confirmed absent") {
+						await vi.waitFor(
+							() => {
+								const ended = h.metaDal.getChannel(old);
+								expect(ended?.status).toBe("dead");
+								expect(ended?.endId).toEqual(expect.any(String));
+								expect(window.messages).toContainEqual(
+									expect.objectContaining({
+										type: "CHANNEL_STATE",
+										channelId: old,
+										status: "dead",
+										endId: ended?.endId,
+									}),
+								);
+							},
+							{ timeout: 5000 },
+						);
+						expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+						return;
+					}
 					expect(h.ctx.channels.get(old)?.status).toBe("live");
 				}
 				expect(window.messages).not.toContainEqual(
@@ -4085,6 +4109,55 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		} finally {
 			storage.mockRestore();
 		}
+	});
+
+	it("does not adopt a purged channel after a lost Restart acknowledgement (#1262)", async () => {
+		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+		expect((await connected(h)).reachedThrough).toBe("stdio");
+		const old = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!old) throw new Error("no stdio terminal");
+		await leaveStdioDisconnected(h);
+		await saveHostDaemonPreference(h, true);
+		const read = h.ctx.metaDal.getChannel.bind(h.ctx.metaDal);
+		const denied = vi.fn();
+		const firstReadOfEnd = vi.spyOn(h.ctx.metaDal, "getChannel").mockImplementation((id) => {
+			const row = read(id);
+			if (id === old && row?.status === "dead" && denied.mock.calls.length === 0) {
+				denied();
+				throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+			}
+			return row;
+		});
+		const window = await connectWindow(h);
+		const fresh = await spawnFromWindow(h, generateId(), window);
+		firstReadOfEnd.mockRestore();
+		if (!fresh) throw new Error("daemon Open failed");
+		expect(denied).toHaveBeenCalledOnce();
+		expect(h.metaDal.getChannel(old)?.status).toBe("dead");
+		h.remote.holdsSpawn = true;
+		const restart = h.sm.restartChannel(old, window.clientId);
+		await until("the daemon receives the replacement", () =>
+			h.remote.terminalCommands.some((cmd) => cmd.type === "SPAWN" && cmd.channelId === old),
+		);
+		h.remote.held = [old, fresh];
+		await expect(restart).resolves.toBe(false);
+		h.remote.holdsSpawn = false;
+
+		const api = Fastify({ logger: false });
+		cleanups.push(() => api.close());
+		registerChannelRoutes(api, h.metaDal, h.sm);
+		const purged = await api.inject({ method: "DELETE", url: `/api/channels/${old}` });
+		expect(purged.statusCode).toBe(200);
+		expect(purged.json()).toEqual({ ok: true, purged: true });
+		expect(h.metaDal.getChannel(old)).toBeUndefined();
+
+		const reconnect = h.sm.reconnectHost(h.host.id, { clientId: window.clientId });
+		if (reconnect.kind !== "connecting") throw new Error(reconnect.kind);
+		await expect(reconnect.done).resolves.toBe(true);
+		expect(h.ctx.channels.get(old)?.status).toBeUndefined();
+		await until("the daemon drops the purged channel", () => h.remote.destroys.includes(old));
+		expect(h.metaDal.getChannel(old)).toBeUndefined();
+		expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
 	});
 
 	it.each(["Quit", "shutdown"] as const)(

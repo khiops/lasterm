@@ -2196,6 +2196,14 @@ export class ChannelLifecycleManager {
 		this.pendingInventoryEnds.clear();
 	}
 
+	forgetPurgedInventoryEnds(channelIds: readonly string[]): void {
+		for (const channelId of channelIds) {
+			if (!this.pendingInventoryEnds.delete(channelId)) continue;
+			this.clearElevationForChannel(channelId);
+			this.forgetChannel(channelId);
+		}
+	}
+
 	/**
 	 * End the recordings of the terminals `reconcileChannelState` judges gone
 	 * from this list (#80): this host's, left out of it, and still spoken of by

@@ -154,6 +154,15 @@ function listed(channelId: string): boolean {
 	return document.querySelector(`.channel-sidebar [data-channel-id="${channelId}"]`) !== null;
 }
 
+/** Answer a SPAWN the hub has not answered with a new terminal. */
+function accept(hub: FakeHub, spawn: Record<string, unknown> | undefined, channelId: string): void {
+	hub.channels = [
+		...hub.channels,
+		{ id: channelId, hostId: spawn?.hostId as string, status: "live", title: channelId },
+	];
+	hub.hear({ type: "SPAWN_OK", channelId, hostId: spawn?.hostId, requestId: spawn?.requestId });
+}
+
 /** The ended terminal's card in a pane, once the hub said it ended. */
 async function cardIn(paneId: string): Promise<HTMLElement> {
 	await vi.waitFor(() => {
@@ -641,6 +650,135 @@ describe("an empty pane's host, and a new tab", () => {
 		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
 		expect(hub.frames("SPAWN")[0]).toMatchObject({ hostId: HOST_B });
 		expect(hostInView()).toBe("alpha");
+	});
+
+	/** Two terminals asked of alpha from the palette, one after the other, neither started yet. */
+	async function twoStarting(): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		hub.answersSpawns = false;
+		await runPaletteRow("alpha");
+		await runPaletteRow("alpha");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(2));
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		return hub;
+	}
+
+	/** The terminal the sidebar marks as the one in front. */
+	function selectedInSidebar(): string | null {
+		return (
+			document.querySelector(".channel-item--selected")?.getAttribute("data-channel-id") ?? null
+		);
+	}
+
+	async function showTab(index: number): Promise<void> {
+		const target = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[index];
+		if (target === undefined) throw new Error(`no tab ${index}`);
+		target.click();
+		await settle();
+	}
+
+	/** A restored spawn retried in TAB1, with TAB2 in front when its answer arrives. */
+	async function startingInSplit(root: PaneNode, activePane: string): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root, activePane },
+					{ id: "TAB2", root: term("T2", "P2") },
+				],
+				active: 1,
+			},
+			storage: {
+				"lasterm:pending-spawns": JSON.stringify({
+					PENDING: { hostId: HOST_A, sent: true },
+				}),
+			},
+		});
+		hub.answersSpawns = false;
+		await showTab(0);
+		const retry = [...(pane("LP")?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+			(button) => button.textContent?.trim() === "Retry",
+		);
+		if (retry === undefined) throw new Error("no Retry for the restored spawn");
+		retry.click();
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await showTab(1);
+		expect(selectedInSidebar()).toBe("T2");
+		return hub;
+	}
+
+	// A terminal that started brought its tab to the front, over a tab opened since (#1238).
+	it("leaves the tab opened since in front when a terminal still starting starts", async () => {
+		const hub = await twoStarting();
+		accept(hub, hub.frames("SPAWN")[1], "A2");
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A2"));
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+
+		await vi.waitFor(() => expect(tabs()[1]?.label).toBe("A1"));
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		expect(selectedInSidebar()).toBe("A2");
+	});
+
+	it("selects a terminal that starts in the tab in front", async () => {
+		const hub = await twoStarting();
+
+		accept(hub, hub.frames("SPAWN")[1], "A2");
+
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A2"));
+		expect(tabs()[2]).toEqual({ label: "A2", selected: true });
+	});
+
+	it("selects a terminal on coming to its tab, started while another was in front", async () => {
+		const hub = await twoStarting();
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await vi.waitFor(() => expect(tabs()[1]?.label).toBe("A1"));
+
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		const target = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[1];
+		expect(target).not.toBeUndefined();
+		target?.click();
+
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true, false]);
+	});
+
+	it("restores the remembered split pane, not the terminal that started behind", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("PENDING", "LP"), term("T1", "P1")),
+			"P1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("T1");
+		await mouseDown(pane("LP"));
+		await showTab(1);
+		await showTab(0);
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
+	});
+
+	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("T1", "P1"), split("horizontal", term("PENDING", "LP"), vacant("V1"))),
+			"V1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("T1");
 	});
 
 	it("brings the palette's host into view with it where the bar shows one host's tabs", async () => {
@@ -1925,19 +2063,6 @@ describe("a new terminal's pane after a reload", () => {
 			hostId: spawn?.hostId,
 			requestId: spawn?.requestId,
 		});
-	}
-
-	/** Answer a SPAWN the hub has not answered with a new terminal. */
-	function accept(
-		hub: FakeHub,
-		spawn: Record<string, unknown> | undefined,
-		channelId: string,
-	): void {
-		hub.channels = [
-			...hub.channels,
-			{ id: channelId, hostId: spawn?.hostId as string, status: "live", title: channelId },
-		];
-		hub.hear({ type: "SPAWN_OK", channelId, hostId: spawn?.hostId, requestId: spawn?.requestId });
 	}
 
 	/**

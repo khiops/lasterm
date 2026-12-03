@@ -61,12 +61,12 @@ describe("openTestDatabases", () => {
 		expect(fk).toBe(1);
 	});
 
-	it("meta.db: schema_version is 30 after migration", () => {
+	it("meta.db: schema_version is 31 after migration", () => {
 		dbs = openTestDatabases();
 		const row = dbs.meta.prepare("SELECT MAX(version) as v FROM schema_version").get() as {
 			v: number;
 		};
-		expect(row.v).toBe(30);
+		expect(row.v).toBe(31);
 	});
 
 	it("spool.db: schema_version is 2 after migration", () => {
@@ -126,7 +126,7 @@ describe("openTestDatabases", () => {
 		expect(table?.name).toBe("chunks");
 	});
 
-	it("migration runner is idempotent (running twice produces same schema_version = 30)", () => {
+	it("migration runner is idempotent (running twice produces same schema_version = 31)", () => {
 		// First open
 		const dbs1 = openTestDatabases();
 		const v1 = (
@@ -141,8 +141,8 @@ describe("openTestDatabases", () => {
 		).v;
 		dbs2.close();
 
-		expect(v1).toBe(30);
-		expect(v2).toBe(30);
+		expect(v1).toBe(31);
+		expect(v2).toBe(31);
 	});
 
 	it("close() closes memory databases synchronously and returns a promise", async () => {
@@ -165,6 +165,55 @@ describe("openTestDatabases", () => {
 		const val = dbs.spool.pragma("wal_autocheckpoint", { simple: true });
 		expect(val).toBe(2000);
 	});
+});
+
+it("cascades SSH port rules from an older hub's host delete", async () => {
+	const dir = makeTempDir("lasterm-ssh-ports-db-");
+	let dbs: DatabaseManager | undefined;
+	try {
+		dbs = openDatabases(dir);
+		let meta = new MetaDAL(dbs.meta);
+		const host = meta.createHost({ type: "ssh", label: "SSH", sshHost: "example.com" });
+		expect(meta.sshPorts.list(host.id)).toEqual([]);
+		const rule = meta.sshPorts.create(
+			host.id,
+			{
+				local_port: 5522,
+				remote_host: "localhost",
+				remote_port: 5522,
+				enabled: true,
+			},
+			"route-A",
+		);
+		await dbs.close();
+		dbs = undefined;
+
+		vi.resetModules();
+		vi.doMock("./migration-files.js", async (importOriginal) => {
+			const real = await importOriginal<typeof import("./migration-files.js")>();
+			return {
+				...real,
+				readMigrationFiles: (set: Parameters<typeof real.readMigrationFiles>[0]) =>
+					real.readMigrationFiles(set).filter((file) => !file.file.startsWith("031-")),
+			};
+		});
+		const older = await import("./db.js");
+		dbs = older.openDatabases(dir);
+		meta = new MetaDAL(dbs.meta);
+		expect(meta.sshPorts.get(host.id, rule.id)).toEqual(rule);
+		expect(meta.sshPorts.authority(host.id)).toBe("route-A");
+		meta.updateHost(host.id, { type: "local" });
+		meta.updateHost(host.id, { type: "ssh" });
+		expect(meta.sshPorts.get(host.id, rule.id)?.enabled).toBe(false);
+		expect(meta.deleteHost(host.id)).toBe(true);
+		expect(meta.sshPorts.list(host.id)).toEqual([]);
+		expect(meta.sshPorts.authority(host.id)).toBeUndefined();
+	} finally {
+		vi.doUnmock("./migration-files.js");
+		vi.resetModules();
+		await dbs?.close();
+		removeTempDir(dir);
+	}
 });
 
 // The cases the executable's bundle of this module runs too
@@ -332,6 +381,7 @@ describe("meta.db and its baseline", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		expect(tables(dbs.meta)).toEqual([
 			"auth_tokens",
@@ -346,6 +396,8 @@ describe("meta.db and its baseline", () => {
 			"pairing_codes",
 			"schema_version",
 			"sessions",
+			"ssh_port_authority",
+			"ssh_port_rules",
 			"transfer_items",
 			"transfers",
 		]);
@@ -436,6 +488,7 @@ describe("meta.db and its baseline", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		expect(tables(dbs.meta)).toEqual([
 			"channels",
@@ -443,6 +496,8 @@ describe("meta.db and its baseline", () => {
 			"hosts",
 			"launch_profiles",
 			"schema_version",
+			"ssh_port_authority",
+			"ssh_port_rules",
 			"transfer_items",
 			"transfers",
 			"workspaces",
@@ -579,6 +634,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		// What a connection reads, and compares with fingerprintOf(key) as it is.
 		expect(dal.getHostFingerprint("T", routeOf("T"))).toBe(fingerprintOf(target));
@@ -617,6 +673,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		expect(pins(dbs.meta)).toEqual([]);
 	});
@@ -640,6 +697,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		expect(pins(dbs.meta)).toEqual(migrated);
 
@@ -728,6 +786,7 @@ describe("meta.db migration 023: the agent's default shell in a column of its ow
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		const row = (
 			id: string,
@@ -779,6 +838,7 @@ describe("meta.db migration 023: the agent's default shell in a column of its ow
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		expect(shells(dbs.meta)).toEqual(chosen);
 	});
@@ -860,6 +920,7 @@ describe("meta.db migration 024: a launch profile override says whether the user
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		expect(overrides(dbs.meta)).toEqual([
 			{
@@ -950,6 +1011,7 @@ describe("meta.db migration 025: a launch profile can have its PowerShell report
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		expect(
 			dbs.meta.prepare("SELECT id, report_directory, updated_at FROM launch_profiles").all(),
@@ -1137,9 +1199,12 @@ describe("meta.db migration 026: the uploads' tables", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		const after = contents(dbs.meta);
 		expect(Object.keys(after).filter((table) => !(table in before))).toEqual([
+			"ssh_port_authority",
+			"ssh_port_rules",
 			"transfer_items",
 			"transfers",
 		]);
@@ -1254,6 +1319,7 @@ describe("meta.db migration 026: the uploads' tables", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		const meta = new MetaDAL(dbs.meta);
 		expect(meta.getHost("H")?.label).toBe("pi");
@@ -1331,6 +1397,7 @@ describe("meta.db migration 027", () => {
 			{ version: 28 },
 			{ version: 29 },
 			{ version: 30 },
+			{ version: 31 },
 		]);
 		const methods = ["agent", "key", "agent", "agent", "password", "agent", null];
 		expect(hosts(dbs.meta)).toEqual(

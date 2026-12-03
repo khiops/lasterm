@@ -67,6 +67,7 @@ async function openMenu(
 				onStopAgent: record("stop-agent"),
 				onKeepAgent: record("keep-agent"),
 				onReplaceAgent: record("replace-agent"),
+				onSshPorts: record("ssh-ports"),
 				onClose: () => emitted.push(["close", hostId]),
 			}),
 	});
@@ -87,6 +88,21 @@ function sessionIs(status: SessionStatus): void {
 }
 
 describe("the host menu's connection items (#648)", () => {
+	it("offers SSH ports on a saved SSH host", async () => {
+		await openMenu("pi");
+		const ports = document.querySelector<HTMLButtonElement>("[data-ssh-ports]");
+		expect(ports?.textContent?.trim()).toBe("SSH Ports…");
+		ports?.click();
+		expect(emitted).toEqual([
+			["ssh-ports", "pi"],
+			["close", "pi"],
+		]);
+	});
+
+	it("offers no SSH ports on a local host", async () => {
+		await openMenu("local");
+		expect(document.querySelector("[data-ssh-ports]")).toBeNull();
+	});
 	it("offers Connect to a host never connected", async () => {
 		await openMenu("pi");
 		expect(offered()).toEqual(["connect"]);

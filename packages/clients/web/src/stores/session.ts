@@ -376,6 +376,10 @@ export const useSessionStore = defineStore("session", () => {
 
 		wsClient.on("ERROR", (msg) => {
 			if (msg.type === "ERROR") {
+				if (msg.code === ErrorCode.SSH_PORTS_ROUTE_CHANGED) {
+					useToastStore().show("warning", msg.message);
+					return;
+				}
 				if (msg.code === "AGENT_NOT_AVAILABLE") {
 					agentVerifyStore.handleDeployError(msg.message, msg.hostId);
 					return;

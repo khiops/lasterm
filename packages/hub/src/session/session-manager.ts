@@ -150,6 +150,7 @@ import { type GcPassStats, SpoolGarbageCollector } from "./spool-gc.js";
 import type { SshAgentDeployOptions } from "./ssh-agent.js";
 import { SshAgent } from "./ssh-agent.js";
 import { SshConnectionManager } from "./ssh-connection-manager.js";
+import { SshPortForwarding } from "./ssh-port-forwarding.js";
 import { StateBroadcaster } from "./state-broadcaster.js";
 
 /** What a dead terminal brought back by a SPAWN has of its own (#583). */
@@ -353,6 +354,7 @@ export class SessionManager {
 	private readonly ctx: SharedSessionContext;
 	/** Full DAL facade stays private; shared and public paths cannot create sessions unfenced. */
 	private readonly metaDal: MetaDAL;
+	readonly sshPorts: SshPortForwarding;
 
 	// ─── Sub-managers ─────────────────────────────────────────────────────────
 	private readonly broadcaster: StateBroadcaster;
@@ -411,6 +413,8 @@ export class SessionManager {
 						void agent.close();
 						throw new Error("This host's agent is being stopped.");
 					}
+					const previous = agents.get(hostId);
+					if (previous && previous !== agent) this.sshPorts.release(hostId, previous);
 					agents.set(hostId, agent);
 					const session = sessions.get(hostId);
 					// Uploads that waited for this host's connection go on (#860), told
@@ -510,9 +514,30 @@ export class SessionManager {
 		ctx.pastes = new PasteRelay(ctx);
 
 		this.broadcaster = new StateBroadcaster(ctx);
+		this.sshPorts = new SshPortForwarding(
+			metaDal,
+			(hostId) =>
+				this.hostIsBeingStopped(hostId) || this.isQuitting()
+					? null
+					: this.connectedSshAgent(hostId),
+			(hostId, label) =>
+				this.broadcaster.broadcastToAllClients({
+					type: "ERROR",
+					code: ErrorCode.SSH_PORTS_ROUTE_CHANGED,
+					hostId,
+					message: `SSH ports for ${label} stopped after its SSH route changed. Connect or reconnect the host to resume them.`,
+				}),
+			() => this.ctx.hubLogger?.log("warn", "Could not update SSH ports"),
+		);
 		this.lifecycle = new ChannelLifecycleManager(ctx, this.broadcaster);
 		this.agentMgr = new AgentConnectionManager(ctx, this.broadcaster, this.lifecycle);
-		this.sshMgr = new SshConnectionManager(ctx, this.broadcaster, this.lifecycle, this.agentMgr);
+		this.sshMgr = new SshConnectionManager(
+			ctx,
+			this.broadcaster,
+			this.lifecycle,
+			this.agentMgr,
+			(hostId, agent) => this.acceptSshPorts(hostId, agent),
+		);
 		// Break the circular reference: AgentConnectionManager needs SshConnectionManager
 		this.agentMgr.sshMgr = this.sshMgr;
 
@@ -656,6 +681,7 @@ export class SessionManager {
 				);
 				if (finishing !== undefined) await finishing;
 				await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent);
+				if (!ac.signal.aborted) this.acceptSshPorts(hostId, sshAgent);
 				return true;
 			} catch {
 				return false;
@@ -768,6 +794,7 @@ export class SessionManager {
 		this.ctx.chunker.shutdown();
 		this.ctx.recorder?.shutdown();
 		this.gc.stop();
+		await this.sshPorts.shutdown();
 		const agentCloseResults = await Promise.allSettled(
 			[...this.ctx.agents.values()].map((agent) => closeAgentWithTimeout(agent)),
 		);
@@ -1137,7 +1164,10 @@ export class SessionManager {
 
 		// Let go of first, and closed once the terminals are killed, below.
 		const agent = this.ctx.agents.get(hostId);
-		if (agent) this.ctx.agents.delete(hostId);
+		if (agent) {
+			this.ctx.agents.delete(hostId);
+			this.sshPorts.release(hostId, agent);
+		}
 
 		// P1: Abort in-flight acquisition synchronously via state-machine primitive.
 		// close() sets CLOSING before abort — joins are refused from that moment.
@@ -1778,6 +1808,7 @@ export class SessionManager {
 							return null;
 						}
 						Acq.commit(this.ctx, connectingAcq, sessionState);
+						if (connectedAgent instanceof SshAgent) this.acceptSshPorts(hostId, connectedAgent);
 						clearContext(this.ctx, connectingAcq.id);
 						session = sessionState;
 					} catch (err) {
@@ -3007,6 +3038,23 @@ export class SessionManager {
 		return agent instanceof SshAgent && agent.connected ? agent : null;
 	}
 
+	private acceptSshPorts(
+		hostId: string,
+		agent: SshAgent,
+		requestedRoute: string | null = null,
+	): void {
+		// Inventory can start an automatic retirement just before the connection is
+		// accepted. A refused stop keeps this transport. Recheck ownership after it
+		// settles, so a kept agent can accept ports and a retired one is ignored.
+		if (this.retirement.isUnderWay(hostId)) {
+			void this.retirement
+				.settled(hostId)
+				.then(() => this.sshPorts.accept(hostId, agent, requestedRoute));
+			return;
+		}
+		this.sshPorts.accept(hostId, agent, requestedRoute);
+	}
+
 	private connectedThroughRemoteDaemon(hostId: string): boolean {
 		const agent = this.ctx.agents.get(hostId);
 		return agent instanceof SshAgent && agent.connected && agent.usedRemoteDaemon;
@@ -3545,6 +3593,7 @@ export class SessionManager {
 	private releaseAgent(hostId: string, agent: AgentConnection): void {
 		if (this.ctx.agents.get(hostId) === agent) {
 			this.ctx.agents.delete(hostId);
+			this.sshPorts.release(hostId, agent);
 			// Its close comes after, as a stale one: the recordings learn of the loss here (#80).
 			this.ctx.recorder?.onAgentLost(hostId);
 			if (this.isQuitting()) return;
@@ -3704,6 +3753,7 @@ export class SessionManager {
 		hostId: string,
 		options: {
 			readonly clientId?: string;
+			readonly authorizeSshPorts?: boolean;
 			/** Told why the connection was not made, when it failed (#860). */
 			readonly onFailure?: (error: unknown) => void;
 			/**
@@ -3787,7 +3837,14 @@ export class SessionManager {
 		return {
 			kind: "connecting",
 			ended: 0,
-			done: this.reachHostOnRequest(hostId, host, options.clientId, options.onFailure),
+			done: this.reachHostOnRequest(
+				hostId,
+				host,
+				options.clientId,
+				options.onFailure,
+				undefined,
+				options.authorizeSshPorts,
+			),
 		};
 	}
 
@@ -3861,7 +3918,7 @@ export class SessionManager {
 		return {
 			kind: "connecting",
 			ended: ending,
-			done: this.reachHostOnRequest(hostId, host, options.clientId),
+			done: this.reachHostOnRequest(hostId, host, options.clientId, undefined, undefined, true),
 		};
 	}
 
@@ -4271,6 +4328,7 @@ export class SessionManager {
 		onFailure?: (error: unknown) => void,
 		/** Reach the daemon already running there and nothing else (#701). */
 		daemonOnly?: { readonly onHostStored?: (() => void) | undefined },
+		authorizeSshPorts = false,
 	): Promise<boolean> {
 		let fence: QuitFence;
 		try {
@@ -4313,6 +4371,11 @@ export class SessionManager {
 			}
 		}
 
+		// A deployment retry can resolve the bastion again. This gesture authorizes
+		// only the effective route saved when it started its own acquisition.
+		const requestedPortsRoute = authorizeSshPorts
+			? this.sshPorts.routeForAuthorization(host)
+			: null;
 		const { acq, lease } = Acq.acquire(this.ctx, hostId, client.id);
 		if (daemonOnly !== undefined) this.daemonOnlyReaches.add(hostId);
 		let session: SessionState | undefined;
@@ -4371,6 +4434,7 @@ export class SessionManager {
 				reached = undefined;
 				yesStored = false;
 				Acq.commit(this.ctx, acq, session);
+				if (agent instanceof SshAgent) this.acceptSshPorts(hostId, agent);
 				clearContext(this.ctx, acq.id);
 				return true;
 			}
@@ -4391,6 +4455,7 @@ export class SessionManager {
 			}
 			if (!adopted) this.lifecycle.reAttachChannels(hostId, session.id, agent);
 			Acq.commit(this.ctx, acq, session);
+			if (agent instanceof SshAgent) this.acceptSshPorts(hostId, agent, requestedPortsRoute);
 			clearContext(this.ctx, acq.id);
 			return true;
 		} catch (err) {

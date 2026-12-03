@@ -258,6 +258,15 @@ describe("POST /api/hosts/:id/connect|reconnect|disconnect (#648)", () => {
 	});
 });
 
+it("refuses a malformed resume_terminal option before connecting", async () => {
+	const response = await post("connect", sshHostId, { resume_terminal: "true" });
+	expect(response.statusCode).toBe(400);
+	expect(response.json()).toEqual({
+		error: { code: "VALIDATION_ERROR", message: "resume_terminal must be true or false." },
+	});
+	expect(manager.connectHost).not.toHaveBeenCalled();
+});
+
 describe("connect's daemon_only (#701)", () => {
 	it("is read as a boolean or nothing by connect alone", () => {
 		expect(readDaemonOnly(undefined)).toBe(false);

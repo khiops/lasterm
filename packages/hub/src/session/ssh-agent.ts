@@ -8,6 +8,7 @@ import type {
 	HostArch,
 	HostOs,
 	SshAuthMethod,
+	SshPortDiagnostic,
 } from "@lasterm/shared";
 import { DEFAULT_AGENT_CONFIG, encodeFrame, type ProtocolMessage } from "@lasterm/shared";
 import ssh2, { Client, type ClientChannel, type ConnectConfig, type SyncHostVerifier } from "ssh2";
@@ -59,6 +60,7 @@ import { noSshAgentMessage, sshAgentAddress, windowsAgentPipeExists } from "./ss
 import { shellStartAllowance } from "./ssh-exec.js";
 import { describeConnectionLoss, SSH_KEEPALIVE } from "./ssh-keepalive.js";
 import { connectWithoutDelay } from "./ssh-nodelay.js";
+import { forwardingRoute } from "./ssh-port-route.js";
 
 /**
  * How long the agent has to say HELLO once its command runs, on top of what
@@ -400,8 +402,16 @@ function toDeployOptions(
 	};
 }
 
+export class SshTcpOpenError extends Error {
+	constructor(readonly diagnostic: SshPortDiagnostic) {
+		super("Could not open an SSH TCP channel.");
+	}
+}
+
 export class SshAgent extends AgentConnection {
 	private client: Client | null = null;
+	private pendingTcpOpens = 0;
+	forwardingRoute: string | null = null;
 	/** The bastion this connection travels through, while it does. */
 	private jumpRoute: { close: () => void } | null = null;
 	/**
@@ -602,6 +612,7 @@ export class SshAgent extends AgentConnection {
 		this.remoteOs = null;
 		this.detectedDaemonPlatform = null;
 		this.authenticatedPeer = undefined;
+		this.forwardingRoute = forwardingRoute(this.host, jump?.jump);
 		this.keySigner = null;
 		if (!this.host.sshHost) {
 			throw new Error("Host has no sshHost configured");
@@ -1279,6 +1290,50 @@ export class SshAgent extends AgentConnection {
 	}
 
 	/** Close the SSH channel and the underlying SSH connection. */
+	/** Open on the final SSH client, which can retain an unanswered request until it closes. */
+	openTcpPort(host: string, port: number, signal: AbortSignal): Promise<ClientChannel> {
+		const client = this.client;
+		if (!client || !this.connected || signal.aborted)
+			return Promise.reject(new SshTcpOpenError("other"));
+		if (this.pendingTcpOpens >= 32) return Promise.reject(new SshTcpOpenError("busy"));
+		this.pendingTcpOpens++;
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			const cancel = () => fail("other");
+			const timer = setTimeout(() => fail("timeout"), 5_000);
+			timer.unref();
+			function finish(): boolean {
+				if (settled) return false;
+				settled = true;
+				clearTimeout(timer);
+				signal.removeEventListener("abort", cancel);
+				return true;
+			}
+			function fail(code: SshPortDiagnostic): void {
+				if (finish()) reject(new SshTcpOpenError(code));
+			}
+			signal.addEventListener("abort", cancel, { once: true });
+			try {
+				client.forwardOut("127.0.0.1", 0, host, port, (error, stream) => {
+					this.pendingTcpOpens--;
+					if (error || !stream) {
+						const reason = (error as (Error & { reason?: number }) | undefined)?.reason;
+						fail(
+							reason === 1 ? "forwarding_denied" : reason === 2 ? "destination_failed" : "other",
+						);
+					} else if (finish()) {
+						resolve(stream);
+					} else {
+						stream.destroy();
+					}
+				});
+			} catch {
+				this.pendingTcpOpens--;
+				fail("other");
+			}
+		});
+	}
+
 	async close(): Promise<void> {
 		this.closedByHub = true;
 		this.cleanup();

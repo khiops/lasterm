@@ -3,7 +3,7 @@
 		<div
 			v-if="prompt"
 			class="hkw-backdrop"
-			@keydown="onKeydown"
+			@keydown.stop="onKeydown"
 		>
 			<div
 					ref="dialogEl"
@@ -128,9 +128,11 @@ const prompt = computed(() => store.currentPrompt);
 const dialogEl = ref<HTMLElement | null>(null);
 const { onKeydown } = useModalFocus({
 	raiseOnOpen: true,
-	open: () => prompt.value !== null,
+	open: () => prompt.value ?? false,
 	root: dialogEl,
 	close: () => store.reject(prompt.value?.promptId),
+	initial: () => dialogEl.value?.querySelector<HTMLElement>(".hkw-reject") ?? null,
+	inertRoot: () => dialogEl.value?.parentElement ?? null,
 	fallback: () => props.fallbackFocus?.() ?? null,
 });
 

@@ -3,14 +3,15 @@
 		<div
 			v-if="prompt"
 			class="apd-backdrop"
+			:data-prompt-id="prompt.promptId"
 		>
 			<div
-				ref="dialogEl"
+				ref="root"
 				class="apd-card"
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="apd-title"
-				@keydown="onKeydown"
+				@keydown.stop="onKeydown"
 			>
 				<h3 id="apd-title" class="apd-title">{{ dialogTitle }}</h3>
 				<p class="apd-message">{{ prompt.message }}</p>
@@ -56,16 +57,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { useAuthPromptStore } from "../stores/auth-prompt.js";
+import { topModalDialog } from "../utils/focusable.js";
 
 const props = defineProps<{ fallbackFocus?: () => HTMLElement | null }>();
 const authPromptStore = useAuthPromptStore();
 const prompt = computed(() => authPromptStore.currentPrompt);
 
 const inputValue = ref("");
-const dialogEl = ref<HTMLElement | null>(null);
+const root = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);
 
 const dialogTitle = computed(() => {
@@ -90,22 +92,16 @@ const inputPlaceholder = computed(() => {
 	}
 });
 
-watch(
-	prompt,
-	(newPrompt, previousPrompt) => {
-		inputValue.value = "";
-		if (!newPrompt || !previousPrompt) return;
-		void nextTick(() => {
-			if (dialogEl.value?.contains(document.activeElement)) inputRef.value?.focus();
-		});
-	},
-);
+watch(prompt, () => {
+	inputValue.value = "";
+});
 
 const { onKeydown } = useModalFocus({
-	open: () => prompt.value !== null,
-	root: dialogEl,
-	close: () => handleCancel(),
+	open: () => prompt.value ?? false,
+	root,
 	initial: () => inputRef.value,
+	inertRoot: () => root.value?.parentElement ?? null,
+	close: () => handleCancel(),
 	fallback: () => props.fallbackFocus?.() ?? null,
 	raiseOnOpen: true,
 });
@@ -115,13 +111,13 @@ function promptIdFromEvent(event?: Event): string | undefined {
 }
 
 function handleSubmit(event: Event): void {
-	if (!prompt.value) return;
+	if (!prompt.value || topModalDialog() !== root.value) return;
 	authPromptStore.respond(inputValue.value, promptIdFromEvent(event));
 	inputValue.value = "";
 }
 
 function handleCancel(event?: Event): void {
-	if (!prompt.value) return;
+	if (!prompt.value || topModalDialog() !== root.value) return;
 	authPromptStore.dismiss(promptIdFromEvent(event));
 	inputValue.value = "";
 }

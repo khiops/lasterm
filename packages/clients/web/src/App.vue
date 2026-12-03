@@ -39,7 +39,9 @@
 		<!-- A newer desktop version in the Microsoft Store (#1214) -->
 		<UpdateDialog />
 		<CloseModal
-			:visible="closeModalVisible"
+			v-if="!closeDialogObscured"
+			v-model:remember="desktopCloseRemember"
+			:visible="desktopCloseAttempt !== null"
 			:busy="false"
 			:fallback-focus="activePaneTarget"
 			@select="onCloseModalSelect"
@@ -84,6 +86,7 @@
 			:y="hostContextMenu?.y ?? 0"
 			@close="hostContextMenu = null"
 			@edit="onEditHost"
+			@ssh-ports="sshPortsHostId = $event"
 			@delete="onDeleteHost"
 			@connect="onConnectHost"
 			@reconnect="onReconnectHost"
@@ -92,6 +95,15 @@
 			@keep-agent="onKeepAgent"
 			@replace-agent="onReplaceAgent"
 			@new-group="onNewGroupForHost"
+		/>
+		<SshPortsDialog
+			v-if="sshPortsHost"
+			:key="sshPortsHost.id"
+			:host-id="sshPortsHost.id"
+			:host-label="sshPortsHost.label"
+			:connection-action="sshPortsConnectionAction"
+			:unusable-jump="sshPortsJumpUnavailable"
+			@close="closeSshPorts"
 		/>
 
 		<GroupContextMenu
@@ -419,6 +431,7 @@ import {
 	isHostRailBadgeSize,
 	isHostRailColumns,
 	isTransferPanelWidth,
+	parseJumpSpec,
 	TRANSFER_PANEL_WIDTH_MIN,
 } from '@lasterm/shared';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, toRef, watch } from 'vue';
@@ -442,6 +455,7 @@ import GroupActionDialog from './components/GroupActionDialog.vue';
 import GroupContextMenu from './components/GroupContextMenu.vue';
 import { stopAgentWithConsent } from './utils/stop-agent.js';
 import HostContextMenu from './components/HostContextMenu.vue';
+import SshPortsDialog from './components/SshPortsDialog.vue';
 import HostKeyWarning from './components/HostKeyWarning.vue';
 import HostModal from './components/HostModal.vue';
 import HostRail from './components/HostRail.vue';
@@ -496,10 +510,13 @@ import {
 } from './composables/useWindowEffects.js';
 import { useWindowTitle } from './composables/useWindowTitle.js';
 import { useServiceWorker } from './pwa/service-worker.js';
+import { useAgentVerifyStore } from './stores/agent-verify.js';
+import { useAuthPromptStore } from './stores/auth-prompt.js';
 import { useAuthStore } from './stores/auth.js';
 import { useChannelsStore } from './stores/channels.js';
 import { useConfigStore } from './stores/config.js';
 import { useFilesPanelStore } from './stores/files-panel.js';
+import { useHostVerifyStore } from './stores/host-verify.js';
 import { useHostsStore } from './stores/hosts.js';
 import { useProfilesStore } from './stores/profiles.js';
 import { useSessionStore } from './stores/session.js';
@@ -959,8 +976,8 @@ const showSettings = toRef(useSettingsStore(), 'panelOpen');
 // The desktop's update state (#1214), followed from the start.
 const desktopUpdates = useDesktopUpdatesStore();
 const desktopVersion = ref<string | undefined>(undefined);
-const closeModalVisible = ref(false);
 const desktopCloseAttempt = ref<number | null>(null);
+const desktopCloseRemember = ref(false);
 const showConfigureDialog = ref(false);
 const configureChannelId = ref<string | null>(null);
 const showHostModal = ref(false);
@@ -974,6 +991,9 @@ let hubExitUnlisten: (() => void) | null = null;
 /** Set once the desktop reports that its hub died (#143). */
 const hubExitCode = ref<number | null | undefined>(undefined);
 let desktopCloseExpiryUnlisten: (() => void) | null = null;
+const authPromptStore = useAuthPromptStore();
+const hostVerifyStore = useHostVerifyStore();
+const agentVerifyStore = useAgentVerifyStore();
 
 watch(
 	() => authStore.clientId,
@@ -1083,6 +1103,36 @@ const hostContextMenu = ref<{
 	x: number;
 	y: number;
 } | null>(null);
+const sshPortsHostId = ref<string | null>(null);
+const sshPortsHost = computed(() => hostsStore.hosts.find(
+	(host) => host.id === sshPortsHostId.value && host.type === 'ssh',
+));
+
+// An acknowledged close attempt waits while covered, up to the native presentation expiry.
+const closeDialogObscured = computed(() =>
+	authPromptStore.currentPrompt !== null ||
+	hostVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.deployError !== null ||
+	hubExitCode.value !== undefined,
+);
+
+const sshPortsConnectionAction = computed(() => {
+	const status = hostsStore.getHostStatus(sshPortsHostId.value ?? '');
+	return status === 'offline' || status === 'disconnected' ? 'Connect' : 'Reconnect';
+});
+const sshPortsJumpUnavailable = computed(() => {
+	const jumpId = sshPortsHost.value?.sshProxyHostId?.trim();
+	if (jumpId) {
+		const bastion = hostsStore.hosts.find((host) => host.id === jumpId);
+		return bastion?.type !== 'ssh' || !bastion.sshHost || bastion.sshAuth === undefined;
+	}
+	const spec = sshPortsHost.value?.sshProxySpec?.trim();
+	return Boolean(spec && parseJumpSpec(spec).kind !== 'spec');
+});
+watch(sshPortsHost, (host) => {
+	if (host === undefined && sshPortsHostId.value !== null) closeSshPorts();
+});
 const groupContextMenu = ref<{
 	groupId: string;
 	groupName: string;
@@ -1502,8 +1552,10 @@ onMounted(async () => {
 				try {
 					const { invoke } = await import('@tauri-apps/api/core');
 					await invoke('acknowledge_desktop_close', { attemptId: event.payload.attemptId });
+					if (desktopCloseAttempt.value !== event.payload.attemptId) {
+						desktopCloseRemember.value = false;
+					}
 					desktopCloseAttempt.value = event.payload.attemptId;
-					closeModalVisible.value = true;
 				} catch (error) {
 					console.warn('[desktop] failed to acknowledge close presentation:', error);
 				}
@@ -1515,7 +1567,6 @@ onMounted(async () => {
 		desktopCloseExpiryUnlisten = await listen<{ attemptId: number }>('desktop-close-expired', (event) => {
 			if (desktopCloseAttempt.value === event.payload.attemptId) {
 				desktopCloseAttempt.value = null;
-				closeModalVisible.value = false;
 			}
 		});
 	} catch (error) {
@@ -1611,7 +1662,6 @@ async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember:
 			action: decision.action,
 			remember: decision.remember,
 		});
-		closeModalVisible.value = false;
 		desktopCloseAttempt.value = null;
 	} catch (error) {
 		console.error('[desktop] failed to answer close choice:', error);
@@ -1622,7 +1672,6 @@ async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember:
 
 function onCloseModalCancel(): void {
 	const attemptId = desktopCloseAttempt.value;
-	closeModalVisible.value = false;
 	desktopCloseAttempt.value = null;
 	if (attemptId === null) return;
 	void import('@tauri-apps/api/core').then(({ invoke }) =>
@@ -1860,7 +1909,6 @@ function isPtyFocused(): boolean {
  * handler keeps those chords from its PTY, since xterm ignores preventDefault. A chord
  * for outside a terminal (F6) is left to the terminal when the keyboard is in one.
  * Intercepts Ctrl+Shift+1..9 to spawn profile N (INV-13: only when PTY is NOT focused).
- * A modal dialog that has the keyboard keeps all of those from what it covers (#637, #1220).
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
@@ -1869,9 +1917,9 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		? parseInt(event.key, 10)
 		: 0;
 	const profileChord = profile >= 1 && profile <= 9;
-	if (shortcut === null && !modalActionKey && !profileChord) return;
 
 	const dialog = topModalDialog();
+	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
 	if (modalActionKey) {
 		// The key can outlive the dialog that accepted it.
 		if (!event.repeat) {
@@ -1885,14 +1933,28 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 	if (shortcut !== null) {
 		event.preventDefault();
-		// The dialog's own chord closes it; the others wait until it is gone.
-		if (dialog !== null && !runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut'))) {
+		// Global shortcuts wait until SSH Ports closes, including under another dialog.
+		if (sshPortsHost.value !== undefined || (dialog !== null &&
+			!runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut')))) {
 			// A key inside the visible dialog can still belong to its own keyboard navigation.
-			if (!(event.target instanceof Element) || event.target.closest('[aria-modal="true"]') !== dialog)
+			if (portsOwnKeyboard || !(event.target instanceof Element) ||
+				event.target.closest('[aria-modal="true"]') !== dialog)
 				event.stopPropagation();
 			return;
 		}
 		runAppAction(shortcut);
+		return;
+	}
+	if (dialog !== null && !(event.target instanceof Node && dialog.contains(event.target))) {
+		event.preventDefault();
+		event.stopPropagation();
+		if (event.ctrlKey || event.altKey || event.metaKey) return;
+		if (event.key === 'Tab') {
+			tabbables(dialog).at(event.shiftKey ? -1 : 0)?.focus();
+		} else if (event.key === 'Escape' && !event.shiftKey) {
+			if (portsOwnKeyboard) closeSshPorts();
+			else if (dialog.classList.contains('settings-panel')) showSettings.value = false;
+		}
 		return;
 	}
 
@@ -1936,7 +1998,12 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 
 	// Ctrl+Shift+1..9 — spawn profile N (INV-13: skip when PTY has focus)
-	if (profileChord && !isPtyFocused() && dialog === null) {
+	if (profileChord) {
+		if (dialog !== null) {
+			event.preventDefault();
+			return;
+		}
+		if (isPtyFocused()) return;
 		// The Nth profile of this host's menu, as the dropdown lists it — not
 		// the Nth of every profile, which on Windows launched a Linux shell.
 		event.preventDefault();
@@ -1944,14 +2011,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		return;
 	}
 
-	// Inside a dialog, Esc is the dialog's: Settings' own sends the keyboard from its detail back
-	// to its menu, and closes it from there (#637).
-	if (
-		event.key === 'Escape' &&
-		showSettings.value &&
-		(dialog === null || dialog.classList.contains('settings-panel')) &&
-		!(event.target instanceof Element && event.target.closest('.settings-panel') !== null)
-	) {
+	if (event.key === 'Escape' && showSettings.value && dialog === null) {
 		showSettings.value = false;
 	}
 }
@@ -2275,6 +2335,17 @@ function onHostContextMenu(payload: { hostId: string; event: MouseEvent }): void
 		x: payload.event.clientX,
 		y: payload.event.clientY,
 	};
+}
+
+function closeSshPorts(): void {
+	const id = sshPortsHostId.value;
+	sshPortsHostId.value = null;
+	void nextTick(() => {
+		if (topModalDialog() !== null) return;
+		const badge = [...document.querySelectorAll<HTMLElement>('.badge-wrapper[data-host-id]')]
+			.find((element) => element.dataset.hostId === id);
+		(badge ?? document.querySelector<HTMLElement>('.add-host-btn'))?.focus();
+	});
 }
 
 /**

@@ -4213,7 +4213,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["Connect", "automatic recovery"] as const)(
+	it.each(["Connect", "automatic recovery", "automatic recovery with time left"] as const)(
 		"keeps its session and output when the original daemon refuses AUTH during %s (#1233)",
 		async (action) => {
 			const h = await hubWith({ daemon: true, os: "linux" });
@@ -4245,9 +4245,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 						h.ctx.reconnectTimers.has(h.host.id),
 					);
 					await saveHostDaemonPreference(h, false);
-					clock.mockReturnValue(start + 300_000);
+					if (action === "automatic recovery") clock.mockReturnValue(start + 300_000);
 					await until(
-						"the refused daemon retry settles at the deadline",
+						"the refused daemon retry settles without queuing another attempt",
 						() =>
 							h.remote.socketOpens > socketOpens &&
 							!h.ctx.reconnectAbortControllers.has(h.host.id) &&
@@ -4256,6 +4256,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				} finally {
 					clock.mockRestore();
 				}
+				expect(errorsHeard(h)).toEqual([
+					expect.objectContaining({ code: "AGENT_REFUSED_HUB", hostId: h.host.id }),
+				]);
 			}
 			expect(h.remote.socketOpens).toBe(socketOpens + 1);
 			expect(h.metaDal.getSession(sessionId)?.status).toBe("disconnected");
@@ -4747,6 +4750,23 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				await until("the hub sees the delayed end of the inventory", () => finished);
 				expect(h.ctx.metaDal.getChannel(secondId)?.status).toBe("live");
 				expect(recovering.daemonInventory).toBeUndefined();
+				if (automatic) {
+					const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 310_000);
+					try {
+						const connections = h.remote.connections;
+						h.remote.held = [channelId, secondId];
+						h.remote.holdsList = false;
+						h.remote.dropLinks();
+						await until(
+							"the loss after a soft timeout starts a fresh retry budget",
+							() =>
+								h.remote.connections === connections + 1 &&
+								agentOf(h)?.daemonInventory?.listed.has(secondId) === true,
+						);
+					} finally {
+						clock.mockRestore();
+					}
+				}
 				return;
 			}
 			h.remote.holdsList = false;
@@ -5309,6 +5329,98 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
+	it("does not renew the retry budget when SSH drops before inventory ends (#1259)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const sessionId = sessionOf(h)?.id;
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (sessionId === undefined || channelId === null) throw new Error("no daemon terminal");
+		h.remote.held = [channelId];
+		h.remote.holdsList = true;
+
+		const start = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+		try {
+			h.remote.dropLinks();
+			await until("the lost link schedules recovery", () => h.ctx.reconnectTimers.has(h.host.id));
+			clock.mockReturnValue(start + 300_000);
+			await until(
+				"the already queued retry asks for inventory",
+				() => h.remote.listStream !== null,
+			);
+			h.remote.dropLinks();
+			await until(
+				"the interrupted inventory and retry settle",
+				() => !h.ctx.agents.has(h.host.id) && !h.ctx.reconnectAbortControllers.has(h.host.id),
+			);
+
+			expect(h.remote.connections).toBe(2);
+			expect(h.ctx.reconnectTimers.has(h.host.id)).toBe(false);
+			expect(sessionOf(h)).toMatchObject({ id: sessionId, status: "disconnected" });
+			expect(h.metaDal.getChannel(channelId)).toMatchObject({ sessionId, status: "live" });
+			h.remote.holdsList = false;
+			await connected(h);
+			h.sm.handleInput(h.window.id, channelId, Buffer.from("echo after expiry\r"));
+			await until("the original shell receives input", () => h.remote.inputs.length === 1);
+			expect(h.remote.inputs).toEqual([{ channelId, text: "echo after expiry\r" }]);
+			expect(sessionOf(h)?.id).toBe(sessionId);
+			expect(h.remote.spawns).toBe(1);
+		} finally {
+			clock.mockRestore();
+			h.remote.releaseList();
+		}
+	});
+
+	it("resumes after interrupted inventory and gives a later outage its own budget (#1259)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no daemon terminal");
+		h.remote.held = [channelId];
+		h.remote.holdsList = true;
+
+		const start = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+		const timers = vi.spyOn(globalThis, "setTimeout");
+		try {
+			h.remote.dropLinks();
+			await until("the lost link schedules recovery", () => h.ctx.reconnectTimers.has(h.host.id));
+			clock.mockReturnValue(start + 60_000);
+			await until("the first retry asks for inventory", () => h.remote.listStream !== null);
+			h.remote.holdsList = false;
+			h.remote.dropLinks();
+			await until("the interrupted retry queues the next one", () =>
+				h.ctx.reconnectTimers.has(h.host.id),
+			);
+			const next = h.ctx.reconnectTimers.get(h.host.id);
+			const timerCall = timers.mock.results.findIndex((result) => result.value === next);
+			expect(timers.mock.calls[timerCall]?.[1]).toBe(2_000);
+			await until(
+				"the next retry adopts the terminal",
+				() =>
+					h.remote.connections === 3 &&
+					agentOf(h)?.daemonInventory?.listed.has(channelId) === true &&
+					!h.ctx.reconnectAbortControllers.has(h.host.id),
+			);
+
+			clock.mockReturnValue(start + 300_001);
+			h.remote.dropLinks();
+			await until(
+				"the later outage recovers after the first deadline",
+				() =>
+					h.remote.connections === 4 && agentOf(h)?.daemonInventory?.listed.has(channelId) === true,
+			);
+			h.sm.handleInput(h.window.id, channelId, Buffer.from("echo after two outages\r"));
+			await until("the original shell receives input", () => h.remote.inputs.length === 1);
+			expect(h.remote.inputs).toEqual([{ channelId, text: "echo after two outages\r" }]);
+			expect(h.remote.spawns).toBe(1);
+		} finally {
+			timers.mockRestore();
+			clock.mockRestore();
+			h.remote.releaseList();
+		}
+	});
+
 	it("runs the retry queued just before the deadline even if it wakes after it (#1233)", async () => {
 		const h = await hubWith({ daemon: true, os: "linux" });
 		await connected(h);
@@ -5672,6 +5784,34 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.remote.inputs).toEqual([{ channelId, text: "echo same channel\r" }]);
 		expect(h.remote.spawns).toBe(1);
 		expect(h.ctx.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+	});
+
+	it("discards inventory completed on a displaced automatic link (#1259)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no daemon terminal");
+		h.remote.held = [channelId];
+		h.remote.holdsList = true;
+		h.remote.dropLinks();
+		await until("the automatic recovery is reading inventory", () => h.remote.listStream !== null);
+		const stream = h.remote.listStream;
+		if (!stream) throw new Error("no inventory stream");
+		// Its empty list is followed by the daemon's displacement in the same read.
+		stream.write(
+			Buffer.concat([
+				Buffer.from(encodeFrame({ type: "CHANNEL_STATE_END", otherOwnerChannels: 0 })),
+				Buffer.from(encodeFrame({ type: "ERROR", code: "DISPLACED", message: "replaced" })),
+			]),
+		);
+		await until(
+			"the displaced recovery settles",
+			() => !h.ctx.agents.has(h.host.id) && !h.ctx.reconnectAbortControllers.has(h.host.id),
+		);
+		expect(h.remote.connections).toBe(2);
+		expect(h.ctx.reconnectTimers.has(h.host.id)).toBe(false);
+		expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
+		expect(h.remote.destroys).toEqual([]);
 	});
 
 	it("keeps a restored daemon session when Disconnect cancels Connect (#1233)", async () => {

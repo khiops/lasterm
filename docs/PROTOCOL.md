@@ -2350,8 +2350,9 @@ to local prevents opening or restarting terminals on it while the session holds 
 reconnecting, the hub reconciles the terminals when the daemon supplies its
 complete list within five seconds. An inventory timeout skips reconciliation for that
 connection. A daemon replacing lost stdio terminals becomes available after a complete inventory.
-A published daemon connection that drops while listing its terminals starts a new retry loop
-if the host is still eligible for SSH retries (#1259). See SPEC.md § 5.5.
+A published daemon link lost during an automatic retry's inventory consumes the original retry
+budget and advances the backoff. A loss after recovery finishes on a live link starts a new
+retry loop (#1259). See SPEC.md § 5.5.
 
 ### 5.4 Daemon Reconnect (Hub Restart)
 

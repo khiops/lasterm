@@ -1925,6 +1925,7 @@ export class ChannelLifecycleManager {
 	private async takeUpWhatTheDaemonLists(hostId: string, agent: AgentConnection): Promise<void> {
 		try {
 			const listed = await this.listDaemonChannels(agent);
+			if (this.ctx.agents.get(hostId) !== agent || !agent.connected) return;
 			this.takeUpListed(hostId, agent, listed);
 		} catch (stateErr) {
 			// Reachable, and it will not say what it holds. Most likely it wants a

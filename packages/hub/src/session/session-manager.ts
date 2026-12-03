@@ -209,8 +209,8 @@ class PublishedDaemonInventoryLost extends Error {
 		super("The agent connection closed while reading its terminals.");
 	}
 
-	notify(client: WsClient, hostId: string, hostAction: boolean): void {
-		if (hostAction) {
+	notify(client: WsClient, hostId: string, deduplicate: boolean): void {
+		if (deduplicate) {
 			if (this.notifiedWindows.has(client.id)) return;
 			this.notifiedWindows.add(client.id);
 		}
@@ -223,7 +223,7 @@ interface ReachHostOptions {
 	readonly daemonOnly?: { readonly onHostStored?: (() => void) | undefined };
 	readonly authorizeSshPorts?: boolean | undefined;
 	readonly resumeTerminal?: boolean | undefined;
-	readonly hostAction?: boolean;
+	readonly notifyJoinedInventoryLoss?: boolean;
 }
 /** Both phases fit before the pane's twelve-second reply deadline. */
 const ATTACH_RESPONSE_BUDGET_MS = ATTACH_RECONNECT_BUDGET_MS + ATTACH_TIMEOUT_MS;
@@ -3044,6 +3044,7 @@ export class SessionManager {
 		let failure: unknown;
 		const outcome = this.connectHost(hostId, {
 			clientId,
+			notifyJoinedInventoryLoss: false,
 			onFailure: (error) => {
 				failure = error;
 			},
@@ -3795,6 +3796,8 @@ export class SessionManager {
 			readonly resumeTerminal?: boolean;
 			/** Told why the connection was not made, when it failed (#860). */
 			readonly onFailure?: (error: unknown) => void;
+			/** Report a shared inventory-link loss to this window as a host action. */
+			readonly notifyJoinedInventoryLoss?: boolean;
 			/**
 			 * Reach the daemon already running there and nothing else, then
 			 * store Yes for the host (#701): the host menu's "Keep the agent left
@@ -3884,7 +3887,7 @@ export class SessionManager {
 				onFailure: options.onFailure,
 				authorizeSshPorts: options.authorizeSshPorts,
 				resumeTerminal: options.resumeTerminal,
-				hostAction: true,
+				notifyJoinedInventoryLoss: options.notifyJoinedInventoryLoss ?? true,
 			}),
 		};
 	}
@@ -3974,7 +3977,7 @@ export class SessionManager {
 			ended: ending,
 			done: this.reachHostOnRequest(hostId, host, options.clientId, {
 				authorizeSshPorts: true,
-				hostAction: true,
+				notifyJoinedInventoryLoss: true,
 			}),
 		};
 	}
@@ -4389,7 +4392,7 @@ export class SessionManager {
 			daemonOnly,
 			authorizeSshPorts = false,
 			resumeTerminal = false,
-			hostAction = false,
+			notifyJoinedInventoryLoss = false,
 		}: ReachHostOptions = {},
 	): Promise<boolean> {
 		let fence: QuitFence;
@@ -4420,7 +4423,7 @@ export class SessionManager {
 				} catch (err) {
 					onFailure?.(err);
 					if (
-						hostAction &&
+						notifyJoinedInventoryLoss &&
 						err instanceof PublishedDaemonInventoryLost &&
 						!inFlight.controller.signal.aborted
 					) {
@@ -4517,7 +4520,7 @@ export class SessionManager {
 			if (acq.state !== "CONNECTING") return false;
 			if (this.ctx.agents.get(hostId) !== agent || !agent.connected) {
 				const error = new PublishedDaemonInventoryLost();
-				error.notify(client, hostId, hostAction);
+				error.notify(client, hostId, typeof requester !== "object");
 				throw error;
 			}
 			if (!adopted) this.lifecycle.reAttachChannels(hostId, session.id, agent);

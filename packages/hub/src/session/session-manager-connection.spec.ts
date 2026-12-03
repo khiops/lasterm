@@ -2169,6 +2169,7 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 				expect(pending.connected).toBe(true);
 				expect(h.remote.connections).toBe(2);
 				expect(interruptOn).not.toHaveBeenCalled();
+				expect((await sendAction("connect", follower.clientId)).statusCode).toBe(202);
 			}
 
 			if (action === "reconnect") {
@@ -2226,11 +2227,15 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 				"the daemon is published and reading its inventory",
 				() => h.remote.listStream !== null && agentOf(h)?.connected === true,
 			);
+			if (first === "Connect") expect((await connect(initiator.clientId)).statusCode).toBe(202);
 			expect((await connect(follower.clientId)).statusCode).toBe(202);
 			expect((await connect(follower.clientId)).statusCode).toBe(202);
+			const uploadWindow = await connectWindow(h);
+			const upload = h.sm.connectForTransfer(h.host.id, uploadWindow.clientId);
 			h.remote.dropLinks();
 			await until("the failed acquisition settles", () => !h.ctx.acquisitions.has(h.host.id));
-			for (const window of [initiator, follower]) {
+			await expect(upload).resolves.toEqual({ connected: false, reason: "host_unreachable" });
+			for (const window of [initiator, follower, uploadWindow]) {
 				window.socket.send(encodeMessage({ type: "PING" }));
 				await until("the window's pending replies arrive", () =>
 					window.messages.some((frame) => frame.type === "PONG"),
@@ -2246,9 +2251,48 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 			expect(initiator.messages.filter((frame) => frame.type === "ERROR")).toEqual([
 				first === "Connect" ? error : { ...error, requestId },
 			]);
+			expect(uploadWindow.messages.filter((frame) => frame.type === "ERROR")).toEqual([]);
 			expect(h.remote.spawns).toBe(0);
 		},
 	);
+
+	it("cancels the first terminal open when Reconnect takes over its daemon inventory (#1260)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		h.remote.holdsList = true;
+		const opening = await connectWindow(h);
+		const reconnecting = await connectWindow(h);
+		const { api, host } = sshPortsApi(h);
+		const requestId = generateId();
+		opening.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
+		await until(
+			"the first terminal open publishes the daemon and awaits inventory",
+			() => h.remote.listStream !== null && agentOf(h)?.connected === true,
+		);
+		const previous = h.remote.listStream;
+		const response = await api.inject({
+			method: "POST",
+			url: `${host}/reconnect`,
+			payload: { client_id: reconnecting.clientId },
+		});
+		expect(response.statusCode).toBe(202);
+		await until(
+			"Reconnect reads inventory on a fresh SSH link",
+			() => h.remote.listStream !== null && h.remote.listStream !== previous,
+		);
+		h.remote.holdsList = false;
+		h.remote.releaseList();
+		await until("the replacement settles", () => !h.ctx.acquisitions.has(h.host.id));
+		opening.socket.send(encodeMessage({ type: "PING" }));
+		await until("the terminal open receives its result", () =>
+			opening.messages.some((frame) => frame.type === "PONG"),
+		);
+		expect(opening.messages.filter((frame) => frame.type === "ERROR")).toEqual([
+			expect.objectContaining({ type: "ERROR", code: "SSH_CONNECT_FAILED", requestId }),
+		]);
+		expect(sessionOf(h)?.status).toBe("active");
+		expect(h.remote.connections).toBe(2);
+		expect(h.remote.spawns).toBe(0);
+	});
 
 	it("with a daemon: a new connection, and the terminals it holds are taken up, alive", async () => {
 		const h = await hubWith({ daemon: true });

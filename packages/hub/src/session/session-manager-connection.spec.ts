@@ -4655,138 +4655,149 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["link loss", "Disconnect", "Connect timeout", "automatic timeout"] as const)(
-		"settles %s while the daemon lists held terminals (#1233)",
-		async (how) => {
-			const h = await hubWith({ daemon: true, os: "linux" });
-			await connected(h);
-			const sessionId = sessionOf(h)?.id;
-			if (sessionId === undefined) throw new Error("no session");
-			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-			const secondId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-			if (channelId === null || secondId === null) throw new Error("expected two terminals");
-			h.remote.held = [channelId, secondId];
-			const recordingId = how !== "link loss" ? await saveTerminalOutput(h, channelId) : undefined;
-			const automatic = how === "automatic timeout";
-			const incomplete = how.endsWith("timeout");
-			if (!automatic) await expireAfterRejectedReconnect(h);
-			h.remote.holdsList = true;
-			if (automatic) {
-				h.remote.dropLinks();
-				await until("the lost daemon link schedules a retry", () =>
-					h.ctx.reconnectTimers.has(h.host.id),
-				);
-				await saveHostDaemonPreference(h, false);
-			}
-			const outcome = automatic ? undefined : h.sm.connectHost(h.host.id);
-			if (outcome !== undefined && outcome.kind !== "connecting") throw new Error(outcome.kind);
-			await until("the daemon has not yet returned its list", () => h.remote.listStream !== null);
-			const partialList = h.remote.listStream;
-			const recovering = agentOf(h);
-			if (!partialList || !recovering) throw new Error("no listing stream");
-			let received = false;
-			const unknownId = generateId();
-			recovering.on("message", (frame) => {
-				if (frame.type === "AGENT_CHANNEL_STATE" && frame.channelId === unknownId) received = true;
-			});
-			partialList.write(
-				Buffer.from(
-					encodeFrame({
-						type: "AGENT_CHANNEL_STATE",
-						channelId: unknownId,
-						title: "bash",
-						pid: 4242,
-						alive: true,
-					}),
-				),
+	it.each([
+		"link loss",
+		"Disconnect",
+		"automatic Disconnect",
+		"Connect timeout",
+		"automatic timeout",
+	] as const)("settles %s while the daemon lists held terminals (#1233)", async (how) => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const sessionId = sessionOf(h)?.id;
+		if (sessionId === undefined) throw new Error("no session");
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		const secondId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null || secondId === null) throw new Error("expected two terminals");
+		h.remote.held = [channelId, secondId];
+		const recordingId = how !== "link loss" ? await saveTerminalOutput(h, channelId) : undefined;
+		const automatic = how.startsWith("automatic");
+		const disconnected = how.endsWith("Disconnect");
+		const incomplete = how.endsWith("timeout");
+		if (!automatic) await expireAfterRejectedReconnect(h);
+		h.remote.holdsList = true;
+		if (automatic) {
+			h.remote.dropLinks();
+			await until("the lost daemon link schedules a retry", () =>
+				h.ctx.reconnectTimers.has(h.host.id),
 			);
-			await until("the hub receives the first inventory entry", () => received);
-			if (how === "link loss") h.remote.dropLinks();
-			if (how === "Disconnect")
-				expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
-			const heardAfterInterruption = h.heard.length;
-			if (outcome === undefined) {
-				await until(
-					"the automatic inventory attempt settles",
-					() => !h.ctx.reconnectAbortControllers.has(h.host.id),
-				);
-			} else {
-				await expect(outcome.done).resolves.toBe(incomplete);
-			}
-			expect(h.metaDal.getSession(sessionId)?.status).toBe(incomplete ? "active" : "disconnected");
-			if (how === "Disconnect") {
-				expect(h.heard.slice(heardAfterInterruption)).not.toContainEqual(
-					expect.objectContaining({ type: "SESSION_STATE", sessionId }),
-				);
-				if (recordingId === undefined) throw new Error("missing recording");
-				expectSavedOutput(h, channelId, recordingId);
-				expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
-			}
-			expect(h.ctx.acquisitions.has(h.host.id)).toBe(false);
-			expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
+			await saveHostDaemonPreference(h, false);
+		}
+		const outcome = automatic ? undefined : h.sm.connectHost(h.host.id);
+		if (outcome !== undefined && outcome.kind !== "connecting") throw new Error(outcome.kind);
+		await until("the daemon has not yet returned its list", () => h.remote.listStream !== null);
+		const partialList = h.remote.listStream;
+		const recovering = agentOf(h);
+		if (!partialList || !recovering) throw new Error("no listing stream");
+		let received = false;
+		const unknownId = generateId();
+		recovering.on("message", (frame) => {
+			if (frame.type === "AGENT_CHANNEL_STATE" && frame.channelId === unknownId) received = true;
+		});
+		partialList.write(
+			Buffer.from(
+				encodeFrame({
+					type: "AGENT_CHANNEL_STATE",
+					channelId: unknownId,
+					title: "bash",
+					pid: 4242,
+					alive: true,
+				}),
+			),
+		);
+		await until("the hub receives the first inventory entry", () => received);
+		if (how === "link loss") h.remote.dropLinks();
+		if (disconnected) {
+			let closed = false;
+			recovering.on("close", () => {
+				closed = true;
+			});
+			expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
+			await until("Disconnect closes the interrupted inventory link", () => closed);
+		}
+		const heardAfterInterruption = h.heard.length;
+		if (outcome === undefined) {
+			await until(
+				"the automatic inventory attempt settles",
+				() => !h.ctx.reconnectAbortControllers.has(h.host.id),
+			);
+		} else {
+			await expect(outcome.done).resolves.toBe(incomplete);
+		}
+		expect(h.metaDal.getSession(sessionId)?.status).toBe(incomplete ? "active" : "disconnected");
+		if (disconnected) {
+			expect(h.ctx.reconnectTimers.has(h.host.id)).toBe(false);
+			expect(h.heard.slice(heardAfterInterruption)).not.toContainEqual(
+				expect.objectContaining({ type: "SESSION_STATE", sessionId }),
+			);
+			if (recordingId === undefined) throw new Error("missing recording");
+			expectSavedOutput(h, channelId, recordingId);
+			expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
+		}
+		expect(h.ctx.acquisitions.has(h.host.id)).toBe(false);
+		expect(h.ctx.metaDal.getChannel(channelId)?.status).toBe("live");
+		expect(h.ctx.metaDal.getChannel(secondId)?.status).toBe("live");
+		expect(h.remote.destroys).toEqual([]);
+		if (how === "link loss") {
+			expect(errorsHeard(h)).toContainEqual(
+				expect.objectContaining({
+					code: "SSH_CONNECT_FAILED",
+					hostId: h.host.id,
+					message: "The agent connection closed while reading its terminals.",
+				}),
+			);
+		}
+		if (incomplete) {
+			expect(h.remote.spawns).toBe(2);
+			expect(sessionOf(h)?.id).toBe(sessionId);
+			if (automatic) expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+			if (recordingId === undefined) throw new Error("missing recording");
+			expectSavedOutput(h, channelId, recordingId);
+			let finished = false;
+			recovering.on("message", (frame) => {
+				if (frame.type === "CHANNEL_STATE_END") finished = true;
+			});
+			h.remote.held = [channelId];
+			h.remote.releaseList();
+			await until("the hub sees the delayed end of the inventory", () => finished);
 			expect(h.ctx.metaDal.getChannel(secondId)?.status).toBe("live");
-			expect(h.remote.destroys).toEqual([]);
-			if (how === "link loss") {
-				expect(errorsHeard(h)).toContainEqual(
-					expect.objectContaining({
-						code: "SSH_CONNECT_FAILED",
-						hostId: h.host.id,
-						message: "The agent connection closed while reading its terminals.",
-					}),
-				);
-			}
-			if (incomplete) {
-				expect(h.remote.spawns).toBe(2);
-				expect(sessionOf(h)?.id).toBe(sessionId);
-				if (automatic) expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
-				if (recordingId === undefined) throw new Error("missing recording");
-				expectSavedOutput(h, channelId, recordingId);
-				let finished = false;
-				recovering.on("message", (frame) => {
-					if (frame.type === "CHANNEL_STATE_END") finished = true;
-				});
-				h.remote.held = [channelId];
-				h.remote.releaseList();
-				await until("the hub sees the delayed end of the inventory", () => finished);
-				expect(h.ctx.metaDal.getChannel(secondId)?.status).toBe("live");
-				expect(recovering.daemonInventory).toBeUndefined();
-				if (automatic) {
-					const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 310_000);
-					try {
-						const connections = h.remote.connections;
-						h.remote.held = [channelId, secondId];
-						h.remote.holdsList = false;
-						h.remote.dropLinks();
-						await until(
-							"the loss after a soft timeout starts a fresh retry budget",
-							() =>
-								h.remote.connections === connections + 1 &&
-								agentOf(h)?.daemonInventory?.listed.has(secondId) === true,
-						);
-					} finally {
-						clock.mockRestore();
-					}
+			expect(recovering.daemonInventory).toBeUndefined();
+			if (automatic) {
+				const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 310_000);
+				try {
+					const connections = h.remote.connections;
+					h.remote.held = [channelId, secondId];
+					h.remote.holdsList = false;
+					h.remote.dropLinks();
+					await until(
+						"the loss after a soft timeout starts a fresh retry budget",
+						() =>
+							h.remote.connections === connections + 1 &&
+							agentOf(h)?.daemonInventory?.listed.has(secondId) === true,
+					);
+				} finally {
+					clock.mockRestore();
 				}
-				return;
 			}
-			h.remote.holdsList = false;
-			await connected(h);
-			expect(h.ctx.channels.get(channelId)?.status).toBe("live");
-			expect(h.ctx.channels.get(secondId)?.status).toBe("live");
-			if (recordingId !== undefined) {
-				h.remote.echoHeldInput = true;
-				h.sm.handleInput(h.window.id, channelId, Buffer.from("recorded after cancelled inventory"));
-				await until(
-					"the same recording receives output after recovery",
-					() =>
-						h.sm.recorder
-							.exportPart(recordingId)
-							?.body.includes("recorded after cancelled inventory") === true,
-				);
-				expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
-			}
-		},
-	);
+			return;
+		}
+		h.remote.holdsList = false;
+		await connected(h);
+		expect(h.ctx.channels.get(channelId)?.status).toBe("live");
+		expect(h.ctx.channels.get(secondId)?.status).toBe("live");
+		if (recordingId !== undefined) {
+			h.remote.echoHeldInput = true;
+			h.sm.handleInput(h.window.id, channelId, Buffer.from("recorded after cancelled inventory"));
+			await until(
+				"the same recording receives output after recovery",
+				() =>
+					h.sm.recorder
+						.exportPart(recordingId)
+						?.body.includes("recorded after cancelled inventory") === true,
+			);
+			expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
+		}
+	});
 
 	it("detects Windows again without deploying when the saved OS is cleared (#1233)", async () => {
 		const h = await hubWith({ daemon: true, os: "windows", strictWindows: true });
@@ -5405,6 +5416,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 
 			clock.mockReturnValue(start + 300_001);
 			h.remote.dropLinks();
+			await until("the later outage queues its first retry", () =>
+				h.ctx.reconnectTimers.has(h.host.id),
+			);
+			const first = h.ctx.reconnectTimers.get(h.host.id);
+			const firstTimer = timers.mock.results.findIndex((result) => result.value === first);
+			expect(timers.mock.calls[firstTimer]?.[1]).toBe(1_000);
 			await until(
 				"the later outage recovers after the first deadline",
 				() =>

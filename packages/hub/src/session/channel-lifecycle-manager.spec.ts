@@ -1037,13 +1037,15 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 	}
 
 	it("reconciles with what a daemon reports, and says it was one", async () => {
-		const { lifecycle, reconcile } = harness();
+		const { ctx, lifecycle, reconcile } = harness();
 		const states = [{ type: "AGENT_CHANNEL_STATE", channelId: "ch-1", alive: true }];
 		const agent = {
+			connected: true,
 			usedRemoteDaemon: true,
 			send: vi.fn(),
 			waitForChannelState: vi.fn().mockResolvedValue(states),
 		};
+		ctx.agents.set("host-1", agent as never);
 
 		expect(await lifecycle.adoptWhatTheDaemonHolds("host-1", agent as never)).toBe(true);
 		expect(reconcile).toHaveBeenCalledWith("host-1", states, agent, expect.any(Number));
@@ -1054,6 +1056,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 	it("says when it asked, before asking", async () => {
 		const { ctx, lifecycle, reconcile } = harness();
 		const agent = {
+			connected: true,
 			usedRemoteDaemon: true,
 			send: vi.fn(),
 			waitForChannelState: vi.fn(() => {
@@ -1062,6 +1065,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 				return Promise.resolve([]);
 			}),
 		};
+		ctx.agents.set("host-1", agent as never);
 
 		await lifecycle.adoptWhatTheDaemonHolds("host-1", agent as never);
 
@@ -1076,6 +1080,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 			return {
 				order,
 				agent: {
+					connected: true,
 					usedRemoteDaemon: true,
 					otherOwnerChannels: undefined as number | undefined,
 					send: vi.fn((msg: ProtocolMessage) => order.push(`send ${msg.type}`)),

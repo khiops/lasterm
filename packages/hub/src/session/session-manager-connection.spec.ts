@@ -3933,102 +3933,122 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["never", "once", "until after Open", "until a same-ID start"] as const)(
-		"saves a terminal's end when an inventory write fails %s (#1262)",
-		async (outage) => {
-			const h = await hubWith({ daemon: true, stored: false, os: "linux" });
-			expect((await connected(h)).reachedThrough).toBe("stdio");
-			const old = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-			if (!old) throw new Error("no stdio terminal");
-			const other = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
-			if (!other) throw new Error("no second stdio terminal");
-			await leaveStdioDisconnected(h);
-			await saveHostDaemonPreference(h, true);
-			const window = await connectWindow(h);
-			const writeStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
-			let writesAvailable = outage === "never";
-			const denied = vi.fn();
-			const storage = vi
-				.spyOn(h.ctx.metaDal, "updateChannelStatus")
-				.mockImplementation((id, status, ...end) => {
-					const held = id === old || (outage === "until a same-ID start" && id === other);
-					if (held && status === "dead" && !writesAvailable) {
-						denied();
-						if (outage === "once") writesAvailable = true;
-						throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
-					}
-					writeStatus(id, status, ...end);
-				});
-			try {
-				const requestId = generateId();
-				window.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
-				if (outage !== "never") {
-					await vi.waitFor(() => expect(denied).toHaveBeenCalled());
+	it.each([
+		"never",
+		"once",
+		"until after Open",
+		"until a same-ID start",
+		"until a same-ID restart acknowledges",
+	] as const)("saves a terminal's end when an inventory write fails %s (#1262)", async (outage) => {
+		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+		expect((await connected(h)).reachedThrough).toBe("stdio");
+		const old = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!old) throw new Error("no stdio terminal");
+		const other = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!other) throw new Error("no second stdio terminal");
+		await leaveStdioDisconnected(h);
+		await saveHostDaemonPreference(h, true);
+		const window = await connectWindow(h);
+		const writeStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+		const replacesOld =
+			outage === "until a same-ID start" || outage === "until a same-ID restart acknowledges";
+		let writesAvailable = outage === "never";
+		const denied = vi.fn();
+		const storage = vi
+			.spyOn(h.ctx.metaDal, "updateChannelStatus")
+			.mockImplementation((id, status, ...end) => {
+				const held = id === old || (replacesOld && id === other);
+				if (held && status === "dead" && !writesAvailable) {
+					denied();
+					if (outage === "once") writesAvailable = true;
+					throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
 				}
-				const reply = () =>
-					window.messages.find(
-						(frame) =>
-							(frame.type === "SPAWN_OK" || frame.type === "ERROR") &&
-							frame.requestId === requestId,
-					);
-				await vi.waitFor(
-					() =>
-						expect(reply(), `Old terminal is ${h.metaDal.getChannel(old)?.status}`).toMatchObject({
-							type: "SPAWN_OK",
-						}),
-					{ timeout: 5000 },
+				writeStatus(id, status, ...end);
+			});
+		try {
+			const requestId = generateId();
+			window.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
+			if (outage !== "never") {
+				await vi.waitFor(() => expect(denied).toHaveBeenCalled());
+			}
+			const reply = () =>
+				window.messages.find(
+					(frame) =>
+						(frame.type === "SPAWN_OK" || frame.type === "ERROR") && frame.requestId === requestId,
 				);
-				const opened = reply();
-				if (opened?.type !== "SPAWN_OK") throw new Error("no reply to Open");
-				const fresh = opened.channelId;
-				expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
-				if (outage === "until after Open" || outage === "until a same-ID start") {
-					expect(h.metaDal.getChannel(old)?.status).toBe("live");
-				}
-				if (outage === "until a same-ID start") {
+			await vi.waitFor(
+				() =>
+					expect(reply(), `Old terminal is ${h.metaDal.getChannel(old)?.status}`).toMatchObject({
+						type: "SPAWN_OK",
+					}),
+				{ timeout: 5000 },
+			);
+			const opened = reply();
+			if (opened?.type !== "SPAWN_OK") throw new Error("no reply to Open");
+			const fresh = opened.channelId;
+			expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+			if (outage === "until after Open" || replacesOld) {
+				expect(h.metaDal.getChannel(old)?.status).toBe("live");
+			}
+			if (replacesOld) {
+				if (outage === "until a same-ID restart acknowledges") {
+					const titleWrite = vi
+						.spyOn(h.ctx.metaDal, "clearRunTitles")
+						.mockImplementationOnce(() => {
+							throw Object.assign(new Error("saving the title failed"), { code: "SQLITE_IOERR" });
+						});
+					try {
+						await expect(h.sm.restartChannel(old, h.window.id)).rejects.toThrow(
+							"saving the title failed",
+						);
+						expect(titleWrite).toHaveBeenCalledWith(old);
+					} finally {
+						titleWrite.mockRestore();
+					}
+				} else {
 					const reused = await h.sm.handleSpawn(h.window.id, {
 						type: "SPAWN",
 						hostId: h.host.id,
 						reuseChannelId: old,
 					});
 					expect(reused).toBe(old);
-					writesAvailable = true;
-					// The other denied write succeeding witnesses a real retry
-					// tick after the replacement has been committed.
-					await vi.waitFor(() => expect(h.metaDal.getChannel(other)?.status).toBe("dead"), {
-						timeout: 5000,
-					});
-					expect(h.metaDal.getChannel(old)?.status).toBe("live");
-					expect(window.messages).not.toContainEqual(
-						expect.objectContaining({ type: "CHANNEL_STATE", channelId: old, status: "dead" }),
-					);
-					expect(h.remote.destroys).toEqual([]);
-					return;
 				}
-				expect(h.metaDal.getChannel(other)?.status).toBe("dead");
 				writesAvailable = true;
-				await vi.waitFor(() => expect(h.metaDal.getChannel(old)?.status).toBe("dead"), {
+				// The other denied write succeeding witnesses a real retry
+				// tick after the replacement has been committed.
+				await vi.waitFor(() => expect(h.metaDal.getChannel(other)?.status).toBe("dead"), {
 					timeout: 5000,
 				});
-				const endId = h.metaDal.getChannel(old)?.endId;
-				expect(endId).toEqual(expect.any(String));
-				await vi.waitFor(() =>
-					expect(window.messages).toContainEqual(
-						expect.objectContaining({
-							type: "CHANNEL_STATE",
-							channelId: old,
-							status: "dead",
-							endId,
-						}),
-					),
+				expect(h.metaDal.getChannel(old)?.status).toBe("live");
+				expect(window.messages).not.toContainEqual(
+					expect.objectContaining({ type: "CHANNEL_STATE", channelId: old, status: "dead" }),
 				);
-				expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
 				expect(h.remote.destroys).toEqual([]);
-			} finally {
-				storage.mockRestore();
+				return;
 			}
-		},
-	);
+			expect(h.metaDal.getChannel(other)?.status).toBe("dead");
+			writesAvailable = true;
+			await vi.waitFor(() => expect(h.metaDal.getChannel(old)?.status).toBe("dead"), {
+				timeout: 5000,
+			});
+			const endId = h.metaDal.getChannel(old)?.endId;
+			expect(endId).toEqual(expect.any(String));
+			await vi.waitFor(() =>
+				expect(window.messages).toContainEqual(
+					expect.objectContaining({
+						type: "CHANNEL_STATE",
+						channelId: old,
+						status: "dead",
+						endId,
+					}),
+				),
+			);
+			expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+			expect(h.remote.destroys).toEqual([]);
+		} finally {
+			storage.mockRestore();
+		}
+	});
 
 	it.each(["inventory times out", "AUTH is refused"] as const)(
 		"answers a WebSocket Open when automatic recovery fails because %s (#1233)",

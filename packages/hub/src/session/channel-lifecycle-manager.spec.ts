@@ -958,7 +958,7 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 			vi.runOnlyPendingTimers();
 			expect(statusCalls).toEqual([{ channelId: id, sessionId: CURRENT_SESSION, status: "dead" }]);
 			expect(ctx.channels.has(id)).toBe(false);
-			lifecycle.cancelInventoryEndRetries();
+			lifecycle.stopInventoryEndRetries();
 		});
 
 		it.each(["deleted", "explicitly killed", "shutdown"] as const)(
@@ -970,11 +970,38 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 				const { lifecycle, statusCalls } = denyFirstEnd(recorded);
 				if (action === "deleted") delete recorded[id];
 				if (action === "explicitly killed") recorded[id] = { status: "dead", endReason: "killed" };
-				if (action === "shutdown") lifecycle.cancelInventoryEndRetries();
+				if (action === "shutdown") lifecycle.stopInventoryEndRetries();
 				vi.runOnlyPendingTimers();
 				expect(statusCalls).toEqual([]);
 			},
 		);
+
+		it("keeps the explicit stop reason if the agent stops before the write recovers", () => {
+			const { lifecycle, broadcaster } = denyFirstEnd();
+			lifecycle.endChannelsOfStoppedAgent(HOST);
+			vi.runOnlyPendingTimers();
+			expect(broadcaster.updateChannelStatus).toHaveBeenLastCalledWith(
+				id,
+				CURRENT_SESSION,
+				"dead",
+				undefined,
+				"stopped",
+			);
+		});
+
+		it("does not start a new retry for an inventory that finishes after retries stop", () => {
+			const { lifecycle, broadcaster, ctx, agent } = denyFirstEnd();
+			lifecycle.stopInventoryEndRetries();
+			const channel = ctx.channels.get(id);
+			if (!channel) throw new Error("no tracked terminal");
+			channel.status = "live";
+			broadcaster.updateChannelStatus.mockImplementationOnce(() => {
+				throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+			});
+			expect(() => lifecycle.reconcileChannelState(HOST, [], agent, 20)).toThrow("disk I/O error");
+			vi.runOnlyPendingTimers();
+			expect(broadcaster.updateChannelStatus).toHaveBeenCalledTimes(2);
+		});
 	});
 
 	// The list is of what the daemon held when it was asked. The agent is the

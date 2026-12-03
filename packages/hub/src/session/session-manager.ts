@@ -777,7 +777,7 @@ export class SessionManager {
 		this.transfers?.saveNow?.();
 		this.ctx.quitState = "QUITTING";
 		this.ctx.quitEpoch++;
-		this.lifecycle.cancelInventoryEndRetries();
+		this.lifecycle.stopInventoryEndRetries();
 		Acq.shutdownAll(this.ctx);
 		for (const timer of this.ctx.reconnectTimers.values()) clearTimeout(timer);
 		this.ctx.reconnectTimers.clear();
@@ -794,7 +794,7 @@ export class SessionManager {
 	}
 
 	async shutdown(): Promise<void> {
-		this.lifecycle.cancelInventoryEndRetries();
+		this.lifecycle.stopInventoryEndRetries();
 		// Abort all in-flight acquisitions before awaiting agent close so no
 		// connect/start continuation can outlive a slow agent teardown.
 		Acq.shutdownAll(this.ctx);

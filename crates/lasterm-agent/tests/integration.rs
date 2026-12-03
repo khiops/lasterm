@@ -7,7 +7,7 @@
 /// All reads use `tokio::time::timeout` to prevent test hangs.
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 // ---------------------------------------------------------------------------
@@ -666,9 +666,13 @@ impl StopFixture {
 
     /// Run `--stop`: whether it exited 0, and the word it printed.
     async fn stop(&self) -> (bool, String) {
-        let output = self.agent("--stop").output().await.expect("run stop mode");
+        let output = self.stop_output().await;
         let said = String::from_utf8(output.stdout).expect("stop output is UTF-8");
         (output.status.success(), said.trim().to_owned())
+    }
+
+    async fn stop_output(&self) -> std::process::Output {
+        self.agent("--stop").output().await.expect("run stop mode")
     }
 
     /// The daemon's live identity record, once it is published.
@@ -776,7 +780,15 @@ async fn deploy_renamed_daemon_binary_remains_stoppable() {
     std::fs::copy(env!("CARGO_BIN_EXE_lasterm-agent"), &installed)
         .expect("install the replacement daemon binary");
 
-    assert_eq!(fixture.stop().await, (true, "stopped".to_owned()));
+    let output = fixture.stop_output().await;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        (output.status.success(), stdout.trim()),
+        (true, "stopped"),
+        "stop after image rename: status {}, stdout {stdout:?}, stderr {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     let _ = daemon.wait().await.expect("wait stopped daemon");
     assert!(!record.exists(), "a stopped daemon leaves no live record");
 
@@ -1839,17 +1851,29 @@ async fn relay_waits_for_a_late_listener() {
 #[tokio::test]
 async fn relay_wait_gives_up() {
     let fixture = StopFixture::new("relay-gives-up");
-    let started = std::time::Instant::now();
-    let relay = spawn_relay(&fixture, &["--wait", "500"]);
-    let (status, stderr, _) = relay_end(relay, Duration::from_secs(10)).await;
-    assert_eq!(status, 3, "{stderr:?}");
-    // 0.56 s alone; 2.07 s once beside the whole suite's processes on Windows.
-    // The bound is for a relay that never gives up, not for its start-up.
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
-    );
+    let overall = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut relay = spawn_relay(&fixture, &["--wait", "500"]);
+    let mut lines = BufReader::new(relay.stderr.take().expect("relay stderr")).lines();
+    let start = tokio::time::timeout_at(overall, lines.next_line())
+        .await
+        .expect("relay did not start in time")
+        .expect("read relay start");
+    assert_eq!(start.as_deref(), Some("lasterm-attach: start"));
+
+    // Measure the retry from its start marker. Process startup shares the
+    // overall deadline but does not count towards these five seconds.
+    let expires = overall.min(tokio::time::Instant::now() + Duration::from_secs(5));
+    let outcome = tokio::time::timeout_at(expires, lines.next_line())
+        .await
+        .expect("relay never reported its retry outcome")
+        .expect("read relay outcome");
+    assert_eq!(outcome.as_deref(), Some("lasterm-attach: nothing-listens"));
+    let output = tokio::time::timeout_at(expires, relay.wait_with_output())
+        .await
+        .expect("relay did not exit after its outcome")
+        .expect("relay output");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);

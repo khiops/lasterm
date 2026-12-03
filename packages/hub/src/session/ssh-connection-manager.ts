@@ -28,6 +28,7 @@ import {
 	judgeAgainstKnownHosts,
 	readUserKnownHosts,
 } from "../ssh/known-hosts.js";
+import type { AgentConnection } from "./agent-connection.js";
 import type { AgentConnectionManager } from "./agent-connection-manager.js";
 import { type BinaryVerifyPromptFn, getBinaryCacheDir } from "./agent-deployer.js";
 import { computeTargetStatus } from "./agent-status.js";
@@ -93,6 +94,12 @@ type PendingPromptEntry =
 	SharedSessionContext["pendingPrompts"] extends Map<string, infer P> ? P : never;
 
 export class SshConnectionManager {
+	/** A published daemon still finishing an automatic attempt keeps that attempt's budget. */
+	private readonly inventoryRetry = new WeakMap<
+		AgentConnection,
+		{ readonly startTime: number; readonly attemptIndex: number; linkLost: boolean }
+	>();
+
 	constructor(
 		private readonly ctx: SharedSessionContext,
 		private readonly broadcaster: StateBroadcaster,
@@ -497,6 +504,17 @@ export class SshConnectionManager {
 		}
 	}
 
+	scheduleReconnectAfterClose(hostId: string, sessionId: string, agent: AgentConnection): void {
+		const retry = this.inventoryRetry.get(agent);
+		if (retry === undefined) {
+			this.scheduleReconnect(hostId, sessionId, 0, Date.now());
+			return;
+		}
+		retry.linkLost = true;
+		this.inventoryRetry.delete(agent);
+		this.scheduleReconnect(hostId, sessionId, retry.attemptIndex + 1, retry.startTime);
+	}
+
 	scheduleReconnect(
 		hostId: string,
 		sessionId: string,
@@ -555,6 +573,7 @@ export class SshConnectionManager {
 			if (existingAc) existingAc.abort();
 			const ac = new AbortController();
 			this.ctx.reconnectAbortControllers.set(hostId, ac);
+			const retry = { startTime, attemptIndex, linkLost: false };
 
 			try {
 				const binaryCache = getBinaryCacheDir();
@@ -646,6 +665,7 @@ export class SshConnectionManager {
 					return;
 				}
 
+				if (sshAgent.usedRemoteDaemon) this.inventoryRetry.set(sshAgent, retry);
 				const finishing = this.agentMgr.finishSshConnection(
 					host,
 					sessionId,
@@ -658,13 +678,19 @@ export class SshConnectionManager {
 
 				// A daemon still holds its terminals: take them up as they are. Only
 				// an agent this connection started has nothing, and gets them again.
-				if (!(await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent))) {
+				const adopted = await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent);
+				// The daemon channel can close before the SSH client emits its close.
+				// Keep the budget available to that event until recovery finishes on a live link.
+				if (ac.signal.aborted || !sshAgent.connected || this.ctx.agents.get(hostId) !== sshAgent)
+					return;
+				this.inventoryRetry.delete(sshAgent);
+				if (!adopted) {
 					this.lifecycle.reAttachChannels(hostId, sessionId, sshAgent);
 				}
-				if (!ac.signal.aborted) this.connectionAccepted(hostId, sshAgent);
+				this.connectionAccepted(hostId, sshAgent);
 			} catch {
 				// If the attempt was aborted by closeSession(), do nothing — session is already closed.
-				if (ac.signal.aborted) return;
+				if (ac.signal.aborted || retry.linkLost) return;
 
 				const nextElapsed = Date.now() - startTime;
 				if (nextElapsed >= RECONNECT_TIMEOUT_MS) {

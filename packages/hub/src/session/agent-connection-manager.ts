@@ -650,7 +650,7 @@ export class AgentConnectionManager {
 			) {
 				this.announceDisconnected(hostId, session.id);
 				if (host?.type === "ssh" && !this.ctx.stoppingAgents.has(hostId)) {
-					this.sshMgr.scheduleReconnect(hostId, session.id, 0, Date.now());
+					this.sshMgr.scheduleReconnectAfterClose(hostId, session.id, agent);
 				}
 			} else {
 				this.warmRestartLocal(hostId, session.id).catch(() => {

@@ -929,13 +929,13 @@ async function onReconnect(): Promise<void> {
 }
 
 /**
- * A banner click can ask for SSH approval in this window. Connect a detached
- * SSH host through the interactive route before attaching to its terminal.
+ * A banner click can ask for SSH approval in this window. The host Connect
+ * route can reuse a live agent or ask for approval if the host is unreachable.
+ * A cached attach can leave the host status looking live.
  */
 async function onReconnectClicked(): Promise<void> {
 	const hostId = paneHostId.value;
-	if (hostId !== undefined && (hostsStore.isDisconnectedByUser(hostId) ||
-		(paneHost.value?.type === 'ssh' && !hostsStore.isHostConnected(hostId)))) {
+	if (hostId !== undefined && (paneHost.value?.type === 'ssh' || hostsStore.isDisconnectedByUser(hostId))) {
 		try {
 			const answer = await hostsStore.connectHost(hostId, { resumeTerminal: true });
 			if (!answer.ok) {

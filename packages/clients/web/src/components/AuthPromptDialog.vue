@@ -90,22 +90,24 @@ const inputPlaceholder = computed(() => {
 	}
 });
 
-watch(
-	prompt,
-	(newPrompt) => {
-		if (newPrompt) {
-			inputValue.value = "";
-			nextTick(() => {
-				if (canFocus()) inputRef.value?.focus();
-			});
-		}
-	},
-	{ immediate: true },
-);
-
 function canFocus(): boolean {
 	return props.canFocus?.() !== false;
 }
+
+watch(prompt, () => {
+	inputValue.value = "";
+});
+
+watch(
+	() => (canFocus() ? prompt.value : null),
+	(current) => {
+		if (!current) return;
+		void nextTick(() => {
+			if (canFocus() && prompt.value === current) inputRef.value?.focus();
+		});
+	},
+	{ immediate: true },
+);
 
 function promptIdFromEvent(event: Event): string | undefined {
 	return (event.currentTarget as HTMLElement | null)?.dataset.promptId;

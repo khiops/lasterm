@@ -2733,8 +2733,23 @@ it("gives the keyboard to the host-key decision that covers SSH Ports", async ()
 	expect(document.activeElement).toBe(trust);
 	expect((await press("Tab")).defaultPrevented).toBe(true);
 	expect(document.activeElement).toBe(fingerprint);
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: BRAVO.id,
+		fingerprint: "SHA256:other",
+		algorithm: "ssh-ed25519",
+		promptId: "ssh-host-key-other",
+		firstConnect: true,
+	});
+	await click("Reject");
+	expect(document.activeElement).toBe(button("Reject"));
+	expect(hub.frames("HOST_VERIFY_RESPONSE")).toHaveLength(1);
+	expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	expect(hub.frames("HOST_VERIFY_RESPONSE")).toHaveLength(1);
 	await click("Reject");
 	expect(document.activeElement).toBe(add);
+	expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	expect((await press("Enter")).defaultPrevented).toBe(false);
 });
 
 it.each([
@@ -2957,6 +2972,31 @@ it("keeps a native close request pending while the SSH password prompt has focus
 	expect(closeDialog()).toBeNull();
 	expect(document.activeElement).toBe(portsControl);
 
+	await click("Close", ports);
+	askForPassword("password-beneath-expired-close");
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: ALPHA.id,
+		fingerprint: "SHA256:before-expiry",
+		algorithm: "ssh-ed25519",
+		promptId: "ssh-key-before-expiry",
+		firstConnect: true,
+	});
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 45 } });
+	await settle();
+	const waitingPassword = document.querySelector<HTMLElement>('.apd-card input[type="password"]');
+	expect(waitingPassword).not.toBeNull();
+	expect(document.activeElement).toBe(button("Reject"));
+	expire({ event: "desktop-close-expired", id: 0, payload: { attemptId: 45 } });
+	await settle();
+	expect(document.activeElement).toBe(button("Reject"));
+	await click("Reject");
+	expect(document.activeElement).toBe(waitingPassword);
+	await press("Escape");
+	expect(closeDialog()).toBeNull();
+
+	await rightClick(badge);
+	await click("SSH Ports…");
 	const hubExit = listeners.get("hub-exited");
 	if (!hubExit) throw new Error("Missing native hub exit listener.");
 	hubExit({ event: "hub-exited", id: 0, payload: { code: 1 } });

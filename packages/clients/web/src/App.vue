@@ -1934,6 +1934,12 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
 	const foreground = foregroundDialog.value;
 	if (foreground !== null) {
+		// Holding Enter must not activate another control when a prompt hands over focus.
+		if (event.key === 'Enter' && event.repeat) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
 		const dialog = document.querySelector<HTMLElement>(foreground.selector);
 		if (!(event.target instanceof Node && dialog?.contains(event.target))) {
 			event.stopPropagation();
@@ -2344,7 +2350,7 @@ function sshPortsCanFocus(): boolean {
 }
 
 function authPromptCanFocus(): boolean {
-	return foregroundAllowsFocus('.apd-backdrop');
+	return blockingPrompt.value?.selector === '.apd-backdrop';
 }
 
 function foregroundAllowsFocus(selector: string): boolean {

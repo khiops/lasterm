@@ -68,6 +68,7 @@ import {
 import type { StateBroadcaster } from "./state-broadcaster.js";
 
 const SPAWN_TIMEOUT_MS = 10_000;
+const INVENTORY_END_RETRY_MS = 1_000;
 export const HOST_NOT_FOUND_MESSAGE = "That host is no longer in this hub's list.";
 
 export class SshDaemonInventoryError extends Error {
@@ -79,6 +80,15 @@ export class SshDaemonInventoryError extends Error {
 interface DaemonChannelList {
 	readonly states: AgentChannelStateMessage[];
 	readonly askedAt: number;
+}
+
+function isSqliteError(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		typeof error.code === "string" &&
+		error.code.startsWith("SQLITE_")
+	);
 }
 
 interface RestartSpawnResult {
@@ -153,6 +163,13 @@ export class ChannelLifecycleManager {
 	private readonly adoptions = new Map<string, Promise<void>>();
 	// Null marks a prepared inventory already applied by automatic recovery.
 	private readonly verifiedDaemonLists = new WeakMap<AgentConnection, DaemonChannelList | null>();
+	/** Ends already judged by inventory but not yet saved and announced. */
+	private readonly pendingInventoryEnds = new Map<
+		string,
+		{ sessionId: string; askedAt: number; endReason?: ChannelEndReason; needsInventory?: true }
+	>();
+	private inventoryEndTimer: ReturnType<typeof setTimeout> | undefined;
+	private inventoryEndRetriesStopped = false;
 
 	constructor(
 		private readonly ctx: SharedSessionContext,
@@ -230,6 +247,7 @@ export class ChannelLifecycleManager {
 				// quit itself.
 				endReason ?? (this.ctx.stoppingAgents.has(hostId) ? "stopped" : undefined),
 			);
+			this.pendingInventoryEnds.delete(exitMsg.channelId);
 		}
 		this.ctx.scheduler.untrackChannel(exitMsg.channelId);
 		this.ctx.chunker.untrackChannel(exitMsg.channelId);
@@ -458,6 +476,7 @@ export class ChannelLifecycleManager {
 				// Unanswered, the terminal may still start: what the daemon holds is
 				// no longer known, and no stop is decided on it (#701).
 				agent.daemonInventory = undefined;
+				this.awaitInventoryAfterStartTimeout(reuseChannelId);
 				// The connection it went over went down meanwhile: the host is away,
 				// which says nothing about the terminal (#605).
 				const hostStatus = hostAwayDuringSpawn(this.ctx, hostId, agent);
@@ -506,6 +525,7 @@ export class ChannelLifecycleManager {
 					// is the session it now belongs to, which is a new one whenever
 					// the hub has been restarted since it died.
 					if (reuseChannelId !== undefined && reuseChannelId === channelId) {
+						this.pendingInventoryEnds.delete(channelId);
 						if (!this.ctx.metaDal.reviveChannel(channelId, session.id, cols, rows)) {
 							// Its row went while the agent started it: a terminal with no
 							// row is one no window can list or reach. It is ended there
@@ -672,6 +692,7 @@ export class ChannelLifecycleManager {
 		// The recording ends first: the status write below can throw (#80).
 		this.ctx.recorder?.endChannel(channelId, "killed");
 		this.broadcaster.updateChannelStatus(channelId, ch.sessionId, "dead", undefined, "killed");
+		this.pendingInventoryEnds.delete(channelId);
 
 		this.ctx.scheduler.untrackChannel(channelId);
 		this.ctx.chunker.untrackChannel(channelId);
@@ -686,6 +707,7 @@ export class ChannelLifecycleManager {
 		this.clearElevationForChannel(channelId);
 		this.ctx.recorder?.endChannel(channelId, "gone");
 		this.broadcaster.updateChannelStatus(channelId, sessionId, "dead");
+		this.pendingInventoryEnds.delete(channelId);
 		this.forgetChannel(channelId);
 		if (hostId !== undefined) this.agentMayBeIdle(hostId);
 	}
@@ -711,6 +733,8 @@ export class ChannelLifecycleManager {
 			if (ch.hostId !== hostId) continue;
 			if (ch.status !== "dead") {
 				this.broadcaster.updateChannelStatus(channelId, ch.sessionId, "dead", undefined, "stopped");
+			} else {
+				this.preferExplicitInventoryEnd(channelId, "stopped");
 			}
 			this.clearElevationForChannel(channelId);
 			this.forgetChannel(channelId);
@@ -1188,6 +1212,7 @@ export class ChannelLifecycleManager {
 				this.ctx.pendingRequests.delete(spawnMsg.requestId);
 				// Unanswered, the replacement may still start (#701).
 				agent.daemonInventory = undefined;
+				this.awaitInventoryAfterStartTimeout(spawnMsg.channelId);
 				resolve({ ok: false, channelId: null, errCode: null });
 			}, SPAWN_TIMEOUT_MS);
 
@@ -1266,6 +1291,7 @@ export class ChannelLifecycleManager {
 	): void {
 		// A SPAWN_OK received after quit must never recreate channel state.
 		captureQuitFence(this.ctx);
+		this.pendingInventoryEnds.delete(channelId);
 		const clients = ch?.clients ?? new Set<string>();
 		const channelIdChanged = channelId !== previousChannelId;
 
@@ -1399,6 +1425,8 @@ export class ChannelLifecycleManager {
 			if (ch.hostId !== hostId) continue;
 			if (ch.status !== "dead") {
 				this.broadcaster.updateChannelStatus(channelId, sessionId, "dead", undefined, endReason);
+			} else if (endReason !== undefined) {
+				this.preferExplicitInventoryEnd(channelId, endReason);
 			}
 			this.forgetChannel(channelId);
 		}
@@ -1793,6 +1821,7 @@ export class ChannelLifecycleManager {
 				}
 				if (incoming.type === "SPAWN_OK") {
 					// No answer asked before it speaks of it.
+					this.pendingInventoryEnds.delete(channelId);
 					ch.startedAt = this.startedNow();
 					onSpawnOk(channelId, ch);
 				} else {
@@ -2033,6 +2062,8 @@ export class ChannelLifecycleManager {
 
 			const session = this.ctx.sessions.get(hostId);
 			if (!session) continue;
+			const pending = this.pendingInventoryEnds.get(channelId);
+			if (pending && askedAt !== undefined && askedAt < pending.askedAt) continue;
 
 			if (reportedIds.has(channelId)) {
 				// The agent is holding it, so it is alive whichever session it was
@@ -2052,9 +2083,12 @@ export class ChannelLifecycleManager {
 				// until pressed again. Its clients are told, as a stdio reconnect
 				// already tells them in reAttachChannels (#556).
 				if (
+					pending ||
 					channelState.status === "orphan" ||
 					(channelState.status === "live" && channelState.clients.size > 0)
 				) {
+					this.pendingInventoryEnds.delete(channelId);
+					if (pending) this.ctx.scheduler.trackChannel(channelId);
 					this.broadcaster.updateChannelStatus(channelId, session.id, "live");
 				}
 			} else {
@@ -2065,14 +2099,109 @@ export class ChannelLifecycleManager {
 				// One already dead says nothing new, but it is forgotten all the
 				// same: it is the one most likely to have been left behind by an
 				// earlier judgement, and so the one still on the snapshot timer.
-				if (channelState.status !== "dead") {
-					this.broadcaster.updateChannelStatus(channelId, channelState.sessionId, "dead");
+				const inventoryAt = askedAt ?? this.ctx.channelClock;
+				if (pending) {
+					pending.askedAt = inventoryAt;
+					if (pending.needsInventory) {
+						delete pending.needsInventory;
+						this.scheduleInventoryEndRetry();
+					}
+				} else {
+					this.endInventoryChannel(channelId, channelState, inventoryAt);
 				}
-				this.clearElevationForChannel(channelId);
-				this.forgetChannel(channelId);
 			}
 		}
 		return destroyed;
+	}
+
+	private endInventoryChannel(channelId: string, channel: ChannelState, askedAt: number): void {
+		try {
+			if (channel.status !== "dead") {
+				this.broadcaster.updateChannelStatus(channelId, channel.sessionId, "dead");
+			}
+		} catch (error) {
+			if (this.inventoryEndRetriesStopped || !isSqliteError(error)) throw error;
+			this.ctx.scheduler.untrackChannel(channelId);
+			this.pendingInventoryEnds.set(channelId, { sessionId: channel.sessionId, askedAt });
+			this.scheduleInventoryEndRetry();
+			this.ctx.hubLogger?.log("warn", "channel-lifecycle: inventory end not saved", {
+				channelId,
+				cause: String(error),
+			});
+			return;
+		}
+		this.clearElevationForChannel(channelId);
+		this.forgetChannel(channelId);
+	}
+
+	private scheduleInventoryEndRetry(): void {
+		if (
+			this.inventoryEndTimer !== undefined ||
+			![...this.pendingInventoryEnds.values()].some((end) => !end.needsInventory)
+		)
+			return;
+		this.inventoryEndTimer = setTimeout(() => this.retryInventoryEnds(), INVENTORY_END_RETRY_MS);
+		this.inventoryEndTimer.unref();
+	}
+
+	private retryInventoryEnds(): void {
+		this.inventoryEndTimer = undefined;
+		for (const [channelId, { sessionId, endReason, needsInventory }] of this.pendingInventoryEnds) {
+			if (needsInventory || this.ctx.startingChannels.has(channelId)) continue;
+			try {
+				const saved = this.ctx.metaDal.getChannel(channelId);
+				// The row can be deleted or explicitly ended between attempts.
+				// The end-id read can also fail after the write; repeating the
+				// same end keeps its original durable id.
+				if (saved && saved.endReason === undefined) {
+					this.broadcaster.updateChannelStatus(channelId, sessionId, "dead", undefined, endReason);
+				}
+				this.clearElevationForChannel(channelId);
+				this.forgetChannel(channelId);
+			} catch (error) {
+				if (isSqliteError(error)) continue;
+				this.ctx.hubLogger?.log("error", "channel-lifecycle: inventory end retry failed", {
+					channelId,
+					cause: String(error),
+				});
+			}
+			this.pendingInventoryEnds.delete(channelId);
+		}
+		this.scheduleInventoryEndRetry();
+	}
+
+	private preferExplicitInventoryEnd(channelId: string, reason: ChannelEndReason): void {
+		const pending = this.pendingInventoryEnds.get(channelId);
+		if (pending) {
+			pending.endReason = reason;
+			delete pending.needsInventory;
+			this.scheduleInventoryEndRetry();
+		}
+	}
+
+	private awaitInventoryAfterStartTimeout(channelId: string | undefined): void {
+		if (channelId === undefined) return;
+		const pending = this.pendingInventoryEnds.get(channelId);
+		if (pending) {
+			// A missing SPAWN_OK does not prove that the replacement failed.
+			pending.askedAt = this.askingAgent();
+			pending.needsInventory = true;
+		}
+	}
+
+	stopInventoryEndRetries(): void {
+		this.inventoryEndRetriesStopped = true;
+		clearTimeout(this.inventoryEndTimer);
+		this.inventoryEndTimer = undefined;
+		this.pendingInventoryEnds.clear();
+	}
+
+	forgetPurgedInventoryEnds(channelIds: readonly string[]): void {
+		for (const channelId of channelIds) {
+			if (!this.pendingInventoryEnds.delete(channelId)) continue;
+			this.clearElevationForChannel(channelId);
+			this.forgetChannel(channelId);
+		}
 	}
 
 	/**

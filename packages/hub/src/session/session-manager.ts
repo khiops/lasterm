@@ -777,6 +777,7 @@ export class SessionManager {
 		this.transfers?.saveNow?.();
 		this.ctx.quitState = "QUITTING";
 		this.ctx.quitEpoch++;
+		this.lifecycle.stopInventoryEndRetries();
 		Acq.shutdownAll(this.ctx);
 		for (const timer of this.ctx.reconnectTimers.values()) clearTimeout(timer);
 		this.ctx.reconnectTimers.clear();
@@ -793,6 +794,7 @@ export class SessionManager {
 	}
 
 	async shutdown(): Promise<void> {
+		this.lifecycle.stopInventoryEndRetries();
 		// Abort all in-flight acquisitions before awaiting agent close so no
 		// connect/start continuation can outlive a slow agent teardown.
 		Acq.shutdownAll(this.ctx);
@@ -873,6 +875,7 @@ export class SessionManager {
 	 * GC's bounded batches (#786). Resolves once it is gone; never rejects.
 	 */
 	purgeChannelOutput(channelIds: readonly string[]): Promise<GcPassStats> {
+		this.lifecycle.forgetPurgedInventoryEnds(channelIds);
 		return this.gc.purge(channelIds);
 	}
 

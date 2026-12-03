@@ -55,6 +55,7 @@ import {
 	windowsHashScript,
 } from "./agent-deployer.js";
 import * as agentLauncher from "./agent-launcher.js";
+import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { socketForwardingRefusedOn } from "./remote-daemon.js";
 import {
@@ -200,6 +201,7 @@ interface MockHost {
 	answerHeldAttach: boolean;
 	attachReplyDelayMs?: number;
 	holdsSpawn: boolean;
+	rejectsSpawn?: boolean;
 	releaseSpawn: () => void;
 	/** The channels its daemon was told to DESTROY. */
 	destroys: string[];
@@ -405,6 +407,19 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 			}
 			if (remote?.holdsSpawn) {
 				remote.releaseSpawn = answer;
+				continue;
+			}
+			if (remote?.rejectsSpawn) {
+				stream.write(
+					Buffer.from(
+						encodeFrame({
+							type: "SPAWN_ERR",
+							requestId: spawn.requestId,
+							code: "SHELL_NOT_FOUND",
+							message: "Shell not found",
+						}),
+					),
+				);
 				continue;
 			}
 			if (deferSpawnReply) setImmediate(answer);
@@ -785,12 +800,8 @@ interface Harness {
 	restart: (channelId: string) => Promise<{ statusCode: number; json(): unknown }>;
 }
 
-type Lifecycle = {
-	onReconnectAgent: ((hostId: string) => Promise<boolean>) | undefined;
-	adoptionSettled(hostId: string): Promise<void> | undefined;
-};
-const lifecycleOf = (h: Harness): Lifecycle =>
-	(h.sm as unknown as { lifecycle: Lifecycle }).lifecycle;
+const lifecycleOf = (h: Harness): ChannelLifecycleManager =>
+	(h.sm as unknown as { lifecycle: ChannelLifecycleManager }).lifecycle;
 
 const cleanups: Array<() => Promise<void> | void> = [];
 /** Every SSH agent a test started, in order. */
@@ -3930,6 +3941,256 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			}
 			expect(h.remote.spawns).toBe(0);
 			expect(h.metaDal.getChannel(original)?.status).toBe("live");
+		},
+	);
+
+	it.each([
+		"never",
+		"once",
+		"until after Open",
+		"until a same-ID start",
+		"until a same-ID restart acknowledges",
+		"until a same-ID restart times out",
+		"until a timed-out restart is confirmed absent",
+		"until a same-ID restart is refused",
+	] as const)("saves a terminal's end when an inventory write fails %s (#1262)", async (outage) => {
+		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+		expect((await connected(h)).reachedThrough).toBe("stdio");
+		const old = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!old) throw new Error("no stdio terminal");
+		const other = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!other) throw new Error("no second stdio terminal");
+		await leaveStdioDisconnected(h);
+		await saveHostDaemonPreference(h, true);
+		const window = await connectWindow(h);
+		const writeStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+		const timedOutRestart =
+			outage === "until a same-ID restart times out" ||
+			outage === "until a timed-out restart is confirmed absent";
+		const replacesOld =
+			outage === "until a same-ID start" ||
+			outage === "until a same-ID restart acknowledges" ||
+			timedOutRestart;
+		let writesAvailable = outage === "never";
+		const denied = vi.fn();
+		const storage = vi
+			.spyOn(h.ctx.metaDal, "updateChannelStatus")
+			.mockImplementation((id, status, ...end) => {
+				const held = id === old || (replacesOld && id === other);
+				if (held && status === "dead" && !writesAvailable) {
+					denied();
+					if (outage === "once" || outage === "until after Open") h.remote.neverLists = true;
+					if (outage === "once") writesAvailable = true;
+					throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+				}
+				writeStatus(id, status, ...end);
+			});
+		try {
+			const requestId = generateId();
+			window.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
+			if (outage !== "never") {
+				await vi.waitFor(() => expect(denied).toHaveBeenCalled());
+			}
+			const reply = () =>
+				window.messages.find(
+					(frame) =>
+						(frame.type === "SPAWN_OK" || frame.type === "ERROR") && frame.requestId === requestId,
+				);
+			await vi.waitFor(
+				() =>
+					expect(reply(), `Old terminal is ${h.metaDal.getChannel(old)?.status}`).toMatchObject({
+						type: "SPAWN_OK",
+					}),
+				{ timeout: 5000 },
+			);
+			const opened = reply();
+			if (opened?.type !== "SPAWN_OK") throw new Error("no reply to Open");
+			const fresh = opened.channelId;
+			expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+			if (outage === "until after Open" || replacesOld) {
+				expect(h.metaDal.getChannel(old)?.status).toBe("live");
+			}
+			if (replacesOld) {
+				if (outage === "until a same-ID restart acknowledges") {
+					const titleWrite = vi
+						.spyOn(h.ctx.metaDal, "clearRunTitles")
+						.mockImplementationOnce(() => {
+							throw Object.assign(new Error("saving the title failed"), { code: "SQLITE_IOERR" });
+						});
+					try {
+						await expect(h.sm.restartChannel(old, h.window.id)).rejects.toThrow(
+							"saving the title failed",
+						);
+						expect(titleWrite).toHaveBeenCalledWith(old);
+					} finally {
+						titleWrite.mockRestore();
+					}
+				} else if (timedOutRestart) {
+					h.remote.holdsSpawn = true;
+					const restart = h.sm.restartChannel(old, h.window.id);
+					await until("the daemon receives the replacement start", () =>
+						h.remote.terminalCommands.some((cmd) => cmd.type === "SPAWN" && cmd.channelId === old),
+					);
+					// An unanswered start leaves the hub to learn whether the daemon kept it.
+					h.remote.held = outage === "until a same-ID restart times out" ? [old, fresh] : [fresh];
+					await expect(restart).resolves.toBe(false);
+					h.remote.holdsSpawn = false;
+				} else {
+					const reused = await h.sm.handleSpawn(h.window.id, {
+						type: "SPAWN",
+						hostId: h.host.id,
+						reuseChannelId: old,
+					});
+					expect(reused).toBe(old);
+				}
+				writesAvailable = true;
+				// The other denied write succeeding witnesses a retry tick
+				// after the replacement's answer or timeout.
+				await vi.waitFor(() => expect(h.metaDal.getChannel(other)?.status).toBe("dead"), {
+					timeout: 5000,
+				});
+				expect(h.metaDal.getChannel(old)?.status).toBe("live");
+				if (timedOutRestart) {
+					const reconnection = h.sm.reconnectHost(h.host.id, { clientId: h.window.id });
+					if (reconnection.kind !== "connecting") throw new Error(reconnection.kind);
+					await expect(reconnection.done).resolves.toBe(true);
+					if (outage === "until a timed-out restart is confirmed absent") {
+						await vi.waitFor(
+							() => {
+								const ended = h.metaDal.getChannel(old);
+								expect(ended?.status).toBe("dead");
+								expect(ended?.endId).toEqual(expect.any(String));
+								expect(window.messages).toContainEqual(
+									expect.objectContaining({
+										type: "CHANNEL_STATE",
+										channelId: old,
+										status: "dead",
+										endId: ended?.endId,
+									}),
+								);
+							},
+							{ timeout: 5000 },
+						);
+						expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+						return;
+					}
+					expect(h.ctx.channels.get(old)?.status).toBe("live");
+				}
+				expect(window.messages).not.toContainEqual(
+					expect.objectContaining({ type: "CHANNEL_STATE", channelId: old, status: "dead" }),
+				);
+				expect(h.remote.destroys).toEqual([]);
+				return;
+			}
+			if (outage === "until a same-ID restart is refused") {
+				h.remote.rejectsSpawn = true;
+				await expect(h.sm.restartChannel(old, h.window.id)).resolves.toBe(false);
+				expect(h.remote.terminalCommands).toContainEqual({ type: "SPAWN", channelId: old });
+			}
+			expect(h.metaDal.getChannel(other)?.status).toBe("dead");
+			writesAvailable = true;
+			await vi.waitFor(() => expect(h.metaDal.getChannel(old)?.status).toBe("dead"), {
+				timeout: 5000,
+			});
+			const endId = h.metaDal.getChannel(old)?.endId;
+			expect(endId).toEqual(expect.any(String));
+			await vi.waitFor(() =>
+				expect(window.messages).toContainEqual(
+					expect.objectContaining({
+						type: "CHANNEL_STATE",
+						channelId: old,
+						status: "dead",
+						endId,
+					}),
+				),
+			);
+			expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+			expect(h.remote.destroys).toEqual([]);
+		} finally {
+			storage.mockRestore();
+		}
+	});
+
+	it("does not adopt a purged channel after a lost Restart acknowledgement (#1262)", async () => {
+		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
+		expect((await connected(h)).reachedThrough).toBe("stdio");
+		const old = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!old) throw new Error("no stdio terminal");
+		await leaveStdioDisconnected(h);
+		await saveHostDaemonPreference(h, true);
+		const read = h.ctx.metaDal.getChannel.bind(h.ctx.metaDal);
+		const denied = vi.fn();
+		const firstReadOfEnd = vi.spyOn(h.ctx.metaDal, "getChannel").mockImplementation((id) => {
+			const row = read(id);
+			if (id === old && row?.status === "dead" && denied.mock.calls.length === 0) {
+				denied();
+				throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+			}
+			return row;
+		});
+		const window = await connectWindow(h);
+		const fresh = await spawnFromWindow(h, generateId(), window);
+		firstReadOfEnd.mockRestore();
+		if (!fresh) throw new Error("daemon Open failed");
+		expect(denied).toHaveBeenCalledOnce();
+		expect(h.metaDal.getChannel(old)?.status).toBe("dead");
+		h.remote.holdsSpawn = true;
+		const restart = h.sm.restartChannel(old, window.clientId);
+		await until("the daemon receives the replacement", () =>
+			h.remote.terminalCommands.some((cmd) => cmd.type === "SPAWN" && cmd.channelId === old),
+		);
+		h.remote.held = [old, fresh];
+		await expect(restart).resolves.toBe(false);
+		h.remote.holdsSpawn = false;
+
+		const api = Fastify({ logger: false });
+		cleanups.push(() => api.close());
+		registerChannelRoutes(api, h.metaDal, h.sm);
+		const purged = await api.inject({ method: "DELETE", url: `/api/channels/${old}` });
+		expect(purged.statusCode).toBe(200);
+		expect(purged.json()).toEqual({ ok: true, purged: true });
+		expect(h.metaDal.getChannel(old)).toBeUndefined();
+
+		const reconnect = h.sm.reconnectHost(h.host.id, { clientId: window.clientId });
+		if (reconnect.kind !== "connecting") throw new Error(reconnect.kind);
+		await expect(reconnect.done).resolves.toBe(true);
+		expect(h.ctx.channels.get(old)?.status).toBeUndefined();
+		await until("the daemon drops the purged channel", () => h.remote.destroys.includes(old));
+		expect(h.metaDal.getChannel(old)).toBeUndefined();
+		expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+	});
+
+	it.each(["Quit", "shutdown"] as const)(
+		"cancels a pending inventory end at %s (#1262)",
+		async (boundary) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			const agent = await connected(h);
+			const old = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (!old) throw new Error("no daemon terminal");
+			const writeStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+			const storage = vi.spyOn(h.ctx.metaDal, "updateChannelStatus");
+			let shutdown: Promise<void> | undefined;
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			try {
+				storage.mockImplementationOnce(() => {
+					throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+				});
+				const lifecycle = lifecycleOf(h);
+				lifecycle.takeUpListed(h.host.id, agent, { states: [], askedAt: lifecycle.askingAgent() });
+				expect(storage.mock.calls[0]?.slice(0, 2)).toEqual([old, "dead"]);
+				expect(h.metaDal.getChannel(old)?.status).toBe("live");
+				storage.mockImplementation(writeStatus);
+				if (boundary === "Quit") h.sm.beginQuit();
+				else shutdown = h.sm.shutdown();
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(
+					storage.mock.calls.filter(([id, status]) => id === old && status === "dead"),
+				).toHaveLength(1);
+			} finally {
+				vi.useRealTimers();
+				storage.mockRestore();
+				await shutdown;
+			}
 		},
 	);
 

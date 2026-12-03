@@ -822,19 +822,20 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 		} as unknown as SharedSessionContext;
 
 		const broadcaster = {
-			updateChannelStatus: (channelId: string, sessionId: string, status: string) => {
+			updateChannelStatus: vi.fn((channelId: string, sessionId: string, status: string) => {
 				statusCalls.push({ channelId, sessionId, status });
 				const channel = ctx.channels.get(channelId);
 				if (channel) channel.status = status as typeof channel.status;
-			},
-		} as unknown as StateBroadcaster;
+			}),
+		};
 
 		return {
 			ctx,
 			statusCalls,
 			scheduler,
 			chunker,
-			lifecycle: new ChannelLifecycleManager(ctx, broadcaster),
+			broadcaster,
+			lifecycle: new ChannelLifecycleManager(ctx, broadcaster as unknown as StateBroadcaster),
 			/** The daemon connection that reports: what it is sent is all it does. */
 			agent: { send: vi.fn() } as never,
 		};
@@ -910,6 +911,98 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 
 		expect(ctx.channels.has("ch-kept")).toBe(true);
 		expect(scheduler.untrackChannel).not.toHaveBeenCalled();
+	});
+
+	describe("retrying a failed inventory end", () => {
+		const id = "ch-inventory-end";
+
+		function denyFirstEnd(
+			recorded: Record<string, { status: string }> = { [id]: { status: "live" } },
+		) {
+			const h = makeHarness([{ id, sessionId: CURRENT_SESSION, status: "live" }], recorded);
+			h.broadcaster.updateChannelStatus.mockImplementationOnce(() => {
+				const channel = h.ctx.channels.get(id);
+				if (channel) channel.status = "dead";
+				throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+			});
+			h.lifecycle.reconcileChannelState(HOST, [], h.agent, 10);
+			expect(h.broadcaster.updateChannelStatus).toHaveBeenCalledExactlyOnceWith(
+				id,
+				CURRENT_SESSION,
+				"dead",
+			);
+			return h;
+		}
+
+		beforeEach(() => vi.useFakeTimers());
+		afterEach(() => vi.useRealTimers());
+
+		it("applies the newest complete live inventory instead of retrying the end", () => {
+			const { ctx, lifecycle, agent, statusCalls } = denyFirstEnd();
+			const live = [{ type: "AGENT_CHANNEL_STATE", channelId: id, alive: true }] as never;
+			lifecycle.reconcileChannelState(HOST, [], agent, 20);
+			lifecycle.reconcileChannelState(HOST, live, agent, 15);
+			expect(ctx.channels.get(id)?.status).toBe("dead");
+			lifecycle.reconcileChannelState(HOST, live, agent, 30);
+			vi.runOnlyPendingTimers();
+			expect(ctx.channels.get(id)?.status).toBe("live");
+			expect(statusCalls).toEqual([{ channelId: id, sessionId: CURRENT_SESSION, status: "live" }]);
+		});
+
+		it("waits while a same-channel start is unsettled and retries if it fails", () => {
+			const { ctx, lifecycle, statusCalls } = denyFirstEnd();
+			ctx.startingChannels.add(id);
+			vi.runOnlyPendingTimers();
+			expect(statusCalls).toEqual([]);
+			ctx.startingChannels.delete(id);
+			vi.runOnlyPendingTimers();
+			expect(statusCalls).toEqual([{ channelId: id, sessionId: CURRENT_SESSION, status: "dead" }]);
+			expect(ctx.channels.has(id)).toBe(false);
+			lifecycle.stopInventoryEndRetries();
+		});
+
+		it.each(["deleted", "killed", "stopped", "shutdown"] as const)(
+			"discards the pending end when the channel is %s",
+			(action) => {
+				const recorded: Record<string, { status: string; endReason?: "killed" | "stopped" }> = {
+					[id]: { status: "live" },
+				};
+				const { lifecycle, statusCalls } = denyFirstEnd(recorded);
+				if (action === "deleted") delete recorded[id];
+				if (action === "killed" || action === "stopped")
+					recorded[id] = { status: "dead", endReason: action };
+				if (action === "shutdown") lifecycle.stopInventoryEndRetries();
+				vi.runOnlyPendingTimers();
+				expect(statusCalls).toEqual([]);
+			},
+		);
+
+		it("keeps the explicit stop reason if the agent stops before the write recovers", () => {
+			const { lifecycle, broadcaster } = denyFirstEnd();
+			lifecycle.endChannelsOfStoppedAgent(HOST);
+			vi.runOnlyPendingTimers();
+			expect(broadcaster.updateChannelStatus).toHaveBeenLastCalledWith(
+				id,
+				CURRENT_SESSION,
+				"dead",
+				undefined,
+				"stopped",
+			);
+		});
+
+		it("does not start a new retry for an inventory that finishes after retries stop", () => {
+			const { lifecycle, broadcaster, ctx, agent } = denyFirstEnd();
+			lifecycle.stopInventoryEndRetries();
+			const channel = ctx.channels.get(id);
+			if (!channel) throw new Error("no tracked terminal");
+			channel.status = "live";
+			broadcaster.updateChannelStatus.mockImplementationOnce(() => {
+				throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+			});
+			expect(() => lifecycle.reconcileChannelState(HOST, [], agent, 20)).toThrow("disk I/O error");
+			vi.runOnlyPendingTimers();
+			expect(broadcaster.updateChannelStatus).toHaveBeenCalledTimes(2);
+		});
 	});
 
 	// The list is of what the daemon held when it was asked. The agent is the

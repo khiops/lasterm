@@ -248,6 +248,7 @@ pub(crate) struct Entry {
     pub(crate) family: String,
     pub(crate) full_name: String,
     pub(crate) mandatory: bool,
+    /// Version of the package the Store identifies, for diagnostics.
     pub(crate) version: Option<Version4>,
 }
 
@@ -280,7 +281,7 @@ pub(crate) struct EntryReads {
 }
 
 /// D2: the whole answer (the list's size, then each entry by index), or the
-/// first read that failed. Only the version may fail: then none is shown.
+/// first read that failed. The diagnostic package version may be unavailable.
 #[cfg_attr(
     all(not(windows), not(test)),
     expect(dead_code, reason = "only the Windows backend reads a Store answer")
@@ -406,8 +407,6 @@ pub(crate) enum NoticeKind {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OfferView {
     key: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
     mandatory: bool,
     signal: Signal,
 }
@@ -611,7 +610,6 @@ fn rename_replace() -> Replace {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Offer {
     key: String,
-    version: Option<Version4>,
     mandatory: bool,
     signal: Signal,
 }
@@ -834,7 +832,6 @@ impl Core {
             check_failed_at: self.check_failed_at.map(iso),
             offer: self.offer.as_ref().map(|offer| OfferView {
                 key: offer.key.clone(),
-                version: offer.version.map(Version4::three),
                 mandatory: offer.mandatory,
                 signal: offer.signal,
             }),
@@ -1062,12 +1059,11 @@ impl Core {
         };
         let offer = Offer {
             key: first.full_name.clone(),
-            version: first.version.filter(|version| *version > self.running),
             mandatory: ours.iter().any(|entry| entry.mandatory),
             signal,
         };
         (self.log)(&format!(
-            "update check: offer {} {} mandatory={} signal={}",
+            "update check: offer {} package_version={} mandatory={} signal={}",
             offer.key,
             first
                 .version
@@ -2634,30 +2630,23 @@ mod tests {
             ),
         );
         let seen = state(&core).offer.unwrap();
-        assert_eq!(seen.key, KEY_25);
-        assert_eq!(seen.version.as_deref(), Some("0.25.0"));
-        assert!(seen.mandatory, "any kept entry");
-
-        check(
-            &fixture,
-            &core,
-            answer(vec![offer(KEY_25, Some("0.24.0.0"), false)], Signal::True),
+        assert_eq!(
+            serde_json::to_value(&seen).unwrap(),
+            serde_json::json!({ "key": KEY_25, "mandatory": true, "signal": "true" }),
+            "a package version cannot identify the update offered by the Store"
         );
-        let equal = state(&core).offer.unwrap();
-        assert_eq!(equal.version, None, "equal: kept without a number");
 
-        assert!(Version4::parse("0.10.0.0") > Version4::parse("0.9.0.0"));
-        let numeric = Fixture::new();
-        let core = Core::create(CoreParts {
-            running: Version4([0, 10, 0, 0]),
-            ..numeric.parts()
-        });
-        check(
-            &numeric,
-            &core,
-            answer(vec![offer(KEY_25, Some("0.9.0.0"), false)], Signal::True),
-        );
-        assert_eq!(state(&core).offer.unwrap().version, None);
+        for package_version in ["0.24.0.0", "0.23.0.0"] {
+            check(
+                &fixture,
+                &core,
+                answer(
+                    vec![offer(KEY_25, Some(package_version), false)],
+                    Signal::True,
+                ),
+            );
+            assert_eq!(state(&core).offer.unwrap().key, KEY_25);
+        }
 
         // A failed read keeps the previous offer and its date.
         let fixture = Fixture::new();
@@ -3561,7 +3550,7 @@ mod tests {
                 ..whole_entry()
             })),
             Ok(vec![offer(KEY_25, None, true)]),
-            "no version: none shown"
+            "the package version is optional diagnostic information"
         );
     }
 

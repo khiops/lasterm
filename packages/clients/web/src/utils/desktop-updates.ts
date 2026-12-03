@@ -10,8 +10,6 @@ export type UpdateMode = "ask" | "auto" | "off";
 
 export interface UpdateOffer {
 	key: string;
-	/** Present only when higher than the running version. */
-	version?: string;
 	mandatory: boolean;
 	signal: "true" | "false" | "error";
 }

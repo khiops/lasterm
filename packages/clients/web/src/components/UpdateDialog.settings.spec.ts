@@ -42,7 +42,7 @@ function eligible(overrides: Partial<UpdateState> = {}): UpdateState {
 		mode: "off",
 		runningVersion: "0.24.0.0",
 		checking: "idle",
-		offer: { key: KEY_25, version: "0.25.0", mandatory: false, signal: "true" },
+		offer: { key: KEY_25, mandatory: false, signal: "true" },
 		wantsDialog: false,
 		notices: [],
 		...overrides,

@@ -4710,15 +4710,16 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			);
 			await until("the hub receives the first inventory entry", () => received);
 			if (how === "link loss") h.remote.dropLinks();
+			let heardAfterInterruption = h.heard.length;
 			if (disconnected) {
 				let closed = false;
 				recovering.on("close", () => {
 					closed = true;
 				});
 				expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
+				heardAfterInterruption = h.heard.length;
 				await until("Disconnect closes the interrupted inventory link", () => closed);
 			}
-			const heardAfterInterruption = h.heard.length;
 			if (outcome === undefined) {
 				await until(
 					"the automatic inventory attempt settles",
@@ -4756,15 +4757,6 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				if (automatic) expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
 				if (recordingId === undefined) throw new Error("missing recording");
 				expectSavedOutput(h, channelId, recordingId);
-				let finished = false;
-				recovering.on("message", (frame) => {
-					if (frame.type === "CHANNEL_STATE_END") finished = true;
-				});
-				h.remote.held = [channelId];
-				h.remote.releaseList();
-				await until("the hub sees the delayed end of the inventory", () => finished);
-				expect(h.ctx.metaDal.getChannel(secondId)?.status).toBe("live");
-				expect(recovering.daemonInventory).toBeUndefined();
 				if (automatic) {
 					const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 310_000);
 					try {
@@ -4781,6 +4773,16 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					} finally {
 						clock.mockRestore();
 					}
+				} else {
+					let finished = false;
+					recovering.on("message", (frame) => {
+						if (frame.type === "CHANNEL_STATE_END") finished = true;
+					});
+					h.remote.held = [channelId];
+					h.remote.releaseList();
+					await until("the hub sees the delayed end of the inventory", () => finished);
+					expect(h.ctx.metaDal.getChannel(secondId)?.status).toBe("live");
+					expect(recovering.daemonInventory).toBeUndefined();
 				}
 				return;
 			}
@@ -5358,10 +5360,17 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		try {
 			h.remote.dropLinks();
 			await until("the lost link schedules recovery", () => h.ctx.reconnectTimers.has(h.host.id));
+			clock.mockReturnValue(start + 60_000);
+			await until("the first retry asks for inventory", () => h.remote.listStream !== null);
+			const first = h.remote.listStream;
+			h.remote.dropLinks();
+			await until("the first inventory loss schedules another retry", () =>
+				h.ctx.reconnectTimers.has(h.host.id),
+			);
 			clock.mockReturnValue(start + 300_000);
 			await until(
-				"the already queued retry asks for inventory",
-				() => h.remote.listStream !== null,
+				"the already queued second retry asks for inventory",
+				() => h.remote.listStream !== null && h.remote.listStream !== first,
 			);
 			h.remote.dropLinks();
 			await until(
@@ -5369,7 +5378,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				() => !h.ctx.agents.has(h.host.id) && !h.ctx.reconnectAbortControllers.has(h.host.id),
 			);
 
-			expect(h.remote.connections).toBe(2);
+			expect(h.remote.connections).toBe(3);
 			expect(h.ctx.reconnectTimers.has(h.host.id)).toBe(false);
 			expect(sessionOf(h)).toMatchObject({ id: sessionId, status: "disconnected" });
 			expect(h.metaDal.getChannel(channelId)).toMatchObject({ sessionId, status: "live" });
@@ -5817,7 +5826,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		h.remote.dropLinks();
 		await until("the automatic recovery is reading inventory", () => h.remote.listStream !== null);
 		const stream = h.remote.listStream;
-		if (!stream) throw new Error("no inventory stream");
+		const recovering = agentOf(h);
+		if (!stream || !recovering) throw new Error("no inventory link");
+		let closed = false;
+		recovering.on("close", () => {
+			closed = true;
+		});
 		// Its empty list is followed by the daemon's displacement in the same read.
 		stream.write(
 			Buffer.concat([
@@ -5827,7 +5841,8 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		);
 		await until(
 			"the displaced recovery settles",
-			() => !h.ctx.agents.has(h.host.id) && !h.ctx.reconnectAbortControllers.has(h.host.id),
+			() =>
+				closed && !h.ctx.agents.has(h.host.id) && !h.ctx.reconnectAbortControllers.has(h.host.id),
 		);
 		expect(h.remote.connections).toBe(2);
 		expect(h.ctx.reconnectTimers.has(h.host.id)).toBe(false);

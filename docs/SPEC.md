@@ -1269,8 +1269,9 @@ IDs, cached output and recordings. This applies when the server rotates its key 
 outage, even if a connection test trusted the new key. The hub takes up the terminals when it
 receives the complete list within five seconds. An inventory timeout skips reconciliation for
 that connection. If the published link of an automatic retry drops while the daemon is still
-listing its terminals, the next attempt uses the same retry budget and backoff. Once recovery
-finishes on a live link, a later loss starts its own retry loop (#1259).
+listing its terminals, an eligible further attempt uses the same retry budget and the next
+backoff slot. Once recovery finishes on a live link, a later loss starts its own retry loop if
+the host is still eligible for SSH retries (#1259).
 If the host is edited to local, opening or restarting a terminal on that host fails while the
 session still has kept SSH terminals. Restore the host's SSH settings before reconnecting them.
 After recovery, once the last kept terminal ends, opening or restarting a terminal uses the

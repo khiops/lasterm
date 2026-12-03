@@ -183,7 +183,7 @@ export async function unmountWindow(): Promise<void> {
 /** Press a key where the keyboard is (or on `target`), as a keydown the page can stop. */
 export async function press(
 	key: string,
-	mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; code?: string } = {},
+	mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; code?: string; repeat?: boolean } = {},
 	target: Element | null = document.activeElement,
 ): Promise<KeyboardEvent> {
 	const event = new KeyboardEvent("keydown", {
@@ -192,6 +192,7 @@ export async function press(
 		ctrlKey: mods.ctrl === true,
 		altKey: mods.alt === true,
 		shiftKey: mods.shift === true,
+		repeat: mods.repeat === true,
 		bubbles: true,
 		cancelable: true,
 	});
@@ -287,6 +288,11 @@ export function asking(): boolean {
 /** Open the command palette with its chord and run the row with this label. */
 export async function runPaletteRow(label: string): Promise<void> {
 	await press("P", { ctrl: true, shift: true });
+	await choosePaletteRow(label);
+}
+
+/** Choose a row of the palette that is already open. */
+export async function choosePaletteRow(label: string): Promise<void> {
 	const row = [...document.querySelectorAll<HTMLElement>(".palette-item")].find(
 		(item) =>
 			(

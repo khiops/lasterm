@@ -3,7 +3,12 @@
 	<Teleport to="body">
 		<div v-if="show" class="dialog-overlay" @click.self="emit('close')">
 			<div
+				ref="dialogEl"
 				class="ssh-picker-dialog"
+				role="dialog"
+				aria-modal="true"
+				aria-label="SSH Key Picker"
+				@keydown="onKeydown"
 				@dragenter="onDragEnter"
 				@dragover="onDragOver"
 				@dragleave="onDragLeave"
@@ -82,6 +87,7 @@ import { ref, computed, watch } from "vue";
 import type { SshKeyEntry } from "@lasterm/shared";
 import SshKeyCard from "./SshKeyCard.vue";
 import { useFileDrop } from "../composables/useFileDrop.js";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { useToastStore } from "../stores/toast.js";
 import { useAuthStore } from "../stores/auth.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
@@ -105,6 +111,13 @@ const entries = ref<SshKeyEntry[]>([]);
 const loading = ref(false);
 const uploading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
+const dialogEl = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
+	open: () => props.show,
+	root: dialogEl,
+	close: () => emit("close"),
+});
 
 const breadcrumbSegments = computed(() =>
 	currentDir.value ? currentDir.value.split("/").filter(Boolean) : [],

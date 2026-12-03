@@ -86,6 +86,7 @@ import {
 } from "./App.doubles.fixture.js";
 import {
 	asking,
+	button,
 	choosePaletteRow,
 	click,
 	dialogs,
@@ -929,6 +930,92 @@ describe("the window's shortcuts", () => {
 		await press("Escape");
 		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
 		expect(help.contains(document.activeElement)).toBe(true);
+
+		await press("Escape", { repeat: true });
+		expect(help.isConnected).toBe(true);
+		help.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
+		await press("Escape");
+		expect(help.isConnected).toBe(false);
+	});
+
+	it("returns the keyboard to Add Host when its SSH test is still waiting", async () => {
+		const { hub } = await oneTerminal();
+		const add = document.querySelector<HTMLButtonElement>('button[title="Add host"]');
+		if (!add) throw new Error("no Add host button");
+		add.focus();
+		add.click();
+		await settle();
+		const host = document.querySelector(".host-modal");
+		const hostname = host?.querySelector<HTMLInputElement>('input[placeholder="192.168.1.100"]');
+		const auth = host
+			?.querySelector<HTMLOptionElement>('option[value="password"]')
+			?.closest("select");
+		if (!host || !hostname || !auth) throw new Error("no SSH connection form");
+		hostname.value = "test.example";
+		hostname.dispatchEvent(new Event("input", { bubbles: true }));
+		auth.value = "password";
+		auth.dispatchEvent(new Event("change", { bubbles: true }));
+		await settle();
+		const test = button("Test Connection", host);
+		test?.focus();
+		await click("Test Connection", host);
+		await vi.waitFor(() => expect(hub.frames("TEST_CONNECT")).toHaveLength(1));
+		const request = hub.frames("TEST_CONNECT")[0];
+		if (!request) throw new Error("no SSH test request");
+		expect(request).toMatchObject({ hostname: "test.example", sshAuth: "password" });
+		expect(test?.matches(":disabled")).toBe(true);
+
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: request.hostId,
+			promptType: "password",
+			message: "Password for test.example",
+			promptId: "test-connection-password",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		expect(document.activeElement?.classList.contains("apd-input")).toBe(true);
+		await press("Escape");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([
+			{
+				type: "AUTH_PROMPT_RESPONSE",
+				hostId: request.hostId,
+				promptId: "test-connection-password",
+				deliveryEpoch: 0,
+				secret: null,
+				rememberSession: false,
+			},
+		]);
+		expect(test?.matches(":disabled")).toBe(true);
+		expect(host.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement).not.toBe(test);
+		await press("Escape");
+		expect(host.isConnected).toBe(false);
+		expect(document.activeElement).toBe(add);
+	});
+
+	it("returns to the pane when help closes below an SSH password prompt", async () => {
+		const { hub } = await oneTerminal();
+		focusPane("P1");
+		await press("/", { ctrl: true });
+		expect(dialogs()).toContain("Keyboard shortcuts");
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: HOST_A,
+			promptType: "password",
+			message: "Password for this SSH host",
+			promptId: "password-over-help",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		const password = document.activeElement;
+		expect(password?.classList.contains("apd-input")).toBe(true);
+		await press("/", { ctrl: true });
+		expect(dialogs()).not.toContain("Keyboard shortcuts");
+		expect(document.activeElement).toBe(password);
+		await press("Escape");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+		expect(paneWithKeyboard()).toBe("P1");
 	});
 
 	it("gives the teleported SSH key picker the keyboard, then returns it to Browse", async () => {
@@ -1997,6 +2084,40 @@ describe("the host-group dialogs when the hub refuses", () => {
 
 		expect(dialogShown()).toBe(dialog.title);
 		expect(refusalShown()).toBe("The hub keeps that group as it is.");
+	});
+
+	it("requires a fresh Enter before deleting a group revealed by an SSH password response", async () => {
+		const { hub } = await groupWindow();
+		await rightClick(document.querySelector(".group-header"));
+		await click("Delete Group");
+		const dialog = document.querySelector(".group-action-dialog");
+		const remove = dialog && button("Delete", dialog);
+		if (!remove) throw new Error("no Delete Group confirmation");
+		remove.focus();
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: HOST_A,
+			promptType: "password",
+			message: "Password for this SSH host",
+			promptId: "password-over-delete",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		expect(document.activeElement?.classList.contains("apd-input")).toBe(true);
+		await press("Enter");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+		expect(document.activeElement).toBe(remove);
+
+		// Happy DOM does not click a native button as the default action of Enter.
+		const repeat = await press("Enter", { repeat: true });
+		if (!repeat.defaultPrevented) remove.click();
+		await settle();
+		expect(hub.calls("DELETE", "/api/host-groups/G1")).toHaveLength(0);
+
+		remove.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+		const next = await press("Enter");
+		if (!next.defaultPrevented) remove.click();
+		await vi.waitFor(() => expect(hub.calls("DELETE", "/api/host-groups/G1")).toHaveLength(1));
 	});
 
 	it.each(DIALOGS)("closes $title once the hub did it", async (dialog) => {

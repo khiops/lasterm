@@ -5,7 +5,7 @@
 		<WriteRequestDialog />
 
 		<!-- Auth-prompt dialog — SSH password / passphrase, rendered via Teleport -->
-		<AuthPromptDialog />
+		<AuthPromptDialog :fallback-focus="activePaneTarget" />
 
 		<!-- Host key warning dialog — SSH host key mismatch (TOFU), rendered via Teleport -->
 		<HostKeyWarning :fallback-focus="activePaneTarget" />
@@ -547,7 +547,7 @@ import {
 	focusZoneOrder,
 	zoneAfter,
 } from './utils/focus-zones.js';
-import { isRendered, isTabbable, tabbables } from './utils/focusable.js';
+import { isRendered, isTabbable, tabbables, topModalDialog } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
@@ -1475,6 +1475,7 @@ watch(
 onMounted(async () => {
 	// Capture phase: the palette's shortcut is seen before any element's handler.
 	window.addEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.addEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.addEventListener('resize', onWindowResize);
 	window.addEventListener('dragenter', onWindowDragEnter, { capture: true });
 	// While this window sends uploads, a browser asks before leaving, and the desktop shell is
@@ -1577,6 +1578,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
 	window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.removeEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.removeEventListener('resize', onWindowResize);
 	window.removeEventListener(WINDOW_BACKGROUND_RESTART_EVENT, onWindowBackgroundNeedsRestart);
 	desktopCloseUnlisten?.();
@@ -1833,13 +1835,33 @@ function isPtyFocused(): boolean {
  * A modal dialog that has the keyboard keeps all of those from what it covers (#637, #1220).
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
-	const dialog = modalDialogOf(event.target);
 	const shortcut = windowShortcutOf(event);
+	const modalActionKey = event.key === 'Enter' || event.key === 'Escape';
+	const profile = event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
+		? parseInt(event.key, 10)
+		: 0;
+	const profileChord = profile >= 1 && profile <= 9;
+	if (shortcut === null && !modalActionKey && !profileChord) return;
+
+	const dialog = topModalDialog();
+	if (modalActionKey) {
+		// The key can outlive the dialog that accepted it.
+		if (!event.repeat) {
+			if (dialog === null) heldModalKeys.delete(event.key);
+			else heldModalKeys.add(event.key);
+		} else if (dialog !== null || heldModalKeys.has(event.key)) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+	}
 	if (shortcut !== null) {
 		event.preventDefault();
 		// The dialog's own chord closes it; the others wait until it is gone.
-		if (dialog !== null && !runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut')))
+		if (dialog !== null && !runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut'))) {
+			event.stopPropagation();
 			return;
+		}
 		runAppAction(shortcut);
 		return;
 	}
@@ -1855,7 +1877,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.shiftKey &&
 		!isTextField(event.target) &&
 		!ownsEscape(event.target) &&
-		!isInModalDialog(event.target)
+		dialog === null
 	) {
 		event.preventDefault();
 		filesMaximized.value = false;
@@ -1873,7 +1895,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.metaKey &&
 		!event.shiftKey &&
 		!isTextField(event.target) &&
-		!ownsEscape(event.target)
+		!ownsEscape(event.target) &&
+		dialog === null
 	) {
 		const zone = focusZoneOf(event.target);
 		if (zone !== null && zone !== 'pane' && focusActivePane()) {
@@ -1883,15 +1906,12 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 
 	// Ctrl+Shift+1..9 — spawn profile N (INV-13: skip when PTY has focus)
-	if (event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey) {
-		const digit = parseInt(event.key, 10);
-		if (digit >= 1 && digit <= 9 && !isPtyFocused() && dialog === null) {
-			// The Nth profile of this host's menu, as the dropdown lists it — not
-			// the Nth of every profile, which on Windows launched a Linux shell.
-			event.preventDefault();
-			void profilesStore.spawnNthHostProfile(digit);
-			return;
-		}
+	if (profileChord && !isPtyFocused() && dialog === null) {
+		// The Nth profile of this host's menu, as the dropdown lists it — not
+		// the Nth of every profile, which on Windows launched a Linux shell.
+		event.preventDefault();
+		void profilesStore.spawnNthHostProfile(profile);
+		return;
 	}
 
 	// Inside a dialog, Esc is the dialog's: Settings' own sends the keyboard from its detail back
@@ -1904,6 +1924,12 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	) {
 		showSettings.value = false;
 	}
+}
+
+const heldModalKeys = new Set<string>();
+
+function onGlobalKeyup(event: KeyboardEvent): void {
+	heldModalKeys.delete(event.key);
 }
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,
@@ -1991,31 +2017,6 @@ function runAppAction(action: AppActionId): void {
 }
 
 // ─── Keyboard: tabs, panes and focus zones (#637) ────────────────────────────
-
-/** The topmost visible modal, even if the keyboard fell to body or a lower dialog. */
-function modalDialogOf(_target: EventTarget | null): Element | null {
-	let top: Element | null = null;
-	let topLayer = Number.NEGATIVE_INFINITY;
-	for (const dialog of document.querySelectorAll('[aria-modal="true"]')) {
-		const layers = [dialog, dialog.parentElement].filter((el) => el !== null);
-		const layer = Math.max(
-			...layers.map((el) => {
-				const value = Number(getComputedStyle(el).zIndex);
-				return Number.isFinite(value) ? value : 0;
-			}),
-		);
-		// Equal layers use document order; raiseOnOpen makes the usual order explicit.
-		if (top === null || layer >= topLayer) {
-			top = dialog;
-			topLayer = layer;
-		}
-	}
-	return top;
-}
-
-function isInModalDialog(target: EventTarget | null): boolean {
-	return modalDialogOf(target) !== null;
-}
 
 /** An element that takes Esc itself, to cancel what it asks. */
 function ownsEscape(target: EventTarget | null): boolean {

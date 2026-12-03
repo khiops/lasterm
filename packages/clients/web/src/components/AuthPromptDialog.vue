@@ -60,6 +60,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { useAuthPromptStore } from "../stores/auth-prompt.js";
 
+const props = defineProps<{ fallbackFocus?: () => HTMLElement | null }>();
 const authPromptStore = useAuthPromptStore();
 const prompt = computed(() => authPromptStore.currentPrompt);
 
@@ -105,6 +106,7 @@ const { onKeydown } = useModalFocus({
 	root: dialogEl,
 	close: () => handleCancel(),
 	initial: () => inputRef.value,
+	fallback: () => props.fallbackFocus?.() ?? null,
 	raiseOnOpen: true,
 });
 

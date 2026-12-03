@@ -1,2 +1,2 @@
-en: A window shortcut no longer acts behind an open dialog: Ctrl+Shift+W, for one, closed the pane under a question. Other shortcuts wait until the dialog is gone; the dialog's own shortcut and Ctrl+/ shortcut help remain available.
-fr: Un raccourci de la fenêtre n'agit plus derrière une boîte de dialogue ouverte : Ctrl+Shift+W, par exemple, fermait le volet sous une question. Les autres raccourcis attendent la fermeture de la boîte de dialogue ; son propre raccourci et l’aide des raccourcis Ctrl+/ restent disponibles.
+en: Ctrl+Shift+W leaves the current pane open while the Delete Host or Delete Group confirmation is visible. Ctrl+/ still toggles Shortcut Help.
+fr: Ctrl+Maj+W laisse le volet actif ouvert pendant la confirmation de suppression d’un hôte ou d’un groupe. Ctrl+/ permet toujours d’afficher ou de fermer l’aide des raccourcis.

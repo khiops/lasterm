@@ -23,6 +23,25 @@ export function isRendered(el: Element): boolean {
 	return true;
 }
 
+/** The visible keyboard owner, even if focus is on body or in a covered dialog. */
+export function topModalDialog(): HTMLElement | null {
+	let top: HTMLElement | null = null;
+	let topLayer = Number.NEGATIVE_INFINITY;
+	for (const dialog of document.querySelectorAll<HTMLElement>('[aria-modal="true"]')) {
+		if (!isRendered(dialog)) continue;
+		const ownLayer = Number(getComputedStyle(dialog).zIndex) || 0;
+		const parent = dialog.parentElement;
+		const parentLayer = parent ? Number(getComputedStyle(parent).zIndex) || 0 : 0;
+		const layer = Math.max(ownLayer, parentLayer);
+		// Equal layers are painted in document order.
+		if (layer >= topLayer) {
+			top = dialog;
+			topLayer = layer;
+		}
+	}
+	return top;
+}
+
 function isDisabled(el: HTMLElement): boolean {
 	if ((el as HTMLButtonElement).disabled === true) return true;
 	// A control inside a disabled fieldset is disabled without saying so itself, but for one in

@@ -1018,12 +1018,13 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 
 describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 	function harness(broadcaster: Partial<StateBroadcaster> = {}) {
+		const agents = new Map<string, unknown>();
 		const ctx = {
 			...makeMinimalCtx(),
 			scheduler: { trackChannel: vi.fn(), untrackChannel: vi.fn() },
 			chunker: { trackChannel: vi.fn(), untrackChannel: vi.fn() },
 			channels: new Map(),
-			agents: new Map(),
+			agents,
 			sessions: new Map([["host-1", { id: "session-now", hostId: "host-1", status: "active" }]]),
 			hubKey: null,
 			primaryToken: null,
@@ -1033,11 +1034,11 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 		const reconcile = vi
 			.spyOn(lifecycle, "reconcileChannelState")
 			.mockImplementation(() => new Set());
-		return { ctx, lifecycle, reconcile };
+		return { ctx, lifecycle, reconcile, agents };
 	}
 
 	it("reconciles with what a daemon reports, and says it was one", async () => {
-		const { ctx, lifecycle, reconcile } = harness();
+		const { agents, lifecycle, reconcile } = harness();
 		const states = [{ type: "AGENT_CHANNEL_STATE", channelId: "ch-1", alive: true }];
 		const agent = {
 			connected: true,
@@ -1045,7 +1046,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 			send: vi.fn(),
 			waitForChannelState: vi.fn().mockResolvedValue(states),
 		};
-		ctx.agents.set("host-1", agent as never);
+		agents.set("host-1", agent);
 
 		expect(await lifecycle.adoptWhatTheDaemonHolds("host-1", agent as never)).toBe(true);
 		expect(reconcile).toHaveBeenCalledWith("host-1", states, agent, expect.any(Number));
@@ -1054,7 +1055,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 	// The list speaks of the terminals as they were when it was asked for:
 	// whatever starts after that is not the reconcile's to judge (#599).
 	it("says when it asked, before asking", async () => {
-		const { ctx, lifecycle, reconcile } = harness();
+		const { agents, ctx, lifecycle, reconcile } = harness();
 		const agent = {
 			connected: true,
 			usedRemoteDaemon: true,
@@ -1065,7 +1066,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 				return Promise.resolve([]);
 			}),
 		};
-		ctx.agents.set("host-1", agent as never);
+		agents.set("host-1", agent);
 
 		await lifecycle.adoptWhatTheDaemonHolds("host-1", agent as never);
 
@@ -1112,13 +1113,13 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 		});
 
 		it("says again what the session is once the daemon has counted other hubs' terminals", async () => {
-			const { lifecycle, ctx, announceSessionState } = identityHarness();
+			const { agents, lifecycle, announceSessionState } = identityHarness();
 			const { agent } = remoteDaemon();
 			agent.waitForChannelState.mockImplementation(() => {
 				agent.otherOwnerChannels = 2;
 				return Promise.resolve([]);
 			});
-			(ctx.agents as unknown as Map<string, unknown>).set("host-1", agent);
+			agents.set("host-1", agent);
 
 			await lifecycle.adoptWhatTheDaemonHolds("host-1", agent as never);
 

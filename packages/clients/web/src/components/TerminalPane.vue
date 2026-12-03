@@ -929,14 +929,13 @@ async function onReconnect(): Promise<void> {
 }
 
 /**
- * Reconnect, on the banner: someone asking for this terminal's host. One its
- * user disconnected is connected first, since an attach alone no longer
- * reaches for it (#648); the hub then takes up what its daemon kept, and the
- * attach finds the terminal there.
+ * A banner click can ask for SSH approval in this window. Connect a detached
+ * SSH host through the interactive route before attaching to its terminal.
  */
 async function onReconnectClicked(): Promise<void> {
 	const hostId = paneHostId.value;
-	if (hostId !== undefined && hostsStore.isDisconnectedByUser(hostId)) {
+	if (hostId !== undefined && (hostsStore.isDisconnectedByUser(hostId) ||
+		(paneHost.value?.type === 'ssh' && !hostsStore.isHostConnected(hostId)))) {
 		try {
 			const answer = await hostsStore.connectHost(hostId, { resumeTerminal: true });
 			if (!answer.ok) {

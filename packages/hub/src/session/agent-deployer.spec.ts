@@ -3801,8 +3801,7 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 		);
 		expect(result).toEqual({
 			kind: "refused",
-			reason:
-				"the agent on this host is not one this hub can vouch for (a different version); Connect installs this hub's",
+			reason: "the agent on this host is not one this hub can vouch for (a different version)",
 		});
 	});
 

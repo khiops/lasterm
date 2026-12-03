@@ -399,7 +399,7 @@ describe("one size per terminal (#831)", () => {
 // shows it, drawn at the size it was drawn for, only for the terminal it still
 // shows and only from its latest request, and then speaks to nothing: typing
 // and resizing go nowhere until a terminal attaches again.
-describe("an ended terminal's last output (#927)", () => {
+describe("terminal reattachment and last output (#927)", () => {
 	const MOUSE_OFF = "\u001b[?1000l";
 	const SCREEN = { serialized: "SCREEN", cols: 100, rows: 30, cursorX: 0, cursorY: 0 };
 	const bytes = (text: string) => new TextEncoder().encode(text);

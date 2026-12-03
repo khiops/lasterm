@@ -117,10 +117,15 @@ export function tabIsOnHost(
 
 	let anyKnown = false;
 	for (const channelId of channelIds) {
-		const host = channelHostMap.get(channelId) ?? pendingHostOf?.(channelId);
-		if (host === undefined) continue;
-		anyKnown = true;
+		const host = channelHostMap.get(channelId);
+		if (host === undefined) {
+			// A pending terminal keeps a split visible on its intended host.
+			// Only a confirmed terminal can exclude a tab from another host.
+			if (pendingHostOf?.(channelId) === hostId) return true;
+			continue;
+		}
 		if (host === hostId) return true;
+		anyKnown = true;
 	}
 	return !anyKnown;
 }

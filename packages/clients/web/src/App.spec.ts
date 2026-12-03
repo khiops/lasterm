@@ -626,6 +626,20 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(tabs().map((tab) => tab.selected)).toEqual([true]);
 	});
 
+	it("keeps a restored tab with no confirmed terminal available when tabs are filtered by host", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			ui: { tabs: { scope: "perHost" } },
+			layout: { tabs: [{ id: "TAB1", root: term("PENDING", "P1") }] },
+			storage: {
+				"lasterm:pending-spawns": JSON.stringify({ PENDING: { hostId: HOST_B, sent: true } }),
+			},
+		});
+		expect(hostInView()).toBe("alpha");
+		expect(tabs().map((tab) => tab.selected)).toEqual([true]);
+		expect(pane("P1")?.textContent).toContain("Retry");
+	});
+
 	it("opens an empty pane in a new tab from the tab bar's + where the bar shows every host", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T1")],

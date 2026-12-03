@@ -205,7 +205,11 @@ export function registerChannelRoutes(
 			const ok = await sessionManager.restartChannel(id);
 			if (ok === "busy") {
 				return reply.code(409).send({
-					error: { code: "HOST_BUSY", message: "This host's agent is being stopped." },
+					error: {
+						code: "HOST_BUSY",
+						message:
+							"Wait for the current activity on this host to finish before restarting the terminal.",
+					},
 				});
 			}
 			if (!ok) {

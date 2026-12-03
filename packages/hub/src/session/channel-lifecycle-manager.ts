@@ -70,6 +70,17 @@ import type { StateBroadcaster } from "./state-broadcaster.js";
 const SPAWN_TIMEOUT_MS = 10_000;
 export const HOST_NOT_FOUND_MESSAGE = "That host is no longer in this hub's list.";
 
+export class SshDaemonInventoryError extends Error {
+	constructor(cause: unknown) {
+		super("The daemon did not report its terminals. Connect again.", { cause });
+	}
+}
+
+interface DaemonChannelList {
+	readonly states: AgentChannelStateMessage[];
+	readonly askedAt: number;
+}
+
 interface RestartSpawnResult {
 	ok: boolean;
 	channelId: string | null;
@@ -140,6 +151,8 @@ export class ChannelLifecycleManager {
 
 	/** The daemon list adoption under way on each host, until it settles (#1113). */
 	private readonly adoptions = new Map<string, Promise<void>>();
+	// Null marks a prepared inventory already applied by automatic recovery.
+	private readonly verifiedDaemonLists = new WeakMap<AgentConnection, DaemonChannelList | null>();
 
 	constructor(
 		private readonly ctx: SharedSessionContext,
@@ -1814,14 +1827,82 @@ export class ChannelLifecycleManager {
 		agent: AgentConnection & { usedRemoteDaemon?: boolean },
 	): Promise<boolean> {
 		if (agent.usedRemoteDaemon !== true) return false;
-		const adoption = this.takeUpWhatTheDaemonLists(hostId, agent);
+		const verifiedList = this.verifiedDaemonLists.get(agent);
+		if (verifiedList !== undefined) {
+			this.verifiedDaemonLists.delete(agent);
+			if (verifiedList !== null) this.takeUpVerifiedDaemonList(hostId, agent, verifiedList);
+		} else {
+			await this.trackDaemonAdoption(hostId, this.takeUpWhatTheDaemonLists(hostId, agent));
+		}
+		return true;
+	}
+
+	private takeUpVerifiedDaemonList(
+		hostId: string,
+		agent: AgentConnection,
+		listed: DaemonChannelList,
+	): void {
+		if (this.ctx.agents.get(hostId) !== agent || !agent.connected) return;
+		// Exits that shared the batch ending the list arrived before event wiring.
+		const exited = agent.exitedSinceList;
+		const current = exited?.size
+			? { ...listed, states: listed.states.filter(({ channelId }) => !exited.has(channelId)) }
+			: listed;
+		this.takeUpListed(hostId, agent, current);
+	}
+
+	/** Verify the new daemon before the connection becomes the way to a host. */
+	stageSshDaemonInventory(
+		hostId: string,
+		agent: AgentConnection,
+		signal: AbortSignal | undefined,
+		publish: () => void,
+		foregroundCompletion?: Promise<void>,
+	): Promise<void> {
+		const verifyAndPublish = async () => {
+			try {
+				let listed: DaemonChannelList;
+				try {
+					signal?.throwIfAborted();
+					listed = await this.listDaemonChannels(agent);
+				} catch (error) {
+					signal?.throwIfAborted();
+					if (error instanceof AgentRefusedHub) this.rejectDaemonAuth(hostId, error);
+					throw new SshDaemonInventoryError(error);
+				}
+				signal?.throwIfAborted();
+				if (!agent.connected) {
+					throw new SshDaemonInventoryError(
+						new Error("The agent connection closed during inventory"),
+					);
+				}
+				this.verifiedDaemonLists.set(agent, listed);
+				publish();
+				if (this.ctx.agents.get(hostId) === agent) {
+					this.takeUpVerifiedDaemonList(hostId, agent, listed);
+					this.verifiedDaemonLists.set(agent, null);
+				}
+			} catch (error) {
+				this.verifiedDaemonLists.delete(agent);
+				void agent.close();
+				throw error;
+			}
+		};
+		const preparation = verifyAndPublish();
+		if (foregroundCompletion === undefined) return this.trackDaemonAdoption(hostId, preparation);
+		// Its owner publishes the agent and applies the verified list when the
+		// acquisition completes. Waiters must observe that, not only preparation.
+		void this.trackDaemonAdoption(hostId, foregroundCompletion).catch(() => undefined);
+		return preparation;
+	}
+
+	private async trackDaemonAdoption(hostId: string, adoption: Promise<void>): Promise<void> {
 		this.adoptions.set(hostId, adoption);
 		try {
 			await adoption;
 		} finally {
 			if (this.adoptions.get(hostId) === adoption) this.adoptions.delete(hostId);
 		}
-		return true;
 	}
 
 	/**
@@ -1854,17 +1935,19 @@ export class ChannelLifecycleManager {
 					stateErr instanceof Error ? stateErr.message : String(stateErr)
 				}`,
 			);
-			if (stateErr instanceof AgentRefusedHub) {
-				this.ctx.userDisconnectedHosts.add(hostId);
-				this.broadcaster.broadcastToAllClients({
-					type: "ERROR",
-					code: ErrorCode.AGENT_REFUSED_HUB,
-					message: stateErr.message,
-					hostId,
-				} satisfies ErrorMessage);
-				throw stateErr;
-			}
+			if (stateErr instanceof AgentRefusedHub) this.rejectDaemonAuth(hostId, stateErr);
 		}
+	}
+
+	private rejectDaemonAuth(hostId: string, error: AgentRefusedHub): never {
+		this.ctx.userDisconnectedHosts.add(hostId);
+		this.broadcaster.broadcastToAllClients({
+			type: "ERROR",
+			code: ErrorCode.AGENT_REFUSED_HUB,
+			message: error.message,
+			hostId,
+		} satisfies ErrorMessage);
+		throw error;
 	}
 
 	/**
@@ -1876,9 +1959,7 @@ export class ChannelLifecycleManager {
 	 * be the way to this host, so a pane can start one before the list
 	 * arrives, which is then not in it (#599): `askedAt` says when.
 	 */
-	async listDaemonChannels(
-		agent: AgentConnection,
-	): Promise<{ readonly states: AgentChannelStateMessage[]; readonly askedAt: number }> {
+	async listDaemonChannels(agent: AgentConnection): Promise<DaemonChannelList> {
 		const askedAt = this.askingAgent();
 		// A daemon waits for this before it says what it holds, since what it
 		// says depends on who is asking (#127). It never gets this hub's token:
@@ -1891,11 +1972,7 @@ export class ChannelLifecycleManager {
 	 * Take up what a daemon listed for this host, and keep that list on the
 	 * agent for the stops asked of it (#701).
 	 */
-	takeUpListed(
-		hostId: string,
-		agent: AgentConnection,
-		listed: { readonly states: AgentChannelStateMessage[]; readonly askedAt: number },
-	): void {
+	takeUpListed(hostId: string, agent: AgentConnection, listed: DaemonChannelList): void {
 		const destroyed = this.reconcileChannelState(hostId, listed.states, agent, listed.askedAt);
 		const exited = agent.exitedSinceList ?? new Set<string>();
 		agent.exitedSinceList = undefined;

@@ -89,6 +89,22 @@ export function sshAddress(
 	if (host?.type !== "ssh" || !host.sshHost) return undefined;
 	return { hostname: parseSshHost(host.sshHost).hostname, port: host.sshPort ?? 22 };
 }
+
+export function sameSshTarget(then: Host, now: Host | undefined): boolean {
+	return (
+		now !== undefined &&
+		then.type === now.type &&
+		then.sshHost === now.sshHost &&
+		then.sshPort === now.sshPort &&
+		then.sshUser === now.sshUser &&
+		then.sshConfigHost === now.sshConfigHost &&
+		then.sshProxyHostId === now.sshProxyHostId &&
+		then.sshProxySpec === now.sshProxySpec &&
+		then.sshProxyUser === now.sshProxyUser &&
+		then.sshProxyPort === now.sshProxyPort
+	);
+}
+
 export function targetRoute(
 	host: RouteHost,
 	lookup: (id: string) => { hostname: string; port: number } | undefined,

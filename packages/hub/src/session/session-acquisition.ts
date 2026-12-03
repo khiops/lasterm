@@ -49,6 +49,7 @@ export function acquire(
 	const acq: SessionAcquisition = {
 		id: generateId(),
 		hostId,
+		initiatorClientId: clientId,
 		state: "CONNECTING",
 		controller: new AbortController(),
 		connectPromise,

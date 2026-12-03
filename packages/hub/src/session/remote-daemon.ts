@@ -107,6 +107,14 @@ export function socketForwardingRefusedOn(
 	refusals: ReadonlyMap<string, string>,
 ): boolean {
 	if (host === undefined || !hostKeepsDaemon(host, globalDefault)) return false;
+	return socketForwardingRefusedForRoute(host, refusals);
+}
+
+/** Whether a daemon connection can reuse an observed refusal for this route. */
+export function socketForwardingRefusedForRoute(
+	host: Host,
+	refusals: ReadonlyMap<string, string>,
+): boolean {
 	return refusals.get(host.id) === socketForwardingRoute(host);
 }
 

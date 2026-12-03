@@ -10,6 +10,8 @@ export interface HostConnectionFacts {
 	readonly agent: { readonly connected: boolean; readonly usedRemoteDaemon: boolean } | undefined;
 	/** Whether the host keeps a remote daemon, by its own setting and the hub's (#79). */
 	readonly hostKeepsDaemon: boolean;
+	/** What the last SSH connection actually used, if this hub reached it. */
+	readonly sshTerminalsKept?: boolean | undefined;
 	/** Its terminals this hub holds that have not ended. */
 	readonly liveTerminals: number;
 }
@@ -19,11 +21,11 @@ export interface HostConnectionFacts {
  *
  * A connection that is up says it itself: it reached a daemon, or it runs
  * the agent on stdio, whatever the host's setting says now. With none up,
- * the setting is what the next one would do, and what the last one did.
+ * use the last observed connection, falling back to the setting if unknown.
  */
 export function terminalsOutliveConnection(facts: HostConnectionFacts): boolean {
 	if (facts.agent?.connected === true) return facts.agent.usedRemoteDaemon;
-	return facts.hostKeepsDaemon;
+	return facts.sshTerminalsKept ?? facts.hostKeepsDaemon;
 }
 
 /**

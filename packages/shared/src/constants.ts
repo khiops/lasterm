@@ -107,6 +107,7 @@ export const ErrorCode = {
 	AGENT_REFUSED_HUB: "AGENT_REFUSED_HUB",
 	/** Connect with `daemon_only` (#701): the host's destination changed while connecting. */
 	HOST_CHANGED: "HOST_CHANGED",
+	SSH_PORTS_ROUTE_CHANGED: "SSH_PORTS_ROUTE_CHANGED",
 	/**
 	 * Stop-keeping and Replace (#701): the daemon holds a terminal another
 	 * host record of this hub tracks; stopping it from here would end it.

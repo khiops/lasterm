@@ -19,6 +19,9 @@ import { PasteStream, pasteInProgress } from "./paste-stream.js";
 import { awaitTerminalFont } from "./terminal-font.js";
 import { useTerminalSearch } from "./useTerminalSearch.js";
 
+/** Includes the hub's eleven-second budget for recovery and the snapshot. */
+const ATTACH_REPLY_TIMEOUT_MS = 12_000;
+
 /**
  * A paste waiting on its card before anything of it is sent (#1015): how many
  * lines, the first ones, and whether the program has bracketed paste on. A
@@ -1144,7 +1147,7 @@ export function useTerminal(
 	 */
 	function onDeadline(entry: PendingAttach): void {
 		if (pendingAttaches.some((other) => other.request > entry.request)) return;
-		fail(new Error("ATTACH timeout — no response after 10s"));
+		fail(new Error(`ATTACH timeout — no response after ${ATTACH_REPLY_TIMEOUT_MS / 1_000}s`));
 	}
 
 	/** Every attach waiting fails with `err`, as superseded if the pane left their terminal. */
@@ -1238,7 +1241,7 @@ export function useTerminal(
 				keepScreenIfEnded: opts?.keepScreenIfEnded === true && !elsewhere,
 				...(opts?.endShown !== undefined && { endShown: opts.endShown }),
 				stillWanted: opts?.stillWanted ?? (() => true),
-				timer: setTimeout(() => onDeadline(entry), 10_000),
+				timer: setTimeout(() => onDeadline(entry), ATTACH_REPLY_TIMEOUT_MS),
 				resolve,
 				reject,
 			};

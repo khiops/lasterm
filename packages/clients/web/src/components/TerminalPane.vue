@@ -938,7 +938,7 @@ async function onReconnectClicked(): Promise<void> {
 	const hostId = paneHostId.value;
 	if (hostId !== undefined && hostsStore.isDisconnectedByUser(hostId)) {
 		try {
-			const answer = await hostsStore.connectHost(hostId);
+			const answer = await hostsStore.connectHost(hostId, { resumeTerminal: true });
 			if (!answer.ok) {
 				useToastStore().show('error', hostConnectionFailure(answer));
 				return;

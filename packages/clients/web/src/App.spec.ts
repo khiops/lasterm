@@ -5,6 +5,8 @@
  * window wires them together (#936).
  */
 import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
+import * as tauriCore from "@tauri-apps/api/core";
+import * as tauriEvent from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("./services/ws-client.js", () =>
@@ -20,6 +22,64 @@ vi.mock("@xterm/addon-search", () =>
 );
 vi.mock("./composables/terminal-font.js", () => ({ awaitTerminalFont: () => Promise.resolve() }));
 vi.mock("./composables/useBellSound.js", () => ({ playBellSound: vi.fn() }));
+vi.mock("@tauri-apps/api/core", { spy: true });
+vi.mock("@tauri-apps/api/event", { spy: true });
+
+/**
+ * The desktop's side of folders from File Explorer (#1236), as its commands answer: a queue the
+ * page takes with a token, the token of the previous call returning that call's batch again.
+ * Only the IPC boundary is replaced; the page's own logic runs as in the app.
+ */
+const desktopFolders = vi.hoisted(() => ({
+	available: false,
+	queue: [] as string[],
+	last: null as { token: string; batch: string[] } | null,
+	takes: [] as string[],
+	hasRejectsOnce: false,
+	takeRejectsOnce: false,
+	listenRejects: false,
+	hold: null as Promise<void> | null,
+	hasHold: null as Promise<void> | null,
+	listener: null as (() => void) | null,
+}));
+vi.mock("./utils/desktop-open-folder.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./utils/desktop-open-folder.js")>();
+	return {
+		...actual,
+		folderRequestsAvailable: () => desktopFolders.available,
+		hasOpenFolderRequests: async () => {
+			if (desktopFolders.hasHold !== null) await desktopFolders.hasHold;
+			if (desktopFolders.hasRejectsOnce) {
+				desktopFolders.hasRejectsOnce = false;
+				throw new Error("IPC failed");
+			}
+			return desktopFolders.queue.length > 0;
+		},
+		takeOpenFolderRequests: async (token: string) => {
+			desktopFolders.takes.push(token);
+			if (desktopFolders.hold !== null) await desktopFolders.hold;
+			let batch: string[];
+			if (desktopFolders.last?.token === token) {
+				batch = desktopFolders.last.batch;
+			} else {
+				batch = desktopFolders.queue.splice(0);
+				desktopFolders.last = { token, batch };
+			}
+			if (desktopFolders.takeRejectsOnce) {
+				desktopFolders.takeRejectsOnce = false;
+				throw new Error("IPC reply lost");
+			}
+			return [...batch];
+		},
+		listenOpenFolderRequested: async (onRequest: () => void) => {
+			if (desktopFolders.listenRejects) throw new Error("IPC failed");
+			desktopFolders.listener = onRequest;
+			return () => {
+				desktopFolders.listener = null;
+			};
+		},
+	};
+});
 
 import {
 	type ChannelRow,
@@ -30,11 +90,14 @@ import {
 } from "./App.doubles.fixture.js";
 import {
 	asking,
+	button,
+	choosePaletteRow,
 	click,
 	dialogs,
 	focusPane,
 	HOST_A,
 	HOST_B,
+	type LayoutSetup,
 	mountWindow,
 	mouseDown,
 	type PaneNode,
@@ -55,9 +118,13 @@ import {
 	type WindowSetup,
 } from "./App.fixture.js";
 import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
+import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
+import { useProfilesStore } from "./stores/profiles.js";
+import { useToastStore } from "./stores/toast.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
 import { CONFIRMATIONS } from "./utils/confirmations.js";
+import { OPEN_FOLDER_TOKEN_KEY } from "./utils/desktop-open-folder.js";
 
 const live = (id: string, hostId = HOST_A): ChannelRow => ({
 	id,
@@ -94,6 +161,15 @@ function typed(hub: FakeHub, channelId: string): string[] {
 /** Whether the sidebar lists a terminal. */
 function listed(channelId: string): boolean {
 	return document.querySelector(`.channel-sidebar [data-channel-id="${channelId}"]`) !== null;
+}
+
+/** Answer a SPAWN the hub has not answered with a new terminal. */
+function accept(hub: FakeHub, spawn: Record<string, unknown> | undefined, channelId: string): void {
+	hub.channels = [
+		...hub.channels,
+		{ id: channelId, hostId: spawn?.hostId as string, status: "live", title: channelId },
+	];
+	hub.hear({ type: "SPAWN_OK", channelId, hostId: spawn?.hostId, requestId: spawn?.requestId });
 }
 
 /** The ended terminal's card in a pane, once the hub said it ended. */
@@ -537,6 +613,50 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(hostInView()).toBe("alpha");
 	});
 
+	it("leaves the host in view when a mixed-host tab's other terminal is still starting there", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			ui: { tabs: { scope: "perHost" } },
+			layout: { tabs: [{ id: "TAB1", root: split("vertical", vacant("V1"), vacant("V2")) }] },
+		});
+		hub.answersSpawns = false;
+		await pickHost("alpha");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+
+		await pickHost("bravo");
+
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(2));
+		expect(hostInView()).toBe("alpha");
+		expect(tabs().map((tab) => tab.selected)).toEqual([true]);
+
+		const bravoSpawn = hub.frames("SPAWN").find((frame) => frame.hostId === HOST_B);
+		if (!bravoSpawn) throw new Error("no spawn for Bravo");
+		hub.channels = [{ id: "BRAVO-1", hostId: HOST_B, status: "live", title: "BRAVO-1" }];
+		hub.hear({
+			type: "SPAWN_OK",
+			channelId: "BRAVO-1",
+			hostId: HOST_B,
+			requestId: bravoSpawn.requestId,
+		});
+		await vi.waitFor(() => expect(titlesShown()).toContain("BRAVO-1"));
+		expect(hostInView()).toBe("alpha");
+		expect(tabs().map((tab) => tab.selected)).toEqual([true]);
+	});
+
+	it("keeps a restored tab with no confirmed terminal available when tabs are filtered by host", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			ui: { tabs: { scope: "perHost" } },
+			layout: { tabs: [{ id: "TAB1", root: term("PENDING", "P1") }] },
+			storage: {
+				"lasterm:pending-spawns": JSON.stringify({ PENDING: { hostId: HOST_B, sent: true } }),
+			},
+		});
+		expect(hostInView()).toBe("alpha");
+		expect(tabs().map((tab) => tab.selected)).toEqual([true]);
+		expect(pane("P1")?.textContent).toContain("Retry");
+	});
+
 	it("opens an empty pane in a new tab from the tab bar's + where the bar shows every host", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T1")],
@@ -585,6 +705,135 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(hostInView()).toBe("alpha");
 	});
 
+	/** Two terminals asked of alpha from the palette, one after the other, neither started yet. */
+	async function twoStarting(): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		hub.answersSpawns = false;
+		await runPaletteRow("alpha");
+		await runPaletteRow("alpha");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(2));
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		return hub;
+	}
+
+	/** The terminal the sidebar marks as the one in front. */
+	function selectedInSidebar(): string | null {
+		return (
+			document.querySelector(".channel-item--selected")?.getAttribute("data-channel-id") ?? null
+		);
+	}
+
+	async function showTab(index: number): Promise<void> {
+		const target = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[index];
+		if (target === undefined) throw new Error(`no tab ${index}`);
+		target.click();
+		await settle();
+	}
+
+	/** A restored spawn retried in TAB1, with TAB2 in front when its answer arrives. */
+	async function startingInSplit(root: PaneNode, activePane: string): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root, activePane },
+					{ id: "TAB2", root: term("T2", "P2") },
+				],
+				active: 1,
+			},
+			storage: {
+				"lasterm:pending-spawns": JSON.stringify({
+					PENDING: { hostId: HOST_A, sent: true },
+				}),
+			},
+		});
+		hub.answersSpawns = false;
+		await showTab(0);
+		const retry = [...(pane("LP")?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+			(button) => button.textContent?.trim() === "Retry",
+		);
+		if (retry === undefined) throw new Error("no Retry for the restored spawn");
+		retry.click();
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await showTab(1);
+		expect(selectedInSidebar()).toBe("T2");
+		return hub;
+	}
+
+	// A terminal that started brought its tab to the front, over a tab opened since (#1238).
+	it("leaves the tab opened since in front when a terminal still starting starts", async () => {
+		const hub = await twoStarting();
+		accept(hub, hub.frames("SPAWN")[1], "A2");
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A2"));
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+
+		await vi.waitFor(() => expect(tabs()[1]?.label).toBe("A1"));
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		expect(selectedInSidebar()).toBe("A2");
+	});
+
+	it("selects a terminal that starts in the tab in front", async () => {
+		const hub = await twoStarting();
+
+		accept(hub, hub.frames("SPAWN")[1], "A2");
+
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A2"));
+		expect(tabs()[2]).toEqual({ label: "A2", selected: true });
+	});
+
+	it("selects a terminal on coming to its tab, started while another was in front", async () => {
+		const hub = await twoStarting();
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await vi.waitFor(() => expect(tabs()[1]?.label).toBe("A1"));
+
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		const target = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[1];
+		expect(target).not.toBeUndefined();
+		target?.click();
+
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true, false]);
+	});
+
+	it("restores the remembered split pane, not the terminal that started behind", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("PENDING", "LP"), term("T1", "P1")),
+			"P1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("T1");
+		await mouseDown(pane("LP"));
+		await showTab(1);
+		await showTab(0);
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
+	});
+
+	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("T1", "P1"), split("horizontal", term("PENDING", "LP"), vacant("V1"))),
+			"V1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("T1");
+	});
+
 	it("brings the palette's host into view with it where the bar shows one host's tabs", async () => {
 		await mountWindow({
 			hosts: [ALPHA, BRAVO],
@@ -596,6 +845,225 @@ describe("an empty pane's host, and a new tab", () => {
 		await runPaletteRow("bravo");
 
 		await vi.waitFor(() => expect(hostInView()).toBe("bravo"));
+	});
+
+	/** Click a host on the rail. */
+	async function railTo(label: string): Promise<void> {
+		document.querySelector<HTMLElement>(`.host-rail [aria-label="${label}"]`)?.click();
+		await vi.waitFor(() => expect(hostInView()).toBe(label));
+		await settle();
+	}
+
+	/**
+	 * The bar showing one host's tabs, bravo in view over `tabsOnBravo`, and alpha holding a
+	 * welcome terminal W1 whose tab opened with the window.
+	 */
+	async function bravoInView(
+		tabsOnBravo: LayoutSetup["tabs"] = [{ id: "TAB1", root: term("B1", "P1") }],
+		extraChannels: ChannelRow[] = [],
+	): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [{ ...live("W1"), welcome: true }, ...extraChannels, live("B1", HOST_B)],
+			ui: { tabs: { scope: "perHost" } },
+			layout: { tabs: tabsOnBravo },
+		});
+		await vi.waitFor(() => expect(tabs().map((tab) => tab.label)).toContain("W1"));
+		await railTo("bravo");
+		hub.answersSpawns = false;
+		return hub;
+	}
+
+	// The host coming into view opened its welcome terminal's tab in front, over the tab that
+	// brought it there (#1239).
+	it("leaves the palette's new tab in front when its host comes into view", async () => {
+		await bravoInView();
+
+		await runPaletteRow("alpha");
+
+		await vi.waitFor(() => expect(hostInView()).toBe("alpha"));
+		await settle();
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: false },
+			{ label: "Terminal", selected: true },
+		]);
+	});
+
+	it("leaves the tab an empty pane's picker filled in front when its host comes into view", async () => {
+		await bravoInView([
+			{ id: "TAB1", root: term("B1", "P1") },
+			{ id: "TAB2", root: vacant("V1") },
+		]);
+		document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[1]?.click();
+		await settle();
+
+		await pickHost("alpha");
+
+		await vi.waitFor(() => expect(hostInView()).toBe("alpha"));
+		await settle();
+		expect(tabs()).toEqual([
+			{ label: "Terminal", selected: true },
+			{ label: "W1", selected: false },
+		]);
+	});
+
+	it("opens the welcome terminal's tab behind the palette's new tab when it had none", async () => {
+		await bravoInView();
+		await railTo("alpha");
+		await click("Close W1");
+		expect(tabs()).toEqual([]);
+		await railTo("bravo");
+
+		await runPaletteRow("alpha");
+
+		await vi.waitFor(() => expect(tabs()).toHaveLength(2));
+		await settle();
+		expect(tabs()).toEqual([
+			{ label: "Terminal", selected: true },
+			{ label: "W1", selected: false },
+		]);
+	});
+
+	// Closed before its host's list arrives, the new tab leaves the tab of another host in front,
+	// which the bar does not show: the welcome tab is the one to show, not that one again.
+	it("shows the welcome terminal's tab when the palette's new tab was closed before the list", async () => {
+		const hub = await bravoInView();
+		await railTo("alpha");
+		await click("Close W1");
+		await railTo("bravo");
+		const arrive = holdNextList(hub, HOST_A);
+		await runPaletteRow("alpha");
+		expect(tabs()).toEqual([{ label: "Terminal", selected: true }]);
+
+		await click("Close Terminal");
+		await arrive();
+
+		expect(tabs()).toEqual([{ label: "W1", selected: true }]);
+	});
+
+	it("shows the welcome tab when the initiating tab closed with another target-host tab still open", async () => {
+		const hub = await bravoInView(
+			[
+				{ id: "TAB1", root: term("B1", "P1") },
+				{ id: "TAB2", root: term("W1", "P2") },
+				{ id: "TAB3", root: term("A1", "P3") },
+			],
+			[live("A1")],
+		);
+		const arrive = holdNextList(hub, HOST_A);
+		await runPaletteRow("alpha");
+		expect(tabs().at(-1)).toEqual({ label: "Terminal", selected: true });
+
+		await click("Close Terminal");
+		expect(tabs().at(-1)).toEqual({ label: "A1", selected: true });
+		await arrive();
+
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: true },
+			{ label: "A1", selected: false },
+		]);
+	});
+
+	it("keeps the initiating tab in front when SPAWN_OK arrives before its host list", async () => {
+		const hub = await bravoInView();
+		const arrive = holdNextList(hub, HOST_A);
+		await runPaletteRow("alpha");
+		const spawn = hub.frames("SPAWN")[0];
+		expect(spawn).toBeDefined();
+
+		hub.channels = [...hub.channels, live("A2")];
+		hub.hear({ type: "SPAWN_OK", channelId: "A2", hostId: HOST_A, requestId: spawn?.requestId });
+		await settle();
+		await arrive();
+
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: false },
+			{ label: "A2", selected: true },
+		]);
+	});
+
+	it("brings the welcome terminal's tab to the front when the rail brings its host into view", async () => {
+		await bravoInView();
+		await runPaletteRow("alpha");
+		await vi.waitFor(() => expect(hostInView()).toBe("alpha"));
+		await railTo("bravo");
+
+		await railTo("alpha");
+
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: true },
+			{ label: "Terminal", selected: false },
+		]);
+	});
+
+	/**
+	 * Hold the next list of terminals the window asks for, which is `hostId`'s; what it returns
+	 * delivers the list, as the hub answers it then.
+	 */
+	function holdNextList(hub: FakeHub, hostId: string): () => Promise<void> {
+		let arrive: (list: Response) => void = () => {};
+		hub.answers.set("GET /api/channels", () => {
+			hub.answers.delete("GET /api/channels");
+			return new Promise<Response>((resolve) => {
+				arrive = resolve;
+			});
+		});
+		return async () => {
+			arrive(await hub.fetch(`/api/channels?host_id=${hostId}`));
+			await settle();
+		};
+	}
+
+	/** Alpha in view over its welcome tab and a tab still starting, the second in front. */
+	async function startingInFrontOnAlpha(): Promise<FakeHub> {
+		const hub = await bravoInView();
+		await railTo("alpha");
+		await runPaletteRow("alpha");
+		expect(tabs()[1]).toEqual({ label: "Terminal", selected: true });
+		return hub;
+	}
+
+	/** Come to the second tab, as a click on it does. */
+	async function showSecondTab(): Promise<void> {
+		document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[1]?.click();
+		await settle();
+		expect(tabs()[1]).toEqual({ label: "Terminal", selected: true });
+	}
+
+	// A host's list that arrives after another selection is not published, and what followed it
+	// acted on the list in view all the same: it opened that host's welcome tab in front (#1239).
+	it("leaves the tab in front alone when the list of a host no longer in view arrives", async () => {
+		const hub = await startingInFrontOnAlpha();
+		const arrive = holdNextList(hub, HOST_B);
+		document.querySelector<HTMLElement>('.host-rail [aria-label="bravo"]')?.click();
+		await settle();
+		await railTo("alpha");
+		await showSecondTab();
+
+		await arrive();
+
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: false },
+			{ label: "Terminal", selected: true },
+		]);
+	});
+
+	it("leaves the tab in front alone when an earlier list of the host in view arrives", async () => {
+		const hub = await startingInFrontOnAlpha();
+		await railTo("bravo");
+		const arrive = holdNextList(hub, HOST_A);
+		document.querySelector<HTMLElement>('.host-rail [aria-label="alpha"]')?.click();
+		await settle();
+		await railTo("bravo");
+		await railTo("alpha");
+		await showSecondTab();
+
+		await arrive();
+
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: false },
+			{ label: "Terminal", selected: true },
+		]);
 	});
 });
 
@@ -734,7 +1202,335 @@ describe("the window's shortcuts", () => {
 		expect(document.activeElement).toBe(input);
 	});
 
-	it("runs a chord that moves no keyboard from inside a modal dialog", async () => {
+	// Run behind a dialog, these act on what it covers: a pane closes, a tab or Settings opens
+	// (#1220).
+	it.each([
+		["pane.close", "W", { ctrl: true, shift: true }],
+		["pane.splitRight", "+", { alt: true, shift: true, code: "Equal" }],
+		["tab.new", "T", { ctrl: true, shift: true }],
+		["settings.open", ",", { ctrl: true }],
+	] as const)(
+		"takes the chord of %s, but does not run it, while a modal dialog has the keyboard",
+		async (_id, key, mods) => {
+			await mountWindow({
+				channels: [live("T1"), live("T2")],
+				layout: {
+					tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+				},
+			});
+			focusPane("P1");
+			await press("P", { ctrl: true, shift: true });
+			const input = document.querySelector(".palette-input");
+			expect(document.activeElement).toBe(input);
+
+			const event = await press(key, mods);
+
+			expect(event.defaultPrevented).toBe(true);
+			expect(panesShown()).toEqual(["P1", "P2"]);
+			expect(tabs()).toHaveLength(1);
+			expect(dialogs()).toEqual(["Command Palette"]);
+			expect(document.activeElement).toBe(input);
+		},
+	);
+
+	it("keeps Ctrl+Shift+W behind the palette after Shift+Tab reaches its last control", async () => {
+		await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		focusPane("P1");
+		await press("P", { ctrl: true, shift: true });
+		expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+
+		const tab = await press("Tab", { shift: true });
+		// happy-dom does not perform a browser's default focus move. Model the
+		// escape this test guards against only when the palette did not prevent it.
+		if (!tab.defaultPrevented) focusPane("P2");
+		await press("W", { ctrl: true, shift: true });
+
+		expect(tab.defaultPrevented).toBe(true);
+		expect(document.activeElement?.closest(".palette-card")).not.toBeNull();
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(dialogs()).toEqual(["Command Palette"]);
+	});
+
+	it("keeps the Settings panel's F6 navigation while guarding the underlying window", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press(",", { ctrl: true });
+		const category = document.activeElement;
+		expect(category?.matches(".settings-panel [data-category-id]")).toBe(true);
+
+		await press("F6");
+		expect(document.activeElement?.closest(".settings-content")).not.toBeNull();
+		expect(document.activeElement).not.toBe(category);
+	});
+
+	it("keeps Ctrl+Shift+W behind Edit Host", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Edit Host");
+		const modal = document.querySelector(".host-modal");
+		(document.activeElement as HTMLElement | null)?.blur();
+		expect(document.activeElement).toBe(document.body);
+
+		const event = await press("W", { ctrl: true, shift: true });
+
+		expect(document.activeElement).toBe(document.body);
+
+		expect(event.defaultPrevented).toBe(true);
+		expect(modal?.getAttribute("aria-modal")).toBe("true");
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(dialogs()).toContain("Edit Host");
+	});
+
+	it("returns the keyboard to Add host after Escape", async () => {
+		await oneTerminal();
+		const add = document.querySelector<HTMLButtonElement>('button[title="Add host"]');
+		if (!add) throw new Error("no Add host button");
+		add.focus();
+		add.click();
+		await settle();
+		expect(document.activeElement?.closest(".host-modal")).not.toBeNull();
+		await press("Escape");
+		expect(document.querySelector(".host-modal")).toBeNull();
+		expect(document.activeElement).toBe(add);
+	});
+
+	it("keeps the terminal open while Delete Host asks for confirmation", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		focusPane("P1");
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Delete");
+		const dialog = document.querySelector(".delete-host-modal");
+		if (!dialog) throw new Error("no Delete Host confirmation");
+		dialog.querySelector<HTMLButtonElement>(".btn-secondary")?.focus();
+		await press("W", { ctrl: true, shift: true });
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(document.querySelector(".delete-host-modal")).toBe(dialog);
+	});
+
+	it("keeps the visible dialog and the SSH password field in the same layer", async () => {
+		const { hub } = await oneTerminal();
+		focusPane("P1");
+		await press("/", { ctrl: true });
+		const help = document.querySelector<HTMLElement>(".shortcuts-overlay");
+		if (!help) throw new Error("no Shortcut Help");
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: HOST_A,
+			promptType: "password",
+			message: "Password for this SSH host",
+			promptId: "ssh-password",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		const password = document.querySelector<HTMLElement>(".apd-backdrop");
+		if (!password) throw new Error("no SSH password prompt");
+		expect(Number(getComputedStyle(password).zIndex)).toBeGreaterThan(
+			Number(getComputedStyle(help).zIndex),
+		);
+		expect(password.contains(document.activeElement)).toBe(true);
+		await press("Escape");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+		expect(help.contains(document.activeElement)).toBe(true);
+
+		await press("Escape", { repeat: true });
+		expect(help.isConnected).toBe(true);
+		help.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
+		await press("Escape");
+		expect(help.isConnected).toBe(false);
+	});
+
+	it("returns the keyboard to Add Host when its SSH test is still waiting", async () => {
+		const { hub } = await oneTerminal();
+		const add = document.querySelector<HTMLButtonElement>('button[title="Add host"]');
+		if (!add) throw new Error("no Add host button");
+		add.focus();
+		add.click();
+		await settle();
+		const host = document.querySelector(".host-modal");
+		const hostname = host?.querySelector<HTMLInputElement>('input[placeholder="192.168.1.100"]');
+		const auth = host
+			?.querySelector<HTMLOptionElement>('option[value="password"]')
+			?.closest("select");
+		if (!host || !hostname || !auth) throw new Error("no SSH connection form");
+		hostname.value = "test.example";
+		hostname.dispatchEvent(new Event("input", { bubbles: true }));
+		auth.value = "password";
+		auth.dispatchEvent(new Event("change", { bubbles: true }));
+		await settle();
+		const test = button("Test Connection", host);
+		test?.focus();
+		await click("Test Connection", host);
+		await vi.waitFor(() => expect(hub.frames("TEST_CONNECT")).toHaveLength(1));
+		const request = hub.frames("TEST_CONNECT")[0];
+		if (!request) throw new Error("no SSH test request");
+		expect(request).toMatchObject({ hostname: "test.example", sshAuth: "password" });
+		expect(test?.matches(":disabled")).toBe(true);
+
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: request.hostId,
+			promptType: "password",
+			message: "Password for test.example",
+			promptId: "test-connection-password",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		expect(document.activeElement?.classList.contains("apd-input")).toBe(true);
+		await press("Escape");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([
+			{
+				type: "AUTH_PROMPT_RESPONSE",
+				hostId: request.hostId,
+				promptId: "test-connection-password",
+				deliveryEpoch: 0,
+				secret: null,
+				rememberSession: false,
+			},
+		]);
+		expect(test?.matches(":disabled")).toBe(true);
+		expect(host.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement).toBe(host.querySelector(".dialog-close"));
+		await press("Escape");
+		expect(host.isConnected).toBe(false);
+		expect(document.activeElement).toBe(add);
+	});
+
+	it.each([
+		["Escape", "\u001b"],
+		["Enter", "\r"],
+	] as const)(
+		"returns to the active pane and guards a held %s after the last SSH prompt",
+		async (key, input) => {
+			const { hub } = await mountWindow({
+				channels: [live("T1"), live("T2")],
+				layout: {
+					tabs: [
+						{
+							id: "TAB1",
+							root: split("vertical", term("T1", "P1"), term("T2", "P2")),
+							activePane: "P2",
+						},
+					],
+				},
+			});
+			const terminal = focusPane("P2");
+			await press("/", { ctrl: true });
+			expect(dialogs()).toContain("Keyboard shortcuts");
+			hub.hear({
+				type: "AUTH_PROMPT",
+				hostId: HOST_A,
+				promptType: "password",
+				message: "Password for this SSH host",
+				promptId: "password-over-help",
+				deliveryEpoch: 0,
+			});
+			await settle();
+			const password = document.activeElement;
+			expect(password?.classList.contains("apd-input")).toBe(true);
+			await press("/", { ctrl: true });
+			expect(dialogs()).not.toContain("Keyboard shortcuts");
+			expect(document.activeElement).toBe(password);
+			await press(key);
+			expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+			expect(document.activeElement).toBe(terminal);
+			expect(dialogs()).toEqual([]);
+
+			await press(key, { repeat: true });
+			expect(typed(hub, "T1")).toEqual([]);
+			expect(typed(hub, "T2")).toEqual([]);
+			terminal.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+			await press(key);
+			expect(typed(hub, "T2")).toEqual([input]);
+		},
+	);
+
+	it("gives the teleported SSH key picker the keyboard, then returns it to Browse", async () => {
+		const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });
+		hub.answers.set("GET /api/ssh-keys", () => json({ path: "/home/me/.ssh", entries: [] }));
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Edit Host");
+		const browse = document.querySelector<HTMLButtonElement>(".browse-btn");
+		expect(browse).not.toBeNull();
+		if (!browse) return;
+		browse.focus();
+
+		browse.click();
+		await settle();
+
+		expect(document.querySelector(".ssh-picker-dialog")).not.toBeNull();
+		expect(document.activeElement?.closest(".ssh-picker-dialog")).not.toBeNull();
+		await press("Escape");
+		await settle();
+		expect(document.querySelector(".ssh-picker-dialog")).toBeNull();
+		expect(dialogs()).toContain("Edit Host");
+		expect(document.activeElement).toBe(browse);
+
+		await press("Escape");
+		expect(dialogs()).not.toContain("Edit Host");
+	});
+
+	it("returns to the pane when help closes below an SSH trust question", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press("/", { ctrl: true });
+		const hostVerify = useHostVerifyStore();
+		hostVerify.handleHostVerify(
+			"host-1",
+			"build.example",
+			"SHA256:new",
+			"SHA256",
+			"",
+			"prompt-1",
+			true,
+		);
+		await settle(4);
+		expect(document.activeElement?.closest(".hkw-card")).not.toBeNull();
+
+		await press("/", { ctrl: true });
+		await settle(4);
+		expect(dialogs()).not.toContain("Keyboard shortcuts");
+		expect(document.activeElement?.closest(".hkw-card")).not.toBeNull();
+
+		await press("Escape");
+		await settle(4);
+		expect(hostVerify.currentPrompt).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("starts a profile on Ctrl+Shift+1 outside a terminal, but not while a modal dialog has the keyboard", async () => {
+		await oneTerminal();
+		const start = vi.spyOn(useProfilesStore(), "spawnNthHostProfile").mockResolvedValue();
+		document.querySelector<HTMLElement>('.tab-bar [role="tab"]')?.focus();
+
+		await press("1", { ctrl: true, shift: true });
+		expect(start).toHaveBeenCalledTimes(1);
+
+		await press("P", { ctrl: true, shift: true });
+		expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+		await press("1", { ctrl: true, shift: true });
+
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	// A dialog's own chord closes it from inside: the palette's, Settings' and the overlay's.
+	it("closes a modal dialog on its own chord from inside it", async () => {
 		await oneTerminal();
 		focusPane("P1");
 		await press("/", { ctrl: true });
@@ -742,8 +1538,32 @@ describe("the window's shortcuts", () => {
 		expect(document.activeElement?.closest('[aria-modal="true"]')).not.toBeNull();
 
 		await press("/", { ctrl: true });
-
 		expect(dialogs()).not.toContain("Keyboard shortcuts");
+
+		await press("P", { ctrl: true, shift: true });
+		expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+		await press("P", { ctrl: true, shift: true });
+		expect(dialogs()).toEqual([]);
+
+		await press(",", { ctrl: true });
+		expect(document.activeElement?.closest(".settings-panel")).not.toBeNull();
+		await press(",", { ctrl: true });
+		await vi.waitFor(() => expect(dialogs()).toEqual([]));
+	});
+
+	// The shortcuts overlay opens over a dialog and runs nothing behind it (#639); the palette
+	// could run anything there, so it waits.
+	it("opens the shortcuts overlay from inside Settings, not the palette", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press(",", { ctrl: true });
+		expect(document.activeElement?.closest(".settings-panel")).not.toBeNull();
+
+		await press("P", { ctrl: true, shift: true });
+		expect(dialogs()).toEqual(["Settings"]);
+
+		await press("/", { ctrl: true });
+		expect([...dialogs()].sort()).toEqual(["Keyboard shortcuts", "Settings"]);
 	});
 
 	it("leaves Ctrl+K to the shell", async () => {
@@ -1062,12 +1882,15 @@ describe("the palette's rows for the window's actions", () => {
 		expect(dialogs()).toEqual(["Keyboard shortcuts"]);
 	});
 
-	it("leaves the shortcuts overlay open when Keyboard Shortcuts is chosen over it", async () => {
+	// The overlay opens over the palette; the palette no longer opens over the overlay (#1220).
+	it("leaves the shortcuts overlay open when Keyboard Shortcuts is chosen under it", async () => {
 		await oneTerminal();
 		focusPane("P1");
+		await press("P", { ctrl: true, shift: true });
 		await press("/", { ctrl: true });
+		expect(dialogs()).toContain("Keyboard shortcuts");
 
-		await runPaletteRow("Keyboard Shortcuts");
+		await choosePaletteRow("Keyboard Shortcuts");
 
 		expect(dialogs()).toEqual(["Keyboard shortcuts"]);
 	});
@@ -1706,6 +2529,40 @@ describe("the host-group dialogs when the hub refuses", () => {
 		expect(refusalShown()).toBe("The hub keeps that group as it is.");
 	});
 
+	it("requires a fresh Enter before deleting a group revealed by an SSH password response", async () => {
+		const { hub } = await groupWindow();
+		await rightClick(document.querySelector(".group-header"));
+		await click("Delete Group");
+		const dialog = document.querySelector(".group-action-dialog");
+		const remove = dialog && button("Delete", dialog);
+		if (!remove) throw new Error("no Delete Group confirmation");
+		remove.focus();
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: HOST_A,
+			promptType: "password",
+			message: "Password for this SSH host",
+			promptId: "password-over-delete",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		expect(document.activeElement?.classList.contains("apd-input")).toBe(true);
+		await press("Enter");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+		expect(document.activeElement).toBe(remove);
+
+		// Happy DOM does not click a native button as the default action of Enter.
+		const repeat = await press("Enter", { repeat: true });
+		if (!repeat.defaultPrevented) remove.click();
+		await settle();
+		expect(hub.calls("DELETE", "/api/host-groups/G1")).toHaveLength(0);
+
+		remove.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+		const next = await press("Enter");
+		if (!next.defaultPrevented) remove.click();
+		await vi.waitFor(() => expect(hub.calls("DELETE", "/api/host-groups/G1")).toHaveLength(1));
+	});
+
 	it.each(DIALOGS)("closes $title once the hub did it", async (dialog) => {
 		const { hub } = await groupWindow();
 		await dialog.open();
@@ -1869,19 +2726,6 @@ describe("a new terminal's pane after a reload", () => {
 		});
 	}
 
-	/** Answer a SPAWN the hub has not answered with a new terminal. */
-	function accept(
-		hub: FakeHub,
-		spawn: Record<string, unknown> | undefined,
-		channelId: string,
-	): void {
-		hub.channels = [
-			...hub.channels,
-			{ id: channelId, hostId: spawn?.hostId as string, status: "live", title: channelId },
-		];
-		hub.hear({ type: "SPAWN_OK", channelId, hostId: spawn?.hostId, requestId: spawn?.requestId });
-	}
-
 	/**
 	 * Reload the window: what the first one saved is read, the window is unmounted, which ends its
 	 * SPAWNs still waiting so nothing of it writes after (a real reload leaves no such writer), and
@@ -2020,6 +2864,10 @@ describe("a new terminal's pane after a reload", () => {
 		await settle();
 		expect(hub.frames("SPAWN")).toHaveLength(1);
 		expect(hub.frames("SPAWN")[0]).toMatchObject({ hostId: HOST_A });
+
+		// A record without a folder (#1236) starts as before: no directory named.
+		expect(hub.frames("SPAWN")[0]).not.toHaveProperty("cwd");
+		expect(hub.frames("SPAWN")[0]).not.toHaveProperty("localOnly");
 
 		accept(hub, hub.frames("SPAWN")[0], "R1");
 		await vi.waitFor(() => expect(savedLeafIds()).toEqual(["R1"]));
@@ -2514,6 +3362,526 @@ describe("keeping the agent left on a host, from its menu (#701)", () => {
 	});
 });
 
+it("opens SSH ports for the host that owns the menu", async () => {
+	const root = `/api/hosts/${BRAVO.id}/ssh-ports`;
+	const row = {
+		id: "rule",
+		enabled: true,
+		local_port: 5522,
+		remote_host: "localhost",
+		remote_port: 8080,
+		status: "listening",
+	};
+	const { hub } = await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: {
+			[`GET ${root}`]: () => json([row]),
+			[`POST ${root}/rule/test`]: () =>
+				json({
+					result: "failed",
+					diagnostic: "destination_failed",
+					checked_at: "2026-12-01T10:00:00Z",
+				}),
+		},
+	});
+	useHostsStore().selectHost(ALPHA.id);
+	await settle();
+	const searchShortcut = vi.fn();
+	const backgroundSearch = (event: KeyboardEvent) => {
+		if (event.altKey && event.key === "r") searchShortcut();
+	};
+	document.addEventListener("keydown", backgroundSearch);
+	onTestFinished(() => document.removeEventListener("keydown", backgroundSearch));
+	await press("r", { alt: true }, document.body);
+	expect(searchShortcut).toHaveBeenCalledTimes(1);
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	await click("SSH Ports…");
+	expect(dialogs()).toContain("SSH Ports · bravo");
+	expect(useHostsStore().selectedHostId).toBe(ALPHA.id);
+	expect(document.querySelector(".ports-list")?.textContent).toContain("127.0.0.1:5522");
+	expect(document.querySelector(".ports-list")?.textContent).toContain("localhost:8080");
+	await click("Test connection");
+	expect(document.querySelector(".ports-result")?.textContent).toContain(
+		"Destination connection failed",
+	);
+	expect(document.querySelector("[data-status='listening']")).not.toBeNull();
+	const before = hub.sent.filter((msg) => msg.type === "SPAWN").length;
+	await press("1", { ctrl: true, shift: true, code: "Digit1" }, document.body);
+	expect(hub.sent.filter((msg) => msg.type === "SPAWN")).toHaveLength(before);
+	await press("r", { alt: true });
+	await press("r", { alt: true }, document.body);
+	expect(searchShortcut).toHaveBeenCalledTimes(1);
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: ALPHA.id,
+		promptType: "password",
+		message: "Password for another connection",
+		promptId: "ssh-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	const password = document.querySelector<HTMLInputElement>('.apd-card input[type="password"]');
+	expect(password).not.toBeNull();
+	expect(document.activeElement).toBe(password);
+	if (!password) throw new Error("Missing SSH password prompt.");
+	const submit = button("Submit");
+	expect(submit).toBeDefined();
+	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(submit);
+	expect((await press("Tab")).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(password);
+	password.value = "fixture-password";
+	password.dispatchEvent(new Event("input", { bubbles: true }));
+	await press("Enter");
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([
+		{
+			type: "AUTH_PROMPT_RESPONSE",
+			hostId: ALPHA.id,
+			promptId: "ssh-password",
+			deliveryEpoch: 1,
+			secret: "fixture-password",
+			rememberSession: false,
+		},
+	]);
+	expect(dialogs()).toContain("SSH Ports · bravo");
+	await click("Close", document.querySelector(".ports-dialog") ?? document);
+	expect(document.activeElement).toBe(badge);
+});
+
+it("keeps SSH Ports behind a password prompt when the menu action arrives late", async () => {
+	const { hub } = await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: BRAVO.id,
+		promptType: "password",
+		message: "Password for bravo",
+		promptId: "ssh-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	const password = document.querySelector('.apd-card input[type="password"]');
+	expect(password).not.toBeNull();
+	expect(document.activeElement).toBe(password);
+
+	await click("SSH Ports…");
+	expect(dialogs()).toContain("SSH Ports · bravo");
+	expect(document.querySelector<HTMLElement>(".ports-overlay")?.inert).toBe(true);
+	expect(document.activeElement).toBe(password);
+	await press("Tab", {}, document.body);
+	expect(document.activeElement).toBe(password);
+
+	await press("Escape");
+	expect(document.activeElement).toBe(button("Add port"));
+});
+
+it("keeps the host-key decision above a standalone password prompt and restores its keyboard", async () => {
+	const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: BRAVO.id,
+		promptType: "password",
+		message: "Password for bravo",
+		promptId: "standalone-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	const password = document.querySelector<HTMLElement>('.apd-card input[type="password"]');
+	expect(password).not.toBeNull();
+	expect(document.activeElement).toBe(password);
+
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: ALPHA.id,
+		fingerprint: "SHA256:standalone-key",
+		algorithm: "ssh-ed25519",
+		promptId: "standalone-key",
+		firstConnect: true,
+	});
+	await settle();
+	expect(document.activeElement).toBe(button("Reject"));
+	expect(password?.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	expect((await press("Tab", {}, document.body)).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(button("SHA256:standalone-key"));
+	await press("Enter", {}, password);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([]);
+	await press("Enter", {}, button("Reject"));
+	await click("Reject");
+	expect(hub.frames("HOST_VERIFY_RESPONSE")).toEqual([
+		{
+			type: "HOST_VERIFY_RESPONSE",
+			hostId: ALPHA.id,
+			action: "reject",
+			promptId: "standalone-key",
+		},
+	]);
+	expect(document.activeElement).toBe(password);
+	expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([]);
+	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(button("Submit"));
+});
+
+it("blocks a held Enter until release when submitting closes the last prompt", async () => {
+	const { hub } = await mountWindow({ hosts: [BRAVO] });
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: BRAVO.id,
+		promptType: "password",
+		message: "Password for bravo",
+		promptId: "last-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	await press("Enter");
+	expect(dialogs()).toEqual([]);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+	expect((await press("Enter", { repeat: true }, document.body)).defaultPrevented).toBe(true);
+
+	document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+	expect((await press("Enter", {}, document.body)).defaultPrevented).toBe(false);
+});
+
+it("gives the keyboard to the host-key decision that covers SSH Ports", async () => {
+	const { hub } = await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	await click("SSH Ports…");
+	const add = button("Add port");
+	expect(document.activeElement).toBe(add);
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: ALPHA.id,
+		fingerprint: "SHA256:test",
+		algorithm: "ssh-ed25519",
+		promptId: "ssh-host-key",
+		firstConnect: true,
+	});
+	await settle();
+	const reject = button("Reject");
+	const trust = button("Trust Permanently");
+	const fingerprint = button("SHA256:test");
+	expect(document.activeElement).toBe(reject);
+	await press("/", { ctrl: true });
+	expect(document.querySelector(".shortcuts-dialog")).toBeNull();
+	expect(document.activeElement).toBe(reject);
+	const backgroundKey = vi.fn();
+	document.addEventListener("keydown", backgroundKey);
+	onTestFinished(() => document.removeEventListener("keydown", backgroundKey));
+	await press("r", { alt: true });
+	expect(backgroundKey).not.toHaveBeenCalled();
+	expect((await press("Tab", {}, document.body)).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(fingerprint);
+	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(trust);
+	expect((await press("Tab")).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(fingerprint);
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: BRAVO.id,
+		fingerprint: "SHA256:other",
+		algorithm: "ssh-ed25519",
+		promptId: "ssh-host-key-other",
+		firstConnect: true,
+	});
+	await click("Reject");
+	expect(document.activeElement).toBe(button("Reject"));
+	expect(hub.frames("HOST_VERIFY_RESPONSE")).toHaveLength(1);
+	expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	expect(hub.frames("HOST_VERIFY_RESPONSE")).toHaveLength(1);
+	await click("Reject");
+	expect(document.activeElement).toBe(add);
+	expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	expect((await press("Enter")).defaultPrevented).toBe(false);
+});
+
+it.each([
+	{
+		title: "Verify Remote Agent",
+		selector: '[aria-labelledby="abv-title"]',
+		decision: "Reject",
+		message: {
+			type: "AGENT_BINARY_VERIFY",
+			hostId: ALPHA.id,
+			hostname: "alpha",
+			promptId: "verify-agent",
+			remotePath: "/tmp/lasterm-agent",
+			remoteSha256: "abc123",
+			os: "linux",
+			arch: "x64",
+			mismatch: false,
+		} as const,
+	},
+	{
+		title: "Agent binary not available",
+		selector: '[aria-labelledby="adf-title"]',
+		decision: "Close",
+		message: {
+			type: "ERROR",
+			code: "AGENT_NOT_AVAILABLE",
+			message: "Agent binary not available",
+			hostId: ALPHA.id,
+		} as const,
+	},
+])(
+	"gives $title the keyboard while it covers SSH Ports",
+	async ({ title, selector, decision, message }) => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("SSH Ports…");
+		hub.hear(message);
+		await settle();
+		expect(dialogs()).toContain(title);
+		const dialog = document.querySelector(selector);
+		if (dialog === null) throw new Error(`Missing ${title} dialog.`);
+		expect(document.activeElement).toBe(button(decision, dialog));
+		await click(decision, dialog);
+		expect(document.activeElement).toBe(button("Add port"));
+	},
+);
+
+it("keeps a native close request pending while the SSH password prompt has focus", async () => {
+	const listeners = new Map<string, tauriEvent.EventCallback<unknown>>();
+	const listen = vi.mocked(tauriEvent.listen).mockImplementation(async (event, handler) => {
+		listeners.set(event, handler);
+		return () => listeners.delete(event);
+	});
+	const invoke = vi.mocked(tauriCore.invoke).mockResolvedValue(undefined);
+	onTestFinished(() => {
+		listen.mockReset();
+		invoke.mockReset();
+	});
+	const { hub } = await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	await click("SSH Ports…");
+	const ports = document.querySelector(".ports-dialog");
+	if (!ports) throw new Error("Missing SSH Ports dialog.");
+	await click("Add port", ports);
+	const portsControl = [...ports.querySelectorAll("label")]
+		.find((label) => label.textContent?.trim() === "Local port")
+		?.querySelector("input");
+	if (!portsControl) throw new Error("Missing SSH Ports local port field.");
+	portsControl.value = "5523";
+	portsControl.dispatchEvent(new Event("input", { bubbles: true }));
+	const requestClose = listeners.get("desktop-close-requested");
+	if (!requestClose) throw new Error("Missing native close listener.");
+	const closeDialog = () => document.querySelector('[role="dialog"][aria-label="Close Lasterm"]');
+
+	portsControl.focus();
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 40 } });
+	await settle();
+	const closeCancel = () => closeDialog()?.querySelector('button[aria-label="Cancel"]');
+	expect(closeCancel()).toBeDefined();
+	expect(document.activeElement).toBe(closeCancel());
+	const quit = button("Quit completely");
+	expect(quit).toBeDefined();
+	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(quit);
+	expect((await press("Tab")).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(closeCancel());
+	await press("Escape");
+	expect(invoke).toHaveBeenCalledWith("cancel_desktop_close", { attemptId: 40 });
+	expect(document.activeElement).toBe(portsControl);
+
+	const askForPassword = (promptId: string) =>
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: BRAVO.id,
+			promptType: "password",
+			message: "Password for bravo",
+			promptId,
+			deliveryEpoch: 1,
+		});
+	askForPassword("ssh-password");
+	await settle();
+	const password = document.querySelector('.apd-card input[type="password"]');
+	expect(password).not.toBeNull();
+	expect(document.activeElement).toBe(password);
+	await press("Tab", { shift: true });
+	expect(document.activeElement).toBe(button("Submit"));
+
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 41 } });
+	await settle();
+	expect(invoke).toHaveBeenCalledWith("acknowledge_desktop_close", { attemptId: 41 });
+	expect(document.activeElement).toBe(button("Submit"));
+	expect(closeDialog()).toBeNull();
+
+	await press("Escape");
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([
+		{
+			type: "AUTH_PROMPT_RESPONSE",
+			hostId: BRAVO.id,
+			promptId: "ssh-password",
+			deliveryEpoch: 1,
+			secret: null,
+			rememberSession: false,
+		},
+	]);
+	expect(closeCancel()).toBeDefined();
+	expect(document.activeElement).toBe(closeCancel());
+	await press("Escape");
+	expect(invoke).toHaveBeenCalledWith("cancel_desktop_close", { attemptId: 41 });
+	expect(closeDialog()).toBeNull();
+	expect(document.activeElement).toBe(portsControl);
+
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 42 } });
+	await settle();
+	expect(closeCancel()).toBeDefined();
+	expect(document.activeElement).toBe(closeCancel());
+	const rememberChoice = () =>
+		closeDialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+	const remember = rememberChoice();
+	if (!remember) throw new Error("Missing Remember this choice checkbox.");
+	remember.click();
+	expect(remember.checked).toBe(true);
+	askForPassword("another-ssh-password");
+	await settle();
+	const nextPassword = document.querySelector<HTMLInputElement>('.apd-card input[type="password"]');
+	if (!nextPassword) throw new Error("Missing SSH password prompt.");
+	expect(document.activeElement).toBe(nextPassword);
+	expect(closeDialog()).toBeNull();
+	nextPassword.value = "fixture-password";
+	nextPassword.dispatchEvent(new Event("input", { bubbles: true }));
+
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: ALPHA.id,
+		fingerprint: "SHA256:test",
+		algorithm: "ssh-ed25519",
+		promptId: "ssh-host-key",
+		firstConnect: true,
+	});
+	await settle();
+	expect(nextPassword.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	const responses = hub.frames("AUTH_PROMPT_RESPONSE").length;
+	// An Enter that was targeted at the password before the key warning arrived must not submit it.
+	await press("Enter", {}, nextPassword);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(responses);
+	expect(document.activeElement).toBe(button("Reject"));
+	expect(dialogs()).toContain("First SSH Connection");
+	expect(closeDialog()).toBeNull();
+	await click("Reject");
+	expect(hub.frames("HOST_VERIFY_RESPONSE")).toEqual([
+		{
+			type: "HOST_VERIFY_RESPONSE",
+			hostId: ALPHA.id,
+			action: "reject",
+			promptId: "ssh-host-key",
+		},
+	]);
+	expect(document.activeElement).toBe(nextPassword);
+	expect(nextPassword.value).toBe("fixture-password");
+	expect(closeDialog()).toBeNull();
+	await press("Escape");
+	expect(closeCancel()).toBeDefined();
+	expect(document.activeElement).toBe(closeCancel());
+	expect(rememberChoice()?.checked).toBe(true);
+	await press("Escape");
+	expect(invoke).toHaveBeenCalledWith("cancel_desktop_close", { attemptId: 42 });
+	expect(document.activeElement).toBe(portsControl);
+	expect(portsControl.value).toBe("5523");
+
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 43 } });
+	await settle();
+	const newRemember = rememberChoice();
+	if (!newRemember) throw new Error("Missing Remember this choice checkbox.");
+	expect(newRemember.checked).toBe(false);
+	newRemember.click();
+	await settle();
+	await click("Minimize to tray");
+	expect(invoke).toHaveBeenCalledWith("answer_desktop_close", {
+		attemptId: 43,
+		action: "tray",
+		remember: true,
+	});
+
+	askForPassword("covering-ssh-password");
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 44 } });
+	await settle();
+	expect(invoke).toHaveBeenCalledWith("acknowledge_desktop_close", { attemptId: 44 });
+	expect(closeDialog()).toBeNull();
+	const expire = listeners.get("desktop-close-expired");
+	if (!expire) throw new Error("Missing native close expiry listener.");
+	expire({ event: "desktop-close-expired", id: 0, payload: { attemptId: 44 } });
+	await settle();
+	await press("Escape");
+	expect(closeDialog()).toBeNull();
+	expect(document.activeElement).toBe(portsControl);
+
+	await click("Close", ports);
+	askForPassword("password-beneath-expired-close");
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: ALPHA.id,
+		fingerprint: "SHA256:before-expiry",
+		algorithm: "ssh-ed25519",
+		promptId: "ssh-key-before-expiry",
+		firstConnect: true,
+	});
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 45 } });
+	await settle();
+	const waitingPassword = document.querySelector<HTMLElement>('.apd-card input[type="password"]');
+	expect(waitingPassword).not.toBeNull();
+	expect(document.activeElement).toBe(button("Reject"));
+	expire({ event: "desktop-close-expired", id: 0, payload: { attemptId: 45 } });
+	await settle();
+	expect(document.activeElement).toBe(button("Reject"));
+	await click("Reject");
+	expect(document.activeElement).toBe(waitingPassword);
+	await press("Escape");
+	expect(closeDialog()).toBeNull();
+
+	await rightClick(badge);
+	await click("SSH Ports…");
+	const hubExit = listeners.get("hub-exited");
+	if (!hubExit) throw new Error("Missing native hub exit listener.");
+	hubExit({ event: "hub-exited", id: 0, payload: { code: 1 } });
+	await settle();
+	expect(document.activeElement).toBe(button("Restart the hub"));
+});
+
+it("asks the user to correct an unusable SSH route before reconnecting its ports", async () => {
+	const root = `/api/hosts/${BRAVO.id}/ssh-ports`;
+	const chainedHost = { ...BRAVO, ssh_proxy_spec: "first.example,second.example" };
+	await mountWindow({
+		hosts: [ALPHA, chainedHost],
+		answers: {
+			[`GET ${root}`]: () =>
+				json([
+					{
+						id: "rule",
+						enabled: true,
+						local_port: 5522,
+						remote_host: "localhost",
+						remote_port: 8080,
+						status: "reconnect_required",
+					},
+				]),
+		},
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	await click("SSH Ports…");
+	expect(document.querySelector(".ports-warning")?.textContent).toContain(
+		"Choose a working SSH bastion",
+	);
+});
+
 describe("updating an older agent, from the host's menu (#1185)", () => {
 	const PI: HostRow = {
 		id: "01HZZZZZZZZZZZZZZZZZZZZP01",
@@ -2548,6 +3916,44 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 
 		await click("Cancel");
 
+		expect(replaces(hub)).toEqual([]);
+	});
+
+	// The window's shortcuts wait behind the question (#1220).
+	it("opens a usable shortcuts overlay above the question and closes no pane behind it", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, PI],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		useHostsStore().rememberOutdatedAgent(PI.id, { running: "0.15.2", expected: "0.22.1" });
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${PI.id}"]`));
+		await click("Update agent…");
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+
+		const event = await press("W", { ctrl: true, shift: true });
+		expect(event.defaultPrevented).toBe(true);
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(asking()).toBe(true);
+
+		await press("/", { ctrl: true });
+		const overlay = document.querySelector(".shortcuts-overlay");
+		const confirmation = document.querySelector(".confirm-overlay");
+		if (overlay === null || confirmation === null) throw new Error("both dialogs must be open");
+		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
+		expect(Number(getComputedStyle(overlay).zIndex)).toBeGreaterThan(
+			Number(getComputedStyle(confirmation).zIndex),
+		);
+
+		await press("Escape");
+		expect(asking()).toBe(true);
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+		expect(panesShown()).toEqual(["P1", "P2"]);
+
+		await click("Cancel");
+		expect(asking()).toBe(false);
 		expect(replaces(hub)).toEqual([]);
 	});
 
@@ -3020,5 +4426,798 @@ describe("the recordings the window shows (#80)", () => {
 		await vi.waitFor(() => expect(tab("TAB2")?.querySelector(".tab__rec-dot")).not.toBeNull());
 		expect(tab("TAB1")?.querySelector(".tab__rec-dot")).toBeNull();
 		expect(tabs().map((t) => t.selected)).toEqual([true, false]);
+	});
+});
+
+// ─── Folders from File Explorer (#1236) ─────────────────────────────────────
+
+describe("folders from File Explorer", () => {
+	const L2 = "01ARZ3NDEKTSV4RRFFQ69G5FL2";
+	const S = HOST_B;
+	const D = "C:\\Users\\me\\sub\\..\\dossier é 漢 x";
+	const D2 = "C:\\Work\\second dir";
+	const PENDING_KEY = "lasterm:pending-spawns";
+	const HOSTS: HostRow[] = [
+		{ id: HOST_A, label: "alpha", type: "local" },
+		{ id: L2, label: "alpha-old", type: "local" },
+		{ id: S, label: "bravo", type: "ssh", connected: true },
+	];
+
+	function reset(): void {
+		desktopFolders.available = true;
+		desktopFolders.queue = [];
+		desktopFolders.last = null;
+		desktopFolders.takes = [];
+		desktopFolders.hasRejectsOnce = false;
+		desktopFolders.takeRejectsOnce = false;
+		desktopFolders.listenRejects = false;
+		desktopFolders.hold = null;
+		desktopFolders.hasHold = null;
+		desktopFolders.listener = null;
+	}
+
+	afterEach(() => {
+		desktopFolders.available = false;
+	});
+
+	/** The SPAWN frames the hub received, without their request ids. */
+	function spawns(hub: FakeHub): Array<Record<string, unknown>> {
+		return hub.frames("SPAWN").map(({ requestId: _id, cols: _c, rows: _r, ...rest }) => rest);
+	}
+
+	const selectedTab = () => tabs().find((t) => t.selected)?.label;
+
+	/** A promise the test releases. */
+	function held(): { promise: Promise<void>; release: () => void } {
+		let release = () => {};
+		const promise = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return { promise, release };
+	}
+
+	it("opens a folder the desktop was started with in a local tab, instead of the default one", async () => {
+		reset();
+		desktopFolders.queue = [D];
+		const { hub } = await mountWindow({ hosts: HOSTS });
+
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		await settle();
+		expect(spawns(hub)).toEqual([{ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true }]);
+		await vi.waitFor(() => expect(selectedTab()).toMatch(/^NEW/));
+		expect(tabs()).toHaveLength(1);
+	});
+
+	it("takes the folder waiting at startup with a single take", async () => {
+		reset();
+		desktopFolders.queue = [D];
+		// Only the startup's read of the list answers: a list published later (the host rail reads
+		// it again once the window shows) is a request of its own, held here.
+		const later = held();
+		let hostReads = 0;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			answers: {
+				"GET /api/hosts": async () => {
+					hostReads += 1;
+					if (hostReads > 1) await later.promise;
+					return undefined;
+				},
+			},
+		});
+
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		await settle();
+		expect(hostReads).toBe(2);
+		expect(desktopFolders.takes).toHaveLength(1);
+		expect(spawns(hub)).toEqual([{ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true }]);
+		later.release();
+		await settle();
+	});
+
+	it("opens no welcome tab at startup when a folder waits", async () => {
+		reset();
+		desktopFolders.queue = [D];
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			channels: [{ id: "T1", hostId: HOST_A, status: "live", title: "T1", welcome: true }],
+		});
+
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		await settle();
+		expect(tabs().map((t) => t.label)).not.toContain("T1");
+		await vi.waitFor(() => expect(selectedTab()).toMatch(/^NEW/));
+	});
+
+	it("leaves the welcome tab to a later selection when another host was in view", async () => {
+		reset();
+		desktopFolders.queue = [D];
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			ui: { tabs: { scope: "global" } },
+			channels: [{ id: "T1", hostId: HOST_A, status: "live", title: "T1", welcome: true }],
+			session: { "lasterm:selected-host": S },
+		});
+
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(spawns(hub)[0]).toMatchObject({ hostId: HOST_A, cwd: D });
+		expect(useHostsStore().selectedHostId).toBe(S);
+
+		useHostsStore().selectHost(HOST_A);
+		await vi.waitFor(() => expect(tabs().map((t) => t.label)).toContain("T1"));
+	});
+
+	it("waits for the first batch when it cannot tell whether a folder waits", async () => {
+		reset();
+		desktopFolders.queue = [D];
+		desktopFolders.hasRejectsOnce = true;
+		const take = held();
+		desktopFolders.hold = take.promise;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			channels: [{ id: "T1", hostId: HOST_A, status: "live", title: "T1", welcome: true }],
+		});
+		// The local host's channel list has come; the take is still held.
+		await settle();
+		expect(spawns(hub)).toEqual([]);
+		expect(tabs()).toEqual([]);
+
+		take.release();
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		await settle();
+		expect(spawns(hub)).toHaveLength(1);
+		expect(spawns(hub)[0]).toMatchObject({ hostId: HOST_A, cwd: D });
+		expect(tabs().map((t) => t.label)).not.toContain("T1");
+	});
+
+	it("opens the default tab once when the batch it waited for is empty", async () => {
+		reset();
+		desktopFolders.hasRejectsOnce = true;
+		const take = held();
+		desktopFolders.hold = take.promise;
+		const { hub } = await mountWindow({ hosts: HOSTS });
+		await settle();
+		expect(spawns(hub)).toEqual([]);
+
+		take.release();
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		await settle();
+		expect(spawns(hub)).toEqual([{ type: "SPAWN", hostId: HOST_A }]);
+	});
+
+	it("opens a folder once at startup when it cannot listen for folders", async () => {
+		reset();
+		desktopFolders.listenRejects = true;
+		desktopFolders.queue = [D];
+		const { hub } = await mountWindow({ hosts: HOSTS });
+
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		await settle();
+		expect(spawns(hub)).toHaveLength(1);
+		expect(spawns(hub)[0]).toMatchObject({ cwd: D });
+	});
+
+	for (const scope of ["perHost", "global"] as const) {
+		it(`opens a folder sent by a second start in a new local tab (${scope})`, async () => {
+			reset();
+			const warn = vi.spyOn(console, "warn");
+			onTestFinished(() => warn.mockRestore());
+			const { hub } = await mountWindow({
+				hosts: HOSTS,
+				ui: { tabs: { scope } },
+				session: { "lasterm:selected-host": S },
+			});
+			await settle();
+			expect(spawns(hub)).toEqual([]);
+			expect(desktopFolders.listener).not.toBeNull();
+			// Outside Tauri, the close listener registered before the folders' one rejects.
+			expect(warn).toHaveBeenCalledWith(
+				"[desktop] failed to register close presentations:",
+				expect.anything(),
+			);
+
+			desktopFolders.queue = [D2];
+			desktopFolders.listener?.();
+			await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+			await settle();
+			expect(spawns(hub)).toEqual([{ type: "SPAWN", hostId: HOST_A, cwd: D2, localOnly: true }]);
+			expect(useHostsStore().selectedHostId).toBe(scope === "perHost" ? HOST_A : S);
+			await vi.waitFor(() => expect(selectedTab()).toMatch(/^NEW/));
+		});
+	}
+
+	it("opens a folder through the interval when it cannot listen for folders", async () => {
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+			shouldAdvanceTime: true,
+		});
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.listenRejects = true;
+		const { hub } = await mountWindow({ hosts: HOSTS, session: { "lasterm:selected-host": S } });
+		await settle();
+		desktopFolders.queue = [D2];
+		await vi.advanceTimersByTimeAsync(2_100);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(spawns(hub)[0]).toMatchObject({ hostId: HOST_A, cwd: D2 });
+	});
+
+	it("keeps a folder request until the hosts load, and drops it only without a local host", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		let refuse = true;
+		desktopFolders.queue = [D];
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			answers: {
+				"GET /api/hosts": () =>
+					refuse ? json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503) : undefined,
+			},
+		});
+		const toasts = () => useToastStore().messages.map((m) => m.text);
+		const waitText = "Lasterm is waiting for its hub to open a folder from File Explorer.";
+		const rereads = () =>
+			hub.rest.filter((call) => call.method === "GET" && call.path === "/api/hosts").length;
+
+		await settle();
+		expect(spawns(hub)).toEqual([]);
+		expect(desktopFolders.takes).toEqual([]);
+		// No event from the desktop: the page says the folder waits, and asks for the list again
+		// 5 s later, through the hosts store's protected re-read.
+		await vi.waitFor(() => expect(toasts()).toContain(waitText));
+		const hosts = useHostsStore();
+		const changed = vi.spyOn(hosts, "hubChanged");
+		const fetched = vi.spyOn(hosts, "fetchHosts");
+		onTestFinished(() => {
+			changed.mockRestore();
+			fetched.mockRestore();
+		});
+		const first = rereads();
+		await vi.advanceTimersByTimeAsync(5_500);
+		expect(rereads()).toBeGreaterThan(first);
+		expect(changed).toHaveBeenCalledWith("hosts");
+		expect(fetched).not.toHaveBeenCalled();
+		expect(desktopFolders.takes).toEqual([]);
+		// The notice stays while the folder waits; the page asks for the list again meanwhile.
+		const asked = rereads();
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(toasts()).toContain(waitText);
+		expect(rereads()).toBeGreaterThan(asked);
+		expect(spawns(hub)).toEqual([]);
+
+		refuse = false;
+		await vi.advanceTimersByTimeAsync(5_500);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(spawns(hub)[0]).toMatchObject({ hostId: HOST_A, cwd: D, localOnly: true });
+		await vi.waitFor(() => expect(toasts()).not.toContain(waitText));
+	});
+
+	it("takes nothing on a list whose refresh failed, and shows the notice again once closed", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		let refuse = false;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			answers: {
+				"GET /api/hosts": () =>
+					refuse ? json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503) : undefined,
+			},
+		});
+		await settle();
+		const opened = spawns(hub).length;
+		const toasts = useToastStore();
+		const waitText = "Lasterm is waiting for its hub to open a folder from File Explorer.";
+		const notice = () => toasts.messages.find((m) => m.text === waitText);
+		// A refresh fails after a list was published: that list is stale.
+		refuse = true;
+		useHostsStore().hubChanged("hosts");
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(useHostsStore().error).not.toBeNull());
+		const taken = desktopFolders.takes.length;
+
+		desktopFolders.queue = [D2];
+		desktopFolders.listener?.();
+		await vi.waitFor(() => expect(notice()).toBeDefined());
+		expect(desktopFolders.takes).toHaveLength(taken);
+
+		// The user closes the notice; a second folder waits: the notice is back.
+		const shown = notice();
+		if (shown !== undefined) toasts.close(shown.id);
+		expect(notice()).toBeUndefined();
+		desktopFolders.queue.push(D);
+		desktopFolders.listener?.();
+		await vi.waitFor(() => expect(notice()).toBeDefined());
+		expect(desktopFolders.takes).toHaveLength(taken);
+
+		refuse = false;
+		await vi.advanceTimersByTimeAsync(5_500);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(opened + 2));
+		expect(spawns(hub).slice(opened)).toMatchObject([{ cwd: D2 }, { cwd: D }]);
+		await vi.waitFor(() => expect(notice()).toBeUndefined());
+	});
+
+	it("opens a folder waiting at startup only once the preferences have loaded", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.queue = [D];
+		const prefs = held();
+		let prefsAsked = false;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			ui: { tabs: { scope: "perHost" } },
+			session: { "lasterm:selected-host": S },
+			noWait: true,
+			answers: {
+				"GET /api/config/ui": async () => {
+					prefsAsked = true;
+					await prefs.promise;
+					return undefined;
+				},
+			},
+		});
+		await vi.waitFor(() => expect(prefsAsked).toBe(true));
+		// The preferences stay unanswered past the opener's 5 s re-read: the folder stays queued,
+		// untaken, so it is not opened before `tabs.scope` is known.
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(desktopFolders.queue).toEqual([D]);
+		expect(desktopFolders.takes).toEqual([]);
+		expect(spawns(hub)).toEqual([]);
+
+		prefs.release();
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(spawns(hub)[0]).toMatchObject({ hostId: HOST_A, cwd: D });
+		await vi.waitFor(() => expect(useHostsStore().selectedHostId).toBe(HOST_A));
+	});
+
+	it("takes no folder before the preferences when it cannot listen for folders, and opens it after them", async () => {
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+			shouldAdvanceTime: true,
+		});
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.listenRejects = true;
+		desktopFolders.queue = [D];
+		const prefs = held();
+		let prefsAsked = false;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			ui: { tabs: { scope: "perHost" } },
+			session: { "lasterm:selected-host": S },
+			noWait: true,
+			answers: {
+				"GET /api/config/ui": async () => {
+					prefsAsked = true;
+					await prefs.promise;
+					return undefined;
+				},
+			},
+		});
+		await vi.waitFor(() => expect(prefsAsked).toBe(true));
+		// Past the interval's first pass (2 s) and a 5 s re-read after it: the folder stays queued.
+		await vi.advanceTimersByTimeAsync(8_000);
+		expect(desktopFolders.takes).toEqual([]);
+		expect(desktopFolders.queue).toEqual([D]);
+		expect(spawns(hub)).toEqual([]);
+
+		prefs.release();
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(spawns(hub)[0]).toEqual({ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true });
+		await vi.waitFor(() => expect(useHostsStore().selectedHostId).toBe(HOST_A));
+	});
+
+	it("opens a folder sent during the startup once the startup has loaded the preferences", async () => {
+		reset();
+		const prefs = held();
+		let prefsAsked = false;
+		// Only the startup's read of the list answers: the host rail's own read, once the window
+		// shows, would be a request of its own, held here.
+		const later = held();
+		let hostReads = 0;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			ui: { tabs: { scope: "perHost" } },
+			session: { "lasterm:selected-host": S },
+			noWait: true,
+			answers: {
+				"GET /api/config/ui": async () => {
+					prefsAsked = true;
+					await prefs.promise;
+					return undefined;
+				},
+				"GET /api/hosts": async () => {
+					hostReads += 1;
+					if (hostReads > 1) await later.promise;
+					return undefined;
+				},
+			},
+		});
+		await vi.waitFor(() => expect(prefsAsked).toBe(true));
+		// The desktop said no folder waited; one comes now, with its event, the only one.
+		desktopFolders.queue = [D2];
+		desktopFolders.listener?.();
+		await settle();
+		expect(desktopFolders.takes).toEqual([]);
+
+		prefs.release();
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(spawns(hub)[0]).toEqual({ type: "SPAWN", hostId: HOST_A, cwd: D2, localOnly: true });
+		await vi.waitFor(() => expect(useHostsStore().selectedHostId).toBe(HOST_A));
+		expect(hostReads).toBe(2);
+		later.release();
+		await settle();
+	});
+
+	it("keeps a startup folder while the hub refuses the preferences, and opens it once they load", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.queue = [D];
+		let refuse = true;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			ui: { tabs: { scope: "perHost" } },
+			session: { "lasterm:selected-host": S },
+			answers: {
+				"GET /api/config/ui": () =>
+					refuse ? json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503) : undefined,
+			},
+		});
+		const prefsAsked = () =>
+			hub.rest.filter((call) => call.method === "GET" && call.path === "/api/config/ui").length;
+		await settle();
+		expect(prefsAsked()).toBe(1);
+		expect(desktopFolders.takes).toEqual([]);
+		expect(desktopFolders.queue).toEqual([D]);
+		expect(spawns(hub)).toEqual([]);
+
+		refuse = false;
+		await vi.advanceTimersByTimeAsync(5_500);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(prefsAsked()).toBe(2);
+		expect(spawns(hub)[0]).toEqual({ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true });
+		await vi.waitFor(() => expect(useHostsStore().selectedHostId).toBe(HOST_A));
+	});
+
+	it("asks for the preferences once at a time while a slow read of them runs", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.queue = [D];
+		const slow = held();
+		onTestFinished(() => slow.release());
+		let asked = 0;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			answers: {
+				"GET /api/config/ui": async () => {
+					asked += 1;
+					if (asked === 1) return json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503);
+					await slow.promise;
+					return undefined;
+				},
+			},
+		});
+		await settle();
+		expect(asked).toBe(1);
+		// The re-read 5 s later asks again; that read does not answer, and later re-reads wait for it.
+		await vi.advanceTimersByTimeAsync(16_000);
+		expect(asked).toBe(2);
+		expect(spawns(hub)).toEqual([]);
+
+		slow.release();
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(spawns(hub)[0]).toMatchObject({ hostId: HOST_A, cwd: D });
+	});
+
+	it("keeps a startup folder when the startup failed before the preferences, and opens it once they load", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.queue = [D];
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		onTestFinished(() => logged.mockRestore());
+		// The asset token is refused: the startup stops there, before the preferences and the hosts.
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			ui: { tabs: { scope: "perHost" } },
+			session: { "lasterm:selected-host": S },
+			answers: {
+				"GET /api/assets/token": () =>
+					json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503),
+			},
+		});
+		const toasts = () => useToastStore().messages.map((m) => m.text);
+		const waitText = "Lasterm is waiting for its hub to open a folder from File Explorer.";
+		const prefsAsked = () =>
+			hub.rest.filter((call) => call.method === "GET" && call.path === "/api/config/ui").length;
+		await settle();
+		expect(logged).toHaveBeenCalledWith("[App] startup connect failed:", expect.anything());
+		expect(prefsAsked()).toBe(0);
+		expect(desktopFolders.takes).toEqual([]);
+		expect(toasts()).toContain(waitText);
+
+		await vi.advanceTimersByTimeAsync(5_500);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		expect(prefsAsked()).toBe(1);
+		expect(spawns(hub)[0]).toEqual({ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true });
+		await vi.waitFor(() => expect(useHostsStore().selectedHostId).toBe(HOST_A));
+		await vi.waitFor(() => expect(toasts()).not.toContain(waitText));
+	});
+
+	it("says a startup folder waits, and asks for the hosts again 5 s later, before the launch profiles load", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.queue = [D];
+		const profiles = held();
+		let profilesAsked = false;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			noWait: true,
+			answers: {
+				"GET /api/hosts": () => json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503),
+				"GET /api/launch-profiles": async () => {
+					profilesAsked = true;
+					await profiles.promise;
+					return undefined;
+				},
+			},
+		});
+		const toasts = () => useToastStore().messages.map((m) => m.text);
+		const waitText = "Lasterm is waiting for its hub to open a folder from File Explorer.";
+		const hostsAsked = () =>
+			hub.rest.filter((call) => call.method === "GET" && call.path === "/api/hosts").length;
+		// The startup has tried the host list and now waits for the launch profiles.
+		await vi.waitFor(() => expect(profilesAsked).toBe(true));
+		expect(hostsAsked()).toBe(1);
+		await vi.waitFor(() => expect(toasts()).toContain(waitText));
+		await vi.advanceTimersByTimeAsync(5_500);
+		expect(hostsAsked()).toBe(2);
+		expect(desktopFolders.takes).toEqual([]);
+
+		profiles.release();
+		await settle();
+	});
+
+	it("shows no notice when it cannot tell whether a folder waits and none does, and opens the default tab once the hosts load", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		desktopFolders.hasRejectsOnce = true;
+		let refuse = true;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			answers: {
+				"GET /api/hosts": () =>
+					refuse ? json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503) : undefined,
+			},
+		});
+		const toasts = () => useToastStore().messages.map((m) => m.text);
+		const waitText = "Lasterm is waiting for its hub to open a folder from File Explorer.";
+		await settle();
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(toasts()).not.toContain(waitText);
+		expect(spawns(hub)).toEqual([]);
+
+		refuse = false;
+		await click("Retry", document.querySelector(".host-rail") as HTMLElement);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(1));
+		await settle();
+		expect(spawns(hub)).toEqual([{ type: "SPAWN", hostId: HOST_A }]);
+		expect(toasts()).not.toContain(waitText);
+	});
+
+	it("drops a folder with a notice when the hub has no local host", async () => {
+		reset();
+		desktopFolders.queue = [D];
+		const { hub } = await mountWindow({ hosts: [{ id: S, label: "bravo", type: "ssh" }] });
+
+		await vi.waitFor(() => expect(desktopFolders.queue).toEqual([]));
+		await settle();
+		expect(spawns(hub)).toEqual([]);
+		expect(useToastStore().messages.map((m) => m.text)).toContain(
+			`Lasterm has no local host to open ${D} on.`,
+		);
+	});
+
+	it("keeps a batch whose take answered after the host list failed, and opens it once later", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		let refuse = false;
+		const { hub } = await mountWindow({
+			hosts: HOSTS,
+			answers: {
+				"GET /api/hosts": () =>
+					refuse ? json({ error: { code: "UNAVAILABLE", message: "busy" } }, 503) : undefined,
+			},
+		});
+		await settle();
+		const opened = spawns(hub).length;
+		const base = desktopFolders.takes.length;
+		const take = held();
+		desktopFolders.hold = take.promise;
+		desktopFolders.queue = [D];
+		desktopFolders.listener?.();
+		await vi.waitFor(() => expect(desktopFolders.takes).toHaveLength(base + 1));
+		// A refresh fails while the take is held.
+		refuse = true;
+		useHostsStore().hubChanged("hosts");
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(useHostsStore().error).not.toBeNull());
+		take.release();
+		desktopFolders.hold = null;
+		await settle();
+		expect(spawns(hub)).toHaveLength(opened);
+
+		refuse = false;
+		await vi.advanceTimersByTimeAsync(5_500);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(opened + 1));
+		expect(desktopFolders.takes[base + 1]).toBe(desktopFolders.takes[base]);
+		expect(spawns(hub).at(-1)).toMatchObject({ cwd: D });
+		await settle();
+		expect(spawns(hub)).toHaveLength(opened + 1);
+	});
+
+	it("a folder request that arrives during a drain is not left queued, and a failed take is retried with its token", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		reset();
+		const { hub } = await mountWindow({ hosts: HOSTS });
+		await settle();
+		const opened = spawns(hub).length;
+		const base = desktopFolders.takes.length;
+
+		const take = held();
+		desktopFolders.hold = take.promise;
+		desktopFolders.queue = [D];
+		desktopFolders.listener?.();
+		await vi.waitFor(() => expect(desktopFolders.takes).toHaveLength(base + 1));
+		desktopFolders.queue.push(D2);
+		desktopFolders.listener?.();
+		desktopFolders.hold = null;
+		take.release();
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(opened + 2));
+		expect(desktopFolders.takes[base + 1]).not.toBe(desktopFolders.takes[base]);
+		expect(
+			spawns(hub)
+				.slice(opened)
+				.map((s) => s.cwd),
+		).toEqual([D, D2]);
+
+		// The reply of a take is lost after the desktop removed the last folder.
+		await settle();
+		const lost = desktopFolders.takes.length;
+		desktopFolders.queue = [D];
+		desktopFolders.takeRejectsOnce = true;
+		desktopFolders.listener?.();
+		await vi.waitFor(() => expect(desktopFolders.takes).toHaveLength(lost + 1));
+		await settle();
+		expect(spawns(hub)).toHaveLength(opened + 2);
+		await vi.advanceTimersByTimeAsync(2_100);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(opened + 3));
+		expect(desktopFolders.takes[lost + 1]).toBe(desktopFolders.takes[lost]);
+		expect(spawns(hub).at(-1)).toMatchObject({ cwd: D });
+	});
+
+	it("opens a batch taken before a reload once, after it", async () => {
+		reset();
+		const { hub } = await mountWindow({ hosts: HOSTS });
+		await settle();
+		const opened = spawns(hub).length;
+		const base = desktopFolders.takes.length;
+		desktopFolders.queue = [D];
+		desktopFolders.takeRejectsOnce = true;
+		desktopFolders.listener?.();
+		await vi.waitFor(() => expect(desktopFolders.takes).toHaveLength(base + 1));
+		await settle();
+		expect(spawns(hub)).toHaveLength(opened);
+		const token = sessionStorage.getItem(OPEN_FOLDER_TOKEN_KEY);
+		expect(token).toBe(desktopFolders.takes[base]);
+
+		await unmountWindow();
+		const next = await mountWindow({
+			hosts: HOSTS,
+			channels: [{ id: "T1", hostId: HOST_A, status: "live", title: "T1", welcome: true }],
+			session: { [OPEN_FOLDER_TOKEN_KEY]: token as string },
+		});
+		await vi.waitFor(() => expect(spawns(next.hub)).toHaveLength(1));
+		await settle();
+		expect(desktopFolders.takes[base + 1]).toBe(token);
+		expect(spawns(next.hub)).toEqual([{ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true }]);
+		expect(tabs().map((t) => t.label)).not.toContain("T1");
+	});
+
+	it("keeps a folder's directory across a reload, for Retry", async () => {
+		reset();
+		const { hub } = await mountWindow({ hosts: HOSTS });
+		await settle();
+		hub.answersSpawns = false;
+		desktopFolders.queue = [D];
+		desktopFolders.listener?.();
+		await vi.waitFor(() => expect(spawns(hub).filter((s) => s.cwd === D)).toHaveLength(1));
+		await settle();
+		const storage: Record<string, string> = {};
+		for (const key of ["lasterm:layout", PENDING_KEY]) {
+			const value = localStorage.getItem(key);
+			if (value !== null) storage[key] = value;
+		}
+
+		await unmountWindow();
+		reset();
+		const next = await mountWindow({ hosts: HOSTS, storage });
+		await settle();
+		expect(spawns(next.hub)).toEqual([]);
+		const retry = await vi.waitFor(() => {
+			const found = [...document.querySelectorAll<HTMLElement>(".terminal-error__box button")].find(
+				(b) => b.textContent?.trim() === "Retry",
+			);
+			if (found === undefined) throw new Error("no Retry");
+			return found;
+		});
+		retry.click();
+		await vi.waitFor(() => expect(spawns(next.hub)).toHaveLength(1));
+		expect(spawns(next.hub)[0]).toEqual({ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true });
+	});
+
+	it("a folder's pending tab does not send its folder to a host that is no longer local", async () => {
+		reset();
+		const pendingId = "01ARZ3NDEKTSV4RRFFQ69G5FPD";
+		const { hub } = await mountWindow({
+			hosts: [{ id: HOST_A, label: "alpha", type: "ssh", connected: true }],
+			layout: {
+				tabs: [{ id: "TAB1", root: { type: "terminal", channelId: pendingId, paneId: "P1" } }],
+			},
+			storage: {
+				[PENDING_KEY]: JSON.stringify({ [pendingId]: { hostId: HOST_A, sent: false, cwd: D } }),
+			},
+		});
+		await settle();
+		const start = await vi.waitFor(() => {
+			const found = [...document.querySelectorAll<HTMLElement>(".terminal-error__box button")].find(
+				(b) => b.textContent?.trim() === "Start",
+			);
+			if (found === undefined) throw new Error("no Start");
+			return found;
+		});
+		start.click();
+		await vi.waitFor(() =>
+			expect(document.querySelector(".terminal-error__box")?.textContent).toContain(
+				"This folder can only open on this computer's local host.",
+			),
+		);
+		expect(spawns(hub)).toEqual([]);
+		expect(JSON.parse(localStorage.getItem(PENDING_KEY) as string)[pendingId]).toMatchObject({
+			sent: false,
+			cwd: D,
+		});
 	});
 });

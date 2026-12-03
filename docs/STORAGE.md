@@ -392,6 +392,22 @@ CREATE INDEX idx_transfer_items_state ON transfer_items(transfer_id, state);
   without rebuilding a table (§ 9.1). Paths and names are stored as a terminal's directory and title
   are, and never logged.
 
+### 3.10 SSH port rules (#1265)
+
+`ssh_port_rules` stores a stable rule ID, its saved SSH host ID, the local
+port, remote address and port, and enabled state. The partial unique index on
+enabled local ports reserves a port across hosts while its rule is enabled.
+Disabled rules remain editable without reserving the port. Rules belong to the
+original host and are absent from its duplicate.
+
+`ssh_port_authority` stores the authorized effective SSH endpoint, account and
+bastion route for the host. A fresh explicit Connect or Reconnect can replace the
+authority after SSH succeeds. Keeping it even when a host has no rules makes
+recreating a rule consistent with the previously authorized route. The host
+foreign keys cascade both tables on deletion. A schema trigger disables saved
+rules if their host becomes Local, including when a hub from before #1265
+performs the edit. Listener state, streams, and test results live in memory.
+
 ## 4. Schema — spool.db
 
 ### 4.1 chunks
@@ -747,6 +763,7 @@ packages/hub/src/storage/migrations/
 │   ├── 028-host-connect-timeout.sql
 │   ├── 029-proxy-jump-user-port.sql
 │   ├── 030-channel-end-id.sql
+│   ├── 031-ssh-port-rules.sql
 │   └── ...
 └── spool/
     ├── 001-initial.sql
@@ -789,6 +806,7 @@ them. `spool.db` was not squashed: it still has its one migration.
 | `028-host-connect-timeout.sql` | Adds `hosts.connect_timeout_seconds`, NULL for every host already stored (#1034): how long each wait of a connection to the host may last, 20-120 s. NULL keeps the limits as before, or takes `ConnectTimeout` from `~/.ssh/config` when it is 20 s or more. A hub before #1034 ignores the column. |
 | `029-proxy-jump-user-port.sql` | Adds `hosts.ssh_proxy_user` and `hosts.ssh_proxy_port`, NULL for every host already stored (#1047): the user and port a jump linked to a saved host (`ssh_proxy_host_id`) is reached with when its `ProxyJump` wrote its own, over the saved host's. NULL follows the saved host. A hub before #1047 ignores the columns. |
 | `030-channel-end-id.sql` | Adds `channels.end_id`, NULL for every channel already stored (#932): the ULID the hub gives each end of a terminal, sent with CHANNEL_STATE `dead` and CHANNEL_DEAD so a window can tell an end it showed from a newer one. An end recorded before it has none. A hub before #932 reads the channels table with SELECT * and maps named fields, so it ignores the column, and leaves an earlier end's id in a row it restarts and ends. |
+| `031-ssh-port-rules.sql` | Adds empty tables for saved local forwarding rules and authorized host routes (#1265). Existing hosts and sessions remain intact. Older hubs can still delete a host, and its rules and route authority are deleted by the schema. |
 
 ## 10. Backup & Restore
 

@@ -30,6 +30,7 @@ import { PairRateLimitsDAL } from "./pair-rate-limits-dal.js";
 import { PairingCodesDAL } from "./pairing-codes-dal.js";
 import { SessionsDAL } from "./sessions-dal.js";
 import type { Database } from "./sqlite.js";
+import { SshPortsDAL } from "./ssh-ports-dal.js";
 
 // Re-export input types so existing callers can continue importing from meta.ts
 export type { CreateChannelInput, CreateHostInput, CreateSessionInput, PairingCodeRow };
@@ -55,6 +56,7 @@ export class MetaDAL {
 	readonly launchProfiles: LaunchProfilesDAL;
 	readonly pairingCodes: PairingCodesDAL;
 	readonly pairRateLimits: PairRateLimitsDAL;
+	readonly sshPorts: SshPortsDAL;
 
 	constructor(private db: Database) {
 		this.hosts = new HostsDAL(db);
@@ -64,6 +66,7 @@ export class MetaDAL {
 		this.launchProfiles = new LaunchProfilesDAL(db);
 		this.pairingCodes = new PairingCodesDAL(db);
 		this.pairRateLimits = new PairRateLimitsDAL(db);
+		this.sshPorts = new SshPortsDAL(db);
 	}
 
 	// ─── Hosts ──────────────────────────────────────────────────────────────

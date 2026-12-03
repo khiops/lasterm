@@ -19,6 +19,7 @@ export * from "./recording.js";
 export * from "./sanitize.js";
 export * from "./socket-path.js";
 export * from "./ssh-auth.js";
+export * from "./ssh-ports.js";
 export * from "./theme.js";
 export * from "./themes/index.js";
 export * from "./transfer-protocol.js";

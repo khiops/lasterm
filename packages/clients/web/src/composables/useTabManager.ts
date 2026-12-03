@@ -42,9 +42,13 @@ export function hostToBringIntoView(pane: {
 	hostInView: string | null;
 	/** The hosts of the tab's other terminals, where known. */
 	otherTerminalHosts: ReadonlyArray<string | undefined>;
+	/** Whether another terminal is still starting on the host in view. */
+	otherTerminalStartingHere?: boolean;
 }): string | null {
 	if (pane.tabs?.scope !== "perHost" || !pane.inFront) return null;
 	if (pane.hostId === undefined || pane.hostId === pane.hostInView) return null;
+	// Before SPAWN_OK the confirmed channel-host map cannot classify a pending terminal.
+	if (pane.otherTerminalStartingHere === true) return null;
 	if (pane.otherTerminalHosts.some((host) => host === pane.hostInView)) return null;
 	return pane.hostId;
 }
@@ -77,21 +81,23 @@ export function useTabManager(
 
 	/**
 	 * Open a tab for `channelId`. If a tab for this channel already exists,
-	 * switch to it. Otherwise append a new tab and activate it.
+	 * switch to it. Otherwise add a new tab and activate it. Returns its stable id.
+	 * With `activate: false`, open or reuse it without changing the active id.
 	 */
-	function openTab(channelId: string): void {
+	function openTab(channelId: string, options: { activate?: boolean } = {}): string {
+		const activate = options.activate !== false;
 		// Check if channel is already in any existing tab
 		const existingTabId = findTabForChannel(channelId);
 		if (existingTabId !== null) {
 			const existingIdx = tabs.value.findIndex((t) => t.id === existingTabId);
 			if (existingIdx !== -1) {
-				activeTabIndex.value = existingIdx;
-				return;
+				if (activate) activeTabIndex.value = existingIdx;
+				return existingTabId;
 			}
 		}
 
 		const newPaneId = generateId();
-		addTab({ type: "terminal", channelId, paneId: newPaneId }, newPaneId);
+		return addTab({ type: "terminal", channelId, paneId: newPaneId }, newPaneId, activate);
 	}
 
 	/**
@@ -102,8 +108,8 @@ export function useTabManager(
 		return addTab({ type: "vacant", id: generateId() }, null);
 	}
 
-	/** Add a tab holding `root` where new tabs go, and activate it. */
-	function addTab(root: PaneNode, activePaneId: string | null): string {
+	/** Add a tab holding `root` where new tabs go, activating it unless `activate` is false. */
+	function addTab(root: PaneNode, activePaneId: string | null, activate = true): string {
 		const configStore = useConfigStore();
 		const newTabPosition = configStore.uiConfig.tabs?.newTabPosition;
 		const newTabId = generateId();
@@ -132,13 +138,15 @@ export function useTabManager(
 				[newTabId]: activePaneId,
 			};
 		}
-		activeTabIndex.value = activeIdx;
+		if (activate) {
+			activeTabIndex.value = activeIdx;
 
-		// Force Vue to re-evaluate v-show on the newly created v-for element.
-		// When adding the first tab, activeTabIndex is already 0 so the 0→0
-		// assignment is a reactive no-op — triggerRef ensures the pane container
-		// gets the correct display state.
-		triggerRef(activeTabIndex);
+			// Force Vue to re-evaluate v-show on the newly created v-for element.
+			// When adding the first tab, activeTabIndex is already 0 so the 0→0
+			// assignment is a reactive no-op — triggerRef ensures the pane container
+			// gets the correct display state.
+			triggerRef(activeTabIndex);
+		}
 		return newTabId;
 	}
 
@@ -250,7 +258,15 @@ export function useTabManager(
 		if (hostId === null) return null;
 		const inView = new Set<string>();
 		for (const tab of tabs.value) {
-			if (tabIsOnHost(tab.id, layouts.value, channelsStore.channelHostMap, hostId)) {
+			if (
+				tabIsOnHost(
+					tab.id,
+					layouts.value,
+					channelsStore.channelHostMap,
+					hostId,
+					channelsStore.pendingHostOf,
+				)
+			) {
 				inView.add(tab.id);
 			}
 		}

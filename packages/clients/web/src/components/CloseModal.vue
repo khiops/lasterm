@@ -2,10 +2,12 @@
 	<Teleport to="body">
 		<div v-if="visible" class="close-overlay" @click.self="onCancel">
 			<div
+				ref="root"
 				class="close-dialog"
 				role="dialog"
 				aria-modal="true"
 				aria-label="Close Lasterm"
+				@keydown.stop="onKeydown"
 			>
 				<div class="close-header">
 					<h3 class="close-title">Close Lasterm</h3>
@@ -46,13 +48,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref } from "vue";
+import { useModalFocus } from "../composables/useModalFocus.js";
 
 export type CloseModalAction = "quit" | "tray";
 
 const props = defineProps<{
 	visible: boolean;
 	busy?: boolean;
+	fallbackFocus?: () => HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -60,7 +64,15 @@ const emit = defineEmits<{
 	cancel: [];
 }>();
 
-const remember = ref(false);
+const remember = defineModel<boolean>("remember", { default: false });
+const root = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => props.visible,
+	root,
+	raiseOnOpen: true,
+	close: onCancel,
+	fallback: () => props.fallbackFocus?.() ?? null,
+});
 
 function select(action: CloseModalAction): void {
 	emit("select", { action, remember: remember.value });
@@ -70,13 +82,6 @@ function onCancel(): void {
 	if (props.busy) return;
 	emit("cancel");
 }
-
-watch(
-	() => props.visible,
-	(visible) => {
-		if (visible) remember.value = false;
-	},
-);
 </script>
 
 <style scoped>

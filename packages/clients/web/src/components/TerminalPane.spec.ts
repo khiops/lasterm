@@ -547,7 +547,7 @@ describe("TerminalPane whose spawn completes after it moved on (#971)", () => {
 		await givenUWhileSpawning();
 		spawnOk(REAL);
 		await vi.waitFor(() => expect(attachedTo()).toEqual([U]));
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(errorBox()).not.toBeNull();
 
@@ -616,7 +616,7 @@ describe("TerminalPane that failed to open, given another terminal (#971)", () =
 		mountPane(channel, "live");
 		withU();
 		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(errorBox()?.textContent).toContain("ATTACH timeout");
 
@@ -856,7 +856,7 @@ describe("TerminalPane recovery", () => {
 
 		useSessionStore().reconnectCount++;
 		await settle();
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(attaches()).toHaveLength(2);
@@ -896,7 +896,7 @@ describe("TerminalPane recovery", () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		mountPane(ref(T), "live");
 		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(errorBox()?.textContent).toContain("ATTACH timeout");
 
@@ -1232,7 +1232,7 @@ describe("TerminalPane restart", () => {
 
 		attachOk(T, "T-LATE", { writeLockHolder: OTHER_CLIENT });
 		await settle();
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(xterm.events).toEqual([]);
@@ -1256,7 +1256,7 @@ describe("TerminalPane restart", () => {
 		expect(xterm.events).toEqual(["<reset>", "SNAP", "AFTER"]);
 		expect(inputs()).toEqual(["x"]);
 		expect(inputsTo()).toEqual([T]);
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(errorBox()).toBeNull();
 	});
@@ -1298,12 +1298,12 @@ describe("TerminalPane restart", () => {
 	it("says so when the restart's attach is not answered (#942)", async () => {
 		await restarted();
 
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		xterm.events.length = 0;
 		print(T, "after");
 
-		expect(errorBox()?.textContent).toContain("ATTACH timeout — no response after 10s");
+		expect(errorBox()?.textContent).toContain("ATTACH timeout — no response after 12s");
 		expect(button("Retry")).toBeDefined();
 		expect(button("Close")).toBeDefined();
 		expect(card()).toBeNull();
@@ -1394,7 +1394,7 @@ describe("TerminalPane restart", () => {
 
 		expect(xterm.events).toEqual(["<reset>", "LAST-SCREEN", "fail: no such file", MOUSE_OFF]);
 		await vi.waitFor(() => expect(card()).not.toBeNull());
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(errorBox()).toBeNull();
 	});
@@ -1486,9 +1486,9 @@ describe("TerminalPane restart", () => {
 		await vi.advanceTimersByTimeAsync(4_000);
 		useSessionStore().reconnectCount++;
 		await vi.waitFor(() => expect(attachedTo()).toEqual([T, T, T]));
-		await vi.advanceTimersByTimeAsync(10_500);
+		await vi.advanceTimersByTimeAsync(12_500);
 		await settle();
-		expect(errorBox()?.textContent).toContain("ATTACH timeout — no response after 10s");
+		expect(errorBox()?.textContent).toContain("ATTACH timeout — no response after 12s");
 
 		button("Retry")?.click();
 		await vi.waitFor(() => expect(attachedTo()).toEqual([T, T, T, T]));
@@ -1651,6 +1651,7 @@ describe("TerminalPane after a Reconnect (#556)", () => {
 
 		button("Reconnect")?.click();
 		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
+		await vi.advanceTimersByTimeAsync(11_500);
 		attachOk(T, "LIVE-SNAP");
 		await settle();
 
@@ -1689,7 +1690,7 @@ describe("TerminalPane after a Reconnect (#556)", () => {
 		await settle();
 		button("Reconnect")?.click();
 		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		xterm.events.length = 0;
 
@@ -2095,7 +2096,7 @@ describe("TerminalPane covers its terminal with what the hub answers now (#559)"
 		await settle();
 
 		await vi.waitFor(() => expect(card()).not.toBeNull());
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(errorBox()).toBeNull();
 	});
@@ -2212,7 +2213,7 @@ describe("TerminalPane covers its terminal with what the hub answers now (#559)"
 		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
 		useSessionStore().reconnectCount++;
 		await settle();
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
 
 		hear({ type: "ERROR", code: "CHANNEL_NOT_FOUND", message: "No such terminal.", channelId: T });
@@ -2253,7 +2254,7 @@ describe("TerminalPane over an ended terminal of the host not in view (#594)", (
 		channels.registerChannelHost(T, HOST);
 		mount({ channel: ref(T) });
 		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(card()).not.toBeNull();
 
@@ -2281,7 +2282,7 @@ describe("TerminalPane over an ended terminal of the host not in view (#594)", (
 
 		channel.value = U;
 		await settle();
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(attaches()[1]).toMatchObject({ channelId: U });
@@ -2404,7 +2405,7 @@ describe("TerminalPane takes only the answers for the terminal it shows (#929)",
 	it("shows no timeout for a terminal it left", async () => {
 		await movedBack();
 
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(errorBox()).toBeNull();
@@ -2454,7 +2455,7 @@ describe("TerminalPane takes only the answers for the terminal it shows (#929)",
 	it("shows no timeout while opening for the terminal it was given before", async () => {
 		await givenAnotherWhileOpening();
 
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(errorBox()).toBeNull();
@@ -3001,7 +3002,7 @@ describe("TerminalPane switched to another terminal (#966)", () => {
 		const channel = await showingT({ answer: { cached: true } });
 		expect(banner()).not.toBeNull();
 		await givenU(channel);
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		button("Reconnect")?.click();
 		await vi.waitFor(() => expect(attachedTo()).toEqual([T, U, U]));
@@ -3214,7 +3215,7 @@ describe("TerminalPane switched to another terminal (#966)", () => {
 		const before = terminal().element;
 		await givenU(channel);
 
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(theXterm()).toBe(before);
@@ -3267,7 +3268,7 @@ describe("TerminalPane switched to another terminal (#966)", () => {
 		await givenU(channel);
 		drain();
 
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(paneTitleText()).toBe("U-NAME");
@@ -4315,7 +4316,7 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 		);
 	});
 
-	it("connects that host on its Reconnect, before attaching", async () => {
+	it("connects that host on its Reconnect without reauthorizing forwarding, before attaching", async () => {
 		await openLive();
 		useHostsStore().setDisconnectedByUser([HOST]);
 		await settle();
@@ -4326,7 +4327,7 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 
 		button("Reconnect")?.click();
 		await settle();
-		expect(connect).toHaveBeenCalledWith(HOST);
+		expect(connect).toHaveBeenCalledWith(HOST, { resumeTerminal: true });
 		expect(attaches()).toHaveLength(1);
 
 		connected({ ok: true, status: 200, body: {} });
@@ -5667,7 +5668,7 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(document.activeElement).toBe(pasteCard());
 		useSessionStore().reconnectCount++;
 		await settle();
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 		expect(pasteCard()).toBeNull();
 		expect(document.activeElement).toBe(terminal().textarea);

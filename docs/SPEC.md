@@ -991,7 +991,7 @@ All protocol messages use **snake_case** for field names (e.g., `channel_id`, `c
 | active | detached | All clients DETACH from all channels in session AND no channels LIVE |
 | disconnected | starting | Its user's Connect or Reconnect (§ 5.5b) |
 | disconnected | active | SSH reconnect succeeds + HELLO received |
-| disconnected | closed | Reconnect timeout (5 min) |
+| disconnected | closed | The reconnect loop observes five minutes elapsed after a stdio connection, or after a connection of unknown type with effective daemon preference No (§ 5.5) |
 | detached | active | Any client sends ATTACH for a channel in this session, or starts a terminal on its host (it joins this session) |
 | detached | closed | Session detach timeout (configurable, default 1h) |
 
@@ -1076,7 +1076,7 @@ A `ProxyJump` from `~/.ssh/config` is linked to a saved SSH host when it names t
 
 ### 4.6 Known Hosts Verification
 
-A host key is stored on the host in meta.db (`hosts.ssh_fingerprint`) for its target route: target hostname and port plus the declared jump, including a saved jump's id and current address. Route edits clear the target pin; jump edits also clear the spec jump pin. Bastion address edits clear dependent target pins, and bastion deletion clears both dependent pins. User and label edits preserve trust. Reads and writes require the route the connection used; trust for this hub run uses that same route for sessions, reconnects and connection tests. On a first SSH connect to a
+A host key is stored on the host in meta.db (`hosts.ssh_fingerprint`) for its target route: target hostname and port plus the declared jump, including a saved jump's id and current address. Route edits clear the target pin; jump edits also clear the spec jump pin. Bastion address edits clear dependent target pins, and bastion deletion clears both dependent pins. User and label edits preserve trust. Reads and writes require the route the connection used; trust for this hub run is kept per saved host and that same route, for sessions, reconnects and connection tests, and never applies to another host on the route. On a first SSH connect to a
 host with no pinned key (SECURITY.md § 3.3):
 
 1. Hub receives fingerprint from ssh2 `hostVerifier` callback
@@ -1084,14 +1084,20 @@ host with no pinned key (SECURITY.md § 3.3):
    what `~/.ssh/known_hosts` already believes about that key, which the hub reads and never writes
 3. UI shows modal: "Trust host fingerprint? [sha256:XXXX] — [Trust once] [Trust permanently] [Cancel]"
 4. "Trust permanently": hub stores the fingerprint in the meta.db hosts table
-5. "Trust once": hub accepts for this run of the hub only
+5. "Trust once": hub accepts for this host on this route, for this run of the hub only (until a later answer for them replaces it), before the host's pin
 6. "Cancel": connection aborted, session CLOSED
 
 With `[ssh] trust_known_hosts = true`, a first key that `known_hosts` already trusts is accepted
 without asking: a session pins it, and a connection test pins it on a saved host's saved route
-and otherwise records no trust for it. A key that changes under a pinned one is asked about, unless it
-was already accepted for that route earlier in the hub run, and a jump host's key
+and otherwise records no trust for it. A key that changes under a pinned one is asked about in a Connect or a connection test, and refused by a
+reconnect, unless it is the key that host last accepted for that route earlier in the hub run, and a jump host's key
 is never asked about on the way to another host (§ 4.5b).
+
+Recovery of known daemon terminals in the same hub run requires the original SSH account and
+server-key fingerprint (§ 5.5). A key change during an outage leaves the session disconnected,
+even if the new key is trusted for the saved host. Connect reports the identity mismatch
+without offering to approve that key for the held session. The original key must still pass
+the normal trust and revocation checks.
 
 ## 5. Data Flow Diagrams
 
@@ -1243,9 +1249,37 @@ SSH connection drops (network issue, or a host that stopped answering)
   │  └─ stdio: the agent ended with the connection, so each terminal not DEAD is started
   │     again, a new shell under its own id (SPAWN with channel_id)
   │
-  └─ Timeout (5min): session CLOSED, channels DEAD
-     UI: host icon 🔴, cached content still viewable
+  └─ At least five minutes elapsed when the budget is checked: no new retry is scheduled
+     ├─ Remote daemon: session stays DISCONNECTED. A later Connect can take up its listed terminals.
+     └─ Stdio: session CLOSED, channels DEAD. Cached content remains viewable.
 ```
+
+The deadline uses the mode of the lost connection, including when a host configured to
+keep a daemon fell back to stdio. When the hub has no connection history for the session
+in this run, it uses the host's effective daemon setting. An already scheduled attempt can
+still start or finish after five minutes. When a retry reaches a daemon for a session whose
+terminals last ran on stdio, the hub publishes the new connection only after a complete inventory.
+If the link drops or the inventory times out, the old stdio terminals are still counted by
+Disconnect and the retry deadline.
+
+A session with terminals kept by a remote daemon in this hub run reconnects to an existing
+daemon under its original SSH account and server-key fingerprint. If that identity or
+daemon cannot be reached, the hub leaves the session disconnected and preserves its terminal
+IDs, cached output and recordings. This applies when the server rotates its key during the
+outage, even if a connection test trusted the new key. The hub takes up the terminals when it
+receives the complete list within five seconds. An inventory timeout skips reconciliation for
+that connection. If an already published daemon connection drops while it is still listing its
+terminals, the new link loss starts its own retry loop if the host is still eligible for SSH
+retries (#1259).
+If the host is edited to local, opening or restarting a terminal on that host fails while the
+session still has kept SSH terminals. Restore the host's SSH settings before reconnecting them.
+After recovery, once the last kept terminal ends, opening or restarting a terminal uses the
+saved host preference. When a switch to stdio would close a connection still serving a transfer
+or a terminal launch, the hub reports that the host is busy until that work finishes.
+Disconnect can cancel a pending recovery, leaving the original session
+disconnected and its terminals available for another Connect.
+When the saved preference no longer requests a daemon and the automatic retry has yet to
+connect an agent, an attaching pane receives cached output. An explicit Connect can take over.
 
 A host that vanishes without closing TCP (power lost, rebooted at another address, the
 network cut) sends no close, and its connection would look up until a write to it failed,
@@ -1305,7 +1339,9 @@ request again with `force`. A host whose daemon keeps them is never asked about.
 Connect goes through the same acquisition as a SPAWN (`session-acquisition.ts`), so a SPAWN, a
 restart or an attach that comes meanwhile waits for that connection rather than open a second
 one beside it, which a daemon would take for a newer connection of the same hub and keep in
-place of the first (#127). A reconnect the hub had waiting after a lost link gives way to it.
+place of the first (#127). A reconnect the hub had waiting after a lost link gives way to Connect.
+Connect joins an automatic retry that is checking a daemon's inventory to replace lost stdio if
+the host still requests a daemon. With No saved, Connect starts a fresh stdio attempt instead.
 
 **After a Disconnect, the hub leaves the host alone** until someone acts on it. It keeps the
 host in `userDisconnectedHosts` and:

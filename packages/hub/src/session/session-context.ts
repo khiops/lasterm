@@ -94,6 +94,8 @@ export interface Lease {
 export interface SessionAcquisition {
 	readonly id: string;
 	readonly hostId: string;
+	/** The client to which the initiating connection reports its result. */
+	readonly initiatorClientId?: string;
 	state: "CONNECTING" | "RECONNECTING" | "CLOSING" | "FAILED";
 	readonly controller: AbortController;
 	/** Shared promise all waiters await. Resolved by commit(), rejected by fail()/close(). */
@@ -206,10 +208,61 @@ export interface ChannelState {
 	restartFailed?: true;
 }
 
+/** Host id → target route → fingerprint trusted for this hub run. */
+export type TrustedOnceFingerprints = Map<string, Map<string, string>>;
+
+/** The key trusted once for this host on this route in this hub run, if any. */
+export function trustedOnceFor(
+	cache: TrustedOnceFingerprints,
+	hostId: string,
+	route: string,
+): string | undefined {
+	return cache.get(hostId)?.get(route);
+}
+
+/** Trust `fingerprint` for this host on this route for the rest of the hub run. */
+export function trustOnce(
+	cache: TrustedOnceFingerprints,
+	hostId: string,
+	route: string,
+	fingerprint: string,
+): void {
+	const routes = cache.get(hostId);
+	if (routes === undefined) cache.set(hostId, new Map([[route, fingerprint]]));
+	else routes.set(route, fingerprint);
+}
+
 export interface SessionState {
 	id: string;
 	hostId: string;
 	status: SessionStatus;
+	/** Whether this hub last reached this session's terminals through a remote daemon. */
+	sshTerminalsKept?: boolean;
+	sshDaemonPeer?: SshDaemonPeer;
+}
+
+/** The authenticated SSH account and server that hold a session's terminals. */
+export interface SshDaemonPeer {
+	readonly username: string;
+	readonly fingerprint: string;
+}
+
+/** A new transport must reach the daemon that may still hold these terminals. */
+export function holdsSshDaemonTerminals(
+	ctx: Pick<SharedSessionContext, "channels">,
+	session: SessionState | undefined,
+): boolean {
+	return session?.sshTerminalsKept === true && hasLiveHostTerminals(ctx, session.hostId);
+}
+
+export function hasLiveHostTerminals(
+	ctx: Pick<SharedSessionContext, "channels">,
+	hostId: string,
+): boolean {
+	for (const channel of ctx.channels.values()) {
+		if (channel.hostId === hostId && channel.status !== "dead") return true;
+	}
+	return false;
 }
 
 export interface SharedSessionContext {
@@ -276,8 +329,14 @@ export interface SharedSessionContext {
 	channelClock: number;
 	/** requestId → callback for pending agent responses */
 	pendingRequests: Map<string, (msg: import("@lasterm/shared").ProtocolMessage) => void>;
-	/** Target route tuple → fingerprint trusted for this hub run (trust_once, not persisted). */
-	trustedOnceFingerprints: Map<string, string>;
+	/**
+	 * Host id → target route → the latest fingerprint trusted once for this hub
+	 * run (trust_once, not persisted); a later answer for the same host and route
+	 * replaces it. Kept per host: an answer about one saved host is never trust
+	 * for another on the same route (#1228). Read and written through
+	 * `trustedOnceFor` and `trustOnce`.
+	 */
+	trustedOnceFingerprints: TrustedOnceFingerprints;
 	/** Per-host SHA256 of agent binary trusted for this session only (trust_once). */
 	trustedAgentSha256: Map<string, string>;
 	/** channelId → timestamps of recent BELL messages (sliding window for rate limiting) */

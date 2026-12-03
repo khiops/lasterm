@@ -8,6 +8,7 @@ import type {
 	HostArch,
 	HostOs,
 	SshAuthMethod,
+	SshPortDiagnostic,
 } from "@lasterm/shared";
 import { DEFAULT_AGENT_CONFIG, encodeFrame, type ProtocolMessage } from "@lasterm/shared";
 import ssh2, { Client, type ClientChannel, type ConnectConfig, type SyncHostVerifier } from "ssh2";
@@ -22,6 +23,8 @@ import {
 	type DeployOptions,
 	type DeployResult,
 	deployAgentIfNeeded,
+	detectRemoteOsArch,
+	type OsDetectResult,
 	probeSftp,
 	type RelayAgent,
 	type SftpSupport,
@@ -52,10 +55,12 @@ import {
 	SOCKET_FORWARDING_REFUSED_MESSAGE,
 } from "./remote-daemon.js";
 import { SendQueue } from "./send-queue.js";
+import type { SshDaemonPeer } from "./session-context.js";
 import { noSshAgentMessage, sshAgentAddress, windowsAgentPipeExists } from "./ssh-agent-address.js";
 import { shellStartAllowance } from "./ssh-exec.js";
 import { describeConnectionLoss, SSH_KEEPALIVE } from "./ssh-keepalive.js";
 import { connectWithoutDelay } from "./ssh-nodelay.js";
+import { forwardingRoute } from "./ssh-port-route.js";
 
 /**
  * How long the agent has to say HELLO once its command runs, on top of what
@@ -397,8 +402,16 @@ function toDeployOptions(
 	};
 }
 
+export class SshTcpOpenError extends Error {
+	constructor(readonly diagnostic: SshPortDiagnostic) {
+		super("Could not open an SSH TCP channel.");
+	}
+}
+
 export class SshAgent extends AgentConnection {
 	private client: Client | null = null;
+	private pendingTcpOpens = 0;
+	forwardingRoute: string | null = null;
 	/** The bastion this connection travels through, while it does. */
 	private jumpRoute: { close: () => void } | null = null;
 	/**
@@ -443,6 +456,7 @@ export class SshAgent extends AgentConnection {
 	 * and where neither says (#755).
 	 */
 	remoteOs: HostOs | null = null;
+	detectedDaemonPlatform: OsDetectResult | null = null;
 
 	/**
 	 * Where the agent this connection reached lives on the remote, once the
@@ -450,6 +464,7 @@ export class SshAgent extends AgentConnection {
 	 * on PATH, or a connection that failed before the deploy.
 	 */
 	remoteAgentPath: string | null = null;
+	authenticatedPeer: SshDaemonPeer | undefined;
 
 	/**
 	 * Whether the server offers SFTP, as this connection asked once it was up
@@ -502,7 +517,8 @@ export class SshAgent extends AgentConnection {
 		 * no deploy, no launch, no agent on stdio. What does not answer fails
 		 * with `NoRunningDaemon` or `DaemonUnreachable`.
 		 */
-		private readonly daemonOnly: boolean = false,
+		readonly daemonOnly: boolean = false,
+		private readonly expectedDaemonPeer?: SshDaemonPeer,
 	) {
 		super();
 	}
@@ -515,6 +531,8 @@ export class SshAgent extends AgentConnection {
 	 */
 	private daemonOnlyRelay(
 		hostname: string,
+		os: HostOs | null,
+		arch: Host["arch"],
 	): (client: Client, endpoint: string | null, waitMs: number) => Promise<Duplex> {
 		let checked: Promise<RelayAgent> | null = null;
 		return async (client, endpoint, waitMs) => {
@@ -523,7 +541,7 @@ export class SshAgent extends AgentConnection {
 				throw new RelayFailed("this hub cannot check the agent on this host");
 			checked ??= verifiedRelayAgent(
 				client,
-				this.host,
+				{ os, arch },
 				toDeployOptions(options, this.host, hostname),
 			);
 			let agent: RelayAgent;
@@ -537,17 +555,11 @@ export class SshAgent extends AgentConnection {
 			}
 			if (agent.kind === "refused") throw new RelayFailed(agent.reason);
 			try {
-				return await openRelay(
-					client,
-					relayCommand(agent.path, endpoint, this.host.os ?? null, waitMs),
-				);
+				return await openRelay(client, relayCommand(agent.path, endpoint, os, waitMs));
 			} catch (err) {
-				if (err instanceof RelayFailed && err.predates) {
+				if (err instanceof RelayFailed && err.predates && !agent.localCopy) {
 					throw new RelayFailed(
-						err.reason +
-							(agent.localCopy
-								? "; Connect installs this hub's"
-								: "; this hub has no copy of its own agent to install"),
+						`${err.reason}; this hub has no copy of its own agent to install`,
 						true,
 					);
 				}
@@ -571,10 +583,15 @@ export class SshAgent extends AgentConnection {
 	 * What the shell prints before a stdio agent starts is skipped, up to
 	 * `MAX_SHELL_PRELUDE_BYTES`, and named when HELLO does not come.
 	 *
+	 * A key marked `@revoked` in a readable `known_hosts` is refused first: `start` rejects and
+	 * `lastKeyVerification.revoked` names the file and line, with `mismatch` and `tofu` false.
+	 * For an unrevoked key:
 	 * @param storedFingerprint - The trusted fingerprint from the DB (null = first connect / TOFU).
-	 *   When provided and the server key doesn't match, the connection is rejected and
-	 *   the returned HostKeyVerification will have `mismatch: true`.
-	 * @param sessionTrustedFingerprint - Fingerprint trusted for this session only (trust_once).
+	 *   When provided and the server key matches neither it nor `sessionTrustedFingerprint`,
+	 *   `start` rejects, and `lastKeyVerification` then has `mismatch: true`.
+	 * @param sessionTrustedFingerprint - The key this host last trusted once on this route in
+	 *   this hub run (trust_once), accepted before `storedFingerprint`. With neither matching and
+	 *   no stored fingerprint, `start` rejects and `lastKeyVerification` has `tofu: true`.
 	 * @param signal - Optional AbortSignal. When aborted, the SSH connect is cancelled:
 	 *   the underlying ssh2 Client is destroyed and the returned promise rejects with
 	 *   an AbortError. Any pending auth prompt for this host is also cleared.
@@ -593,6 +610,9 @@ export class SshAgent extends AgentConnection {
 		this.reachedThrough = null;
 		this.remoteDaemonUnavailable = null;
 		this.remoteOs = null;
+		this.detectedDaemonPlatform = null;
+		this.authenticatedPeer = undefined;
+		this.forwardingRoute = forwardingRoute(this.host, jump?.jump);
 		this.keySigner = null;
 		if (!this.host.sshHost) {
 			throw new Error("Host has no sshHost configured");
@@ -606,6 +626,9 @@ export class SshAgent extends AgentConnection {
 		const parsed = parseSshHost(this.host.sshHost);
 		// Prefer explicit ssh_user from host config over parsed user@host
 		const username = this.host.sshUser || parsed.username;
+		if (this.expectedDaemonPeer && username !== this.expectedDaemonPeer.username) {
+			throw new Error("This SSH account differs from the one holding the saved terminals.");
+		}
 		const hostname = parsed.hostname;
 		const port = this.host.sshPort ?? 22;
 		// An SSH host created by POST /api/hosts or the import, or turned from local
@@ -721,6 +744,10 @@ export class SshAgent extends AgentConnection {
 			connectConfig.sock = route.stream;
 		}
 
+		const differentDaemonKey = (fingerprint: string): boolean =>
+			this.expectedDaemonPeer !== undefined &&
+			fingerprint !== "" &&
+			fingerprint !== this.expectedDaemonPeer.fingerprint;
 		connectConfig.hostVerifier = ((key: Buffer) => {
 			const fingerprint = fingerprintOf(key);
 			keyVerification.capturedFingerprint = fingerprint;
@@ -730,6 +757,7 @@ export class SshAgent extends AgentConnection {
 				port,
 			);
 			if (keyVerification.revoked) return false;
+			if (differentDaemonKey(fingerprint)) return false;
 
 			if (sessionTrustedFingerprint && sessionTrustedFingerprint === fingerprint) {
 				// Session-trusted (trust_once): accepted for this hub session, skip TOFU prompt.
@@ -828,6 +856,12 @@ export class SshAgent extends AgentConnection {
 						);
 						return;
 					}
+					if (differentDaemonKey(keyVerification.capturedFingerprint)) {
+						rejectOnce(
+							new Error("This SSH server differs from the one holding the saved terminals."),
+						);
+						return;
+					}
 					if (keyVerification.tofu) {
 						// TOFU rejection — caller will prompt user for first-connect trust decision.
 						rejectOnce(new Error("SSH_TOFU"));
@@ -888,6 +922,7 @@ export class SshAgent extends AgentConnection {
 						rejectOnce(Object.assign(new Error("SSH connect aborted"), { name: "AbortError" }));
 						return;
 					}
+					this.authenticatedPeer = { username, fingerprint: keyVerification.capturedFingerprint };
 					// Whether the server offers SFTP is asked once, now, beside the
 					// deploy's first commands (#722). An upload waits for the answer, and
 					// so does the agent's start: the host's status carries it as soon as
@@ -916,7 +951,12 @@ export class SshAgent extends AgentConnection {
 						});
 					};
 					// Attach stream handler — called after deploy (or immediately if no deploy needed).
-					const runAgent = (agentPath: string, os: HostOs | null, daemonPath?: string): void => {
+					const runAgent = (
+						agentPath: string,
+						os: HostOs | null,
+						daemonPath?: string,
+						arch = this.host.arch,
+					): void => {
 						const hostOs = os ?? this.host.os;
 						this.remoteOs = hostOs;
 						const helloTimeoutMs =
@@ -990,7 +1030,7 @@ export class SshAgent extends AgentConnection {
 								...(this.deployOptions?.relayFirst?.(this.host) === true && {
 									route: "relay" as const,
 								}),
-								...(this.daemonOnly && { relay: this.daemonOnlyRelay(hostname) }),
+								...(this.daemonOnly && { relay: this.daemonOnlyRelay(hostname, hostOs, arch) }),
 								os: hostOs,
 							})
 								.then((attachment) => {
@@ -1196,15 +1236,23 @@ export class SshAgent extends AgentConnection {
 								rejectOnce(new Error(`Agent deployment failed: ${deployErrMsg}`));
 							});
 					} else {
-						void sftpProbe.then(() => {
+						void sftpProbe.then(async () => {
 							// Aborted, or the connection failed, while the probe ran.
 							if (resolved) return;
 							console.error("[lasterm-ssh] exec lasterm-agent...");
 							try {
+								const system =
+									this.daemonOnly && this.host.os === null
+										? await detectRemoteOsArch(client, connectTimeoutMs)
+										: null;
+								if (resolved) return;
+								this.detectedDaemonPlatform = system;
+								const os = system?.os ?? this.host.os;
 								runAgent(
-									buildAgentCommand("lasterm-agent", this.host.os, this.loggingConfig, false),
-									this.host.os,
+									buildAgentCommand("lasterm-agent", os, this.loggingConfig, false),
+									os,
 									this.daemonBinary("lasterm-agent"),
+									system?.arch ?? this.host.arch,
 								);
 							} catch (err) {
 								this.cleanup();
@@ -1242,6 +1290,50 @@ export class SshAgent extends AgentConnection {
 	}
 
 	/** Close the SSH channel and the underlying SSH connection. */
+	/** Open on the final SSH client, which can retain an unanswered request until it closes. */
+	openTcpPort(host: string, port: number, signal: AbortSignal): Promise<ClientChannel> {
+		const client = this.client;
+		if (!client || !this.connected || signal.aborted)
+			return Promise.reject(new SshTcpOpenError("other"));
+		if (this.pendingTcpOpens >= 32) return Promise.reject(new SshTcpOpenError("busy"));
+		this.pendingTcpOpens++;
+		return new Promise((resolve, reject) => {
+			let settled = false;
+			const cancel = () => fail("other");
+			const timer = setTimeout(() => fail("timeout"), 5_000);
+			timer.unref();
+			function finish(): boolean {
+				if (settled) return false;
+				settled = true;
+				clearTimeout(timer);
+				signal.removeEventListener("abort", cancel);
+				return true;
+			}
+			function fail(code: SshPortDiagnostic): void {
+				if (finish()) reject(new SshTcpOpenError(code));
+			}
+			signal.addEventListener("abort", cancel, { once: true });
+			try {
+				client.forwardOut("127.0.0.1", 0, host, port, (error, stream) => {
+					this.pendingTcpOpens--;
+					if (error || !stream) {
+						const reason = (error as (Error & { reason?: number }) | undefined)?.reason;
+						fail(
+							reason === 1 ? "forwarding_denied" : reason === 2 ? "destination_failed" : "other",
+						);
+					} else if (finish()) {
+						resolve(stream);
+					} else {
+						stream.destroy();
+					}
+				});
+			} catch {
+				this.pendingTcpOpens--;
+				fail("other");
+			}
+		});
+	}
+
 	async close(): Promise<void> {
 		this.closedByHub = true;
 		this.cleanup();

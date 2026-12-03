@@ -52,12 +52,15 @@ import { captureQuitFence } from "./quit-fence.js";
 import {
 	hostKeepsDaemon,
 	rememberSocketForwardingRefused,
-	socketForwardingRefusedOn,
+	socketForwardingRefusedForRoute,
 } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
+	holdsSshDaemonTerminals,
 	type PromptContext,
 	type SharedSessionContext,
+	trustedOnceFor,
+	trustOnce,
 } from "./session-context.js";
 import type { WsClient } from "./session-manager.js";
 import {
@@ -95,6 +98,7 @@ export class SshConnectionManager {
 		private readonly broadcaster: StateBroadcaster,
 		private readonly lifecycle: ChannelLifecycleManager,
 		private readonly agentMgr: AgentConnectionManager,
+		private readonly connectionAccepted: (hostId: string, agent: SshAgent) => void = () => {},
 	) {}
 
 	private _authPromptWireType(
@@ -467,6 +471,30 @@ export class SshConnectionManager {
 
 	// ─── Reconnect ────────────────────────────────────────────────────────────
 
+	/** Running out of retries says nothing about the terminals a daemon still holds. */
+	private giveUpReconnect(hostId: string, sessionId: string): void {
+		const session = this.ctx.sessions.get(hostId);
+		if (session?.id !== sessionId || this.ctx.agents.get(hostId)?.connected === true) return;
+		const keepsTerminals =
+			session.sshTerminalsKept ??
+			hostKeepsDaemon(
+				this.ctx.metaDal.getHost(hostId),
+				this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
+			);
+		if (!keepsTerminals) {
+			this.lifecycle.closeSession(hostId, sessionId);
+		} else if (session.status === "active") {
+			try {
+				this.broadcaster.updateSessionStatus(hostId, sessionId, "disconnected");
+			} catch (error) {
+				this.ctx.hubLogger?.log("warn", "Could not save the session at the reconnect deadline", {
+					hostId,
+					message: String(error),
+				});
+			}
+		}
+	}
+
 	scheduleReconnect(
 		hostId: string,
 		sessionId: string,
@@ -484,7 +512,7 @@ export class SshConnectionManager {
 		const reconnectFence = captureQuitFence(this.ctx);
 		const elapsed = Date.now() - startTime;
 		if (elapsed >= RECONNECT_TIMEOUT_MS) {
-			this.lifecycle.closeSession(hostId, sessionId);
+			this.giveUpReconnect(hostId, sessionId);
 			return;
 		}
 
@@ -555,11 +583,7 @@ export class SshConnectionManager {
 						rememberSocketForwardingRefused(this.ctx.socketForwardingRefusals, reached);
 					},
 					relayFirst: (reached) =>
-						socketForwardingRefusedOn(
-							reached,
-							this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
-							this.ctx.socketForwardingRefusals,
-						),
+						socketForwardingRefusedForRoute(reached, this.ctx.socketForwardingRefusals),
 				};
 
 				// The same route as the first connection: a host behind a bastion is
@@ -582,17 +606,22 @@ export class SshConnectionManager {
 				// exactly this — were left running where nothing could reach them.
 				// Through the relay from the start where its server was seen to
 				// refuse the forwarding (#755).
+				const resumeHeld = holdsSshDaemonTerminals(this.ctx, session);
 				const sshAgent = new SshAgent(
 					host,
 					this.buildCacheOnlyPromptAuth(),
 					deployOpts,
 					agentLaunchConfig(this.ctx),
 					hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
+					resumeHeld,
+					resumeHeld ? session.sshDaemonPeer : undefined,
 				);
 				const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
 				const storedFp = this.ctx.metaDal.getHostFingerprint(hostId, hostKey);
 				const sessionFp =
-					hostKey === null ? undefined : this.ctx.trustedOnceFingerprints.get(hostKey);
+					hostKey === null
+						? undefined
+						: trustedOnceFor(this.ctx.trustedOnceFingerprints, hostId, hostKey);
 
 				// Thread the abort signal into start() so closeSession() can cancel mid-handshake.
 				await sshAgent.start(
@@ -615,25 +644,29 @@ export class SshConnectionManager {
 					return;
 				}
 
-				this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-				this.agentMgr.wireAgentEvents(hostId, sessionId, sshAgent);
-				this.ctx.commits.adoptAgent(reconnectFence, hostId, sshAgent);
+				const finishing = this.agentMgr.finishSshConnection(
+					host,
+					sessionId,
+					sshAgent,
+					true,
+					reconnectFence,
+					ac.signal,
+				);
+				if (finishing !== undefined) await finishing;
 
 				// A daemon still holds its terminals: take them up as they are. Only
 				// an agent this connection started has nothing, and gets them again.
 				if (!(await this.lifecycle.adoptWhatTheDaemonHolds(hostId, sshAgent))) {
 					this.lifecycle.reAttachChannels(hostId, sessionId, sshAgent);
 				}
+				if (!ac.signal.aborted) this.connectionAccepted(hostId, sshAgent);
 			} catch {
 				// If the attempt was aborted by closeSession(), do nothing — session is already closed.
 				if (ac.signal.aborted) return;
 
 				const nextElapsed = Date.now() - startTime;
 				if (nextElapsed >= RECONNECT_TIMEOUT_MS) {
-					// Only close if this is still the session we were reconnecting.
-					if (this.ctx.sessions.get(hostId)?.id === sessionId) {
-						this.lifecycle.closeSession(hostId, sessionId);
-					}
+					this.giveUpReconnect(hostId, sessionId);
 				} else {
 					this.scheduleReconnect(hostId, sessionId, attemptIndex + 1, startTime);
 				}
@@ -902,7 +935,9 @@ export class SshConnectionManager {
 		const trusted = new Set<string>();
 		if (storedFingerprint) trusted.add(storedFingerprint);
 		const sessionTrusted =
-			hostKey === null ? undefined : this.ctx.trustedOnceFingerprints.get(hostKey);
+			hostKey === null
+				? undefined
+				: trustedOnceFor(this.ctx.trustedOnceFingerprints, msg.hostId, hostKey);
 		if (sessionTrusted) trusted.add(sessionTrusted);
 
 		const first = await attempt(trusted);
@@ -931,8 +966,8 @@ export class SshConnectionManager {
 			// Trusted there, and the person has said that is reason enough: accepted
 			// without asking, as a session accepts it. Pinned on the saved host's own
 			// route only, never over a pin written meanwhile. Elsewhere it lets this
-			// retry through and is kept nowhere: the run-long cache is keyed by route,
-			// and a session takes a key cached there over another saved host's pin.
+			// retry through and is kept nowhere, not even for this host and route in
+			// the run-long cache: a key nobody was asked about is never cached.
 			if (savedRoute) {
 				const pinned = this.ctx.metaDal.getHostFingerprint(msg.hostId, hostKey);
 				if (pinned !== null && pinned !== fingerprint) return hostChanged;
@@ -953,7 +988,7 @@ export class SshConnectionManager {
 				if (!this.ctx.metaDal.updateHostFingerprint(msg.hostId, fingerprint, hostKey))
 					return hostChanged;
 			} else if (hostKey !== null) {
-				this.ctx.trustedOnceFingerprints.set(hostKey, fingerprint);
+				trustOnce(this.ctx.trustedOnceFingerprints, msg.hostId, hostKey, fingerprint);
 			}
 		}
 

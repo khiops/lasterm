@@ -67,6 +67,10 @@ export interface WindowSetup {
 	layout?: LayoutSetup;
 	/** What this browser kept from before, in `localStorage`. */
 	storage?: Record<string, string>;
+	/** What this tab kept from before, in `sessionStorage`. */
+	session?: Record<string, string>;
+	/** Returns once mounted, without waiting for the startup to finish (a test holding its replies). */
+	noWait?: boolean;
 	/** Answers the hub gives from the start, by "METHOD /path" (`FakeHub.answers`). */
 	answers?: Record<string, Answer>;
 }
@@ -119,6 +123,8 @@ export async function mountWindow(setup: WindowSetup = {}): Promise<MountedWindo
 		);
 	}
 	for (const [key, value] of Object.entries(setup.storage ?? {})) localStorage.setItem(key, value);
+	for (const [key, value] of Object.entries(setup.session ?? {}))
+		sessionStorage.setItem(key, value);
 	localStorage.setItem("lasterm_token", "a".repeat(64));
 
 	const pinia = createPinia();
@@ -131,6 +137,7 @@ export async function mountWindow(setup: WindowSetup = {}): Promise<MountedWindo
 	app = createApp({ render: () => h(App) });
 	app.use(pinia);
 	app.mount(root);
+	if (setup.noWait === true) return { hub, root };
 	await vi.waitFor(() => {
 		if (root?.querySelector(".app-layout") === null) throw new Error("the window is not ready");
 	});
@@ -176,7 +183,7 @@ export async function unmountWindow(): Promise<void> {
 /** Press a key where the keyboard is (or on `target`), as a keydown the page can stop. */
 export async function press(
 	key: string,
-	mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; code?: string } = {},
+	mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; code?: string; repeat?: boolean } = {},
 	target: Element | null = document.activeElement,
 ): Promise<KeyboardEvent> {
 	const event = new KeyboardEvent("keydown", {
@@ -185,6 +192,7 @@ export async function press(
 		ctrlKey: mods.ctrl === true,
 		altKey: mods.alt === true,
 		shiftKey: mods.shift === true,
+		repeat: mods.repeat === true,
 		bubbles: true,
 		cancelable: true,
 	});
@@ -280,6 +288,11 @@ export function asking(): boolean {
 /** Open the command palette with its chord and run the row with this label. */
 export async function runPaletteRow(label: string): Promise<void> {
 	await press("P", { ctrl: true, shift: true });
+	await choosePaletteRow(label);
+}
+
+/** Choose a row of the palette that is already open. */
+export async function choosePaletteRow(label: string): Promise<void> {
 	const row = [...document.querySelectorAll<HTMLElement>(".palette-item")].find(
 		(item) =>
 			(

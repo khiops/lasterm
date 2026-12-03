@@ -6,6 +6,32 @@ import { HostsDAL } from "./hosts-dal.js";
 import { LaunchProfilesDAL } from "./launch-profiles-dal.js";
 import type { CreateHostInput } from "./meta-types.js";
 
+it("keeps SSH port rules with their owning host", () => {
+	const dbs = openTestDatabases();
+	try {
+		const hosts = new HostsDAL(dbs.meta);
+		const first = hosts.createHost({ type: "ssh", label: "First" });
+		const second = hosts.createHost({ type: "ssh", label: "Second" });
+		const save = dbs.meta.prepare(
+			"INSERT INTO ssh_port_rules (id, host_id, local_port, remote_host, remote_port, enabled) VALUES (?, ?, 5522, 'localhost', 5522, 1)",
+		);
+		save.run("first-rule", first.id);
+		expect(() => save.run("second-rule", second.id)).toThrow(/UNIQUE/);
+		const duplicate = hosts.duplicateHost(first.id);
+		if (duplicate === null) throw new Error("host was not duplicated");
+		const list = dbs.meta.prepare("SELECT id, enabled FROM ssh_port_rules WHERE host_id = ?");
+		expect(list.all(duplicate.id)).toEqual([]);
+		hosts.updateHost(first.id, { type: "local" });
+		hosts.updateHost(first.id, { type: "ssh" });
+		expect(list.all(first.id)).toEqual([{ id: "first-rule", enabled: 0 }]);
+		save.run("second-rule", second.id);
+		expect(hosts.deleteHost(second.id)).toBe(true);
+		expect(list.all(second.id)).toEqual([]);
+	} finally {
+		void dbs.close();
+	}
+});
+
 describe("HostsDAL — agent SHA256 pinning", () => {
 	let dbs: DatabaseManager;
 	let dal: HostsDAL;

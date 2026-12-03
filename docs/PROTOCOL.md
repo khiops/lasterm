@@ -2548,6 +2548,14 @@ them: they read no body, or `null`, as an empty one.
 | PUT | `/api/hosts/:id/profiles/:profileId` | ● | `{ override_type: "pin" \| "hide" \| "default", sort_order? }` → 204. `sort_order` is a safe integer, or `null` for none (the profile's own order), else 400 `VALIDATION_ERROR` and nothing is stored (#798). The override is the user's: a `default` set here replaces the host's, and no HELLO of its agent replaces it (#800). Edit Host's Default Shell and Settings › Profiles › "Set as Default" both send it (#802). An override that leaves the host without a default (the user's default turned into a pin, or hidden) gives it back the one the hub marks for its agent's default shell, at once |
 | DELETE | `/api/hosts/:id/profiles/:profileId` | ● | 204. Removing the user's default is Edit Host's "Automatic": the host gets back at once the default the hub marks for the default shell its agent last reported, when that profile exists and is not hidden (#802) |
 
+**Connect during a manual inventory (#1260).** Ordinary Connect returns 202 while a published
+SSH daemon is still listing its terminals for a Connect, Reconnect, or terminal open. It joins
+the current acquisition and returns 200 on a new request once the connection is ready. An
+involuntary transport failure during inventory produces one `SSH_CONNECT_FAILED` per window
+with a pending host connection request. A daemon's AUTH refusal keeps its existing notification.
+Reconnect replaces the acquisition after the usual confirmations. The cancelled host requests
+settle quietly and a pending terminal open receives its request-correlated failure.
+
 **Host deletion (#910).** The hub does not wait for the agent. DESTROY is written to the
 connection, and the connection is closed in the same turn. A DESTROY still in the hub's send
 queue at that moment, held back by back-pressure, is discarded by the close; one the agent

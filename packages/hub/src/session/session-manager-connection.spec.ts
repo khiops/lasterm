@@ -947,6 +947,26 @@ function sshPortsApi(h: Harness) {
 	return { api, host, url: `${host}/ssh-ports` };
 }
 
+async function connectWindow(h: Harness) {
+	const api = Fastify({ logger: false });
+	cleanups.push(() => api.close());
+	await api.register(websocket);
+	await registerWsRoutes(api, h.sm);
+	await api.ready();
+	const known = new Set(h.ctx.clients.keys());
+	const socket = await api.injectWS("/ws");
+	cleanups.push(() => socket.terminate());
+	const messages: ProtocolMessage[] = [];
+	socket.on("message", (data: Buffer) => {
+		const frame = decodeMessage(new Uint8Array(data));
+		messages.push(frame);
+		h.heard.push(frame);
+	});
+	const clientId = [...h.ctx.clients.keys()].find((id) => !known.has(id));
+	if (clientId === undefined) throw new Error("no WebSocket client added");
+	return { socket, clientId, messages };
+}
+
 it("forwards an enabled SSH port over the existing connection", async () => {
 	const h = await hubWith({ daemon: false, os: "linux" });
 	await connected(h);
@@ -2091,6 +2111,145 @@ describe("Connect (#648)", { timeout: 20_000 }, () => {
 // ─── Reconnect ───────────────────────────────────────────────────────────────
 
 describe("Reconnect (#648)", { timeout: 20_000 }, () => {
+	it.each([
+		{ first: "connect", action: "connect", transfers: false },
+		{ first: "connect", action: "reconnect", transfers: true },
+		{ first: "reconnect", action: "reconnect", transfers: false },
+		{ first: "terminal open", action: "reconnect", transfers: false },
+	])(
+		"handles $action while $first reads published daemon inventory (#1260)",
+		async ({ first, action, transfers }) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (channelId === null) throw new Error("no daemon terminal");
+			h.remote.held = [channelId];
+			const { api, host } = sshPortsApi(h);
+			const initiator = await connectWindow(h);
+			const follower = await connectWindow(h);
+			const requester = action === "reconnect" ? await connectWindow(h) : follower;
+			const sendAction = (gesture: string, clientId: string, force = false) =>
+				api.inject({
+					method: "POST",
+					url: `${host}/${gesture}`,
+					payload: { client_id: clientId, force },
+				});
+			expect((await api.inject({ method: "POST", url: `${host}/disconnect` })).statusCode).toBe(
+				200,
+			);
+			h.remote.holdsList = true;
+
+			const requestId = generateId();
+			if (first === "terminal open") {
+				initiator.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
+			} else {
+				expect((await sendAction(first, initiator.clientId)).statusCode).toBe(202);
+			}
+			await until("the first acquisition starts inventory", () => h.remote.listStream !== null);
+			const pending = agentOf(h);
+			const stream = h.remote.listStream;
+			if (!pending || !stream) throw new Error("the first daemon was not published");
+			let closed = false;
+			pending.on("close", () => {
+				closed = true;
+			});
+			expect((await sendAction("connect", follower.clientId)).statusCode).toBe(202);
+
+			const interruptOn = vi.fn();
+			if (transfers) {
+				h.sm.setTransfers({
+					activeOn: () => (interruptOn.mock.calls.length === 0 ? 1 : 0),
+					interruptOn,
+				});
+				const refused = await sendAction("reconnect", requester.clientId);
+				expect(refused.statusCode).toBe(409);
+				expect(refused.json()).toMatchObject({
+					error: { code: "TRANSFERS_WOULD_STOP", transfers: 1 },
+				});
+				expect(pending.connected).toBe(true);
+				expect(h.remote.connections).toBe(2);
+				expect(interruptOn).not.toHaveBeenCalled();
+			}
+
+			if (action === "reconnect") {
+				expect((await sendAction(action, requester.clientId, transfers)).statusCode).toBe(202);
+				await until(
+					"the old link closes and the replacement starts inventory",
+					() => closed && h.remote.listStream !== null && h.remote.listStream !== stream,
+				);
+				if (transfers) expect(interruptOn).toHaveBeenCalledExactlyOnceWith(h.host.id);
+			}
+			h.remote.holdsList = false;
+			h.remote.releaseList();
+			await until("the outstanding connection settles", () => !h.ctx.acquisitions.has(h.host.id));
+
+			expect(sessionOf(h)?.status).toBe("active");
+			expect(h.remote.connections).toBe(action === "connect" ? 2 : 3);
+			expect((await sendAction("connect", follower.clientId)).statusCode).toBe(200);
+			expect(h.remote.connections).toBe(action === "connect" ? 2 : 3);
+			for (const window of [initiator, follower]) {
+				window.socket.send(encodeMessage({ type: "PING" }));
+				await until("the window's pending replies arrive", () =>
+					window.messages.some((frame) => frame.type === "PONG"),
+				);
+			}
+			expect(follower.messages.filter((frame) => frame.type === "ERROR")).toEqual([]);
+			expect(initiator.messages.filter((frame) => frame.type === "ERROR")).toEqual(
+				first === "terminal open"
+					? [expect.objectContaining({ type: "ERROR", code: "SSH_CONNECT_FAILED", requestId })]
+					: [],
+			);
+			h.sm.handleInput(h.window.id, channelId, Buffer.from("echo kept\r"));
+			await until("the original terminal receives input", () => h.remote.inputs.length === 1);
+			expect(h.remote.inputs).toEqual([{ channelId, text: "echo kept\r" }]);
+			expect(h.remote.destroys).toEqual([]);
+		},
+	);
+
+	it.each(["Connect", "terminal open"] as const)(
+		"notifies each waiting window after the inventory link opened by %s is lost (#1260)",
+		async (first) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			h.remote.holdsList = true;
+			const initiator = await connectWindow(h);
+			const follower = await connectWindow(h);
+			const { api, host } = sshPortsApi(h);
+			const connect = (clientId: string) =>
+				api.inject({ method: "POST", url: `${host}/connect`, payload: { client_id: clientId } });
+			const requestId = generateId();
+			if (first === "Connect") {
+				expect((await connect(initiator.clientId)).statusCode).toBe(202);
+			} else {
+				initiator.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
+			}
+			await until(
+				"the daemon is published and reading its inventory",
+				() => h.remote.listStream !== null && agentOf(h)?.connected === true,
+			);
+			expect((await connect(follower.clientId)).statusCode).toBe(202);
+			expect((await connect(follower.clientId)).statusCode).toBe(202);
+			h.remote.dropLinks();
+			await until("the failed acquisition settles", () => !h.ctx.acquisitions.has(h.host.id));
+			for (const window of [initiator, follower]) {
+				window.socket.send(encodeMessage({ type: "PING" }));
+				await until("the window's pending replies arrive", () =>
+					window.messages.some((frame) => frame.type === "PONG"),
+				);
+			}
+			const error = {
+				type: "ERROR",
+				code: "SSH_CONNECT_FAILED",
+				message: "The agent connection closed while reading its terminals.",
+				hostId: h.host.id,
+			};
+			expect(follower.messages.filter((frame) => frame.type === "ERROR")).toEqual([error]);
+			expect(initiator.messages.filter((frame) => frame.type === "ERROR")).toEqual([
+				first === "Connect" ? error : { ...error, requestId },
+			]);
+			expect(h.remote.spawns).toBe(0);
+		},
+	);
+
 	it("with a daemon: a new connection, and the terminals it holds are taken up, alive", async () => {
 		const h = await hubWith({ daemon: true });
 		const first = await connected(h);
@@ -2695,26 +2854,6 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			});
 			return ready;
 		});
-	}
-
-	async function connectWindow(h: Harness) {
-		const api = Fastify({ logger: false });
-		cleanups.push(() => api.close());
-		await api.register(websocket);
-		await registerWsRoutes(api, h.sm);
-		await api.ready();
-		const known = new Set(h.ctx.clients.keys());
-		const socket = await api.injectWS("/ws");
-		cleanups.push(() => socket.terminate());
-		const messages: ProtocolMessage[] = [];
-		socket.on("message", (data: Buffer) => {
-			const frame = decodeMessage(new Uint8Array(data));
-			messages.push(frame);
-			h.heard.push(frame);
-		});
-		const clientId = [...h.ctx.clients.keys()].find((id) => !known.has(id));
-		if (clientId === undefined) throw new Error("no WebSocket client added");
-		return { socket, clientId, messages };
 	}
 
 	async function spawnFromWindow(

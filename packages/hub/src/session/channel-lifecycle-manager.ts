@@ -1825,14 +1825,16 @@ export class ChannelLifecycleManager {
 	async adoptWhatTheDaemonHolds(
 		hostId: string,
 		agent: AgentConnection & { usedRemoteDaemon?: boolean },
+		signal?: AbortSignal,
 	): Promise<boolean> {
 		if (agent.usedRemoteDaemon !== true) return false;
+		if (signal?.aborted) return true;
 		const verifiedList = this.verifiedDaemonLists.get(agent);
 		if (verifiedList !== undefined) {
 			this.verifiedDaemonLists.delete(agent);
 			if (verifiedList !== null) this.takeUpVerifiedDaemonList(hostId, agent, verifiedList);
 		} else {
-			await this.trackDaemonAdoption(hostId, this.takeUpWhatTheDaemonLists(hostId, agent));
+			await this.trackDaemonAdoption(hostId, this.takeUpWhatTheDaemonLists(hostId, agent, signal));
 		}
 		return true;
 	}
@@ -1922,12 +1924,17 @@ export class ChannelLifecycleManager {
 	 * host, tells every window why, and rejects the connection attempt. Other
 	 * listing failures are logged without rejecting.
 	 */
-	private async takeUpWhatTheDaemonLists(hostId: string, agent: AgentConnection): Promise<void> {
+	private async takeUpWhatTheDaemonLists(
+		hostId: string,
+		agent: AgentConnection,
+		signal?: AbortSignal,
+	): Promise<void> {
 		try {
 			const listed = await this.listDaemonChannels(agent);
-			if (this.ctx.agents.get(hostId) !== agent || !agent.connected) return;
+			if (signal?.aborted || this.ctx.agents.get(hostId) !== agent || !agent.connected) return;
 			this.takeUpListed(hostId, agent, listed);
 		} catch (stateErr) {
+			if (signal?.aborted) return;
 			// Reachable, and it will not say what it holds. Most likely it wants a
 			// token: a remote running its own hub has an auth.json of its own, and
 			// this hub does not have that token.

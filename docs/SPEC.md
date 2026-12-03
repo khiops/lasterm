@@ -1344,6 +1344,13 @@ place of the first (#127). A reconnect the hub had waiting after a lost link giv
 Connect joins an automatic retry that is checking a daemon's inventory to replace lost stdio if
 the host still requests a daemon. With No saved, Connect starts a fresh stdio attempt instead.
 
+An ordinary Connect joins a manual acquisition while its published SSH daemon is listing
+terminals. After the required confirmations, Reconnect replaces that connection immediately,
+including an acquisition begun by another Reconnect or by opening a terminal. The daemon keeps
+its terminals. Host connection requests on the replaced link settle quietly, and a terminal open
+still receives its own error. If the link drops on its own during inventory, each window with
+an outstanding host connection request receives one connection error.
+
 **After a Disconnect, the hub leaves the host alone** until someone acts on it. It keeps the
 host in `userDisconnectedHosts` and:
 - schedules no reconnect when a link closes or a keepalive gives up (`scheduleReconnect`);

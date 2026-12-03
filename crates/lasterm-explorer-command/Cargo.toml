@@ -30,7 +30,7 @@ windows = { version = "=0.62.2", optional = true, features = [
     "Win32_UI_Shell_Common",
 ] }
 # `#[implement]` generates paths through `windows_core`.
-windows-core = { version = "=0.100.0", optional = true }
+windows-core = { version = "=0.62.2", optional = true }
 
 [dev-dependencies]
 roxmltree = "0.21.2"
@@ -39,7 +39,7 @@ roxmltree = "0.21.2"
 # PropertiesSystem) and calls the built DLL.
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "=0.62.2", features = ["Win32_UI_Shell_PropertiesSystem"] }
-windows-core = "=0.100.0"
+windows-core = "=0.62.2"
 
 [[example]]
 # Stands in for the desktop in tests/com.rs: records how it was started.

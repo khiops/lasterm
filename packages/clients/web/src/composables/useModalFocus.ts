@@ -1,4 +1,4 @@
-import { nextTick, type Ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, type Ref, watch } from "vue";
 import { firstTabbable, trapTab } from "../utils/focusable.js";
 
 /** The last modal that opted into opening above the modal already shown. */
@@ -28,6 +28,18 @@ export function useModalFocus(options: {
 }): { onKeydown: (event: KeyboardEvent) => void } {
 	let returnTo: HTMLElement | null = null;
 
+	function restoreFocus(): void {
+		const back = returnTo;
+		returnTo = null;
+		// The opener can disappear when the dialog finishes its work.
+		void nextTick(() => {
+			const active = document.activeElement;
+			if (active?.closest('[aria-modal="true"]')) return;
+			if (back?.isConnected) back.focus();
+			else options.fallback?.()?.focus();
+		});
+	}
+
 	watch(
 		options.open,
 		(isOpen, wasOpen) => {
@@ -35,6 +47,7 @@ export function useModalFocus(options: {
 				const active = document.activeElement;
 				returnTo = active instanceof HTMLElement && active !== document.body ? active : null;
 				void nextTick(() => {
+					if (!options.open()) return;
 					const root = options.root.value;
 					if (options.raiseOnOpen === true && root?.parentElement) {
 						root.parentElement.style.zIndex = String(++topLayer);
@@ -43,20 +56,14 @@ export function useModalFocus(options: {
 				});
 				return;
 			}
-			if (wasOpen !== true) return;
-			const back = returnTo;
-			returnTo = null;
-			// What it came from can go with the dialog's work: look once the page has caught up.
-			void nextTick(() => {
-				// A lower dialog can close while a newer one still owns the keyboard.
-				const active = document.activeElement;
-				if (active instanceof Element && active.closest('[aria-modal="true"]') !== null) return;
-				if (back?.isConnected === true) back.focus();
-				else options.fallback?.()?.focus();
-			});
+			if (wasOpen === true) restoreFocus();
 		},
 		{ immediate: true },
 	);
+
+	onBeforeUnmount(() => {
+		if (options.root.value?.contains(document.activeElement)) restoreFocus();
+	});
 
 	function onKeydown(event: KeyboardEvent): void {
 		if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;

@@ -873,6 +873,64 @@ describe("the window's shortcuts", () => {
 		expect(dialogs()).toContain("Edit Host");
 	});
 
+	it("returns the keyboard to Add host after Escape", async () => {
+		await oneTerminal();
+		const add = document.querySelector<HTMLButtonElement>('button[title="Add host"]');
+		if (!add) throw new Error("no Add host button");
+		add.focus();
+		add.click();
+		await settle();
+		expect(document.activeElement?.closest(".host-modal")).not.toBeNull();
+		await press("Escape");
+		expect(document.querySelector(".host-modal")).toBeNull();
+		expect(document.activeElement).toBe(add);
+	});
+
+	it("keeps the terminal open while Delete Host asks for confirmation", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		focusPane("P1");
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Delete");
+		const dialog = document.querySelector(".delete-host-modal");
+		if (!dialog) throw new Error("no Delete Host confirmation");
+		dialog.querySelector<HTMLButtonElement>(".btn-secondary")?.focus();
+		await press("W", { ctrl: true, shift: true });
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(document.querySelector(".delete-host-modal")).toBe(dialog);
+	});
+
+	it("keeps the visible dialog and the SSH password field in the same layer", async () => {
+		const { hub } = await oneTerminal();
+		focusPane("P1");
+		await press("/", { ctrl: true });
+		const help = document.querySelector<HTMLElement>(".shortcuts-overlay");
+		if (!help) throw new Error("no Shortcut Help");
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: HOST_A,
+			promptType: "password",
+			message: "Password for this SSH host",
+			promptId: "ssh-password",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		const password = document.querySelector<HTMLElement>(".apd-backdrop");
+		if (!password) throw new Error("no SSH password prompt");
+		expect(Number(getComputedStyle(password).zIndex)).toBeGreaterThan(
+			Number(getComputedStyle(help).zIndex),
+		);
+		expect(password.contains(document.activeElement)).toBe(true);
+		await press("Escape");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+		expect(help.contains(document.activeElement)).toBe(true);
+	});
+
 	it("gives the teleported SSH key picker the keyboard, then returns it to Browse", async () => {
 		const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });
 		hub.answers.set("GET /api/ssh-keys", () => json({ path: "/home/me/.ssh", entries: [] }));

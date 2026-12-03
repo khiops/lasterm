@@ -1859,7 +1859,9 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		event.preventDefault();
 		// The dialog's own chord closes it; the others wait until it is gone.
 		if (dialog !== null && !runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut'))) {
-			event.stopPropagation();
+			// A key inside the visible dialog can still belong to its own keyboard navigation.
+			if (!(event.target instanceof Element) || event.target.closest('[aria-modal="true"]') !== dialog)
+				event.stopPropagation();
 			return;
 		}
 		runAppAction(shortcut);

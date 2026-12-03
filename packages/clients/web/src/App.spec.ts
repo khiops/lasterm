@@ -988,6 +988,18 @@ describe("the window's shortcuts", () => {
 		expect(dialogs()).toEqual(["Command Palette"]);
 	});
 
+	it("keeps the Settings panel's F6 navigation while guarding the underlying window", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press(",", { ctrl: true });
+		const category = document.activeElement;
+		expect(category?.matches(".settings-panel [data-category-id]")).toBe(true);
+
+		await press("F6");
+		expect(document.activeElement?.closest(".settings-content")).not.toBeNull();
+		expect(document.activeElement).not.toBe(category);
+	});
+
 	it("keeps Ctrl+Shift+W behind Edit Host", async () => {
 		await mountWindow({
 			hosts: [ALPHA, BRAVO],
@@ -1126,35 +1138,60 @@ describe("the window's shortcuts", () => {
 		]);
 		expect(test?.matches(":disabled")).toBe(true);
 		expect(host.contains(document.activeElement)).toBe(true);
-		expect(document.activeElement).not.toBe(test);
+		expect(document.activeElement).toBe(host.querySelector(".dialog-close"));
 		await press("Escape");
 		expect(host.isConnected).toBe(false);
 		expect(document.activeElement).toBe(add);
 	});
 
-	it("returns to the pane when help closes below an SSH password prompt", async () => {
-		const { hub } = await oneTerminal();
-		focusPane("P1");
-		await press("/", { ctrl: true });
-		expect(dialogs()).toContain("Keyboard shortcuts");
-		hub.hear({
-			type: "AUTH_PROMPT",
-			hostId: HOST_A,
-			promptType: "password",
-			message: "Password for this SSH host",
-			promptId: "password-over-help",
-			deliveryEpoch: 0,
-		});
-		await settle();
-		const password = document.activeElement;
-		expect(password?.classList.contains("apd-input")).toBe(true);
-		await press("/", { ctrl: true });
-		expect(dialogs()).not.toContain("Keyboard shortcuts");
-		expect(document.activeElement).toBe(password);
-		await press("Escape");
-		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
-		expect(paneWithKeyboard()).toBe("P1");
-	});
+	it.each([
+		["Escape", "\u001b"],
+		["Enter", "\r"],
+	] as const)(
+		"returns to the active pane and guards a held %s after the last SSH prompt",
+		async (key, input) => {
+			const { hub } = await mountWindow({
+				channels: [live("T1"), live("T2")],
+				layout: {
+					tabs: [
+						{
+							id: "TAB1",
+							root: split("vertical", term("T1", "P1"), term("T2", "P2")),
+							activePane: "P2",
+						},
+					],
+				},
+			});
+			const terminal = focusPane("P2");
+			await press("/", { ctrl: true });
+			expect(dialogs()).toContain("Keyboard shortcuts");
+			hub.hear({
+				type: "AUTH_PROMPT",
+				hostId: HOST_A,
+				promptType: "password",
+				message: "Password for this SSH host",
+				promptId: "password-over-help",
+				deliveryEpoch: 0,
+			});
+			await settle();
+			const password = document.activeElement;
+			expect(password?.classList.contains("apd-input")).toBe(true);
+			await press("/", { ctrl: true });
+			expect(dialogs()).not.toContain("Keyboard shortcuts");
+			expect(document.activeElement).toBe(password);
+			await press(key);
+			expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+			expect(document.activeElement).toBe(terminal);
+			expect(dialogs()).toEqual([]);
+
+			await press(key, { repeat: true });
+			expect(typed(hub, "T1")).toEqual([]);
+			expect(typed(hub, "T2")).toEqual([]);
+			terminal.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+			await press(key);
+			expect(typed(hub, "T2")).toEqual([input]);
+		},
+	);
 
 	it("gives the teleported SSH key picker the keyboard, then returns it to Browse", async () => {
 		const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });

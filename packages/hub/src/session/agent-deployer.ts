@@ -1006,19 +1006,48 @@ export type RelayAgent =
 	| { kind: "verified"; path: string; localCopy: boolean }
 	| { kind: "refused"; reason: string };
 
+/** Without a local reference, only the digest just approved or existing trust can vouch for a binary. */
+function remoteAgentDecision(
+	remotePath: string,
+	remoteSha256: string,
+	os: HostOs,
+	arch: HostArch,
+	options: DeployOptions,
+): AgentBinaryDecisionNeeded | null {
+	const { hostId, hostname, pinnedSha256, sessionTrustedSha256, approvedSha256 } = options;
+	// An answer belongs to the exact digest shown, even if an older decision trusts this dial's digest.
+	const trusted = approvedSha256
+		? remoteSha256 === approvedSha256
+		: remoteSha256 === sessionTrustedSha256 || remoteSha256 === pinnedSha256;
+	if (trusted) return null;
+	return new AgentBinaryDecisionNeeded({
+		hostId,
+		hostname,
+		remotePath,
+		remoteSha256,
+		os,
+		arch,
+		mismatch: pinnedSha256 != null && pinnedSha256 !== remoteSha256,
+		...(pinnedSha256 != null ? { pinnedSha256 } : {}),
+		...(approvedSha256 ? { previousSha256: approvedSha256 } : {}),
+	});
+}
+
 /**
  * The agent a connection that deploys nothing ("Keep the agent left here and
  * connect", #701) may run as its relay, read-only: the file the deploy would
  * use, accepted with the deploy's own priority (#755). When this hub has its
  * own agent for the host's system, only that agent's hash is accepted, since
  * Connect would replace any other file. Only without it is the host's pinned
- * hash or the one trusted this session accepted. Nothing is uploaded, and
- * nothing unverified runs (#43).
+ * hash or the one trusted this session accepted. An interactive attempt to
+ * resume held terminals can ask about an untrusted hash. Nothing is uploaded,
+ * and nothing unverified runs (#43).
  */
 export async function verifiedRelayAgent(
 	client: SshClient,
 	host: { os: HostOs | null; arch: HostArch | null },
 	options: DeployOptions,
+	askAboutBinary = false,
 ): Promise<RelayAgent> {
 	let { os, arch } = host;
 	// Read as the deploy reads it, when the host's record lacks it.
@@ -1071,14 +1100,10 @@ export async function verifiedRelayAgent(
 					reason: "the agent on this host is not one this hub can vouch for (a different version)",
 				};
 	}
-	if (remoteSha === options.sessionTrustedSha256 || remoteSha === options.pinnedSha256) {
-		return { kind: "verified", path, localCopy: false };
-	}
-	return {
-		kind: "refused",
-		reason:
-			"the agent on this host could not be checked: this hub has no copy of its own agent for that system",
-	};
+	const decision = remoteAgentDecision(path, remoteSha, os, arch, options);
+	if (decision === null) return { kind: "verified", path, localCopy: false };
+	if (askAboutBinary) throw decision;
+	return unavailable;
 }
 
 /**
@@ -1099,16 +1124,7 @@ export async function deployAgentIfNeeded(
 	host: { os: HostOs | null; arch: HostArch | null },
 	options: DeployOptions,
 ): Promise<DeployResult> {
-	const {
-		binaryCache,
-		hostname,
-		hostId,
-		pinnedSha256,
-		sessionTrustedSha256,
-		approvedSha256,
-		onAgentPinned,
-		onAgentUpdated,
-	} = options;
+	const { binaryCache, hostId, onAgentPinned, onAgentUpdated } = options;
 	const hubVersion = options.hubVersion ?? HUB_VERSION;
 
 	let os = host.os;
@@ -1175,59 +1191,16 @@ export async function deployAgentIfNeeded(
 			);
 		}
 
-		// The answer this very binary was already given, on the way here: a
-		// decision was asked for, the connection was closed while it was
-		// considered, and this is the resumed attempt. Check this dial's answer
-		// before any older trust: a remote binary that changed while the question
-		// was open was never the one anybody approved, even if it matches a pin or
-		// a hash trusted earlier in this session.
-		if (approvedSha256 && approvedSha256 === remoteSha) {
-			return {
-				deployed: false,
-				remoteMatchesHubVersionCache: false,
-				remotePath: existingPath,
-				os,
-				arch,
-			};
-		}
-
-		// Session trust: already trusted this exact hash this session
-		if (!approvedSha256 && sessionTrustedSha256 && sessionTrustedSha256 === remoteSha) {
-			return {
-				deployed: false,
-				remoteMatchesHubVersionCache: false,
-				remotePath: existingPath,
-				os,
-				arch,
-			};
-		}
-
-		// Pinned trust: pinned hash matches remote — all good
-		if (!approvedSha256 && pinnedSha256 && pinnedSha256 === remoteSha) {
-			return {
-				deployed: false,
-				remoteMatchesHubVersionCache: false,
-				remotePath: existingPath,
-				os,
-				arch,
-			};
-		}
-
-		// Nobody can be asked from in here: this runs over a live SSH connection
-		// to the remote machine, and a connection held open while a person thinks
-		// is the thing that must not happen (#444). What is known is handed back,
-		// the caller closes the connection, asks, and comes again with an answer.
-		throw new AgentBinaryDecisionNeeded({
-			hostId,
-			hostname,
+		// The caller closes the SSH connection before asking (#444).
+		const decision = remoteAgentDecision(existingPath, remoteSha, os, arch, options);
+		if (decision !== null) throw decision;
+		return {
+			deployed: false,
+			remoteMatchesHubVersionCache: false,
 			remotePath: existingPath,
-			remoteSha256: remoteSha,
 			os,
 			arch,
-			mismatch: pinnedSha256 != null && pinnedSha256 !== remoteSha,
-			...(pinnedSha256 != null ? { pinnedSha256 } : {}),
-			...(approvedSha256 && approvedSha256 !== remoteSha ? { previousSha256: approvedSha256 } : {}),
-		});
+		};
 	}
 
 	// --- Branch B: agent not found — fresh deploy ---

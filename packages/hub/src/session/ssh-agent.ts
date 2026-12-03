@@ -519,6 +519,8 @@ export class SshAgent extends AgentConnection {
 		 */
 		readonly daemonOnly: boolean = false,
 		private readonly expectedDaemonPeer?: SshDaemonPeer,
+		/** The caller of an explicit Connect can answer for the retained terminal's relay. */
+		private readonly askAboutRelayBinary = false,
 	) {
 		super();
 	}
@@ -543,11 +545,13 @@ export class SshAgent extends AgentConnection {
 				client,
 				{ os, arch },
 				toDeployOptions(options, this.host, hostname),
+				this.askAboutRelayBinary,
 			);
 			let agent: RelayAgent;
 			try {
 				agent = await checked;
 			} catch (err) {
+				if (err instanceof AgentBinaryDecisionNeeded) throw err;
 				// Every failure to check is a relay that cannot run (#755).
 				throw new RelayFailed(
 					`the agent on this host could not be checked: ${err instanceof Error ? err.message : String(err)}`,
@@ -950,6 +954,11 @@ export class SshAgent extends AgentConnection {
 							besideRunningDaemon: this.reachedRunningDaemon,
 						});
 					};
+					const rejectForDecision = async (decision: AgentBinaryDecisionNeeded): Promise<void> => {
+						console.error("[lasterm-ssh] agent binary needs a decision; closing the connection");
+						await this.closeForDecision(client);
+						rejectOnce(decision);
+					};
 					// Attach stream handler — called after deploy (or immediately if no deploy needed).
 					const runAgent = (
 						agentPath: string,
@@ -1145,9 +1154,13 @@ export class SshAgent extends AgentConnection {
 									resolveOnce(msg);
 								});
 							},
-							(err) => {
+							async (err) => {
 								announceReplacedAgent();
 								clearTimeout(helloTimeout);
+								if (err instanceof AgentBinaryDecisionNeeded) {
+									await rejectForDecision(err);
+									return;
+								}
 								// Nothing reached an agent: the connection, and the bastion
 								// it went through, go with the attempt (#755).
 								this.cleanup();
@@ -1205,9 +1218,7 @@ export class SshAgent extends AgentConnection {
 								// machine while it is being answered. The caller asks and
 								// comes again (#444).
 								if (deployErr instanceof AgentBinaryDecisionNeeded) {
-									console.error("[lasterm-ssh] deploy needs a decision; closing the connection");
-									await this.closeForDecision(client);
-									rejectOnce(deployErr);
+									await rejectForDecision(deployErr);
 									return;
 								}
 								// User-initiated rejections must propagate — no fallback.

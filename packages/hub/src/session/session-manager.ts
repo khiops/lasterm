@@ -4403,7 +4403,7 @@ export class SessionManager {
 				acq.controller.signal,
 				acq.id,
 				undefined,
-				daemonOnly !== undefined,
+				daemonOnly === undefined ? "interactive-connect" : "daemon-only",
 			);
 			reached = agent;
 			if (!ownsSession(session)) {
@@ -4760,8 +4760,9 @@ export class SessionManager {
 		 * no launch, no stdio, and the host is not announced active here: the
 		 * caller does it once the daemon is the host's.
 		 */
-		daemonOnly = false,
+		mode: "default" | "daemon-only" | "interactive-connect" = "default",
 	): Promise<import("./agent-connection.js").AgentConnection> {
+		const daemonOnly = mode === "daemon-only";
 		const promptAuth = this.sshMgr.buildPromptAuth(client, signal, ownerAcqId);
 
 		const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
@@ -4833,6 +4834,7 @@ export class SessionManager {
 		const resumeHeld = session?.id === sessionId && holdsSshDaemonTerminals(this.ctx, session);
 		const reachExistingDaemon = daemonOnly || resumeHeld;
 		const expectedDaemonPeer = resumeHeld ? session?.sshDaemonPeer : undefined;
+		const askAboutRelayBinary = resumeHeld && mode === "interactive-connect";
 		const sshAgent = new SshAgent(
 			host,
 			promptAuth,
@@ -4841,6 +4843,7 @@ export class SessionManager {
 			hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
 			reachExistingDaemon,
 			expectedDaemonPeer,
+			askAboutRelayBinary,
 		);
 
 		console.error(`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label}`);
@@ -4872,7 +4875,7 @@ export class SessionManager {
 					signal,
 					ownerAcqId,
 					approvedSha,
-					daemonOnly,
+					mode,
 				);
 			}
 
@@ -4938,7 +4941,7 @@ export class SessionManager {
 						signal,
 						ownerAcqId,
 						undefined,
-						daemonOnly,
+						mode,
 					);
 				}
 
@@ -4999,6 +5002,7 @@ export class SessionManager {
 						hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
 						reachExistingDaemon,
 						expectedDaemonPeer,
+						askAboutRelayBinary,
 					);
 					console.error(`[lasterm-ssh] creating SshAgent for host ${host.id} (retry)`);
 					console.error(

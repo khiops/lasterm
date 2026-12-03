@@ -166,7 +166,7 @@ export class ChannelLifecycleManager {
 	/** Ends already judged by inventory but not yet saved and announced. */
 	private readonly pendingInventoryEnds = new Map<
 		string,
-		{ sessionId: string; askedAt: number; endReason?: ChannelEndReason }
+		{ sessionId: string; askedAt: number; endReason?: ChannelEndReason; needsInventory?: true }
 	>();
 	private inventoryEndTimer: ReturnType<typeof setTimeout> | undefined;
 	private inventoryEndRetriesStopped = false;
@@ -476,6 +476,7 @@ export class ChannelLifecycleManager {
 				// Unanswered, the terminal may still start: what the daemon holds is
 				// no longer known, and no stop is decided on it (#701).
 				agent.daemonInventory = undefined;
+				this.awaitInventoryAfterStartTimeout(reuseChannelId);
 				// The connection it went over went down meanwhile: the host is away,
 				// which says nothing about the terminal (#605).
 				const hostStatus = hostAwayDuringSpawn(this.ctx, hostId, agent);
@@ -1211,6 +1212,7 @@ export class ChannelLifecycleManager {
 				this.ctx.pendingRequests.delete(spawnMsg.requestId);
 				// Unanswered, the replacement may still start (#701).
 				agent.daemonInventory = undefined;
+				this.awaitInventoryAfterStartTimeout(spawnMsg.channelId);
 				resolve({ ok: false, channelId: null, errCode: null });
 			}, SPAWN_TIMEOUT_MS);
 
@@ -2100,6 +2102,10 @@ export class ChannelLifecycleManager {
 				const inventoryAt = askedAt ?? this.ctx.channelClock;
 				if (pending) {
 					pending.askedAt = inventoryAt;
+					if (pending.needsInventory) {
+						delete pending.needsInventory;
+						this.scheduleInventoryEndRetry();
+					}
 				} else {
 					this.endInventoryChannel(channelId, channelState, inventoryAt);
 				}
@@ -2129,15 +2135,19 @@ export class ChannelLifecycleManager {
 	}
 
 	private scheduleInventoryEndRetry(): void {
-		if (this.inventoryEndTimer !== undefined || this.pendingInventoryEnds.size === 0) return;
+		if (
+			this.inventoryEndTimer !== undefined ||
+			![...this.pendingInventoryEnds.values()].some((end) => !end.needsInventory)
+		)
+			return;
 		this.inventoryEndTimer = setTimeout(() => this.retryInventoryEnds(), INVENTORY_END_RETRY_MS);
 		this.inventoryEndTimer.unref();
 	}
 
 	private retryInventoryEnds(): void {
 		this.inventoryEndTimer = undefined;
-		for (const [channelId, { sessionId, endReason }] of this.pendingInventoryEnds) {
-			if (this.ctx.startingChannels.has(channelId)) continue;
+		for (const [channelId, { sessionId, endReason, needsInventory }] of this.pendingInventoryEnds) {
+			if (needsInventory || this.ctx.startingChannels.has(channelId)) continue;
 			try {
 				const saved = this.ctx.metaDal.getChannel(channelId);
 				// The row can be deleted or explicitly ended between attempts.
@@ -2162,7 +2172,21 @@ export class ChannelLifecycleManager {
 
 	private preferExplicitInventoryEnd(channelId: string, reason: ChannelEndReason): void {
 		const pending = this.pendingInventoryEnds.get(channelId);
-		if (pending) pending.endReason = reason;
+		if (pending) {
+			pending.endReason = reason;
+			delete pending.needsInventory;
+			this.scheduleInventoryEndRetry();
+		}
+	}
+
+	private awaitInventoryAfterStartTimeout(channelId: string | undefined): void {
+		if (channelId === undefined) return;
+		const pending = this.pendingInventoryEnds.get(channelId);
+		if (pending) {
+			// A missing SPAWN_OK does not prove that the replacement failed.
+			pending.askedAt = this.askingAgent();
+			pending.needsInventory = true;
+		}
 	}
 
 	stopInventoryEndRetries(): void {

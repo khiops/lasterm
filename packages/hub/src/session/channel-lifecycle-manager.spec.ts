@@ -961,15 +961,16 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 			lifecycle.stopInventoryEndRetries();
 		});
 
-		it.each(["deleted", "explicitly killed", "shutdown"] as const)(
+		it.each(["deleted", "killed", "stopped", "shutdown"] as const)(
 			"discards the pending end when the channel is %s",
 			(action) => {
-				const recorded: Record<string, { status: string; endReason?: "killed" }> = {
+				const recorded: Record<string, { status: string; endReason?: "killed" | "stopped" }> = {
 					[id]: { status: "live" },
 				};
 				const { lifecycle, statusCalls } = denyFirstEnd(recorded);
 				if (action === "deleted") delete recorded[id];
-				if (action === "explicitly killed") recorded[id] = { status: "dead", endReason: "killed" };
+				if (action === "killed" || action === "stopped")
+					recorded[id] = { status: "dead", endReason: action };
 				if (action === "shutdown") lifecycle.stopInventoryEndRetries();
 				vi.runOnlyPendingTimers();
 				expect(statusCalls).toEqual([]);

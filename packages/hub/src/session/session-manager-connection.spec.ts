@@ -55,6 +55,7 @@ import {
 	windowsHashScript,
 } from "./agent-deployer.js";
 import * as agentLauncher from "./agent-launcher.js";
+import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { socketForwardingRefusedOn } from "./remote-daemon.js";
 import {
@@ -200,6 +201,7 @@ interface MockHost {
 	answerHeldAttach: boolean;
 	attachReplyDelayMs?: number;
 	holdsSpawn: boolean;
+	rejectsSpawn?: boolean;
 	releaseSpawn: () => void;
 	/** The channels its daemon was told to DESTROY. */
 	destroys: string[];
@@ -405,6 +407,19 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 			}
 			if (remote?.holdsSpawn) {
 				remote.releaseSpawn = answer;
+				continue;
+			}
+			if (remote?.rejectsSpawn) {
+				stream.write(
+					Buffer.from(
+						encodeFrame({
+							type: "SPAWN_ERR",
+							requestId: spawn.requestId,
+							code: "SHELL_NOT_FOUND",
+							message: "Shell not found",
+						}),
+					),
+				);
 				continue;
 			}
 			if (deferSpawnReply) setImmediate(answer);
@@ -785,12 +800,8 @@ interface Harness {
 	restart: (channelId: string) => Promise<{ statusCode: number; json(): unknown }>;
 }
 
-type Lifecycle = {
-	onReconnectAgent: ((hostId: string) => Promise<boolean>) | undefined;
-	adoptionSettled(hostId: string): Promise<void> | undefined;
-};
-const lifecycleOf = (h: Harness): Lifecycle =>
-	(h.sm as unknown as { lifecycle: Lifecycle }).lifecycle;
+const lifecycleOf = (h: Harness): ChannelLifecycleManager =>
+	(h.sm as unknown as { lifecycle: ChannelLifecycleManager }).lifecycle;
 
 const cleanups: Array<() => Promise<void> | void> = [];
 /** Every SSH agent a test started, in order. */
@@ -3939,6 +3950,8 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		"until after Open",
 		"until a same-ID start",
 		"until a same-ID restart acknowledges",
+		"until a same-ID restart times out",
+		"until a same-ID restart is refused",
 	] as const)("saves a terminal's end when an inventory write fails %s (#1262)", async (outage) => {
 		const h = await hubWith({ daemon: true, stored: false, os: "linux" });
 		expect((await connected(h)).reachedThrough).toBe("stdio");
@@ -3951,7 +3964,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		const window = await connectWindow(h);
 		const writeStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
 		const replacesOld =
-			outage === "until a same-ID start" || outage === "until a same-ID restart acknowledges";
+			outage === "until a same-ID start" ||
+			outage === "until a same-ID restart acknowledges" ||
+			outage === "until a same-ID restart times out";
 		let writesAvailable = outage === "never";
 		const denied = vi.fn();
 		const storage = vi
@@ -3960,6 +3975,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				const held = id === old || (replacesOld && id === other);
 				if (held && status === "dead" && !writesAvailable) {
 					denied();
+					if (outage === "once" || outage === "until after Open") h.remote.neverLists = true;
 					if (outage === "once") writesAvailable = true;
 					throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
 				}
@@ -4005,6 +4021,16 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					} finally {
 						titleWrite.mockRestore();
 					}
+				} else if (outage === "until a same-ID restart times out") {
+					h.remote.holdsSpawn = true;
+					const restart = h.sm.restartChannel(old, h.window.id);
+					await until("the daemon receives the replacement start", () =>
+						h.remote.terminalCommands.some((cmd) => cmd.type === "SPAWN" && cmd.channelId === old),
+					);
+					// The daemon keeps the replacement but its acknowledgement never reaches the hub.
+					h.remote.held = [old, fresh];
+					await expect(restart).resolves.toBe(false);
+					h.remote.holdsSpawn = false;
 				} else {
 					const reused = await h.sm.handleSpawn(h.window.id, {
 						type: "SPAWN",
@@ -4014,17 +4040,28 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					expect(reused).toBe(old);
 				}
 				writesAvailable = true;
-				// The other denied write succeeding witnesses a real retry
-				// tick after the replacement has been committed.
+				// The other denied write succeeding witnesses a retry tick
+				// after the replacement's answer or timeout.
 				await vi.waitFor(() => expect(h.metaDal.getChannel(other)?.status).toBe("dead"), {
 					timeout: 5000,
 				});
 				expect(h.metaDal.getChannel(old)?.status).toBe("live");
+				if (outage === "until a same-ID restart times out") {
+					const reconnection = h.sm.reconnectHost(h.host.id, { clientId: h.window.id });
+					if (reconnection.kind !== "connecting") throw new Error(reconnection.kind);
+					await expect(reconnection.done).resolves.toBe(true);
+					expect(h.ctx.channels.get(old)?.status).toBe("live");
+				}
 				expect(window.messages).not.toContainEqual(
 					expect.objectContaining({ type: "CHANNEL_STATE", channelId: old, status: "dead" }),
 				);
 				expect(h.remote.destroys).toEqual([]);
 				return;
+			}
+			if (outage === "until a same-ID restart is refused") {
+				h.remote.rejectsSpawn = true;
+				await expect(h.sm.restartChannel(old, h.window.id)).resolves.toBe(false);
+				expect(h.remote.terminalCommands).toContainEqual({ type: "SPAWN", channelId: old });
 			}
 			expect(h.metaDal.getChannel(other)?.status).toBe("dead");
 			writesAvailable = true;
@@ -4049,6 +4086,40 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			storage.mockRestore();
 		}
 	});
+
+	it.each(["Quit", "shutdown"] as const)(
+		"cancels a pending inventory end at %s (#1262)",
+		async (boundary) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			const agent = await connected(h);
+			const old = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (!old) throw new Error("no daemon terminal");
+			const writeStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+			const storage = vi.spyOn(h.ctx.metaDal, "updateChannelStatus");
+			let shutdown: Promise<void> | undefined;
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			try {
+				storage.mockImplementationOnce(() => {
+					throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+				});
+				const lifecycle = lifecycleOf(h);
+				lifecycle.takeUpListed(h.host.id, agent, { states: [], askedAt: lifecycle.askingAgent() });
+				expect(storage.mock.calls[0]?.slice(0, 2)).toEqual([old, "dead"]);
+				expect(h.metaDal.getChannel(old)?.status).toBe("live");
+				storage.mockImplementation(writeStatus);
+				if (boundary === "Quit") h.sm.beginQuit();
+				else shutdown = h.sm.shutdown();
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(
+					storage.mock.calls.filter(([id, status]) => id === old && status === "dead"),
+				).toHaveLength(1);
+			} finally {
+				vi.useRealTimers();
+				storage.mockRestore();
+				await shutdown;
+			}
+		},
+	);
 
 	it.each(["inventory times out", "AUTH is refused"] as const)(
 		"answers a WebSocket Open when automatic recovery fails because %s (#1233)",

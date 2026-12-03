@@ -596,6 +596,22 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(hostInView()).toBe("alpha");
 	});
 
+	it("leaves the host in view when a mixed-host tab's other terminal is still starting there", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			ui: { tabs: { scope: "perHost" } },
+			layout: { tabs: [{ id: "TAB1", root: split("vertical", vacant("V1"), vacant("V2")) }] },
+		});
+		hub.answersSpawns = false;
+		await pickHost("alpha");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+
+		await pickHost("bravo");
+
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(2));
+		expect(hostInView()).toBe("alpha");
+	});
+
 	it("opens an empty pane in a new tab from the tab bar's + where the bar shows every host", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T1")],
@@ -670,10 +686,11 @@ describe("an empty pane's host, and a new tab", () => {
 	 */
 	async function bravoInView(
 		tabsOnBravo: LayoutSetup["tabs"] = [{ id: "TAB1", root: term("B1", "P1") }],
+		extraChannels: ChannelRow[] = [],
 	): Promise<FakeHub> {
 		const { hub } = await mountWindow({
 			hosts: [ALPHA, BRAVO],
-			channels: [{ ...live("W1"), welcome: true }, live("B1", HOST_B)],
+			channels: [{ ...live("W1"), welcome: true }, ...extraChannels, live("B1", HOST_B)],
 			ui: { tabs: { scope: "perHost" } },
 			layout: { tabs: tabsOnBravo },
 		});
@@ -748,6 +765,47 @@ describe("an empty pane's host, and a new tab", () => {
 		await arrive();
 
 		expect(tabs()).toEqual([{ label: "W1", selected: true }]);
+	});
+
+	it("shows the welcome tab when the initiating tab closed with another target-host tab still open", async () => {
+		const hub = await bravoInView(
+			[
+				{ id: "TAB1", root: term("B1", "P1") },
+				{ id: "TAB2", root: term("W1", "P2") },
+				{ id: "TAB3", root: term("A1", "P3") },
+			],
+			[live("A1")],
+		);
+		const arrive = holdNextList(hub, HOST_A);
+		await runPaletteRow("alpha");
+		expect(tabs().at(-1)).toEqual({ label: "Terminal", selected: true });
+
+		await click("Close Terminal");
+		expect(tabs().at(-1)).toEqual({ label: "A1", selected: true });
+		await arrive();
+
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: true },
+			{ label: "A1", selected: false },
+		]);
+	});
+
+	it("keeps the initiating tab in front when SPAWN_OK arrives before its host list", async () => {
+		const hub = await bravoInView();
+		const arrive = holdNextList(hub, HOST_A);
+		await runPaletteRow("alpha");
+		const spawn = hub.frames("SPAWN")[0];
+		expect(spawn).toBeDefined();
+
+		hub.channels = [...hub.channels, live("A2")];
+		hub.hear({ type: "SPAWN_OK", channelId: "A2", hostId: HOST_A, requestId: spawn?.requestId });
+		await settle();
+		await arrive();
+
+		expect(tabs()).toEqual([
+			{ label: "W1", selected: false },
+			{ label: "A2", selected: true },
+		]);
 	});
 
 	it("brings the welcome terminal's tab to the front when the rail brings its host into view", async () => {

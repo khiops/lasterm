@@ -1487,6 +1487,11 @@ export const useChannelsStore = defineStore("channels", () => {
 		return pendingSpawns.get(tempId)?.restored === true;
 	}
 
+	/** The host a pending terminal is starting on, before SPAWN_OK confirms it. */
+	function pendingHostOf(tempId: string): string | undefined {
+		return pendingSpawns.get(tempId)?.hostId;
+	}
+
 	/**
 	 * A load forgets the records of ids its saved layout no longer holds: no pane
 	 * will show them (#992).
@@ -2324,6 +2329,7 @@ export const useChannelsStore = defineStore("channels", () => {
 		pendingSpawnRun,
 		clearFailedPendingSpawn,
 		pendingSpawnRestored,
+		pendingHostOf,
 		forgetPendingSpawnsNotIn,
 		failRestoredSpawnBeforeSend,
 		registerChannelHost,

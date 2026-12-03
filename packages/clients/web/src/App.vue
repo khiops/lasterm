@@ -1062,17 +1062,17 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 // Enter on a host in the palette: a new tab with a terminal on it (#625). With
 // the bar showing one host's tabs, that host comes into view with it.
 commandPalette.onOpenHost.value = (hostId: string) => {
-	openPendingTab(hostId);
-	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId);
+	const tabId = openPendingTab(hostId);
+	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId, tabId);
 };
 /**
- * The host the tab in front brings into view with it, until the selected-host
- * watcher reads it for that selection: its welcome tab opens behind (#1239).
+ * The host and stable id of the tab bringing it into view, until the selected-host
+ * watcher reads them for that selection: its welcome tab opens behind (#1239).
  */
-let hostComingWithTab: string | null = null;
+let hostComingWithTab: { hostId: string; tabId: string } | null = null;
 /** Bring into view the host of the terminal the tab in front just took. */
-function bringIntoViewWithTab(hostId: string): void {
-	hostComingWithTab = hostId;
+function bringIntoViewWithTab(hostId: string, tabId: string): void {
+	hostComingWithTab = { hostId, tabId };
 	hostsStore.selectHost(hostId);
 }
 /** How many times a host was selected: what tells a selection's run it is still the last. */
@@ -1336,10 +1336,10 @@ const needsPairing = computed(() => authStore.token === null || sessionStore.aut
  * Helper: open a tab backed by a pending spawn (TerminalPane handles the actual SPAWN).
  * `opts.cwd`: a folder from File Explorer it starts in (#1236).
  */
-function openPendingTab(hostId: string, opts?: { cwd?: string }): void {
+function openPendingTab(hostId: string, opts?: { cwd?: string }): string {
 	const tempId = generateId();
 	channelsStore.registerPendingSpawn(tempId, hostId, opts);
-	layout.openTab(tempId);
+	return layout.openTab(tempId);
 }
 
 // ── Folders from File Explorer (#1236) ──────────────────────────────────────
@@ -1644,8 +1644,9 @@ watch(
 	() => hostsStore.selectedHostId,
 	async (hostId) => {
 		const selection = ++hostSelections;
-		// Whichever selection this is, the mark was for it or is out of date.
-		const cameWithTab = hostComingWithTab === hostId;
+		// Keep the initiating tab's identity through the list request: a fallback selected after
+		// that tab closes is not the tab that brought this host into view (#1239).
+		const withTab = hostComingWithTab?.hostId === hostId ? hostComingWithTab : null;
 		hostComingWithTab = null;
 		if (hostId === null) return;
 		await channelsStore.fetchChannels(hostId);
@@ -1701,27 +1702,26 @@ watch(
 				return;
 			}
 		}
-		openStartupTabs(hostId, cameWithTab);
+		openStartupTabs(hostId, withTab?.tabId ?? null);
 	},
 	{ immediate: true },
 );
 
 /** The tabs a host's selection opens by itself: its welcome tab, and on the local host a first terminal. */
-function openStartupTabs(hostId: string, cameWithTab = false): void {
+function openStartupTabs(hostId: string, initiatingTabId: string | null = null): void {
 	// Auto-open welcome tab if one exists and is alive — unless Settings ›
 	// Startup says not to: the toggle was offered and stored, and this opened
 	// the tab whatever it said.
 	const welcomeCh = channelsStore.channels.find((c) => c.isWelcome && c.status !== 'dead');
 	if (welcomeCh && configStore.uiConfig.startup?.autoOpenWelcome !== false) {
-		// The tab that brought this host into view is the one the user just
-		// opened: the welcome tab opens behind it (#1239). Closed meanwhile, it
-		// may have left a tab the bar does not show in front, and the welcome
-		// tab takes the front as it does for any other selection.
-		const front = cameWithTab ? layout.activeTab.value : null;
+		// Only the tab that initiated this host switch keeps the welcome tab behind it.
+		// Opening or reusing it in the background avoids an intermediate activation and
+		// its synchronous wallpaper update. If that tab closed, the welcome tab comes
+		// to the front instead of whichever fallback happened to become active (#1239).
+		const front = layout.tabs.value.find((tab) => tab.id === initiatingTabId) ?? null;
 		const inView = layout.tabsInView();
 		const staysInFront = front !== null && (inView === null || inView.has(front.id));
-		layout.openTab(welcomeCh.id);
-		if (staysInFront) layout.setActiveTab(layout.tabs.value.findIndex((t) => t.id === front.id));
+		layout.openTab(welcomeCh.id, { activate: !staysInFront });
 	}
 
 	// Auto-spawn only for local hosts with no live channels and no tabs open.
@@ -2770,8 +2770,9 @@ function followFilledPane(tabId: string | null, channelId: string, hostId: strin
 		hostId,
 		hostInView: channelsStore.activeHostId,
 		otherTerminalHosts: others.map((id) => channelsStore.channelHostMap.get(id)),
+		otherTerminalStartingHere: others.some((id) => channelsStore.pendingHostOf(id) === channelsStore.activeHostId),
 	});
-	if (host !== null) bringIntoViewWithTab(host);
+	if (host !== null) bringIntoViewWithTab(host, tabId);
 }
 
 /** "Add a host" in an empty pane's picker. */

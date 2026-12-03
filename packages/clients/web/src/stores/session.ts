@@ -111,6 +111,8 @@ export const useSessionStore = defineStore("session", () => {
 		_unsubs.disconnect = wsClient.onDisconnect(() => {
 			connected.value = false;
 			authenticated.value = false;
+			// Binary decisions belong to the socket that received them.
+			useAgentVerifyStore().clearPrompts();
 			// The next AUTH_OK reads the recordings again (#80).
 			useRecordingsStore().stopRetrying();
 		});

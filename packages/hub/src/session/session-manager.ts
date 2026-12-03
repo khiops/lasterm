@@ -201,6 +201,30 @@ export function answeringSpawn(client: WsClient, requestId: string | undefined):
 
 const ATTACH_TIMEOUT_MS = 5_000;
 const ATTACH_RECONNECT_BUDGET_MS = 6_000;
+
+class PublishedDaemonInventoryLost extends Error {
+	private readonly notifiedWindows = new Set<string>();
+
+	constructor() {
+		super("The agent connection closed while reading its terminals.");
+	}
+
+	notify(client: WsClient, hostId: string, deduplicate: boolean): void {
+		if (deduplicate) {
+			if (this.notifiedWindows.has(client.id)) return;
+			this.notifiedWindows.add(client.id);
+		}
+		client.send({ type: "ERROR", code: "SSH_CONNECT_FAILED", message: this.message, hostId });
+	}
+}
+
+interface ReachHostOptions {
+	readonly onFailure?: ((error: unknown) => void) | undefined;
+	readonly daemonOnly?: { readonly onHostStored?: (() => void) | undefined };
+	readonly authorizeSshPorts?: boolean | undefined;
+	readonly resumeTerminal?: boolean | undefined;
+	readonly notifyJoinedInventoryLoss?: boolean;
+}
 /** Both phases fit before the pane's twelve-second reply deadline. */
 const ATTACH_RESPONSE_BUDGET_MS = ATTACH_RECONNECT_BUDGET_MS + ATTACH_TIMEOUT_MS;
 const AGENT_CLOSE_TIMEOUT_MS = 2_000;
@@ -1771,7 +1795,11 @@ export class SessionManager {
 							// acq instead of taking the fast path (#1165).
 							this.ctx.commits.adoptAgent(spawnFence, hostId, connectedAgent);
 							try {
-								await this.lifecycle.adoptWhatTheDaemonHolds(hostId, connectedAgent);
+								await this.lifecycle.adoptWhatTheDaemonHolds(
+									hostId,
+									connectedAgent,
+									connectingAcq.controller.signal,
+								);
 							} catch (err) {
 								if (err instanceof AgentRefusedHub) {
 									this.releaseAgent(hostId, connectedAgent);
@@ -1807,13 +1835,22 @@ export class SessionManager {
 							);
 							return null;
 						}
+						if (
+							connectedAgent instanceof SshAgent &&
+							connectedAgent.usedRemoteDaemon &&
+							(this.ctx.agents.get(hostId) !== connectedAgent || !connectedAgent.connected)
+						) {
+							throw new PublishedDaemonInventoryLost();
+						}
 						Acq.commit(this.ctx, connectingAcq, sessionState);
 						if (connectedAgent instanceof SshAgent) this.acceptSshPorts(hostId, connectedAgent);
 						clearContext(this.ctx, connectingAcq.id);
 						session = sessionState;
 					} catch (err) {
 						this.failConnectingAcq(connectingAcq, err, lease, releaseConnectingLease);
-						if (err instanceof AgentRefusedHub || err instanceof SshDaemonInventoryError) {
+						if (err instanceof PublishedDaemonInventoryLost) {
+							err.notify(client, hostId, false);
+						} else if (err instanceof AgentRefusedHub || err instanceof SshDaemonInventoryError) {
 							client.send({
 								type: "ERROR",
 								code:
@@ -3007,6 +3044,7 @@ export class SessionManager {
 		let failure: unknown;
 		const outcome = this.connectHost(hostId, {
 			clientId,
+			notifyJoinedInventoryLoss: false,
 			onFailure: (error) => {
 				failure = error;
 			},
@@ -3758,6 +3796,8 @@ export class SessionManager {
 			readonly resumeTerminal?: boolean;
 			/** Told why the connection was not made, when it failed (#860). */
 			readonly onFailure?: (error: unknown) => void;
+			/** Report a shared inventory-link loss to this window as a host action. */
+			readonly notifyJoinedInventoryLoss?: boolean;
 			/**
 			 * Reach the daemon already running there and nothing else, then
 			 * store Yes for the host (#701): the host menu's "Keep the agent left
@@ -3800,8 +3840,9 @@ export class SessionManager {
 			return {
 				kind: "connecting",
 				ended: 0,
-				done: this.reachHostOnRequest(hostId, host, options.clientId, options.onFailure, {
-					onHostStored: options.onHostStored,
+				done: this.reachHostOnRequest(hostId, host, options.clientId, {
+					onFailure: options.onFailure,
+					daemonOnly: { onHostStored: options.onHostStored },
 				}),
 			};
 		}
@@ -3829,26 +3870,37 @@ export class SessionManager {
 				),
 			};
 		}
-		if (agent?.connected === true) {
+		const pendingInventory = this.hasPublishedDaemonAcquisition(hostId, agent);
+		if (agent?.connected === true && !pendingInventory) {
 			this.userActsOnHost(hostId, true);
 			return { kind: "connected" };
 		}
-		// Said by the `starting` that follows at once, with the flag gone.
-		this.userActsOnHost(hostId, false);
-		this.askServerAgain(hostId);
+		if (!pendingInventory) {
+			// Said by the `starting` that follows at once, with the flag gone.
+			this.userActsOnHost(hostId, false);
+			this.askServerAgain(hostId);
+		}
 		return {
 			kind: "connecting",
 			ended: 0,
-			done: this.reachHostOnRequest(
-				hostId,
-				host,
-				options.clientId,
-				options.onFailure,
-				undefined,
-				options.authorizeSshPorts,
-				options.resumeTerminal,
-			),
+			done: this.reachHostOnRequest(hostId, host, options.clientId, {
+				onFailure: options.onFailure,
+				authorizeSshPorts: options.authorizeSshPorts,
+				resumeTerminal: options.resumeTerminal,
+				notifyJoinedInventoryLoss: options.notifyJoinedInventoryLoss ?? true,
+			}),
 		};
+	}
+
+	private hasPublishedDaemonAcquisition(
+		hostId: string,
+		agent: AgentConnection | undefined,
+	): boolean {
+		return (
+			agent instanceof SshAgent &&
+			agent.usedRemoteDaemon &&
+			this.ctx.acquisitions.get(hostId)?.state === "CONNECTING"
+		);
 	}
 
 	private pendingStdioReplacement(hostId: string): Promise<void> | undefined {
@@ -3914,14 +3966,19 @@ export class SessionManager {
 		this.userActsOnHost(hostId, false);
 		this.askServerAgain(hostId);
 		const agent = this.ctx.agents.get(hostId);
-		if (agent?.connected === true) {
-			if (terminalsOutliveConnection(facts)) this.dropConnection(hostId, agent);
+		const pendingInventory = this.hasPublishedDaemonAcquisition(hostId, agent);
+		if (pendingInventory) this.closeAcquisition(hostId);
+		if (agent !== undefined && (agent.connected || pendingInventory)) {
+			if (pendingInventory || terminalsOutliveConnection(facts)) this.dropConnection(hostId, agent);
 			else this.endHostSession(hostId, "stopped");
 		}
 		return {
 			kind: "connecting",
 			ended: ending,
-			done: this.reachHostOnRequest(hostId, host, options.clientId, undefined, undefined, true),
+			done: this.reachHostOnRequest(hostId, host, options.clientId, {
+				authorizeSshPorts: true,
+				notifyJoinedInventoryLoss: true,
+			}),
 		};
 	}
 
@@ -4176,11 +4233,13 @@ export class SessionManager {
 		) {
 			return undefined;
 		}
-		return this.reachHostOnRequest(host.id, host, requester, onFailure).then(async (reached) => {
-			// A completed list can arrange for an outdated daemon to be replaced.
-			if (reached && this.retirement.isUnderWay(host.id)) await this.retirement.settled(host.id);
-			return reached;
-		});
+		return this.reachHostOnRequest(host.id, host, requester, { onFailure }).then(
+			async (reached) => {
+				// A completed list can arrange for an outdated daemon to be replaced.
+				if (reached && this.retirement.isUnderWay(host.id)) await this.retirement.settled(host.id);
+				return reached;
+			},
+		);
 	}
 
 	/** Once no terminal needs its daemon, the next start uses the saved transport. */
@@ -4328,11 +4387,13 @@ export class SessionManager {
 		hostId: string,
 		host: Host,
 		requester: string | WsClient | undefined,
-		onFailure?: (error: unknown) => void,
-		/** Reach the daemon already running there and nothing else (#701). */
-		daemonOnly?: { readonly onHostStored?: (() => void) | undefined },
-		authorizeSshPorts = false,
-		resumeTerminal = false,
+		{
+			onFailure,
+			daemonOnly,
+			authorizeSshPorts = false,
+			resumeTerminal = false,
+			notifyJoinedInventoryLoss = false,
+		}: ReachHostOptions = {},
 	): Promise<boolean> {
 		let fence: QuitFence;
 		try {
@@ -4362,6 +4423,12 @@ export class SessionManager {
 				} catch (err) {
 					onFailure?.(err);
 					if (
+						notifyJoinedInventoryLoss &&
+						err instanceof PublishedDaemonInventoryLost &&
+						!inFlight.controller.signal.aborted
+					) {
+						err.notify(client, hostId, true);
+					} else if (
 						pendingStdioReplacement &&
 						!inFlight.controller.signal.aborted &&
 						inFlight.initiatorClientId !== client.id
@@ -4443,19 +4510,18 @@ export class SessionManager {
 				return true;
 			}
 			this.ctx.commits.adoptAgent(fence, hostId, agent);
-			const adopted = await this.lifecycle.adoptWhatTheDaemonHolds(hostId, agent);
+			const adopted = await this.lifecycle.adoptWhatTheDaemonHolds(
+				hostId,
+				agent,
+				acq.controller.signal,
+			);
 			// A cancellation owns its outcome. A link lost during the inventory
 			// still needs to settle this acquisition and release its waiters.
 			if (acq.state !== "CONNECTING") return false;
 			if (this.ctx.agents.get(hostId) !== agent || !agent.connected) {
-				const message = "The agent connection closed while reading its terminals.";
-				client.send({
-					type: "ERROR",
-					code: "SSH_CONNECT_FAILED",
-					message,
-					hostId,
-				} satisfies ErrorMessage);
-				throw new Error(message);
+				const error = new PublishedDaemonInventoryLost();
+				error.notify(client, hostId, typeof requester !== "object");
+				throw error;
 			}
 			if (!adopted) this.lifecycle.reAttachChannels(hostId, session.id, agent);
 			Acq.commit(this.ctx, acq, session);

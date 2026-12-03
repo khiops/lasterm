@@ -4406,6 +4406,31 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 		expect(connect).not.toHaveBeenCalled();
 	});
 
+	it.each(["disconnected", "active"] as const)(
+		"starts an interactive connection from a detached SSH terminal's Reconnect when its host was reported %s",
+		async (status) => {
+			mountPane(ref(T), "live", {
+				setUp: () => {
+					useHostsStore().hosts = [host(HOST, "Remote SSH")];
+					useHostsStore().updateSessionStatus(HOST, status);
+				},
+			});
+			await vi.waitFor(() => expect(attaches()).toHaveLength(1));
+			attachOk(T, "REMEMBERED", { cached: true });
+			await settle();
+			const connect = vi.spyOn(useHostsStore(), "connectHost").mockResolvedValue({
+				ok: true,
+				status: 202,
+				body: { status: "connecting" },
+			});
+
+			button("Reconnect")?.click();
+			await settle();
+			expect(connect).toHaveBeenCalledExactlyOnceWith(HOST, { resumeTerminal: true });
+			await vi.waitFor(() => expect(attaches()).toHaveLength(2));
+		},
+	);
+
 	// A pane still owed its spawn has no terminal yet: its Reconnect asked the
 	// hub for the pending id, and the pane then said its terminal was gone
 	// (#980). Retry or Connect is its way back.

@@ -16,6 +16,7 @@
 * **web:** keep keyboard focus with the visible dialog ([#1232](https://github.com/khiops/lasterm/issues/1232)) ([3ee0347](https://github.com/khiops/lasterm/commit/3ee034756687c70da0b5be132f3a4b42efc86b32)), closes [#1220](https://github.com/khiops/lasterm/issues/1220)
 * **web:** keep the tab just opened in front when its host comes into view ([3bcc368](https://github.com/khiops/lasterm/commit/3bcc368cddf717557d176dfd224d57823ef46c32)), closes [#1239](https://github.com/khiops/lasterm/issues/1239)
 * **web:** preserve the foreground tab when a terminal starts behind it ([#1240](https://github.com/khiops/lasterm/issues/1240)) ([28697a9](https://github.com/khiops/lasterm/commit/28697a96e20e5e0fcf2c7cb5f2cc4f32915b28c2)), closes [#1238](https://github.com/khiops/lasterm/issues/1238)
+* **web:** show remote agent approval when reconnecting from a retained terminal ([#1267](https://github.com/khiops/lasterm/issues/1267))
 
 ## [0.26.0](https://github.com/khiops/lasterm/compare/v0.25.0...v0.26.0) (2026-11-28)
 

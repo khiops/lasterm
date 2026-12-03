@@ -868,7 +868,7 @@ is known; the hub at DEBUG the same way (`security-events.spec.ts`).
 **What the hub does with it.** It keeps the last CWD_CHANGE per channel in memory, never in
 `channels.cwd`, which stays the directory the terminal starts in, and forgets it when the terminal
 ends. It relays each to the clients attached to the channel (§ 4.12), and gives the last in
-ATTACH_OK (§ 4.2) and STATE_SYNC (§ 4.6) as `cwd`, `cwd_source` and `foreground`. When it adopts a
+ATTACH_OK (§ 4.2) and STATE_SYNC (§ 4.6) as `cwd`, `cwd_source`, `foreground` and `other_host`. When it adopts a
 daemon's terminal it has heard nothing about, after a hub restart, it sends CWD_QUERY for it
 (§ 3.16). `SessionManager.queryChannelCwd` asks for a fresh read, for the folder a listing of the
 terminal's files opens at (`GET /api/channels/:id/files` without `path`, § 6, #832), which does not
@@ -1049,6 +1049,7 @@ reason `INTERNAL_ERROR`; the client may reconnect.
   cwd?: string | null,
   cwd_source?: "shell" | "process" | "start",
   foreground?: string,         // the program holding the terminal, when not the shell
+  other_host?: string,         // the host reported by a nested session
   files_panel: { open: boolean }, // whether the writer's files panel is open on it (§ 4.20, #838)
   // Whether the agent that takes this terminal's input now says "input-modes" (§ 3.1), read when the
   // answer is sent, from the connected agent INPUT goes to, never from a stored snapshot (#1012).
@@ -1389,6 +1390,7 @@ Sent immediately after `AUTH_OK`. Full snapshot of all active sessions and chann
     cwd?: string | null,
     cwd_source?: "shell" | "process" | "start",
     foreground?: string,
+    other_host?: string,
     // As in ATTACH_OK (§ 4.20, #838): on an entry that has not ended.
     files_panel?: { open: boolean }
   }>,

@@ -78,6 +78,8 @@ const TREE: Record<string, FileEntryView[]> = {
 	"/home/pi/src/lasterm": [file("Cargo.toml")],
 	"/home/pi/logs": [],
 	"/home": [folder("pi")],
+	"/srv/app": [file("README.md"), file("main.rs")],
+	"/copied": [file("makefile")],
 	"/srv/drop": [file("in.txt")],
 };
 
@@ -338,12 +340,92 @@ describe("Follow where the directory cannot be known (#1196)", () => {
 		mountBrowser({ agentUpdatable: false, hostOs: "windows", shell: "wsl.exe" });
 		await settle();
 		expect(followToggle().disabled).toBe(true);
+		// Every move in the panel pauses following, the terminal's own too, and it is only done
+		// once the terminal reports a directory of its own.
 		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
 		await settle();
 		expect(followToggle().disabled).toBe(false);
 		expect(followToggle().getAttribute("aria-pressed")).toBe("true");
 		expect(followToggle().textContent?.trim()).toBe("Following");
 		expect(lastListed()).toEqual([A, "/home/pi/src", false]);
+	});
+
+	it("keeps the pause, with another preference, through a remote report and back to a local one", async () => {
+		const store = useFilesPanelStore();
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
+		store.browse(A, "/home/pi", false);
+		mountBrowser({ agentUpdatable: false, hostOs: "linux", shell: "bash", followByDefault: false });
+		await settle();
+		expect(rows()).toEqual(["logs", "src", "notes.md"]);
+		expect(followToggle().getAttribute("aria-pressed")).toBe("false");
+		// A remote report disables Follow while the panel stays in the manually chosen folder.
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi", false]);
+		expect(status()).toContain("This terminal shows db01; these are the files of raspberrypi");
+		expect(store.terminalFiles(A, true)).toEqual({
+			following: false,
+			path: "/home/pi",
+		});
+		// A local report makes Follow available again and leaves the panel paused.
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi", false]);
+		expect(rows()).toEqual(["logs", "src", "notes.md"]);
+		expect(status()).not.toContain("another host");
+		expect(store.terminalFiles(A, true)).toEqual({ following: false, path: "/home/pi" });
+		expect(followToggle().disabled).toBe(false);
+	});
+
+	it("opens the configured fallback for a folder deleted after the session ends, then asks once there", async () => {
+		const store = useFilesPanelStore();
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
+		mountBrowser({ agentUpdatable: false, hostOs: "linux", shell: "bash" });
+		await settle();
+		// A session on another host, on a folder that is gone here.
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		await settle();
+		// The first configured-fallback answer fails too, so Retry itself is exercised.
+		let fallbackFailures = 0;
+		mocks.listHostFiles.mockImplementation(async (_channel, path) => {
+			if (path === undefined && fallbackFailures === 0) {
+				fallbackFailures++;
+				return { ok: false, code: "NOT_FOUND", message: "fallback unavailable" };
+			}
+			return listing(path);
+		});
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src/gone", source: "shell", otherHost: "db01" });
+		await settle();
+		const retry = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+			(button) => button.textContent?.trim() === "Retry",
+		);
+		expect(retry).toBeDefined();
+		retry?.click();
+		await settle();
+		expect(mocks.listHostFiles.mock.calls).toContainEqual([A, "/home/pi/src/gone", false]);
+		expect(
+			mocks.listHostFiles.mock.calls.filter((call) => call[1] === "/home/pi/src/gone"),
+		).toHaveLength(1);
+		expect(lastListed()).toEqual([A, undefined, false]);
+		expect(rows()).toEqual(["in.txt"]);
+		expect(status()).toContain("Showing the folder set for unknown directories");
+		// It ends on a folder that is gone too: the configured fallback still stands.
+		store.takeCwd({ channelId: A, cwd: "/home/pi", source: "shell" });
+		await settle();
+		expect(lastListed()).toEqual([A, undefined, false]);
+		expect(rows()).toEqual(["in.txt"]);
+		expect(status()).toContain("Showing the folder set for unknown directories");
+		// A later remote report opens the remote folder, here too; back on the host, the fallback stands.
+		store.takeCwd({ channelId: A, cwd: "/srv/app", source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/srv/app", false]);
+		store.takeCwd({ channelId: A, cwd: "/copied", source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/copied", false]);
+		store.takeCwd({ channelId: A, cwd: "/home/pi/unmade", source: "shell" });
+		await settle();
+		expect(lastListed()).toEqual([A, undefined, false]);
+		expect(rows()).toEqual(["in.txt"]);
 	});
 
 	it("opening a folder in the list while disabled does not drop the preference", async () => {
@@ -356,9 +438,116 @@ describe("Follow where the directory cannot be known (#1196)", () => {
 		await settle();
 		expect(lastListed()).toEqual([A, "/home/pi/logs", false]);
 		expect(store.terminalFiles(A, false).following).toBe(true);
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi/logs", false]);
+		expect(store.terminalFiles(A, false).following).toBe(true);
 		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
 		await settle();
 		expect(followToggle().textContent?.trim()).toBe("Following");
+	});
+
+	it("follows the terminal's moves until a manual move pauses it", async () => {
+		const store = useFilesPanelStore();
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
+		mountBrowser({ agentUpdatable: false, hostOs: "linux", shell: "bash" });
+		await settle();
+		expect(followToggle().getAttribute("aria-pressed")).toBe("true");
+		// A terminal move is followed; it is not a manual move in the panel.
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src/lasterm", source: "shell" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi/src/lasterm", false]);
+		expect(store.terminalFiles(A, true).following).toBe(true);
+		expect(followToggle().getAttribute("aria-pressed")).toBe("true");
+		// Editing the path manually pauses Follow.
+		key(rowEl("Cargo.toml"), "F2");
+		await settle();
+		const input = root.querySelector<HTMLInputElement>('input[aria-label="Path"]');
+		expect(input).not.toBeNull();
+		if (!input) return;
+		input.value = "/home/pi";
+		input.dispatchEvent(new Event("input"));
+		key(input, "Enter");
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi", false]);
+		expect(store.terminalFiles(A, true).following).toBe(false);
+		expect(followToggle().getAttribute("aria-pressed")).toBe("false");
+		// Go there follows again at the terminal's current folder.
+		root.querySelector<HTMLButtonElement>(".files-status .files-link")?.click();
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi/src/lasterm", false]);
+		store.takeCwd({ channelId: A, cwd: "/home/pi/logs", source: "shell" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi/logs", false]);
+	});
+
+	it("keeps following when a local directory is deleted, then follows the next valid report", async () => {
+		const store = useFilesPanelStore();
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
+		mountBrowser({ agentUpdatable: false, hostOs: "linux", shell: "bash" });
+		await settle();
+		expect(followToggle().getAttribute("aria-pressed")).toBe("true");
+
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src/gone", source: "shell" });
+		await settle();
+		expect(store.terminalFiles(A, true).following).toBe(true);
+		expect(lastListed()).toEqual([A, "/home/pi/src/gone", false]);
+
+		store.takeCwd({ channelId: A, cwd: "/home/pi/logs", source: "shell" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi/logs", false]);
+		expect(store.terminalFiles(A, true).following).toBe(true);
+		expect(followToggle().getAttribute("aria-pressed")).toBe("true");
+	});
+
+	it("pauses on a manual move during a remote session, then follows a fresh local report", async () => {
+		const store = useFilesPanelStore();
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		mountBrowser({ agentUpdatable: false, hostOs: "linux", shell: "bash" });
+		await settle();
+		expect(followToggle().disabled).toBe(true);
+		expect(followToggle().getAttribute("aria-pressed")).toBe("false");
+		expect(followToggle().textContent?.trim()).toBe("Follow");
+		expect(hint()).toBe(
+			"This terminal is in a session on another host, and Lasterm follows directories on raspberrypi only. Follow works again when the terminal next reports a directory on its own host",
+		);
+		const described = root.querySelector(`#${followToggle().getAttribute("aria-describedby")}`);
+		expect(described?.textContent).toBe(hint());
+		expect(status()).toContain("This terminal shows db01; these are the files of raspberrypi");
+		// Automatic remote reports do not overwrite the stored Follow preference.
+		expect(store.terminalFiles(A, true).following).toBe(true);
+		store.takeCwd({ channelId: A, cwd: "/srv/app", source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/srv/app", false]);
+		expect(store.terminalFiles(A, true).following).toBe(true);
+		// The user's manual move, not the automatic report, pauses Follow.
+		key(rowEl("README.md"), "F2");
+		await settle();
+		const input = root.querySelector<HTMLInputElement>('input[aria-label="Path"]');
+		expect(input).not.toBeNull();
+		if (!input) return;
+		input.value = "/copied";
+		input.dispatchEvent(new Event("input"));
+		key(input, "Enter");
+		await settle();
+		expect(lastListed()).toEqual([A, "/copied", false]);
+		expect(store.terminalFiles(A, true)).toEqual({ following: false, path: "/copied" });
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/copied", false]);
+		// A real local report clears the remote reason without taking over the chosen folder.
+		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
+		await settle();
+		expect(followToggle().disabled).toBe(false);
+		expect(followToggle().getAttribute("aria-pressed")).toBe("false");
+		expect(lastListed()).toEqual([A, "/copied", false]);
+		expect(rows()).toEqual(["makefile"]);
+		expect(status()).not.toContain("another host");
+		// Follow can then be enabled again at the local directory just reported.
+		followToggle().click();
+		await settle();
+		expect(followToggle().getAttribute("aria-pressed")).toBe("true");
+		expect(lastListed()).toEqual([A, "/home/pi/src", false]);
 	});
 
 	it("stays enabled for cmd on a Windows host whose directory is null for a moment", async () => {

@@ -29,14 +29,18 @@ export function liveCwdOf(msg: Record<string, unknown>): LiveCwd | null {
 	};
 }
 
-/** What ATTACH_OK and a STATE_SYNC entry say of a terminal's directory: nothing until it is known. */
+/**
+ * What ATTACH_OK and a STATE_SYNC entry say of a terminal's directory: nothing until it is known,
+ * the host of a session nested in it among the rest, which #1196 needs to keep Follow disabled.
+ */
 export function cwdFields(
 	live: LiveCwd | undefined,
-): Pick<UiAttachOkMessage, "cwd" | "cwdSource" | "foreground"> {
+): Pick<UiAttachOkMessage, "cwd" | "cwdSource" | "foreground" | "otherHost"> {
 	if (live === undefined) return {};
 	return {
 		cwd: live.cwd,
 		cwdSource: live.source,
 		...(live.foreground !== undefined && { foreground: live.foreground }),
+		...(live.otherHost !== undefined && { otherHost: live.otherHost }),
 	};
 }

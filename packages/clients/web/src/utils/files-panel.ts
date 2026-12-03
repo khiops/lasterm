@@ -546,12 +546,17 @@ export function typeAheadIndex(
 /** A terminal's working directory as it is now, as the hub last relayed it (#834). */
 export type { CwdSource, LiveCwd };
 
+/** Web-only live state: a resync may carry the local directory a remote session left behind. */
+export interface PanelLiveCwd extends LiveCwd {
+	readonly remote?: { readonly host: string };
+}
+
 /** The facts the status line is made of. */
 export interface StatusFacts {
 	/** The panel follows the terminal's directory. */
 	readonly following: boolean;
 	/** What the hub last said of it; undefined when nothing ever did. */
-	readonly live: LiveCwd | undefined;
+	readonly live: PanelLiveCwd | undefined;
 	/** The folder listed now, once a listing came back. */
 	readonly shown: string | null;
 	/** For a listing asked without a path: which folder the hub opened at. */
@@ -589,8 +594,20 @@ export function statusLines(facts: StatusFacts): StatusLine[] {
 	const lines: StatusLine[] = [];
 	const live = facts.live;
 	const cwd = live?.cwd ?? null;
-	if (cwd !== null) {
-		if (!facts.following || (facts.shown !== null && facts.shown !== cwd)) {
+	if (live?.otherHost !== undefined) {
+		lines.push({
+			id: "other-host",
+			text: `This terminal shows ${live.otherHost}; these are the files of ${facts.hostLabel}`,
+			tone: "warn",
+		});
+	} else if (cwd !== null) {
+		if (live?.remote !== undefined) {
+			lines.push({
+				id: "remote",
+				text: `The terminal was in a session on ${live.remote.host === "" ? "another host" : live.remote.host}; the files it was left in stand until it reports one of its own`,
+				tone: "warn",
+			});
+		} else if (!facts.following || (facts.shown !== null && facts.shown !== cwd)) {
 			lines.push({
 				id: "elsewhere",
 				text: "Terminal is in",
@@ -612,12 +629,6 @@ export function statusLines(facts: StatusFacts): StatusLine[] {
 				tone: "warn",
 			});
 		}
-	} else if (live?.otherHost !== undefined) {
-		lines.push({
-			id: "other-host",
-			text: `This terminal shows ${live.otherHost}; these are the files of ${facts.hostLabel}`,
-			tone: "warn",
-		});
 	} else if (facts.following) {
 		if (live === undefined) {
 			lines.push({
@@ -643,7 +654,7 @@ export function statusLines(facts: StatusFacts): StatusLine[] {
 			lines.push({ id: "cannot", text: "Can't follow this shell's directory", tone: "info" });
 		}
 	}
-	if (facts.start !== undefined && cwd === null) {
+	if (facts.start !== undefined) {
 		lines.push({
 			id: "start",
 			text:
@@ -665,15 +676,17 @@ export function statusLines(facts: StatusFacts): StatusLine[] {
 // ─── Where Follow cannot work (#1196) ────────────────────────────────────────
 
 /**
- * Why following cannot work for a terminal, known before it reports anything: `agent`, an agent
+ * Why following cannot work for a terminal. Known before it reports anything: `agent`, an agent
  * too old to report directories; `powershell`, `wsl` and `unread`, a program whose directory the
- * agent does not read, so that it must report it itself.
+ * agent does not read, so that it must report it itself. Known from what it reported: `nested`, a
+ * session on another host, whose directories are not this host's; `remote`, a program that reads
+ * no directory on its own, still where a session on another host left it.
  */
-export type FollowBlock = "agent" | "powershell" | "wsl" | "unread";
+export type FollowBlock = "agent" | "powershell" | "wsl" | "unread" | "nested" | "remote";
 
 export interface FollowFacts {
 	/** What the hub last said of the terminal's directory; undefined when nothing ever did. */
-	readonly live: LiveCwd | undefined;
+	readonly live: PanelLiveCwd | undefined;
 	/** The terminal's program, as its agent started it; undefined when not known. */
 	readonly program: string | undefined;
 	readonly hostOs: HostOs | null;
@@ -682,24 +695,29 @@ export interface FollowFacts {
 }
 
 /**
- * Why Follow is disabled, or null when it works or may work soon. Only a reason known up front
- * disables it: an older agent that never said a directory, or a program the agent does not read
+ * Why Follow is disabled, or null when it works or may work soon. Only a reason that lasts
+ * disables it: an older agent that never said a directory; a program the agent does not read
  * (PowerShell anywhere; on a Windows host anything but cmd, WSL first) that has reported no
- * directory yet. A terminal that has a directory, read or reported (OSC 7, 9;9, 633, 1337), or
- * that a nested session moved to another host, is followed; a program the agent reads whose
- * directory is null for the moment (before its first read, a deleted folder, an elevated shell)
- * never disables it.
+ * directory yet; or a session nested on another host, for as long as the terminal reports that
+ * host. A terminal that has a directory, read or reported (OSC 7, 9;9, 633, 1337), is followed; a
+ * program the agent reads whose directory is null for the moment (before its first read, a
+ * deleted folder, an elevated shell) never disables it. Leaving a session on another host gives
+ * the host's last directory back (cmd.exe, an unread program on Windows), which a reporting
+ * program overwrites with its own: Follow waits for that report where it would wait for one anyway.
  */
 export function followBlock(facts: FollowFacts): FollowBlock | null {
 	const live = facts.live;
-	if (live !== undefined && (live.cwd !== null || live.otherHost !== undefined)) return null;
-	if (live === undefined && facts.agentUpdatable) return "agent";
+	if (live?.otherHost !== undefined) return "nested";
 	const program = facts.program?.trim();
-	if (program === undefined || program === "") return null;
+	if (live !== undefined && live.cwd !== null) {
+		// The directory of the other host, stood behind the terminal's own: not to follow.
+		if (live.remote === undefined) return null;
+	} else if (live === undefined && facts.agentUpdatable) return "agent";
+	if (program === undefined || program === "") return live?.remote !== undefined ? "remote" : null;
 	if (POWERSHELL.test(program)) return "powershell";
 	if (WSL.test(program)) return "wsl";
 	if (facts.hostOs === "windows" && !CMD.test(program)) return "unread";
-	return null;
+	return live?.remote !== undefined ? "remote" : null;
 }
 
 /** What the disabled Follow button says: why, and what makes it work. */
@@ -713,6 +731,10 @@ export function followBlockText(block: FollowBlock, hostLabel: string): string {
 			return "WSL does not tell other programs its directory. Have its prompt report it as a Windows path (OSC 9;9, with wslpath -w) to follow it: see the README, Following PowerShell's directory";
 		case "unread":
 			return "Lasterm does not read this program's directory. Follow works once the program reports it (OSC 7 or OSC 9;9)";
+		case "nested":
+			return `This terminal is in a session on another host, and Lasterm follows directories on ${hostLabel} only. Follow works again when the terminal next reports a directory on its own host`;
+		case "remote":
+			return `This terminal was in a session on another host, and ${hostLabel} shows the directory it was left in. Follow works again when the terminal next reports a directory on its own host`;
 	}
 }
 

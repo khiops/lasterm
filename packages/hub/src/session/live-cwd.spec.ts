@@ -124,6 +124,11 @@ describe("what a CWD_CHANGE says (#834)", () => {
 		expect(
 			cwdFields({ cwd: "/tmp", source: "process", atPrompt: false, foreground: "vim" }),
 		).toEqual({ cwd: "/tmp", cwdSource: "process", foreground: "vim" });
+		expect(cwdFields({ cwd: null, source: "shell", otherHost: "db01" })).toEqual({
+			cwd: null,
+			cwdSource: "shell",
+			otherHost: "db01",
+		});
 	});
 });
 
@@ -201,6 +206,19 @@ describe("a terminal's live directory in the hub (#834)", () => {
 		});
 	});
 
+	it("carries the other host through STATE_SYNC and ATTACH_OK, a resync while the session runs too", async () => {
+		cwdChange({ cwd: null, source: "shell", otherHost: "db01" });
+
+		const entry = sm.getStateSnapshot().channels.find((c) => c.channelId === channelId);
+		expect(entry).toMatchObject({ cwd: null, cwdSource: "shell", otherHost: "db01" });
+
+		const other: ProtocolMessage[] = [];
+		sm.addClient(makeClient("c-other", other));
+		expect(await sm.handleAttach("c-other", channelId)).toBe(true);
+		const attachOk = other.find((m) => m.type === "ATTACH_OK");
+		expect(attachOk).toMatchObject({ cwd: null, cwdSource: "shell", otherHost: "db01" });
+	});
+
 	it("gives an unknown directory as null, and nothing before the agent said any", async () => {
 		const before = sm.getStateSnapshot().channels.find((c) => c.channelId === channelId);
 		expect(before).not.toHaveProperty("cwd");
@@ -210,6 +228,7 @@ describe("a terminal's live directory in the hub (#834)", () => {
 		const after = sm.getStateSnapshot().channels.find((c) => c.channelId === channelId);
 		expect(after).toMatchObject({ cwd: null, cwdSource: "process" });
 		expect(after).not.toHaveProperty("foreground");
+		expect(after).not.toHaveProperty("otherHost");
 	});
 
 	it("leaves the directory the terminal starts in where it is", () => {

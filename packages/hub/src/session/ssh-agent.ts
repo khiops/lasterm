@@ -519,7 +519,7 @@ export class SshAgent extends AgentConnection {
 		 */
 		readonly daemonOnly: boolean = false,
 		private readonly expectedDaemonPeer?: SshDaemonPeer,
-		/** The caller of an explicit Connect can answer for the retained terminal's relay. */
+		/** The terminal banner's reconnect can ask about the relay for the retained daemon. */
 		private readonly askAboutRelayBinary = false,
 	) {
 		super();

@@ -2190,6 +2190,74 @@ describe("a Windows host that keeps its daemon (#755)", { timeout: 30_000 }, () 
 		expect(sessionStates(h).at(-1)?.remoteDaemonUnavailable).toBeUndefined();
 	});
 
+	it("asks about the changed relay binary when a saved terminal is explicitly resumed", async () => {
+		deployFindsWindows();
+		const h = await hubWith({
+			daemon: true,
+			os: "windows",
+			strictWindows: true,
+			windowId: generateId(),
+		});
+		const pinned = "a".repeat(64);
+		const changed = "b".repeat(64);
+		h.remote.installedAgentSha = pinned;
+		h.metaDal.updateHostAgentSha256(h.host.id, pinned);
+		await connected(h);
+		const sessionId = sessionOf(h)?.id;
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (sessionId === undefined || channelId === null) throw new Error("no terminal to resume");
+		h.remote.held = [channelId];
+		h.remote.answerHeldAttach = true;
+		const { api, host } = sshPortsApi(h);
+		const disconnected = await api.inject({ method: "POST", url: `${host}/disconnect` });
+		expect(disconnected.statusCode, disconnected.body).toBe(200);
+		await until("the original SSH connection closed", () => h.remote.disconnections === 1);
+
+		h.remote.installedAgentSha = changed;
+		const resumed = await api.inject({
+			method: "POST",
+			url: `${host}/connect`,
+			payload: { client_id: h.window.id, resume_terminal: true },
+		});
+		expect(resumed.statusCode, resumed.body).toBe(202);
+		const questions = () => h.heard.filter((m) => m.type === "AGENT_BINARY_VERIFY");
+		await until("the relay binary is asked about", () => questions().length === 1, 4_000);
+		const first = questions()[0];
+		if (first === undefined) throw new Error("no binary question");
+		expect(first).toMatchObject({ remoteSha256: changed, pinnedSha256: pinned, mismatch: true });
+		await until("the unapproved probe closed", () => h.remote.disconnections === 2);
+		expect(h.remote.windowsArgs).toEqual(["--attach --wait 0"]);
+
+		// Even a saved pin cannot stand in for the fingerprint just shown.
+		h.remote.installedAgentSha = pinned;
+		h.sm.handleAgentVerifyResponse(first.promptId, "trust_once", h.window.id);
+		await until(
+			"the binary changed during approval is asked about",
+			() => questions().length === 2,
+		);
+		const second = questions()[1];
+		if (second === undefined) throw new Error("no question about the changed binary");
+		expect(second).toMatchObject({
+			remoteSha256: pinned,
+			previousSha256: changed,
+			mismatch: false,
+		});
+		expect(h.remote.windowsArgs).toEqual(["--attach --wait 0"]);
+		h.sm.handleAgentVerifyResponse(second.promptId, "trust_once", h.window.id);
+
+		await until(
+			"the daemon lists the original terminal",
+			() => agentOf(h)?.daemonInventory?.listed.has(channelId) === true,
+		);
+		await expect(h.sm.handleAttach(h.window.id, channelId)).resolves.toBe(true);
+		expect(h.heard).toContainEqual(
+			expect.objectContaining({ type: "ATTACH_OK", channelId, cached: false }),
+		);
+		expect(sessionOf(h)?.id).toBe(sessionId);
+		expect(h.remote.windowsArgs).toEqual(["--attach --wait 0", "--attach --wait 0"]);
+		expect(h.remote.spawns).toBe(1);
+	});
+
 	// AC-W2. Mutation: a field left out of the announcement condition, or a
 	// field that outlives the connection that set it.
 	it("runs on stdio where breakaway is refused, says why while that connection lasts, and forgets it", async () => {

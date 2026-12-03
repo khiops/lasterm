@@ -213,6 +213,7 @@ export function registerHostConnectionRoutes(
 				}
 				return sessionManager.connectHost(hostId, {
 					...(request.clientId !== undefined && { clientId: request.clientId }),
+					...(resumeTerminal && { resumeTerminal: true }),
 					...(sessionManager.sshPorts &&
 						!daemonOnly &&
 						!resumeTerminal && {

@@ -3754,6 +3754,8 @@ export class SessionManager {
 		options: {
 			readonly clientId?: string;
 			readonly authorizeSshPorts?: boolean;
+			/** The user asked to resume a terminal from its banner. */
+			readonly resumeTerminal?: boolean;
 			/** Told why the connection was not made, when it failed (#860). */
 			readonly onFailure?: (error: unknown) => void;
 			/**
@@ -3844,6 +3846,7 @@ export class SessionManager {
 				options.onFailure,
 				undefined,
 				options.authorizeSshPorts,
+				options.resumeTerminal,
 			),
 		};
 	}
@@ -4329,6 +4332,7 @@ export class SessionManager {
 		/** Reach the daemon already running there and nothing else (#701). */
 		daemonOnly?: { readonly onHostStored?: (() => void) | undefined },
 		authorizeSshPorts = false,
+		resumeTerminal = false,
 	): Promise<boolean> {
 		let fence: QuitFence;
 		try {
@@ -4403,7 +4407,7 @@ export class SessionManager {
 				acq.controller.signal,
 				acq.id,
 				undefined,
-				daemonOnly !== undefined,
+				daemonOnly !== undefined ? "daemon-only" : resumeTerminal ? "resume-terminal" : "default",
 			);
 			reached = agent;
 			if (!ownsSession(session)) {
@@ -4760,8 +4764,9 @@ export class SessionManager {
 		 * no launch, no stdio, and the host is not announced active here: the
 		 * caller does it once the daemon is the host's.
 		 */
-		daemonOnly = false,
+		mode: "default" | "daemon-only" | "resume-terminal" = "default",
 	): Promise<import("./agent-connection.js").AgentConnection> {
+		const daemonOnly = mode === "daemon-only";
 		const promptAuth = this.sshMgr.buildPromptAuth(client, signal, ownerAcqId);
 
 		const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
@@ -4833,6 +4838,7 @@ export class SessionManager {
 		const resumeHeld = session?.id === sessionId && holdsSshDaemonTerminals(this.ctx, session);
 		const reachExistingDaemon = daemonOnly || resumeHeld;
 		const expectedDaemonPeer = resumeHeld ? session?.sshDaemonPeer : undefined;
+		const askAboutRelayBinary = resumeHeld && mode === "resume-terminal";
 		const sshAgent = new SshAgent(
 			host,
 			promptAuth,
@@ -4841,6 +4847,7 @@ export class SessionManager {
 			hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
 			reachExistingDaemon,
 			expectedDaemonPeer,
+			askAboutRelayBinary,
 		);
 
 		console.error(`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label}`);
@@ -4872,7 +4879,7 @@ export class SessionManager {
 					signal,
 					ownerAcqId,
 					approvedSha,
-					daemonOnly,
+					mode,
 				);
 			}
 
@@ -4938,7 +4945,7 @@ export class SessionManager {
 						signal,
 						ownerAcqId,
 						undefined,
-						daemonOnly,
+						mode,
 					);
 				}
 
@@ -4999,6 +5006,7 @@ export class SessionManager {
 						hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
 						reachExistingDaemon,
 						expectedDaemonPeer,
+						askAboutRelayBinary,
 					);
 					console.error(`[lasterm-ssh] creating SshAgent for host ${host.id} (retry)`);
 					console.error(

@@ -14,10 +14,16 @@ import type { IWsClient } from "../services/ws-client.js";
 export interface AgentVerifyRequest extends AgentBinaryVerifyMessage {}
 
 export const useAgentVerifyStore = defineStore("agentVerify", () => {
-	const { currentPrompt, enqueue, handlePromptCancel, resolveHead, withHeadPrompt } =
-		usePromptQueue<AgentVerifyRequest>({
-			stalePromptWarning: "[agent-verify] ignoring stale prompt action",
-		});
+	const {
+		currentPrompt,
+		enqueue,
+		handlePromptCancel,
+		pendingPrompts,
+		resolveHead,
+		withHeadPrompt,
+	} = usePromptQueue<AgentVerifyRequest>({
+		stalePromptWarning: "[agent-verify] ignoring stale prompt action",
+	});
 	const deployError = ref<{ message: string; hostId?: string } | null>(null);
 	let _wsClient: IWsClient | null = null;
 
@@ -35,6 +41,10 @@ export const useAgentVerifyStore = defineStore("agentVerify", () => {
 
 	function clearDeployError(): void {
 		deployError.value = null;
+	}
+
+	function clearPrompts(): void {
+		pendingPrompts.value = [];
 	}
 
 	function respond(action: "trust_permanent" | "trust_once" | "reject", promptId?: string): void {
@@ -82,6 +92,7 @@ export const useAgentVerifyStore = defineStore("agentVerify", () => {
 		handlePromptCancel,
 		handleDeployError,
 		clearDeployError,
+		clearPrompts,
 		respond,
 		trustPermanently,
 		trustOnce,

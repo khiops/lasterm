@@ -14,7 +14,7 @@
 			>
 				<div class="abv-header">
 					<span class="abv-icon" aria-hidden="true">
-						<svg v-if="!prompt.mismatch" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+						<svg v-if="!changed" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
 							<path d="M12 2L4 6V12C4 16.418 7.582 20.582 12 22C16.418 20.582 20 16.418 20 12V6L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
 							<path d="M9 12L11 14L15 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 						</svg>
@@ -24,15 +24,18 @@
 							<circle cx="12" cy="15.5" r="0.75" fill="currentColor" stroke="currentColor" stroke-width="1"/>
 						</svg>
 					</span>
-					<h3 id="abv-title" class="abv-title" :class="{ 'abv-title--mismatch': prompt.mismatch }">
-						{{ prompt.mismatch ? 'Remote Agent Changed' : 'Verify Remote Agent' }}
+					<h3 id="abv-title" class="abv-title" :class="{ 'abv-title--mismatch': changed }">
+						{{ changed ? 'Remote Agent Changed' : 'Verify Remote Agent' }}
 					</h3>
 				</div>
 
 				<p class="abv-hostname">{{ prompt.hostname }}</p>
 
 				<p class="abv-body">
-					<template v-if="!prompt.mismatch">
+					<template v-if="prompt.previousSha256">
+						The agent binary on <strong>{{ prompt.hostname }}</strong> has changed since the preceding approval.
+					</template>
+					<template v-else-if="!prompt.mismatch">
 						An agent binary was found on <strong>{{ prompt.hostname }}</strong> at
 						<code class="abv-path">{{ prompt.remotePath }}</code>, but its identity cannot be verified.
 					</template>
@@ -45,23 +48,23 @@
 					<span class="abv-badge">{{ prompt.os }} / {{ prompt.arch }}</span>
 				</div>
 
-				<template v-if="prompt.mismatch && prompt.pinnedSha256">
+				<template v-if="prompt.previousSha256 || (prompt.mismatch && prompt.pinnedSha256)">
 					<div class="abv-hash-block">
-						<span class="abv-hash-label">Previous</span>
+						<span class="abv-hash-label">{{ prompt.previousSha256 ? 'Previous approval' : 'Previous' }}</span>
 						<button
 							class="abv-hash-value abv-hash-old"
 							type="button"
 							:title="copiedOld ? 'Copied!' : 'Click to copy'"
 							@click="copyOld"
-						>{{ prompt.pinnedSha256 }}</button>
+						>{{ prompt.previousSha256 ?? prompt.pinnedSha256 }}</button>
 					</div>
 				</template>
 
 				<div class="abv-hash-block">
-					<span class="abv-hash-label">{{ prompt.mismatch ? 'Current' : 'SHA256' }}</span>
+					<span class="abv-hash-label">{{ changed ? 'Current' : 'SHA256' }}</span>
 					<button
 						class="abv-hash-value"
-						:class="{ 'abv-hash-new': prompt.mismatch }"
+						:class="{ 'abv-hash-new': changed }"
 						type="button"
 						:title="copiedNew ? 'Copied!' : 'Click to copy'"
 						@click="copyNew"
@@ -69,7 +72,6 @@
 				</div>
 
 				<div class="abv-actions">
-					<span class="abv-countdown">Auto-reject in {{ remaining }}s</span>
 					<button
 						class="abv-btn abv-reject"
 						:data-prompt-id="prompt.promptId"
@@ -92,7 +94,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { useAgentVerifyStore } from "../stores/agent-verify.js";
 import { useModalFocus } from "../composables/useModalFocus.js";
 
@@ -102,6 +104,7 @@ const props = defineProps<{
 }>();
 const store = useAgentVerifyStore();
 const prompt = computed(() => store.currentPrompt);
+const changed = computed(() => prompt.value?.mismatch === true || prompt.value?.previousSha256 !== undefined);
 const dialogEl = ref<HTMLElement | null>(null);
 const { onKeydown } = useModalFocus({
 	raiseOnOpen: true,
@@ -115,46 +118,11 @@ const { onKeydown } = useModalFocus({
 
 const copiedOld = ref(false);
 const copiedNew = ref(false);
-const remaining = ref(30);
-const TIMEOUT_MS = 30_000;
-let deadline = 0;
-let interval: ReturnType<typeof setInterval> | null = null;
-
-watch(
-	() => store.currentPrompt,
-	(prompt) => {
-		// Always clear any previous interval first — handles the case where
-		// one prompt is immediately replaced by the next (promptA → promptB
-		// never goes through null, so the old interval would keep ticking).
-		if (interval) {
-			clearInterval(interval);
-			interval = null;
-		}
-		if (prompt) {
-			deadline = Date.now() + TIMEOUT_MS;
-			remaining.value = 30;
-			const promptId = prompt.promptId;
-			interval = setInterval(() => {
-				const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-				remaining.value = left;
-				if (left <= 0) {
-					clearInterval(interval!);
-					interval = null;
-					store.reject(promptId);
-				}
-			}, 250);
-		}
-	},
-	{ immediate: true },
-);
-
-onUnmounted(() => {
-	if (interval) clearInterval(interval);
-});
 
 async function copyOld(): Promise<void> {
-	if (!prompt.value?.pinnedSha256) return;
-	await navigator.clipboard.writeText(prompt.value.pinnedSha256);
+	const previous = prompt.value?.previousSha256 ?? prompt.value?.pinnedSha256;
+	if (!previous) return;
+	await navigator.clipboard.writeText(previous);
 	copiedOld.value = true;
 	setTimeout(() => {
 		copiedOld.value = false;
@@ -341,12 +309,6 @@ function handleReject(event: MouseEvent): void {
 	align-items: center;
 	justify-content: flex-end;
 	margin-top: 4px;
-}
-
-.abv-countdown {
-	font-size: 11px;
-	color: var(--nt-text-muted);
-	margin-right: auto;
 }
 
 .abv-btn {

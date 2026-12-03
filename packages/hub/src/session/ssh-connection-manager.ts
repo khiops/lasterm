@@ -367,6 +367,7 @@ export class SshConnectionManager {
 			arch: HostArch,
 			mismatch: boolean,
 			pinnedSha256?: string,
+			previousSha256?: string,
 		): Promise<"trust_permanent" | "trust_once" | "reject"> => {
 			const context = this._getOrOpenSessionPromptContext(ownerAcqId, hostId, client);
 			if (!context) return "reject";
@@ -384,6 +385,7 @@ export class SshConnectionManager {
 				arch,
 				mismatch,
 				...(pinnedSha256 ? { pinnedSha256 } : {}),
+				...(previousSha256 ? { previousSha256 } : {}),
 			};
 
 			// send callback: resolve the client from ctx at send time so retargeted sends

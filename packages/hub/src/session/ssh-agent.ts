@@ -1198,7 +1198,7 @@ export class SshAgent extends AgentConnection {
 									this.daemonBinary(result.remotePath),
 								);
 							})
-							.catch((deployErr: unknown) => {
+							.catch(async (deployErr: unknown) => {
 								announceReplacedAgent();
 								// A binary nobody has approved: the question belongs to a
 								// person, and nothing of ours stays open on the remote
@@ -1206,7 +1206,7 @@ export class SshAgent extends AgentConnection {
 								// comes again (#444).
 								if (deployErr instanceof AgentBinaryDecisionNeeded) {
 									console.error("[lasterm-ssh] deploy needs a decision; closing the connection");
-									this.cleanup();
+									await this.closeForDecision(client);
 									rejectOnce(deployErr);
 									return;
 								}
@@ -1375,6 +1375,13 @@ export class SshAgent extends AgentConnection {
 		} catch {
 			// ignore errors during cleanup
 		}
+	}
+
+	private async closeForDecision(client: Client): Promise<void> {
+		if (this.client !== client) return;
+		const closed = new Promise<void>((resolve) => client.once("close", resolve));
+		this.cleanup();
+		await closed;
 	}
 
 	private cleanup(): void {

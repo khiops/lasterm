@@ -2855,6 +2855,23 @@ describe("deployAgentIfNeeded — agent already present", () => {
 
 		expect(error).toBeInstanceOf(AgentBinaryDecisionNeeded);
 		expect((error as AgentBinaryDecisionNeeded).remoteSha256).toBe(REMOTE_SHA_DIFFERENT);
+		expect((error as AgentBinaryDecisionNeeded).previousSha256).toBe("sha256-of-what-was-shown");
+	});
+
+	it.each([
+		["the host's pin", { pinnedSha256: REMOTE_SHA_DIFFERENT }],
+		["the hash trusted this session", { sessionTrustedSha256: REMOTE_SHA_DIFFERENT }],
+	])("9b. A resumed approval takes precedence over %s", async (_what, olderTrust) => {
+		const client = makeAgentFoundClient(existingPath, REMOTE_SHA_DIFFERENT);
+
+		const error = await deployAgentIfNeeded(
+			client,
+			{ os: "linux", arch: "x64" },
+			makeOptions({ ...olderTrust, approvedSha256: "sha256-of-what-was-shown" }),
+		).catch((e: unknown) => e);
+
+		expect(error).toBeInstanceOf(AgentBinaryDecisionNeeded);
+		expect((error as AgentBinaryDecisionNeeded).remoteSha256).toBe(REMOTE_SHA_DIFFERENT);
 	});
 
 	it("12. Agent not found + local binary → upload, deployed: true", async () => {

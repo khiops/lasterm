@@ -2609,6 +2609,32 @@ describe("the host-group dialogs when the hub refuses", () => {
 // SPAWN that went out may have left a terminal, so the pane says where it would be listed. One
 // that never went out started nothing, and the pane offers to start it (the idea of keeping
 // whether it went out is lx3133584's, #1032).
+it("discards a binary approval from the disconnected hub socket", async () => {
+	const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });
+	const question = {
+		type: "AGENT_BINARY_VERIFY",
+		promptId: "before-disconnect",
+		hostId: BRAVO.id,
+		hostname: "bravo",
+		remotePath: "/usr/local/bin/lasterm-agent",
+		remoteSha256: "a".repeat(64),
+		os: "linux",
+		arch: "x64",
+		mismatch: false,
+	};
+	hub.hear(question);
+	await settle();
+	expect(document.querySelector(".abv-hash-value")?.textContent?.trim()).toBe("a".repeat(64));
+	hub.drop();
+	await hub.reconnect();
+	await settle();
+	expect(document.querySelector(".abv-card")).toBeNull();
+
+	hub.hear({ ...question, promptId: "after-reconnect", remoteSha256: "b".repeat(64) });
+	await settle();
+	expect(document.querySelector(".abv-hash-value")?.textContent?.trim()).toBe("b".repeat(64));
+});
+
 describe("a new terminal's pane after a reload", () => {
 	const PENDING_KEY = "lasterm:pending-spawns";
 	const UNCONFIRMED = "The window reloaded before this terminal's start was confirmed.";

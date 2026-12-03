@@ -66,6 +66,7 @@ export type BinaryVerifyPromptFn = (
 	arch: HostArch,
 	mismatch: boolean,
 	pinnedSha256?: string,
+	previousSha256?: string,
 ) => Promise<"trust_permanent" | "trust_once" | "reject">;
 
 export type AgentBinaryFetcher = (options: FetchAgentBinaryOptions) => Promise<string>;
@@ -86,6 +87,7 @@ export class AgentBinaryDecisionNeeded extends Error {
 	readonly arch: HostArch;
 	readonly mismatch: boolean;
 	readonly pinnedSha256?: string;
+	readonly previousSha256?: string;
 
 	constructor(facts: {
 		hostId: string;
@@ -96,6 +98,7 @@ export class AgentBinaryDecisionNeeded extends Error {
 		arch: HostArch;
 		mismatch: boolean;
 		pinnedSha256?: string;
+		previousSha256?: string;
 	}) {
 		super(
 			`The remote agent at ${facts.remotePath} (sha256: ${facts.remoteSha256}) needs a decision.`,
@@ -109,6 +112,7 @@ export class AgentBinaryDecisionNeeded extends Error {
 		this.arch = facts.arch;
 		this.mismatch = facts.mismatch;
 		if (facts.pinnedSha256 !== undefined) this.pinnedSha256 = facts.pinnedSha256;
+		if (facts.previousSha256 !== undefined) this.previousSha256 = facts.previousSha256;
 	}
 }
 
@@ -1171,8 +1175,24 @@ export async function deployAgentIfNeeded(
 			);
 		}
 
+		// The answer this very binary was already given, on the way here: a
+		// decision was asked for, the connection was closed while it was
+		// considered, and this is the resumed attempt. Check this dial's answer
+		// before any older trust: a remote binary that changed while the question
+		// was open was never the one anybody approved, even if it matches a pin or
+		// a hash trusted earlier in this session.
+		if (approvedSha256 && approvedSha256 === remoteSha) {
+			return {
+				deployed: false,
+				remoteMatchesHubVersionCache: false,
+				remotePath: existingPath,
+				os,
+				arch,
+			};
+		}
+
 		// Session trust: already trusted this exact hash this session
-		if (sessionTrustedSha256 && sessionTrustedSha256 === remoteSha) {
+		if (!approvedSha256 && sessionTrustedSha256 && sessionTrustedSha256 === remoteSha) {
 			return {
 				deployed: false,
 				remoteMatchesHubVersionCache: false,
@@ -1183,22 +1203,7 @@ export async function deployAgentIfNeeded(
 		}
 
 		// Pinned trust: pinned hash matches remote — all good
-		if (pinnedSha256 && pinnedSha256 === remoteSha) {
-			return {
-				deployed: false,
-				remoteMatchesHubVersionCache: false,
-				remotePath: existingPath,
-				os,
-				arch,
-			};
-		}
-
-		// The answer this very binary was already given, on the way here: a
-		// decision was asked for, the connection was closed while it was
-		// considered, and this is the resumed attempt. The comparison is against
-		// the hash that was *shown*: a remote binary that changed while the
-		// question was open was never the one anybody approved.
-		if (approvedSha256 && approvedSha256 === remoteSha) {
+		if (!approvedSha256 && pinnedSha256 && pinnedSha256 === remoteSha) {
 			return {
 				deployed: false,
 				remoteMatchesHubVersionCache: false,
@@ -1221,6 +1226,7 @@ export async function deployAgentIfNeeded(
 			arch,
 			mismatch: pinnedSha256 != null && pinnedSha256 !== remoteSha,
 			...(pinnedSha256 != null ? { pinnedSha256 } : {}),
+			...(approvedSha256 && approvedSha256 !== remoteSha ? { previousSha256: approvedSha256 } : {}),
 		});
 	}
 

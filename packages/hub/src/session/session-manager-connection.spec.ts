@@ -1392,67 +1392,135 @@ it("keeps the previous forwarding authority when reconnecting from a terminal", 
 	await vi.waitFor(() => expectPort("listening"));
 });
 
-it("keeps ports suspended when a Connect retry uses a route saved after the request", async () => {
-	const h = await hubWith({ daemon: false, os: "linux", windowId: generateId() });
-	const { api, host, url } = sshPortsApi(h);
-	const port = await unusedLoopbackPort();
-	const created = await api.inject({
-		method: "POST",
-		url,
-		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
-	});
-	expect(created.statusCode).toBe(201);
-	const { id } = created.json<{ id: string }>();
-	const saveAccount = (ssh_user: string) =>
-		api.inject({ method: "PUT", url: host, payload: { ssh_user } });
-	expect((await saveAccount("requested-account")).statusCode).toBe(200);
-	const connector = h.sm as unknown as {
-		_connectSshAgent(hostId: string, host: Host, ...args: unknown[]): Promise<unknown>;
-	};
-	const dial = connector._connectSshAgent.bind(h.sm);
-	let entered!: () => void;
-	const reached = new Promise<void>((resolve) => {
-		entered = resolve;
-	});
-	let retry!: () => void;
-	const allowRetry = new Promise<void>((resolve) => {
-		retry = resolve;
-	});
-	// Simulate the retry's new route resolution after a paused binary approval.
-	// The transport itself still connects to a real SSH server.
-	const paused = vi
-		.spyOn(connector, "_connectSshAgent")
-		.mockImplementationOnce(async (hostId, _, ...args) => {
-			entered();
-			await allowRetry;
-			const latest = h.metaDal.getHost(hostId);
-			if (!latest) throw new Error("Host disappeared during the simulated retry");
-			return dial(hostId, latest, ...args);
-		});
-	try {
-		const answer = await api.inject({
+it.each(["Connect", "Reconnect"] as const)(
+	"keeps ports suspended when a %s retry uses a route saved after the request",
+	async (action) => {
+		const replacingInventory = action === "Reconnect";
+		const h = await hubWith({ daemon: replacingInventory, os: "linux", windowId: generateId() });
+		const { api, host, url } = sshPortsApi(h);
+		const port = await unusedLoopbackPort();
+		const created = await api.inject({
 			method: "POST",
-			url: `${host}/connect`,
-			payload: { client_id: h.window.id },
+			url,
+			payload: {
+				local_port: port,
+				remote_host: "service.example",
+				remote_port: 5522,
+				enabled: true,
+			},
 		});
-		expect(answer.statusCode, answer.body).toBe(202);
-		await reached;
-		expect((await saveAccount("retried-account")).statusCode).toBe(200);
-	} finally {
-		retry();
-		paused.mockRestore();
-	}
-	await until(
-		"the retried SSH connection is accepted",
-		() =>
-			!h.ctx.acquisitions.has(h.host.id) &&
-			agentOf(h)?.authenticatedPeer?.username === "retried-account",
-	);
-	const pending = await api.inject({ method: "GET", url });
-	expect(pending.json()[0]).toMatchObject({ enabled: true, status: "reconnect_required" });
-	const refused = await api.inject({ method: "POST", url: `${url}/${id}/test` });
-	expect(refused.json()).toMatchObject({ result: "unavailable", diagnostic: "reconnect_required" });
-});
+		expect(created.statusCode).toBe(201);
+		const { id } = created.json<{ id: string }>();
+		const saveAccount = (ssh_user: string) =>
+			api.inject({ method: "PUT", url: host, payload: { ssh_user } });
+		expect((await saveAccount("requested-account")).statusCode).toBe(200);
+		let saveRetriedRoute = async () => {
+			expect((await saveAccount("retried-account")).statusCode).toBe(200);
+		};
+		let usedRetriedRoute = () => agentOf(h)?.authenticatedPeer?.username === "retried-account";
+		if (replacingInventory) {
+			const bastion = await mockHost(false);
+			const replacement = await mockHost(false);
+			for (const server of [bastion, replacement]) {
+				cleanups.push(() => server.close());
+				server.proxyTarget = { host: "127.0.0.1", port: h.remote.port };
+			}
+			const jump = h.metaDal.createHost({
+				type: "ssh",
+				label: "Bastion",
+				sshHost: "127.0.0.1",
+				sshPort: bastion.port,
+				sshAuth: "key",
+				sshKeyPath: CLIENT_KEY_PATH,
+			});
+			h.metaDal.updateHost(h.host.id, { sshProxyHostId: jump.id });
+			const trustRoutes = () => {
+				for (const hostId of [jump.id, h.host.id]) {
+					const current = h.metaDal.getHost(hostId);
+					if (!current) throw new Error("Missing host");
+					h.metaDal.updateHostFingerprint(
+						hostId,
+						HOST_FINGERPRINT,
+						targetRoute(current, (key) => sshAddress(h.metaDal.getHost(key))),
+					);
+				}
+			};
+			trustRoutes();
+			saveRetriedRoute = async () => {
+				const response = await api.inject({
+					method: "PUT",
+					url: `/api/hosts/${jump.id}`,
+					payload: { ssh_port: replacement.port },
+				});
+				expect(response.statusCode).toBe(200);
+				trustRoutes();
+			};
+			usedRetriedRoute = () => replacement.connections === 1 && agentOf(h)?.connected === true;
+			h.remote.holdsList = true;
+			expect(
+				(
+					await api.inject({
+						method: "POST",
+						url: `${host}/connect`,
+						payload: { client_id: h.window.id },
+					})
+				).statusCode,
+			).toBe(202);
+			await until(
+				"the old published daemon is reading inventory",
+				() => h.remote.listStream !== null && agentOf(h)?.connected === true,
+			);
+		}
+		const connector = h.sm as unknown as {
+			_connectSshAgent(hostId: string, host: Host, ...args: unknown[]): Promise<unknown>;
+		};
+		const dial = connector._connectSshAgent.bind(h.sm);
+		let entered!: () => void;
+		const reached = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let retry!: () => void;
+		const allowRetry = new Promise<void>((resolve) => {
+			retry = resolve;
+		});
+		// Simulate the retry's new route resolution after a paused binary approval.
+		// The transport itself still connects to a real SSH server.
+		const paused = vi
+			.spyOn(connector, "_connectSshAgent")
+			.mockImplementationOnce(async (hostId, _, ...args) => {
+				entered();
+				await allowRetry;
+				const latest = h.metaDal.getHost(hostId);
+				if (!latest) throw new Error("Host disappeared during the simulated retry");
+				return dial(hostId, latest, ...args);
+			});
+		try {
+			const answer = await api.inject({
+				method: "POST",
+				url: `${host}/${action.toLowerCase()}`,
+				payload: { client_id: h.window.id },
+			});
+			expect(answer.statusCode, answer.body).toBe(202);
+			await reached;
+			await saveRetriedRoute();
+		} finally {
+			h.remote.holdsList = false;
+			retry();
+			paused.mockRestore();
+		}
+		await until(
+			"the retried SSH connection is accepted",
+			() => !h.ctx.acquisitions.has(h.host.id) && usedRetriedRoute(),
+		);
+		const pending = await api.inject({ method: "GET", url });
+		expect(pending.json()[0]).toMatchObject({ enabled: true, status: "reconnect_required" });
+		const refused = await api.inject({ method: "POST", url: `${url}/${id}/test` });
+		expect(refused.json()).toMatchObject({
+			result: "unavailable",
+			diagnostic: "reconnect_required",
+		});
+	},
+);
 
 it("tests the saved SSH destination without changing the listener", async () => {
 	const h = await hubWith({ daemon: false, os: "linux" });
@@ -2207,7 +2275,7 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 		},
 	);
 
-	it.each(["Connect", "terminal open"] as const)(
+	it.each(["Connect", "Reconnect", "terminal open"] as const)(
 		"notifies each waiting window after the inventory link opened by %s is lost (#1260)",
 		async (first) => {
 			const h = await hubWith({ daemon: true, os: "linux" });
@@ -2215,11 +2283,35 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 			const initiator = await connectWindow(h);
 			const follower = await connectWindow(h);
 			const { api, host } = sshPortsApi(h);
-			const connect = (clientId: string) =>
-				api.inject({ method: "POST", url: `${host}/connect`, payload: { client_id: clientId } });
+			const request = (clientId: string, action = "connect") =>
+				api.inject({
+					method: "POST",
+					url: `${host}/${action}`,
+					payload: { client_id: clientId },
+				});
+			const waitingReconnect = first === "Connect" ? await connectWindow(h) : undefined;
+			const displaced = first === "Reconnect" ? await connectWindow(h) : undefined;
 			const requestId = generateId();
-			if (first === "Connect") {
-				expect((await connect(initiator.clientId)).statusCode).toBe(202);
+			if (waitingReconnect) {
+				h.remote.holdsAuthentication = true;
+				expect((await request(initiator.clientId)).statusCode).toBe(202);
+				await until(
+					"the original Connect is still authenticating",
+					() => h.remote.releaseAuthentication !== null,
+				);
+				expect((await request(waitingReconnect.clientId, "reconnect")).statusCode).toBe(202);
+				expect(h.remote.connections).toBe(1);
+				h.remote.holdsAuthentication = false;
+				h.remote.releaseAuthentication?.();
+			} else if (displaced) {
+				expect((await request(displaced.clientId)).statusCode).toBe(202);
+				await until("the displaced link awaits inventory", () => h.remote.listStream !== null);
+				const oldStream = h.remote.listStream;
+				expect((await request(initiator.clientId, "reconnect")).statusCode).toBe(202);
+				await until(
+					"the replacement link awaits inventory",
+					() => h.remote.listStream !== null && h.remote.listStream !== oldStream,
+				);
 			} else {
 				initiator.socket.send(encodeMessage({ type: "SPAWN", hostId: h.host.id, requestId }));
 			}
@@ -2227,15 +2319,16 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 				"the daemon is published and reading its inventory",
 				() => h.remote.listStream !== null && agentOf(h)?.connected === true,
 			);
-			if (first === "Connect") expect((await connect(initiator.clientId)).statusCode).toBe(202);
-			expect((await connect(follower.clientId)).statusCode).toBe(202);
-			expect((await connect(follower.clientId)).statusCode).toBe(202);
+			expect((await request(initiator.clientId)).statusCode).toBe(202);
+			expect((await request(follower.clientId)).statusCode).toBe(202);
+			expect((await request(follower.clientId)).statusCode).toBe(202);
 			const uploadWindow = await connectWindow(h);
 			const upload = h.sm.connectForTransfer(h.host.id, uploadWindow.clientId);
 			h.remote.dropLinks();
 			await until("the failed acquisition settles", () => !h.ctx.acquisitions.has(h.host.id));
 			await expect(upload).resolves.toEqual({ connected: false, reason: "host_unreachable" });
-			for (const window of [initiator, follower, uploadWindow]) {
+			for (const window of [initiator, follower, uploadWindow, waitingReconnect, displaced]) {
+				if (!window) continue;
 				window.socket.send(encodeMessage({ type: "PING" }));
 				await until("the window's pending replies arrive", () =>
 					window.messages.some((frame) => frame.type === "PONG"),
@@ -2248,9 +2341,17 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 				hostId: h.host.id,
 			};
 			expect(follower.messages.filter((frame) => frame.type === "ERROR")).toEqual([error]);
-			expect(initiator.messages.filter((frame) => frame.type === "ERROR")).toEqual([
-				first === "Connect" ? error : { ...error, requestId },
-			]);
+			const initiatorErrors = initiator.messages.filter((frame) => frame.type === "ERROR");
+			expect(initiatorErrors).toHaveLength(first === "terminal open" ? 2 : 1);
+			expect(initiatorErrors).toContainEqual(error);
+			if (first === "terminal open")
+				expect(initiatorErrors).toContainEqual({ ...error, requestId });
+			if (waitingReconnect)
+				expect(waitingReconnect.messages.filter((frame) => frame.type === "ERROR")).toEqual([
+					error,
+				]);
+			if (displaced)
+				expect(displaced.messages.filter((frame) => frame.type === "ERROR")).toEqual([]);
 			expect(uploadWindow.messages.filter((frame) => frame.type === "ERROR")).toEqual([]);
 			expect(h.remote.spawns).toBe(0);
 		},
@@ -2292,6 +2393,67 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 		expect(sessionOf(h)?.status).toBe("active");
 		expect(h.remote.connections).toBe(2);
 		expect(h.remote.spawns).toBe(0);
+	});
+
+	it("ignores an omitted terminal in inventory completed on a replaced manual link (#1260)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!channelId) throw new Error("no daemon terminal");
+		h.sm.recorder.startAutomatic({
+			channelId,
+			hostId: h.host.id,
+			hostLabel: h.host.label,
+			cols: 80,
+			rows: 24,
+		});
+		const recordingId = h.sm.recordingIdOf(channelId);
+		if (!recordingId) throw new Error("no recording");
+		const { api, host } = sshPortsApi(h);
+		expect((await api.inject({ method: "POST", url: `${host}/disconnect` })).statusCode).toBe(200);
+		h.remote.held = [];
+		h.remote.holdsList = true;
+
+		// Let SSH deliver the empty list but hold its application until after takeover.
+		const waitForList = SshAgent.prototype.waitForChannelState;
+		let applyOldList!: () => void;
+		const delayApplication = new Promise<void>((resolve) => {
+			applyOldList = resolve;
+		});
+		let oldListRead = false;
+		const delayed = vi
+			.spyOn(SshAgent.prototype, "waitForChannelState")
+			.mockImplementationOnce(async function (this: SshAgent, timeoutMs) {
+				const inventory = await waitForList.call(this, timeoutMs);
+				oldListRead = true;
+				await delayApplication;
+				return inventory;
+			});
+		try {
+			expect((await api.inject({ method: "POST", url: `${host}/connect` })).statusCode).toBe(202);
+			await until("the old daemon link awaits inventory", () => h.remote.listStream !== null);
+			const oldStream = h.remote.listStream;
+			h.remote.releaseList();
+			await until("the old empty list reached the hub", () => oldListRead);
+			h.remote.held = [channelId];
+			expect((await api.inject({ method: "POST", url: `${host}/reconnect` })).statusCode).toBe(202);
+			await until(
+				"the replacement awaits its own inventory",
+				() => h.remote.listStream !== null && h.remote.listStream !== oldStream,
+			);
+			applyOldList();
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
+			expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
+			expect(h.remote.destroys).toEqual([]);
+			h.remote.holdsList = false;
+			h.remote.releaseList();
+			await until("the replacement settles", () => !h.ctx.acquisitions.has(h.host.id));
+			expect(h.remote.spawns).toBe(1);
+		} finally {
+			applyOldList();
+			delayed.mockRestore();
+		}
 	});
 
 	it("with a daemon: a new connection, and the terminals it holds are taken up, alive", async () => {

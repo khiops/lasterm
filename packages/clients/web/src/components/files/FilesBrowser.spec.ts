@@ -358,17 +358,16 @@ describe("Follow where the directory cannot be known (#1196)", () => {
 		await settle();
 		expect(rows()).toEqual(["logs", "src", "notes.md"]);
 		expect(followToggle().getAttribute("aria-pressed")).toBe("false");
-		// A remote report: the remote folder opens, the panel's folder stays in the preference.
-		store.takeCwd({ channelId: A, cwd: "/srv/app", source: "shell", otherHost: "db01" });
+		// A remote report disables Follow while the panel stays in the manually chosen folder.
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
 		await settle();
-		expect(lastListed()).toEqual([A, "/srv/app", false]);
+		expect(lastListed()).toEqual([A, "/home/pi", false]);
 		expect(status()).toContain("This terminal shows db01; these are the files of raspberrypi");
 		expect(store.terminalFiles(A, true)).toEqual({
 			following: false,
 			path: "/home/pi",
-			aside: "/srv/app",
 		});
-		// The session ends on the folder it was left in: the panel is back there, and stays paused.
+		// A local report makes Follow available again and leaves the panel paused.
 		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
 		await settle();
 		expect(lastListed()).toEqual([A, "/home/pi", false]);
@@ -439,6 +438,10 @@ describe("Follow where the directory cannot be known (#1196)", () => {
 		await settle();
 		expect(lastListed()).toEqual([A, "/home/pi/logs", false]);
 		expect(store.terminalFiles(A, false).following).toBe(true);
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/home/pi/logs", false]);
+		expect(store.terminalFiles(A, false).following).toBe(true);
 		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
 		await settle();
 		expect(followToggle().textContent?.trim()).toBe("Following");
@@ -506,7 +509,7 @@ describe("Follow where the directory cannot be known (#1196)", () => {
 		expect(followToggle().getAttribute("aria-pressed")).toBe("false");
 		expect(followToggle().textContent?.trim()).toBe("Follow");
 		expect(hint()).toBe(
-			"This terminal is in a session on another host, and Lasterm follows directories on raspberrypi only. Follow works again when the terminal next reports a directory on its own host. A remote prompt that does not report a host leaves Follow available",
+			"This terminal is in a session on another host, and Lasterm follows directories on raspberrypi only. Follow works again when the terminal next reports a directory on its own host",
 		);
 		const described = root.querySelector(`#${followToggle().getAttribute("aria-describedby")}`);
 		expect(described?.textContent).toBe(hint());
@@ -529,6 +532,9 @@ describe("Follow where the directory cannot be known (#1196)", () => {
 		await settle();
 		expect(lastListed()).toEqual([A, "/copied", false]);
 		expect(store.terminalFiles(A, true)).toEqual({ following: false, path: "/copied" });
+		store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: "db01" });
+		await settle();
+		expect(lastListed()).toEqual([A, "/copied", false]);
 		// A real local report clears the remote reason without taking over the chosen folder.
 		store.takeCwd({ channelId: A, cwd: "/home/pi/src", source: "shell" });
 		await settle();

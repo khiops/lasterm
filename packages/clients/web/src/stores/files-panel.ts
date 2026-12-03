@@ -431,11 +431,12 @@ export const useFilesPanelStore = defineStore("filesPanel", () => {
 	}
 
 	/**
-	 * An automatic report from another host opens its path without changing the Follow preference
-	 * or the local folder already remembered. Null means the hub's configured opening folder.
+	 * An automatic report from another host can open a fallback while keeping the Follow
+	 * preference. A manually chosen folder remains in view. Null means the hub's opening folder.
 	 */
 	function browseAside(channelId: string, path: string): void {
 		const state = terminals.value[channelId];
+		if (state !== undefined && state.path !== null) return;
 		remember(channelId, {
 			...(state?.following !== undefined && { following: state.following }),
 			path: state?.path ?? null,

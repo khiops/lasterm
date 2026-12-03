@@ -732,7 +732,7 @@ export function followBlockText(block: FollowBlock, hostLabel: string): string {
 		case "unread":
 			return "Lasterm does not read this program's directory. Follow works once the program reports it (OSC 7 or OSC 9;9)";
 		case "nested":
-			return `This terminal is in a session on another host, and Lasterm follows directories on ${hostLabel} only. Follow works again when the terminal next reports a directory on its own host. A remote prompt that does not report a host leaves Follow available`;
+			return `This terminal is in a session on another host, and Lasterm follows directories on ${hostLabel} only. Follow works again when the terminal next reports a directory on its own host`;
 		case "remote":
 			return `This terminal was in a session on another host, and ${hostLabel} shows the directory it was left in. Follow works again when the terminal next reports a directory on its own host`;
 	}

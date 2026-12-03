@@ -1,2 +1,2 @@
-en: The files panel's Follow button is disabled, with the reason, only while a terminal reports a session on another host. A remote prompt that does not report a host leaves Follow available.
-fr: Le bouton Suivre du panneau de fichiers est grisé, avec la raison, uniquement tant qu’un terminal signale une session sur un autre hôte. Une invite distante qui ne signale aucun hôte laisse Suivre disponible.
+en: The files panel explains why Follow is disabled when a terminal reports a session on another host. A folder you chose manually stays open.
+fr: Le panneau de fichiers explique pourquoi Suivre est désactivé quand un terminal signale une session sur un autre hôte. Un dossier choisi manuellement reste ouvert.

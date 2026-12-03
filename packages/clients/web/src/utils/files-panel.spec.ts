@@ -573,7 +573,7 @@ describe("why Follow is disabled (#1196)", () => {
 		expect(followBlockText("wsl", "pc")).toContain("wslpath -w");
 		expect(followBlockText("unread", "pc")).toContain("OSC 9;9");
 		expect(followBlockText("nested", "pi")).toBe(
-			"This terminal is in a session on another host, and Lasterm follows directories on pi only. Follow works again when the terminal next reports a directory on its own host. A remote prompt that does not report a host leaves Follow available",
+			"This terminal is in a session on another host, and Lasterm follows directories on pi only. Follow works again when the terminal next reports a directory on its own host",
 		);
 	});
 });

@@ -161,17 +161,14 @@ describe("following the directory, per terminal", () => {
 		expect(store.terminalFiles(A, true)).toEqual({ following: false, path: "/srv/app" });
 	});
 
-	it("paused before, keeps pausing, back on the folder browsed", () => {
+	it("keeps a manually selected folder through automatic remote reports", () => {
 		const store = panelOn(A);
 		store.browse(A, "/home/pi");
 		store.browseAside(A, "/srv/app");
-		expect(store.terminals[A]).toEqual({ following: false, path: "/home/pi", aside: "/srv/app" });
 		expect(store.terminalFiles(A, true)).toEqual({
 			following: false,
 			path: "/home/pi",
-			aside: "/srv/app",
 		});
-		// Back on the terminal's own host: the folder browsed again, the host one gone.
 		store.resolveAside(A);
 		expect(store.terminalFiles(A, true)).toEqual({ following: false, path: "/home/pi" });
 		setActivePinia(createPinia());

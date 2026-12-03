@@ -203,11 +203,16 @@ describe("a host's connection, asked for (#648)", () => {
 		fetchStub.mockClear();
 
 		await store.connectHost("pi");
+		await store.connectHost("pi", { resumeTerminal: true });
 		await store.reconnectHost("pi", false);
 		await store.disconnectHost("pi", true);
 
 		expect(sent()).toEqual([
 			{ url: expect.stringMatching(/\/api\/hosts\/pi\/connect$/), body: { client_id: WINDOW } },
+			{
+				url: expect.stringMatching(/\/api\/hosts\/pi\/connect$/),
+				body: { resume_terminal: true, client_id: WINDOW },
+			},
 			{
 				url: expect.stringMatching(/\/api\/hosts\/pi\/reconnect$/),
 				body: { force: false, client_id: WINDOW },

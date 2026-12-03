@@ -378,6 +378,10 @@ export const useSessionStore = defineStore("session", () => {
 
 		wsClient.on("ERROR", (msg) => {
 			if (msg.type === "ERROR") {
+				if (msg.code === ErrorCode.SSH_PORTS_ROUTE_CHANGED) {
+					useToastStore().show("warning", msg.message);
+					return;
+				}
 				if (msg.code === "AGENT_NOT_AVAILABLE") {
 					agentVerifyStore.handleDeployError(msg.message, msg.hostId);
 					return;
@@ -539,10 +543,11 @@ export const useSessionStore = defineStore("session", () => {
 		wsClient.on("CWD_CHANGE", (msg) => {
 			if (msg.type === "CWD_CHANGE") filesPanel.takeCwd(fields(msg));
 		});
-		wsClient.on("ATTACH_OK", (msg) => filesPanel.takeCwd(fields(msg)));
+		// A reload or attach is no move: Follow stays as it was chosen.
+		wsClient.on("ATTACH_OK", (msg) => filesPanel.takeCwd(fields(msg), false));
 		wsClient.on("STATE_SYNC", (msg) => {
 			if (msg.type !== "STATE_SYNC") return;
-			for (const channel of msg.channels) filesPanel.takeCwd(fields(channel));
+			for (const channel of msg.channels) filesPanel.takeCwd(fields(channel), false);
 		});
 		wsClient.on("CHANNEL_STATE", (msg) => {
 			if (msg.type === "CHANNEL_STATE" && msg.status === "dead")

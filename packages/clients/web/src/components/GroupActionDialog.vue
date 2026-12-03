@@ -1,7 +1,14 @@
 <template>
 	<Teleport to="body">
 		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
-			<div class="dialog-content group-action-dialog">
+			<div
+				ref="dialogEl"
+				class="dialog-content group-action-dialog"
+				:role="confirmDanger ? 'alertdialog' : 'dialog'"
+				aria-modal="true"
+				:aria-label="title"
+				@keydown="onKeydown"
+			>
 				<div class="dialog-header">
 					<h3 class="dialog-title">{{ title }}</h3>
 					<button class="dialog-close" @click="$emit('close')">
@@ -25,7 +32,7 @@
 				</div>
 				<div class="dialog-actions">
 					<span v-if="error" class="action-error" role="alert">{{ error }}</span>
-					<button class="btn btn-secondary" @click="$emit('close')">
+					<button ref="cancelEl" class="btn btn-secondary" @click="$emit('close')">
 						Cancel
 					</button>
 					<button
@@ -43,6 +50,7 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
+import { useModalFocus } from "../composables/useModalFocus.js";
 
 const props = withDefaults(
 	defineProps<{
@@ -74,6 +82,15 @@ const emit = defineEmits<{
 
 const inputVal = ref(props.inputValue ?? "");
 const inputRef = ref<HTMLInputElement | null>(null);
+const dialogEl = ref<HTMLElement | null>(null);
+const cancelEl = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => props.visible,
+	root: dialogEl,
+	close: () => emit("close"),
+	initial: () => inputRef.value ?? cancelEl.value,
+	raiseOnOpen: true,
+});
 
 // Reset inputVal when inputValue prop changes (e.g. dialog reopens with new group)
 watch(
@@ -83,14 +100,13 @@ watch(
 	},
 );
 
-// Auto-focus the input when the dialog becomes visible
+// Select the existing name when focus enters the edit field.
 watch(
 	() => props.visible,
 	async (v) => {
 		if (v && props.inputLabel) {
 			await nextTick();
-			inputRef.value?.focus();
-			inputRef.value?.select();
+			if (document.activeElement === inputRef.value) inputRef.value?.select();
 		}
 	},
 	{ immediate: true },

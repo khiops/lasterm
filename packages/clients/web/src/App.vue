@@ -5,13 +5,13 @@
 		<WriteRequestDialog />
 
 		<!-- Auth-prompt dialog — SSH password / passphrase, rendered via Teleport -->
-		<AuthPromptDialog />
+		<AuthPromptDialog :fallback-focus="activePaneTarget" />
 
 		<!-- Host key warning dialog — SSH host key mismatch (TOFU), rendered via Teleport -->
-		<HostKeyWarning />
+		<HostKeyWarning :fallback-focus="activePaneTarget" />
 
 		<!-- Agent binary verify dialog — remote agent SHA256 TOFU, rendered via Teleport -->
-		<AgentBinaryVerify />
+		<AgentBinaryVerify :fallback-focus="activePaneTarget" />
 
 		<!-- Agent deploy failed dialog — AGENT_NOT_AVAILABLE error with retry, rendered via Teleport -->
 		<AgentDeployFailed />
@@ -39,8 +39,11 @@
 		<!-- A newer desktop version in the Microsoft Store (#1214) -->
 		<UpdateDialog />
 		<CloseModal
-			:visible="closeModalVisible"
+			v-if="!closeDialogObscured"
+			v-model:remember="desktopCloseRemember"
+			:visible="desktopCloseAttempt !== null"
 			:busy="false"
+			:fallback-focus="activePaneTarget"
 			@select="onCloseModalSelect"
 			@cancel="onCloseModalCancel"
 		/>
@@ -83,6 +86,7 @@
 			:y="hostContextMenu?.y ?? 0"
 			@close="hostContextMenu = null"
 			@edit="onEditHost"
+			@ssh-ports="sshPortsHostId = $event"
 			@delete="onDeleteHost"
 			@connect="onConnectHost"
 			@reconnect="onReconnectHost"
@@ -91,6 +95,15 @@
 			@keep-agent="onKeepAgent"
 			@replace-agent="onReplaceAgent"
 			@new-group="onNewGroupForHost"
+		/>
+		<SshPortsDialog
+			v-if="sshPortsHost"
+			:key="sshPortsHost.id"
+			:host-id="sshPortsHost.id"
+			:host-label="sshPortsHost.label"
+			:connection-action="sshPortsConnectionAction"
+			:unusable-jump="sshPortsJumpUnavailable"
+			@close="closeSshPorts"
 		/>
 
 		<GroupContextMenu
@@ -418,6 +431,7 @@ import {
 	isHostRailBadgeSize,
 	isHostRailColumns,
 	isTransferPanelWidth,
+	parseJumpSpec,
 	TRANSFER_PANEL_WIDTH_MIN,
 } from '@lasterm/shared';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, toRef, watch } from 'vue';
@@ -441,6 +455,7 @@ import GroupActionDialog from './components/GroupActionDialog.vue';
 import GroupContextMenu from './components/GroupContextMenu.vue';
 import { stopAgentWithConsent } from './utils/stop-agent.js';
 import HostContextMenu from './components/HostContextMenu.vue';
+import SshPortsDialog from './components/SshPortsDialog.vue';
 import HostKeyWarning from './components/HostKeyWarning.vue';
 import HostModal from './components/HostModal.vue';
 import HostRail from './components/HostRail.vue';
@@ -495,10 +510,13 @@ import {
 } from './composables/useWindowEffects.js';
 import { useWindowTitle } from './composables/useWindowTitle.js';
 import { useServiceWorker } from './pwa/service-worker.js';
+import { useAgentVerifyStore } from './stores/agent-verify.js';
+import { useAuthPromptStore } from './stores/auth-prompt.js';
 import { useAuthStore } from './stores/auth.js';
 import { useChannelsStore } from './stores/channels.js';
 import { useConfigStore } from './stores/config.js';
 import { useFilesPanelStore } from './stores/files-panel.js';
+import { useHostVerifyStore } from './stores/host-verify.js';
 import { useHostsStore } from './stores/hosts.js';
 import { useProfilesStore } from './stores/profiles.js';
 import { useSessionStore } from './stores/session.js';
@@ -530,10 +548,10 @@ import { hubFetch } from './utils/hub-fetch.js';
 import { type ReplaceAgentResponse, replaceAgentQuestion, replaceAgentWithConsent } from './utils/replace-agent.js';
 import {
 	type AppActionId,
-	movesKeyboard,
 	type PaneDirection,
 	paneMoveOf,
 	readSwitchesFrom,
+	runsInModalDialog,
 	tabNumberOf,
 	windowShortcutOf,
 } from './utils/app-shortcuts.js';
@@ -546,7 +564,7 @@ import {
 	focusZoneOrder,
 	zoneAfter,
 } from './utils/focus-zones.js';
-import { isRendered, isTabbable, tabbables } from './utils/focusable.js';
+import { isRendered, isTabbable, tabbables, topModalDialog } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
@@ -958,8 +976,8 @@ const showSettings = toRef(useSettingsStore(), 'panelOpen');
 // The desktop's update state (#1214), followed from the start.
 const desktopUpdates = useDesktopUpdatesStore();
 const desktopVersion = ref<string | undefined>(undefined);
-const closeModalVisible = ref(false);
 const desktopCloseAttempt = ref<number | null>(null);
+const desktopCloseRemember = ref(false);
 const showConfigureDialog = ref(false);
 const configureChannelId = ref<string | null>(null);
 const showHostModal = ref(false);
@@ -973,6 +991,9 @@ let hubExitUnlisten: (() => void) | null = null;
 /** Set once the desktop reports that its hub died (#143). */
 const hubExitCode = ref<number | null | undefined>(undefined);
 let desktopCloseExpiryUnlisten: (() => void) | null = null;
+const authPromptStore = useAuthPromptStore();
+const hostVerifyStore = useHostVerifyStore();
+const agentVerifyStore = useAgentVerifyStore();
 
 watch(
 	() => authStore.clientId,
@@ -1062,14 +1083,56 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 // Enter on a host in the palette: a new tab with a terminal on it (#625). With
 // the bar showing one host's tabs, that host comes into view with it.
 commandPalette.onOpenHost.value = (hostId: string) => {
-	openPendingTab(hostId);
-	if (configStore.uiConfig.tabs?.scope === 'perHost') hostsStore.selectHost(hostId);
+	const tabId = openPendingTab(hostId);
+	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId, tabId);
 };
+/**
+ * The host and stable id of the tab bringing it into view, until the selected-host
+ * watcher reads them for that selection: its welcome tab opens behind (#1239).
+ */
+let hostComingWithTab: { hostId: string; tabId: string } | null = null;
+/** Bring into view the host of the terminal the tab in front just took. */
+function bringIntoViewWithTab(hostId: string, tabId: string): void {
+	hostComingWithTab = { hostId, tabId };
+	hostsStore.selectHost(hostId);
+}
+/** How many times a host was selected: what tells a selection's run it is still the last. */
+let hostSelections = 0;
 const hostContextMenu = ref<{
 	hostId: string;
 	x: number;
 	y: number;
 } | null>(null);
+const sshPortsHostId = ref<string | null>(null);
+const sshPortsHost = computed(() => hostsStore.hosts.find(
+	(host) => host.id === sshPortsHostId.value && host.type === 'ssh',
+));
+
+// An acknowledged close attempt waits while covered, up to the native presentation expiry.
+const closeDialogObscured = computed(() =>
+	authPromptStore.currentPrompt !== null ||
+	hostVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.deployError !== null ||
+	hubExitCode.value !== undefined,
+);
+
+const sshPortsConnectionAction = computed(() => {
+	const status = hostsStore.getHostStatus(sshPortsHostId.value ?? '');
+	return status === 'offline' || status === 'disconnected' ? 'Connect' : 'Reconnect';
+});
+const sshPortsJumpUnavailable = computed(() => {
+	const jumpId = sshPortsHost.value?.sshProxyHostId?.trim();
+	if (jumpId) {
+		const bastion = hostsStore.hosts.find((host) => host.id === jumpId);
+		return bastion?.type !== 'ssh' || !bastion.sshHost || bastion.sshAuth === undefined;
+	}
+	const spec = sshPortsHost.value?.sshProxySpec?.trim();
+	return Boolean(spec && parseJumpSpec(spec).kind !== 'spec');
+});
+watch(sshPortsHost, (host) => {
+	if (host === undefined && sshPortsHostId.value !== null) closeSshPorts();
+});
 const groupContextMenu = ref<{
 	groupId: string;
 	groupName: string;
@@ -1324,10 +1387,10 @@ const needsPairing = computed(() => authStore.token === null || sessionStore.aut
  * Helper: open a tab backed by a pending spawn (TerminalPane handles the actual SPAWN).
  * `opts.cwd`: a folder from File Explorer it starts in (#1236).
  */
-function openPendingTab(hostId: string, opts?: { cwd?: string }): void {
+function openPendingTab(hostId: string, opts?: { cwd?: string }): string {
 	const tempId = generateId();
 	channelsStore.registerPendingSpawn(tempId, hostId, opts);
-	layout.openTab(tempId);
+	return layout.openTab(tempId);
 }
 
 // ── Folders from File Explorer (#1236) ──────────────────────────────────────
@@ -1474,6 +1537,7 @@ watch(
 onMounted(async () => {
 	// Capture phase: the palette's shortcut is seen before any element's handler.
 	window.addEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.addEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.addEventListener('resize', onWindowResize);
 	window.addEventListener('dragenter', onWindowDragEnter, { capture: true });
 	// While this window sends uploads, a browser asks before leaving, and the desktop shell is
@@ -1488,8 +1552,10 @@ onMounted(async () => {
 				try {
 					const { invoke } = await import('@tauri-apps/api/core');
 					await invoke('acknowledge_desktop_close', { attemptId: event.payload.attemptId });
+					if (desktopCloseAttempt.value !== event.payload.attemptId) {
+						desktopCloseRemember.value = false;
+					}
 					desktopCloseAttempt.value = event.payload.attemptId;
-					closeModalVisible.value = true;
 				} catch (error) {
 					console.warn('[desktop] failed to acknowledge close presentation:', error);
 				}
@@ -1501,7 +1567,6 @@ onMounted(async () => {
 		desktopCloseExpiryUnlisten = await listen<{ attemptId: number }>('desktop-close-expired', (event) => {
 			if (desktopCloseAttempt.value === event.payload.attemptId) {
 				desktopCloseAttempt.value = null;
-				closeModalVisible.value = false;
 			}
 		});
 	} catch (error) {
@@ -1576,6 +1641,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
 	window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.removeEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.removeEventListener('resize', onWindowResize);
 	window.removeEventListener(WINDOW_BACKGROUND_RESTART_EVENT, onWindowBackgroundNeedsRestart);
 	desktopCloseUnlisten?.();
@@ -1596,7 +1662,6 @@ async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember:
 			action: decision.action,
 			remember: decision.remember,
 		});
-		closeModalVisible.value = false;
 		desktopCloseAttempt.value = null;
 	} catch (error) {
 		console.error('[desktop] failed to answer close choice:', error);
@@ -1607,7 +1672,6 @@ async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember:
 
 function onCloseModalCancel(): void {
 	const attemptId = desktopCloseAttempt.value;
-	closeModalVisible.value = false;
 	desktopCloseAttempt.value = null;
 	if (attemptId === null) return;
 	void import('@tauri-apps/api/core').then(({ invoke }) =>
@@ -1631,8 +1695,17 @@ async function syncShutdownCallerClientId(clientId: string | null): Promise<void
 watch(
 	() => hostsStore.selectedHostId,
 	async (hostId) => {
+		const selection = ++hostSelections;
+		// Keep the initiating tab's identity through the list request: a fallback selected after
+		// that tab closes is not the tab that brought this host into view (#1239).
+		const withTab = hostComingWithTab?.hostId === hostId ? hostComingWithTab : null;
+		hostComingWithTab = null;
 		if (hostId === null) return;
 		await channelsStore.fetchChannels(hostId);
+		// Another selection was made meanwhile. This one's list was not published,
+		// and what follows would act on the list in view as if it were its own:
+		// it opened that host's welcome tab over the tab in front (#1239).
+		if (selection !== hostSelections) return;
 		// Tabs are global: some of them front terminals on other hosts. One
 		// unfiltered listing is what lets those tabs keep their name and say
 		// which host they are on.
@@ -1681,19 +1754,26 @@ watch(
 				return;
 			}
 		}
-		openStartupTabs(hostId);
+		openStartupTabs(hostId, withTab?.tabId ?? null);
 	},
 	{ immediate: true },
 );
 
 /** The tabs a host's selection opens by itself: its welcome tab, and on the local host a first terminal. */
-function openStartupTabs(hostId: string): void {
+function openStartupTabs(hostId: string, initiatingTabId: string | null = null): void {
 	// Auto-open welcome tab if one exists and is alive — unless Settings ›
 	// Startup says not to: the toggle was offered and stored, and this opened
 	// the tab whatever it said.
 	const welcomeCh = channelsStore.channels.find((c) => c.isWelcome && c.status !== 'dead');
 	if (welcomeCh && configStore.uiConfig.startup?.autoOpenWelcome !== false) {
-		layout.openTab(welcomeCh.id);
+		// Only the tab that initiated this host switch keeps the welcome tab behind it.
+		// Opening or reusing it in the background avoids an intermediate activation and
+		// its synchronous wallpaper update. If that tab closed, the welcome tab comes
+		// to the front instead of whichever fallback happened to become active (#1239).
+		const front = layout.tabs.value.find((tab) => tab.id === initiatingTabId) ?? null;
+		const inView = layout.tabsInView();
+		const staysInFront = front !== null && (inView === null || inView.has(front.id));
+		layout.openTab(welcomeCh.id, { activate: !staysInFront });
 	}
 
 	// Auto-spawn only for local hosts with no live channels and no tabs open.
@@ -1832,11 +1912,49 @@ function isPtyFocused(): boolean {
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
+	const modalActionKey = event.key === 'Enter' || event.key === 'Escape';
+	const profile = event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
+		? parseInt(event.key, 10)
+		: 0;
+	const profileChord = profile >= 1 && profile <= 9;
+
+	const dialog = topModalDialog();
+	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
+	if (modalActionKey) {
+		// The key can outlive the dialog that accepted it.
+		if (!event.repeat) {
+			if (dialog === null) heldModalKeys.delete(event.key);
+			else heldModalKeys.add(event.key);
+		} else if (dialog !== null || heldModalKeys.has(event.key)) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+	}
 	if (shortcut !== null) {
 		event.preventDefault();
-		// A modal dialog keeps the keyboard: nothing takes it behind the dialog (#637).
-		if (movesKeyboard(shortcut) && isInModalDialog(event.target)) return;
+		// Global shortcuts wait until SSH Ports closes, including under another dialog.
+		if (sshPortsHost.value !== undefined || (dialog !== null &&
+			!runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut')))) {
+			// A key inside the visible dialog can still belong to its own keyboard navigation.
+			if (portsOwnKeyboard || !(event.target instanceof Element) ||
+				event.target.closest('[aria-modal="true"]') !== dialog)
+				event.stopPropagation();
+			return;
+		}
 		runAppAction(shortcut);
+		return;
+	}
+	if (dialog !== null && !(event.target instanceof Node && dialog.contains(event.target))) {
+		event.preventDefault();
+		event.stopPropagation();
+		if (event.ctrlKey || event.altKey || event.metaKey) return;
+		if (event.key === 'Tab') {
+			tabbables(dialog).at(event.shiftKey ? -1 : 0)?.focus();
+		} else if (event.key === 'Escape' && !event.shiftKey) {
+			if (portsOwnKeyboard) closeSshPorts();
+			else if (dialog.classList.contains('settings-panel')) showSettings.value = false;
+		}
 		return;
 	}
 
@@ -1851,7 +1969,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.shiftKey &&
 		!isTextField(event.target) &&
 		!ownsEscape(event.target) &&
-		!isInModalDialog(event.target)
+		dialog === null
 	) {
 		event.preventDefault();
 		filesMaximized.value = false;
@@ -1869,7 +1987,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.metaKey &&
 		!event.shiftKey &&
 		!isTextField(event.target) &&
-		!ownsEscape(event.target)
+		!ownsEscape(event.target) &&
+		dialog === null
 	) {
 		const zone = focusZoneOf(event.target);
 		if (zone !== null && zone !== 'pane' && focusActivePane()) {
@@ -1879,22 +1998,28 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 
 	// Ctrl+Shift+1..9 — spawn profile N (INV-13: skip when PTY has focus)
-	if (event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey) {
-		const digit = parseInt(event.key, 10);
-		if (digit >= 1 && digit <= 9 && !isPtyFocused()) {
-			// The Nth profile of this host's menu, as the dropdown lists it — not
-			// the Nth of every profile, which on Windows launched a Linux shell.
+	if (profileChord) {
+		if (dialog !== null) {
 			event.preventDefault();
-			void profilesStore.spawnNthHostProfile(digit);
 			return;
 		}
+		if (isPtyFocused()) return;
+		// The Nth profile of this host's menu, as the dropdown lists it — not
+		// the Nth of every profile, which on Windows launched a Linux shell.
+		event.preventDefault();
+		void profilesStore.spawnNthHostProfile(profile);
+		return;
 	}
 
-	// Inside a dialog, Esc is the dialog's: Settings' own sends the keyboard from its detail back
-	// to its menu, and closes it from there (#637).
-	if (event.key === 'Escape' && showSettings.value && !isInModalDialog(event.target)) {
+	if (event.key === 'Escape' && showSettings.value && dialog === null) {
 		showSettings.value = false;
 	}
+}
+
+const heldModalKeys = new Set<string>();
+
+function onGlobalKeyup(event: KeyboardEvent): void {
+	heldModalKeys.delete(event.key);
 }
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,
@@ -1982,10 +2107,6 @@ function runAppAction(action: AppActionId): void {
 }
 
 // ─── Keyboard: tabs, panes and focus zones (#637) ────────────────────────────
-
-function isInModalDialog(target: EventTarget | null): boolean {
-	return target instanceof Element && target.closest('[aria-modal="true"]') !== null;
-}
 
 /** An element that takes Esc itself, to cancel what it asks. */
 function ownsEscape(target: EventTarget | null): boolean {
@@ -2214,6 +2335,17 @@ function onHostContextMenu(payload: { hostId: string; event: MouseEvent }): void
 		x: payload.event.clientX,
 		y: payload.event.clientY,
 	};
+}
+
+function closeSshPorts(): void {
+	const id = sshPortsHostId.value;
+	sshPortsHostId.value = null;
+	void nextTick(() => {
+		if (topModalDialog() !== null) return;
+		const badge = [...document.querySelectorAll<HTMLElement>('.badge-wrapper[data-host-id]')]
+			.find((element) => element.dataset.hostId === id);
+		(badge ?? document.querySelector<HTMLElement>('.add-host-btn'))?.focus();
+	});
 }
 
 /**
@@ -2670,11 +2802,16 @@ function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'
 /**
  * Called by PaneLayout when a TerminalPane completes a deferred spawn.
  * Patches the layout tree to replace the temp ID with the real channel ID,
- * then selects the new channel in the sidebar.
+ * then selects the new channel in the sidebar when its tab is the one in front.
  */
 function onChannelSpawned(tempId: string, realId: string): void {
+	// Selecting a terminal brings its tab to the front. A terminal started for a
+	// new tab would take the front back from a tab opened since (#1238). Returning
+	// to its tab selects the remembered active pane, falling back to the first
+	// terminal leaf when that pane is empty, so it need not select this terminal.
+	const inFront = layout.findTabForChannel(tempId) === layout.activeTab.value?.id;
 	layout.replaceChannelId(tempId, realId);
-	channelsStore.selectChannel(realId);
+	if (inFront) channelsStore.selectChannel(realId);
 	// Refresh channel list so the new channel (after respawn) appears in the sidebar.
 	if (channelsStore.activeHostId) {
 		void channelsStore.fetchChannels(channelsStore.activeHostId);
@@ -2742,8 +2879,9 @@ function followFilledPane(tabId: string | null, channelId: string, hostId: strin
 		hostId,
 		hostInView: channelsStore.activeHostId,
 		otherTerminalHosts: others.map((id) => channelsStore.channelHostMap.get(id)),
+		otherTerminalStartingHere: others.some((id) => channelsStore.pendingHostOf(id) === channelsStore.activeHostId),
 	});
-	if (host !== null) hostsStore.selectHost(host);
+	if (host !== null) bringIntoViewWithTab(host, tabId);
 }
 
 /** "Add a host" in an empty pane's picker. */

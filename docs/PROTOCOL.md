@@ -868,7 +868,7 @@ is known; the hub at DEBUG the same way (`security-events.spec.ts`).
 **What the hub does with it.** It keeps the last CWD_CHANGE per channel in memory, never in
 `channels.cwd`, which stays the directory the terminal starts in, and forgets it when the terminal
 ends. It relays each to the clients attached to the channel (§ 4.12), and gives the last in
-ATTACH_OK (§ 4.2) and STATE_SYNC (§ 4.6) as `cwd`, `cwd_source` and `foreground`. When it adopts a
+ATTACH_OK (§ 4.2) and STATE_SYNC (§ 4.6) as `cwd`, `cwd_source`, `foreground` and `other_host`. When it adopts a
 daemon's terminal it has heard nothing about, after a hub restart, it sends CWD_QUERY for it
 (§ 3.16). `SessionManager.queryChannelCwd` asks for a fresh read, for the folder a listing of the
 terminal's files opens at (`GET /api/channels/:id/files` without `path`, § 6, #832), which does not
@@ -1049,6 +1049,7 @@ reason `INTERNAL_ERROR`; the client may reconnect.
   cwd?: string | null,
   cwd_source?: "shell" | "process" | "start",
   foreground?: string,         // the program holding the terminal, when not the shell
+  other_host?: string,         // the host reported by a nested session
   files_panel: { open: boolean }, // whether the writer's files panel is open on it (§ 4.20, #838)
   // Whether the agent that takes this terminal's input now says "input-modes" (§ 3.1), read when the
   // answer is sent, from the connected agent INPUT goes to, never from a stored snapshot (#1012).
@@ -1389,6 +1390,7 @@ Sent immediately after `AUTH_OK`. Full snapshot of all active sessions and chann
     cwd?: string | null,
     cwd_source?: "shell" | "process" | "start",
     foreground?: string,
+    other_host?: string,
     // As in ATTACH_OK (§ 4.20, #838): on an entry that has not ended.
     files_panel?: { open: boolean }
   }>,
@@ -2651,6 +2653,46 @@ that leaves `~/.ssh` answers 400 `INVALID_PATH`.
 | POST | `/api/channels/:id/restart` | ● | Restart a channel: a live one is ended (DESTROY) and started again under its id, and its end is not reported unless the restart fails, with an agent that orders that end before its answer (§ 3.2); a dead one is started again → `{ channel_id }`; 409 `HOST_BUSY` while switching transports would interrupt a transfer or another terminal launch, or while the host's agent is being stopped; 503 while a SPAWN or another restart is already starting it (§ 4.4); 503 `{ error: { code: "HOST_UNREACHABLE", message, host_id, host_status } }` while the hub is reconnecting its host, or when the host dropped while it started (§ 4.4, #605). Restart waits for an inventory already in progress before deciding whether the old terminal needs to end. Without an inventory to wait for, it refuses immediately while the host is reconnecting. Other failures return 503 `RESTART_FAILED`; 500 `RESTART_ERROR` when the restart threw |
 | DELETE | `/api/channels/:id` | ● | `{ ok: true }`. A live channel is ended, and stored `dead` with `end_reason: "killed"`. A dead one is removed with its output: `{ ok: true, purged: true }`, answered once its row is gone; the output follows in the spool GC's bounded batches (STORAGE.md § 7.2). 409 `{ error: { code: "CHANNEL_STARTING", message } }` while a SPAWN or a restart is starting it again (§ 4.4) |
 | DELETE | `/api/channels/dead` | ● | Remove all dead channels, or a host's with `{ host_id }` → `{ ok: true, purged, purged_ids }`: the count and the ids of the channels the hub deleted, chosen when it handled the request; a client removes exactly those. A dead channel a SPAWN or a restart is starting again is left out (§ 4.4). Their output as above |
+
+#### SSH Ports
+
+Authenticated routes under `/api/hosts/:id/ssh-ports` manage local TCP forwarding
+for one saved SSH host.
+
+| Method | Suffix | Result |
+|---|---|---|
+| GET | none | 200, array of rule views |
+| POST | none | 201, new rule view |
+| PATCH | `/:ruleId` | 200, updated rule view |
+| DELETE | `/:ruleId` | 204 |
+| POST | `/:ruleId/test` | 200, dated TCP result |
+
+POST requires `local_port`, `remote_host`, `remote_port`, and `enabled`.
+PATCH updates a nonempty subset of those fields. Both port numbers are integers
+in 1–65535. A rule view adds `id` and `status`, which is `disabled`, `waiting`,
+`reconnect_required`, `starting`, `listening`, `port_in_use`, or `listen_failed`.
+A route awaiting explicit renewal reports `reconnect_required` regardless of the
+saved enable choice. Invalid fields return 400, an absent host or rule returns
+404, a Local host returns 409, and a port claimed by another enabled rule returns
+409 with `SSH_PORT_CLAIMED`. The hub binds only to `127.0.0.1`.
+
+The terminal's Reconnect banner sends `resume_terminal: true` in the
+`POST /api/hosts/:id/connect` body when it needs to connect a disconnected
+host before attaching. This preserves the saved forwarding authority.
+`resume_terminal` is optional and must be a boolean when supplied.
+
+Test accepts an empty JSON object or a request without a body and Content-Type.
+Its response has `result` (`connected`, `failed`, or `unavailable`),
+`checked_at` as a UTC ISO timestamp, and an optional `diagnostic`.
+Diagnostics include `forwarding_denied`, `destination_failed`, `timeout`,
+`busy`, `other`, `stale`, and `reconnect_required`. Test uses the saved remote
+destination. A result from a retired transport or edited rule reports `stale`
+when the rule still exists. Listening status measures the local bind. A test
+measures opening one TCP channel to the destination.
+
+When a saved route edit interrupts listening ports, the hub sends one
+`ERROR` message with code `SSH_PORTS_ROUTE_CHANGED` and the affected
+`hostId` to connected windows for the route-change notice.
 
 #### Host Files
 

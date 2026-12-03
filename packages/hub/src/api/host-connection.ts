@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { HostConnectionOutcome, SessionManager } from "../session/session-manager.js";
 import type { MetaDAL } from "../storage/meta.js";
 import type { AnnounceHostsChange } from "./hosts-changed.js";
+import { registerSshPortRoutes } from "./ssh-ports.js";
 
 /** What a connect, reconnect or disconnect request asks for (#648). */
 export interface HostConnectionRequest {
@@ -159,10 +160,12 @@ export function registerHostConnectionRoutes(
 	sessionManager: Pick<
 		SessionManager,
 		"connectHost" | "reconnectHost" | "disconnectHost" | "stopKeepingAgent"
-	>,
+	> &
+		Partial<Pick<SessionManager, "sshPorts">>,
 	/** Stop keeping an agent stores No on the host: every client hears of it (#783). */
 	announce: AnnounceHostsChange = () => {},
 ): void {
+	if (sessionManager.sshPorts) registerSshPortRoutes(server, metaDal, sessionManager.sshPorts);
 	server.post<{ Params: { id: string }; Body: unknown }>(
 		"/api/hosts/:id/agent/stop-keeping",
 		async (request, reply) => {
@@ -204,8 +207,17 @@ export function registerHostConnectionRoutes(
 			act: (hostId, request, body) => {
 				const daemonOnly = readDaemonOnly(body);
 				if (typeof daemonOnly !== "boolean") return daemonOnly;
+				const resumeTerminal = (body as { resume_terminal?: unknown } | null)?.resume_terminal;
+				if (resumeTerminal !== undefined && typeof resumeTerminal !== "boolean") {
+					return { error: "resume_terminal must be true or false." };
+				}
 				return sessionManager.connectHost(hostId, {
 					...(request.clientId !== undefined && { clientId: request.clientId }),
+					...(sessionManager.sshPorts &&
+						!daemonOnly &&
+						!resumeTerminal && {
+							authorizeSshPorts: true,
+						}),
 					...(daemonOnly && {
 						daemonOnly: true,
 						// Yes stored once its daemon answered: every window reads it again.

@@ -8,6 +8,7 @@ import {
 	DEFAULT_FILES_SORT,
 	type FilesSort,
 	type LiveCwd,
+	type PanelLiveCwd,
 	type PanelShowing,
 	panelShowing,
 	type ReaderChoice,
@@ -58,7 +59,17 @@ export interface TerminalFiles {
 	readonly following: boolean;
 	/** The folder browsed while not following; null for where the panel opens. */
 	readonly path: string | null;
+	/**
+	 * While the terminal shows another host: the folder reported there, or null for the hub's
+	 * opening folder. It never changes the remembered Follow preference by itself (#1196).
+	 */
+	readonly aside?: string | null;
 }
+
+/** Stored state may have only an automatic aside, before a profile supplies its Follow default. */
+type RememberedTerminalFiles = Omit<TerminalFiles, "following"> & {
+	readonly following?: boolean;
+};
 
 function read(key: string): string | null {
 	try {
@@ -77,15 +88,23 @@ function write(key: string, value: string | null): void {
 	}
 }
 
-function readTerminals(): Record<string, TerminalFiles> {
+function readTerminals(): Record<string, RememberedTerminalFiles> {
 	try {
 		const parsed: unknown = JSON.parse(read(STORAGE.terminals) ?? "{}");
 		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-		const out: Record<string, TerminalFiles> = {};
+		const out: Record<string, RememberedTerminalFiles> = {};
 		for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-			const { following, path } = (value ?? {}) as { following?: unknown; path?: unknown };
-			if (typeof following !== "boolean") continue;
-			out[id] = { following, path: typeof path === "string" ? path : null };
+			const { following, path, aside } = (value ?? {}) as {
+				following?: unknown;
+				path?: unknown;
+				aside?: unknown;
+			};
+			if (typeof following !== "boolean" && typeof aside !== "string" && aside !== null) continue;
+			out[id] = {
+				...(typeof following === "boolean" && { following }),
+				path: typeof path === "string" ? path : null,
+				...((typeof aside === "string" || aside === null) && { aside }),
+			};
 		}
 		return out;
 	} catch {
@@ -373,9 +392,9 @@ export const useFilesPanelStore = defineStore("filesPanel", () => {
 
 	// ─── Following, and the folder browsed, per terminal ─────────────────
 
-	const terminals = ref<Record<string, TerminalFiles>>(readTerminals());
+	const terminals = ref<Record<string, RememberedTerminalFiles>>(readTerminals());
 
-	function remember(channelId: string, state: TerminalFiles): void {
+	function remember(channelId: string, state: RememberedTerminalFiles): void {
 		const next = { ...terminals.value };
 		// The latest last: the oldest are the first to go.
 		delete next[channelId];
@@ -391,12 +410,15 @@ export const useFilesPanelStore = defineStore("filesPanel", () => {
 	 * setting says to (`transfer_follow_cwd`), at the folder it opens at.
 	 */
 	function terminalFiles(channelId: string, followByDefault: boolean): TerminalFiles {
-		return terminals.value[channelId] ?? { following: followByDefault, path: null };
+		const state = terminals.value[channelId];
+		if (state === undefined) return { following: followByDefault, path: null };
+		return { ...state, following: state.following ?? followByDefault };
 	}
 
 	/**
-	 * Browse a folder: following pauses, the folder is remembered for the terminal. With
-	 * `keepFollowing`, the preference stays on (Follow is disabled for the terminal for now, #1196).
+	 * Browse a folder manually: following pauses, the folder is remembered, and an automatic
+	 * remote path no longer stands in the way. With `keepFollowing`, the preference stays on
+	 * while Follow is disabled because the program cannot report a directory (#1196).
 	 */
 	function browse(channelId: string, path: string, keepFollowing = false): void {
 		remember(channelId, { following: keepFollowing, path });
@@ -404,30 +426,78 @@ export const useFilesPanelStore = defineStore("filesPanel", () => {
 
 	/** Follow the terminal's directory again: the toggle, or "Go there". */
 	function follow(channelId: string): void {
-		remember(channelId, { following: true, path: null });
+		const aside = terminals.value[channelId]?.aside;
+		remember(channelId, { following: true, path: null, ...(aside !== undefined && { aside }) });
+	}
+
+	/**
+	 * An automatic report from another host can open a fallback while keeping the Follow
+	 * preference. A manually chosen folder remains in view. Null means the hub's opening folder.
+	 */
+	function browseAside(channelId: string, path: string): void {
+		const state = terminals.value[channelId];
+		if (state !== undefined && state.path !== null) return;
+		remember(channelId, {
+			...(state?.following !== undefined && { following: state.following }),
+			path: state?.path ?? null,
+			aside: path === "" ? null : path,
+		});
+	}
+
+	/**
+	 * Clear an automatic aside. A missing path also discards the remembered browsing path, so the
+	 * configured fallback stands and Retry cannot ask for the same missing folder again.
+	 */
+	function resolveAside(channelId: string, missing = false): void {
+		const state = terminals.value[channelId];
+		if (state?.aside === undefined && !missing) return;
+		remember(channelId, {
+			...(missing
+				? { following: false }
+				: state?.following !== undefined && { following: state.following }),
+			path: missing ? null : (state?.path ?? null),
+		});
 	}
 
 	// ─── The terminals' live directories (#834) ──────────────────────────
 
-	const liveCwds = ref<ReadonlyMap<string, LiveCwd>>(new Map());
+	const liveCwds = ref<ReadonlyMap<string, PanelLiveCwd>>(new Map());
 
-	function setLiveCwd(channelId: string, live: LiveCwd | null): void {
+	function setLiveCwd(channelId: string, live: PanelLiveCwd | null): void {
 		const next = new Map(liveCwds.value);
 		if (live === null) next.delete(channelId);
 		else next.set(channelId, live);
 		liveCwds.value = next;
 	}
 
-	function liveCwdFor(channelId: string | null): LiveCwd | undefined {
+	function liveCwdFor(channelId: string | null): PanelLiveCwd | undefined {
 		return channelId === null ? undefined : liveCwds.value.get(channelId);
 	}
 
-	/** CWD_CHANGE, or ATTACH_OK and a STATE_SYNC entry carrying one: what they say of a terminal. */
-	function takeCwd(fields: Readonly<Record<string, unknown>>): void {
+	function takeCwd(fields: Readonly<Record<string, unknown>>, change = true): void {
 		const channelId = fields.channelId;
 		if (typeof channelId !== "string") return;
 		const live = liveCwdOf(fields);
-		if (live !== null) setLiveCwd(channelId, live);
+		if (live === null) return;
+		const before = liveCwds.value.get(channelId);
+		// A resync can omit the host while the remote session still runs. A real change that omits
+		// it is instead the terminal's first report back on its own host.
+		if (!change && live.cwd === null && live.otherHost === undefined) {
+			const host = before?.otherHost;
+			if (host !== undefined) {
+				setLiveCwd(channelId, { ...live, otherHost: host });
+				browseAside(channelId, live.cwd ?? "");
+				return;
+			}
+		}
+		const previousHost = before?.otherHost ?? before?.remote?.host;
+		const back = live.otherHost === undefined && previousHost !== undefined;
+		// A resync may carry the local directory the remote session left behind. Keep that marker
+		// across repeated snapshots; only a real CWD_CHANGE proves a new local report.
+		const next = back && !change ? { ...live, remote: { host: previousHost ?? "" } } : live;
+		setLiveCwd(channelId, next);
+		if (live.otherHost !== undefined) browseAside(channelId, live.cwd ?? "");
+		else if (back) resolveAside(channelId);
 	}
 
 	/** A terminal that ended has no directory any more. */
@@ -506,6 +576,8 @@ export const useFilesPanelStore = defineStore("filesPanel", () => {
 		terminals,
 		terminalFiles,
 		browse,
+		browseAside,
+		resolveAside,
 		follow,
 		liveCwds,
 		setLiveCwd,

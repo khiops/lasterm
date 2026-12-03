@@ -1,7 +1,14 @@
 <template>
 	<Teleport to="body">
 		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
-			<div class="dialog-content host-modal">
+			<div
+				ref="dialogEl"
+				class="dialog-content host-modal"
+				role="dialog"
+				aria-modal="true"
+				:aria-label="editHost ? 'Edit Host' : 'Add Host'"
+				@keydown="onKeydown"
+			>
 				<div class="dialog-header">
 					<h3 class="dialog-title">
 						{{ editHost ? "Edit Host" : "Add Host" }}
@@ -635,6 +642,7 @@
 import { computed, ref, watch, type PropType } from "vue";
 import { type Host, isPlainObject, parseJumpSpec, type VisualProfile } from "@lasterm/shared";
 import { useHostForm } from "../composables/useHostForm.js";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { getHostColor } from "../composables/useHostIcon.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { readableForeground } from "../stores/theme.js";
@@ -657,6 +665,14 @@ const emit = defineEmits<{
 	saved: [host: Host];
 	"batch-import": [];
 }>();
+
+const dialogEl = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
+	open: () => props.visible,
+	root: dialogEl,
+	close: () => emit("close"),
+});
 
 const hostsStore = useHostsStore();
 

@@ -11,7 +11,7 @@ import { sshAddress, targetRoute } from "../ssh-route.js";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type net from "node:net";
+import net from "node:net";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -132,6 +132,10 @@ interface MockHost {
 	connections: number;
 	disconnections: number;
 	authentications: number;
+	tcpDestinations: Array<{ host: string; port: number }>;
+	holdingStreamClosed: boolean;
+	/** The one SSH destination this server carries while acting as a bastion. */
+	proxyTarget?: { host: string; port: number };
 	holdsAuthentication: boolean;
 	releaseAuthentication: (() => void) | null;
 	/** Times its daemon's socket was reached. */
@@ -171,6 +175,8 @@ interface MockHost {
 	acknowledgesStop: boolean;
 	/** With `acknowledgesStop`: the link drops after STOP, before any STOP_ACCEPTED. */
 	dropsOnStop: boolean;
+	/** Another hub starts a terminal after the empty inventory, so the daemon refuses STOP. */
+	refusesStopForOtherHub: boolean;
 	/** Its daemon refuses this hub's AUTH (#701). */
 	refusesAuth: boolean;
 	/** Its daemon's list waits for `releaseList` (#701). */
@@ -306,6 +312,19 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 			}
 			if (msg.type === "STOP" && remote) {
 				remote.stops.push(msg.force === true);
+				if (remote.refusesStopForOtherHub) {
+					stream.write(
+						Buffer.from(
+							encodeFrame({
+								type: "ERROR",
+								code: "OTHER_HUBS_HOLD_CHANNELS",
+								message: "other hubs hold channels here",
+								otherOwnerChannels: 1,
+							}),
+						),
+					);
+					continue;
+				}
 				if (remote.acknowledgesStop && !remote.dropsOnStop) {
 					stream.write(Buffer.from(encodeFrame({ type: "STOP_ACCEPTED" })));
 				}
@@ -427,6 +446,8 @@ function mockHost(
 		connections: 0,
 		disconnections: 0,
 		authentications: 0,
+		tcpDestinations: [],
+		holdingStreamClosed: false,
 		holdsAuthentication: false,
 		releaseAuthentication: null,
 		socketOpens: 0,
@@ -445,6 +466,7 @@ function mockHost(
 		daemonSocket: "running",
 		acknowledgesStop: false,
 		dropsOnStop: false,
+		refusesStopForOtherHub: false,
 		refusesAuth: false,
 		holdsList: false,
 		releaseList: () => {},
@@ -565,6 +587,45 @@ function mockHost(
 			else ctx.accept();
 		});
 		conn.on("ready", () => {
+			conn.on("tcpip", (accept, reject, info) => {
+				result.tcpDestinations.push({ host: info.destIP, port: info.destPort });
+				if (result.proxyTarget) {
+					if (
+						info.destIP !== result.proxyTarget.host ||
+						info.destPort !== result.proxyTarget.port
+					) {
+						reject();
+						return;
+					}
+					const stream = accept();
+					const target = net.createConnection(result.proxyTarget.port, "127.0.0.1");
+					stream.on("error", () => target.destroy());
+					target.on("error", () => stream.destroy());
+					stream.once("close", () => target.destroy());
+					target.once("close", () => stream.destroy());
+					stream.pipe(target).pipe(stream);
+					return;
+				}
+				if (info.destIP === "holding.example" && info.destPort === 5522) {
+					const stream = accept();
+					stream.once("close", () => {
+						result.holdingStreamClosed = true;
+					});
+					stream.write("holding the TCP connection open");
+					stream.resume();
+					return;
+				}
+				if (info.destIP !== "service.example" || info.destPort !== 5522) {
+					reject();
+					return;
+				}
+				const stream = accept();
+				let request = "";
+				stream.on("data", (chunk: Buffer) => {
+					request += chunk.toString();
+				});
+				stream.on("end", () => stream.end(`service: ${request}`));
+			});
 			conn.on("session", (accept) => {
 				const session = accept();
 				// An ordinary OpenSSH host: it offers the SFTP the hub asks about once connected (#722).
@@ -867,6 +928,739 @@ async function connected(h: Harness): Promise<SshAgent> {
 	if (agent === undefined) throw new Error("no agent after connecting");
 	return agent;
 }
+
+async function unusedLoopbackPort(): Promise<number> {
+	const address = net.createServer();
+	address.listen(0, "127.0.0.1");
+	await once(address, "listening");
+	const port = (address.address() as net.AddressInfo).port;
+	await new Promise<void>((resolve) => address.close(() => resolve()));
+	return port;
+}
+
+function sshPortsApi(h: Harness) {
+	const api = Fastify({ logger: false });
+	cleanups.push(() => api.close());
+	registerHostConnectionRoutes(api, h.metaDal, h.sm);
+	registerHostRoutes(api, h.metaDal, h.sm);
+	const host = `/api/hosts/${h.host.id}`;
+	return { api, host, url: `${host}/ssh-ports` };
+}
+
+it("forwards an enabled SSH port over the existing connection", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	await connected(h);
+	const originalConnections = h.remote.connections;
+	const { api, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode, created.body).toBe(201);
+	let status = await api.inject({ method: "GET", url });
+	for (let attempt = 0; status.json()[0]?.status !== "listening" && attempt < 20; attempt++) {
+		await delay(25);
+		status = await api.inject({ method: "GET", url });
+	}
+	expect(status.json()[0]).toMatchObject({ status: "listening", local_port: port });
+	for (const request of ["one", "two"]) {
+		const socket = net.createConnection({ host: "127.0.0.1", port, allowHalfOpen: true });
+		try {
+			await once(socket, "connect");
+			socket.end(request);
+			const chunks: Buffer[] = [];
+			for await (const chunk of socket) chunks.push(chunk as Buffer);
+			expect(Buffer.concat(chunks).toString()).toBe(`service: ${request}`);
+		} finally {
+			socket.destroy();
+		}
+	}
+	const { id } = created.json<{ id: string }>();
+	const nextPort = await unusedLoopbackPort();
+	const edited = await api.inject({
+		method: "PATCH",
+		url: `${url}/${id}`,
+		payload: { local_port: nextPort },
+	});
+	expect(edited.statusCode, edited.body).toBe(200);
+	expect(edited.json()).toMatchObject({ id, local_port: nextPort, status: "starting" });
+	await vi.waitFor(async () => {
+		const listing = await api.inject({ method: "GET", url });
+		expect(listing.json()[0]).toMatchObject({ id, local_port: nextPort, status: "listening" });
+	});
+	const moved = net.createConnection({ host: "127.0.0.1", port: nextPort, allowHalfOpen: true });
+	try {
+		await once(moved, "connect");
+		moved.end("after the port change");
+		const chunks: Buffer[] = [];
+		for await (const chunk of moved) chunks.push(chunk as Buffer);
+		expect(Buffer.concat(chunks).toString()).toBe("service: after the port change");
+	} finally {
+		moved.destroy();
+	}
+	const retired = net.createConnection(port, "127.0.0.1");
+	try {
+		await expect(once(retired, "connect")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+	} finally {
+		retired.destroy();
+	}
+	expect(h.remote.connections).toBe(originalConnections);
+});
+
+it("forwards a saved port on the final SSH host through its bastion", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const bastion = await mockHost(false);
+	cleanups.push(() => bastion.close());
+	bastion.proxyTarget = { host: "127.0.0.1", port: h.remote.port };
+	const jump = h.metaDal.createHost({
+		type: "ssh",
+		label: "Bastion",
+		sshHost: "127.0.0.1",
+		sshPort: bastion.port,
+		sshAuth: "key",
+		sshKeyPath: CLIENT_KEY_PATH,
+	});
+	h.metaDal.updateHostFingerprint(
+		jump.id,
+		HOST_FINGERPRINT,
+		targetRoute(jump, (id) => sshAddress(h.metaDal.getHost(id))),
+	);
+	h.metaDal.updateHost(h.host.id, { sshProxyHostId: jump.id });
+	const routedHost = h.metaDal.getHost(h.host.id);
+	if (!routedHost) throw new Error("Missing target host");
+	h.metaDal.updateHostFingerprint(
+		routedHost.id,
+		HOST_FINGERPRINT,
+		targetRoute(routedHost, (id) => sshAddress(h.metaDal.getHost(id))),
+	);
+	const { api, host, url } = sshPortsApi(h);
+	expect((await api.inject({ method: "POST", url: `${host}/connect` })).statusCode).toBe(202);
+	await until(
+		"the SSH connection through the bastion is accepted",
+		() => agentOf(h) !== undefined && !h.ctx.acquisitions.has(h.host.id),
+	);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	await vi.waitFor(async () => {
+		const view = await api.inject({ method: "GET", url });
+		expect(view.json()[0]?.status).toBe("listening");
+	});
+	const socket = net.createConnection({ host: "127.0.0.1", port, allowHalfOpen: true });
+	try {
+		await once(socket, "connect");
+		socket.end("through the bastion");
+		const reply = await (async () => {
+			const chunks: Buffer[] = [];
+			for await (const chunk of socket) chunks.push(chunk as Buffer);
+			return Buffer.concat(chunks).toString();
+		})().then(
+			(data) => ({ data }),
+			(error: unknown) => ({ error }),
+		);
+		expect(bastion.tcpDestinations).toEqual([{ host: "127.0.0.1", port: h.remote.port }]);
+		expect(h.remote.tcpDestinations).toEqual([{ host: "service.example", port: 5522 }]);
+		expect(reply).toEqual({ data: "service: through the bastion" });
+	} finally {
+		socket.destroy();
+	}
+	expect(bastion.connections).toBe(1);
+	expect(h.remote.connections).toBe(1);
+});
+
+it("closes a live forwarded flow and frees its port while the hub shuts down", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const agent = await connected(h);
+	const { api, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "holding.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	await vi.waitFor(async () => {
+		const view = await api.inject({ method: "GET", url });
+		expect(view.json()[0]?.status).toBe("listening");
+	});
+	const socket = net.createConnection(port, "127.0.0.1");
+	let localClosed = false;
+	socket.once("close", () => {
+		localClosed = true;
+	});
+	const close = agent.close.bind(agent);
+	let allowClose!: () => void;
+	const holdClose = new Promise<void>((resolve) => {
+		allowClose = resolve;
+	});
+	let channelClosedAtTeardown: boolean | undefined;
+	const closingAgent = vi.spyOn(agent, "close").mockImplementation(async () => {
+		channelClosedAtTeardown = h.remote.holdingStreamClosed;
+		await holdClose;
+		await close();
+	});
+	let shutdown: Promise<void> | undefined;
+	try {
+		const [data] = await once(socket, "data");
+		expect(String(data)).toBe("holding the TCP connection open");
+		expect(localClosed).toBe(false);
+		expect(h.remote.holdingStreamClosed).toBe(false);
+		h.sm.beginQuit();
+		shutdown = h.sm.shutdown();
+		await until("shutdown reaches SSH teardown", () => closingAgent.mock.calls.length > 0);
+		expect(channelClosedAtTeardown).toBe(true);
+		expect(agent.connected).toBe(true);
+		await until(
+			"the TCP client closes while the SSH transport is still alive",
+			() => localClosed,
+			1_000,
+		);
+		await until(
+			"the service channel closes before SSH teardown",
+			() => h.remote.holdingStreamClosed,
+			1_000,
+		);
+		const replacement = net.createServer();
+		try {
+			replacement.listen(port, "127.0.0.1");
+			await once(replacement, "listening");
+		} finally {
+			await new Promise<void>((resolve) => replacement.close(() => resolve()));
+		}
+	} finally {
+		socket.destroy();
+		allowClose();
+		await shutdown;
+		closingAgent.mockRestore();
+	}
+});
+
+it("keeps a forwarded response queued on the local socket when the SSH channel closes", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	await connected(h);
+	const { api, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const saved = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(saved.statusCode).toBe(201);
+	let view = await api.inject({ method: "GET", url });
+	for (let attempt = 0; view.json()[0]?.status === "starting" && attempt < 20; attempt++) {
+		await delay(25);
+		view = await api.inject({ method: "GET", url });
+	}
+	expect(view.json()[0]?.status).toBe("listening");
+	const write = net.Socket.prototype._write;
+	let queuedWrite: (() => void) | undefined;
+	let forwardingSocket: net.Socket | undefined;
+	const slowLocalWrite = vi.spyOn(net.Socket.prototype, "_write").mockImplementation(function (
+		this: net.Socket,
+		chunk,
+		encoding,
+		callback,
+	) {
+		if (this.localPort === port) {
+			forwardingSocket = this;
+			queuedWrite = () => write.call(this, chunk, encoding, callback);
+			return;
+		}
+		write.call(this, chunk, encoding, callback);
+	});
+	const socket = net.createConnection({ host: "127.0.0.1", port, allowHalfOpen: true });
+	try {
+		await once(socket, "connect");
+		socket.end("pending local write");
+		await until("the forwarded data is waiting to be written", () => queuedWrite !== undefined);
+		await until(
+			"the SSH channel ended with a local write pending",
+			() => forwardingSocket?.writableEnded === true || forwardingSocket?.destroyed === true,
+		);
+		queuedWrite?.();
+		const chunks: Buffer[] = [];
+		for await (const chunk of socket) chunks.push(chunk as Buffer);
+		expect(Buffer.concat(chunks).toString()).toBe("service: pending local write");
+	} finally {
+		slowLocalWrite.mockRestore();
+		socket.destroy();
+	}
+});
+
+it("keeps SSH ports available if an older daemon refuses automatic retirement", async () => {
+	const h = await hubWith({ daemon: true, os: "linux" });
+	h.remote.agentVersion = "0.25.0";
+	h.remote.acknowledgesStop = true;
+	h.remote.refusesStopForOtherHub = true;
+	const { api, url } = sshPortsApi(h);
+	const agent = await connected(h);
+	await until("the hub asks the older daemon to stop", () => h.remote.stops.length > 0);
+	const terminal = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+	expect(terminal).not.toBeNull();
+	expect(agentOf(h)).toBe(agent);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	let response = await api.inject({ method: "GET", url });
+	for (let attempt = 0; response.json()[0]?.status === "starting" && attempt < 20; attempt++) {
+		await delay(25);
+		response = await api.inject({ method: "GET", url });
+	}
+	expect(response.json()[0]).toMatchObject({
+		enabled: true,
+		status: "listening",
+		local_port: port,
+	});
+	const socket = net.createConnection({ host: "127.0.0.1", port, allowHalfOpen: true });
+	try {
+		await once(socket, "connect");
+		socket.end("after retirement refusal");
+		const chunks: Buffer[] = [];
+		for await (const chunk of socket) chunks.push(chunk as Buffer);
+		expect(Buffer.concat(chunks).toString()).toBe("service: after retirement refusal");
+	} finally {
+		socket.destroy();
+	}
+});
+
+it("restores enabled ports with their SSH session", { timeout: 15_000 }, async () => {
+	const h = await hubWith({ daemon: false, os: "linux", windowId: generateId() });
+	const { api, host, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode, created.body).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	const status = async (value: string) => {
+		const response = await api.inject({ method: "GET", url });
+		expect(response.json()).toEqual([
+			expect.objectContaining({ id, local_port: port, status: value }),
+		]);
+	};
+	const waitFor = (value: string) => vi.waitFor(() => status(value), { timeout: 6_000 });
+	const notices = () =>
+		h.heard.filter((msg) => "code" in msg && msg.code === "SSH_PORTS_ROUTE_CHANGED");
+	await status("waiting");
+	const original = await connected(h);
+	await waitFor("listening");
+	const open = net.createConnection(port, "127.0.0.1");
+	try {
+		await once(open, "connect");
+		const ended = once(open, "close");
+		open.resume();
+		h.remote.dropLinks();
+		await ended;
+		await until("automatic SSH reconnect adopts another agent", () => {
+			const agent = agentOf(h);
+			return agent !== undefined && agent !== original;
+		});
+		await waitFor("listening");
+	} finally {
+		open.destroy();
+	}
+	expect(notices()).toEqual([]);
+
+	const renamed = await api.inject({ method: "PUT", url: host, payload: { label: "Renamed" } });
+	expect(renamed.statusCode).toBe(200);
+	await status("listening");
+	const beforeEdit = net.createConnection(port, "127.0.0.1");
+	cleanups.push(() => {
+		beforeEdit.destroy();
+	});
+	await once(beforeEdit, "connect");
+	beforeEdit.resume();
+	const routeClosed = once(beforeEdit, "close");
+	const updated = await api.inject({
+		method: "PUT",
+		url: host,
+		payload: { ssh_user: "other-account" },
+	});
+	expect(updated.statusCode, updated.body).toBe(200);
+	await routeClosed;
+	await status("reconnect_required");
+	expect(notices()).toHaveLength(1);
+	const oldAgent = agentOf(h);
+	h.remote.dropLinks();
+	await until("the automatic transport changes account", () => {
+		const agent = agentOf(h);
+		return (
+			agent !== undefined &&
+			agent !== oldAgent &&
+			agent.authenticatedPeer?.username === "other-account"
+		);
+	});
+	await status("reconnect_required");
+	const probe = await api.inject({ method: "POST", url: `${url}/${id}/test` });
+	expect(probe.json()).toMatchObject({ result: "unavailable", diagnostic: "reconnect_required" });
+	const alreadyConnected = await api.inject({ method: "POST", url: `${host}/connect` });
+	expect(alreadyConnected.statusCode).toBe(200);
+	await status("reconnect_required");
+	expect(notices()).toHaveLength(1);
+	const connection = await api.inject({
+		method: "POST",
+		url: `${host}/reconnect`,
+		payload: { client_id: h.window.id },
+	});
+	expect(connection.statusCode, connection.body).toBe(202);
+	await waitFor("listening");
+	expect(notices()).toHaveLength(1);
+	const stopped = await api.inject({
+		method: "PATCH",
+		url: `${url}/${id}`,
+		payload: { enabled: false },
+	});
+	expect(stopped.json()).toMatchObject({ enabled: false, status: "disabled" });
+	await status("disabled");
+});
+
+it("keeps the previous forwarding authority when reconnecting from a terminal", async () => {
+	const h = await hubWith({ daemon: false, os: "linux", windowId: generateId() });
+	await connected(h);
+	const { api, host, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const saved = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(saved.statusCode, saved.body).toBe(201);
+	const expectPort = async (status: string) => {
+		const response = await api.inject({ method: "GET", url });
+		expect(response.json()[0]).toMatchObject({ local_port: port, enabled: true, status });
+	};
+	await vi.waitFor(() => expectPort("listening"));
+	const disconnected = await api.inject({ method: "POST", url: `${host}/disconnect` });
+	expect(disconnected.statusCode, disconnected.body).toBe(200);
+	await until("the original SSH connection is gone", () => agentOf(h) === undefined);
+	const edited = await api.inject({
+		method: "PUT",
+		url: host,
+		payload: { ssh_user: "changed-account" },
+	});
+	expect(edited.statusCode, edited.body).toBe(200);
+	const resumed = await api.inject({
+		method: "POST",
+		url: `${host}/connect`,
+		payload: { client_id: h.window.id, resume_terminal: true },
+	});
+	expect(resumed.statusCode, resumed.body).toBe(202);
+	await until(
+		"the terminal reconnect obtains its SSH transport",
+		() => agentOf(h)?.authenticatedPeer?.username === "changed-account",
+	);
+	await expectPort("reconnect_required");
+	const accepted = await api.inject({
+		method: "POST",
+		url: `${host}/reconnect`,
+		payload: { client_id: h.window.id },
+	});
+	expect(accepted.statusCode, accepted.body).toBe(202);
+	await vi.waitFor(() => expectPort("listening"));
+});
+
+it("keeps ports suspended when a Connect retry uses a route saved after the request", async () => {
+	const h = await hubWith({ daemon: false, os: "linux", windowId: generateId() });
+	const { api, host, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	const saveAccount = (ssh_user: string) =>
+		api.inject({ method: "PUT", url: host, payload: { ssh_user } });
+	expect((await saveAccount("requested-account")).statusCode).toBe(200);
+	const connector = h.sm as unknown as {
+		_connectSshAgent(hostId: string, host: Host, ...args: unknown[]): Promise<unknown>;
+	};
+	const dial = connector._connectSshAgent.bind(h.sm);
+	let entered!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	let retry!: () => void;
+	const allowRetry = new Promise<void>((resolve) => {
+		retry = resolve;
+	});
+	// Simulate the retry's new route resolution after a paused binary approval.
+	// The transport itself still connects to a real SSH server.
+	const paused = vi
+		.spyOn(connector, "_connectSshAgent")
+		.mockImplementationOnce(async (hostId, _, ...args) => {
+			entered();
+			await allowRetry;
+			const latest = h.metaDal.getHost(hostId);
+			if (!latest) throw new Error("Host disappeared during the simulated retry");
+			return dial(hostId, latest, ...args);
+		});
+	try {
+		const answer = await api.inject({
+			method: "POST",
+			url: `${host}/connect`,
+			payload: { client_id: h.window.id },
+		});
+		expect(answer.statusCode, answer.body).toBe(202);
+		await reached;
+		expect((await saveAccount("retried-account")).statusCode).toBe(200);
+	} finally {
+		retry();
+		paused.mockRestore();
+	}
+	await until(
+		"the retried SSH connection is accepted",
+		() =>
+			!h.ctx.acquisitions.has(h.host.id) &&
+			agentOf(h)?.authenticatedPeer?.username === "retried-account",
+	);
+	const pending = await api.inject({ method: "GET", url });
+	expect(pending.json()[0]).toMatchObject({ enabled: true, status: "reconnect_required" });
+	const refused = await api.inject({ method: "POST", url: `${url}/${id}/test` });
+	expect(refused.json()).toMatchObject({ result: "unavailable", diagnostic: "reconnect_required" });
+});
+
+it("tests the saved SSH destination without changing the listener", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const { api, url } = sshPortsApi(h);
+	const local_port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port, remote_host: "service.example", remote_port: 5522, enabled: false },
+	});
+	expect(created.statusCode).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	const test = () => api.inject({ method: "POST", url: `${url}/${id}/test` });
+	expect((await test()).json()).toMatchObject({ result: "unavailable" });
+	await connected(h);
+	expect((await test()).json()).toMatchObject({
+		result: "connected",
+		checked_at: expect.any(String),
+	});
+	const changed = await api.inject({
+		method: "PATCH",
+		url: `${url}/${id}`,
+		payload: { remote_port: 5523 },
+	});
+	expect(changed.json()).toMatchObject({
+		id,
+		status: "disabled",
+		enabled: false,
+		remote_port: 5523,
+	});
+	expect((await test()).json()).toMatchObject({
+		result: "failed",
+		diagnostic: "destination_failed",
+	});
+	expect((await api.inject({ method: "GET", url })).json()).toEqual([
+		expect.objectContaining({ id, status: "disabled", enabled: false }),
+	]);
+});
+
+it("keeps an enabled SSH port waiting while daemon authentication is unresolved", async () => {
+	const h = await hubWith({ daemon: true, stored: true, os: "linux", windowId: generateId() });
+	h.remote.holdsList = true;
+	const { api, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	const connect = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+	if (connect.kind !== "connecting") throw new Error(connect.kind);
+	await until("the daemon inventory is pending", () => h.remote.listStream !== null);
+	try {
+		const pending = await api.inject({ method: "GET", url });
+		expect(pending.json()[0]).toMatchObject({ status: "waiting" });
+		const test = await api.inject({ method: "POST", url: `${url}/${id}/test` });
+		expect(test.json()).toMatchObject({ result: "unavailable" });
+		const local = net.createConnection(port, "127.0.0.1");
+		await expect(once(local, "connect")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+	} finally {
+		h.remote.refusesAuth = true;
+		h.remote.releaseList();
+	}
+	await expect(connect.done).resolves.toBe(false);
+	expect((await api.inject({ method: "GET", url })).json()[0]).toMatchObject({ status: "waiting" });
+});
+
+it("refuses invalid or cross-host SSH port requests", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const { api, url } = sshPortsApi(h);
+	const other = h.metaDal.createHost({ type: "ssh", label: "Other", sshHost: "example.com" });
+	const local = h.metaDal.createHost({ type: "local", label: "Local" });
+	const ports = { local_port: 5522, remote_host: "::1", remote_port: 443, enabled: true };
+	const created = await api.inject({ method: "POST", url, payload: ports });
+	expect(created.statusCode).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	const detail = `${url}/${id}`;
+	for (const bad of [
+		{ local_port: "5522" },
+		{ remote_port: 65536 },
+		{ remote_port: 0.1 },
+		{ remote_host: "service:3000" },
+		{ remote_host: "user@service" },
+		{ bind: "0.0.0.0" },
+		{},
+	]) {
+		const result = await api.inject({ method: "PATCH", url: detail, payload: bad });
+		expect(result.statusCode, result.body).toBe(400);
+	}
+	const override = await api.inject({
+		method: "POST",
+		url: `${detail}/test`,
+		payload: { remote_host: "elsewhere" },
+	});
+	expect(override.statusCode).toBe(400);
+	const foreign = await api.inject({
+		method: "DELETE",
+		url: `/api/hosts/${other.id}/ssh-ports/${id}`,
+	});
+	expect(foreign.statusCode).toBe(404);
+	const wrongType = await api.inject({
+		method: "POST",
+		url: `/api/hosts/${local.id}/ssh-ports/${id}/test`,
+	});
+	expect(wrongType.statusCode).toBe(409);
+	const duplicate = await api.inject({
+		method: "POST",
+		url: `/api/hosts/${other.id}/ssh-ports`,
+		payload: ports,
+	});
+	expect(duplicate.json()).toMatchObject({ error: { code: "SSH_PORT_CLAIMED" } });
+	expect((await api.inject({ method: "GET", url })).json()).toEqual([
+		{ id, ...ports, status: "waiting" },
+	]);
+	expect(h.remote.connections).toBe(0);
+});
+
+it("keeps a still-owned SSH transport eligible after restoring a host converted to Local", async () => {
+	const h = await hubWith({ daemon: false, os: "linux" });
+	const agent = await connected(h);
+	const { api, host, url } = sshPortsApi(h);
+	const port = await unusedLoopbackPort();
+	const created = await api.inject({
+		method: "POST",
+		url,
+		payload: { local_port: port, remote_host: "service.example", remote_port: 5522, enabled: true },
+	});
+	expect(created.statusCode).toBe(201);
+	const { id } = created.json<{ id: string }>();
+	let view = await api.inject({ method: "GET", url });
+	for (let attempt = 0; view.json()[0]?.status === "starting" && attempt < 20; attempt++) {
+		await delay(25);
+		view = await api.inject({ method: "GET", url });
+	}
+	expect(view.json()[0]?.status).toBe("listening");
+	const local = await api.inject({
+		method: "PUT",
+		url: host,
+		payload: { type: "local", ssh_host: null, ssh_auth: null },
+	});
+	expect(local.statusCode, local.body).toBe(200);
+	expect((await api.inject({ method: "GET", url })).statusCode).toBe(409);
+	const refused = net.createConnection(port, "127.0.0.1");
+	await expect(once(refused, "connect")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+	const ssh = await api.inject({
+		method: "PUT",
+		url: host,
+		payload: {
+			type: "ssh",
+			ssh_host: h.host.sshHost,
+			ssh_port: h.host.sshPort,
+			ssh_user: h.host.sshUser,
+			ssh_auth: h.host.sshAuth,
+		},
+	});
+	expect(ssh.statusCode, ssh.body).toBe(200);
+	expect(agentOf(h)).toBe(agent);
+	expect((await api.inject({ method: "GET", url })).json()[0]).toMatchObject({
+		id,
+		enabled: false,
+		status: "disabled",
+	});
+	const probe = await api.inject({ method: "POST", url: `${url}/${id}/test` });
+	expect(probe.json()).toMatchObject({ result: "connected" });
+});
+
+it("releases an SSH port when a saved rule or host is removed", async () => {
+	const h = await hubWith({ daemon: false, os: "linux", windowId: generateId() });
+	await connected(h);
+	const { api, host, url } = sshPortsApi(h);
+	const occupied = net.createServer();
+	occupied.listen(0, "127.0.0.1");
+	await once(occupied, "listening");
+	const port = (occupied.address() as net.AddressInfo).port;
+	cleanups.push(() => {
+		if (!occupied.listening) return;
+		return new Promise<void>((resolve) => occupied.close(() => resolve()));
+	});
+	const create = () =>
+		api.inject({
+			method: "POST",
+			url,
+			payload: {
+				local_port: port,
+				remote_host: "service.example",
+				remote_port: 5522,
+				enabled: true,
+			},
+		});
+	const first = await create();
+	expect(first.statusCode).toBe(201);
+	const { id } = first.json<{ id: string }>();
+	const waitFor = (value: string) =>
+		vi.waitFor(async () => {
+			const listing = await api.inject({ method: "GET", url });
+			expect(listing.json()[0]).toMatchObject({ local_port: port, status: value });
+		});
+	await waitFor("port_in_use");
+	expect(occupied.listening).toBe(true);
+	await new Promise<void>((resolve) => occupied.close(() => resolve()));
+	const setEnabled = (enabled: boolean) =>
+		api.inject({
+			method: "PATCH",
+			url: `${url}/${id}`,
+			payload: { enabled },
+		});
+	expect((await setEnabled(false)).statusCode).toBe(200);
+	expect((await setEnabled(true)).statusCode).toBe(200);
+	await waitFor("listening");
+	expect((await api.inject({ method: "DELETE", url: `${url}/${id}` })).statusCode).toBe(204);
+	expect((await create()).statusCode).toBe(201);
+	await waitFor("listening");
+	const socket = net.createConnection(port, "127.0.0.1");
+	try {
+		await once(socket, "connect");
+		socket.resume();
+		const closed = once(socket, "close");
+		const removed = await api.inject({ method: "DELETE", url: host });
+		expect(removed.statusCode, removed.body).toBe(204);
+		await closed;
+		const refused = net.createConnection(port, "127.0.0.1");
+		await expect(once(refused, "connect")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+	} finally {
+		socket.destroy();
+	}
+});
 
 /** The fingerprint of a key different from the first mock host's. */
 function otherFingerprint(key = rsaPem()): string {

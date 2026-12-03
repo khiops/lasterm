@@ -3,11 +3,15 @@
 		<div
 			v-if="prompt"
 			class="abv-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="abv-title"
+			@keydown.stop="onKeydown"
 		>
-			<div class="abv-card">
+			<div
+				ref="dialogEl"
+				class="abv-card"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="abv-title"
+			>
 				<div class="abv-header">
 					<span class="abv-icon" aria-hidden="true">
 						<svg v-if="!changed" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -92,10 +96,25 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useAgentVerifyStore } from "../stores/agent-verify.js";
+import { useModalFocus } from "../composables/useModalFocus.js";
 
+const props = defineProps<{
+	/** Where the keyboard goes on close when what had it before is gone. */
+	fallbackFocus?: () => HTMLElement | null;
+}>();
 const store = useAgentVerifyStore();
 const prompt = computed(() => store.currentPrompt);
 const changed = computed(() => prompt.value?.mismatch === true || prompt.value?.previousSha256 !== undefined);
+const dialogEl = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
+	open: () => prompt.value ?? false,
+	root: dialogEl,
+	close: () => store.reject(prompt.value?.promptId),
+	initial: () => dialogEl.value?.querySelector<HTMLElement>(".abv-reject") ?? null,
+	inertRoot: () => dialogEl.value?.parentElement ?? null,
+	fallback: () => props.fallbackFocus?.() ?? null,
+});
 
 const copiedOld = ref(false);
 const copiedNew = ref(false);

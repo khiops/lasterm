@@ -64,6 +64,7 @@
 				<div class="ctx-sep" />
 
 				<button class="ctx-item" @click="onEdit">Edit Host</button>
+				<button class="ctx-item" data-ssh-ports @click="onSshPorts">SSH Ports…</button>
 				<button class="ctx-item" @click="onDuplicate">
 					Duplicate
 				</button>
@@ -131,6 +132,7 @@ const props = defineProps<{
 const emit = defineEmits<{
 	(e: "close"): void;
 	(e: "edit", hostId: string): void;
+	(e: "ssh-ports", hostId: string): void;
 	(e: "delete", hostId: string): void;
 	(e: "connect", hostId: string): void;
 	(e: "reconnect", hostId: string): void;
@@ -218,6 +220,11 @@ function onDelete(): void {
 	if (host.value) {
 		emit("delete", host.value.id);
 	}
+	emit("close");
+}
+
+function onSshPorts(): void {
+	if (host.value?.type === "ssh") emit("ssh-ports", host.value.id);
 	emit("close");
 }
 

@@ -104,6 +104,35 @@ describe("Tab identity", () => {
 		expect(layout.tabs.value.length).toBe(countBefore);
 	});
 
+	it("openTab behind keeps the active id when reusing or appending a tab", () => {
+		const [tabA] = openTabs("A", "B");
+		const tabB = layout.activeTab.value?.id;
+
+		expect(layout.openTab("ch-A", { activate: false })).toBe(tabA);
+		expect(layout.activeTab.value?.id).toBe(tabB);
+
+		const opened = layout.openTab("ch-C", { activate: false });
+		expect(opened).toBe(layout.findTabForChannel("ch-C"));
+		expect(layout.tabs.value).toHaveLength(3);
+		expect(layout.activeTab.value?.id).toBe(tabB);
+	});
+
+	it("openTab behind with afterActive keeps the active id", () => {
+		const configStore = useConfigStore();
+		configStore.uiConfig = {
+			...configStore.uiConfig,
+			tabs: { ...configStore.uiConfig.tabs, newTabPosition: "afterActive" },
+		};
+		openTabs("A", "B");
+		const tabB = layout.activeTab.value?.id;
+
+		layout.openTab("ch-C", { activate: false });
+
+		expect(layout.tabs.value[2]?.id).toBe(layout.findTabForChannel("ch-C"));
+		expect(layout.activeTab.value?.id).toBe(tabB);
+		expect(layout.activeTabIndex.value).toBe(1);
+	});
+
 	it("openTab activates the first tab when new tabs open after active", () => {
 		const configStore = useConfigStore();
 		configStore.uiConfig = {
@@ -1671,6 +1700,8 @@ describe("a new tab follows [tabs] scope (#625)", () => {
 		expect(hostToBringIntoView({ ...pane, tabs: { scope: "global" } })).toBeNull();
 		// A split that keeps a terminal on the host in view stays on its bar.
 		expect(hostToBringIntoView({ ...pane, otherTerminalHosts: ["web-1"] })).toBeNull();
+		// So does one whose terminal there is still starting, before SPAWN_OK confirms its host.
+		expect(hostToBringIntoView({ ...pane, otherTerminalStartingHere: true })).toBeNull();
 		// A tab behind is left where it is; the host in view needs nothing.
 		expect(hostToBringIntoView({ ...pane, inFront: false })).toBeNull();
 		expect(hostToBringIntoView({ ...pane, hostId: "web-1" })).toBeNull();

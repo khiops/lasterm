@@ -1475,10 +1475,7 @@ it.each(["Connect", "Reconnect"] as const)(
 			_connectSshAgent(hostId: string, host: Host, ...args: unknown[]): Promise<unknown>;
 		};
 		const dial = connector._connectSshAgent.bind(h.sm);
-		let entered!: () => void;
-		const reached = new Promise<void>((resolve) => {
-			entered = resolve;
-		});
+		let reached = false;
 		let retry!: () => void;
 		const allowRetry = new Promise<void>((resolve) => {
 			retry = resolve;
@@ -1488,7 +1485,7 @@ it.each(["Connect", "Reconnect"] as const)(
 		const paused = vi
 			.spyOn(connector, "_connectSshAgent")
 			.mockImplementationOnce(async (hostId, _, ...args) => {
-				entered();
+				reached = true;
 				await allowRetry;
 				const latest = h.metaDal.getHost(hostId);
 				if (!latest) throw new Error("Host disappeared during the simulated retry");
@@ -1501,7 +1498,7 @@ it.each(["Connect", "Reconnect"] as const)(
 				payload: { client_id: h.window.id },
 			});
 			expect(answer.statusCode, answer.body).toBe(202);
-			await reached;
+			await until("the admitted request starts a new SSH dial", () => reached);
 			await saveRetriedRoute();
 		} finally {
 			h.remote.holdsList = false;
@@ -2291,6 +2288,7 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 				});
 			const waitingReconnect = first === "Connect" ? await connectWindow(h) : undefined;
 			const displaced = first === "Reconnect" ? await connectWindow(h) : undefined;
+			const displacedFollower = displaced ? await connectWindow(h) : undefined;
 			const requestId = generateId();
 			if (waitingReconnect) {
 				h.remote.holdsAuthentication = true;
@@ -2303,9 +2301,10 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 				expect(h.remote.connections).toBe(1);
 				h.remote.holdsAuthentication = false;
 				h.remote.releaseAuthentication?.();
-			} else if (displaced) {
+			} else if (displaced && displacedFollower) {
 				expect((await request(displaced.clientId)).statusCode).toBe(202);
 				await until("the displaced link awaits inventory", () => h.remote.listStream !== null);
+				expect((await request(displacedFollower.clientId)).statusCode).toBe(202);
 				const oldStream = h.remote.listStream;
 				expect((await request(initiator.clientId, "reconnect")).statusCode).toBe(202);
 				await until(
@@ -2327,7 +2326,14 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 			h.remote.dropLinks();
 			await until("the failed acquisition settles", () => !h.ctx.acquisitions.has(h.host.id));
 			await expect(upload).resolves.toEqual({ connected: false, reason: "host_unreachable" });
-			for (const window of [initiator, follower, uploadWindow, waitingReconnect, displaced]) {
+			for (const window of [
+				initiator,
+				follower,
+				uploadWindow,
+				waitingReconnect,
+				displaced,
+				displacedFollower,
+			]) {
 				if (!window) continue;
 				window.socket.send(encodeMessage({ type: "PING" }));
 				await until("the window's pending replies arrive", () =>
@@ -2352,6 +2358,8 @@ describe("Reconnect (#648)", { timeout: 20_000 }, () => {
 				]);
 			if (displaced)
 				expect(displaced.messages.filter((frame) => frame.type === "ERROR")).toEqual([]);
+			if (displacedFollower)
+				expect(displacedFollower.messages.filter((frame) => frame.type === "ERROR")).toEqual([]);
 			expect(uploadWindow.messages.filter((frame) => frame.type === "ERROR")).toEqual([]);
 			expect(h.remote.spawns).toBe(0);
 		},

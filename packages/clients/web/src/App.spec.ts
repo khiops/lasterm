@@ -3306,6 +3306,9 @@ it("gives the keyboard to the host-key decision that covers SSH Ports", async ()
 	const trust = button("Trust Permanently");
 	const fingerprint = button("SHA256:test");
 	expect(document.activeElement).toBe(reject);
+	await press("/", { ctrl: true });
+	expect(document.querySelector(".shortcuts-dialog")).toBeNull();
+	expect(document.activeElement).toBe(reject);
 	const backgroundKey = vi.fn();
 	document.addEventListener("keydown", backgroundKey);
 	onTestFinished(() => document.removeEventListener("keydown", backgroundKey));

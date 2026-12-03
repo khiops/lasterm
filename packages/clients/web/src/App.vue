@@ -1905,8 +1905,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 	if (shortcut !== null) {
 		event.preventDefault();
-		// SSH Ports holds all app chords. Other dialogs may close by their own chord or open help.
-		if (portsOwnKeyboard || (dialog !== null &&
+		// Global shortcuts wait until SSH Ports closes, including under another dialog.
+		if (sshPortsHost.value !== undefined || (dialog !== null &&
 			!runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut')))) {
 			// A key inside the visible dialog can still belong to its own keyboard navigation.
 			if (portsOwnKeyboard || !(event.target instanceof Element) ||

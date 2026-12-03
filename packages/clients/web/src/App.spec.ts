@@ -749,7 +749,7 @@ describe("an empty pane's host, and a new tab", () => {
 
 	it("restores the remembered split pane, not the terminal that started behind", async () => {
 		const hub = await startingInSplit(
-			split("vertical", term("T1", "P1"), term("PENDING", "LP")),
+			split("vertical", term("PENDING", "LP"), term("T1", "P1")),
 			"P1",
 		);
 
@@ -760,11 +760,15 @@ describe("an empty pane's host, and a new tab", () => {
 
 		await showTab(0);
 		expect(selectedInSidebar()).toBe("T1");
+		await mouseDown(pane("LP"));
+		await showTab(1);
+		await showTab(0);
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
 	});
 
 	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
 		const hub = await startingInSplit(
-			split("vertical", term("PENDING", "LP"), split("horizontal", term("T1", "P1"), vacant("V1"))),
+			split("vertical", term("T1", "P1"), split("horizontal", term("PENDING", "LP"), vacant("V1"))),
 			"V1",
 		);
 
@@ -774,7 +778,7 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(selectedInSidebar()).toBe("T2");
 
 		await showTab(0);
-		expect(selectedInSidebar()).toBe("A1");
+		expect(selectedInSidebar()).toBe("T1");
 	});
 
 	it("brings the palette's host into view with it where the bar shows one host's tabs", async () => {

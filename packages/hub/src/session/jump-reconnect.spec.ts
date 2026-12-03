@@ -16,6 +16,8 @@ import net from "node:net";
 import { join } from "node:path";
 import {
 	encodeFrame,
+	FrameReader,
+	generateId,
 	type HelloMessage,
 	type Host,
 	type HostVerifyMessage,
@@ -99,6 +101,7 @@ interface MockServer {
 	routes: string[];
 	/** Sign-ins it was sent. */
 	authentications: number;
+	daemon: { channels?: Set<string>; input?: string };
 	close: () => Promise<void>;
 }
 
@@ -110,6 +113,7 @@ function mockSshServer(route?: { from: string; toPort: number }): Promise<MockSe
 	const accepted: Accepted[] = [];
 	const routes: string[] = [];
 	const counts = { authentications: 0 };
+	const daemon: MockServer["daemon"] = {};
 	const server = new Server({ hostKeys: [HOST_KEY] }, (conn) => {
 		const entry: Accepted = { ended: false, end: () => conn.end() };
 		accepted.push(entry);
@@ -123,9 +127,71 @@ function mockSshServer(route?: { from: string; toPort: number }): Promise<MockSe
 		});
 		conn.on("ready", () => {
 			conn.on("session", (accept) => {
-				accept().on("exec", (acceptExec) => {
-					acceptExec().write(Buffer.from(encodeFrame(HELLO)));
+				accept().on("exec", (acceptExec, _rejectExec, info) => {
+					const stream = acceptExec();
+					if (daemon.channels && info.command.includes("XDG_STATE_HOME")) {
+						stream.write("/home/test/.local/state/lasterm");
+						stream.exit(0);
+						stream.end();
+						return;
+					}
+					stream.write(Buffer.from(encodeFrame(HELLO)));
 				});
+			});
+			// ssh2's server emits the OpenSSH extension, which its types omit.
+			(
+				conn as unknown as {
+					on(
+						event: "openssh.streamlocal",
+						handler: (accept: () => NodeJS.ReadWriteStream, reject: () => void) => void,
+					): void;
+				}
+			).on("openssh.streamlocal", (accept, reject) => {
+				const channels = daemon.channels;
+				if (channels === undefined) {
+					reject();
+					return;
+				}
+				const stream = accept();
+				const reader = new FrameReader();
+				const reply = (message: ProtocolMessage): void => {
+					stream.write(Buffer.from(encodeFrame(message)));
+				};
+				stream.on("data", (data: Buffer) => {
+					for (const message of reader.push(data)) {
+						if (message.type === "AUTH") {
+							for (const channelId of channels)
+								reply({
+									type: "AGENT_CHANNEL_STATE",
+									channelId,
+									pid: 4242,
+									title: "bash",
+									alive: true,
+								});
+							reply({ type: "CHANNEL_STATE_END", otherOwnerChannels: 0 });
+						} else if (message.type === "SPAWN" && "requestId" in message) {
+							const channelId =
+								("channelId" in message ? message.channelId : undefined) ?? generateId();
+							channels.add(channelId);
+							reply({ type: "SPAWN_OK", channelId, requestId: message.requestId });
+						} else if (
+							message.type === "ATTACH" &&
+							"requestId" in message &&
+							channels.has(message.channelId)
+						) {
+							reply({
+								type: "ATTACH_OK",
+								channelId: message.channelId,
+								requestId: message.requestId,
+								snapshot: { serialized: "", cols: 80, rows: 24, cursorX: 0, cursorY: 0 },
+								lastSeq: 0,
+							});
+						} else if (message.type === "INPUT" && channels.has(message.channelId)) {
+							daemon.input = Buffer.from(message.data).toString();
+						}
+					}
+				});
+				reply(HELLO);
 			});
 			conn.on("tcpip", (accept, reject, info) => {
 				const destination = `${info.destIP}:${info.destPort}`;
@@ -149,6 +215,7 @@ function mockSshServer(route?: { from: string; toPort: number }): Promise<MockSe
 				port: (server.address() as net.AddressInfo).port,
 				accepted,
 				routes,
+				daemon,
 				get authentications() {
 					return counts.authentications;
 				},
@@ -454,6 +521,62 @@ function otherFingerprint(): string {
 // ─── Reconnecting ────────────────────────────────────────────────────────────
 
 describe("a host reached through a bastion is reconnected through it", { timeout: 20_000 }, () => {
+	it.each(["automatic retry", "Attach"] as const)(
+		"resumes a held daemon through the bastion by %s with No saved (#1233)",
+		async (action) => {
+			const { sm, ctx, host, target, bastion, direct, sshMgr } = the();
+			target.daemon.channels = new Set();
+			ctx.metaDal.updateHost(host.id, { os: "linux", sshRemoteDaemon: true });
+			ctx.metaDal.updateHostFingerprint(
+				host.id,
+				HOST_FINGERPRINT,
+				targetRoute(host, (id) => sshAddress(ctx.metaDal.getHost(id))),
+			);
+			const client = answeringWindow("daemon-window", "reject");
+			const heard: ProtocolMessage[] = [];
+			const send = client.send;
+			client.send = (message) => {
+				heard.push(message);
+				send(message);
+			};
+			const outcome = sm.connectHost(host.id, { clientId: client.id });
+			if (outcome.kind !== "connecting") throw new Error(outcome.kind);
+			await expect(outcome.done).resolves.toBe(true);
+			expect(currentAgent()?.usedRemoteDaemon).toBe(true);
+			const channelId = await sm.handleSpawn(client.id, { type: "SPAWN", hostId: host.id });
+			if (channelId === null) throw new Error("no daemon terminal");
+
+			for (const connection of target.accepted) connection.end();
+			await until("the lost link schedules another attempt", () =>
+				ctx.reconnectTimers.has(host.id),
+			);
+			ctx.metaDal.updateHost(host.id, { sshRemoteDaemon: false });
+			if (action === "Attach") {
+				const session = ctx.sessions.get(host.id);
+				if (session === undefined) throw new Error("no recovered session");
+				clearTimeout(ctx.reconnectTimers.get(host.id));
+				ctx.reconnectTimers.delete(host.id);
+				sshMgr.scheduleReconnect(host.id, session.id, 0, Date.now() - 300_000);
+				await expect(sm.handleAttach(client.id, channelId)).resolves.toBe(true);
+				expect(heard).toContainEqual(
+					expect.objectContaining({ type: "ATTACH_OK", channelId, cached: false }),
+				);
+			}
+			await until(
+				"the reconnect receives the original terminal's inventory entry",
+				() =>
+					currentAgent()?.daemonInventory?.listed.has(channelId) === true &&
+					target.accepted.length === 2,
+			);
+			sm.handleInput(client.id, channelId, Buffer.from("echo through the bastion\r"));
+			await until("the original shell receives input", () => target.daemon.input !== undefined);
+			expect(target.daemon.input).toBe("echo through the bastion\r");
+			expect(direct.dials).toBe(0);
+			expect(bastion.routes).toEqual([`127.0.0.1:${direct.port}`, `127.0.0.1:${direct.port}`]);
+			expect(ctx.metaDal.getHost(host.id)?.sshRemoteDaemon).toBe(false);
+		},
+	);
+
 	// Its key pinned, or trusted once for it in this hub run (#1228).
 	it.each(["pinned", "trusted once"])("after its connection was lost (key %s)", async (trust) => {
 		const { ctx, host, target, bastion, direct } = the();

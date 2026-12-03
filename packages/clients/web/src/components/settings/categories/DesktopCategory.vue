@@ -56,7 +56,7 @@
 					</button>
 					<p class="update-status">{{ statusLine }}</p>
 					<div v-if="update.offer" class="update-offer">
-						<span>{{ offerLine }}</span>
+						<span>A newer version of Lasterm is available</span>
 						<button class="update-button" type="button" data-update-opener @click="updates.openFromSettings()">
 							Update now…
 						</button>
@@ -131,11 +131,6 @@ const statusLine = computed(() => {
 	// No answer yet, a failed attempt or none: the failure has its own line beneath (D3).
 	if (!current.lastCheckedAt && !current.offer) return "Not checked yet";
 	return "";
-});
-
-const offerLine = computed(() => {
-	const version = update.value?.offer?.version;
-	return version ? `Lasterm ${version} is available` : "A newer version of Lasterm is available";
 });
 
 // When that check failed, which the next attempt does not change.

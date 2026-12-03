@@ -41,7 +41,7 @@ function eligible(
 		mode: "ask",
 		runningVersion: "0.24.0.0",
 		checking: "idle",
-		offer: { key: KEY_25, version: "0.25.0", mandatory: false, signal: "true" },
+		offer: { key: KEY_25, mandatory: false, signal: "true" },
 		wantsDialog: true,
 		notices: [],
 		...rest,
@@ -200,14 +200,18 @@ describe("when the update dialog shows (AC-8)", () => {
 		);
 		expect(body?.textContent).toContain("Update now opens the Microsoft Store");
 		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
-			"Lasterm 0.25.0 is available",
+			"A newer version of Lasterm is available",
 		);
 	});
 
-	it("names no version when the Store's entry does not give a higher one", async () => {
-		await mountDialog(eligible({ offer: { key: KEY_25, mandatory: false, signal: "true" } }));
+	it("shows the running version and keeps the Store offer unnumbered", async () => {
+		const offer = { key: KEY_25, version: "0.25.0", mandatory: false, signal: "true" } as const;
+		await mountDialog(eligible({ offer }));
 		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
 			"A newer version of Lasterm is available",
+		);
+		expect(document.querySelector("#update-dialog-body > p")?.textContent).toBe(
+			"You are running 0.24.0.",
 		);
 	});
 });
@@ -371,9 +375,7 @@ describe("the update dialog's keyboard and names (AC-10)", () => {
 
 describe("a required update (AC-11)", () => {
 	it("says so, and can still be put off", async () => {
-		await mountDialog(
-			eligible({ offer: { key: KEY_25, version: "0.25.0", mandatory: true, signal: "true" } }),
-		);
+		await mountDialog(eligible({ offer: { key: KEY_25, mandatory: true, signal: "true" } }));
 		expect(dialog()?.textContent).toContain(
 			"This update is marked as required. It may fix a security problem.",
 		);
@@ -628,7 +630,7 @@ describe("an opening from Settings belongs to its offer (AC-8)", () => {
 			seq: 3,
 			mode: "off",
 			wantsDialog: false,
-			offer: { key: KEY_26, version: "0.26.0", mandatory: false, signal: "true" },
+			offer: { key: KEY_26, mandatory: false, signal: "true" },
 		});
 		await settle();
 		expect(dialog()).toBeNull();
@@ -671,7 +673,7 @@ describe("Update now (AC-9)", () => {
 		await settle();
 		store.state = eligible({
 			seq: 2,
-			offer: { key: KEY_26, version: "0.26.0", mandatory: false, signal: "true" },
+			offer: { key: KEY_26, mandatory: false, signal: "true" },
 		});
 		await settle();
 		opened?.();

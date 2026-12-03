@@ -11,7 +11,7 @@
 				data-update-dialog
 				@keydown="onKeydown"
 			>
-				<h3 id="update-dialog-title" class="update-title">{{ title }}</h3>
+				<h3 id="update-dialog-title" class="update-title">A newer version of Lasterm is available</h3>
 				<div id="update-dialog-body" class="update-body">
 					<p>You are running {{ runningVersion }}.</p>
 					<p v-if="fallbackLine" class="update-fallback">{{ fallbackLine }}</p>
@@ -76,12 +76,6 @@ const toasts = useToastStore();
 
 const state = computed(() => updates.state);
 const offer = computed(() => (state.value?.eligible ? state.value.offer : undefined));
-
-const title = computed(() =>
-	offer.value?.version
-		? `Lasterm ${offer.value.version} is available`
-		: "A newer version of Lasterm is available",
-);
 
 const runningVersion = computed(() => {
 	const parts = (state.value?.runningVersion ?? "").split(".");

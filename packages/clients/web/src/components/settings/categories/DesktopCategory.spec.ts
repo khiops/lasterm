@@ -153,14 +153,15 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 	});
 
 	it("keeps a known offer and its buttons beside a failed check", async () => {
+		const offer = { key: "k", version: "0.25.0", mandatory: false, signal: "true" } as const;
 		await mountCategory(
 			eligible({
-				offer: { key: "k", version: "0.25.0", mandatory: false, signal: "true" },
+				offer,
 				checkError: "The Microsoft Store did not answer",
 				lastAttemptAt: "2026-11-26T10:00:00Z",
 			}),
 		);
-		expect(text()).toContain("Lasterm 0.25.0 is available");
+		expect(text()).toContain("A newer version of Lasterm is available");
 		expect(button("Update now…")).toBeDefined();
 		expect(button("What's new")).toBeDefined();
 		expect(text()).toContain("The last check failed: The Microsoft Store did not answer");

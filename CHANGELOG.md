@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.27.0](https://github.com/khiops/lasterm/compare/v0.26.0...v0.27.0) (2026-12-03)
+
+
+### Features
+
+* manage local SSH port forwarding per host ([e1aa2e0](https://github.com/khiops/lasterm/commit/e1aa2e0a84bf813129ef77b20e7ea3948c95aba4))
+
+
+### Bug Fixes
+
+* **hub:** ask about the agent binary on the dial that follows a host-key answer ([260b636](https://github.com/khiops/lasterm/commit/260b636a7333ab359ff84c1b046082d45cf728ac)), closes [#1231](https://github.com/khiops/lasterm/issues/1231)
+* **hub:** preserve daemon terminals after SSH reconnect timeout ([#1257](https://github.com/khiops/lasterm/issues/1257)) ([b0407bf](https://github.com/khiops/lasterm/commit/b0407bf9ceb93d87d5894bbd7d5bcfd42141aec6))
+* **web:** disable Follow while the terminal is in a session on another host ([e9bd27d](https://github.com/khiops/lasterm/commit/e9bd27ddedcd96110a0277e5bb1ab201c9d979fc)), closes [#1196](https://github.com/khiops/lasterm/issues/1196)
+* **web:** keep keyboard focus with the visible dialog ([#1232](https://github.com/khiops/lasterm/issues/1232)) ([3ee0347](https://github.com/khiops/lasterm/commit/3ee034756687c70da0b5be132f3a4b42efc86b32)), closes [#1220](https://github.com/khiops/lasterm/issues/1220)
+* **web:** keep the tab just opened in front when its host comes into view ([3bcc368](https://github.com/khiops/lasterm/commit/3bcc368cddf717557d176dfd224d57823ef46c32)), closes [#1239](https://github.com/khiops/lasterm/issues/1239)
+* **web:** preserve the foreground tab when a terminal starts behind it ([#1240](https://github.com/khiops/lasterm/issues/1240)) ([28697a9](https://github.com/khiops/lasterm/commit/28697a96e20e5e0fcf2c7cb5f2cc4f32915b28c2)), closes [#1238](https://github.com/khiops/lasterm/issues/1238)
+
 ## [0.26.0](https://github.com/khiops/lasterm/compare/v0.25.0...v0.26.0) (2026-11-28)
 
 

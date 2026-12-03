@@ -3,6 +3,7 @@
 		<div
 			v-if="prompt"
 			ref="root"
+			:inert="!canFocus()"
 			class="apd-backdrop"
 			role="dialog"
 			aria-modal="true"
@@ -59,6 +60,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useAuthPromptStore } from "../stores/auth-prompt.js";
 import { trapTab } from "../utils/focusable.js";
 
+const props = defineProps<{ canFocus?: () => boolean }>();
 const authPromptStore = useAuthPromptStore();
 const prompt = computed(() => authPromptStore.currentPrompt);
 
@@ -94,12 +96,16 @@ watch(
 		if (newPrompt) {
 			inputValue.value = "";
 			nextTick(() => {
-				inputRef.value?.focus();
+				if (canFocus()) inputRef.value?.focus();
 			});
 		}
 	},
 	{ immediate: true },
 );
+
+function canFocus(): boolean {
+	return props.canFocus?.() !== false;
+}
 
 function promptIdFromEvent(event: Event): string | undefined {
 	return (event.currentTarget as HTMLElement | null)?.dataset.promptId;
@@ -116,13 +122,13 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function handleSubmit(event: Event): void {
-	if (!prompt.value) return;
+	if (!prompt.value || !canFocus()) return;
 	authPromptStore.respond(inputValue.value, promptIdFromEvent(event));
 	inputValue.value = "";
 }
 
 function handleCancel(event: Event): void {
-	if (!prompt.value) return;
+	if (!prompt.value || !canFocus()) return;
 	authPromptStore.dismiss(promptIdFromEvent(event));
 	inputValue.value = "";
 }

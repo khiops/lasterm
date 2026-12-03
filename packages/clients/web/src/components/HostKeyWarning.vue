@@ -2,6 +2,7 @@
 	<Teleport to="body">
 		<div
 			v-if="prompt"
+			:inert="inactive"
 			class="hkw-backdrop"
 			role="dialog"
 			aria-modal="true"
@@ -114,6 +115,7 @@ import { useHostVerifyStore } from "../stores/host-verify.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 
+defineProps<{ inactive?: boolean }>();
 const store = useHostVerifyStore();
 const prompt = computed(() => store.currentPrompt);
 

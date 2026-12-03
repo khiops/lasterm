@@ -2,6 +2,7 @@
 	<Teleport to="body">
 		<div
 			v-if="prompt"
+			:inert="inactive"
 			class="abv-backdrop"
 			role="dialog"
 			aria-modal="true"
@@ -91,6 +92,7 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useAgentVerifyStore } from "../stores/agent-verify.js";
 
+defineProps<{ inactive?: boolean }>();
 const store = useAgentVerifyStore();
 const prompt = computed(() => store.currentPrompt);
 

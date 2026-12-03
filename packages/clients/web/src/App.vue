@@ -5,16 +5,16 @@
 		<WriteRequestDialog />
 
 		<!-- Auth-prompt dialog — SSH password / passphrase, rendered via Teleport -->
-		<AuthPromptDialog />
+		<AuthPromptDialog :can-focus="authPromptCanFocus" />
 
 		<!-- Host key warning dialog — SSH host key mismatch (TOFU), rendered via Teleport -->
-		<HostKeyWarning />
+		<HostKeyWarning :inactive="!foregroundAllowsFocus('.hkw-backdrop')" />
 
 		<!-- Agent binary verify dialog — remote agent SHA256 TOFU, rendered via Teleport -->
-		<AgentBinaryVerify />
+		<AgentBinaryVerify :inactive="!foregroundAllowsFocus('.abv-backdrop')" />
 
 		<!-- Agent deploy failed dialog — AGENT_NOT_AVAILABLE error with retry, rendered via Teleport -->
-		<AgentDeployFailed />
+		<AgentDeployFailed :inactive="!foregroundAllowsFocus('.adf-backdrop')" />
 
 		<!-- Global in-app toast notifications (SSH errors, spawn failures, etc.) -->
 		<ToastContainer />
@@ -35,7 +35,7 @@
 			@close="showSettings = false"
 		/>
 
-		<HubExitedModal :code="hubExitCode" />
+		<HubExitedModal :code="hubExitCode" :inactive="!foregroundAllowsFocus('.hub-exit-dialog')" />
 		<!-- A newer desktop version in the Microsoft Store (#1214) -->
 		<UpdateDialog />
 		<CloseModal
@@ -565,7 +565,7 @@ import {
 	focusZoneOrder,
 	zoneAfter,
 } from './utils/focus-zones.js';
-import { firstTabbable, isRendered, isTabbable, tabbables } from './utils/focusable.js';
+import { firstTabbable, isRendered, isTabbable, tabbables, trapTab } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
@@ -995,15 +995,6 @@ let desktopCloseExpiryUnlisten: (() => void) | null = null;
 const authPromptStore = useAuthPromptStore();
 const hostVerifyStore = useHostVerifyStore();
 const agentVerifyStore = useAgentVerifyStore();
-// These dialogs sit above the close choice. Keep the acknowledged attempt pending until it can
-// take the keyboard in front.
-const closeDialogObscured = computed(() =>
-	hubExitCode.value !== undefined ||
-	authPromptStore.currentPrompt !== null ||
-	hostVerifyStore.currentPrompt !== null ||
-	agentVerifyStore.currentPrompt !== null ||
-	agentVerifyStore.deployError !== null,
-);
 
 watch(
 	() => authStore.clientId,
@@ -1105,6 +1096,61 @@ const sshPortsHostId = ref<string | null>(null);
 const sshPortsHost = computed(() => hostsStore.hosts.find(
 	(host) => host.id === sshPortsHostId.value && host.type === 'ssh',
 ));
+
+type ForegroundDialog = {
+	selector: string;
+	initial?: string;
+	trapsTab?: true;
+};
+
+// Match the visual stack of prompts that can interrupt the desktop close choice and SSH Ports.
+// The three prompts at the same z-index are painted in their Teleport order.
+const blockingPrompt = computed<ForegroundDialog | null>(() => {
+	if (agentVerifyStore.deployError !== null) return { selector: '.adf-backdrop', initial: '.adf-close' };
+	if (agentVerifyStore.currentPrompt !== null) return { selector: '.abv-backdrop', initial: '.abv-reject' };
+	if (hostVerifyStore.currentPrompt !== null) return { selector: '.hkw-backdrop', initial: '.hkw-reject' };
+	if (authPromptStore.currentPrompt !== null) return { selector: '.apd-backdrop', trapsTab: true };
+	if (hubExitCode.value !== undefined) return { selector: '.hub-exit-dialog', initial: '.btn-primary' };
+	return null;
+});
+// An acknowledged close attempt waits while covered, up to the native presentation expiry.
+const closeDialogObscured = computed(() => blockingPrompt.value !== null);
+const foregroundDialog = computed<ForegroundDialog | null>(() => {
+	if (desktopCloseAttempt.value === null && !sshPortsHost.value) return null;
+	if (blockingPrompt.value !== null) return blockingPrompt.value;
+	if (desktopCloseAttempt.value !== null) return { selector: '.close-dialog', trapsTab: true };
+	if (sshPortsHost.value) return { selector: '.ports-dialog', trapsTab: true };
+	return null;
+});
+let lastPortsControl: HTMLElement | null = null;
+
+watch(foregroundDialog, (current, previous) => {
+	if (previous?.selector === '.ports-dialog') {
+		// Remember the control before the overlay becomes inert.
+		const active = document.activeElement;
+		lastPortsControl = active instanceof HTMLElement && active.closest(previous.selector) !== null
+			? active : null;
+	}
+	if (current === null) {
+		lastPortsControl = null;
+		return;
+	}
+	// CloseModal handles its own initial focus and return when it is the only dialog.
+	if (current.selector === '.close-dialog') return;
+	void nextTick(() => {
+		if (foregroundDialog.value !== current) return;
+		const dialog = document.querySelector<HTMLElement>(current.selector);
+		if (dialog === null) return;
+		if (previous === null && dialog.contains(document.activeElement)) return;
+		if (current.selector === '.ports-dialog') {
+			portsFocusTarget(dialog)?.focus();
+			return;
+		}
+		const initial = current.initial === undefined ? null : dialog.querySelector<HTMLElement>(current.initial);
+		(initial !== null && isTabbable(initial) ? initial : firstTabbable(dialog))?.focus();
+	});
+});
+
 const sshPortsConnectionAction = computed(() => {
 	const status = hostsStore.getHostStatus(sshPortsHostId.value ?? '');
 	return status === 'offline' || status === 'disconnected' ? 'Connect' : 'Reconnect';
@@ -1666,7 +1712,7 @@ function onCloseModalCancel(): void {
 }
 
 function closeModalFallbackFocus(): HTMLElement | null {
-	return firstTabbable(document.querySelector('.ports-dialog')) ?? activePaneTarget();
+	return portsFocusTarget(document.querySelector('.ports-dialog')) ?? activePaneTarget();
 }
 
 async function syncShutdownCallerClientId(clientId: string | null): Promise<void> {
@@ -1886,20 +1932,26 @@ function isPtyFocused(): boolean {
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
-	if (sshPortsHost.value) {
-		const dialog = document.querySelector('.ports-dialog');
-		if (dialog && !isInModalDialog(event.target)) {
+	const foreground = foregroundDialog.value;
+	if (foreground !== null) {
+		const dialog = document.querySelector<HTMLElement>(foreground.selector);
+		if (!(event.target instanceof Node && dialog?.contains(event.target))) {
 			event.stopPropagation();
 			event.preventDefault();
-			if (!sshPortsCanFocus()) return;
+			if (event.ctrlKey || event.altKey || event.metaKey) return;
 			if (event.key === 'Tab') {
 				tabbables(dialog).at(event.shiftKey ? -1 : 0)?.focus();
-			} else if (event.key === 'Escape') {
+			} else if (event.key === 'Escape' && !event.shiftKey && foreground.selector === '.ports-dialog') {
 				closeSshPorts();
 			}
+			return;
 		}
 		if (shortcut !== null || (event.ctrlKey && event.shiftKey && /^[1-9]$/.test(event.code.slice(-1)))) {
 			event.preventDefault();
+		}
+		if (!foreground.trapsTab) {
+			trapTab(event, dialog);
+			event.stopPropagation();
 		}
 		return;
 	}
@@ -2288,14 +2340,29 @@ function onHostContextMenu(payload: { hostId: string; event: MouseEvent }): void
 }
 
 function sshPortsCanFocus(): boolean {
-	return !closeDialogObscured.value && desktopCloseAttempt.value === null;
+	return foregroundDialog.value?.selector === '.ports-dialog';
+}
+
+function authPromptCanFocus(): boolean {
+	return foregroundAllowsFocus('.apd-backdrop');
+}
+
+function foregroundAllowsFocus(selector: string): boolean {
+	return foregroundDialog.value === null || foregroundDialog.value.selector === selector;
+}
+
+function portsFocusTarget(dialog: Element | null): HTMLElement | null {
+	if (lastPortsControl?.isConnected && dialog?.contains(lastPortsControl) && isTabbable(lastPortsControl)) {
+		return lastPortsControl;
+	}
+	return firstTabbable(dialog);
 }
 
 function closeSshPorts(): void {
 	const id = sshPortsHostId.value;
 	sshPortsHostId.value = null;
 	void nextTick(() => {
-		if (!sshPortsCanFocus()) return;
+		if (foregroundDialog.value !== null || blockingPrompt.value !== null) return;
 		const badge = [...document.querySelectorAll<HTMLElement>('.badge-wrapper[data-host-id]')]
 			.find((element) => element.dataset.hostId === id);
 		(badge ?? document.querySelector<HTMLElement>('.add-host-btn'))?.focus();

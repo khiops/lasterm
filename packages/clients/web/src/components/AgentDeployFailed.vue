@@ -2,6 +2,7 @@
 	<Teleport to="body">
 		<div
 			v-if="error"
+			:inert="inactive"
 			class="adf-backdrop"
 			role="dialog"
 			aria-modal="true"
@@ -73,6 +74,7 @@ import { useAgentVerifyStore } from '../stores/agent-verify.js';
 import { useChannelsStore } from '../stores/channels.js';
 import { EXTERNAL_LINKS } from '../utils/external-links.js';
 
+defineProps<{ inactive?: boolean }>();
 const store = useAgentVerifyStore();
 const channelsStore = useChannelsStore();
 

@@ -2690,14 +2690,100 @@ it("keeps SSH Ports behind a password prompt when the menu action arrives late",
 
 	await click("SSH Ports…");
 	expect(dialogs()).toContain("SSH Ports · bravo");
+	expect(document.querySelector<HTMLElement>(".ports-overlay")?.inert).toBe(true);
 	expect(document.activeElement).toBe(password);
 	await press("Tab", {}, document.body);
 	expect(document.activeElement).toBe(password);
 
 	await press("Escape");
-	await press("Tab", {}, document.body);
 	expect(document.activeElement).toBe(button("Add port"));
 });
+
+it("gives the keyboard to the host-key decision that covers SSH Ports", async () => {
+	const { hub } = await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
+	await rightClick(badge);
+	await click("SSH Ports…");
+	const add = button("Add port");
+	expect(document.activeElement).toBe(add);
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: ALPHA.id,
+		fingerprint: "SHA256:test",
+		algorithm: "ssh-ed25519",
+		promptId: "ssh-host-key",
+		firstConnect: true,
+	});
+	await settle();
+	const reject = button("Reject");
+	const trust = button("Trust Permanently");
+	const fingerprint = button("SHA256:test");
+	expect(document.activeElement).toBe(reject);
+	const backgroundKey = vi.fn();
+	document.addEventListener("keydown", backgroundKey);
+	onTestFinished(() => document.removeEventListener("keydown", backgroundKey));
+	await press("r", { alt: true });
+	expect(backgroundKey).not.toHaveBeenCalled();
+	expect((await press("Tab", {}, document.body)).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(fingerprint);
+	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(trust);
+	expect((await press("Tab")).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(fingerprint);
+	await click("Reject");
+	expect(document.activeElement).toBe(add);
+});
+
+it.each([
+	{
+		title: "Verify Remote Agent",
+		selector: '[aria-labelledby="abv-title"]',
+		decision: "Reject",
+		message: {
+			type: "AGENT_BINARY_VERIFY",
+			hostId: ALPHA.id,
+			hostname: "alpha",
+			promptId: "verify-agent",
+			remotePath: "/tmp/lasterm-agent",
+			remoteSha256: "abc123",
+			os: "linux",
+			arch: "x64",
+			mismatch: false,
+		} as const,
+	},
+	{
+		title: "Agent binary not available",
+		selector: '[aria-labelledby="adf-title"]',
+		decision: "Close",
+		message: {
+			type: "ERROR",
+			code: "AGENT_NOT_AVAILABLE",
+			message: "Agent binary not available",
+			hostId: ALPHA.id,
+		} as const,
+	},
+])(
+	"gives $title the keyboard while it covers SSH Ports",
+	async ({ title, selector, decision, message }) => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("SSH Ports…");
+		hub.hear(message);
+		await settle();
+		expect(dialogs()).toContain(title);
+		const dialog = document.querySelector(selector);
+		if (dialog === null) throw new Error(`Missing ${title} dialog.`);
+		expect(document.activeElement).toBe(button(decision, dialog));
+		await click(decision, dialog);
+		expect(document.activeElement).toBe(button("Add port"));
+	},
+);
 
 it("keeps a native close request pending while the SSH password prompt has focus", async () => {
 	const listeners = new Map<string, tauriEvent.EventCallback<unknown>>();
@@ -2719,12 +2805,17 @@ it("keeps a native close request pending while the SSH password prompt has focus
 	await click("SSH Ports…");
 	const ports = document.querySelector(".ports-dialog");
 	if (!ports) throw new Error("Missing SSH Ports dialog.");
+	await click("Add port", ports);
+	const portsControl = [...ports.querySelectorAll("label")]
+		.find((label) => label.textContent?.trim() === "Local port")
+		?.querySelector("input");
+	if (!portsControl) throw new Error("Missing SSH Ports local port field.");
+	portsControl.value = "5523";
+	portsControl.dispatchEvent(new Event("input", { bubbles: true }));
 	const requestClose = listeners.get("desktop-close-requested");
 	if (!requestClose) throw new Error("Missing native close listener.");
 	const closeDialog = () => document.querySelector('[role="dialog"][aria-label="Close Lasterm"]');
 
-	const portsControl = button("Close", ports);
-	if (!portsControl) throw new Error("Missing SSH Ports Close button.");
 	portsControl.focus();
 	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 40 } });
 	await settle();
@@ -2755,11 +2846,13 @@ it("keeps a native close request pending while the SSH password prompt has focus
 	const password = document.querySelector('.apd-card input[type="password"]');
 	expect(password).not.toBeNull();
 	expect(document.activeElement).toBe(password);
+	await press("Tab", { shift: true });
+	expect(document.activeElement).toBe(button("Submit"));
 
 	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 41 } });
 	await settle();
 	expect(invoke).toHaveBeenCalledWith("acknowledge_desktop_close", { attemptId: 41 });
-	expect(document.activeElement).toBe(password);
+	expect(document.activeElement).toBe(button("Submit"));
 	expect(closeDialog()).toBeNull();
 
 	await press("Escape");
@@ -2778,7 +2871,7 @@ it("keeps a native close request pending while the SSH password prompt has focus
 	await press("Escape");
 	expect(invoke).toHaveBeenCalledWith("cancel_desktop_close", { attemptId: 41 });
 	expect(closeDialog()).toBeNull();
-	expect(ports.contains(document.activeElement)).toBe(true);
+	expect(document.activeElement).toBe(portsControl);
 
 	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 42 } });
 	await settle();
@@ -2792,43 +2885,83 @@ it("keeps a native close request pending while the SSH password prompt has focus
 	expect(remember.checked).toBe(true);
 	askForPassword("another-ssh-password");
 	await settle();
-	const nextPassword = document.querySelector('.apd-card input[type="password"]');
-	expect(nextPassword).not.toBeNull();
+	const nextPassword = document.querySelector<HTMLInputElement>('.apd-card input[type="password"]');
+	if (!nextPassword) throw new Error("Missing SSH password prompt.");
 	expect(document.activeElement).toBe(nextPassword);
 	expect(closeDialog()).toBeNull();
+	nextPassword.value = "fixture-password";
+	nextPassword.dispatchEvent(new Event("input", { bubbles: true }));
 
 	hub.hear({
 		type: "HOST_VERIFY",
-		hostId: BRAVO.id,
+		hostId: ALPHA.id,
 		fingerprint: "SHA256:test",
 		algorithm: "ssh-ed25519",
 		promptId: "ssh-host-key",
 		firstConnect: true,
 	});
 	await settle();
-	await click("Cancel", document.querySelector(".apd-backdrop") ?? document);
+	expect(nextPassword.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	const responses = hub.frames("AUTH_PROMPT_RESPONSE").length;
+	// An Enter that was targeted at the password before the key warning arrived must not submit it.
+	await press("Enter", {}, nextPassword);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(responses);
+	expect(document.activeElement).toBe(button("Reject"));
 	expect(dialogs()).toContain("First SSH Connection");
 	expect(closeDialog()).toBeNull();
 	await click("Reject");
 	expect(hub.frames("HOST_VERIFY_RESPONSE")).toEqual([
 		{
 			type: "HOST_VERIFY_RESPONSE",
-			hostId: BRAVO.id,
+			hostId: ALPHA.id,
 			action: "reject",
 			promptId: "ssh-host-key",
 		},
 	]);
+	expect(document.activeElement).toBe(nextPassword);
+	expect(nextPassword.value).toBe("fixture-password");
+	expect(closeDialog()).toBeNull();
+	await press("Escape");
 	expect(closeCancel()).toBeDefined();
 	expect(document.activeElement).toBe(closeCancel());
 	expect(rememberChoice()?.checked).toBe(true);
 	await press("Escape");
 	expect(invoke).toHaveBeenCalledWith("cancel_desktop_close", { attemptId: 42 });
-	expect(ports.contains(document.activeElement)).toBe(true);
+	expect(document.activeElement).toBe(portsControl);
+	expect(portsControl.value).toBe("5523");
 
 	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 43 } });
 	await settle();
-	expect(rememberChoice()?.checked).toBe(false);
+	const newRemember = rememberChoice();
+	if (!newRemember) throw new Error("Missing Remember this choice checkbox.");
+	expect(newRemember.checked).toBe(false);
+	newRemember.click();
+	await settle();
+	await click("Minimize to tray");
+	expect(invoke).toHaveBeenCalledWith("answer_desktop_close", {
+		attemptId: 43,
+		action: "tray",
+		remember: true,
+	});
+
+	askForPassword("covering-ssh-password");
+	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 44 } });
+	await settle();
+	expect(invoke).toHaveBeenCalledWith("acknowledge_desktop_close", { attemptId: 44 });
+	expect(closeDialog()).toBeNull();
+	const expire = listeners.get("desktop-close-expired");
+	if (!expire) throw new Error("Missing native close expiry listener.");
+	expire({ event: "desktop-close-expired", id: 0, payload: { attemptId: 44 } });
+	await settle();
 	await press("Escape");
+	expect(closeDialog()).toBeNull();
+	expect(document.activeElement).toBe(portsControl);
+
+	const hubExit = listeners.get("hub-exited");
+	if (!hubExit) throw new Error("Missing native hub exit listener.");
+	hubExit({ event: "hub-exited", id: 0, payload: { code: 1 } });
+	await settle();
+	expect(document.activeElement).toBe(button("Restart the hub"));
 });
 
 it("asks the user to correct an unusable SSH route before reconnecting its ports", async () => {

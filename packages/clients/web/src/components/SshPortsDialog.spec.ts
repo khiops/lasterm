@@ -138,6 +138,9 @@ it("manages and copies the selected host's rules", async () => {
 		() => click("Save port"),
 		() => {
 			expect(row?.querySelector(".ports-endpoints code")?.textContent).toBe("127.0.0.1:9001");
+			expect(row?.querySelector(".ports-endpoints code:last-child")?.textContent).toBe(
+				"service.example:7070",
+			);
 			expect(row?.querySelector("[data-status]")?.textContent).toBe("Starting…");
 			expect(
 				row?.querySelector<HTMLButtonElement>('button[aria-label="Copy local address"]')?.disabled,
@@ -147,12 +150,13 @@ it("manages and copies the selected host's rules", async () => {
 	await vi.waitFor(() =>
 		expect(row?.querySelector("[data-status]")?.textContent).toBe("Listening"),
 	);
+	expect(clipboard.mock.calls).toEqual([["127.0.0.1:9000"]]);
 	await click("Copy local address");
-	expect(clipboard).toHaveBeenLastCalledWith("127.0.0.1:9001");
-	expect(writes[2]?.body).toEqual({
-		local_port: 9001,
-		remote_host: "service.example",
-		remote_port: 7070,
+	expect(clipboard.mock.calls).toEqual([["127.0.0.1:9000"], ["127.0.0.1:9001"]]);
+	expect(writes[2]).toEqual({
+		method: "PATCH",
+		path: "/api/hosts/chosen/ssh-ports/rule",
+		body: { local_port: 9001, remote_host: "service.example", remote_port: 7070 },
 	});
 	await beforeListReturns(
 		() => enablePort?.click(),

@@ -1,6 +1,6 @@
 <template>
 	<Teleport to="body">
-		<div v-if="code !== undefined" class="hub-exit-overlay">
+		<div v-if="code !== undefined" class="hub-exit-overlay" :inert="inactive">
 			<div class="hub-exit-dialog" role="alertdialog" aria-modal="true" aria-label="The hub stopped">
 				<h3 class="hub-exit-title">The hub stopped</h3>
 				<p class="hub-exit-message">{{ hubExitMessage(code) }}</p>
@@ -21,7 +21,7 @@ import { ref } from "vue";
 import { hubExitMessage } from "../utils/hub-exit.js";
 
 /** `undefined` while the hub runs; its exit code (or null) once it has died. */
-defineProps<{ code: number | null | undefined }>();
+defineProps<{ code: number | null | undefined; inactive?: boolean }>();
 
 const busy = ref(false);
 const restarting = ref(false);

@@ -258,7 +258,15 @@ export function useTabManager(
 		if (hostId === null) return null;
 		const inView = new Set<string>();
 		for (const tab of tabs.value) {
-			if (tabIsOnHost(tab.id, layouts.value, channelsStore.channelHostMap, hostId)) {
+			if (
+				tabIsOnHost(
+					tab.id,
+					layouts.value,
+					channelsStore.channelHostMap,
+					hostId,
+					channelsStore.pendingHostOf,
+				)
+			) {
 				inView.add(tab.id);
 			}
 		}

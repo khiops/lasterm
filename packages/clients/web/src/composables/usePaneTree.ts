@@ -108,6 +108,7 @@ export function tabIsOnHost(
 	layouts: Record<string, PaneNode | null>,
 	channelHostMap: ReadonlyMap<string, string>,
 	hostId: string,
+	pendingHostOf?: (channelId: string) => string | undefined,
 ): boolean {
 	const root = layouts[tabId];
 	if (root === null || root === undefined) return true;
@@ -116,7 +117,7 @@ export function tabIsOnHost(
 
 	let anyKnown = false;
 	for (const channelId of channelIds) {
-		const host = channelHostMap.get(channelId);
+		const host = channelHostMap.get(channelId) ?? pendingHostOf?.(channelId);
 		if (host === undefined) continue;
 		anyKnown = true;
 		if (host === hostId) return true;

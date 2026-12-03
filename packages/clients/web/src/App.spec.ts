@@ -610,6 +610,20 @@ describe("an empty pane's host, and a new tab", () => {
 
 		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(2));
 		expect(hostInView()).toBe("alpha");
+		expect(tabs().map((tab) => tab.selected)).toEqual([true]);
+
+		const bravoSpawn = hub.frames("SPAWN").find((frame) => frame.hostId === HOST_B);
+		if (!bravoSpawn) throw new Error("no spawn for Bravo");
+		hub.channels = [{ id: "BRAVO-1", hostId: HOST_B, status: "live", title: "BRAVO-1" }];
+		hub.hear({
+			type: "SPAWN_OK",
+			channelId: "BRAVO-1",
+			hostId: HOST_B,
+			requestId: bravoSpawn.requestId,
+		});
+		await vi.waitFor(() => expect(titlesShown()).toContain("BRAVO-1"));
+		expect(hostInView()).toBe("alpha");
+		expect(tabs().map((tab) => tab.selected)).toEqual([true]);
 	});
 
 	it("opens an empty pane in a new tab from the tab bar's + where the bar shows every host", async () => {

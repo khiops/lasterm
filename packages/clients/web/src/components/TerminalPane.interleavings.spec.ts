@@ -220,7 +220,7 @@ interface Break {
 }
 
 /** How long the window waits for an ATTACH's answer: `useTerminal.ts`'s attach deadline. */
-const ATTACH_DEADLINE_MS = 10_000;
+const ATTACH_DEADLINE_MS = 12_000;
 /** How long it waits for a SPAWN's: `SPAWN_DEADLINE_MS` in `stores/channels.ts`. */
 const SPAWN_DEADLINE_MS = 15_000;
 

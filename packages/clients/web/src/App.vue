@@ -5,13 +5,13 @@
 		<WriteRequestDialog />
 
 		<!-- Auth-prompt dialog — SSH password / passphrase, rendered via Teleport -->
-		<AuthPromptDialog />
+		<AuthPromptDialog :fallback-focus="activePaneTarget" />
 
 		<!-- Host key warning dialog — SSH host key mismatch (TOFU), rendered via Teleport -->
-		<HostKeyWarning />
+		<HostKeyWarning :fallback-focus="activePaneTarget" />
 
 		<!-- Agent binary verify dialog — remote agent SHA256 TOFU, rendered via Teleport -->
-		<AgentBinaryVerify />
+		<AgentBinaryVerify :fallback-focus="activePaneTarget" />
 
 		<!-- Agent deploy failed dialog — AGENT_NOT_AVAILABLE error with retry, rendered via Teleport -->
 		<AgentDeployFailed />
@@ -41,6 +41,7 @@
 		<CloseModal
 			:visible="closeModalVisible"
 			:busy="false"
+			:fallback-focus="activePaneTarget"
 			@select="onCloseModalSelect"
 			@cancel="onCloseModalCancel"
 		/>
@@ -530,10 +531,10 @@ import { hubFetch } from './utils/hub-fetch.js';
 import { type ReplaceAgentResponse, replaceAgentQuestion, replaceAgentWithConsent } from './utils/replace-agent.js';
 import {
 	type AppActionId,
-	movesKeyboard,
 	type PaneDirection,
 	paneMoveOf,
 	readSwitchesFrom,
+	runsInModalDialog,
 	tabNumberOf,
 	windowShortcutOf,
 } from './utils/app-shortcuts.js';
@@ -546,7 +547,7 @@ import {
 	focusZoneOrder,
 	zoneAfter,
 } from './utils/focus-zones.js';
-import { isRendered, isTabbable, tabbables } from './utils/focusable.js';
+import { isRendered, isTabbable, tabbables, topModalDialog } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
@@ -1486,6 +1487,7 @@ watch(
 onMounted(async () => {
 	// Capture phase: the palette's shortcut is seen before any element's handler.
 	window.addEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.addEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.addEventListener('resize', onWindowResize);
 	window.addEventListener('dragenter', onWindowDragEnter, { capture: true });
 	// While this window sends uploads, a browser asks before leaving, and the desktop shell is
@@ -1588,6 +1590,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
 	window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.removeEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.removeEventListener('resize', onWindowResize);
 	window.removeEventListener(WINDOW_BACKGROUND_RESTART_EVENT, onWindowBackgroundNeedsRestart);
 	desktopCloseUnlisten?.();
@@ -1857,13 +1860,38 @@ function isPtyFocused(): boolean {
  * handler keeps those chords from its PTY, since xterm ignores preventDefault. A chord
  * for outside a terminal (F6) is left to the terminal when the keyboard is in one.
  * Intercepts Ctrl+Shift+1..9 to spawn profile N (INV-13: only when PTY is NOT focused).
+ * A modal dialog that has the keyboard keeps all of those from what it covers (#637, #1220).
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
+	const modalActionKey = event.key === 'Enter' || event.key === 'Escape';
+	const profile = event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
+		? parseInt(event.key, 10)
+		: 0;
+	const profileChord = profile >= 1 && profile <= 9;
+	if (shortcut === null && !modalActionKey && !profileChord) return;
+
+	const dialog = topModalDialog();
+	if (modalActionKey) {
+		// The key can outlive the dialog that accepted it.
+		if (!event.repeat) {
+			if (dialog === null) heldModalKeys.delete(event.key);
+			else heldModalKeys.add(event.key);
+		} else if (dialog !== null || heldModalKeys.has(event.key)) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+	}
 	if (shortcut !== null) {
 		event.preventDefault();
-		// A modal dialog keeps the keyboard: nothing takes it behind the dialog (#637).
-		if (movesKeyboard(shortcut) && isInModalDialog(event.target)) return;
+		// The dialog's own chord closes it; the others wait until it is gone.
+		if (dialog !== null && !runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut'))) {
+			// A key inside the visible dialog can still belong to its own keyboard navigation.
+			if (!(event.target instanceof Element) || event.target.closest('[aria-modal="true"]') !== dialog)
+				event.stopPropagation();
+			return;
+		}
 		runAppAction(shortcut);
 		return;
 	}
@@ -1879,7 +1907,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.shiftKey &&
 		!isTextField(event.target) &&
 		!ownsEscape(event.target) &&
-		!isInModalDialog(event.target)
+		dialog === null
 	) {
 		event.preventDefault();
 		filesMaximized.value = false;
@@ -1897,7 +1925,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.metaKey &&
 		!event.shiftKey &&
 		!isTextField(event.target) &&
-		!ownsEscape(event.target)
+		!ownsEscape(event.target) &&
+		dialog === null
 	) {
 		const zone = focusZoneOf(event.target);
 		if (zone !== null && zone !== 'pane' && focusActivePane()) {
@@ -1907,22 +1936,30 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 
 	// Ctrl+Shift+1..9 — spawn profile N (INV-13: skip when PTY has focus)
-	if (event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey) {
-		const digit = parseInt(event.key, 10);
-		if (digit >= 1 && digit <= 9 && !isPtyFocused()) {
-			// The Nth profile of this host's menu, as the dropdown lists it — not
-			// the Nth of every profile, which on Windows launched a Linux shell.
-			event.preventDefault();
-			void profilesStore.spawnNthHostProfile(digit);
-			return;
-		}
+	if (profileChord && !isPtyFocused() && dialog === null) {
+		// The Nth profile of this host's menu, as the dropdown lists it — not
+		// the Nth of every profile, which on Windows launched a Linux shell.
+		event.preventDefault();
+		void profilesStore.spawnNthHostProfile(profile);
+		return;
 	}
 
 	// Inside a dialog, Esc is the dialog's: Settings' own sends the keyboard from its detail back
 	// to its menu, and closes it from there (#637).
-	if (event.key === 'Escape' && showSettings.value && !isInModalDialog(event.target)) {
+	if (
+		event.key === 'Escape' &&
+		showSettings.value &&
+		(dialog === null || dialog.classList.contains('settings-panel')) &&
+		!(event.target instanceof Element && event.target.closest('.settings-panel') !== null)
+	) {
 		showSettings.value = false;
 	}
+}
+
+const heldModalKeys = new Set<string>();
+
+function onGlobalKeyup(event: KeyboardEvent): void {
+	heldModalKeys.delete(event.key);
 }
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,
@@ -2010,10 +2047,6 @@ function runAppAction(action: AppActionId): void {
 }
 
 // ─── Keyboard: tabs, panes and focus zones (#637) ────────────────────────────
-
-function isInModalDialog(target: EventTarget | null): boolean {
-	return target instanceof Element && target.closest('[aria-modal="true"]') !== null;
-}
 
 /** An element that takes Esc itself, to cancel what it asks. */
 function ownsEscape(target: EventTarget | null): boolean {
@@ -2698,11 +2731,16 @@ function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'
 /**
  * Called by PaneLayout when a TerminalPane completes a deferred spawn.
  * Patches the layout tree to replace the temp ID with the real channel ID,
- * then selects the new channel in the sidebar.
+ * then selects the new channel in the sidebar when its tab is the one in front.
  */
 function onChannelSpawned(tempId: string, realId: string): void {
+	// Selecting a terminal brings its tab to the front. A terminal started for a
+	// new tab would take the front back from a tab opened since (#1238). Returning
+	// to its tab selects the remembered active pane, falling back to the first
+	// terminal leaf when that pane is empty, so it need not select this terminal.
+	const inFront = layout.findTabForChannel(tempId) === layout.activeTab.value?.id;
 	layout.replaceChannelId(tempId, realId);
-	channelsStore.selectChannel(realId);
+	if (inFront) channelsStore.selectChannel(realId);
 	// Refresh channel list so the new channel (after respawn) appears in the sidebar.
 	if (channelsStore.activeHostId) {
 		void channelsStore.fetchChannels(channelsStore.activeHostId);

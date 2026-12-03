@@ -78,7 +78,7 @@ describe("TerminalPane over a terminal that has ended (#927)", () => {
 		mountPane(ref(T), "dead");
 		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
 
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(button("Restart")).toBeDefined();
@@ -94,7 +94,7 @@ describe("TerminalPane over a terminal that has ended (#927)", () => {
 		// The socket is replaced while the pane opens: the ATTACH went out on the old one.
 		useSessionStore().reconnectCount++;
 		await settle();
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		expect(button("Restart")).toBeDefined();
@@ -298,7 +298,7 @@ describe("TerminalPane given another terminal while it opens (#927)", () => {
 
 		channel.value = S;
 		await settle();
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(12_000);
 		await settle();
 
 		await vi.waitFor(() => expect(attaches()).toHaveLength(2));

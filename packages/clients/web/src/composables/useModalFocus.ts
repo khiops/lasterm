@@ -1,5 +1,14 @@
-import { nextTick, type Ref, watch } from "vue";
-import { firstTabbable, trapTab } from "../utils/focusable.js";
+import { nextTick, onBeforeUnmount, type Ref, watch } from "vue";
+import { firstTabbable, topModalDialog, trapTab } from "../utils/focusable.js";
+
+/** The last modal that opted into opening above the modal already shown. */
+let topLayer = 10200;
+
+function restoreControl(control: HTMLElement | null): boolean {
+	if (!control?.isConnected || control.matches(":disabled")) return false;
+	control.focus();
+	return document.activeElement === control;
+}
 
 /**
  * A modal dialog's keyboard (#637): when it opens the keyboard goes into it, onto `initial` or its
@@ -20,8 +29,26 @@ export function useModalFocus(options: {
 	initial?: () => HTMLElement | null;
 	/** Where it goes on close when what it came from is gone: a deleted item's button. */
 	fallback?: () => HTMLElement | null;
+	/** Open above the modal already shown, so visibility and keyboard ownership agree. */
+	raiseOnOpen?: boolean;
 }): { onKeydown: (event: KeyboardEvent) => void } {
 	let returnTo: HTMLElement | null = null;
+
+	function restoreFocus(): void {
+		const back = returnTo;
+		returnTo = null;
+		// The opener can disappear when the dialog finishes its work.
+		void nextTick(() => {
+			const top = topModalDialog();
+			const active = document.activeElement;
+			if (top !== null) {
+				if (top.contains(active) && !active?.matches(":disabled")) return;
+				if (!top.contains(back) || !restoreControl(back)) firstTabbable(top)?.focus();
+				return;
+			}
+			if (!restoreControl(back)) options.fallback?.()?.focus();
+		});
+	}
 
 	watch(
 		options.open,
@@ -30,21 +57,23 @@ export function useModalFocus(options: {
 				const active = document.activeElement;
 				returnTo = active instanceof HTMLElement && active !== document.body ? active : null;
 				void nextTick(() => {
-					(options.initial?.() ?? firstTabbable(options.root.value))?.focus();
+					if (!options.open()) return;
+					const root = options.root.value;
+					if (options.raiseOnOpen === true && root?.parentElement) {
+						root.parentElement.style.zIndex = String(++topLayer);
+					}
+					(options.initial?.() ?? firstTabbable(root))?.focus();
 				});
 				return;
 			}
-			if (wasOpen !== true) return;
-			const back = returnTo;
-			returnTo = null;
-			// What it came from can go with the dialog's work: look once the page has caught up.
-			void nextTick(() => {
-				if (back?.isConnected === true) back.focus();
-				else options.fallback?.()?.focus();
-			});
+			if (wasOpen === true) restoreFocus();
 		},
 		{ immediate: true },
 	);
+
+	onBeforeUnmount(() => {
+		if (options.root.value?.contains(document.activeElement)) restoreFocus();
+	});
 
 	function onKeydown(event: KeyboardEvent): void {
 		if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;

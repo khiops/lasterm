@@ -621,7 +621,7 @@ describe("SshConnectionManager — reconnect reaches the daemon", () => {
 			ctx,
 			{ updateSessionStatus: vi.fn() } as never,
 			lifecycle as never,
-			{ wireAgentEvents: vi.fn() } as never,
+			{ finishSshConnection: vi.fn() } as never,
 		);
 		mgr.scheduleReconnect(hostId, "session-1", 0, Date.now());
 		await new Promise((resolve) => setTimeout(resolve, 1_100));
@@ -671,7 +671,7 @@ describe("SshConnectionManager — reconnect cache-only promptAuth", () => {
 
 		const broadcaster = { updateSessionStatus: vi.fn() } as never;
 		const lifecycle = { closeSession: vi.fn(), reAttachChannels: vi.fn() } as never;
-		const agentMgr = { wireAgentEvents: vi.fn() } as never;
+		const agentMgr = { finishSshConnection: vi.fn() } as never;
 
 		const mgr = new SshConnectionManager(ctx, broadcaster, lifecycle, agentMgr);
 
@@ -1227,8 +1227,9 @@ describe("Fix A: reconnect abort-awareness — closeSession during in-flight sta
 		const lifecycle = {
 			closeSession: vi.fn(),
 			reAttachChannels: vi.fn(),
+			adoptWhatTheDaemonHolds: vi.fn().mockResolvedValue(false),
 		};
-		const agentMgr = { wireAgentEvents: vi.fn() };
+		const agentMgr = { finishSshConnection: vi.fn() };
 
 		const mgr = new SshConnectionManager(
 			ctx,
@@ -1309,7 +1310,7 @@ describe("Fix A: reconnect abort-awareness — closeSession during in-flight sta
 	it.skip("A3: happy-path reconnect (no closeSession) still wires correctly", async () => {
 		const hostId = "host-happy-A3";
 		const sessionId = "sess-happy-A3";
-		const { ctx, broadcaster, agentMgr, lifecycle, mgr } = makeReconnectCtx(hostId, sessionId);
+		const { ctx, agentMgr, lifecycle, mgr } = makeReconnectCtx(hostId, sessionId);
 
 		// Reset the shared SshAgent mock so this test does not inherit (or leak) a
 		// leftover mockImplementationOnce from a prior reconnect test — the mock queue
@@ -1333,14 +1334,14 @@ describe("Fix A: reconnect abort-awareness — closeSession during in-flight sta
 		mgr.scheduleReconnect(hostId, sessionId, 0, Date.now());
 		await new Promise((r) => setTimeout(r, 1_100));
 
-		// Happy path: agent IS wired and controller is cleared.
-		expect(vi.mocked(broadcaster).updateSessionStatus).toHaveBeenCalledWith(
-			hostId,
+		expect(vi.mocked(agentMgr).finishSshConnection).toHaveBeenCalledWith(
+			expect.objectContaining({ id: hostId }),
 			sessionId,
-			"active",
+			expect.anything(),
+			true,
+			expect.anything(),
+			expect.objectContaining({ aborted: false }),
 		);
-		expect(vi.mocked(agentMgr).wireAgentEvents).toHaveBeenCalled();
-		expect(ctx.agents.has(hostId)).toBe(true);
 		expect(vi.mocked(lifecycle).reAttachChannels).toHaveBeenCalled();
 		// Controller must be cleared after success.
 		expect(ctx.reconnectAbortControllers.has(hostId)).toBe(false);

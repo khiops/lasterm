@@ -394,8 +394,11 @@ export async function readRemoteSystem(
 }
 
 /** Detect OS and architecture of the remote host, when an agent target exists for it. */
-export async function detectRemoteOsArch(client: SshClient): Promise<OsDetectResult | null> {
-	return (await readRemoteSystem(client))?.parsed ?? null;
+export async function detectRemoteOsArch(
+	client: SshClient,
+	timeoutMs?: number,
+): Promise<OsDetectResult | null> {
+	return (await readRemoteSystem(client, timeoutMs))?.parsed ?? null;
 }
 
 /** Why no agent target could be resolved for this remote. */
@@ -1061,8 +1064,7 @@ export async function verifiedRelayAgent(
 			? { kind: "verified", path, localCopy: true }
 			: {
 					kind: "refused",
-					reason:
-						"the agent on this host is not one this hub can vouch for (a different version); Connect installs this hub's",
+					reason: "the agent on this host is not one this hub can vouch for (a different version)",
 				};
 	}
 	if (remoteSha === options.sessionTrustedSha256 || remoteSha === options.pinnedSha256) {

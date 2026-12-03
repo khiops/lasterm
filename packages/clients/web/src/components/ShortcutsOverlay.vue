@@ -103,6 +103,7 @@ watch(overlay.isOpen, (open) => {
 });
 
 const { onKeydown } = useModalFocus({
+	raiseOnOpen: true,
 	open: () => overlay.isOpen.value,
 	root: dialogEl,
 	close: overlay.close,
@@ -119,8 +120,9 @@ const { onKeydown } = useModalFocus({
 	align-items: flex-start;
 	justify-content: center;
 	padding-top: 10vh;
-	/* Above Settings (900) and the palette (1000), which it can be opened from. */
-	z-index: 1100;
+	/* Above Settings (900), the palette (1000), and modal questions or Host (10000):
+	   when this overlay owns the keyboard, it must also be the one on screen. */
+	z-index: 10100;
 }
 
 .shortcuts-dialog {

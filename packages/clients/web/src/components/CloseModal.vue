@@ -69,6 +69,7 @@ const root = ref<HTMLElement | null>(null);
 const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root,
+	raiseOnOpen: true,
 	close: onCancel,
 	fallback: () => props.fallbackFocus?.() ?? null,
 });

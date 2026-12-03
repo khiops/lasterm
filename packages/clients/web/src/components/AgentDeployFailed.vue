@@ -2,13 +2,16 @@
 	<Teleport to="body">
 		<div
 			v-if="error"
-			:inert="inactive"
 			class="adf-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="adf-title"
 		>
-			<div class="adf-card">
+			<div
+				ref="root"
+				class="adf-card"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="adf-title"
+				@keydown.stop="onKeydown"
+			>
 				<div class="adf-header">
 					<span class="adf-icon" aria-hidden="true">
 						<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -70,16 +73,25 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useModalFocus } from '../composables/useModalFocus.js';
 import { useAgentVerifyStore } from '../stores/agent-verify.js';
 import { useChannelsStore } from '../stores/channels.js';
 import { EXTERNAL_LINKS } from '../utils/external-links.js';
 
-defineProps<{ inactive?: boolean }>();
 const store = useAgentVerifyStore();
 const channelsStore = useChannelsStore();
 
 const error = computed(() => store.deployError);
 const retrying = ref(false);
+const root = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => error.value !== null,
+	root,
+	raiseOnOpen: true,
+	initial: () => root.value?.querySelector<HTMLElement>('.adf-close') ?? null,
+	inertRoot: () => root.value?.parentElement ?? null,
+	close: handleClose,
+});
 
 /**
  * Parse the cache directory and expected binary name from the deployer error message.

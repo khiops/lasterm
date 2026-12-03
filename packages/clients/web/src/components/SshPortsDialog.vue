@@ -1,6 +1,6 @@
 <template>
 	<Teleport to="body">
-		<div class="ports-overlay" :inert="!canFocus()" @click.self="emit('close')">
+		<div class="ports-overlay" @click.self="emit('close')">
 			<section ref="root" class="ports-dialog" role="dialog" aria-modal="true"
 				aria-labelledby="ssh-ports-title" @keydown.stop="onKeydown">
 				<header class="ports-header">
@@ -97,6 +97,7 @@ import type { SshPortInput, SshPortStatus, SshPortTestResult, SshPortView } from
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { useAuthStore } from "../stores/auth.js";
+import { topModalDialog } from "../utils/focusable.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 
@@ -105,7 +106,6 @@ const props = defineProps<{
 	hostLabel: string;
 	connectionAction: "Connect" | "Reconnect";
 	unusableJump: boolean;
-	canFocus?: () => boolean;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const auth = useAuthStore();
@@ -124,17 +124,18 @@ const draft = ref<{
 	followsRemote: boolean;
 } | null>(null);
 watch(remoteAddress, (input) => {
-	if (canFocus()) input?.focus();
+	if (input && topModalDialog() === root.value) input.focus();
 }, { flush: "post" });
 let disposed = false;
 let refreshTimer: ReturnType<typeof setTimeout>;
 let revision = 0;
 let readSequence = 0;
-const { onKeydown } = useModalFocus({ open: () => true, root, close: () => emit("close"), canFocus });
-
-function canFocus(): boolean {
-	return props.canFocus?.() !== false;
-}
+const { onKeydown } = useModalFocus({
+	open: () => true,
+	root,
+	inertRoot: () => root.value?.parentElement ?? null,
+	close: () => emit("close"),
+});
 
 const statuses: Record<SshPortStatus, string> = {
 	disabled: "Disabled",

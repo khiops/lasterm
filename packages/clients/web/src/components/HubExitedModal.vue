@@ -1,7 +1,8 @@
 <template>
 	<Teleport to="body">
-		<div v-if="code !== undefined" class="hub-exit-overlay" :inert="inactive">
-			<div class="hub-exit-dialog" role="alertdialog" aria-modal="true" aria-label="The hub stopped">
+		<div v-if="code !== undefined" class="hub-exit-overlay">
+			<div ref="root" class="hub-exit-dialog" role="alertdialog" aria-modal="true"
+				aria-label="The hub stopped" @keydown.stop="onKeydown">
 				<h3 class="hub-exit-title">The hub stopped</h3>
 				<p class="hub-exit-message">{{ hubExitMessage(code) }}</p>
 				<p v-if="error" class="hub-exit-error">{{ error }}</p>
@@ -18,14 +19,22 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { hubExitMessage } from "../utils/hub-exit.js";
 
 /** `undefined` while the hub runs; its exit code (or null) once it has died. */
-defineProps<{ code: number | null | undefined; inactive?: boolean }>();
+const props = defineProps<{ code: number | null | undefined }>();
 
 const busy = ref(false);
 const restarting = ref(false);
 const error = ref<string | null>(null);
+const root = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => props.code !== undefined,
+	root,
+	initial: () => root.value?.querySelector<HTMLElement>(".btn-primary") ?? null,
+	inertRoot: () => root.value?.parentElement ?? null,
+});
 
 /**
  * Launch a new hub (#143). The page then reloads: the new hub has another port,

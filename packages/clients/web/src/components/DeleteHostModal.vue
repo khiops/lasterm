@@ -1,7 +1,14 @@
 <template>
 	<Teleport to="body">
 		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
-			<div class="dialog-content delete-host-modal">
+			<div
+				ref="dialogEl"
+				class="dialog-content delete-host-modal"
+				role="alertdialog"
+				aria-modal="true"
+				aria-label="Delete Host"
+				@keydown="onKeydown"
+			>
 				<div class="dialog-header">
 					<h3 class="dialog-title">Delete Host</h3>
 					<button class="dialog-close" @click="$emit('close')">
@@ -28,7 +35,7 @@
 
 				<div class="dialog-actions">
 					<span v-if="deleteError" class="action-error" role="alert">{{ deleteError }}</span>
-					<button class="btn btn-secondary" @click="$emit('close')">
+					<button ref="cancelEl" class="btn btn-secondary" @click="$emit('close')">
 						Cancel
 					</button>
 					<button
@@ -48,6 +55,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { type HostDeleteAnswer, useHostsStore } from "../stores/hosts.js";
 import { whyRefused } from "../utils/hub-answer.js";
 
@@ -60,6 +68,16 @@ const emit = defineEmits<{
 	(e: "close"): void;
 	(e: "deleted"): void;
 }>();
+
+const dialogEl = ref<HTMLElement | null>(null);
+const cancelEl = ref<HTMLElement | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => props.visible,
+	root: dialogEl,
+	close: () => emit("close"),
+	initial: () => cancelEl.value,
+	raiseOnOpen: true,
+});
 
 const hostsStore = useHostsStore();
 const confirmText = ref("");

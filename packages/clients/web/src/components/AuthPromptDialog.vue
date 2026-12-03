@@ -2,16 +2,17 @@
 	<Teleport to="body">
 		<div
 			v-if="prompt"
-			ref="root"
-			:inert="!canFocus()"
 			class="apd-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="apd-title"
 			:data-prompt-id="prompt.promptId"
-			@keydown.stop="onKeydown"
 		>
-			<div class="apd-card">
+			<div
+				ref="root"
+				class="apd-card"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="apd-title"
+				@keydown.stop="onKeydown"
+			>
 				<h3 id="apd-title" class="apd-title">{{ dialogTitle }}</h3>
 				<p class="apd-message">{{ prompt.message }}</p>
 
@@ -56,11 +57,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { useAuthPromptStore } from "../stores/auth-prompt.js";
-import { trapTab } from "../utils/focusable.js";
+import { topModalDialog } from "../utils/focusable.js";
 
-const props = defineProps<{ canFocus?: () => boolean }>();
+const props = defineProps<{ fallbackFocus?: () => HTMLElement | null }>();
 const authPromptStore = useAuthPromptStore();
 const prompt = computed(() => authPromptStore.currentPrompt);
 
@@ -90,47 +92,32 @@ const inputPlaceholder = computed(() => {
 	}
 });
 
-function canFocus(): boolean {
-	return props.canFocus?.() !== false;
-}
-
 watch(prompt, () => {
 	inputValue.value = "";
 });
 
-watch(
-	() => (canFocus() ? prompt.value : null),
-	(current) => {
-		if (!current) return;
-		void nextTick(() => {
-			if (canFocus() && prompt.value === current) inputRef.value?.focus();
-		});
-	},
-	{ immediate: true },
-);
+const { onKeydown } = useModalFocus({
+	open: () => prompt.value ?? false,
+	root,
+	initial: () => inputRef.value,
+	inertRoot: () => root.value?.parentElement ?? null,
+	close: () => handleCancel(),
+	fallback: () => props.fallbackFocus?.() ?? null,
+	raiseOnOpen: true,
+});
 
-function promptIdFromEvent(event: Event): string | undefined {
-	return (event.currentTarget as HTMLElement | null)?.dataset.promptId;
-}
-
-function onKeydown(event: KeyboardEvent): void {
-	if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
-	if (event.key === "Escape" && !event.shiftKey) {
-		event.preventDefault();
-		handleCancel(event);
-		return;
-	}
-	trapTab(event, root.value);
+function promptIdFromEvent(event?: Event): string | undefined {
+	return (event?.currentTarget as HTMLElement | null)?.dataset.promptId;
 }
 
 function handleSubmit(event: Event): void {
-	if (!prompt.value || !canFocus()) return;
+	if (!prompt.value || topModalDialog() !== root.value) return;
 	authPromptStore.respond(inputValue.value, promptIdFromEvent(event));
 	inputValue.value = "";
 }
 
-function handleCancel(event: Event): void {
-	if (!prompt.value || !canFocus()) return;
+function handleCancel(event?: Event): void {
+	if (!prompt.value || topModalDialog() !== root.value) return;
 	authPromptStore.dismiss(promptIdFromEvent(event));
 	inputValue.value = "";
 }

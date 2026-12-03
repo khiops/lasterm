@@ -91,6 +91,7 @@ import {
 import {
 	asking,
 	button,
+	choosePaletteRow,
 	click,
 	dialogs,
 	focusPane,
@@ -116,7 +117,9 @@ import {
 	type WindowSetup,
 } from "./App.fixture.js";
 import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
+import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
+import { useProfilesStore } from "./stores/profiles.js";
 import { useToastStore } from "./stores/toast.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
 import { CONFIRMATIONS } from "./utils/confirmations.js";
@@ -157,6 +160,15 @@ function typed(hub: FakeHub, channelId: string): string[] {
 /** Whether the sidebar lists a terminal. */
 function listed(channelId: string): boolean {
 	return document.querySelector(`.channel-sidebar [data-channel-id="${channelId}"]`) !== null;
+}
+
+/** Answer a SPAWN the hub has not answered with a new terminal. */
+function accept(hub: FakeHub, spawn: Record<string, unknown> | undefined, channelId: string): void {
+	hub.channels = [
+		...hub.channels,
+		{ id: channelId, hostId: spawn?.hostId as string, status: "live", title: channelId },
+	];
+	hub.hear({ type: "SPAWN_OK", channelId, hostId: spawn?.hostId, requestId: spawn?.requestId });
 }
 
 /** The ended terminal's card in a pane, once the hub said it ended. */
@@ -648,6 +660,135 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(hostInView()).toBe("alpha");
 	});
 
+	/** Two terminals asked of alpha from the palette, one after the other, neither started yet. */
+	async function twoStarting(): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		hub.answersSpawns = false;
+		await runPaletteRow("alpha");
+		await runPaletteRow("alpha");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(2));
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		return hub;
+	}
+
+	/** The terminal the sidebar marks as the one in front. */
+	function selectedInSidebar(): string | null {
+		return (
+			document.querySelector(".channel-item--selected")?.getAttribute("data-channel-id") ?? null
+		);
+	}
+
+	async function showTab(index: number): Promise<void> {
+		const target = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[index];
+		if (target === undefined) throw new Error(`no tab ${index}`);
+		target.click();
+		await settle();
+	}
+
+	/** A restored spawn retried in TAB1, with TAB2 in front when its answer arrives. */
+	async function startingInSplit(root: PaneNode, activePane: string): Promise<FakeHub> {
+		const { hub } = await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root, activePane },
+					{ id: "TAB2", root: term("T2", "P2") },
+				],
+				active: 1,
+			},
+			storage: {
+				"lasterm:pending-spawns": JSON.stringify({
+					PENDING: { hostId: HOST_A, sent: true },
+				}),
+			},
+		});
+		hub.answersSpawns = false;
+		await showTab(0);
+		const retry = [...(pane("LP")?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+			(button) => button.textContent?.trim() === "Retry",
+		);
+		if (retry === undefined) throw new Error("no Retry for the restored spawn");
+		retry.click();
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await showTab(1);
+		expect(selectedInSidebar()).toBe("T2");
+		return hub;
+	}
+
+	// A terminal that started brought its tab to the front, over a tab opened since (#1238).
+	it("leaves the tab opened since in front when a terminal still starting starts", async () => {
+		const hub = await twoStarting();
+		accept(hub, hub.frames("SPAWN")[1], "A2");
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A2"));
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+
+		await vi.waitFor(() => expect(tabs()[1]?.label).toBe("A1"));
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		expect(selectedInSidebar()).toBe("A2");
+	});
+
+	it("selects a terminal that starts in the tab in front", async () => {
+		const hub = await twoStarting();
+
+		accept(hub, hub.frames("SPAWN")[1], "A2");
+
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A2"));
+		expect(tabs()[2]).toEqual({ label: "A2", selected: true });
+	});
+
+	it("selects a terminal on coming to its tab, started while another was in front", async () => {
+		const hub = await twoStarting();
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await vi.waitFor(() => expect(tabs()[1]?.label).toBe("A1"));
+
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, false, true]);
+		const target = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[1];
+		expect(target).not.toBeUndefined();
+		target?.click();
+
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true, false]);
+	});
+
+	it("restores the remembered split pane, not the terminal that started behind", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("PENDING", "LP"), term("T1", "P1")),
+			"P1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("T1");
+		await mouseDown(pane("LP"));
+		await showTab(1);
+		await showTab(0);
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
+	});
+
+	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("T1", "P1"), split("horizontal", term("PENDING", "LP"), vacant("V1"))),
+			"V1",
+		);
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+		expect(tabs().map((tab) => tab.selected)).toEqual([false, true]);
+		expect(selectedInSidebar()).toBe("T2");
+
+		await showTab(0);
+		expect(selectedInSidebar()).toBe("T1");
+	});
+
 	it("brings the palette's host into view with it where the bar shows one host's tabs", async () => {
 		await mountWindow({
 			hosts: [ALPHA, BRAVO],
@@ -797,7 +938,335 @@ describe("the window's shortcuts", () => {
 		expect(document.activeElement).toBe(input);
 	});
 
-	it("runs a chord that moves no keyboard from inside a modal dialog", async () => {
+	// Run behind a dialog, these act on what it covers: a pane closes, a tab or Settings opens
+	// (#1220).
+	it.each([
+		["pane.close", "W", { ctrl: true, shift: true }],
+		["pane.splitRight", "+", { alt: true, shift: true, code: "Equal" }],
+		["tab.new", "T", { ctrl: true, shift: true }],
+		["settings.open", ",", { ctrl: true }],
+	] as const)(
+		"takes the chord of %s, but does not run it, while a modal dialog has the keyboard",
+		async (_id, key, mods) => {
+			await mountWindow({
+				channels: [live("T1"), live("T2")],
+				layout: {
+					tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+				},
+			});
+			focusPane("P1");
+			await press("P", { ctrl: true, shift: true });
+			const input = document.querySelector(".palette-input");
+			expect(document.activeElement).toBe(input);
+
+			const event = await press(key, mods);
+
+			expect(event.defaultPrevented).toBe(true);
+			expect(panesShown()).toEqual(["P1", "P2"]);
+			expect(tabs()).toHaveLength(1);
+			expect(dialogs()).toEqual(["Command Palette"]);
+			expect(document.activeElement).toBe(input);
+		},
+	);
+
+	it("keeps Ctrl+Shift+W behind the palette after Shift+Tab reaches its last control", async () => {
+		await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		focusPane("P1");
+		await press("P", { ctrl: true, shift: true });
+		expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+
+		const tab = await press("Tab", { shift: true });
+		// happy-dom does not perform a browser's default focus move. Model the
+		// escape this test guards against only when the palette did not prevent it.
+		if (!tab.defaultPrevented) focusPane("P2");
+		await press("W", { ctrl: true, shift: true });
+
+		expect(tab.defaultPrevented).toBe(true);
+		expect(document.activeElement?.closest(".palette-card")).not.toBeNull();
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(dialogs()).toEqual(["Command Palette"]);
+	});
+
+	it("keeps the Settings panel's F6 navigation while guarding the underlying window", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press(",", { ctrl: true });
+		const category = document.activeElement;
+		expect(category?.matches(".settings-panel [data-category-id]")).toBe(true);
+
+		await press("F6");
+		expect(document.activeElement?.closest(".settings-content")).not.toBeNull();
+		expect(document.activeElement).not.toBe(category);
+	});
+
+	it("keeps Ctrl+Shift+W behind Edit Host", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Edit Host");
+		const modal = document.querySelector(".host-modal");
+		(document.activeElement as HTMLElement | null)?.blur();
+		expect(document.activeElement).toBe(document.body);
+
+		const event = await press("W", { ctrl: true, shift: true });
+
+		expect(document.activeElement).toBe(document.body);
+
+		expect(event.defaultPrevented).toBe(true);
+		expect(modal?.getAttribute("aria-modal")).toBe("true");
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(dialogs()).toContain("Edit Host");
+	});
+
+	it("returns the keyboard to Add host after Escape", async () => {
+		await oneTerminal();
+		const add = document.querySelector<HTMLButtonElement>('button[title="Add host"]');
+		if (!add) throw new Error("no Add host button");
+		add.focus();
+		add.click();
+		await settle();
+		expect(document.activeElement?.closest(".host-modal")).not.toBeNull();
+		await press("Escape");
+		expect(document.querySelector(".host-modal")).toBeNull();
+		expect(document.activeElement).toBe(add);
+	});
+
+	it("keeps the terminal open while Delete Host asks for confirmation", async () => {
+		await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		focusPane("P1");
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Delete");
+		const dialog = document.querySelector(".delete-host-modal");
+		if (!dialog) throw new Error("no Delete Host confirmation");
+		dialog.querySelector<HTMLButtonElement>(".btn-secondary")?.focus();
+		await press("W", { ctrl: true, shift: true });
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(document.querySelector(".delete-host-modal")).toBe(dialog);
+	});
+
+	it("keeps the visible dialog and the SSH password field in the same layer", async () => {
+		const { hub } = await oneTerminal();
+		focusPane("P1");
+		await press("/", { ctrl: true });
+		const help = document.querySelector<HTMLElement>(".shortcuts-overlay");
+		if (!help) throw new Error("no Shortcut Help");
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: HOST_A,
+			promptType: "password",
+			message: "Password for this SSH host",
+			promptId: "ssh-password",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		const password = document.querySelector<HTMLElement>(".apd-backdrop");
+		if (!password) throw new Error("no SSH password prompt");
+		expect(Number(getComputedStyle(password).zIndex)).toBeGreaterThan(
+			Number(getComputedStyle(help).zIndex),
+		);
+		expect(password.contains(document.activeElement)).toBe(true);
+		await press("Escape");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+		expect(help.contains(document.activeElement)).toBe(true);
+
+		await press("Escape", { repeat: true });
+		expect(help.isConnected).toBe(true);
+		help.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
+		await press("Escape");
+		expect(help.isConnected).toBe(false);
+	});
+
+	it("returns the keyboard to Add Host when its SSH test is still waiting", async () => {
+		const { hub } = await oneTerminal();
+		const add = document.querySelector<HTMLButtonElement>('button[title="Add host"]');
+		if (!add) throw new Error("no Add host button");
+		add.focus();
+		add.click();
+		await settle();
+		const host = document.querySelector(".host-modal");
+		const hostname = host?.querySelector<HTMLInputElement>('input[placeholder="192.168.1.100"]');
+		const auth = host
+			?.querySelector<HTMLOptionElement>('option[value="password"]')
+			?.closest("select");
+		if (!host || !hostname || !auth) throw new Error("no SSH connection form");
+		hostname.value = "test.example";
+		hostname.dispatchEvent(new Event("input", { bubbles: true }));
+		auth.value = "password";
+		auth.dispatchEvent(new Event("change", { bubbles: true }));
+		await settle();
+		const test = button("Test Connection", host);
+		test?.focus();
+		await click("Test Connection", host);
+		await vi.waitFor(() => expect(hub.frames("TEST_CONNECT")).toHaveLength(1));
+		const request = hub.frames("TEST_CONNECT")[0];
+		if (!request) throw new Error("no SSH test request");
+		expect(request).toMatchObject({ hostname: "test.example", sshAuth: "password" });
+		expect(test?.matches(":disabled")).toBe(true);
+
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: request.hostId,
+			promptType: "password",
+			message: "Password for test.example",
+			promptId: "test-connection-password",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		expect(document.activeElement?.classList.contains("apd-input")).toBe(true);
+		await press("Escape");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([
+			{
+				type: "AUTH_PROMPT_RESPONSE",
+				hostId: request.hostId,
+				promptId: "test-connection-password",
+				deliveryEpoch: 0,
+				secret: null,
+				rememberSession: false,
+			},
+		]);
+		expect(test?.matches(":disabled")).toBe(true);
+		expect(host.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement).toBe(host.querySelector(".dialog-close"));
+		await press("Escape");
+		expect(host.isConnected).toBe(false);
+		expect(document.activeElement).toBe(add);
+	});
+
+	it.each([
+		["Escape", "\u001b"],
+		["Enter", "\r"],
+	] as const)(
+		"returns to the active pane and guards a held %s after the last SSH prompt",
+		async (key, input) => {
+			const { hub } = await mountWindow({
+				channels: [live("T1"), live("T2")],
+				layout: {
+					tabs: [
+						{
+							id: "TAB1",
+							root: split("vertical", term("T1", "P1"), term("T2", "P2")),
+							activePane: "P2",
+						},
+					],
+				},
+			});
+			const terminal = focusPane("P2");
+			await press("/", { ctrl: true });
+			expect(dialogs()).toContain("Keyboard shortcuts");
+			hub.hear({
+				type: "AUTH_PROMPT",
+				hostId: HOST_A,
+				promptType: "password",
+				message: "Password for this SSH host",
+				promptId: "password-over-help",
+				deliveryEpoch: 0,
+			});
+			await settle();
+			const password = document.activeElement;
+			expect(password?.classList.contains("apd-input")).toBe(true);
+			await press("/", { ctrl: true });
+			expect(dialogs()).not.toContain("Keyboard shortcuts");
+			expect(document.activeElement).toBe(password);
+			await press(key);
+			expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+			expect(document.activeElement).toBe(terminal);
+			expect(dialogs()).toEqual([]);
+
+			await press(key, { repeat: true });
+			expect(typed(hub, "T1")).toEqual([]);
+			expect(typed(hub, "T2")).toEqual([]);
+			terminal.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+			await press(key);
+			expect(typed(hub, "T2")).toEqual([input]);
+		},
+	);
+
+	it("gives the teleported SSH key picker the keyboard, then returns it to Browse", async () => {
+		const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });
+		hub.answers.set("GET /api/ssh-keys", () => json({ path: "/home/me/.ssh", entries: [] }));
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+		await click("Edit Host");
+		const browse = document.querySelector<HTMLButtonElement>(".browse-btn");
+		expect(browse).not.toBeNull();
+		if (!browse) return;
+		browse.focus();
+
+		browse.click();
+		await settle();
+
+		expect(document.querySelector(".ssh-picker-dialog")).not.toBeNull();
+		expect(document.activeElement?.closest(".ssh-picker-dialog")).not.toBeNull();
+		await press("Escape");
+		await settle();
+		expect(document.querySelector(".ssh-picker-dialog")).toBeNull();
+		expect(dialogs()).toContain("Edit Host");
+		expect(document.activeElement).toBe(browse);
+
+		await press("Escape");
+		expect(dialogs()).not.toContain("Edit Host");
+	});
+
+	it("returns to the pane when help closes below an SSH trust question", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press("/", { ctrl: true });
+		const hostVerify = useHostVerifyStore();
+		hostVerify.handleHostVerify(
+			"host-1",
+			"build.example",
+			"SHA256:new",
+			"SHA256",
+			"",
+			"prompt-1",
+			true,
+		);
+		await settle(4);
+		expect(document.activeElement?.closest(".hkw-card")).not.toBeNull();
+
+		await press("/", { ctrl: true });
+		await settle(4);
+		expect(dialogs()).not.toContain("Keyboard shortcuts");
+		expect(document.activeElement?.closest(".hkw-card")).not.toBeNull();
+
+		await press("Escape");
+		await settle(4);
+		expect(hostVerify.currentPrompt).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("starts a profile on Ctrl+Shift+1 outside a terminal, but not while a modal dialog has the keyboard", async () => {
+		await oneTerminal();
+		const start = vi.spyOn(useProfilesStore(), "spawnNthHostProfile").mockResolvedValue();
+		document.querySelector<HTMLElement>('.tab-bar [role="tab"]')?.focus();
+
+		await press("1", { ctrl: true, shift: true });
+		expect(start).toHaveBeenCalledTimes(1);
+
+		await press("P", { ctrl: true, shift: true });
+		expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+		await press("1", { ctrl: true, shift: true });
+
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	// A dialog's own chord closes it from inside: the palette's, Settings' and the overlay's.
+	it("closes a modal dialog on its own chord from inside it", async () => {
 		await oneTerminal();
 		focusPane("P1");
 		await press("/", { ctrl: true });
@@ -805,8 +1274,32 @@ describe("the window's shortcuts", () => {
 		expect(document.activeElement?.closest('[aria-modal="true"]')).not.toBeNull();
 
 		await press("/", { ctrl: true });
-
 		expect(dialogs()).not.toContain("Keyboard shortcuts");
+
+		await press("P", { ctrl: true, shift: true });
+		expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+		await press("P", { ctrl: true, shift: true });
+		expect(dialogs()).toEqual([]);
+
+		await press(",", { ctrl: true });
+		expect(document.activeElement?.closest(".settings-panel")).not.toBeNull();
+		await press(",", { ctrl: true });
+		await vi.waitFor(() => expect(dialogs()).toEqual([]));
+	});
+
+	// The shortcuts overlay opens over a dialog and runs nothing behind it (#639); the palette
+	// could run anything there, so it waits.
+	it("opens the shortcuts overlay from inside Settings, not the palette", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await press(",", { ctrl: true });
+		expect(document.activeElement?.closest(".settings-panel")).not.toBeNull();
+
+		await press("P", { ctrl: true, shift: true });
+		expect(dialogs()).toEqual(["Settings"]);
+
+		await press("/", { ctrl: true });
+		expect([...dialogs()].sort()).toEqual(["Keyboard shortcuts", "Settings"]);
 	});
 
 	it("leaves Ctrl+K to the shell", async () => {
@@ -1125,12 +1618,15 @@ describe("the palette's rows for the window's actions", () => {
 		expect(dialogs()).toEqual(["Keyboard shortcuts"]);
 	});
 
-	it("leaves the shortcuts overlay open when Keyboard Shortcuts is chosen over it", async () => {
+	// The overlay opens over the palette; the palette no longer opens over the overlay (#1220).
+	it("leaves the shortcuts overlay open when Keyboard Shortcuts is chosen under it", async () => {
 		await oneTerminal();
 		focusPane("P1");
+		await press("P", { ctrl: true, shift: true });
 		await press("/", { ctrl: true });
+		expect(dialogs()).toContain("Keyboard shortcuts");
 
-		await runPaletteRow("Keyboard Shortcuts");
+		await choosePaletteRow("Keyboard Shortcuts");
 
 		expect(dialogs()).toEqual(["Keyboard shortcuts"]);
 	});
@@ -1769,6 +2265,40 @@ describe("the host-group dialogs when the hub refuses", () => {
 		expect(refusalShown()).toBe("The hub keeps that group as it is.");
 	});
 
+	it("requires a fresh Enter before deleting a group revealed by an SSH password response", async () => {
+		const { hub } = await groupWindow();
+		await rightClick(document.querySelector(".group-header"));
+		await click("Delete Group");
+		const dialog = document.querySelector(".group-action-dialog");
+		const remove = dialog && button("Delete", dialog);
+		if (!remove) throw new Error("no Delete Group confirmation");
+		remove.focus();
+		hub.hear({
+			type: "AUTH_PROMPT",
+			hostId: HOST_A,
+			promptType: "password",
+			message: "Password for this SSH host",
+			promptId: "password-over-delete",
+			deliveryEpoch: 0,
+		});
+		await settle();
+		expect(document.activeElement?.classList.contains("apd-input")).toBe(true);
+		await press("Enter");
+		expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+		expect(document.activeElement).toBe(remove);
+
+		// Happy DOM does not click a native button as the default action of Enter.
+		const repeat = await press("Enter", { repeat: true });
+		if (!repeat.defaultPrevented) remove.click();
+		await settle();
+		expect(hub.calls("DELETE", "/api/host-groups/G1")).toHaveLength(0);
+
+		remove.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+		const next = await press("Enter");
+		if (!next.defaultPrevented) remove.click();
+		await vi.waitFor(() => expect(hub.calls("DELETE", "/api/host-groups/G1")).toHaveLength(1));
+	});
+
 	it.each(DIALOGS)("closes $title once the hub did it", async (dialog) => {
 		const { hub } = await groupWindow();
 		await dialog.open();
@@ -1930,19 +2460,6 @@ describe("a new terminal's pane after a reload", () => {
 			hostId: spawn?.hostId,
 			requestId: spawn?.requestId,
 		});
-	}
-
-	/** Answer a SPAWN the hub has not answered with a new terminal. */
-	function accept(
-		hub: FakeHub,
-		spawn: Record<string, unknown> | undefined,
-		channelId: string,
-	): void {
-		hub.channels = [
-			...hub.channels,
-			{ id: channelId, hostId: spawn?.hostId as string, status: "live", title: channelId },
-		];
-		hub.hear({ type: "SPAWN_OK", channelId, hostId: spawn?.hostId, requestId: spawn?.requestId });
 	}
 
 	/**
@@ -2699,6 +3216,73 @@ it("keeps SSH Ports behind a password prompt when the menu action arrives late",
 	expect(document.activeElement).toBe(button("Add port"));
 });
 
+it("keeps the host-key decision above a standalone password prompt and restores its keyboard", async () => {
+	const { hub } = await mountWindow({ hosts: [ALPHA, BRAVO] });
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: BRAVO.id,
+		promptType: "password",
+		message: "Password for bravo",
+		promptId: "standalone-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	const password = document.querySelector<HTMLElement>('.apd-card input[type="password"]');
+	expect(password).not.toBeNull();
+	expect(document.activeElement).toBe(password);
+
+	hub.hear({
+		type: "HOST_VERIFY",
+		hostId: ALPHA.id,
+		fingerprint: "SHA256:standalone-key",
+		algorithm: "ssh-ed25519",
+		promptId: "standalone-key",
+		firstConnect: true,
+	});
+	await settle();
+	expect(document.activeElement).toBe(button("Reject"));
+	expect(password?.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	expect((await press("Tab", {}, document.body)).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(button("SHA256:standalone-key"));
+	await press("Enter", {}, password);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([]);
+	await press("Enter", {}, button("Reject"));
+	await click("Reject");
+	expect(hub.frames("HOST_VERIFY_RESPONSE")).toEqual([
+		{
+			type: "HOST_VERIFY_RESPONSE",
+			hostId: ALPHA.id,
+			action: "reject",
+			promptId: "standalone-key",
+		},
+	]);
+	expect(document.activeElement).toBe(password);
+	expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toEqual([]);
+	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
+	expect(document.activeElement).toBe(button("Submit"));
+});
+
+it("blocks a held Enter until release when submitting closes the last prompt", async () => {
+	const { hub } = await mountWindow({ hosts: [BRAVO] });
+	hub.hear({
+		type: "AUTH_PROMPT",
+		hostId: BRAVO.id,
+		promptType: "password",
+		message: "Password for bravo",
+		promptId: "last-password",
+		deliveryEpoch: 1,
+	});
+	await settle();
+	await press("Enter");
+	expect(dialogs()).toEqual([]);
+	expect(hub.frames("AUTH_PROMPT_RESPONSE")).toHaveLength(1);
+	expect((await press("Enter", { repeat: true }, document.body)).defaultPrevented).toBe(true);
+
+	document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+	expect((await press("Enter", {}, document.body)).defaultPrevented).toBe(false);
+});
+
 it("gives the keyboard to the host-key decision that covers SSH Ports", async () => {
 	const { hub } = await mountWindow({
 		hosts: [ALPHA, BRAVO],
@@ -3065,6 +3649,44 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 
 		await click("Cancel");
 
+		expect(replaces(hub)).toEqual([]);
+	});
+
+	// The window's shortcuts wait behind the question (#1220).
+	it("opens a usable shortcuts overlay above the question and closes no pane behind it", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, PI],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		useHostsStore().rememberOutdatedAgent(PI.id, { running: "0.15.2", expected: "0.22.1" });
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${PI.id}"]`));
+		await click("Update agent…");
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+
+		const event = await press("W", { ctrl: true, shift: true });
+		expect(event.defaultPrevented).toBe(true);
+		expect(panesShown()).toEqual(["P1", "P2"]);
+		expect(asking()).toBe(true);
+
+		await press("/", { ctrl: true });
+		const overlay = document.querySelector(".shortcuts-overlay");
+		const confirmation = document.querySelector(".confirm-overlay");
+		if (overlay === null || confirmation === null) throw new Error("both dialogs must be open");
+		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
+		expect(Number(getComputedStyle(overlay).zIndex)).toBeGreaterThan(
+			Number(getComputedStyle(confirmation).zIndex),
+		);
+
+		await press("Escape");
+		expect(asking()).toBe(true);
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+		expect(panesShown()).toEqual(["P1", "P2"]);
+
+		await click("Cancel");
+		expect(asking()).toBe(false);
 		expect(replaces(hub)).toEqual([]);
 	});
 

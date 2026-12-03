@@ -6,10 +6,13 @@
 			@mousedown.self="palette.close"
 		>
 			<div
+				ref="cardRef"
 				class="palette-card"
 				role="dialog"
 				aria-label="Command Palette"
 				aria-modal="true"
+				data-own-shortcut="palette.open"
+				@keydown="onKeydown"
 			>
 				<!-- Search input -->
 				<div class="palette-search">
@@ -100,6 +103,7 @@ import {
 	useCommandPalette,
 } from "../composables/useCommandPalette.js";
 import { useHostRows } from "../composables/useHostRows.js";
+import { trapTab } from "../utils/focusable.js";
 import HostPickRow from "./HostPickRow.vue";
 
 const palette = useCommandPalette();
@@ -109,7 +113,12 @@ const hostRows = useHostRows();
 const HOST_KEYS_HINT = "Enter: new terminal · Shift+Enter: switch";
 
 const inputRef = ref<HTMLInputElement | null>(null);
+const cardRef = ref<HTMLElement | null>(null);
 const localQuery = ref("");
+
+function onKeydown(event: KeyboardEvent): void {
+	trapTab(event, cardRef.value);
+}
 
 // Auto-focus input whenever the palette opens
 watch(

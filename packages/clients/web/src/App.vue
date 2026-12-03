@@ -5,16 +5,16 @@
 		<WriteRequestDialog />
 
 		<!-- Auth-prompt dialog — SSH password / passphrase, rendered via Teleport -->
-		<AuthPromptDialog :can-focus="authPromptCanFocus" />
+		<AuthPromptDialog :fallback-focus="activePaneTarget" />
 
 		<!-- Host key warning dialog — SSH host key mismatch (TOFU), rendered via Teleport -->
-		<HostKeyWarning :inactive="!foregroundAllowsFocus('.hkw-backdrop')" />
+		<HostKeyWarning :fallback-focus="activePaneTarget" />
 
 		<!-- Agent binary verify dialog — remote agent SHA256 TOFU, rendered via Teleport -->
-		<AgentBinaryVerify :inactive="!foregroundAllowsFocus('.abv-backdrop')" />
+		<AgentBinaryVerify :fallback-focus="activePaneTarget" />
 
 		<!-- Agent deploy failed dialog — AGENT_NOT_AVAILABLE error with retry, rendered via Teleport -->
-		<AgentDeployFailed :inactive="!foregroundAllowsFocus('.adf-backdrop')" />
+		<AgentDeployFailed />
 
 		<!-- Global in-app toast notifications (SSH errors, spawn failures, etc.) -->
 		<ToastContainer />
@@ -35,7 +35,7 @@
 			@close="showSettings = false"
 		/>
 
-		<HubExitedModal :code="hubExitCode" :inactive="!foregroundAllowsFocus('.hub-exit-dialog')" />
+		<HubExitedModal :code="hubExitCode" />
 		<!-- A newer desktop version in the Microsoft Store (#1214) -->
 		<UpdateDialog />
 		<CloseModal
@@ -43,7 +43,7 @@
 			v-model:remember="desktopCloseRemember"
 			:visible="desktopCloseAttempt !== null"
 			:busy="false"
-			:fallback-focus="closeModalFallbackFocus"
+			:fallback-focus="activePaneTarget"
 			@select="onCloseModalSelect"
 			@cancel="onCloseModalCancel"
 		/>
@@ -103,7 +103,6 @@
 			:host-label="sshPortsHost.label"
 			:connection-action="sshPortsConnectionAction"
 			:unusable-jump="sshPortsJumpUnavailable"
-			:can-focus="sshPortsCanFocus"
 			@close="closeSshPorts"
 		/>
 
@@ -549,10 +548,10 @@ import { hubFetch } from './utils/hub-fetch.js';
 import { type ReplaceAgentResponse, replaceAgentQuestion, replaceAgentWithConsent } from './utils/replace-agent.js';
 import {
 	type AppActionId,
-	movesKeyboard,
 	type PaneDirection,
 	paneMoveOf,
 	readSwitchesFrom,
+	runsInModalDialog,
 	tabNumberOf,
 	windowShortcutOf,
 } from './utils/app-shortcuts.js';
@@ -565,7 +564,7 @@ import {
 	focusZoneOrder,
 	zoneAfter,
 } from './utils/focus-zones.js';
-import { firstTabbable, isRendered, isTabbable, tabbables, trapTab } from './utils/focusable.js';
+import { isRendered, isTabbable, tabbables, topModalDialog } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
@@ -1097,59 +1096,14 @@ const sshPortsHost = computed(() => hostsStore.hosts.find(
 	(host) => host.id === sshPortsHostId.value && host.type === 'ssh',
 ));
 
-type ForegroundDialog = {
-	selector: string;
-	initial?: string;
-	trapsTab?: true;
-};
-
-// Match the visual stack of prompts that can interrupt the desktop close choice and SSH Ports.
-// The three prompts at the same z-index are painted in their Teleport order.
-const blockingPrompt = computed<ForegroundDialog | null>(() => {
-	if (agentVerifyStore.deployError !== null) return { selector: '.adf-backdrop', initial: '.adf-close' };
-	if (agentVerifyStore.currentPrompt !== null) return { selector: '.abv-backdrop', initial: '.abv-reject' };
-	if (hostVerifyStore.currentPrompt !== null) return { selector: '.hkw-backdrop', initial: '.hkw-reject' };
-	if (authPromptStore.currentPrompt !== null) return { selector: '.apd-backdrop', trapsTab: true };
-	if (hubExitCode.value !== undefined) return { selector: '.hub-exit-dialog', initial: '.btn-primary' };
-	return null;
-});
 // An acknowledged close attempt waits while covered, up to the native presentation expiry.
-const closeDialogObscured = computed(() => blockingPrompt.value !== null);
-const foregroundDialog = computed<ForegroundDialog | null>(() => {
-	if (desktopCloseAttempt.value === null && !sshPortsHost.value) return null;
-	if (blockingPrompt.value !== null) return blockingPrompt.value;
-	if (desktopCloseAttempt.value !== null) return { selector: '.close-dialog', trapsTab: true };
-	if (sshPortsHost.value) return { selector: '.ports-dialog', trapsTab: true };
-	return null;
-});
-let lastPortsControl: HTMLElement | null = null;
-
-watch(foregroundDialog, (current, previous) => {
-	if (previous?.selector === '.ports-dialog') {
-		// Remember the control before the overlay becomes inert.
-		const active = document.activeElement;
-		lastPortsControl = active instanceof HTMLElement && active.closest(previous.selector) !== null
-			? active : null;
-	}
-	if (current === null) {
-		lastPortsControl = null;
-		return;
-	}
-	// CloseModal handles its own initial focus and return when it is the only dialog.
-	if (current.selector === '.close-dialog') return;
-	void nextTick(() => {
-		if (foregroundDialog.value !== current) return;
-		const dialog = document.querySelector<HTMLElement>(current.selector);
-		if (dialog === null) return;
-		if (previous === null && dialog.contains(document.activeElement)) return;
-		if (current.selector === '.ports-dialog') {
-			portsFocusTarget(dialog)?.focus();
-			return;
-		}
-		const initial = current.initial === undefined ? null : dialog.querySelector<HTMLElement>(current.initial);
-		(initial !== null && isTabbable(initial) ? initial : firstTabbable(dialog))?.focus();
-	});
-});
+const closeDialogObscured = computed(() =>
+	authPromptStore.currentPrompt !== null ||
+	hostVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.currentPrompt !== null ||
+	agentVerifyStore.deployError !== null ||
+	hubExitCode.value !== undefined,
+);
 
 const sshPortsConnectionAction = computed(() => {
 	const status = hostsStore.getHostStatus(sshPortsHostId.value ?? '');
@@ -1571,6 +1525,7 @@ watch(
 onMounted(async () => {
 	// Capture phase: the palette's shortcut is seen before any element's handler.
 	window.addEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.addEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.addEventListener('resize', onWindowResize);
 	window.addEventListener('dragenter', onWindowDragEnter, { capture: true });
 	// While this window sends uploads, a browser asks before leaving, and the desktop shell is
@@ -1674,6 +1629,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
 	window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+	window.removeEventListener('keyup', onGlobalKeyup, { capture: true });
 	window.removeEventListener('resize', onWindowResize);
 	window.removeEventListener(WINDOW_BACKGROUND_RESTART_EVENT, onWindowBackgroundNeedsRestart);
 	desktopCloseUnlisten?.();
@@ -1709,10 +1665,6 @@ function onCloseModalCancel(): void {
 	void import('@tauri-apps/api/core').then(({ invoke }) =>
 		invoke('cancel_desktop_close', { attemptId }),
 	);
-}
-
-function closeModalFallbackFocus(): HTMLElement | null {
-	return portsFocusTarget(document.querySelector('.ports-dialog')) ?? activePaneTarget();
 }
 
 async function syncShutdownCallerClientId(clientId: string | null): Promise<void> {
@@ -1932,40 +1884,49 @@ function isPtyFocused(): boolean {
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
 	const shortcut = windowShortcutOf(event);
-	const foreground = foregroundDialog.value;
-	if (foreground !== null) {
-		// Holding Enter must not activate another control when a prompt hands over focus.
-		if (event.key === 'Enter' && event.repeat) {
+	const modalActionKey = event.key === 'Enter' || event.key === 'Escape';
+	const profile = event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
+		? parseInt(event.key, 10)
+		: 0;
+	const profileChord = profile >= 1 && profile <= 9;
+
+	const dialog = topModalDialog();
+	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
+	if (modalActionKey) {
+		// The key can outlive the dialog that accepted it.
+		if (!event.repeat) {
+			if (dialog === null) heldModalKeys.delete(event.key);
+			else heldModalKeys.add(event.key);
+		} else if (dialog !== null || heldModalKeys.has(event.key)) {
 			event.preventDefault();
 			event.stopPropagation();
 			return;
 		}
-		const dialog = document.querySelector<HTMLElement>(foreground.selector);
-		if (!(event.target instanceof Node && dialog?.contains(event.target))) {
-			event.stopPropagation();
-			event.preventDefault();
-			if (event.ctrlKey || event.altKey || event.metaKey) return;
-			if (event.key === 'Tab') {
-				tabbables(dialog).at(event.shiftKey ? -1 : 0)?.focus();
-			} else if (event.key === 'Escape' && !event.shiftKey && foreground.selector === '.ports-dialog') {
-				closeSshPorts();
-			}
-			return;
-		}
-		if (shortcut !== null || (event.ctrlKey && event.shiftKey && /^[1-9]$/.test(event.code.slice(-1)))) {
-			event.preventDefault();
-		}
-		if (!foreground.trapsTab) {
-			trapTab(event, dialog);
-			event.stopPropagation();
-		}
-		return;
 	}
 	if (shortcut !== null) {
 		event.preventDefault();
-		// A modal dialog keeps the keyboard: nothing takes it behind the dialog (#637).
-		if (movesKeyboard(shortcut) && isInModalDialog(event.target)) return;
+		// SSH Ports holds all app chords. Other dialogs may close by their own chord or open help.
+		if (portsOwnKeyboard || (dialog !== null &&
+			!runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut')))) {
+			// A key inside the visible dialog can still belong to its own keyboard navigation.
+			if (portsOwnKeyboard || !(event.target instanceof Element) ||
+				event.target.closest('[aria-modal="true"]') !== dialog)
+				event.stopPropagation();
+			return;
+		}
 		runAppAction(shortcut);
+		return;
+	}
+	if (dialog !== null && !(event.target instanceof Node && dialog.contains(event.target))) {
+		event.preventDefault();
+		event.stopPropagation();
+		if (event.ctrlKey || event.altKey || event.metaKey) return;
+		if (event.key === 'Tab') {
+			tabbables(dialog).at(event.shiftKey ? -1 : 0)?.focus();
+		} else if (event.key === 'Escape' && !event.shiftKey) {
+			if (portsOwnKeyboard) closeSshPorts();
+			else if (dialog.classList.contains('settings-panel')) showSettings.value = false;
+		}
 		return;
 	}
 
@@ -1980,7 +1941,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.shiftKey &&
 		!isTextField(event.target) &&
 		!ownsEscape(event.target) &&
-		!isInModalDialog(event.target)
+		dialog === null
 	) {
 		event.preventDefault();
 		filesMaximized.value = false;
@@ -1998,7 +1959,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.metaKey &&
 		!event.shiftKey &&
 		!isTextField(event.target) &&
-		!ownsEscape(event.target)
+		!ownsEscape(event.target) &&
+		dialog === null
 	) {
 		const zone = focusZoneOf(event.target);
 		if (zone !== null && zone !== 'pane' && focusActivePane()) {
@@ -2008,22 +1970,28 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 
 	// Ctrl+Shift+1..9 — spawn profile N (INV-13: skip when PTY has focus)
-	if (event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey) {
-		const digit = parseInt(event.key, 10);
-		if (digit >= 1 && digit <= 9 && !isPtyFocused()) {
-			// The Nth profile of this host's menu, as the dropdown lists it — not
-			// the Nth of every profile, which on Windows launched a Linux shell.
+	if (profileChord) {
+		if (dialog !== null) {
 			event.preventDefault();
-			void profilesStore.spawnNthHostProfile(digit);
 			return;
 		}
+		if (isPtyFocused()) return;
+		// The Nth profile of this host's menu, as the dropdown lists it — not
+		// the Nth of every profile, which on Windows launched a Linux shell.
+		event.preventDefault();
+		void profilesStore.spawnNthHostProfile(profile);
+		return;
 	}
 
-	// Inside a dialog, Esc is the dialog's: Settings' own sends the keyboard from its detail back
-	// to its menu, and closes it from there (#637).
-	if (event.key === 'Escape' && showSettings.value && !isInModalDialog(event.target)) {
+	if (event.key === 'Escape' && showSettings.value && dialog === null) {
 		showSettings.value = false;
 	}
+}
+
+const heldModalKeys = new Set<string>();
+
+function onGlobalKeyup(event: KeyboardEvent): void {
+	heldModalKeys.delete(event.key);
 }
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,
@@ -2111,10 +2079,6 @@ function runAppAction(action: AppActionId): void {
 }
 
 // ─── Keyboard: tabs, panes and focus zones (#637) ────────────────────────────
-
-function isInModalDialog(target: EventTarget | null): boolean {
-	return target instanceof Element && target.closest('[aria-modal="true"]') !== null;
-}
 
 /** An element that takes Esc itself, to cancel what it asks. */
 function ownsEscape(target: EventTarget | null): boolean {
@@ -2345,30 +2309,11 @@ function onHostContextMenu(payload: { hostId: string; event: MouseEvent }): void
 	};
 }
 
-function sshPortsCanFocus(): boolean {
-	return foregroundDialog.value?.selector === '.ports-dialog';
-}
-
-function authPromptCanFocus(): boolean {
-	return blockingPrompt.value?.selector === '.apd-backdrop';
-}
-
-function foregroundAllowsFocus(selector: string): boolean {
-	return foregroundDialog.value === null || foregroundDialog.value.selector === selector;
-}
-
-function portsFocusTarget(dialog: Element | null): HTMLElement | null {
-	if (lastPortsControl?.isConnected && dialog?.contains(lastPortsControl) && isTabbable(lastPortsControl)) {
-		return lastPortsControl;
-	}
-	return firstTabbable(dialog);
-}
-
 function closeSshPorts(): void {
 	const id = sshPortsHostId.value;
 	sshPortsHostId.value = null;
 	void nextTick(() => {
-		if (foregroundDialog.value !== null || blockingPrompt.value !== null) return;
+		if (topModalDialog() !== null) return;
 		const badge = [...document.querySelectorAll<HTMLElement>('.badge-wrapper[data-host-id]')]
 			.find((element) => element.dataset.hostId === id);
 		(badge ?? document.querySelector<HTMLElement>('.add-host-btn'))?.focus();
@@ -2829,11 +2774,16 @@ function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'
 /**
  * Called by PaneLayout when a TerminalPane completes a deferred spawn.
  * Patches the layout tree to replace the temp ID with the real channel ID,
- * then selects the new channel in the sidebar.
+ * then selects the new channel in the sidebar when its tab is the one in front.
  */
 function onChannelSpawned(tempId: string, realId: string): void {
+	// Selecting a terminal brings its tab to the front. A terminal started for a
+	// new tab would take the front back from a tab opened since (#1238). Returning
+	// to its tab selects the remembered active pane, falling back to the first
+	// terminal leaf when that pane is empty, so it need not select this terminal.
+	const inFront = layout.findTabForChannel(tempId) === layout.activeTab.value?.id;
 	layout.replaceChannelId(tempId, realId);
-	channelsStore.selectChannel(realId);
+	if (inFront) channelsStore.selectChannel(realId);
 	// Refresh channel list so the new channel (after respawn) appears in the sidebar.
 	if (channelsStore.activeHostId) {
 		void channelsStore.fetchChannels(channelsStore.activeHostId);

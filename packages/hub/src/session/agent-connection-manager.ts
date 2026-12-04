@@ -309,13 +309,16 @@ export class AgentConnectionManager {
 				this.ctx.chunker.trackChannel(ch.id);
 			}
 
+			const endpoint =
+				hostType === "ssh" ? this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId) : undefined;
+			const recoveryPending = endpoint?.recovering === 1 && endpoint.sessionId === session.id;
 			if (hostType === "local") {
 				try {
 					await this.connectDaemonAgent(hostId, session.id);
 				} catch {
 					await this.warmRestartLocal(hostId, session.id);
 				}
-			} else if (this.remoteDaemonKeepsChannels(hostId)) {
+			} else if (recoveryPending || this.remoteDaemonKeepsChannels(hostId)) {
 				// A remote daemon outlives the SSH connection, so these terminals
 				// may still be running. They stay orphan — already the state set
 				// above — and the hub does not go and connect: reaching this host

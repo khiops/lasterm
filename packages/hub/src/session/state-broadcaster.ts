@@ -287,10 +287,14 @@ export class StateBroadcaster {
 			status !== "dead"
 				? undefined
 				: (endReason ?? (this.ctx.quitState === "QUITTING" ? "stopped" : undefined));
+		// During SSH recovery, the old terminal stays available for another
+		// inventory attempt until its historical end is safely recorded.
+		const historicalEnd = reason === "ssh_daemon_lost";
+		if (ch && !historicalEnd) ch.status = status;
 		this.ctx.metaDal.updateChannelStatus(channelId, status, exitCode, reason);
 		// The id meta.db gave this end, or kept for an end told again (#932).
 		const endId = status === "dead" ? this.ctx.metaDal.getChannel(channelId)?.endId : undefined;
-		if (ch) ch.status = status;
+		if (ch && historicalEnd) ch.status = status;
 
 		const stateMsg: ChannelStateMessage = {
 			type: "CHANNEL_STATE",

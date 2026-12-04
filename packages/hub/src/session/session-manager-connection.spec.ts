@@ -49,6 +49,7 @@ import { AgentRefusedHub } from "./agent-connection.js";
 import {
 	deployAgentIfNeeded,
 	getBinaryCacheDir,
+	stageRecoveryAgent,
 	WINDOWS_ARCH_COMMANDS,
 	WINDOWS_REPLY_MARKER,
 	windowsFindAgentScript,
@@ -174,6 +175,7 @@ interface MockHost {
 	 * channel still fails. `running` (the default) answers (#701).
 	 */
 	daemonSocket: "running" | "silent" | "unknown" | "refusing";
+	stateDir: string;
 	recoveryRelayExit?: number;
 	/** Its daemon says `stop-accepted`, and answers a STOP with STOP_ACCEPTED (#700). */
 	acknowledgesStop: boolean;
@@ -482,6 +484,7 @@ function mockHost(
 		installedHashUnreadable: false,
 		execs: [],
 		daemonSocket: "running",
+		stateDir: "/home/pi/.local/state/lasterm",
 		acknowledgesStop: false,
 		dropsOnStop: false,
 		refusesStopForOtherHub: false,
@@ -688,12 +691,11 @@ function mockHost(
 							? "/home/pi/.local/bin/lasterm-agent"
 							: "/usr/local/bin/lasterm-agent";
 						let answer: string | null = null;
-						if (posix.includes("XDG_STATE_HOME")) answer = "/home/pi/.local/state/lasterm";
+						if (posix.includes("XDG_STATE_HOME")) answer = result.stateDir;
 						else if (posix === 'printf %s "$HOME"') answer = "/home/pi";
 						else if (posix.includes("mktemp -d")) {
-							answer = posix.includes("/lasterm-dev/")
-								? "/home/pi/.local/state/lasterm-dev/r-AbC123"
-								: "/home/pi/.local/state/lasterm/r-AbC123";
+							const template = /mktemp -d (\/[a-zA-Z0-9._/-]+)XXXXXX\)/.exec(posix)?.[1];
+							if (template !== undefined) answer = `${template}AbC123`;
 						} else if (result.installedAgentSha) {
 							if (
 								result.installedOffPath
@@ -4832,6 +4834,21 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
+	it("reconnects through a private short path when the default recovery socket would exceed 100 bytes (#1282)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		h.remote.stateDir = `/home/${"a".repeat(70)}/lasterm`;
+		await connected(h);
+		const original = await spawnFromWindow(h, generateId());
+		if (original === null) throw new Error("no original terminal");
+		await expireAfterRejectedReconnect(h);
+		h.remote.daemonSocket = "silent";
+		h.remote.recoveryRelayExit = 3;
+		expect((await h.hostAction("reconnect")).statusCode).toBe(202);
+		await until("the recovery attempt has settled", () => !h.ctx.acquisitions.has(h.host.id));
+		expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe("/tmp/lasterm-release-r-AbC123/agent.sock");
+		expect(h.metaDal.getChannel(original)?.endReason).toBe("ssh_daemon_lost");
+	});
+
 	it("resumes a pre-upgrade Dev terminal after a hub restart without starting on the shared socket (#1282)", async () => {
 		const h = await hubWith({ daemon: true, os: "linux" });
 		await connected(h);
@@ -4853,36 +4870,74 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			);
 			expect(h.remote.daemonLaunches).toBe(0);
 			expect(await spawnFromWindow(h, generateId())).toBeNull();
+			expect((await h.restart(existing)).statusCode).toBe(409);
 			expect(h.remote.spawns).toBe(1);
+			expect(h.remote.destroys).toEqual([]);
 		} finally {
 			vi.unstubAllEnvs();
 		}
 	});
 
-	it("opens a new Dev terminal after an unused recovery daemon has expired (#1282)", async () => {
-		const h = await hubWith({ daemon: true, os: "linux" });
-		await connected(h);
-		const first = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
-		if (!first) throw new Error("no endpoint was stored");
-		await expireAfterRejectedReconnect(h);
-		h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, {
-			...first,
-			channel: "dev",
-			dir: "/home/pi/.local/state/lasterm-dev/r-AbC123",
-			recovering: 2,
-		});
-		h.remote.daemonSocket = "silent";
-		vi.stubEnv("LASTERM_CHANNEL", "dev");
-		try {
-			await expect(spawnFromWindow(h, generateId())).resolves.not.toBeNull();
-			expect(h.remote.daemonLaunches).toBe(1);
-			expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
-				"/home/pi/.local/state/lasterm-dev/agent.sock",
-			);
-		} finally {
-			vi.unstubAllEnvs();
-		}
-	});
+	it.each([
+		["running", "/home/pi/.local/state/lasterm-dev/r-AbC123/agent.sock", 0, 1],
+		["silent", "/home/pi/.local/state/lasterm-dev/agent.sock", 1, 2],
+		["unknown", null, 0, 1],
+	] as const)(
+		"handles New terminal after startup when the recovery socket is %s (#1282)",
+		async (state, socket, launches, dials) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const first = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+			if (!first) throw new Error("no endpoint was stored");
+			await expireAfterRejectedReconnect(h);
+			const recovery = {
+				...first,
+				channel: "dev" as const,
+				dir: "/home/pi/.local/state/lasterm-dev/r-AbC123",
+				recovering: 2 as const,
+			};
+			h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, recovery);
+			await h.sm.startup();
+			h.remote.daemonSocket = state;
+			// The relay can report absence even when the direct socket probe is inconclusive.
+			const relaySha = "c".repeat(64);
+			h.metaDal.updateHostOsArch(h.host.id, "linux", "x64");
+			h.metaDal.updateHostAgentSha256(h.host.id, relaySha);
+			h.remote.installedAgentSha = relaySha;
+			const connections = h.remote.connections;
+			const deploys = deployMock.mock.calls.length;
+			const before = h.remote.execs.length;
+			vi.stubEnv("LASTERM_CHANNEL", "dev");
+			try {
+				const window = await connectWindow(h);
+				const requestId = generateId();
+				const channelId = await spawnFromWindow(h, requestId, window);
+				if (socket === null) {
+					expect(channelId).toBeNull();
+					expect(window.messages).toContainEqual(
+						expect.objectContaining({ type: "ERROR", requestId, code: "NO_AGENT_RUNNING" }),
+					);
+					expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toEqual(recovery);
+				} else {
+					expect(channelId).not.toBeNull();
+					expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(socket);
+					expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)?.recovering).toBe(
+						state === "running" ? 2 : 0,
+					);
+				}
+				if (state !== "running") {
+					expect(
+						h.remote.execs.slice(before).find((cmd) => cmd.includes("/proc/net/unix")),
+					).toContain("/home/pi/.local/state/lasterm-dev/r-AbC123/agent.sock");
+				}
+				expect(h.remote.daemonLaunches).toBe(launches);
+				expect(h.remote.connections).toBe(connections + dials);
+				expect(deployMock.mock.calls).toHaveLength(deploys + launches);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		},
+	);
 
 	it("does not recover when the Linux relay reports absence without the required status (#1282)", async () => {
 		const h = await hubWith({ daemon: true, os: "linux" });
@@ -4928,12 +4983,37 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.remote.destroys).toEqual([]);
 	});
 
+	it("does not launch if the daemon preference changes during recovery staging (#1282)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!channelId) throw new Error("no old terminal");
+		const recordingId = await saveTerminalOutput(h, channelId);
+		await expireAfterRejectedReconnect(h);
+		const saved = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+		h.remote.daemonSocket = "silent";
+		h.remote.recoveryRelayExit = 3;
+		vi.mocked(stageRecoveryAgent).mockImplementationOnce(async () => {
+			await saveHostDaemonPreference(h, false);
+			return "a".repeat(64);
+		});
+
+		const outcome = h.sm.connectHost(h.host.id, { recoverDaemon: true, clientId: h.window.id });
+		if (outcome.kind !== "connecting") throw new Error(outcome.kind);
+		await expect(outcome.done).resolves.toBe(false);
+		expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+		expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toEqual(saved);
+		expect(h.metaDal.getChannel(channelId)?.status).toBe("live");
+		expectSavedOutput(h, channelId, recordingId);
+		expect(h.remote.daemonLaunches).toBe(0);
+	});
+
 	it("keeps cached output when saving recovery fails and retries the same daemon (#1282)", async () => {
 		const h = await hubWith({ daemon: true, os: "linux" });
 		await connected(h);
 		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 		if (!channelId) throw new Error("no old terminal");
-		await saveTerminalOutput(h, channelId);
+		const recordingId = await saveTerminalOutput(h, channelId);
 		await expireAfterRejectedReconnect(h);
 		h.remote.daemonSocket = "silent";
 		h.remote.recoveryRelayExit = 3;
@@ -4956,13 +5036,25 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		} finally {
 			write.mockRestore();
 		}
-		expect((await h.hostAction("reconnect")).statusCode).toBe(202);
+		await saveHostDaemonPreference(h, false);
+		await h.sm.startup();
+		expect(h.metaDal.getChannel(channelId)).toMatchObject({ status: "orphan" });
+		expect(h.ctx.spoolDal.getLatestSnapshot(channelId)?.dataBlob.toString()).toBe(
+			JSON.stringify(savedScreen),
+		);
+		expect(h.sm.recorder.exportPart(recordingId)?.body).toContain(recordedOutput);
+		expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({ recovering: 1 });
+		expect((await h.hostAction("connect")).statusCode).toBe(202);
 		await until(
 			"the historical ending is durable",
 			() =>
 				agentOf(h) !== undefined &&
 				h.metaDal.getChannel(channelId)?.endReason === "ssh_daemon_lost",
 		);
+		expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+			"/home/pi/.local/state/lasterm/r-AbC123/agent.sock",
+		);
+		expectSavedOutput(h, channelId, recordingId, false);
 		expect(h.remote.daemonLaunches).toBe(1);
 	});
 

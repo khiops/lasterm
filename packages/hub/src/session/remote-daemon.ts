@@ -149,6 +149,9 @@ export function remoteDaemonPaths(stateDir: string): RemoteDaemonPaths {
 	return { dir, socket: `${dir}/agent.sock`, log: `${dir}/agent-daemon.log` };
 }
 
+// The agent's Unix daemon checks the socket path before binding it.
+const MAX_POSIX_SOCKET_PATH_BYTES = 100;
+
 async function resolveRemoteDaemonPaths(
 	conn: Client,
 	channel: BuildChannel,
@@ -162,7 +165,11 @@ async function resolveRemoteDaemonPaths(
 				"A daemon needs an absolute path for its socket.",
 		);
 	}
-	return remoteDaemonPaths(channel === "dev" ? `${stateDir.replace(/\/+$/, "")}-dev` : stateDir);
+	if (channel !== "dev") return remoteDaemonPaths(stateDir);
+	const base = stateDir.replace(/\/+$/, "");
+	const paths = remoteDaemonPaths(`${base}-dev`);
+	if (Buffer.byteLength(paths.socket) <= MAX_POSIX_SOCKET_PATH_BYTES) return paths;
+	return remoteDaemonPaths(`${base.slice(0, base.lastIndexOf("/") + 1)}.lt-dev`);
 }
 
 /** Reserve a pathname that no previous launch, including a legacy launch, can reuse. */
@@ -173,7 +180,8 @@ export async function reserveRecoveryPaths(
 ): Promise<RemoteDaemonPaths> {
 	const exec = await defaultExec(connectTimeoutMs);
 	const { dir } = await resolveRemoteDaemonPaths(conn, channel, exec);
-	const withinLimit = Buffer.byteLength(`${dir}/r-XXXXXX/agent.sock`) <= 107;
+	const withinLimit =
+		Buffer.byteLength(`${dir}/r-XXXXXX/agent.sock`) <= MAX_POSIX_SOCKET_PATH_BYTES;
 	const parent = withinLimit ? dir : "/tmp";
 	const prefix = withinLimit ? `${dir}/r-` : `/tmp/lasterm-${channel}-r-`;
 	const result = await exec(
@@ -191,7 +199,7 @@ export async function reserveRecoveryPaths(
 		throw new Error("The remote host could not reserve an isolated Lasterm directory.");
 	}
 	const paths = remoteDaemonPaths(allocated);
-	if (Buffer.byteLength(paths.socket) > 107) {
+	if (Buffer.byteLength(paths.socket) > MAX_POSIX_SOCKET_PATH_BYTES) {
 		throw new Error("The isolated Lasterm socket path is too long for Linux.");
 	}
 	return paths;

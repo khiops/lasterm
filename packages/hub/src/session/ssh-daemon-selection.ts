@@ -27,7 +27,7 @@ export function selectSshDaemon(
 	host: Host,
 	session: SessionState | undefined,
 	keepsDaemon: boolean,
-	intent: "ordinary" | "host-action" | "new-terminal" = "ordinary",
+	intent: "ordinary" | "host-action" = "ordinary",
 ): {
 	selection: SshDaemonSelection;
 	peer: SshDaemonPeer | undefined;
@@ -49,9 +49,7 @@ export function selectSshDaemon(
 				(saved !== undefined && saved.recovering !== 0)));
 	const resumeHeld = mayHoldTerminals && hasLiveHostTerminals(ctx, host.id);
 	const isolated =
-		keepsDaemon &&
-		here !== undefined &&
-		(here.recovering === 1 || (here.recovering === 2 && intent !== "new-terminal"));
+		here !== undefined && (here.recovering === 1 || (here.recovering === 2 && keepsDaemon));
 	const selected = resumeHeld ? saved : isolated ? here : undefined;
 	if (selected !== undefined) {
 		return {

@@ -205,6 +205,30 @@ describe("attachRemoteDaemon", () => {
 		);
 	});
 
+	it("keeps the first Dev socket separate when the release socket uses the full path limit", async () => {
+		const stateDir = `/home/${"a".repeat(75)}/lasterm`;
+		const sockets: string[] = [];
+		const attachment = await attachRemoteDaemon({
+			conn,
+			channel: "dev",
+			relay: nothingListens,
+			agentPath: "/usr/bin/lasterm-agent",
+			exec: async () => stateDirReply(stateDir),
+			open: async (_client, socket) => {
+				sockets.push(socket);
+				return new PassThrough();
+			},
+		});
+		try {
+			const expectedSocket = `/home/${"a".repeat(75)}/.lt-dev/agent.sock`;
+			expect(Buffer.byteLength(`${stateDir}/agent.sock`)).toBe(100);
+			expect(attachment.paths.socket).toBe(expectedSocket);
+			expect(sockets).toEqual([expectedSocket]);
+		} finally {
+			attachment.stream.destroy();
+		}
+	});
+
 	it("uses a daemon that is already answering, and starts nothing", async () => {
 		const commands: string[] = [];
 		const attachment = await attachRemoteDaemon({

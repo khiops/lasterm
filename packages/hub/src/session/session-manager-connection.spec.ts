@@ -4811,6 +4811,58 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		},
 	);
 
+	it("resumes a pre-upgrade Dev terminal after a hub restart without starting on the shared socket (#1282)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const existing = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!existing) throw new Error("no existing terminal");
+		h.remote.held = [existing];
+		h.remote.answerHeldAttach = true;
+		await expireAfterRejectedReconnect(h);
+		h.metaDal.sessions.forgetSshDaemonEndpoint(h.host.id);
+		await h.sm.startup();
+		vi.stubEnv("LASTERM_CHANNEL", "dev");
+		try {
+			await expect(h.sm.handleAttach(h.window.id, existing)).resolves.toBe(true);
+			expect(h.heard).toContainEqual(
+				expect.objectContaining({ type: "ATTACH_OK", channelId: existing, cached: false }),
+			);
+			expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+				"/home/pi/.local/state/lasterm/agent.sock",
+			);
+			expect(h.remote.daemonLaunches).toBe(0);
+			expect(await spawnFromWindow(h, generateId())).toBeNull();
+			expect(h.remote.spawns).toBe(1);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("opens a new Dev terminal after an unused recovery daemon has expired (#1282)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const first = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+		if (!first) throw new Error("no endpoint was stored");
+		await expireAfterRejectedReconnect(h);
+		h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, {
+			...first,
+			channel: "dev",
+			dir: "/home/pi/.local/state/lasterm-dev/r-AbC123",
+			recovering: 2,
+		});
+		h.remote.daemonSocket = "silent";
+		vi.stubEnv("LASTERM_CHANNEL", "dev");
+		try {
+			await expect(spawnFromWindow(h, generateId())).resolves.not.toBeNull();
+			expect(h.remote.daemonLaunches).toBe(1);
+			expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+				"/home/pi/.local/state/lasterm-dev/agent.sock",
+			);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("does not recover when the Linux relay reports absence without the required status (#1282)", async () => {
 		const h = await hubWith({ daemon: true, os: "linux" });
 		await connected(h);

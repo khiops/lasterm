@@ -57,7 +57,6 @@ import {
 } from "./remote-daemon.js";
 import {
 	agentLaunchConfig,
-	holdsSshDaemonTerminals,
 	type PromptContext,
 	type SharedSessionContext,
 	trustedOnceFor,
@@ -628,19 +627,17 @@ export class SshConnectionManager {
 				// exactly this — were left running where nothing could reach them.
 				// Through the relay from the start where its server was seen to
 				// refuse the forwarding (#755).
-				const resumeHeld = holdsSshDaemonTerminals(this.ctx, session);
 				const keepsDaemon = hostKeepsDaemon(
 					host,
 					this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
 				);
 				const { selection, peer, reachOnly, changed } = selectSshDaemon(
-					this.ctx.metaDal,
+					this.ctx,
 					host,
-					resumeHeld,
-					session.sshDaemonPeer,
+					session,
 					keepsDaemon,
 				);
-				if (changed && selection.recovering)
+				if (changed && selection.isolated)
 					throw new Error("The SSH route changed during recovery.");
 				const sshAgent = new SshAgent(
 					host,

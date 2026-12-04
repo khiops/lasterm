@@ -1117,7 +1117,12 @@ export async function stageRecoveryAgent(
 		options.hubVersion ?? HUB_VERSION,
 	);
 	if (local !== null) {
+		const sha = getLocalSha256(local);
+		if (sha === null) throw new Error("Lasterm could not hash its trusted Linux agent.");
 		await uploadAgentBinary(client, local, path, "linux", options.sftp);
+		if ((await getRemoteSha256(client, path, "linux")) !== sha) {
+			throw new Error("Lasterm could not verify the uploaded Linux agent.");
+		}
 		return;
 	}
 	const selection = await selectRemoteAgentPath(client, "linux");

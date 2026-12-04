@@ -424,6 +424,8 @@ export interface SshDaemonSelection {
 	channel: BuildChannel;
 	paths?: RemoteDaemonPaths;
 	recovering?: boolean;
+	isolated?: boolean;
+	expectedFingerprint?: string;
 	launchDeadline?: number;
 	/** Recheck the acquisition and write the pending endpoint before remote launch. */
 	beginRecovery?: (paths: RemoteDaemonPaths, peer: SshDaemonPeer, launchDeadline: number) => void;
@@ -871,10 +873,12 @@ export class SshAgent extends AgentConnection {
 			connectConfig.sock = route.stream;
 		}
 
+		const expectedFingerprint =
+			this.expectedDaemonPeer?.fingerprint ?? this.daemonSelection?.expectedFingerprint;
 		const differentDaemonKey = (fingerprint: string): boolean =>
-			this.expectedDaemonPeer !== undefined &&
+			expectedFingerprint !== undefined &&
 			fingerprint !== "" &&
-			fingerprint !== this.expectedDaemonPeer.fingerprint;
+			fingerprint !== expectedFingerprint;
 		connectConfig.hostVerifier = ((key: Buffer) => {
 			const fingerprint = fingerprintOf(key);
 			keyVerification.capturedFingerprint = fingerprint;
@@ -1427,6 +1431,17 @@ export class SshAgent extends AgentConnection {
 		const { sshExec } = await import("./ssh-exec.js");
 		const { stdout, exitCode } = await sshExec(client, command);
 		return { stdout, exitCode };
+	}
+
+	async verifiedDaemonControlBinary(): Promise<string | null> {
+		if (!this.client || !this.deployOptions) return null;
+		const { hostname } = parseSshHost(this.host.sshHost ?? this.host.label);
+		const checked = await verifiedRelayAgent(
+			this.client,
+			{ os: this.remoteOs, arch: this.host.arch },
+			toDeployOptions(this.deployOptions, this.host, hostname),
+		);
+		return checked.kind === "verified" ? checked.path : null;
 	}
 
 	/** Close the SSH channel and the underlying SSH connection. */

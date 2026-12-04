@@ -133,8 +133,8 @@ hub: ssh2.exec("lasterm-agent --stdio")
 A host that keeps a daemon (`[ssh] remote_daemon`, or the host's own choice) runs `lasterm-agent --daemon` instead, and the hub reaches its socket through a `direct-streamlocal` SSH channel, or through a relay where the SSH server refuses that channel (below), so its terminals outlive the SSH connection (#79). The Add Host dialog preselects Yes, its other choices are No and "Follow the global setting"; the batch import stores one Yes/No checkbox, ticked by default, for every imported host; Duplicate copies the source host's answer; older hosts and API-created hosts without the field retain the global default.
 
 New Dev remote daemons use `lasterm-dev/agent.sock` under the POSIX state directory or the Dev
-named pipe on Windows, even while the release build is closed. Retained terminals can still resume
-on the endpoint they came from. A Dev connection never launches a daemon at the release endpoint.
+named pipe on Windows, even while the release build is closed. Dev can resume older terminals on
+their original endpoint. Finish those terminals before opening a new one on that host in Dev.
 
 On a direct Linux SSH route, Connect or Reconnect can recover a retained session after the hub
 confirms that its daemon is absent. The hub checks the endpoint directly, consults the kernel socket

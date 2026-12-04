@@ -2114,7 +2114,8 @@ export class ChannelLifecycleManager {
 				// earlier judgement, and so the one still on the snapshot timer.
 				const inventoryAt = askedAt ?? this.ctx.channelClock;
 				if (recovering) {
-					if (channelState.status !== "dead") {
+					const saved = this.ctx.metaDal.getChannel(channelId);
+					if (saved && (saved.status !== "dead" || saved.endReason === "ssh_daemon_lost")) {
 						this.broadcaster.updateChannelStatus(
 							channelId,
 							channelState.sessionId,

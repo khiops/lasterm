@@ -797,13 +797,22 @@ export function openRelay(conn: Client, command: string, confirmAbsence = false)
 				const output = Buffer.concat(stderr).toString("utf8");
 				const markers = parseRelayStderr(output);
 				const said = stderrBytes > RELAY_STDERR_LIMIT ? null : markers.outcome;
+				const completeAbsence = () => {
+					const replies = output.split(/\r?\n/).filter((line) => line.startsWith(RELAY_MARKER));
+					return (
+						exitStatus === 3 &&
+						replies.length === 2 &&
+						replies[0] === `${RELAY_MARKER} start` &&
+						replies[1] === `${RELAY_MARKER} nothing-listens`
+					);
+				};
 				console.error(
 					`[lasterm-ssh] the relay ended before HELLO: ${said ?? "no outcome said"}, exit status ${String(exitStatus ?? "none")}`,
 				);
 				reject(
 					stderrBytes > RELAY_STDERR_LIMIT
 						? new RelayFailed("the relay's stderr was too long to read before HELLO")
-						: confirmAbsence && said === "nothing-listens" && (exitStatus !== 3 || !markers.started)
+						: confirmAbsence && said === "nothing-listens" && !completeAbsence()
 							? new RelayFailed("the relay did not confirm the daemon's absence")
 							: relayEndError(output),
 				);

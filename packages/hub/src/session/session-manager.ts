@@ -519,6 +519,12 @@ export class SessionManager {
 							}
 						} else {
 							delete session.sshDaemonPeer;
+							if (
+								agent instanceof SshAgent &&
+								ctx.metaDal.sessions.sshDaemonEndpoint(hostId)?.recovering === 2
+							) {
+								ctx.metaDal.sessions.forgetSshDaemonSession(hostId, session.id);
+							}
 						}
 					}
 				},
@@ -1687,16 +1693,6 @@ export class SessionManager {
 			return null;
 		}
 		let agent = this.ctx.agents.get(hostId);
-		if (
-			agent instanceof SshAgent &&
-			agent.sharesLegacyDaemon &&
-			!hasLiveHostTerminals(this.ctx, hostId) &&
-			this.transfersOn(hostId) === 0 &&
-			!this.ctx.acquisitions.has(hostId)
-		) {
-			this.dropConnection(hostId, agent);
-			agent = undefined;
-		}
 		this.ctx.hubLogger?.log("debug", "handleSpawn: existing agent", {
 			connected: agent?.connected ?? false,
 		});
@@ -1950,7 +1946,12 @@ export class SessionManager {
 				}
 				// Whether this SPAWN led or joined, a daemon has only now established
 				// which terminals it keeps. Choose again using the saved preference.
-				if (wasStdio && session.sshTerminalsKept === true && this.ctx.clients.has(clientId)) {
+				agent = this.ctx.agents.get(hostId);
+				if (
+					(wasStdio || (agent instanceof SshAgent && agent.recoveringRemoteDaemon)) &&
+					session.sshTerminalsKept === true &&
+					this.ctx.clients.has(clientId)
+				) {
 					if (!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))) {
 						client.send({
 							type: "ERROR",
@@ -1971,7 +1972,6 @@ export class SessionManager {
 						reused,
 					);
 				}
-				agent = this.ctx.agents.get(hostId);
 				if (!agent?.connected) {
 					client.send({
 						type: "ERROR",
@@ -4362,8 +4362,10 @@ export class SessionManager {
 			!agent.connected ||
 			!agent.usedRemoteDaemon ||
 			(host.type === "ssh" &&
+				!agent.sharesLegacyDaemon &&
 				hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true)) ||
-			holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id))
+			holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id)) ||
+			(agent.sharesLegacyDaemon && hasLiveHostTerminals(this.ctx, host.id))
 		) {
 			return "ready";
 		}
@@ -4394,6 +4396,7 @@ export class SessionManager {
 		clearContext(this.ctx, reconnectContextId(session.id), clearSend);
 		clearElevationContextsForSession(this.ctx, session.id, clearSend);
 		this.lifecycle.closeSession(hostId, session.id, endReason);
+		this.ctx.metaDal.sessions.forgetSshDaemonSession(hostId, session.id);
 	}
 
 	/** Stop the connection a SPAWN or a Connect is making, and its questions. */

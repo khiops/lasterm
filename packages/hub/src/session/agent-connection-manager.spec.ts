@@ -187,6 +187,7 @@ function makeHarness(): {
 	manager: AgentConnectionManager;
 } {
 	const metaDal = {
+		sessions: { sshDaemonEndpoint: vi.fn() },
 		updateHostDiscoveredShells: vi.fn(),
 		getHost: vi.fn(() => ({ id: HOST_ID, os: "linux" })),
 		listHostProfiles: vi.fn(() => []),

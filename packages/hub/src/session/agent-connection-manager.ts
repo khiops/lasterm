@@ -269,12 +269,16 @@ export class AgentConnectionManager {
 				continue;
 			}
 
+			const endpoint =
+				hostType === "ssh" ? this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId) : undefined;
+			const recovered = endpoint?.sessionId === session.id && endpoint.recovering !== 0;
 			this.ctx.metaDal.markHostSessionDisconnected(hostId);
 			const fence = captureQuitFence(this.ctx);
 			this.ctx.commits.persistSession(fence, hostId, {
 				id: session.id,
 				hostId,
 				status: "disconnected",
+				...(recovered && { sshTerminalsKept: true }),
 			});
 
 			this.ctx.metaDal.markHostChannelsOrphan(hostId);
@@ -309,16 +313,13 @@ export class AgentConnectionManager {
 				this.ctx.chunker.trackChannel(ch.id);
 			}
 
-			const endpoint =
-				hostType === "ssh" ? this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId) : undefined;
-			const recoveryPending = endpoint?.recovering === 1 && endpoint.sessionId === session.id;
 			if (hostType === "local") {
 				try {
 					await this.connectDaemonAgent(hostId, session.id);
 				} catch {
 					await this.warmRestartLocal(hostId, session.id);
 				}
-			} else if (recoveryPending || this.remoteDaemonKeepsChannels(hostId)) {
+			} else if (recovered || this.remoteDaemonKeepsChannels(hostId)) {
 				// A remote daemon outlives the SSH connection, so these terminals
 				// may still be running. They stay orphan — already the state set
 				// above — and the hub does not go and connect: reaching this host

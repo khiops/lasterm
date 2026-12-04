@@ -8,7 +8,7 @@ import { MAX_INPUT_SIZE, PASTE_MAX_BYTES, sanitizeTitle } from "@lasterm/shared"
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
-import { type MaybeRefOrGetter, type Ref, ref, shallowRef, toValue, watch } from "vue";
+import { computed, type MaybeRefOrGetter, type Ref, ref, shallowRef, toValue, watch } from "vue";
 import type { IWsClient } from "../services/ws-client.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useThemeStore } from "../stores/theme.js";
@@ -249,7 +249,8 @@ export function useTerminal(
 	 * The attaches this pane sent and the hub has not answered: all for one
 	 * terminal, since asking for another one supersedes them (#929).
 	 */
-	let pendingAttaches: PendingAttach[] = [];
+	const pendingAttaches = shallowRef<PendingAttach[]>([]);
+	const attachPending = computed(() => pendingAttaches.value.length > 0);
 	/** The terminal whose OUTPUT this pane writes, if any. */
 	let listeningTo: string | null = null;
 	/** The pane is closed: it asks for no terminal and waits for no answer (#929). */
@@ -405,8 +406,7 @@ export function useTerminal(
 
 	async function pasteFromClipboard(isAvailable?: () => boolean): Promise<void> {
 		const term = terminal.value;
-		const canPasteNow = () =>
-			canSendNow() && pendingAttaches.length === 0 && (isAvailable?.() ?? true);
+		const canPasteNow = () => canSendNow() && !attachPending.value && (isAvailable?.() ?? true);
 		if (term === null || !canPasteNow()) return;
 		dropPendingPaste();
 		const request = pasteRequest;
@@ -994,8 +994,8 @@ export function useTerminal(
 	/** Settle `entries`, each by `outcome`, and stop waiting for answers once none is left. */
 	function settle(entries: PendingAttach[], outcome: (entry: PendingAttach) => void): void {
 		const settling = new Set(entries);
-		pendingAttaches = pendingAttaches.filter((entry) => !settling.has(entry));
-		if (pendingAttaches.length === 0) {
+		pendingAttaches.value = pendingAttaches.value.filter((entry) => !settling.has(entry));
+		if (!attachPending.value) {
 			answersUnsubscribe?.();
 			answersUnsubscribe = null;
 		}
@@ -1019,10 +1019,10 @@ export function useTerminal(
 	 * last. An answer naming no terminal is for the one they wait on.
 	 */
 	function answeredBy(id: string | undefined): PendingAttach[] {
-		const first = pendingAttaches[0];
+		const first = pendingAttaches.value[0];
 		if (first === undefined) return [];
 		if (id !== undefined && id !== first.channelId) return [];
-		return [...pendingAttaches];
+		return [...pendingAttaches.value];
 	}
 
 	/**
@@ -1197,13 +1197,13 @@ export function useTerminal(
 	 * waits: this one settles with it. Otherwise every attach waiting fails.
 	 */
 	function onDeadline(entry: PendingAttach): void {
-		if (pendingAttaches.some((other) => other.request > entry.request)) return;
+		if (pendingAttaches.value.some((other) => other.request > entry.request)) return;
 		fail(new Error(`ATTACH timeout — no response after ${ATTACH_REPLY_TIMEOUT_MS / 1_000}s`));
 	}
 
 	/** Every attach waiting fails with `err`, as superseded if the pane left their terminal. */
 	function fail(err: Error): void {
-		const waiting = [...pendingAttaches];
+		const waiting = [...pendingAttaches.value];
 		const latest = waiting[waiting.length - 1];
 		if (latest === undefined || !stillWanted(waiting)) return;
 		if (listeningTo === latest.channelId) stopListening();
@@ -1257,7 +1257,7 @@ export function useTerminal(
 		// what it was asked about may no longer hold (#1015).
 		dropPendingPaste();
 		const request = ++attachRequests;
-		supersede(pendingAttaches.filter((entry) => entry.channelId !== id));
+		supersede(pendingAttaches.value.filter((entry) => entry.channelId !== id));
 		// Asking for another terminal: what is typed, what xterm answers by
 		// itself and resizes go nowhere until an answer binds this one, rather
 		// than to the terminal the pane left (#929).
@@ -1274,7 +1274,7 @@ export function useTerminal(
 		// attach writes the snapshot, which holds it; while one waits for this
 		// terminal, the answer they share replaces the screen anyway, and
 		// output written just before that could be parsed after it.
-		const replacing = pendingAttaches.some(
+		const replacing = pendingAttaches.value.some(
 			(entry) => entry.channelId === id && !entry.preserveContent,
 		);
 		if (!preserveContent) stopListening();
@@ -1296,7 +1296,7 @@ export function useTerminal(
 				resolve,
 				reject,
 			};
-			pendingAttaches.push(entry);
+			pendingAttaches.value = [...pendingAttaches.value, entry];
 			listenForAnswers();
 			try {
 				wsClient.send({ type: "ATTACH", channelId: id });
@@ -1511,7 +1511,7 @@ export function useTerminal(
 	function dispose(): void {
 		// A closed pane waits for no answer: none may subscribe it again (#929).
 		disposed = true;
-		supersede([...pendingAttaches]);
+		supersede([...pendingAttaches.value]);
 		if (resizeTimer !== null) clearTimeout(resizeTimer);
 		resizeTimer = null;
 		themeUnsubscribe?.();
@@ -1570,6 +1570,7 @@ export function useTerminal(
 		init,
 		attachChannel,
 		reattachChannel,
+		attachPending,
 		pendingPaste,
 		pasteFromClipboard,
 		confirmPaste,

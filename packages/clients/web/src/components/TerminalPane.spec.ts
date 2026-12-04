@@ -5659,6 +5659,32 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(card?.contains(document.activeElement)).toBe(true);
 		expect(root.querySelector(".context-menu")).toBeNull();
 		expect(inputs()).toEqual([]);
+
+		terminal().focus();
+		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
+		await settle();
+		expect(root.querySelector(".context-menu")?.contains(document.activeElement)).toBe(true);
+		document.activeElement?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(document.activeElement).toBe(terminal().textarea);
+		expect(pasteCard()).toBe(card);
+	});
+
+	it("disables menu paste until an automatic reattach returns", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await openShown();
+		useSessionStore().reconnectCount++;
+		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(button("Paste")).toHaveProperty("disabled", true);
+
+		attachOk(T, "LIVE");
+		await settle();
+		expect(button("Paste")).toHaveProperty("disabled", false);
 	});
 
 	it("sends a paste of several lines at once when its host says never ask", async () => {

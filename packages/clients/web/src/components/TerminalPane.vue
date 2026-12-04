@@ -508,6 +508,7 @@ const {
 	terminal,
 	pendingPaste,
 	pasteFromClipboard,
+	attachPending,
 	confirmPaste,
 	cancelPaste,
 } = useTerminal(terminalContainer, sessionStore.wsClient, resolvedProfile.value, hostThemeName, {
@@ -1111,7 +1112,8 @@ const cover = computed(() =>
 
 const menuPasteAvailable = computed(() =>
 	ready.value && canWrite.value && sessionStore.connected &&
-	!reattaching.value && !isDead.value && cover.value === null && notConnected.value === null,
+	!reattaching.value && !attachPending.value && !isDead.value &&
+	cover.value === null && notConnected.value === null,
 );
 
 /** Why the last attempt to bring this terminal back failed, if it did. */
@@ -1765,15 +1767,21 @@ const contextMenuX = ref(0);
 const contextMenuY = ref(0);
 const contextSelection = ref('');
 let contextMenuKeyboard = false;
+let contextMenuOrigin: HTMLElement | null = null;
 
 function showContextMenu(event: MouseEvent): void {
-	openContextMenu(event.clientX, event.clientY);
+	const target = event.target;
+	const card = target instanceof Node
+		? [pasteCard.value?.card, exitCard.value].find((candidate) => candidate?.contains(target))
+		: undefined;
+	openContextMenu(event.clientX, event.clientY, false, card);
 }
 
-function openContextMenu(x: number, y: number, keyboard = false): void {
+function openContextMenu(x: number, y: number, keyboard = false, card?: HTMLElement | null): void {
 	const bounds = paneRoot.value?.getBoundingClientRect();
 	if (!bounds) return;
 	contextMenuKeyboard = keyboard;
+	contextMenuOrigin = card ?? terminal.value?.textarea ?? null;
 	contextSelection.value = windowsDesktop ? terminal.value?.getSelection() ?? '' : '';
 	contextMenuX.value = x - bounds.left;
 	contextMenuY.value = y - bounds.top;
@@ -1796,9 +1804,13 @@ function openContextMenuWithKeyboard(): void {
 }
 
 function closeContextMenu(focusTerminal = false): void {
+	const origin = contextMenuOrigin;
+	contextMenuOrigin = null;
 	contextMenuVisible.value = false;
 	contextSelection.value = '';
-	if (focusTerminal) focusPaneKeyboard();
+	if (!focusTerminal) return;
+	if (origin?.isConnected) origin.focus();
+	else focusPaneKeyboard();
 }
 
 function closePointerContextMenu(): void {

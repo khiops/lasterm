@@ -224,7 +224,7 @@ describe("a terminal whose input was dropped (#767)", () => {
 				? pane.reattachChannel("ch-1", { preserveContent: true, replaceIfLive: true })
 				: null;
 			const oldPaste = pane.pasteFromClipboard();
-			expect(clipboard).toHaveBeenCalledTimes(waiting === null ? 1 : 0);
+			const readsBeforeReply = clipboard.mock.calls.length;
 			if (waiting === null) {
 				pane.attachChannel("ch-1", { adaptsInput: true });
 			} else {
@@ -241,6 +241,7 @@ describe("a terminal whose input was dropped (#767)", () => {
 			}
 			resolveRead("old");
 			await oldPaste;
+			expect(readsBeforeReply).toBe(waiting === null ? 1 : 0);
 			clipboard.mockReset().mockResolvedValue("new");
 			await pane.pasteFromClipboard();
 			expect(

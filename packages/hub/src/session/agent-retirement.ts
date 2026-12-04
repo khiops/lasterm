@@ -324,6 +324,9 @@ export class AgentRetirement {
 		}
 
 		this.retiredVersions.set(hostId, running);
+		if (agent.usedRemoteDaemon) {
+			this.ctx.metaDal.sessions.forgetSshDaemonEndpoint(hostId);
+		}
 		this.ctx.hubLogger?.log("info", "agent-retirement: the agent stopped", {
 			hostId,
 			agentVersion: running,

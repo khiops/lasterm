@@ -4997,6 +4997,7 @@ export class SessionManager {
 			!daemonOnly &&
 			explicitlyConnecting &&
 			!changed &&
+			(expectedDaemonPeer !== undefined || storedFingerprint !== null) &&
 			route.kind === "direct" &&
 			keepsDaemon;
 		if (recover) {

@@ -21,7 +21,8 @@ struct Startup {
 }
 
 /// WebView2 can skip the permission event when the profile already has a
-/// decision. Hold the first app navigation until that old decision is cleared.
+/// decision. Hold the first app navigation until the policy is installed or
+/// the fallback blocks script clipboard reads.
 #[derive(Clone, Default)]
 pub(crate) struct ClipboardStartup(Arc<Mutex<Startup>>);
 

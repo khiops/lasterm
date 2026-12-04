@@ -80,6 +80,7 @@ vi.mock("./agent-deployer.js", async (importOriginal) => ({
 		os: null,
 		arch: null,
 	}),
+	stageRecoveryAgent: vi.fn().mockResolvedValue(undefined),
 }));
 
 function rsaPem(): string {
@@ -173,6 +174,7 @@ interface MockHost {
 	 * channel still fails. `running` (the default) answers (#701).
 	 */
 	daemonSocket: "running" | "silent" | "unknown" | "refusing";
+	recoveryRelayExit?: number;
 	/** Its daemon says `stop-accepted`, and answers a STOP with STOP_ACCEPTED (#700). */
 	acknowledgesStop: boolean;
 	/** With `acknowledgesStop`: the link drops after STOP, before any STOP_ACCEPTED. */
@@ -511,7 +513,7 @@ function mockHost(
 	 * The relay (#755): the daemon itself once it listens, else what the relay
 	 * says on stderr, with the 1 a PowerShell shell would leave.
 	 */
-	const answerRelay = (stream: Stream, listens: boolean): void => {
+	const answerRelay = (stream: Stream, listens: boolean, absentExit = 1): void => {
 		const relay = stream as Stream & { stderr: NodeJS.WritableStream };
 		if (result.relayPredates) {
 			relay.stderr.write("error: unexpected argument '--attach' found\n");
@@ -526,7 +528,7 @@ function mockHost(
 			return;
 		}
 		relay.stderr.write("lasterm-attach: nothing-listens\n");
-		stream.exit?.(1);
+		stream.exit?.(absentExit);
 		stream.end();
 	};
 	/**
@@ -688,7 +690,11 @@ function mockHost(
 						let answer: string | null = null;
 						if (posix.includes("XDG_STATE_HOME")) answer = "/home/pi/.local/state/lasterm";
 						else if (posix === 'printf %s "$HOME"') answer = "/home/pi";
-						else if (result.installedAgentSha) {
+						else if (posix.includes("mktemp -d")) {
+							answer = posix.includes("/lasterm-dev/")
+								? "/home/pi/.local/state/lasterm-dev/r-AbC123"
+								: "/home/pi/.local/state/lasterm/r-AbC123";
+						} else if (result.installedAgentSha) {
 							if (
 								result.installedOffPath
 									? posix.startsWith('test -x "$HOME/.local/bin/lasterm-agent"')
@@ -716,6 +722,7 @@ function mockHost(
 						answerRelay(
 							stream,
 							result.daemonSocket === "running" || result.daemonSocket === "refusing",
+							result.recoveryRelayExit,
 						);
 						return;
 					}
@@ -793,6 +800,7 @@ interface Harness {
 	window: WsClient;
 	heard: ProtocolMessage[];
 	restart: (channelId: string) => Promise<{ statusCode: number; json(): unknown }>;
+	hostAction: (action: "connect" | "reconnect") => Promise<{ statusCode: number }>;
 }
 
 const lifecycleOf = (h: Harness): ChannelLifecycleManager =>
@@ -916,7 +924,27 @@ async function hubWith(
 			await server.close();
 		}
 	};
-	return { sm, ctx, metaDal, sshMgr: internals.sshMgr, host, remote, window, heard, restart };
+	const hostAction = async (action: "connect" | "reconnect") => {
+		const server = Fastify({ logger: false });
+		try {
+			registerHostConnectionRoutes(server, metaDal, sm);
+			return await server.inject({ method: "POST", url: `/api/hosts/${host.id}/${action}` });
+		} finally {
+			await server.close();
+		}
+	};
+	return {
+		sm,
+		ctx,
+		metaDal,
+		sshMgr: internals.sshMgr,
+		host,
+		remote,
+		window,
+		heard,
+		restart,
+		hostAction,
+	};
 }
 
 /** Its agent, when connected. */
@@ -3001,7 +3029,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		return recordingId;
 	}
 
-	function expectSavedOutput(h: Harness, channelId: string, recordingId: string): void {
+	function expectSavedOutput(
+		h: Harness,
+		channelId: string,
+		recordingId: string,
+		recordingActive = true,
+	): void {
 		expect(h.ctx.spoolDal.getLatestSnapshot(channelId)?.dataBlob.toString()).toBe(
 			JSON.stringify(savedScreen),
 		);
@@ -3010,7 +3043,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				.getChunksByChannel(channelId, { kind: "output", afterSeq: 10 })
 				.map((chunk) => chunk.dataBlob.toString()),
 		).toEqual([savedTail]);
-		expect(h.sm.recordingIdOf(channelId)).toBe(recordingId);
+		expect(h.sm.recordingIdOf(channelId)).toBe(recordingActive ? recordingId : null);
 		expect(h.sm.recorder.exportPart(recordingId)?.body).toContain(recordedOutput);
 	}
 
@@ -4745,6 +4778,59 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(h.remote.inputs).toEqual([{ channelId, text: "echo same process\r" }]);
 		},
 	);
+
+	it.each(["connect", "reconnect"] as const)(
+		"recovers from confirmed Linux daemon absence through %s and keeps the old panel (#1282)",
+		async (action) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const original = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (original === null) throw new Error("no original terminal");
+			h.remote.held = [original];
+			const recordingId = await saveTerminalOutput(h, original);
+			await expireAfterRejectedReconnect(h);
+			h.remote.held = [];
+			h.remote.daemonSocket = "silent";
+			h.remote.recoveryRelayExit = 3;
+			expect((await h.hostAction(action)).statusCode).toBe(202);
+			await until(
+				"the old panel is ended and the replacement published",
+				() => agentOf(h) !== undefined && h.metaDal.getChannel(original)?.status === "dead",
+				4_000,
+			);
+			expect(h.metaDal.getChannel(original)?.endReason).toBe("ssh_daemon_lost");
+			expectSavedOutput(h, original, recordingId, false);
+			expect(h.remote.daemonLaunches).toBe(1);
+			expect(h.remote.destroys).toEqual([]);
+			expect(h.remote.spawns).toBe(1);
+			expect(agentOf(h)?.remoteDaemonPaths?.socket).toMatch(/\/r-AbC123\/agent\.sock$/);
+			const fresh = await spawnFromWindow(h, generateId());
+			expect(fresh).not.toBeNull();
+			expect(fresh).not.toBe(original);
+			expect(h.remote.spawns).toBe(2);
+		},
+	);
+
+	it("does not recover when the Linux relay reports absence without the required status (#1282)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (channelId === null) throw new Error("no original terminal");
+		const recordingId = await saveTerminalOutput(h, channelId);
+		await expireAfterRejectedReconnect(h);
+		h.remote.daemonSocket = "silent";
+		h.remote.recoveryRelayExit = 1;
+		expect((await h.hostAction("reconnect")).statusCode).toBe(202);
+		await until("the relay's incomplete proof was refused", () =>
+			errorsHeard(h).some((error) =>
+				error.message.includes("the relay did not confirm the daemon's absence"),
+			),
+		);
+		expect(h.remote.daemonLaunches).toBe(0);
+		expect(h.remote.destroys).toEqual([]);
+		expect(h.metaDal.getChannel(channelId)?.status).not.toBe("dead");
+		expectSavedOutput(h, channelId, recordingId);
+	});
 
 	it.each([
 		["Connect", false],

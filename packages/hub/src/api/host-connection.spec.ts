@@ -131,8 +131,8 @@ describe("POST /api/hosts/:id/connect|reconnect|disconnect (#648)", () => {
 				[
 					sshHostId,
 					{
-						connect: { clientId: WINDOW_ID },
-						reconnect: { force: true, clientId: WINDOW_ID },
+						connect: { clientId: WINDOW_ID, recoverDaemon: true },
+						reconnect: { force: true, clientId: WINDOW_ID, recoverDaemon: true },
 						disconnect: { force: true },
 					}[action],
 				],
@@ -294,7 +294,10 @@ describe("connect's daemon_only (#701)", () => {
 			expect.objectContaining({ daemonOnly: true, clientId: WINDOW_ID }),
 		);
 		await post("connect", sshHostId, { daemon_only: false, client_id: WINDOW_ID });
-		expect(manager.connectHost).toHaveBeenLastCalledWith(sshHostId, { clientId: WINDOW_ID });
+		expect(manager.connectHost).toHaveBeenLastCalledWith(sshHostId, {
+			clientId: WINDOW_ID,
+			recoverDaemon: true,
+		});
 	});
 
 	it.each(["reconnect", "disconnect"])(

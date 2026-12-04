@@ -214,6 +214,7 @@ export function registerHostConnectionRoutes(
 				return sessionManager.connectHost(hostId, {
 					...(request.clientId !== undefined && { clientId: request.clientId }),
 					...(resumeTerminal && { resumeTerminal: true }),
+					...(!daemonOnly && { recoverDaemon: true }),
 					...(sessionManager.sshPorts &&
 						!daemonOnly &&
 						!resumeTerminal && {
@@ -229,7 +230,8 @@ export function registerHostConnectionRoutes(
 		},
 		{
 			path: "/api/hosts/:id/reconnect",
-			act: (hostId, request) => sessionManager.reconnectHost(hostId, request),
+			act: (hostId, request) =>
+				sessionManager.reconnectHost(hostId, { ...request, recoverDaemon: true }),
 		},
 		{
 			path: "/api/hosts/:id/disconnect",

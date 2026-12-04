@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import type { Duplex } from "node:stream";
 import type {
 	AgentConfig,
+	BuildChannel,
 	HelloMessage,
 	Host,
 	HostArch,
@@ -10,7 +11,12 @@ import type {
 	SshAuthMethod,
 	SshPortDiagnostic,
 } from "@lasterm/shared";
-import { DEFAULT_AGENT_CONFIG, encodeFrame, type ProtocolMessage } from "@lasterm/shared";
+import {
+	buildChannel,
+	DEFAULT_AGENT_CONFIG,
+	encodeFrame,
+	type ProtocolMessage,
+} from "@lasterm/shared";
 import ssh2, { Client, type ClientChannel, type ConnectConfig, type SyncHostVerifier } from "ssh2";
 import { fingerprintOf } from "../ssh/fingerprint.js";
 import { findHostKeyRevocation } from "../ssh/known-hosts.js";
@@ -28,6 +34,7 @@ import {
 	probeSftp,
 	type RelayAgent,
 	type SftpSupport,
+	stageRecoveryAgent,
 	verifiedRelayAgent,
 	windowsLaunchCommand,
 } from "./agent-deployer.js";
@@ -48,10 +55,15 @@ import type { ResolvedJump } from "./proxy-jump.js";
 import {
 	attachRemoteDaemon,
 	describeRemoteDaemonPlacement,
+	NoRunningDaemon,
+	NothingListens,
 	openRelay,
 	RelayFailed,
+	type RemoteDaemonAttachment,
+	type RemoteDaemonPaths,
 	RemoteDaemonUnavailable,
 	relayCommand,
+	reserveRecoveryPaths,
 	SOCKET_FORWARDING_REFUSED_MESSAGE,
 } from "./remote-daemon.js";
 import { SendQueue } from "./send-queue.js";
@@ -408,7 +420,28 @@ export class SshTcpOpenError extends Error {
 	}
 }
 
+export interface SshDaemonSelection {
+	channel: BuildChannel;
+	paths?: RemoteDaemonPaths;
+	recovering?: boolean;
+	launchDeadline?: number;
+	/** Recheck the acquisition and write the pending endpoint before remote launch. */
+	beginRecovery?: (paths: RemoteDaemonPaths, peer: SshDaemonPeer, launchDeadline: number) => void;
+}
+
 export class SshAgent extends AgentConnection {
+	remoteDaemonPaths: RemoteDaemonPaths | undefined;
+	remoteDaemonChannel: BuildChannel = buildChannel();
+	recoveringRemoteDaemon = false;
+
+	get sharesLegacyDaemon(): boolean {
+		return (
+			this.usedRemoteDaemon &&
+			this.remoteDaemonPaths !== undefined &&
+			buildChannel() === "dev" &&
+			this.remoteDaemonChannel === "release"
+		);
+	}
 	private client: Client | null = null;
 	private pendingTcpOpens = 0;
 	forwardingRoute: string | null = null;
@@ -521,6 +554,7 @@ export class SshAgent extends AgentConnection {
 		private readonly expectedDaemonPeer?: SshDaemonPeer,
 		/** The terminal banner's reconnect can ask about the relay for the retained daemon. */
 		private readonly askAboutRelayBinary = false,
+		private readonly daemonSelection?: SshDaemonSelection,
 	) {
 		super();
 	}
@@ -559,7 +593,10 @@ export class SshAgent extends AgentConnection {
 			}
 			if (agent.kind === "refused") throw new RelayFailed(agent.reason);
 			try {
-				return await openRelay(client, relayCommand(agent.path, endpoint, os, waitMs));
+				return await openRelay(
+					client,
+					relayCommand(agent.path, endpoint, os, waitMs, this.remoteDaemonChannel),
+				);
 			} catch (err) {
 				if (err instanceof RelayFailed && err.predates && !agent.localCopy) {
 					throw new RelayFailed(
@@ -570,6 +607,92 @@ export class SshAgent extends AgentConnection {
 				throw err;
 			}
 		};
+	}
+
+	private async reachRemoteDaemon(
+		options: Parameters<typeof attachRemoteDaemon>[0],
+		arch: HostArch | null,
+		hostname: string,
+		signal?: AbortSignal,
+	): Promise<RemoteDaemonAttachment> {
+		this.remoteDaemonChannel = this.daemonSelection?.channel ?? buildChannel();
+		this.recoveringRemoteDaemon = this.daemonSelection?.recovering === true;
+		try {
+			return await attachRemoteDaemon({
+				...options,
+				channel: this.remoteDaemonChannel,
+				...(this.daemonSelection?.paths && { paths: this.daemonSelection.paths }),
+			});
+		} catch (error) {
+			const begin = this.daemonSelection?.beginRecovery;
+			const peer = this.authenticatedPeer;
+			const deploy = this.deployOptions;
+			if (
+				!(error instanceof NoRunningDaemon) ||
+				!error.directSilent ||
+				options.os !== "linux" ||
+				begin === undefined ||
+				peer === undefined ||
+				deploy === undefined
+			)
+				throw error;
+
+			if ((this.daemonSelection?.launchDeadline ?? 0) > Date.now()) {
+				throw new Error(
+					"The isolated Lasterm agent is still starting. Try connecting again shortly.",
+				);
+			}
+			signal?.throwIfAborted();
+			const recoveryChannel = buildChannel();
+			const paths = await reserveRecoveryPaths(
+				options.conn,
+				recoveryChannel,
+				options.connectTimeoutMs,
+			);
+			const binary = `${paths.dir}/lasterm-agent`;
+			await stageRecoveryAgent(
+				options.conn,
+				arch,
+				toDeployOptions(deploy, this.host, hostname),
+				binary,
+			);
+			signal?.throwIfAborted();
+			try {
+				// Confirm on the exact endpoint with a checked binary. If a daemon
+				// answered in the meantime, keep using that daemon.
+				const stream = await openRelay(
+					options.conn,
+					relayCommand(binary, error.paths.socket, "linux", 0),
+					true,
+				);
+				return {
+					stream,
+					paths: error.paths,
+					started: false,
+					placement: null,
+					reachedThrough: "relay",
+					refusalProven: false,
+				};
+			} catch (probeError) {
+				if (!(probeError instanceof NothingListens)) throw probeError;
+			}
+			signal?.throwIfAborted();
+			const { relay: _legacyRelay, ...recoveryOptions } = options;
+			return await attachRemoteDaemon({
+				...recoveryOptions,
+				paths,
+				channel: recoveryChannel,
+				agentPath: binary,
+				launch: true,
+				beforeLaunch: () => {
+					signal?.throwIfAborted();
+					begin(paths, peer, Date.now() + (options.connectTimeoutMs ?? TRANSPORT_TIMEOUT_MS));
+					this.remoteDaemonChannel = recoveryChannel;
+					this.recoveringRemoteDaemon = true;
+					this.remoteAgentPath = binary;
+				},
+			});
+		}
 	}
 
 	/** The binary to run as a daemon, or undefined to keep it on stdio. */
@@ -1026,24 +1149,30 @@ export class SshAgent extends AgentConnection {
 								execStdio();
 								return;
 							}
-							attachRemoteDaemon({
-								conn: client,
-								agentPath: daemonPath,
-								logLevel: this.loggingConfig.logLevel,
-								...(connectTimeoutMs !== undefined && { connectTimeoutMs }),
-								logFormat: this.loggingConfig.logFormat,
-								...(this.loggingConfig.logFilesKept !== undefined && {
-									logFilesKept: this.loggingConfig.logFilesKept,
-								}),
-								...(this.daemonOnly && { launch: false }),
-								...(this.deployOptions?.relayFirst?.(this.host) === true && {
-									route: "relay" as const,
-								}),
-								...(this.daemonOnly && { relay: this.daemonOnlyRelay(hostname, hostOs, arch) }),
-								os: hostOs,
-							})
+							this.reachRemoteDaemon(
+								{
+									conn: client,
+									agentPath: daemonPath,
+									logLevel: this.loggingConfig.logLevel,
+									...(connectTimeoutMs !== undefined && { connectTimeoutMs }),
+									logFormat: this.loggingConfig.logFormat,
+									...(this.loggingConfig.logFilesKept !== undefined && {
+										logFilesKept: this.loggingConfig.logFilesKept,
+									}),
+									...(this.daemonOnly && { launch: false }),
+									...(this.deployOptions?.relayFirst?.(this.host) === true && {
+										route: "relay" as const,
+									}),
+									...(this.daemonOnly && { relay: this.daemonOnlyRelay(hostname, hostOs, arch) }),
+									os: hostOs,
+								},
+								arch,
+								hostname,
+								signal,
+							)
 								.then((attachment) => {
 									this.usedRemoteDaemon = true;
+									this.remoteDaemonPaths = attachment.paths;
 									this.reachedThrough = attachment.reachedThrough;
 									this.reachedRunningDaemon = !attachment.started;
 									if (attachment.refusalProven) {

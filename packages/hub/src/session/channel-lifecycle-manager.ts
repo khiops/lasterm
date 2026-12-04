@@ -1887,8 +1887,9 @@ export class ChannelLifecycleManager {
 		hostId: string,
 		agent: AgentConnection,
 		signal: AbortSignal | undefined,
-		publish: () => void,
+		publish: (listed: DaemonChannelList) => void,
 		foregroundCompletion?: Promise<void>,
+		recovering = false,
 	): Promise<void> {
 		const verifyAndPublish = async () => {
 			try {
@@ -1907,9 +1908,9 @@ export class ChannelLifecycleManager {
 						new Error("The agent connection closed during inventory"),
 					);
 				}
-				this.verifiedDaemonLists.set(agent, listed);
-				publish();
-				if (this.ctx.agents.get(hostId) === agent) {
+				this.verifiedDaemonLists.set(agent, recovering ? null : listed);
+				publish(listed);
+				if (!recovering && this.ctx.agents.get(hostId) === agent) {
 					this.takeUpVerifiedDaemonList(hostId, agent, listed);
 					this.verifiedDaemonLists.set(agent, null);
 				}
@@ -2009,8 +2010,19 @@ export class ChannelLifecycleManager {
 	 * Take up what a daemon listed for this host, and keep that list on the
 	 * agent for the stops asked of it (#701).
 	 */
-	takeUpListed(hostId: string, agent: AgentConnection, listed: DaemonChannelList): void {
-		const destroyed = this.reconcileChannelState(hostId, listed.states, agent, listed.askedAt);
+	takeUpListed(
+		hostId: string,
+		agent: AgentConnection,
+		listed: DaemonChannelList,
+		recovering = false,
+	): void {
+		const destroyed = this.reconcileChannelState(
+			hostId,
+			listed.states,
+			agent,
+			listed.askedAt,
+			recovering,
+		);
 		const exited = agent.exitedSinceList ?? new Set<string>();
 		agent.exitedSinceList = undefined;
 		agent.daemonInventory = {
@@ -2026,7 +2038,7 @@ export class ChannelLifecycleManager {
 		}
 		// Judged: a daemon older than this hub holding nothing of this hub's
 		// is replaced now, before anything starts on it (#805).
-		this.agentMayBeIdle(hostId);
+		if (!recovering) this.agentMayBeIdle(hostId);
 	}
 
 	/**
@@ -2048,12 +2060,13 @@ export class ChannelLifecycleManager {
 		states: AgentChannelStateMessage[],
 		agent: AgentConnection,
 		askedAt?: number,
+		recovering = false,
 	): ReadonlySet<string> {
 		// Every terminal judged gone below ends its recording first, before any
 		// meta.db access here can throw: the orphans' reads, and the status writes
 		// that would stop the loop (#80).
 		this.endRecordingsOfUnlisted(hostId, states, askedAt);
-		const destroyed = this.destroyOrphans(hostId, states, agent);
+		const destroyed = recovering ? new Set<string>() : this.destroyOrphans(hostId, states, agent);
 		const reportedIds = new Set(states.filter((s) => s.alive).map((s) => s.channelId));
 
 		for (const [channelId, channelState] of this.ctx.channels) {
@@ -2100,7 +2113,20 @@ export class ChannelLifecycleManager {
 				// same: it is the one most likely to have been left behind by an
 				// earlier judgement, and so the one still on the snapshot timer.
 				const inventoryAt = askedAt ?? this.ctx.channelClock;
-				if (pending) {
+				if (recovering) {
+					if (channelState.status !== "dead") {
+						this.broadcaster.updateChannelStatus(
+							channelId,
+							channelState.sessionId,
+							"dead",
+							undefined,
+							"ssh_daemon_lost",
+						);
+					}
+					this.pendingInventoryEnds.delete(channelId);
+					this.clearElevationForChannel(channelId);
+					this.forgetChannel(channelId);
+				} else if (pending) {
 					pending.askedAt = inventoryAt;
 					if (pending.needsInventory) {
 						delete pending.needsInventory;

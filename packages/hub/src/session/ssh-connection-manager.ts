@@ -72,6 +72,7 @@ import {
 	SshAgent,
 	type SshAgentDeployOptions,
 } from "./ssh-agent.js";
+import { selectSshDaemon } from "./ssh-daemon-selection.js";
 import { SSH_KEEPALIVE } from "./ssh-keepalive.js";
 import { connectWithoutDelay } from "./ssh-nodelay.js";
 import type { StateBroadcaster } from "./state-broadcaster.js";
@@ -628,14 +629,29 @@ export class SshConnectionManager {
 				// Through the relay from the start where its server was seen to
 				// refuse the forwarding (#755).
 				const resumeHeld = holdsSshDaemonTerminals(this.ctx, session);
+				const keepsDaemon = hostKeepsDaemon(
+					host,
+					this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
+				);
+				const { selection, peer, reachOnly, changed } = selectSshDaemon(
+					this.ctx.metaDal,
+					host,
+					resumeHeld,
+					session.sshDaemonPeer,
+					keepsDaemon,
+				);
+				if (changed && selection.recovering)
+					throw new Error("The SSH route changed during recovery.");
 				const sshAgent = new SshAgent(
 					host,
 					this.buildCacheOnlyPromptAuth(),
 					deployOpts,
 					agentLaunchConfig(this.ctx),
-					hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true),
-					resumeHeld,
-					resumeHeld ? session.sshDaemonPeer : undefined,
+					keepsDaemon,
+					reachOnly,
+					peer,
+					false,
+					selection,
 				);
 				const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
 				const storedFp = this.ctx.metaDal.getHostFingerprint(hostId, hostKey);

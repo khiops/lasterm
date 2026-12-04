@@ -120,6 +120,7 @@ export interface RetirementHost {
 type StoppableAgent = AgentConnection & {
 	closedByHub?: boolean;
 	usedRemoteDaemon?: boolean;
+	sharesLegacyDaemon?: boolean;
 };
 
 export class AgentRetirement {
@@ -225,6 +226,7 @@ export class AgentRetirement {
 		if (this.ctx.stoppingAgents.has(hostId)) return false;
 		if (this.isStarting(hostId)) return false;
 		if (!agent.connected) return false;
+		if (agent.sharesLegacyDaemon) return false;
 		const running = agent.helloMessage?.agentVersion;
 		if (running === undefined || !isOlderVersion(running, HUB_VERSION)) return false;
 		if (this.wasRetired(hostId, running)) return false;

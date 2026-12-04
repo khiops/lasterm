@@ -1,6 +1,17 @@
-import type { Session, SessionStatus } from "@lasterm/shared";
+import type { BuildChannel, Session, SessionStatus } from "@lasterm/shared";
 import type { CreateSessionInput } from "./meta-types.js";
 import type { Database } from "./sqlite.js";
+
+export interface SshDaemonEndpoint {
+	route: string;
+	username: string;
+	fingerprint: string;
+	channel: BuildChannel;
+	dir: string;
+	/** 0: default endpoint, 1: recovery pending its first inventory, 2: recovered. */
+	recovering: 0 | 1 | 2;
+	launchDeadline?: number | null;
+}
 
 // ─── Row types ───────────────────────────────────────────────────────────────
 
@@ -28,6 +39,42 @@ function rowToSession(row: SessionRow): Session {
 
 export class SessionsDAL {
 	constructor(private db: Database) {}
+
+	sshDaemonEndpoint(hostId: string): SshDaemonEndpoint | undefined {
+		return this.db
+			.prepare(
+				`SELECT route, username, fingerprint, channel, state_dir AS dir, recovering,
+			 launch_deadline AS launchDeadline
+			 FROM ssh_daemon_endpoints WHERE host_id = ?`,
+			)
+			.get(hostId) as SshDaemonEndpoint | undefined;
+	}
+
+	saveSshDaemonEndpoint(hostId: string, endpoint: SshDaemonEndpoint): void {
+		this.db
+			.prepare(
+				`INSERT INTO ssh_daemon_endpoints
+			 (host_id, route, username, fingerprint, channel, state_dir, recovering, launch_deadline)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(host_id) DO UPDATE SET
+			 route = excluded.route, username = excluded.username, fingerprint = excluded.fingerprint,
+			 channel = excluded.channel, state_dir = excluded.state_dir,
+			 recovering = excluded.recovering, launch_deadline = excluded.launch_deadline`,
+			)
+			.run(
+				hostId,
+				endpoint.route,
+				endpoint.username,
+				endpoint.fingerprint,
+				endpoint.channel,
+				endpoint.dir,
+				endpoint.recovering,
+				endpoint.launchDeadline ?? null,
+			);
+	}
+
+	forgetSshDaemonEndpoint(hostId: string): void {
+		this.db.prepare("DELETE FROM ssh_daemon_endpoints WHERE host_id = ?").run(hostId);
+	}
 
 	// ─── Sessions ───────────────────────────────────────────────────────────
 

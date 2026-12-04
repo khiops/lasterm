@@ -196,6 +196,7 @@ export interface EndFacts extends EndSeen {
  *   over it would restart it, and two restarts of one terminal race at the hub.
  */
 export function reactToEnd(prefs: EndedPrefs, end: EndFacts): EndReaction {
+	if (end.endReason === "ssh_daemon_lost") return { kind: "overlay" };
 	if (end.endReason === "killed" || (end.endReason === "stopped" && end.seen === "live")) {
 		return { kind: "overlay", heldBack: stoppedElsewhere(prefs.whenEnded) };
 	}
@@ -468,7 +469,13 @@ export interface FoundEnd {
  * `AUTO_RESTART_MIN_RUN_MS` of its start: `reactToEnd` holds that one back.
  */
 export function answerFoundEnd(end: FoundEnd): WaitingAnswer {
-	if (end.endReason === "killed" || end.directProcess || end.hold !== null) return "ask";
+	if (
+		end.endReason === "killed" ||
+		end.endReason === "ssh_daemon_lost" ||
+		end.directProcess ||
+		end.hold !== null
+	)
+		return "ask";
 	if (!end.settingKnown) return "wait";
 	if (end.whenEnded === "ask") return "ask";
 	return end.inView && end.focused ? "act" : "wait";

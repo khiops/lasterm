@@ -70,7 +70,10 @@ function apiRowToChannel(row: Record<string, unknown>): Channel {
 
 /** Why a listed terminal ended, when the hub says it ended it itself (#592). */
 function endReasonOfRow(row: Record<string, unknown>): ChannelEndReason | undefined {
-	return row.end_reason === "killed" || row.end_reason === "stopped" ? row.end_reason : undefined;
+	const reason = row.end_reason;
+	return reason === "killed" || reason === "stopped" || reason === "ssh_daemon_lost"
+		? reason
+		: undefined;
 }
 
 /** Convert a snake_case group row from the API to a camelCase ChannelGroup. */

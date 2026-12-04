@@ -8,6 +8,7 @@ export interface TerminalKeyTarget {
 	isSearchOpen(): boolean;
 	/** Whether the terminal has text selected. */
 	hasSelection(): boolean;
+	openContextMenu?(): void;
 }
 
 /**
@@ -24,6 +25,17 @@ export function terminalKeyHandler(target: TerminalKeyTarget): (ev: KeyboardEven
 		// actions. xterm does not look at `defaultPrevented`, so only this keeps a chord
 		// from the shell (#624, #631). A chord for outside a terminal, F6, is the shell's here.
 		if (appShortcutOf(ev, "terminal") !== null) return false;
+		if (
+			target.openContextMenu &&
+			!ev.altKey &&
+			!ev.ctrlKey &&
+			!ev.metaKey &&
+			(ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10"))
+		) {
+			ev.preventDefault();
+			if (ev.type === "keydown" && !ev.repeat) target.openContextMenu();
+			return false;
+		}
 		// Ctrl+Shift+F opens the search overlay rather than reaching xterm.
 		if (ev.ctrlKey && ev.shiftKey && ev.key === "F") {
 			if (ev.type === "keydown") target.openSearch();

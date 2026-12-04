@@ -213,10 +213,24 @@
 		<!-- Context menu -->
 		<div
 			v-if="contextMenuVisible"
+			ref="contextMenu"
 			class="context-menu"
+			role="group"
+			aria-label="Terminal actions"
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
-			@mouseleave="contextMenuVisible = false"
+			@mouseleave="closePointerContextMenu"
+			@focusout="onContextMenuFocusOut"
+			@keydown.esc.stop.prevent="closeContextMenu(true)"
 		>
+			<template v-if="windowsDesktop">
+				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">Copy</button>
+				<button
+					class="context-menu__item"
+					:disabled="!ready || !canWrite || isDead || hasEnded || isGone || notConnected !== null"
+					@click="pasteFromMenu"
+				>Paste</button>
+				<hr class="context-menu__divider" />
+			</template>
 			<button class="context-menu__item" @click="onSplitRight">Split Right</button>
 			<button class="context-menu__item" @click="onSplitDown">Split Down</button>
 			<template v-if="openRecording || mayStartRecording">
@@ -310,6 +324,7 @@ import {
 } from '../utils/pane-cover.js';
 import { shortcutLabel } from '../utils/app-shortcuts.js';
 import { terminalKeyHandler } from '../utils/terminal-keys.js';
+import { isWindowsDesktop } from '../utils/tauri-runtime.js';
 import EnvironmentBanner from './EnvironmentBanner.vue';
 import FilesButton from './files/FilesButton.vue';
 import TransferChip from './files/TransferChip.vue';
@@ -490,6 +505,7 @@ const {
 	search,
 	terminal,
 	pendingPaste,
+	pasteFromClipboard,
 	confirmPaste,
 	cancelPaste,
 } = useTerminal(terminalContainer, sessionStore.wsClient, resolvedProfile.value, hostThemeName, {
@@ -1736,13 +1752,68 @@ watch(
 // ---------------------------------------------------------------------------
 
 const contextMenuVisible = ref(false);
+const windowsDesktop = isWindowsDesktop();
+const contextMenu = ref<HTMLElement | null>(null);
 const contextMenuX = ref(0);
 const contextMenuY = ref(0);
+const contextSelection = ref('');
+let contextMenuKeyboard = false;
 
 function showContextMenu(event: MouseEvent): void {
-	contextMenuX.value = event.offsetX;
-	contextMenuY.value = event.offsetY;
+	openContextMenu(event.clientX, event.clientY);
+}
+
+function openContextMenu(x: number, y: number, keyboard = false): void {
+	const bounds = paneRoot.value?.getBoundingClientRect();
+	if (!bounds) return;
+	contextMenuKeyboard = keyboard;
+	contextSelection.value = windowsDesktop ? terminal.value?.getSelection() ?? '' : '';
+	contextMenuX.value = x - bounds.left;
+	contextMenuY.value = y - bounds.top;
 	contextMenuVisible.value = true;
+	void nextTick(() => {
+		const menu = contextMenu.value;
+		if (!menu) return;
+		contextMenuX.value = Math.max(0, Math.min(contextMenuX.value, bounds.width - menu.offsetWidth));
+		contextMenuY.value = Math.max(0, Math.min(contextMenuY.value, bounds.height - menu.offsetHeight));
+		if (keyboard) menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+	});
+}
+
+function openContextMenuWithKeyboard(): void {
+	const bounds = terminalContainer.value?.getBoundingClientRect();
+	if (bounds) openContextMenu(bounds.left, bounds.top, true);
+}
+
+function closeContextMenu(focusTerminal = false): void {
+	contextMenuVisible.value = false;
+	if (focusTerminal) terminal.value?.focus();
+}
+
+function closePointerContextMenu(): void {
+	if (!contextMenuKeyboard) closeContextMenu();
+}
+
+function onContextMenuFocusOut(event: FocusEvent): void {
+	if (contextMenuKeyboard && !(event.relatedTarget instanceof Node && contextMenu.value?.contains(event.relatedTarget))) {
+		closeContextMenu();
+	}
+}
+
+async function copyFromMenu(): Promise<void> {
+	const text = contextSelection.value;
+	closeContextMenu(true);
+	if (!text) return;
+	try {
+		await navigator.clipboard.writeText(text);
+	} catch {
+		useToastStore().show('error', 'Could not copy the terminal selection.');
+	}
+}
+
+function pasteFromMenu(): void {
+	closeContextMenu(true);
+	void pasteFromClipboard();
 }
 
 function onSplitRight(): void {
@@ -2107,6 +2178,7 @@ watch(terminal, (term) => {
 			openSearch: () => search.open(),
 			isSearchOpen: () => search.isOpen.value,
 			hasSelection: () => term.hasSelection(),
+			...(windowsDesktop && { openContextMenu: openContextMenuWithKeyboard }),
 		}),
 	);
 });
@@ -2320,7 +2392,13 @@ function onDragEnd(): void {
 	transition: background 0.1s;
 }
 
-.context-menu__item:hover {
+.context-menu__item:disabled {
+	color: var(--nt-fg-muted);
+	cursor: default;
+}
+
+.context-menu__item:not(:disabled):hover,
+.context-menu__item:focus-visible {
 	background: var(--nt-border);
 }
 

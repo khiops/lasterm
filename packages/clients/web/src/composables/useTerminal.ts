@@ -198,8 +198,10 @@ export function useTerminal(
 	 */
 	let heldPaste: { text: string; channelId: string } | null = null;
 	let pastesHeld = 0;
+	let pasteRequest = 0;
 	const pendingPaste = shallowRef<PendingPaste | null>(null);
 	function dropPendingPaste(): void {
+		pasteRequest++;
 		heldPaste = null;
 		pendingPaste.value = null;
 	}
@@ -355,6 +357,49 @@ export function useTerminal(
 		} else {
 			term.paste(paste.text);
 		}
+	}
+
+	function receivePaste(term: Terminal, text: string): void {
+		dropPendingPaste();
+		const bracketed = term.modes.bracketedPasteMode;
+		if (
+			pasteLineCount(text, 2) >= 2 &&
+			pasteWarningAsks(toValue(options?.pasteWarning), bracketed)
+		) {
+			if (preparePaste(text) === null || !canSendNow() || channelId === null) return;
+			heldPaste = { text, channelId };
+			pendingPaste.value = {
+				id: ++pastesHeld,
+				lines: pasteLineCount(text),
+				preview: pasteFirstLines(text, 3, PREVIEW_UNITS),
+				bracketed,
+			};
+			return;
+		}
+		const prepared = preparePaste(text);
+		if (prepared !== null) sendPreparedPaste(term, prepared);
+	}
+
+	async function pasteFromClipboard(): Promise<void> {
+		const term = terminal.value;
+		if (term === null || !canSendNow()) return;
+		dropPendingPaste();
+		const request = pasteRequest;
+		let text: string;
+		try {
+			text = await navigator.clipboard.readText();
+		} catch {
+			if (request === pasteRequest && terminal.value === term) {
+				useToastStore().show(
+					"error",
+					"Could not read the clipboard. Try your usual paste shortcut.",
+				);
+			}
+			return;
+		}
+		// An attach or another paste supersedes this read, even with the same channel ID.
+		if (request !== pasteRequest || terminal.value !== term || !canSendNow() || text === "") return;
+		receivePaste(term, text);
 	}
 
 	/**
@@ -673,32 +718,10 @@ export function useTerminal(
 		term.element?.addEventListener(
 			"paste",
 			(event) => {
-				// A paste reaching the terminal replaces one waiting on its card.
-				dropPendingPaste();
 				event.stopPropagation();
 				event.preventDefault();
-				// No clipboard data: nothing to paste, as xterm sends nothing then.
-				if (event.clipboardData === null) return;
-				const text = event.clipboardData.getData("text/plain");
-				const bracketed = term.modes.bracketedPasteMode;
-				if (
-					pasteLineCount(text, 2) >= 2 &&
-					pasteWarningAsks(toValue(options?.pasteWarning), bracketed)
-				) {
-					// As an unasked paste: the path's refusals with their toast, then
-					// nothing at all while the pane cannot send.
-					if (preparePaste(text) === null || !canSendNow() || channelId === null) return;
-					heldPaste = { text, channelId };
-					pendingPaste.value = {
-						id: ++pastesHeld,
-						lines: pasteLineCount(text),
-						preview: pasteFirstLines(text, 3, PREVIEW_UNITS),
-						bracketed,
-					};
-					return;
-				}
-				const prepared = preparePaste(text);
-				if (prepared !== null) sendPreparedPaste(term, prepared);
+				if (event.clipboardData === null) dropPendingPaste();
+				else receivePaste(term, event.clipboardData.getData("text/plain"));
 			},
 			{ capture: true },
 		);
@@ -1520,6 +1543,7 @@ export function useTerminal(
 		attachChannel,
 		reattachChannel,
 		pendingPaste,
+		pasteFromClipboard,
 		confirmPaste,
 		cancelPaste,
 		isBoundTo,

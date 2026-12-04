@@ -32,6 +32,7 @@ vi.mock("@xterm/xterm", () => ({
 		rows = 24;
 		unicode = { activeVersion: "" };
 		element = document.createElement("div");
+		modes = { bracketedPasteMode: false };
 		/** A cell 9 px wide, as xterm's core reports it to the fit addon. */
 		_core = { _renderService: { dimensions: { css: { cell: { width: 9, height: 17 } } } } };
 		private resizeListeners: Array<(size: { cols: number; rows: number }) => void> = [];
@@ -43,6 +44,9 @@ vi.mock("@xterm/xterm", () => ({
 		/** What someone typing into the terminal makes it emit. */
 		type(data: string): void {
 			for (const listener of this.dataListeners) listener(data);
+		}
+		input(data: string): void {
+			this.type(data);
 		}
 		loadAddon(addon: { activate?: (terminal: unknown) => void }): void {
 			addon.activate?.(this);
@@ -199,6 +203,39 @@ describe("a terminal whose input was dropped (#767)", () => {
 		pane.dispose();
 
 		expect(hub.listening("INPUT_DROPPED")).toBe(0);
+	});
+
+	it("discards a clipboard read from before the same terminal ID was rebound", async () => {
+		const { hub, pane } = paneOn("ch-1");
+		let resolveRead!: (value: string) => void;
+		const reading = new Promise<string>((resolve) => {
+			resolveRead = resolve;
+		});
+		const clipboard = vi.spyOn(navigator.clipboard, "readText");
+		try {
+			clipboard.mockReturnValueOnce(reading).mockResolvedValueOnce("new");
+			const oldPaste = pane.pasteFromClipboard();
+			expect(clipboard).toHaveBeenCalledOnce();
+			pane.attachChannel("ch-1", { adaptsInput: true });
+			resolveRead("old");
+			await oldPaste;
+			await pane.pasteFromClipboard();
+			expect(
+				vi
+					.mocked(hub.client.send)
+					.mock.calls.map(([message]) => message)
+					.filter(({ type }) => type === "INPUT"),
+			).toEqual([
+				{
+					type: "INPUT",
+					channelId: "ch-1",
+					data: new TextEncoder().encode("\u001b[200~new\u001b[201~"),
+				},
+			]);
+		} finally {
+			clipboard.mockRestore();
+			pane.dispose();
+		}
 	});
 });
 

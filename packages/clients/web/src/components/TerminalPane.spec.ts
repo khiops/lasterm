@@ -29,6 +29,7 @@ import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.
 import { useToastStore } from "../stores/toast.js";
 import { useTransfersStore } from "../stores/transfers.js";
 import { useWriteLockStore } from "../stores/writelock.js";
+import * as tauriRuntime from "../utils/tauri-runtime.js";
 import {
 	attaches,
 	attachOk,
@@ -5557,6 +5558,51 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		await settle();
 		expect(inputs()).toEqual(["a\rb"]);
 		expect(pasteCard()).toBeNull();
+	});
+
+	it("offers the Windows terminal menu from the keyboard and pastes through the confirmation", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const read = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("one\ntwo");
+		const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+		onTestFinished(() => {
+			desktop.mockRestore();
+			read.mockRestore();
+			write.mockRestore();
+		});
+		await openShown();
+		xterm.selection = true;
+		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
+		await settle();
+		const menu = () => root.querySelector(".context-menu");
+		const entry = (label: string) =>
+			[...(menu()?.querySelectorAll("button") ?? [])].find(
+				(item) => item.textContent?.trim() === label,
+			);
+		expect(document.activeElement).toBe(entry("Copy"));
+		entry("Copy")?.click();
+		await settle();
+		expect(write).toHaveBeenCalledExactlyOnceWith("selected terminal text");
+		expect(document.activeElement).toBe(terminal().textarea);
+
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		entry("Paste")?.click();
+		await settle();
+		expect(read).toHaveBeenCalledOnce();
+		expect(pasteCard()).not.toBeNull();
+		expect(inputs()).toEqual([]);
+		pasteButton("Paste")?.click();
+		await settle();
+		expect(inputs()).toEqual(["one\rtwo"]);
+
+		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
+		await settle();
+		document.activeElement?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(menu()).toBeNull();
+		expect(document.activeElement).toBe(terminal().textarea);
 	});
 
 	it("sends a paste of several lines at once when its host says never ask", async () => {

@@ -248,6 +248,9 @@ vi.mock("@xterm/xterm", () => ({
 		hasSelection(): boolean {
 			return xterm.selection;
 		}
+		getSelection(): string {
+			return xterm.selection ? "selected terminal text" : "";
+		}
 		focus(): void {
 			this.textarea.focus();
 		}

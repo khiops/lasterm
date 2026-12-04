@@ -3,7 +3,7 @@ const suffix = " && printf '\\000'";
 
 /** Recover the command a scripted SSH test endpoint is asked to run. */
 export function fixturePosixCommand(command: string): string | null {
-	command = command.replace(/^sh -c "(.*)"$/, "$1");
+	command = command.replace(/^eval "(.*)"$/, "$1");
 	return command.startsWith(prefix) && command.endsWith(suffix)
 		? command.slice(prefix.length, -suffix.length)
 		: null;

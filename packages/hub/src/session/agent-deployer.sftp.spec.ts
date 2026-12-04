@@ -103,7 +103,6 @@ describe.skipIf(process.platform !== "linux")("POSIX deployment with shell start
 		const tools = join(state.root, "tools");
 		await mkdir(tools);
 		for (const tool of [
-			"sh",
 			"uname",
 			"which",
 			"find",

@@ -2544,6 +2544,7 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 
 	it.runIf(process.platform === "win32").each(["cmd.exe", "powershell.exe"] as const)(
 		"detects Windows architecture through a real %s with startup output",
+		{ timeout: 120_000 },
 		async (shell) => {
 			const client = localWindowsClient(
 				shell,

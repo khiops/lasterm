@@ -370,9 +370,9 @@ export async function readRemoteSystem(
 ): Promise<RemoteSystem | null> {
 	let unix: string | null = null;
 	try {
-		// Keep POSIX operators inside an argument. Windows PowerShell must still
-		// load its profile before failing the probe so sshExec measures that delay.
-		const command = `sh -c "${posixReplyCommand("uname -sm")}"`;
+		// Only this fixed probe crosses both shells. Keep its POSIX operators
+		// quoted so PowerShell loads its profile before failing the probe.
+		const command = `eval "${posixReplyCommand("uname -sm")}"`;
 		const { stdout, exitCode } = await sshExec(client, command, timeoutMs);
 		const system = exitCode === 0 ? posixReply(stdout)?.trim() : undefined;
 		if (system) {

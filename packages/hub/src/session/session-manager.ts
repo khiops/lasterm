@@ -150,6 +150,7 @@ import { type GcPassStats, SpoolGarbageCollector } from "./spool-gc.js";
 import type { SshAgentDeployOptions } from "./ssh-agent.js";
 import { SshAgent } from "./ssh-agent.js";
 import { SshConnectionManager } from "./ssh-connection-manager.js";
+import { posixAbsolutePath } from "./ssh-file-transport.js";
 import { SshPortForwarding } from "./ssh-port-forwarding.js";
 import { StateBroadcaster } from "./state-broadcaster.js";
 
@@ -3342,8 +3343,8 @@ export class SessionManager {
 	private async daemonStopCommand(agent: SshAgent, remotePath: string): Promise<string | null> {
 		if (agent.remoteOs === "windows") return windowsDaemonStopCommand(remotePath);
 		const resolved = await agent.execOnHost(REMOTE_STATE_DIR_COMMAND);
-		const stateDir = resolved.stdout.trim();
-		if (resolved.exitCode !== 0 || !stateDir.startsWith("/")) return null;
+		const stateDir = resolved.exitCode === 0 ? posixAbsolutePath(resolved.stdout) : null;
+		if (stateDir === null) return null;
 		return remoteDaemonStopCommand(remotePath, remoteDaemonPaths(stateDir));
 	}
 

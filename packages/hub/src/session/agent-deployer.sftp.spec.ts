@@ -1,15 +1,21 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { Client } from "ssh2";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
-import { probeSftp, uploadAgentBinary } from "./agent-deployer.js";
+import { deployAgentIfNeeded, probeSftp, uploadAgentBinary } from "./agent-deployer.js";
+import { fixturePosixCommand } from "./posix-reply.fixture.js";
+import { attachRemoteDaemon } from "./remote-daemon.js";
 import { type SftpServerOptions, startSftpServer } from "./sftp-server.fixture.js";
 import { connectWithoutDelay } from "./ssh-nodelay.js";
 
 /** A real ssh2 server on loopback, a client connected to it, and a home directory on disk. */
-function useServer(options: SftpServerOptions) {
+function useServer(
+	options: SftpServerOptions | ((home: string) => SftpServerOptions),
+	homeName = "home",
+) {
 	const state: {
 		root: string;
 		home: string;
@@ -21,12 +27,14 @@ function useServer(options: SftpServerOptions) {
 	} = { root: "", home: "", local: "", target: "", server: undefined, client: undefined };
 	beforeEach(async () => {
 		state.root = makeTempDir("lasterm-sftp-");
-		state.home = join(state.root, "home");
+		state.home = join(state.root, homeName);
 		state.local = join(state.root, "binary");
 		state.target = join(state.home, ".local/bin/lasterm-agent");
 		await mkdir(state.home);
 		await writeFile(state.local, "new agent bytes");
-		const started = await startSftpServer(options);
+		const started = await startSftpServer(
+			typeof options === "function" ? options(state.home) : options,
+		);
 		state.server = started;
 		const connection = new Client();
 		state.client = connection;
@@ -67,6 +75,97 @@ function useServer(options: SftpServerOptions) {
 function agentBytes(): Buffer {
 	return Buffer.concat([Buffer.from([...Array(256).keys()]), randomBytes(3 * 1024 * 1024)]);
 }
+
+describe.skipIf(process.platform !== "linux")("POSIX deployment with shell startup output", () => {
+	const { state, connected, started } = useServer(
+		(home) => ({
+			sftp: false,
+			prelude: "loading fzf/alt_c\nloading fzf/completion ",
+			rewriteStdout: (stdout) => Buffer.concat([stdout, Buffer.from("\nDarwin arm64\n")]),
+			allowExec: (command) => {
+				if (command.includes('test -x "/')) return false;
+				return (
+					!/\b(find|mkdir|chmod|mv|rm|cat) /.test(command) || command.includes(`${home}/.local/bin`)
+				);
+			},
+			execEnv: {
+				...process.env,
+				HOME: home,
+				PATH: `${home}/.local/bin:${join(dirname(home), "tools")}`,
+				XDG_STATE_HOME: "relative-state",
+			},
+		}),
+		"home  with spaces ",
+	);
+
+	it("detects, installs, and reuses the same executable through a noisy SSH shell", async () => {
+		const bytes = Buffer.from([0, 0x17, 0x41, 0x80, 0xff]);
+		const tools = join(state.root, "tools");
+		await mkdir(tools);
+		for (const tool of [
+			"uname",
+			"which",
+			"find",
+			"mkdir",
+			"chmod",
+			"mv",
+			"rm",
+			"cat",
+			"wc",
+			"sha256sum",
+		]) {
+			await symlink(`/usr/bin/${tool}`, join(tools, tool));
+		}
+		const arch = process.arch === "arm64" ? "arm64" : "x64";
+		const version = "0.0.0";
+		await writeFile(join(state.root, `lasterm-agent-linux-${arch}-${version}`), bytes);
+		const client = connected();
+		const options = {
+			binaryCache: state.root,
+			hostname: "loopback.test",
+			hostId: "noisy-shell",
+			hubVersion: version,
+			fetchAgentBinary: vi.fn().mockRejectedValue(new Error("Unexpected download")),
+		};
+		const host = { os: null, arch: null };
+
+		expect(await deployAgentIfNeeded(client, host, options)).toMatchObject({
+			deployed: true,
+			remotePath: state.target,
+			os: "linux",
+			arch,
+		});
+		expect(await readFile(state.target)).toEqual(bytes);
+		expect((await stat(state.target)).mode & 0o777).toBe(0o755);
+		expect(await readdir(dirname(state.target))).toEqual(["lasterm-agent"]);
+		expect(started().sftpRequests()).toBe(1);
+
+		const reuse = await deployAgentIfNeeded(client, host, options);
+		expect(reuse).toMatchObject({
+			deployed: false,
+			remoteMatchesHubVersionCache: true,
+			remotePath: state.target,
+		});
+		expect(started().execCommands.filter((command) => command.includes("cat >"))).toHaveLength(1);
+		expect(options.fetchAgentBinary).not.toHaveBeenCalled();
+	});
+
+	it("reads the actual daemon socket directory after the shell prelude", async () => {
+		const open = vi.fn(async () => new PassThrough());
+		const attachment = await attachRemoteDaemon({
+			conn: connected(),
+			agentPath: state.target,
+			open,
+		});
+		const socket = join(state.home, ".local/state/lasterm/agent.sock");
+		try {
+			expect(attachment.paths.socket).toBe(socket);
+			expect(open).toHaveBeenCalledWith(connected(), socket);
+		} finally {
+			attachment.stream.destroy();
+		}
+	});
+});
 
 // uploadAgentBinary's execRename needs a POSIX shell.
 describe.skipIf(process.platform === "win32")("agent upload over filesystem SFTP", () => {
@@ -170,7 +269,9 @@ describe.skipIf(process.platform === "win32")(
 			expect(await readdir(dirname(state.target))).toEqual(["lasterm-agent"]);
 			// The probe already said: SFTP is not asked again.
 			expect(started().sftpRequests()).toBe(0);
-			const commands = started().execCommands;
+			const commands = started().execCommands.map(
+				(command) => fixturePosixCommand(command) ?? command,
+			);
 			const write = commands.findIndex((command) => / && cat > \S+ && wc -c < \S+$/.test(command));
 			const hash = commands.findIndex((command) => command.startsWith("sha256sum "));
 			const mode = commands.findIndex((command) => command.startsWith("chmod 755 -- "));

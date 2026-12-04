@@ -27,6 +27,27 @@ export function windowsReply(stdout: string): string | null {
 	return at === -1 ? null : stdout.slice(at + WINDOWS_REPLY_MARKER.length).trim();
 }
 
+const POSIX_REPLY_MARKER = "\0lasterm-posix-reply\0";
+
+/** Frame a POSIX command's stdout while preserving its stdin and failure status. */
+export function posixReplyCommand(command: string): string {
+	return `printf '\\000lasterm-posix-reply\\000' && ${command} && printf '\\000'`;
+}
+
+/** Paths and other text replies contain no NUL. Keep the payload's whitespace. */
+export function posixReply(stdout: string): string | null {
+	const marker = stdout.lastIndexOf(POSIX_REPLY_MARKER);
+	if (marker === -1) return null;
+	const start = marker + POSIX_REPLY_MARKER.length;
+	const end = stdout.indexOf("\0", start);
+	return end === -1 ? null : stdout.slice(start, end);
+}
+
+export function posixAbsolutePath(stdout: string): string | null {
+	const path = posixReply(stdout);
+	return path?.startsWith("/") ? path : null;
+}
+
 /** The PowerShell statement that prints `WINDOWS_REPLY_MARKER`, a line feed, then `expression`. */
 export function powerShellReply(expression: string): string {
 	return `[Console]::Out.Write('${WINDOWS_REPLY_MARKER}'+[char]10+(${expression}))`;

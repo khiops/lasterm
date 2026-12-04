@@ -40,6 +40,7 @@ import { DEFAULT_AGENT_LOG_FILES_KEPT, type Host } from "@lasterm/shared";
 import type { Client } from "ssh2";
 import { windowsLaunchCommand } from "./agent-deployer.js";
 import { HelloSeeker } from "./hello-seeker.js";
+import { posixAbsolutePath, posixReplyCommand } from "./ssh-file-transport.js";
 
 /**
  * Whether this host may keep an agent of its own running.
@@ -132,9 +133,15 @@ export interface RemoteDaemonPaths {
  * It honours `XDG_STATE_HOME` and falls back to `$HOME/.local/state`, which is
  * the rule the agent itself follows — deciding here instead would put the
  * socket somewhere the agent would not have put it.
+ * Keep the root's literal spelling: Linux records an already-bound socket
+ * with its original separators in /proc/net/unix.
  */
-// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion, read by the remote's shell, not a JavaScript template
-export const REMOTE_STATE_DIR_COMMAND = 'printf %s "${XDG_STATE_HOME:-$HOME/.local/state}/lasterm"';
+export const REMOTE_STATE_DIR_COMMAND = posixReplyCommand(
+	// biome-ignore lint/suspicious/noTemplateCurlyInString: remote shell parameter expansion
+	'case "${XDG_STATE_HOME:-}" in /*) printf %s "$XDG_STATE_HOME/lasterm" ;; ' +
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: remote shell parameter expansion
+		'*) case "${HOME:-}" in /*) printf %s "$HOME/.local/state/lasterm" ;; *) false ;; esac ;; esac',
+);
 
 /** What a resolved state directory holds. */
 export function remoteDaemonPaths(stateDir: string): RemoteDaemonPaths {
@@ -316,7 +323,7 @@ export function remoteDaemonLaunchCommand(launch: RemoteDaemonLaunch): string {
 		`detach=${quotePosix(DETACH_SCRIPT)}`,
 		place,
 		`case $placed in scope*) ;; *) ${detachCall} ;; esac`,
-		`printf '%s %s\\n' ${PLACEMENT_MARKER} "$placed"`,
+		`printf '\\n%s %s\\n' ${PLACEMENT_MARKER} "$placed"`,
 	].join(" && ");
 }
 
@@ -444,11 +451,11 @@ export function remoteSocketStateCommand(socket: string, table = "/proc/net/unix
 	const program =
 		'BEGIN { p = " " ENVIRON["LASTERM_SOCKET"]; s = "silent" } ' +
 		'$4 == "00010000" && length($0) > length(p) && substr($0, length($0) - length(p) + 1) == p { s = "listening" } ' +
-		`END { print "${SOCKET_STATE_MARKER} " s }`;
+		`END { printf "\\n${SOCKET_STATE_MARKER} %s\\n", s }`;
 	const file = quotePosix(table);
 	return (
 		`if [ -r ${file} ]; then LASTERM_SOCKET=${quotePosix(socket)} awk ${quotePosix(program)} ${file}; ` +
-		`else echo '${SOCKET_STATE_MARKER} unknown'; fi`
+		`else printf '\\n${SOCKET_STATE_MARKER} unknown\\n'; fi`
 	);
 }
 
@@ -891,8 +898,8 @@ export async function attachRemoteDaemon(
 		paths = WINDOWS_DAEMON_PATHS;
 	} else {
 		const resolved = await exec(options.conn, REMOTE_STATE_DIR_COMMAND);
-		const stateDir = resolved.stdout.trim();
-		if (resolved.exitCode !== 0 || stateDir === "" || !stateDir.startsWith("/")) {
+		const stateDir = resolved.exitCode === 0 ? posixAbsolutePath(resolved.stdout) : null;
+		if (stateDir === null) {
 			throw new Error(
 				`The remote could not say where its state directory is (exit ${resolved.exitCode}). ` +
 					"A daemon needs an absolute path for its socket.",
@@ -905,9 +912,8 @@ export async function attachRemoteDaemon(
 	const endpoint = windows ? null : paths.socket;
 	const socketState = async (): Promise<RemoteSocketState> => {
 		try {
-			return parseRemoteSocketState(
-				(await exec(options.conn, remoteSocketStateCommand(paths.socket))).stdout,
-			);
+			const result = await exec(options.conn, remoteSocketStateCommand(paths.socket));
+			return result.exitCode === 0 ? parseRemoteSocketState(result.stdout) : "unknown";
 		} catch {
 			return "unknown";
 		}

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HUB_VERSION } from "../build-version.js";
 import { ConfigResolver } from "../config.js";
 import type { ChannelLifecycleManager } from "../session/channel-lifecycle-manager.js";
+import { fixturePosixReply } from "../session/posix-reply.fixture.js";
 import { reconnectContextId } from "../session/prompt-context.js";
 import { captureQuitFence } from "../session/quit-fence.js";
 import {
@@ -123,7 +124,10 @@ vi.mock("../session/ssh-agent.js", async (importOriginal) => {
 		});
 		execOnHost = vi.fn(async (command: string) =>
 			command === REMOTE_STATE_DIR_COMMAND
-				? { stdout: "/home/pi/.local/state/lasterm", exitCode: 0 }
+				? {
+						stdout: fixturePosixReply("/home/pi/.local/state/lasterm", "loading fzf "),
+						exitCode: 0,
+					}
 				: { stdout: "", exitCode: 0 },
 		);
 		close = vi.fn(async () => {
@@ -1688,7 +1692,7 @@ describe("POST /api/hosts/:id/agent/replace, when no end is reported (#599)", ()
 			});
 			agent.execOnHost.mockImplementation(async (command: string) => {
 				if (command === REMOTE_STATE_DIR_COMMAND) {
-					return { stdout: "/home/pi/.local/state/lasterm", exitCode: 0 };
+					return { stdout: fixturePosixReply("/home/pi/.local/state/lasterm"), exitCode: 0 };
 				}
 				agent.connected = false;
 				agent.emit("close");
@@ -1729,7 +1733,7 @@ describe("POST /api/hosts/:id/agent/replace, when no end is reported (#599)", ()
 		});
 		agent.execOnHost.mockImplementation(async (command: string) =>
 			command === REMOTE_STATE_DIR_COMMAND
-				? { stdout: "/home/pi/.local/state/lasterm", exitCode: 0 }
+				? { stdout: fixturePosixReply("/home/pi/.local/state/lasterm"), exitCode: 0 }
 				: { stdout: "", exitCode: 1 },
 		);
 
@@ -2795,7 +2799,7 @@ describe("POST stop-keeping", () => {
 				if (command === REMOTE_STATE_DIR_COMMAND) {
 					if (mode === "state-reject") throw new Error("state command failed");
 					return {
-						stdout: mode === "state-relative" ? "relative" : "/state",
+						stdout: fixturePosixReply(mode === "state-relative" ? "relative" : "/state"),
 						exitCode: mode === "state-exit" ? 1 : 0,
 					};
 				}
@@ -2818,7 +2822,8 @@ describe("POST stop-keeping", () => {
 			stopCannotBeSent(f);
 			if (mode === "daemon-close") {
 				f.agent.execOnHost.mockImplementation(async (command: string) => {
-					if (command === REMOTE_STATE_DIR_COMMAND) return { stdout: "/state", exitCode: 0 };
+					if (command === REMOTE_STATE_DIR_COMMAND)
+						return { stdout: fixturePosixReply("/state"), exitCode: 0 };
 					f.agent.connected = false;
 					f.agent.emit("close");
 					return { stdout: "", exitCode: 1 };
@@ -2913,7 +2918,7 @@ describe("POST stop-keeping", () => {
 							return { stdout: "", exitCode: 1 };
 						}
 						return {
-							stdout: mode === "state-relative" ? "relative" : "/state",
+							stdout: fixturePosixReply(mode === "state-relative" ? "relative" : "/state"),
 							exitCode: mode === "state-exit" ? 1 : 0,
 						};
 					}

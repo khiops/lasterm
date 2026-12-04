@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, type Mock, vi } f
 import { readUserKnownHosts } from "../ssh/known-hosts.js";
 import { sshAddress, targetRoute } from "../ssh-route.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
+import { fixturePosixCommand, fixturePosixReply } from "./posix-reply.fixture.js";
 import {
 	type PromptContext,
 	type SharedSessionContext,
@@ -102,9 +103,8 @@ function sshServer(
 				client.on("session", (accept) => {
 					accept().on("exec", (acceptExec, _reject, info) => {
 						const stream = acceptExec();
-						if (uname !== undefined && info.command === "uname -sm") {
-							stream.write(`${uname}
-`);
+						if (uname !== undefined && fixturePosixCommand(info.command) === "uname -sm") {
+							stream.write(fixturePosixReply(`${uname}\r\n`, "loading fzf "));
 							stream.exit(0);
 						} else {
 							stream.exit(127);

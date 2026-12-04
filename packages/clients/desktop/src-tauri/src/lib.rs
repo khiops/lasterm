@@ -11,6 +11,8 @@ mod store_updates;
 pub mod tls_identity;
 mod uploads;
 pub mod window_material;
+#[cfg(all(windows, not(dev)))]
+mod windows_clipboard;
 use base64::Engine;
 use futures_util::{Sink, SinkExt, StreamExt};
 use raw_window_handle::{
@@ -1254,17 +1256,36 @@ fn build_main_window<R: tauri::Runtime>(
         .find(|window| window.label == "main")
         .ok_or("tauri.conf.json is missing the main window configuration")?
         .clone();
-    let window = tauri::WebviewWindowBuilder::from_config(app, &config)?
+    let builder = tauri::WebviewWindowBuilder::from_config(app, &config)?
         .transparent(matches!(surface, WindowSurface::Alpha))
         .on_new_window(|url, _features| {
             if !allows_webview_new_window(&url) {
                 eprintln!("[lasterm] refused webview new-window request to {url}");
             }
             tauri::webview::NewWindowResponse::Deny
-        })
-        .build()?;
+        });
+    #[cfg(all(windows, not(dev)))]
+    let clipboard = windows_clipboard::ClipboardStartup::default();
+    #[cfg(all(windows, not(dev)))]
+    let builder = {
+        let navigation = clipboard.clone();
+        let resources = clipboard.clone();
+        builder
+            .on_navigation(move |url| navigation.allow_navigation(url))
+            .on_web_resource_request(move |_, response| {
+                if resources.block_script_reads() {
+                    response.headers_mut().append(
+                        "permissions-policy",
+                        tauri::http::HeaderValue::from_static("clipboard-read=()"),
+                    );
+                }
+            })
+    };
+    let window = builder.build()?;
     #[cfg(all(windows, not(debug_assertions)))]
     install_desktop_context_menu(&window);
+    #[cfg(all(windows, not(dev)))]
+    clipboard.initialize(&window);
     Ok(window)
 }
 

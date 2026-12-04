@@ -173,6 +173,62 @@ describe("remoteDaemonStopCommand", () => {
 describe("attachRemoteDaemon", () => {
 	const dir = "/home/pi/.local/state/lasterm";
 
+	it("starts Dev at its own endpoint on the first connection", async () => {
+		const commands: string[] = [];
+		let launched = false;
+		const sockets: string[] = [];
+		const attachment = await attachRemoteDaemon({
+			conn,
+			channel: "dev",
+			relay: nothingListens,
+			agentPath: "/usr/bin/lasterm-agent",
+			exec: async (_client, command) => {
+				commands.push(command);
+				if (commands.length === 1) return stateDirReply(dir);
+				if (command.includes("--daemon")) launched = true;
+				return { stdout: fixturePosixReply("lasterm-socket: silent"), exitCode: 0 };
+			},
+			open: async (_client, socket) => {
+				sockets.push(socket);
+				if (!launched) throw new Error("No socket");
+				return new PassThrough();
+			},
+			sleep: async () => {},
+		});
+		expect(attachment.started).toBe(true);
+		expect(sockets).toEqual([
+			"/home/pi/.local/state/lasterm-dev/agent.sock",
+			"/home/pi/.local/state/lasterm-dev/agent.sock",
+		]);
+		expect(commands.find((command) => command.includes("--daemon"))).toContain(
+			"--socket /home/pi/.local/state/lasterm-dev/agent.sock",
+		);
+	});
+
+	it("keeps the first Dev socket separate when the release socket uses the full path limit", async () => {
+		const stateDir = `/home/${"a".repeat(75)}/lasterm`;
+		const sockets: string[] = [];
+		const attachment = await attachRemoteDaemon({
+			conn,
+			channel: "dev",
+			relay: nothingListens,
+			agentPath: "/usr/bin/lasterm-agent",
+			exec: async () => stateDirReply(stateDir),
+			open: async (_client, socket) => {
+				sockets.push(socket);
+				return new PassThrough();
+			},
+		});
+		try {
+			const expectedSocket = `/home/${"a".repeat(75)}/.lt-dev/agent.sock`;
+			expect(Buffer.byteLength(`${stateDir}/agent.sock`)).toBe(100);
+			expect(attachment.paths.socket).toBe(expectedSocket);
+			expect(sockets).toEqual([expectedSocket]);
+		} finally {
+			attachment.stream.destroy();
+		}
+	});
+
 	it("uses a daemon that is already answering, and starts nothing", async () => {
 		const commands: string[] = [];
 		const attachment = await attachRemoteDaemon({
@@ -1621,6 +1677,29 @@ describe("a Windows host keeps its daemon through the relay (#755)", () => {
 		expect(encoded, script(command)).toBeDefined();
 		return Buffer.from(encoded ?? "", "base64").toString("utf8");
 	}
+
+	it("uses the Dev named pipe for all three Windows daemon commands", async () => {
+		const { client, relays } = windowsConn(["nothing", "hello"]);
+		const launches: string[] = [];
+		const attachment = await attachRemoteDaemon({
+			conn: client,
+			channel: "dev",
+			os: "windows",
+			agentPath: AGENT,
+			exec: async (_client, command) => {
+				launches.push(argsOf(command));
+				return { stdout: "", stderr: "lasterm-detach: started\n", exitCode: 0 };
+			},
+		});
+		expect(attachment.started).toBe(true);
+		expect(relays.map(argsOf)).toEqual([
+			"--attach --channel dev --wait 0",
+			"--attach --channel dev --wait 5000",
+		]);
+		expect(launches[0]).toContain("--daemon --detach --channel dev");
+		expect(argsOf(windowsDaemonStopCommand(AGENT, "dev"))).toBe("--stop --channel dev");
+		attachment.stream.destroy();
+	});
 
 	/**
 	 * A connection whose relays answer in turn: `"nothing"` says nothing

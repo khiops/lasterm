@@ -1,6 +1,19 @@
-import type { Session, SessionStatus } from "@lasterm/shared";
+import type { BuildChannel, Session, SessionStatus } from "@lasterm/shared";
 import type { CreateSessionInput } from "./meta-types.js";
 import type { Database } from "./sqlite.js";
+
+export interface SshDaemonEndpoint {
+	sessionId: string;
+	route: string;
+	username: string;
+	fingerprint: string;
+	channel: BuildChannel;
+	dir: string;
+	/** 0: default endpoint, 1: recovery pending its first inventory, 2: recovered. */
+	recovering: 0 | 1 | 2;
+	launchDeadline?: number | null;
+	binarySha256?: string | null;
+}
 
 // ─── Row types ───────────────────────────────────────────────────────────────
 
@@ -28,6 +41,52 @@ function rowToSession(row: SessionRow): Session {
 
 export class SessionsDAL {
 	constructor(private db: Database) {}
+
+	sshDaemonEndpoint(hostId: string): SshDaemonEndpoint | undefined {
+		return this.db
+			.prepare(
+				`SELECT session_id AS sessionId, route, username, fingerprint, channel, state_dir AS dir, recovering,
+			 launch_deadline AS launchDeadline, binary_sha256 AS binarySha256
+			 FROM ssh_daemon_endpoints WHERE host_id = ?`,
+			)
+			.get(hostId) as SshDaemonEndpoint | undefined;
+	}
+
+	saveSshDaemonEndpoint(hostId: string, endpoint: SshDaemonEndpoint): void {
+		this.db
+			.prepare(
+				`INSERT INTO ssh_daemon_endpoints
+			 (host_id, session_id, route, username, fingerprint, channel, state_dir, recovering, launch_deadline, binary_sha256)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(host_id) DO UPDATE SET
+			 session_id = excluded.session_id,
+			 route = excluded.route, username = excluded.username, fingerprint = excluded.fingerprint,
+			 channel = excluded.channel, state_dir = excluded.state_dir,
+			 recovering = excluded.recovering, launch_deadline = excluded.launch_deadline,
+			 binary_sha256 = excluded.binary_sha256`,
+			)
+			.run(
+				hostId,
+				endpoint.sessionId,
+				endpoint.route,
+				endpoint.username,
+				endpoint.fingerprint,
+				endpoint.channel,
+				endpoint.dir,
+				endpoint.recovering,
+				endpoint.launchDeadline ?? null,
+				endpoint.binarySha256 ?? null,
+			);
+	}
+
+	forgetSshDaemonEndpoint(hostId: string): void {
+		this.db.prepare("DELETE FROM ssh_daemon_endpoints WHERE host_id = ?").run(hostId);
+	}
+
+	forgetSshDaemonSession(hostId: string, sessionId: string): void {
+		this.db
+			.prepare("DELETE FROM ssh_daemon_endpoints WHERE host_id = ? AND session_id = ?")
+			.run(hostId, sessionId);
+	}
 
 	// ─── Sessions ───────────────────────────────────────────────────────────
 

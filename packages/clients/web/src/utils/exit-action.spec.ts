@@ -153,6 +153,14 @@ describe("reactToEnd: a terminal the hub ended itself", () => {
 	const killed: EndFacts = { ...liveEnd, endReason: "killed" };
 	const stopped: EndFacts = { ...liveEnd, endReason: "stopped" };
 
+	it("keeps the pane of a terminal lost with an SSH daemon", () => {
+		for (const prefs of [restart, closeAndDelete, closeAndKeep]) {
+			expect(reactToEnd(prefs, { ...liveEnd, endReason: "ssh_daemon_lost" })).toEqual({
+				kind: "overlay",
+			});
+		}
+	});
+
 	it("Restart leaves it ended, and says it was stopped from elsewhere", () => {
 		for (const end of [killed, stopped]) {
 			expect(reactToEnd(restart, end), end.endReason).toEqual({

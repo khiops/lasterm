@@ -36,7 +36,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { Duplex } from "node:stream";
-import { DEFAULT_AGENT_LOG_FILES_KEPT, type Host } from "@lasterm/shared";
+import { type BuildChannel, DEFAULT_AGENT_LOG_FILES_KEPT, type Host } from "@lasterm/shared";
 import type { Client } from "ssh2";
 import { windowsLaunchCommand } from "./agent-deployer.js";
 import { HelloSeeker } from "./hello-seeker.js";
@@ -149,6 +149,71 @@ export function remoteDaemonPaths(stateDir: string): RemoteDaemonPaths {
 	return { dir, socket: `${dir}/agent.sock`, log: `${dir}/agent-daemon.log` };
 }
 
+// The agent's Unix daemon checks the socket path before binding it.
+const MAX_POSIX_SOCKET_PATH_BYTES = 100;
+
+async function resolveRemoteDaemonPaths(
+	conn: Client,
+	channel: BuildChannel,
+	exec: NonNullable<AttachRemoteDaemonOptions["exec"]>,
+): Promise<RemoteDaemonPaths> {
+	const resolved = await exec(conn, REMOTE_STATE_DIR_COMMAND);
+	const stateDir = resolved.exitCode === 0 ? posixAbsolutePath(resolved.stdout) : null;
+	if (stateDir === null) {
+		throw new Error(
+			`The remote could not say where its state directory is (exit ${resolved.exitCode}). ` +
+				"A daemon needs an absolute path for its socket.",
+		);
+	}
+	if (channel !== "dev") return remoteDaemonPaths(stateDir);
+	const base = stateDir.replace(/\/+$/, "");
+	const paths = remoteDaemonPaths(`${base}-dev`);
+	if (Buffer.byteLength(paths.socket) <= MAX_POSIX_SOCKET_PATH_BYTES) return paths;
+	return remoteDaemonPaths(`${base.slice(0, base.lastIndexOf("/") + 1)}.lt-dev`);
+}
+
+/** Reserve a pathname that no previous launch, including a legacy launch, can reuse. */
+export async function reserveRecoveryPaths(
+	conn: Client,
+	channel: BuildChannel,
+	connectTimeoutMs?: number,
+): Promise<RemoteDaemonPaths> {
+	const exec = await defaultExec(connectTimeoutMs);
+	const { dir } = await resolveRemoteDaemonPaths(conn, channel, exec);
+	const withinLimit =
+		Buffer.byteLength(`${dir}/r-XXXXXX/agent.sock`) <= MAX_POSIX_SOCKET_PATH_BYTES;
+	const parent = withinLimit ? dir : "/tmp";
+	const prefix = withinLimit ? `${dir}/r-` : `/tmp/lasterm-${channel}-r-`;
+	const result = await exec(
+		conn,
+		posixReplyCommand(
+			`(umask 077; mkdir -p ${quotePosix(parent)} && allocated=$(mktemp -d ${quotePosix(`${prefix}XXXXXX`)}) && printf %s "$allocated")`,
+		),
+	);
+	const allocated = result.exitCode === 0 ? posixAbsolutePath(result.stdout) : null;
+	if (
+		allocated === null ||
+		!allocated.startsWith(prefix) ||
+		!/^[a-zA-Z0-9]{6}$/.test(allocated.slice(prefix.length))
+	) {
+		throw new Error("The remote host could not reserve an isolated Lasterm directory.");
+	}
+	const paths = remoteDaemonPaths(allocated);
+	if (Buffer.byteLength(paths.socket) > MAX_POSIX_SOCKET_PATH_BYTES) {
+		throw new Error("The isolated Lasterm socket path is too long for Linux.");
+	}
+	return paths;
+}
+
+/** Discard an allocation that has never been passed to a daemon launch. */
+export async function releaseUnusedRecovery(conn: Client, paths: RemoteDaemonPaths): Promise<void> {
+	const exec = await defaultExec();
+	await exec(
+		conn,
+		`rm -f -- ${quotePosix(`${paths.dir}/lasterm-agent`)} && rmdir -- ${quotePosix(paths.dir)}`,
+	);
+}
+
 /** Quote for a POSIX shell. A Windows command goes through `windowsLaunchCommand`. */
 export function quotePosix(value: string): string {
 	if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value)) return value;
@@ -156,6 +221,7 @@ export function quotePosix(value: string): string {
 }
 
 export interface RemoteDaemonLaunch {
+	channel?: BuildChannel;
 	agentPath: string;
 	paths: RemoteDaemonPaths;
 	logLevel?: string;
@@ -297,7 +363,7 @@ export function remoteDaemonLaunchCommand(launch: RemoteDaemonLaunch): string {
 	// on unchanged. Set whole, word by word, rather than through an unquoted
 	// variable: zsh, a login shell the exec may well run in, does not split one.
 	const argv =
-		`set -- ${agent} --daemon --socket ${socket} --log-level ${level} --format ${format} ` +
+		`set -- ${agent} --daemon${daemonChannelSuffix(launch.channel)} --socket ${socket} --log-level ${level} --format ${format} ` +
 		`--idle-timeout ${idle} --log-files-kept ${kept}`;
 	// `$detach` is the shell's copy of DETACH_SCRIPT, set below.
 	const detachCall = `/bin/sh -c "$detach" lasterm-agent ${log} "$@"`;
@@ -372,16 +438,31 @@ export function describeRemoteDaemonPlacement(placement: RemoteDaemonPlacement):
  * holding ends here — that is the price of replacing it, and the only honest
  * way to pay it is to have said so first (#456).
  */
-export function remoteDaemonStopCommand(agentPath: string, paths: RemoteDaemonPaths): string {
-	return `${quotePosix(agentPath)} --stop --socket ${quotePosix(paths.socket)}`;
+export function remoteDaemonStopCommand(
+	agentPath: string,
+	paths: RemoteDaemonPaths,
+	channel?: BuildChannel,
+): string {
+	return `${quotePosix(agentPath)} --stop${daemonChannelSuffix(channel)} --socket ${quotePosix(paths.socket)}`;
+}
+
+function daemonChannelSuffix(channel?: BuildChannel): string {
+	return channel === "dev" ? " --channel dev" : "";
 }
 
 /**
  * The same on a Windows host: no state directory to resolve, since `--stop`
  * finds the daemon of the account's default pipe by itself (#755).
  */
-export function windowsDaemonStopCommand(agentPath: string): string {
-	return windowsLaunchCommand(agentPath, ["--stop"]);
+export function windowsDaemonStopCommand(
+	agentPath: string,
+	channel: BuildChannel = "release",
+): string {
+	return windowsLaunchCommand(agentPath, ["--stop", ...windowsChannelArgs(channel)]);
+}
+
+function windowsChannelArgs(channel: BuildChannel): string[] {
+	return channel === "dev" ? ["--channel", "dev"] : [];
 }
 
 /**
@@ -519,11 +600,13 @@ export function relayCommand(
 	endpoint: string | null,
 	os: string | null,
 	waitMs: number,
+	channel: BuildChannel = "release",
 ): string {
 	const wait = String(Math.max(0, Math.trunc(waitMs)));
 	if (os === "windows") {
 		return windowsLaunchCommand(agentPath, [
 			"--attach",
+			...windowsChannelArgs(channel),
 			...(endpoint === null ? [] : ["--socket", endpoint]),
 			"--wait",
 			wait,
@@ -548,12 +631,16 @@ export const WINDOWS_DAEMON_PATHS: RemoteDaemonPaths = {
  * The command that starts a Windows daemon: `--daemon --detach`, which breaks
  * away from the SSH session's job, with the arguments a POSIX launch passes.
  */
-export function windowsDaemonLaunchCommand(launch: Omit<RemoteDaemonLaunch, "paths">): string {
+export function windowsDaemonLaunchCommand(
+	launch: Omit<RemoteDaemonLaunch, "paths">,
+	channel: BuildChannel = "release",
+): string {
 	const idle = Math.max(0, Math.trunc(launch.idleTimeoutSeconds ?? IDLE_TIMEOUT_SECONDS));
 	const kept = Math.max(0, Math.trunc(launch.logFilesKept ?? DEFAULT_AGENT_LOG_FILES_KEPT));
 	return windowsLaunchCommand(launch.agentPath, [
 		"--daemon",
 		"--detach",
+		...windowsChannelArgs(channel),
 		"--log-level",
 		launch.logLevel ?? "info",
 		"--format",
@@ -666,7 +753,7 @@ export function relayEndError(stderr: string): NothingListens | RelayFailed {
  * resume. A channel that ends before HELLO rejects by what the relay
  * said on stderr (`relayEndError`).
  */
-export function openRelay(conn: Client, command: string): Promise<Duplex> {
+export function openRelay(conn: Client, command: string, confirmAbsence = false): Promise<Duplex> {
 	return new Promise((resolve, reject) => {
 		conn.exec(command, (err, channel) => {
 			if (err) {
@@ -735,17 +822,27 @@ export function openRelay(conn: Client, command: string): Promise<Duplex> {
 				if (settled) return;
 				settled = true;
 				finish();
-				const said =
-					stderrBytes > RELAY_STDERR_LIMIT
-						? null
-						: parseRelayStderr(Buffer.concat(stderr).toString("utf8")).outcome;
+				const output = Buffer.concat(stderr).toString("utf8");
+				const markers = parseRelayStderr(output);
+				const said = stderrBytes > RELAY_STDERR_LIMIT ? null : markers.outcome;
+				const completeAbsence = () => {
+					const replies = output.split(/\r?\n/).filter((line) => line.startsWith(RELAY_MARKER));
+					return (
+						exitStatus === 3 &&
+						replies.length === 2 &&
+						replies[0] === `${RELAY_MARKER} start` &&
+						replies[1] === `${RELAY_MARKER} nothing-listens`
+					);
+				};
 				console.error(
 					`[lasterm-ssh] the relay ended before HELLO: ${said ?? "no outcome said"}, exit status ${String(exitStatus ?? "none")}`,
 				);
 				reject(
 					stderrBytes > RELAY_STDERR_LIMIT
 						? new RelayFailed("the relay's stderr was too long to read before HELLO")
-						: relayEndError(Buffer.concat(stderr).toString("utf8")),
+						: confirmAbsence && said === "nothing-listens" && !completeAbsence()
+							? new RelayFailed("the relay did not confirm the daemon's absence")
+							: relayEndError(output),
 				);
 			};
 			channel.on("data", onData);
@@ -769,6 +866,10 @@ const READY_POLL_MS = 150;
 
 export interface AttachRemoteDaemonOptions {
 	conn: Client;
+	/** Build channel for the default endpoint. A retained daemon may have an exact endpoint. */
+	channel?: BuildChannel;
+	paths?: RemoteDaemonPaths;
+	beforeLaunch?: () => void;
 	/** The agent binary on the remote, as the deployer resolved it. */
 	agentPath: string;
 	logLevel?: string;
@@ -817,7 +918,10 @@ export interface AttachRemoteDaemonOptions {
 
 /** Nothing listens on the daemon's socket, and none was started (#701). */
 export class NoRunningDaemon extends Error {
-	constructor(readonly paths: RemoteDaemonPaths) {
+	constructor(
+		readonly paths: RemoteDaemonPaths,
+		readonly directSilent = false,
+	) {
 		super("No Lasterm agent is running on this host.");
 		this.name = "NoRunningDaemon";
 	}
@@ -886,26 +990,29 @@ export async function attachRemoteDaemon(
 			: options.connectTimeoutMs - DAEMON_DIAGNOSIS_MARGIN_MS;
 	const open = options.open ?? openRemoteSocket;
 	const windows = options.os === "windows";
+	const channel = options.channel ?? "release";
 	const relay =
 		options.relay ??
 		((client: Client, endpoint: string | null, waitMs: number) =>
-			openRelay(client, relayCommand(options.agentPath, endpoint, options.os ?? null, waitMs)));
+			openRelay(
+				client,
+				relayCommand(options.agentPath, endpoint, options.os ?? null, waitMs, channel),
+			));
 	const now = options.now ?? Date.now;
 	const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
 
 	let paths: RemoteDaemonPaths;
 	if (windows) {
-		paths = WINDOWS_DAEMON_PATHS;
+		paths =
+			channel === "dev"
+				? {
+						dir: "%LOCALAPPDATA%\\lasterm-dev",
+						socket: "the account's Dev named pipe",
+						log: "%LOCALAPPDATA%\\lasterm-dev\\logs",
+					}
+				: WINDOWS_DAEMON_PATHS;
 	} else {
-		const resolved = await exec(options.conn, REMOTE_STATE_DIR_COMMAND);
-		const stateDir = resolved.exitCode === 0 ? posixAbsolutePath(resolved.stdout) : null;
-		if (stateDir === null) {
-			throw new Error(
-				`The remote could not say where its state directory is (exit ${resolved.exitCode}). ` +
-					"A daemon needs an absolute path for its socket.",
-			);
-		}
-		paths = remoteDaemonPaths(stateDir);
+		paths = options.paths ?? (await resolveRemoteDaemonPaths(options.conn, channel, exec));
 	}
 	// The relay's endpoint: none on Windows, where both sides resolve the
 	// account's default pipe.
@@ -951,15 +1058,19 @@ export async function attachRemoteDaemon(
 		}
 	};
 	const launchDaemon = async (): Promise<void> => {
+		options.beforeLaunch?.();
 		if (windows) {
 			const launched = await exec(
 				options.conn,
-				windowsDaemonLaunchCommand({
-					agentPath: options.agentPath,
-					...(options.logLevel !== undefined && { logLevel: options.logLevel }),
-					...(options.logFormat !== undefined && { logFormat: options.logFormat }),
-					...(options.logFilesKept !== undefined && { logFilesKept: options.logFilesKept }),
-				}),
+				windowsDaemonLaunchCommand(
+					{
+						agentPath: options.agentPath,
+						...(options.logLevel !== undefined && { logLevel: options.logLevel }),
+						...(options.logFormat !== undefined && { logFormat: options.logFormat }),
+						...(options.logFilesKept !== undefined && { logFilesKept: options.logFilesKept }),
+					},
+					channel,
+				),
 			);
 			const outcome = detachOutcome(launched.stderr ?? "", launched.exitCode);
 			if (outcome !== "started") throw outcome;
@@ -970,6 +1081,7 @@ export async function attachRemoteDaemon(
 			options.conn,
 			remoteDaemonLaunchCommand({
 				agentPath: options.agentPath,
+				channel,
 				paths,
 				...(options.logLevel !== undefined && { logLevel: options.logLevel }),
 				...(options.logFormat !== undefined && { logFormat: options.logFormat }),
@@ -1050,7 +1162,7 @@ export async function attachRemoteDaemon(
 	}
 	// Only a socket seen silent, or a relay that found nothing, says no agent
 	// runs (#701).
-	if (daemonOnly) throw new NoRunningDaemon(paths);
+	if (daemonOnly) throw new NoRunningDaemon(paths, before === "silent");
 
 	await launchDaemon();
 	const deadline = now() + readyDeadlineMs;

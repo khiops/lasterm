@@ -75,7 +75,13 @@ function rowToChannel(row: ChannelRow): Channel {
 	if (row.elevated === 1) ch.elevated = true;
 	if (row.elevation_method != null) ch.elevationMethod = row.elevation_method;
 	// Only a reason this hub knows: anything else says nothing it can act on.
-	if (row.end_reason === "killed" || row.end_reason === "stopped") ch.endReason = row.end_reason;
+	if (
+		row.end_reason === "killed" ||
+		row.end_reason === "stopped" ||
+		row.end_reason === "ssh_daemon_lost"
+	) {
+		ch.endReason = row.end_reason;
+	}
 	if (row.end_id != null) ch.endId = row.end_id;
 	if (row.args && row.args !== "[]") {
 		try {

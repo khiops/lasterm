@@ -1101,6 +1101,51 @@ export async function verifiedRelayAgent(
 	return unavailable;
 }
 
+/** Put a trusted Linux agent in an exclusively reserved recovery directory. */
+export async function stageRecoveryAgent(
+	client: SshClient,
+	arch: HostArch | null,
+	options: DeployOptions,
+	path: string,
+): Promise<string> {
+	const checkedArch = arch ?? (await readRemoteSystem(client))?.parsed?.arch;
+	if (!checkedArch) throw new Error("Lasterm could not determine the remote Linux architecture.");
+	const local = await resolveLocalAgentBinary(
+		"linux",
+		checkedArch,
+		options,
+		options.hubVersion ?? HUB_VERSION,
+	);
+	if (local !== null) {
+		const sha = getLocalSha256(local);
+		if (sha === null) throw new Error("Lasterm could not hash its trusted Linux agent.");
+		await uploadAgentBinary(client, local, path, "linux", options.sftp);
+		if ((await getRemoteSha256(client, path, "linux")) !== sha) {
+			throw new Error("Lasterm could not verify the uploaded Linux agent.");
+		}
+		return sha;
+	}
+	const selection = await selectRemoteAgentPath(client, "linux");
+	const source = selection.existing;
+	const sha = source === null ? null : await getRemoteSha256(client, source, "linux");
+	if (source === null || sha === null) {
+		throw new Error("Lasterm has no trusted Linux agent to start on this host.");
+	}
+	const decision = remoteAgentDecision(source, sha, "linux", checkedArch, options);
+	if (decision !== null) throw decision;
+	const copied = await sshExec(
+		client,
+		`umask 077; cp -- ${quotePosix(source)} ${quotePosix(path)}`,
+	);
+	if (copied.exitCode !== 0 || (await getRemoteSha256(client, path, "linux")) !== sha) {
+		throw new Error("Lasterm could not verify the copied Linux agent.");
+	}
+	const executable = await sshExec(client, `chmod 700 -- ${quotePosix(path)}`);
+	if (executable.exitCode !== 0)
+		throw new Error("Lasterm could not make the verified agent executable.");
+	return sha;
+}
+
 /**
  * Full auto-deploy flow with SHA256 integrity verification and TOFU support.
  *

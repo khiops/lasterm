@@ -1073,7 +1073,7 @@ lock: bringing an ended one back is a SPAWN that names it, which is the user's R
 // on ERROR CHANNEL_DEAD answering an ATTACH only; absent from a hub older than #932
 end_id?: string,        // the end it is about, as CHANNEL_STATE names it (§ 4.7); absent for an end recorded before end ids
 exit_code?: number,     // that end's exit code, when it has one
-end_reason?: "killed" | "stopped",  // as on CHANNEL_STATE (§ 4.7)
+end_reason?: "killed" | "stopped" | "ssh_daemon_lost",  // as on CHANNEL_STATE (§ 4.7)
 
 // on ERROR CHANNEL_DEAD answering an ATTACH only (#927); absent from a hub older than that
 last_output: {
@@ -1484,11 +1484,11 @@ absent from `channels` has ended, or is unknown.
   session_id: string,
   status: "born" | "live" | "orphan" | "dead",
   exit_code?: number,
-  // Only with "dead", when the hub ended the terminal itself (#580). Absent when
-  // its shell or command exited, or when the hub found it gone. Stored with the
+  // Only with "dead", when the hub ended the terminal itself (#580) or confirmed
+  // it was lost while recovering an absent SSH daemon (#1282). Stored with the
   // end in channels.end_reason and cleared when the terminal runs again, so
   // the channel list (§ 6) carries it too, and STATE_SYNC (§ 4.6) a "killed" (#592).
-  end_reason?: "killed" | "stopped",
+  end_reason?: "killed" | "stopped" | "ssh_daemon_lost",
   // Only with "dead": the ULID the hub gave this end, new at each end and the same when the end is
   // told again (#932). Absent for an end recorded before end ids. A window hearing a "dead" with
   // another end_id than the one it holds for that channel takes that end's exit_code and
@@ -1503,6 +1503,9 @@ absent from `channels` has ended, or is unknown.
 //   - DELETE /api/hosts/:id?force=true, for every terminal of that host (#910);
 //   - POST /api/channels/:id/restart on a live channel whose restart failed after
 //     ending its shell: that shell's exit is the terminal's end (§ 3.2, #1113).
+// end_reason "ssh_daemon_lost": the agent was absent and the replacement's
+// inventory did not contain the terminal. Keep the saved pane open and offer
+// manual actions, even when automatic close or restart is configured.
 // end_reason "stopped": it ended with its agent or its hub, which nobody aimed at it.
 //   - POST /api/hosts/:id/agent/replace, for each CHANNEL_EXIT the stopping agent
 //     sends while the hub stops it, and, once the stop is confirmed, for every other

@@ -915,7 +915,7 @@ export interface SessionStateMessage {
  * later: in the channel list (`end_reason`), and for `killed` in STATE_SYNC
  * (#592).
  */
-export type ChannelEndReason = "killed" | "stopped";
+export type ChannelEndReason = "killed" | "stopped" | "ssh_daemon_lost";
 
 /** Hub → UI: channel lifecycle state change */
 export interface ChannelStateMessage {

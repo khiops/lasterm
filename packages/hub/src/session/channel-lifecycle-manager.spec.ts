@@ -1142,7 +1142,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 		agents.set("host-1", agent);
 
 		expect(await lifecycle.adoptWhatTheDaemonHolds("host-1", agent as never)).toBe(true);
-		expect(reconcile).toHaveBeenCalledWith("host-1", states, agent, expect.any(Number));
+		expect(reconcile).toHaveBeenCalledWith("host-1", states, agent, expect.any(Number), false);
 	});
 
 	// The list speaks of the terminals as they were when it was asked for:
@@ -1163,7 +1163,7 @@ describe("ChannelLifecycleManager — adoptWhatTheDaemonHolds", () => {
 
 		await lifecycle.adoptWhatTheDaemonHolds("host-1", agent as never);
 
-		expect(reconcile).toHaveBeenCalledWith("host-1", [], agent, 1);
+		expect(reconcile).toHaveBeenCalledWith("host-1", [], agent, 1, false);
 	});
 
 	describe("a daemon that serves several hubs (#127)", () => {

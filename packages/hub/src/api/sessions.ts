@@ -123,6 +123,7 @@ export function registerSessionRoutes(
 					// What the daemon's own list forbids (#701).
 					outcome.code === ErrorCode.OTHER_HOST_TERMINALS ||
 					outcome.code === ErrorCode.AGENT_INVENTORY_UNKNOWN ||
+					outcome.code === ErrorCode.NO_DAEMON_CONNECTION ||
 					outcome.code === ErrorCode.TERMINALS_SHOWN_ENDED
 				) {
 					return reply.code(409).send({

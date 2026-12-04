@@ -269,12 +269,16 @@ export class AgentConnectionManager {
 				continue;
 			}
 
+			const endpoint =
+				hostType === "ssh" ? this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId) : undefined;
+			const recovered = endpoint?.sessionId === session.id && endpoint.recovering !== 0;
 			this.ctx.metaDal.markHostSessionDisconnected(hostId);
 			const fence = captureQuitFence(this.ctx);
 			this.ctx.commits.persistSession(fence, hostId, {
 				id: session.id,
 				hostId,
 				status: "disconnected",
+				...(recovered && { sshTerminalsKept: true }),
 			});
 
 			this.ctx.metaDal.markHostChannelsOrphan(hostId);
@@ -315,7 +319,7 @@ export class AgentConnectionManager {
 				} catch {
 					await this.warmRestartLocal(hostId, session.id);
 				}
-			} else if (this.remoteDaemonKeepsChannels(hostId)) {
+			} else if (recovered || this.remoteDaemonKeepsChannels(hostId)) {
 				// A remote daemon outlives the SSH connection, so these terminals
 				// may still be running. They stay orphan — already the state set
 				// above — and the hub does not go and connect: reaching this host
@@ -359,8 +363,8 @@ export class AgentConnectionManager {
 			announceActive &&
 			agent.usedRemoteDaemon &&
 			session?.id === sessionId &&
-			session.sshTerminalsKept === false &&
-			hasLiveHostTerminals(this.ctx, hostId)
+			(agent.recoveringRemoteDaemon ||
+				(session.sshTerminalsKept === false && hasLiveHostTerminals(this.ctx, hostId)))
 		) {
 			let fence: QuitFence;
 			try {
@@ -390,7 +394,7 @@ export class AgentConnectionManager {
 				hostId,
 				agent,
 				signal,
-				() => {
+				(listed) => {
 					assertQuitFence(this.ctx, fence);
 					const ownsAttempt =
 						signal === undefined ||
@@ -409,9 +413,12 @@ export class AgentConnectionManager {
 						throw new SshTargetChangedError();
 					}
 					agent.off("message", receiveQueuedOutput);
+					if (agent.recoveringRemoteDaemon)
+						this.lifecycle.takeUpListed(hostId, agent, listed, true);
 					this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);
 				},
 				foregroundCompletion,
+				agent.recoveringRemoteDaemon,
 			);
 			return prepared.finally(() => {
 				agent.off("message", receiveQueuedOutput);

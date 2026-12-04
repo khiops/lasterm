@@ -50,6 +50,7 @@ import type {
 	UiSpawnMessage,
 } from "@lasterm/shared";
 import {
+	buildChannel,
 	DEFAULT_AGENT_CONFIG,
 	ErrorCode,
 	generateId,
@@ -117,6 +118,7 @@ import {
 import { SessionRecorder } from "./recorder.js";
 import {
 	hostKeepsDaemon,
+	NoRunningDaemon,
 	REMOTE_STATE_DIR_COMMAND,
 	rememberSocketForwardingRefused,
 	remoteDaemonPaths,
@@ -128,6 +130,7 @@ import * as Acq from "./session-acquisition.js";
 import {
 	agentLaunchConfig,
 	type ChannelState,
+	hasLiveHostTerminals,
 	holdsSshDaemonTerminals,
 	type Lease,
 	type SessionAcquisition,
@@ -150,6 +153,7 @@ import { type GcPassStats, SpoolGarbageCollector } from "./spool-gc.js";
 import type { SshAgentDeployOptions } from "./ssh-agent.js";
 import { SshAgent } from "./ssh-agent.js";
 import { SshConnectionManager } from "./ssh-connection-manager.js";
+import { selectSshDaemon, sshDaemonRoute } from "./ssh-daemon-selection.js";
 import { posixAbsolutePath } from "./ssh-file-transport.js";
 import { SshPortForwarding } from "./ssh-port-forwarding.js";
 import { StateBroadcaster } from "./state-broadcaster.js";
@@ -224,6 +228,7 @@ interface ReachHostOptions {
 	readonly daemonOnly?: { readonly onHostStored?: (() => void) | undefined };
 	readonly authorizeSshPorts?: boolean | undefined;
 	readonly resumeTerminal?: boolean | undefined;
+	readonly recoverDaemon?: boolean;
 	readonly notifyJoinedInventoryLoss?: boolean;
 }
 /** Both phases fit before the pane's twelve-second reply deadline. */
@@ -272,6 +277,7 @@ export type ReplaceAgentOutcome =
 				| typeof ErrorCode.HOST_BUSY
 				| typeof ErrorCode.TRANSFERS_WOULD_STOP
 				| typeof ErrorCode.OTHER_HOST_TERMINALS
+				| typeof ErrorCode.NO_DAEMON_CONNECTION
 				| typeof ErrorCode.AGENT_INVENTORY_UNKNOWN
 				| typeof ErrorCode.TERMINALS_SHOWN_ENDED;
 			/** How many, when the agent said. */
@@ -438,6 +444,13 @@ export class SessionManager {
 						void agent.close();
 						throw new Error("This host's agent is being stopped.");
 					}
+					if (agent instanceof SshAgent && agent.usedRemoteDaemon && agent.selectedDaemonRoute) {
+						const host = ctx.metaDal.getHost(hostId);
+						if (!host || sshDaemonRoute(ctx.metaDal, host) !== agent.selectedDaemonRoute) {
+							void agent.close();
+							throw new SshTargetChangedError();
+						}
+					}
 					const previous = agents.get(hostId);
 					if (previous && previous !== agent) this.sshPorts.release(hostId, previous);
 					agents.set(hostId, agent);
@@ -478,8 +491,40 @@ export class SessionManager {
 							agent.authenticatedPeer !== undefined
 						) {
 							session.sshDaemonPeer = agent.authenticatedPeer;
+							if (agent.remoteDaemonPaths !== undefined) {
+								const host = ctx.metaDal.getHost(hostId);
+								if (host !== undefined) {
+									const route = sshDaemonRoute(ctx.metaDal, host);
+									const existing = ctx.metaDal.sessions.sshDaemonEndpoint(hostId);
+									const sameEndpoint =
+										existing?.route === route &&
+										existing.dir === agent.remoteDaemonPaths.dir &&
+										existing.channel === agent.remoteDaemonChannel;
+									ctx.metaDal.sessions.saveSshDaemonEndpoint(hostId, {
+										sessionId: session.id,
+										route,
+										...agent.authenticatedPeer,
+										channel: agent.remoteDaemonChannel,
+										dir: agent.remoteDaemonPaths.dir,
+										recovering:
+											agent.recoveringRemoteDaemon || (sameEndpoint && existing.recovering === 2)
+												? 2
+												: 0,
+										...(sameEndpoint &&
+											existing.binarySha256 != null && {
+												binarySha256: existing.binarySha256,
+											}),
+									});
+								}
+							}
 						} else {
 							delete session.sshDaemonPeer;
+							if (
+								agent instanceof SshAgent &&
+								ctx.metaDal.sessions.sshDaemonEndpoint(hostId)?.recovering === 2
+							) {
+								ctx.metaDal.sessions.forgetSshDaemonSession(hostId, session.id);
+							}
 						}
 					}
 				},
@@ -657,15 +702,27 @@ export class SessionManager {
 			try {
 				const promptAuth = this.sshMgr.buildPromptAuth(firstClient, ac.signal, reconnectCtxId);
 				const deployOpts = this._buildDeployOpts(hostId, host);
-				const resumeHeld = holdsSshDaemonTerminals(ctx, sessionBefore);
+				const keepsDaemon = hostKeepsDaemon(
+					host,
+					ctx.configResolver?.sshConfig?.remoteDaemon === true,
+				);
+				const { selection, peer, reachOnly, changed } = selectSshDaemon(
+					ctx,
+					host,
+					sessionBefore,
+					keepsDaemon,
+				);
+				if (changed && selection.isolated) return false;
 				const sshAgent = new SshAgent(
 					host,
 					promptAuth,
 					deployOpts,
 					agentLaunchConfig(ctx),
-					hostKeepsDaemon(host, ctx.configResolver?.sshConfig?.remoteDaemon === true),
-					resumeHeld,
-					resumeHeld ? sessionBefore.sshDaemonPeer : undefined,
+					keepsDaemon,
+					reachOnly,
+					peer,
+					false,
+					selection,
 				);
 
 				const hostKey = targetRoute(host, (id) => sshAddress(ctx.metaDal.getHost(id)));
@@ -1149,6 +1206,8 @@ export class SessionManager {
 				// Nothing restarts on an agent older than this hub that holds
 				// nothing of it: it is replaced first (#805).
 				await this.retirement.retireIfIdle(restartHostId);
+				const agent = this.ctx.agents.get(restartHostId);
+				if (agent instanceof SshAgent && agent.sharesLegacyDaemon) return "busy";
 				endStart = this.retirement.startOn(restartHostId);
 			}
 			return await this.lifecycle.restartChannel(channelId, requestingClientId);
@@ -1186,6 +1245,9 @@ export class SessionManager {
 		}
 
 		if (!hostId) {
+			if (recorded) {
+				this.ctx.metaDal.sessions.forgetSshDaemonSession(recorded.hostId, sessionId);
+			}
 			this.ctx.metaDal.updateSessionStatus(sessionId, "closed");
 			return "closed";
 		}
@@ -1225,6 +1287,7 @@ export class SessionManager {
 			}
 		}
 		this.lifecycle.closeSession(hostId, sessionId, "killed");
+		this.ctx.metaDal.sessions.forgetSshDaemonSession(hostId, sessionId);
 		// A daemon older than this hub, which now holds nothing of it, is
 		// stopped rather than left running with nothing to do (#805); the next
 		// terminal there starts the current one. A remote daemon whose list
@@ -1748,6 +1811,8 @@ export class SessionManager {
 								sessionState.id,
 								connectingAcq.controller.signal,
 								connectingAcq.id, // B3: ownerAcqId for prompt identity tracking
+								undefined,
+								"new-terminal",
 							);
 						} catch (err) {
 							// On connect failure: remove the session if it was freshly started.
@@ -1881,7 +1946,12 @@ export class SessionManager {
 				}
 				// Whether this SPAWN led or joined, a daemon has only now established
 				// which terminals it keeps. Choose again using the saved preference.
-				if (wasStdio && session.sshTerminalsKept === true && this.ctx.clients.has(clientId)) {
+				agent = this.ctx.agents.get(hostId);
+				if (
+					(wasStdio || (agent instanceof SshAgent && agent.recoveringRemoteDaemon)) &&
+					session.sshTerminalsKept === true &&
+					this.ctx.clients.has(clientId)
+				) {
 					if (!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))) {
 						client.send({
 							type: "ERROR",
@@ -1902,7 +1972,6 @@ export class SessionManager {
 						reused,
 					);
 				}
-				agent = this.ctx.agents.get(hostId);
 				if (!agent?.connected) {
 					client.send({
 						type: "ERROR",
@@ -1929,6 +1998,16 @@ export class SessionManager {
 			}
 
 			// ── Post-acquisition spawn body ───────────────────────────────────────────
+			if (agent instanceof SshAgent && agent.sharesLegacyDaemon) {
+				client.send({
+					type: "ERROR",
+					code: ErrorCode.HOST_BUSY,
+					hostId,
+					message:
+						"Finish the terminals on the previous Dev connection before opening a new terminal on this host.",
+				});
+				return null;
+			}
 			{
 				// ── Client-disconnect guard ───────────────────────────────────────────────
 				if (!this.ctx.clients.has(clientId)) {
@@ -3213,6 +3292,7 @@ export class SessionManager {
 				stopped = (await this.runDaemonStopCommand(hostId, agent)).kind === "stopped";
 			}
 			if (this.isQuitting()) return error(409, "HUB_QUITTING", "The hub is quitting.");
+			if (stopped) this.ctx.metaDal.sessions.forgetSshDaemonEndpoint(hostId);
 			let updated: Host | undefined;
 			try {
 				updated = this.ctx.metaDal.updateHost(hostId, { sshRemoteDaemon: false });
@@ -3281,12 +3361,20 @@ export class SessionManager {
 	):
 		| {
 				readonly code:
+					| typeof ErrorCode.NO_DAEMON_CONNECTION
 					| typeof ErrorCode.AGENT_INVENTORY_UNKNOWN
 					| typeof ErrorCode.OTHER_HOST_TERMINALS
 					| typeof ErrorCode.TERMINALS_SHOWN_ENDED;
 				readonly message: string;
 		  }
 		| { readonly shownEnded: number } {
+		if (agent.sharesLegacyDaemon) {
+			return {
+				code: ErrorCode.NO_DAEMON_CONNECTION,
+				message:
+					"This Dev connection is resuming terminals on the legacy socket. Stop its agent from the release build.",
+			};
+		}
 		const inventory = agent.daemonInventory;
 		if (inventory === undefined) {
 			return {
@@ -3341,7 +3429,15 @@ export class SessionManager {
 	 * directory the host resolves. Null when the host cannot say where that is.
 	 */
 	private async daemonStopCommand(agent: SshAgent, remotePath: string): Promise<string | null> {
-		if (agent.remoteOs === "windows") return windowsDaemonStopCommand(remotePath);
+		if (agent.remoteOs === "windows")
+			return windowsDaemonStopCommand(remotePath, agent.remoteDaemonChannel);
+		if (agent.remoteDaemonPaths !== undefined)
+			return remoteDaemonStopCommand(
+				remotePath,
+				agent.remoteDaemonPaths,
+				agent.remoteDaemonChannel,
+			);
+		if (buildChannel() === "dev") return null;
 		const resolved = await agent.execOnHost(REMOTE_STATE_DIR_COMMAND);
 		const stateDir = resolved.exitCode === 0 ? posixAbsolutePath(resolved.stdout) : null;
 		if (stateDir === null) return null;
@@ -3374,11 +3470,13 @@ export class SessionManager {
 		const onMessage = (msg: ProtocolMessage): void => {
 			if (msg.type === "ERROR" && msg.code === ErrorCode.DISPLACED) displaced = true;
 		};
-		const remotePath = agent.remoteAgentPath;
-		if (remotePath === null) return { kind: "unknown_path" };
 		if (this.ctx.agents.get(hostId) !== agent || this.isQuitting()) return { kind: "not_run" };
 		let stopCommand: string | null;
 		try {
+			const remotePath =
+				agent.remoteAgentPath ??
+				(agent.remoteDaemonPaths !== undefined ? await agent.verifiedDaemonControlBinary() : null);
+			if (typeof remotePath !== "string") return { kind: "unknown_path" };
 			stopCommand = await this.daemonStopCommand(agent, remotePath);
 		} catch {
 			return { kind: "not_run" };
@@ -3498,7 +3596,10 @@ export class SessionManager {
 				options,
 				this.uploadsInterrupter(hostId, transfers),
 			);
-			if (outcome.replaced) this.lifecycle.endChannelsOfStoppedAgent(hostId);
+			if (outcome.replaced) {
+				this.ctx.metaDal.sessions.forgetSshDaemonEndpoint(hostId);
+				this.lifecycle.endChannelsOfStoppedAgent(hostId);
+			}
 			return outcome;
 		} finally {
 			this.ctx.stoppingAgents.delete(hostId);
@@ -3798,6 +3899,7 @@ export class SessionManager {
 			readonly authorizeSshPorts?: boolean;
 			/** The user asked to resume a terminal from its banner. */
 			readonly resumeTerminal?: boolean;
+			readonly recoverDaemon?: boolean;
 			/** Told why the connection was not made, when it failed (#860). */
 			readonly onFailure?: (error: unknown) => void;
 			/** Report a shared inventory-link loss to this window as a host action. */
@@ -3891,6 +3993,7 @@ export class SessionManager {
 				onFailure: options.onFailure,
 				authorizeSshPorts: options.authorizeSshPorts,
 				resumeTerminal: options.resumeTerminal,
+				recoverDaemon: options.recoverDaemon ?? false,
 				notifyJoinedInventoryLoss: options.notifyJoinedInventoryLoss ?? true,
 			}),
 		};
@@ -3949,7 +4052,11 @@ export class SessionManager {
 	 */
 	reconnectHost(
 		hostId: string,
-		options: { readonly clientId?: string; readonly force?: boolean } = {},
+		options: {
+			readonly clientId?: string;
+			readonly force?: boolean;
+			readonly recoverDaemon?: boolean;
+		} = {},
 	): HostConnectionOutcome {
 		const host = this.ctx.metaDal.getHost(hostId);
 		if (this.hostIsBeingStopped(hostId)) return { kind: "busy" };
@@ -3981,6 +4088,7 @@ export class SessionManager {
 			ended: ending,
 			done: this.reachHostOnRequest(hostId, host, options.clientId, {
 				authorizeSshPorts: true,
+				recoverDaemon: options.recoverDaemon ?? false,
 				notifyJoinedInventoryLoss: true,
 			}),
 		};
@@ -4254,8 +4362,10 @@ export class SessionManager {
 			!agent.connected ||
 			!agent.usedRemoteDaemon ||
 			(host.type === "ssh" &&
+				!agent.sharesLegacyDaemon &&
 				hostKeepsDaemon(host, this.ctx.configResolver?.sshConfig?.remoteDaemon === true)) ||
-			holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id))
+			holdsSshDaemonTerminals(this.ctx, this.ctx.sessions.get(host.id)) ||
+			(agent.sharesLegacyDaemon && hasLiveHostTerminals(this.ctx, host.id))
 		) {
 			return "ready";
 		}
@@ -4286,6 +4396,7 @@ export class SessionManager {
 		clearContext(this.ctx, reconnectContextId(session.id), clearSend);
 		clearElevationContextsForSession(this.ctx, session.id, clearSend);
 		this.lifecycle.closeSession(hostId, session.id, endReason);
+		this.ctx.metaDal.sessions.forgetSshDaemonSession(hostId, session.id);
 	}
 
 	/** Stop the connection a SPAWN or a Connect is making, and its questions. */
@@ -4396,6 +4507,7 @@ export class SessionManager {
 			daemonOnly,
 			authorizeSshPorts = false,
 			resumeTerminal = false,
+			recoverDaemon = false,
 			notifyJoinedInventoryLoss = false,
 		}: ReachHostOptions = {},
 	): Promise<boolean> {
@@ -4425,21 +4537,32 @@ export class SessionManager {
 					await inFlight.connectPromise;
 					return this.ctx.agents.get(hostId)?.connected === true;
 				} catch (err) {
-					onFailure?.(err);
-					if (
-						notifyJoinedInventoryLoss &&
-						err instanceof PublishedDaemonInventoryLost &&
-						!inFlight.controller.signal.aborted
-					) {
-						err.notify(client, hostId, true);
-					} else if (
-						pendingStdioReplacement &&
+					const resumeAfterAbsence =
+						(recoverDaemon || resumeTerminal) &&
+						err instanceof NoRunningDaemon &&
+						err.directSilent &&
+						inFlight.state === "FAILED" &&
 						!inFlight.controller.signal.aborted &&
-						inFlight.initiatorClientId !== client.id
-					) {
-						this.notifyStdioReplacementFailure(client, hostId, err);
+						!this.ctx.acquisitions.has(hostId) &&
+						!this.ctx.userDisconnectedHosts.has(hostId) &&
+						sameSshTarget(host, this.ctx.metaDal.getHost(hostId));
+					if (!resumeAfterAbsence) {
+						onFailure?.(err);
+						if (
+							notifyJoinedInventoryLoss &&
+							err instanceof PublishedDaemonInventoryLost &&
+							!inFlight.controller.signal.aborted
+						) {
+							err.notify(client, hostId, true);
+						} else if (
+							pendingStdioReplacement &&
+							!inFlight.controller.signal.aborted &&
+							inFlight.initiatorClientId !== client.id
+						) {
+							this.notifyStdioReplacementFailure(client, hostId, err);
+						}
+						return false;
 					}
-					return false;
 				} finally {
 					Acq.release(this.ctx, joined, () => this.holdsHost(hostId));
 				}
@@ -4478,7 +4601,13 @@ export class SessionManager {
 				acq.controller.signal,
 				acq.id,
 				undefined,
-				daemonOnly !== undefined ? "daemon-only" : resumeTerminal ? "resume-terminal" : "default",
+				daemonOnly !== undefined
+					? "daemon-only"
+					: resumeTerminal
+						? "resume-terminal"
+						: recoverDaemon
+							? "connect"
+							: "default",
 			);
 			reached = agent;
 			if (!ownsSession(session)) {
@@ -4834,7 +4963,7 @@ export class SessionManager {
 		 * no launch, no stdio, and the host is not announced active here: the
 		 * caller does it once the daemon is the host's.
 		 */
-		mode: "default" | "daemon-only" | "resume-terminal" = "default",
+		mode: "default" | "daemon-only" | "resume-terminal" | "connect" | "new-terminal" = "default",
 	): Promise<import("./agent-connection.js").AgentConnection> {
 		const daemonOnly = mode === "daemon-only";
 		const promptAuth = this.sshMgr.buildPromptAuth(client, signal, ownerAcqId);
@@ -4905,10 +5034,72 @@ export class SessionManager {
 		console.error(`[lasterm-ssh] creating SshAgent for host ${host.id}`);
 		if (this.hostIsBeingStopped(hostId)) throw new Error("This host's agent is being stopped.");
 		const session = this.ctx.sessions.get(hostId);
-		const resumeHeld = session?.id === sessionId && holdsSshDaemonTerminals(this.ctx, session);
-		const reachExistingDaemon = daemonOnly || resumeHeld;
-		const expectedDaemonPeer = resumeHeld ? session?.sshDaemonPeer : undefined;
-		const askAboutRelayBinary = resumeHeld && mode === "resume-terminal";
+		const keepsDaemon = hostKeepsDaemon(
+			host,
+			this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
+		);
+		const explicitlyConnecting = mode === "connect" || mode === "resume-terminal";
+		const {
+			selection,
+			peer: expectedDaemonPeer,
+			reachOnly,
+			changed,
+			resumeHeld,
+		} = selectSshDaemon(
+			this.ctx,
+			host,
+			session?.id === sessionId ? session : undefined,
+			keepsDaemon,
+			explicitlyConnecting ? "host-action" : "ordinary",
+		);
+		if (changed && selection.isolated) hostChanged();
+		if (resumeHeld && storedFingerprint) selection.expectedFingerprint = storedFingerprint;
+		if (daemonOnly && selection.recovering) {
+			const message = "Reconnect this host to finish recovering its agent.";
+			client.send({ type: "ERROR", code: ErrorCode.HOST_BUSY, hostId, message });
+			throw new Error(message);
+		}
+		const reachExistingDaemon = daemonOnly || reachOnly;
+		const askAboutRelayBinary = resumeHeld && explicitlyConnecting;
+		const recover =
+			reachExistingDaemon &&
+			!daemonOnly &&
+			explicitlyConnecting &&
+			!changed &&
+			expectedDaemonPeer !== undefined &&
+			selection.paths !== undefined &&
+			route.kind === "direct" &&
+			keepsDaemon;
+		if (recover) {
+			selection.beginRecovery = (paths, peer, launchDeadline, binarySha256) => {
+				signal?.throwIfAborted();
+				const currentHost = this.ctx.metaDal.getHost(hostId);
+				if (
+					peer.fingerprint !== expectedDaemonPeer.fingerprint ||
+					peer.username !== expectedDaemonPeer.username
+				) {
+					hostChanged();
+				}
+				if (
+					this.ctx.sessions.get(hostId)?.id !== sessionId ||
+					this.ctx.acquisitions.get(hostId)?.id !== ownerAcqId ||
+					currentHost === undefined ||
+					!sameSshTarget(host, currentHost) ||
+					!hostKeepsDaemon(currentHost, this.ctx.configResolver?.sshConfig?.remoteDaemon === true)
+				)
+					hostChanged();
+				this.ctx.metaDal.sessions.saveSshDaemonEndpoint(hostId, {
+					sessionId,
+					route: sshDaemonRoute(this.ctx.metaDal, host),
+					...peer,
+					channel: buildChannel(),
+					dir: paths.dir,
+					recovering: 1,
+					launchDeadline,
+					binarySha256,
+				});
+			};
+		}
 		const sshAgent = new SshAgent(
 			host,
 			promptAuth,
@@ -4918,6 +5109,7 @@ export class SessionManager {
 			reachExistingDaemon,
 			expectedDaemonPeer,
 			askAboutRelayBinary,
+			selection,
 		);
 
 		console.error(`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label}`);
@@ -4968,6 +5160,49 @@ export class SessionManager {
 			// sending an error to the client — the session is intentionally gone.
 			if (signal?.aborted) {
 				throw err instanceof Error ? err : new Error("SSH connect aborted");
+			}
+
+			if (
+				mode === "new-terminal" &&
+				selection.isolated &&
+				!selection.recovering &&
+				route.kind === "direct" &&
+				err instanceof NoRunningDaemon &&
+				err.directSilent &&
+				err.paths.socket === selection.paths?.socket &&
+				!hasLiveHostTerminals(this.ctx, hostId)
+			) {
+				const dal = this.ctx.metaDal;
+				const endpoint = dal.sessions.sshDaemonEndpoint(hostId);
+				const peer = sshAgent.authenticatedPeer;
+				const acquisition = this.ctx.acquisitions.get(hostId);
+				const currentHost = dal.getHost(hostId);
+				if (
+					endpoint?.recovering === 2 &&
+					endpoint.dir === err.paths.dir &&
+					endpoint.channel === selection.channel &&
+					endpoint.route === selection.route &&
+					endpoint.fingerprint === peer?.fingerprint &&
+					endpoint.username === peer?.username &&
+					acquisition?.id === ownerAcqId &&
+					acquisition?.state === "CONNECTING" &&
+					this.ctx.sessions.get(hostId)?.id === sessionId &&
+					currentHost !== undefined &&
+					sameSshTarget(host, currentHost) &&
+					!this.hostIsBeingStopped(hostId)
+				) {
+					// The unused recovery daemon has expired. Use the normal endpoint once.
+					dal.sessions.forgetSshDaemonEndpoint(hostId);
+					return await this._connectSshAgent(
+						hostId,
+						currentHost,
+						client,
+						sessionId,
+						signal,
+						ownerAcqId,
+						approvedAgentSha,
+					);
+				}
 			}
 
 			const kv = sshAgent.lastKeyVerification;
@@ -5077,6 +5312,7 @@ export class SessionManager {
 						reachExistingDaemon,
 						expectedDaemonPeer,
 						askAboutRelayBinary,
+						selection,
 					);
 					console.error(`[lasterm-ssh] creating SshAgent for host ${host.id} (retry)`);
 					console.error(

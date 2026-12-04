@@ -1921,11 +1921,14 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const dialog = topModalDialog();
 	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
 	if (modalActionKey) {
-		// The key can outlive the dialog that accepted it.
+		// A held key can outlive the dialog or menu that accepted it.
+		const terminalMenu = event.target instanceof Element &&
+			event.target.closest('[data-terminal-context-menu]') !== null;
+		const ownsActionKey = dialog !== null || terminalMenu;
 		if (!event.repeat) {
-			if (dialog === null) heldModalKeys.delete(event.key);
-			else heldModalKeys.add(event.key);
-		} else if (dialog !== null || heldModalKeys.has(event.key)) {
+			if (ownsActionKey) heldActionKeys.add(event.key);
+			else heldActionKeys.delete(event.key);
+		} else if (ownsActionKey || heldActionKeys.has(event.key)) {
 			event.preventDefault();
 			event.stopPropagation();
 			return;
@@ -2016,10 +2019,10 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 }
 
-const heldModalKeys = new Set<string>();
+const heldActionKeys = new Set<string>();
 
 function onGlobalKeyup(event: KeyboardEvent): void {
-	heldModalKeys.delete(event.key);
+	heldActionKeys.delete(event.key);
 }
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,

@@ -213,10 +213,26 @@
 		<!-- Context menu -->
 		<div
 			v-if="contextMenuVisible"
+			ref="contextMenu"
 			class="context-menu"
+			:data-terminal-context-menu="windowsDesktop ? '' : undefined"
+			role="group"
+			aria-label="Terminal actions"
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
-			@mouseleave="contextMenuVisible = false"
+			@mouseleave="closePointerContextMenu"
+			@focusout="onContextMenuFocusOut"
+			@contextmenu.stop.prevent
+			@keydown.esc.stop.prevent="closeContextMenu(true)"
 		>
+			<template v-if="windowsDesktop">
+				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">Copy</button>
+				<button
+					class="context-menu__item"
+					:disabled="!menuPasteAvailable"
+					@click="pasteFromMenu"
+				>Paste</button>
+				<hr class="context-menu__divider" />
+			</template>
 			<button class="context-menu__item" @click="onSplitRight">Split Right</button>
 			<button class="context-menu__item" @click="onSplitDown">Split Down</button>
 			<template v-if="openRecording || mayStartRecording">
@@ -310,6 +326,7 @@ import {
 } from '../utils/pane-cover.js';
 import { shortcutLabel } from '../utils/app-shortcuts.js';
 import { terminalKeyHandler } from '../utils/terminal-keys.js';
+import { isWindowsDesktop } from '../utils/tauri-runtime.js';
 import EnvironmentBanner from './EnvironmentBanner.vue';
 import FilesButton from './files/FilesButton.vue';
 import TransferChip from './files/TransferChip.vue';
@@ -490,6 +507,8 @@ const {
 	search,
 	terminal,
 	pendingPaste,
+	pasteFromClipboard,
+	attachPending,
 	confirmPaste,
 	cancelPaste,
 } = useTerminal(terminalContainer, sessionStore.wsClient, resolvedProfile.value, hostThemeName, {
@@ -674,7 +693,7 @@ const isDirectProcess = computed(() => {
 const isGone = ref(false);
 
 /** A Reconnect or a Restart is already asking for this terminal. */
-let reattaching = false;
+const reattaching = ref(false);
 
 /**
  * The last attach reached the terminal itself, and nothing since says it ended.
@@ -915,8 +934,8 @@ async function attachAndCover(
  */
 async function onReconnect(): Promise<void> {
 	const chId = effectiveChannelId.value;
-	if (chId === null || reattaching) return;
-	reattaching = true;
+	if (chId === null || reattaching.value) return;
+	reattaching.value = true;
 	try {
 		// Over a screen that stopped following the terminal, the live answer
 		// replaces it: it holds what the terminal printed meanwhile (#1010).
@@ -924,7 +943,7 @@ async function onReconnect(): Promise<void> {
 	} catch {
 		// Still unreachable. The banner is already saying so.
 	} finally {
-		reattaching = false;
+		reattaching.value = false;
 	}
 }
 
@@ -1089,6 +1108,12 @@ const cover = computed(() =>
 		// (#980).
 		detached: !holdsSpawn.value && (isDetached.value || hostDisconnectedByUser.value),
 	}),
+);
+
+const menuPasteAvailable = computed(() =>
+	ready.value && canWrite.value && sessionStore.connected &&
+	!reattaching.value && !attachPending.value && !isDead.value &&
+	cover.value === null && notConnected.value === null,
 );
 
 /** Why the last attempt to bring this terminal back failed, if it did. */
@@ -1512,7 +1537,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 	hasEnded.value = false;
 	// The end it saw was the previous run's (#929): see the status watcher.
 	if (endSeenLiveOf === chId) endSeenLiveOf = null;
-	reattaching = true;
+	reattaching.value = true;
 	let result: AttachResult | null;
 	try {
 		result = await attachAndCover(chId, { preserveContent: true });
@@ -1522,7 +1547,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 		error.value = err instanceof Error ? err.message : String(err);
 		return;
 	} finally {
-		reattaching = false;
+		reattaching.value = false;
 	}
 	// Ended again at once, gone, or no longer this pane's: the answer is
 	// already what covers it.
@@ -1736,23 +1761,93 @@ watch(
 // ---------------------------------------------------------------------------
 
 const contextMenuVisible = ref(false);
+const windowsDesktop = isWindowsDesktop();
+const contextMenu = ref<HTMLElement | null>(null);
 const contextMenuX = ref(0);
 const contextMenuY = ref(0);
+const contextSelection = ref('');
+let contextMenuKeyboard = false;
+let contextMenuOrigin: HTMLElement | null = null;
 
 function showContextMenu(event: MouseEvent): void {
-	contextMenuX.value = event.offsetX;
-	contextMenuY.value = event.offsetY;
+	const target = event.target;
+	const card = target instanceof Node
+		? [pasteCard.value?.card, exitCard.value].find((candidate) => candidate?.contains(target))
+		: undefined;
+	openContextMenu(event.clientX, event.clientY, false, card);
+}
+
+function openContextMenu(x: number, y: number, keyboard = false, card?: HTMLElement | null): void {
+	const bounds = paneRoot.value?.getBoundingClientRect();
+	if (!bounds) return;
+	contextMenuKeyboard = keyboard;
+	contextMenuOrigin = card ?? terminal.value?.textarea ?? null;
+	contextSelection.value = windowsDesktop ? terminal.value?.getSelection() ?? '' : '';
+	contextMenuX.value = x - bounds.left;
+	contextMenuY.value = y - bounds.top;
 	contextMenuVisible.value = true;
+	void nextTick(async () => {
+		const menu = contextMenu.value;
+		if (!menu) return;
+		contextMenuX.value = Math.max(0, Math.min(contextMenuX.value, bounds.width - menu.offsetWidth));
+		contextMenuY.value = Math.max(0, Math.min(contextMenuY.value, bounds.height - menu.offsetHeight));
+		await nextTick();
+		if ((windowsDesktop || keyboard) && contextMenu.value === menu) {
+			menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+		}
+	});
+}
+
+function openContextMenuWithKeyboard(): void {
+	const bounds = terminalContainer.value?.getBoundingClientRect();
+	if (bounds) openContextMenu(bounds.left, bounds.top, true);
+}
+
+function closeContextMenu(focusTerminal = false): void {
+	const origin = contextMenuOrigin;
+	contextMenuOrigin = null;
+	contextMenuVisible.value = false;
+	contextSelection.value = '';
+	if (!focusTerminal) return;
+	if (origin?.isConnected) origin.focus();
+	else focusPaneKeyboard();
+}
+
+function closePointerContextMenu(): void {
+	if (!contextMenuKeyboard) closeContextMenu(contextMenu.value?.contains(document.activeElement));
+}
+
+function onContextMenuFocusOut(event: FocusEvent): void {
+	if ((windowsDesktop || contextMenuKeyboard) &&
+		!(event.relatedTarget instanceof Node && contextMenu.value?.contains(event.relatedTarget))) {
+		closeContextMenu();
+	}
+}
+
+async function copyFromMenu(): Promise<void> {
+	const text = contextSelection.value;
+	closeContextMenu(true);
+	if (!text) return;
+	try {
+		await navigator.clipboard.writeText(text);
+	} catch {
+		useToastStore().show('error', 'Could not copy the terminal selection.');
+	}
+}
+
+function pasteFromMenu(): void {
+	closeContextMenu(true);
+	void pasteFromClipboard(() => menuPasteAvailable.value);
 }
 
 function onSplitRight(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('split-right', chId);
 }
 
 function onSplitDown(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('split-down', chId);
 }
@@ -1781,14 +1876,14 @@ const mayStartRecording = computed(() => {
 });
 
 function onStartRecording(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) void recordings.start(chId);
 }
 
 /** The save dialog opens in this click, before any request. */
 function onStopRecording(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const rec = openRecording.value;
 	if (rec === undefined) return;
 	void recordings.save({ id: rec.recordingId, title: rec.title, startedAt: rec.startedAt }, true);
@@ -1852,7 +1947,7 @@ const mayUpload = computed(() => {
 
 /** "Upload files here…": the picker, to this terminal's directory. */
 function onUploadHere(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId === null) return;
 	void transfers.pickAndUpload('files', {
@@ -1870,26 +1965,26 @@ function onUploadCardDone(): void {
 
 /** "Files": the panel opens on this pane's terminal, with the keyboard in it (#836). */
 function onShowFiles(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) filesPanel.openFor(chId, { keyboard: true });
 }
 
 function onDetachPane(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('detach-pane', chId);
 }
 
 function onClosePane(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('close-pane', chId);
 }
 
 // Dismiss context menu on any outside click
 function onDocumentClick(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 }
 
 onMounted(() => document.addEventListener('click', onDocumentClick));
@@ -2107,6 +2202,7 @@ watch(terminal, (term) => {
 			openSearch: () => search.open(),
 			isSearchOpen: () => search.isOpen.value,
 			hasSelection: () => term.hasSelection(),
+			...(windowsDesktop && { openContextMenu: openContextMenuWithKeyboard }),
 		}),
 	);
 });
@@ -2301,7 +2397,11 @@ function onDragEnd(): void {
 	border: 1px solid var(--nt-tab-hover);
 	border-radius: 6px;
 	padding: 4px 0;
-	min-width: 140px;
+	box-sizing: border-box;
+	min-width: min(140px, 100%);
+	max-width: 100%;
+	max-height: 100%;
+	overflow: auto;
 	z-index: 100;
 	box-shadow: var(--nt-shadow);
 }
@@ -2316,11 +2416,18 @@ function onDragEnd(): void {
 	font-size: 12px;
 	font-family: inherit;
 	text-align: left;
+	overflow-wrap: anywhere;
 	cursor: pointer;
 	transition: background 0.1s;
 }
 
-.context-menu__item:hover {
+.context-menu__item:disabled {
+	color: var(--nt-fg-muted);
+	cursor: default;
+}
+
+.context-menu__item:not(:disabled):hover,
+.context-menu__item:focus-visible {
 	background: var(--nt-border);
 }
 

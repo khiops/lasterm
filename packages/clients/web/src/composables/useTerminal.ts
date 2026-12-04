@@ -8,7 +8,7 @@ import { MAX_INPUT_SIZE, PASTE_MAX_BYTES, sanitizeTitle } from "@lasterm/shared"
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
-import { type MaybeRefOrGetter, type Ref, ref, shallowRef, toValue, watch } from "vue";
+import { computed, type MaybeRefOrGetter, type Ref, ref, shallowRef, toValue, watch } from "vue";
 import type { IWsClient } from "../services/ws-client.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useThemeStore } from "../stores/theme.js";
@@ -40,6 +40,29 @@ export interface PendingPaste {
  * whatever the line's length (#1015).
  */
 const PREVIEW_UNITS = 2 * 80 + 1;
+
+/** WebView2 returns focus after its clipboard permission prompt closes. */
+async function readClipboardText(stillCurrent: () => boolean): Promise<string> {
+	try {
+		return await navigator.clipboard.readText();
+	} catch (error) {
+		if (!(error instanceof DOMException) || error.name !== "NotAllowedError") throw error;
+		const permission = await navigator.permissions.query({
+			name: "clipboard-read" as PermissionName,
+		});
+		if (permission.state !== "granted") throw error;
+		if (!document.hasFocus()) {
+			const timeout = AbortSignal.timeout(600);
+			await new Promise<void>((resolve) => {
+				window.addEventListener("focus", () => resolve(), { once: true, signal: timeout });
+				timeout.addEventListener("abort", () => resolve(), { once: true });
+			});
+		}
+		if (!stillCurrent()) return "";
+		if (!document.hasFocus()) throw error;
+		return await navigator.clipboard.readText();
+	}
+}
 
 /** A paste in the form the pane's path sends it (#1012, #1014). */
 type PreparedPaste =
@@ -198,8 +221,10 @@ export function useTerminal(
 	 */
 	let heldPaste: { text: string; channelId: string } | null = null;
 	let pastesHeld = 0;
+	let pasteRequest = 0;
 	const pendingPaste = shallowRef<PendingPaste | null>(null);
 	function dropPendingPaste(): void {
+		pasteRequest++;
 		heldPaste = null;
 		pendingPaste.value = null;
 	}
@@ -224,7 +249,8 @@ export function useTerminal(
 	 * The attaches this pane sent and the hub has not answered: all for one
 	 * terminal, since asking for another one supersedes them (#929).
 	 */
-	let pendingAttaches: PendingAttach[] = [];
+	const pendingAttaches = shallowRef<PendingAttach[]>([]);
+	const attachPending = computed(() => pendingAttaches.value.length > 0);
 	/** The terminal whose OUTPUT this pane writes, if any. */
 	let listeningTo: string | null = null;
 	/** The pane is closed: it asks for no terminal and waits for no answer (#929). */
@@ -355,6 +381,51 @@ export function useTerminal(
 		} else {
 			term.paste(paste.text);
 		}
+	}
+
+	function receivePaste(term: Terminal, text: string): void {
+		dropPendingPaste();
+		const bracketed = term.modes.bracketedPasteMode;
+		if (
+			pasteLineCount(text, 2) >= 2 &&
+			pasteWarningAsks(toValue(options?.pasteWarning), bracketed)
+		) {
+			if (preparePaste(text) === null || !canSendNow() || channelId === null) return;
+			heldPaste = { text, channelId };
+			pendingPaste.value = {
+				id: ++pastesHeld,
+				lines: pasteLineCount(text),
+				preview: pasteFirstLines(text, 3, PREVIEW_UNITS),
+				bracketed,
+			};
+			return;
+		}
+		const prepared = preparePaste(text);
+		if (prepared !== null) sendPreparedPaste(term, prepared);
+	}
+
+	async function pasteFromClipboard(isAvailable?: () => boolean): Promise<void> {
+		const term = terminal.value;
+		const canPasteNow = () => canSendNow() && !attachPending.value && (isAvailable?.() ?? true);
+		if (term === null || !canPasteNow()) return;
+		dropPendingPaste();
+		const request = pasteRequest;
+		const stillCurrent = () => request === pasteRequest && terminal.value === term && canPasteNow();
+		let text: string;
+		try {
+			text = await readClipboardText(stillCurrent);
+		} catch {
+			if (request === pasteRequest && terminal.value === term) {
+				useToastStore().show(
+					"error",
+					"Could not read the clipboard. Try your usual paste shortcut.",
+				);
+			}
+			return;
+		}
+		// An attach or another paste supersedes this read, even with the same channel ID.
+		if (!stillCurrent() || text === "") return;
+		receivePaste(term, text);
 	}
 
 	/**
@@ -673,32 +744,10 @@ export function useTerminal(
 		term.element?.addEventListener(
 			"paste",
 			(event) => {
-				// A paste reaching the terminal replaces one waiting on its card.
-				dropPendingPaste();
 				event.stopPropagation();
 				event.preventDefault();
-				// No clipboard data: nothing to paste, as xterm sends nothing then.
-				if (event.clipboardData === null) return;
-				const text = event.clipboardData.getData("text/plain");
-				const bracketed = term.modes.bracketedPasteMode;
-				if (
-					pasteLineCount(text, 2) >= 2 &&
-					pasteWarningAsks(toValue(options?.pasteWarning), bracketed)
-				) {
-					// As an unasked paste: the path's refusals with their toast, then
-					// nothing at all while the pane cannot send.
-					if (preparePaste(text) === null || !canSendNow() || channelId === null) return;
-					heldPaste = { text, channelId };
-					pendingPaste.value = {
-						id: ++pastesHeld,
-						lines: pasteLineCount(text),
-						preview: pasteFirstLines(text, 3, PREVIEW_UNITS),
-						bracketed,
-					};
-					return;
-				}
-				const prepared = preparePaste(text);
-				if (prepared !== null) sendPreparedPaste(term, prepared);
+				if (event.clipboardData === null) dropPendingPaste();
+				else receivePaste(term, event.clipboardData.getData("text/plain"));
 			},
 			{ capture: true },
 		);
@@ -945,8 +994,8 @@ export function useTerminal(
 	/** Settle `entries`, each by `outcome`, and stop waiting for answers once none is left. */
 	function settle(entries: PendingAttach[], outcome: (entry: PendingAttach) => void): void {
 		const settling = new Set(entries);
-		pendingAttaches = pendingAttaches.filter((entry) => !settling.has(entry));
-		if (pendingAttaches.length === 0) {
+		pendingAttaches.value = pendingAttaches.value.filter((entry) => !settling.has(entry));
+		if (!attachPending.value) {
 			answersUnsubscribe?.();
 			answersUnsubscribe = null;
 		}
@@ -970,10 +1019,10 @@ export function useTerminal(
 	 * last. An answer naming no terminal is for the one they wait on.
 	 */
 	function answeredBy(id: string | undefined): PendingAttach[] {
-		const first = pendingAttaches[0];
+		const first = pendingAttaches.value[0];
 		if (first === undefined) return [];
 		if (id !== undefined && id !== first.channelId) return [];
-		return [...pendingAttaches];
+		return [...pendingAttaches.value];
 	}
 
 	/**
@@ -998,6 +1047,8 @@ export function useTerminal(
 		const waiting = answeredBy(msg.channelId);
 		if (waiting.length === 0 || !stillWanted(waiting)) return;
 		const id = msg.channelId;
+		// The answer takes over even from a read that began while it was pending.
+		pasteRequest++;
 
 		// The xterm holds another terminal's output: this one gets a new one,
 		// before anything of it is written or sized, whatever the answer carries
@@ -1146,13 +1197,13 @@ export function useTerminal(
 	 * waits: this one settles with it. Otherwise every attach waiting fails.
 	 */
 	function onDeadline(entry: PendingAttach): void {
-		if (pendingAttaches.some((other) => other.request > entry.request)) return;
+		if (pendingAttaches.value.some((other) => other.request > entry.request)) return;
 		fail(new Error(`ATTACH timeout — no response after ${ATTACH_REPLY_TIMEOUT_MS / 1_000}s`));
 	}
 
 	/** Every attach waiting fails with `err`, as superseded if the pane left their terminal. */
 	function fail(err: Error): void {
-		const waiting = [...pendingAttaches];
+		const waiting = [...pendingAttaches.value];
 		const latest = waiting[waiting.length - 1];
 		if (latest === undefined || !stillWanted(waiting)) return;
 		if (listeningTo === latest.channelId) stopListening();
@@ -1206,7 +1257,7 @@ export function useTerminal(
 		// what it was asked about may no longer hold (#1015).
 		dropPendingPaste();
 		const request = ++attachRequests;
-		supersede(pendingAttaches.filter((entry) => entry.channelId !== id));
+		supersede(pendingAttaches.value.filter((entry) => entry.channelId !== id));
 		// Asking for another terminal: what is typed, what xterm answers by
 		// itself and resizes go nowhere until an answer binds this one, rather
 		// than to the terminal the pane left (#929).
@@ -1223,7 +1274,7 @@ export function useTerminal(
 		// attach writes the snapshot, which holds it; while one waits for this
 		// terminal, the answer they share replaces the screen anyway, and
 		// output written just before that could be parsed after it.
-		const replacing = pendingAttaches.some(
+		const replacing = pendingAttaches.value.some(
 			(entry) => entry.channelId === id && !entry.preserveContent,
 		);
 		if (!preserveContent) stopListening();
@@ -1245,7 +1296,7 @@ export function useTerminal(
 				resolve,
 				reject,
 			};
-			pendingAttaches.push(entry);
+			pendingAttaches.value = [...pendingAttaches.value, entry];
 			listenForAnswers();
 			try {
 				wsClient.send({ type: "ATTACH", channelId: id });
@@ -1460,7 +1511,7 @@ export function useTerminal(
 	function dispose(): void {
 		// A closed pane waits for no answer: none may subscribe it again (#929).
 		disposed = true;
-		supersede([...pendingAttaches]);
+		supersede([...pendingAttaches.value]);
 		if (resizeTimer !== null) clearTimeout(resizeTimer);
 		resizeTimer = null;
 		themeUnsubscribe?.();
@@ -1519,7 +1570,9 @@ export function useTerminal(
 		init,
 		attachChannel,
 		reattachChannel,
+		attachPending,
 		pendingPaste,
+		pasteFromClipboard,
 		confirmPaste,
 		cancelPaste,
 		isBoundTo,

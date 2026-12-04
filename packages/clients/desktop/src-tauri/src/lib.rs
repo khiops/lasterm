@@ -1263,7 +1263,61 @@ fn build_main_window<R: tauri::Runtime>(
             tauri::webview::NewWindowResponse::Deny
         })
         .build()?;
+    #[cfg(all(windows, not(debug_assertions)))]
+    install_desktop_context_menu(&window);
     Ok(window)
+}
+
+#[cfg(all(windows, not(debug_assertions)))]
+fn install_desktop_context_menu<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    use webview2_com::{
+        take_pwstr, ContextMenuRequestedEventHandler,
+        Microsoft::Web::WebView2::Win32::ICoreWebView2_11,
+    };
+    use windows::core::{Interface, BOOL, PWSTR};
+
+    if let Err(error) = window.with_webview(|webview| unsafe {
+        let result = webview.controller().CoreWebView2().and_then(|core| {
+            let mut token = 0;
+            let handler = ContextMenuRequestedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                args.SetHandled(true)?;
+                let mut editable = BOOL(0);
+                args.ContextMenuTarget()?.IsEditable(&mut editable)?;
+                if !editable.as_bool() {
+                    return Ok(());
+                }
+
+                let items = args.MenuItems()?;
+                let mut count = 0;
+                items.Count(&mut count)?;
+                let mut kept = false;
+                for index in (0..count).rev() {
+                    let mut name = PWSTR::null();
+                    items.GetValueAtIndex(index)?.Name(&mut name)?;
+                    if matches!(
+                        take_pwstr(name).as_str(),
+                        "cut" | "copy" | "paste" | "selectAll"
+                    ) {
+                        kept = true;
+                    } else {
+                        items.RemoveValueAtIndex(index)?;
+                    }
+                }
+                if kept {
+                    args.SetHandled(false)?;
+                }
+                Ok(())
+            }));
+            core.cast::<ICoreWebView2_11>()?
+                .add_ContextMenuRequested(&handler, &mut token)
+        });
+        if let Err(error) = result {
+            eprintln!("[lasterm] WARN: cannot filter the WebView context menu: {error}");
+        }
+    }) {
+        eprintln!("[lasterm] WARN: cannot reach the webview: {error}");
+    }
 }
 
 /// Clear the webview's own background so the material DWM paints for the

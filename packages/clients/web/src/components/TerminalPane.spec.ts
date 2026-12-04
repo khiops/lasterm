@@ -29,6 +29,7 @@ import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.
 import { useToastStore } from "../stores/toast.js";
 import { useTransfersStore } from "../stores/transfers.js";
 import { useWriteLockStore } from "../stores/writelock.js";
+import * as tauriRuntime from "../utils/tauri-runtime.js";
 import {
 	attaches,
 	attachOk,
@@ -4316,6 +4317,20 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 		);
 	});
 
+	it("disables menu paste when the user disconnects the terminal's host", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await openLive({ setUp: writer });
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(button("Paste")).toHaveProperty("disabled", false);
+
+		useHostsStore().setDisconnectedByUser([HOST]);
+		await settle();
+		expect(banner()).not.toBeNull();
+		expect(button("Paste")).toHaveProperty("disabled", true);
+	});
+
 	it("connects that host on its Reconnect without reauthorizing forwarding, before attaching", async () => {
 		await openLive();
 		useHostsStore().setDisconnectedByUser([HOST]);
@@ -5559,6 +5574,119 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(pasteCard()).toBeNull();
 	});
 
+	it("offers the Windows terminal menu from the keyboard and pastes through the confirmation", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const read = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("one\ntwo");
+		const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+		onTestFinished(() => {
+			desktop.mockRestore();
+			read.mockRestore();
+			write.mockRestore();
+		});
+		await openShown();
+		xterm.selection = true;
+		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
+		await settle();
+		const menu = () => root.querySelector(".context-menu");
+		const entry = (label: string) =>
+			[...(menu()?.querySelectorAll("button") ?? [])].find(
+				(item) => item.textContent?.trim() === label,
+			);
+		expect(document.activeElement).toBe(entry("Copy"));
+		entry("Copy")?.click();
+		await settle();
+		expect(write).toHaveBeenCalledExactlyOnceWith("selected terminal text");
+		expect(document.activeElement).toBe(terminal().textarea);
+
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		entry("Paste")?.click();
+		await settle();
+		expect(read).toHaveBeenCalledOnce();
+		expect(pasteCard()).not.toBeNull();
+		expect(inputs()).toEqual([]);
+		pasteButton("Paste")?.click();
+		await settle();
+		expect(inputs()).toEqual(["one\rtwo"]);
+
+		terminal().textarea.dispatchEvent(
+			new MouseEvent("contextmenu", {
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		document.activeElement?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(menu()).toBeNull();
+		expect(document.activeElement).toBe(terminal().textarea);
+		expect(inputs()).toEqual(["one\rtwo"]);
+
+		useSessionStore().connected = false;
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(entry("Paste")?.disabled).toBe(true);
+
+		terminal().textarea.dispatchEvent(
+			new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		const outside = document.createElement("button");
+		root.append(outside);
+		outside.focus();
+		await settle();
+		expect(menu()).toBeNull();
+	});
+
+	it("returns the menu keyboard to the open paste confirmation", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await asked();
+		const card = pasteCard();
+		expect(card).not.toBeNull();
+		card?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		const menu = root.querySelector(".context-menu");
+		expect(menu?.contains(document.activeElement)).toBe(true);
+		document.activeElement?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(card?.contains(document.activeElement)).toBe(true);
+		expect(root.querySelector(".context-menu")).toBeNull();
+		expect(inputs()).toEqual([]);
+
+		terminal().focus();
+		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
+		await settle();
+		expect(root.querySelector(".context-menu")?.contains(document.activeElement)).toBe(true);
+		document.activeElement?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(document.activeElement).toBe(terminal().textarea);
+		expect(pasteCard()).toBe(card);
+	});
+
+	it("disables menu paste until an automatic reattach returns", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await openShown();
+		useSessionStore().reconnectCount++;
+		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(button("Paste")).toHaveProperty("disabled", true);
+
+		attachOk(T, "LIVE");
+		await settle();
+		expect(button("Paste")).toHaveProperty("disabled", false);
+	});
+
 	it("sends a paste of several lines at once when its host says never ask", async () => {
 		xterm.profile = { pasteWarning: "never" };
 		await openShown();
@@ -5771,6 +5899,21 @@ describe("TerminalPane recording (#80)", () => {
 		expect(button("Stop recording and save…")).toBeUndefined();
 		button("Start recording")?.click();
 		expect(start).toHaveBeenCalledWith(T);
+	});
+
+	it("returns the desktop menu focus to the terminal when starting a recording", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await openLive({ setUp: () => useHostsStore().updateSessionStatus(HOST, "active") });
+		const start = vi.spyOn(useRecordingsStore(), "start").mockResolvedValue();
+		await menu();
+		const entry = button("Start recording");
+		entry?.focus();
+		expect(document.activeElement).toBe(entry);
+		entry?.click();
+		await settle();
+		expect(start).toHaveBeenCalledWith(T);
+		expect(document.activeElement).toBe(terminal().textarea);
 	});
 
 	it("shows REC and offers Stop on a recorded terminal", async () => {

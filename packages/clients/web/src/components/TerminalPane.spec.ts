@@ -5595,14 +5595,21 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		await settle();
 		expect(inputs()).toEqual(["one\rtwo"]);
 
-		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
+		terminal().textarea.dispatchEvent(
+			new MouseEvent("contextmenu", {
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
 		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
 		document.activeElement?.dispatchEvent(
 			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
 		);
 		await settle();
 		expect(menu()).toBeNull();
 		expect(document.activeElement).toBe(terminal().textarea);
+		expect(inputs()).toEqual(["one\rtwo"]);
 	});
 
 	it("sends a paste of several lines at once when its host says never ask", async () => {

@@ -1776,7 +1776,7 @@ function openContextMenu(x: number, y: number, keyboard = false): void {
 		if (!menu) return;
 		contextMenuX.value = Math.max(0, Math.min(contextMenuX.value, bounds.width - menu.offsetWidth));
 		contextMenuY.value = Math.max(0, Math.min(contextMenuY.value, bounds.height - menu.offsetHeight));
-		if (keyboard) menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+		if (windowsDesktop || keyboard) menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
 	});
 }
 
@@ -1791,7 +1791,7 @@ function closeContextMenu(focusTerminal = false): void {
 }
 
 function closePointerContextMenu(): void {
-	if (!contextMenuKeyboard) closeContextMenu();
+	if (!contextMenuKeyboard) closeContextMenu(contextMenu.value?.contains(document.activeElement));
 }
 
 function onContextMenuFocusOut(event: FocusEvent): void {

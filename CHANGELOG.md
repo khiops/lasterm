@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.27.1](https://github.com/khiops/lasterm/compare/v0.27.0...v0.27.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **desktop:** leave Store update offers unnumbered ([1c6152e](https://github.com/khiops/lasterm/commit/1c6152e54e2ef853b34cc93c237f6cd9a277d92f))
+* **desktop:** show terminal and editor actions in Windows context menus ([#1276](https://github.com/khiops/lasterm/pull/1276))
+* **desktop:** paste from the terminal menu without a WebView2 permission prompt ([#1278](https://github.com/khiops/lasterm/pull/1278))
+* **hub:** preserve SSH reconnect budget during daemon inventory ([b00c979](https://github.com/khiops/lasterm/commit/b00c9792832915414869d8f1ab3c4ba35c5b5ada))
+* **hub:** replace pending daemon inventory on explicit reconnect ([7e405c8](https://github.com/khiops/lasterm/commit/7e405c81b5357b0f4aecc2cc77703c3ae7d06bd3))
+* **hub:** record ended terminals once storage recovers after daemon inventory ([#1273](https://github.com/khiops/lasterm/pull/1273))
+
 ## [0.27.0](https://github.com/khiops/lasterm/compare/v0.26.0...v0.27.0) (2026-12-03)
 
 

@@ -1,0 +1,2 @@
+en: Windows context menus now show actions for the current terminal or text field. Paste from the terminal menu opens without a WebView2 permission prompt and keeps the multiline confirmation.
+fr: Les menus contextuels Windows affichent les actions du terminal ou du champ de texte. Coller depuis le menu du terminal fonctionne sans demande d’autorisation de WebView2 et conserve la confirmation multiligne.

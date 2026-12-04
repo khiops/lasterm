@@ -215,6 +215,7 @@
 			v-if="contextMenuVisible"
 			ref="contextMenu"
 			class="context-menu"
+			:data-terminal-context-menu="windowsDesktop ? '' : undefined"
 			role="group"
 			aria-label="Terminal actions"
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
@@ -226,7 +227,7 @@
 				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">Copy</button>
 				<button
 					class="context-menu__item"
-					:disabled="!ready || !canWrite || isDead || hasEnded || isGone || notConnected !== null"
+					:disabled="!ready || !canWrite || !sessionStore.connected || isDead || hasEnded || isGone || notConnected !== null"
 					@click="pasteFromMenu"
 				>Paste</button>
 				<hr class="context-menu__divider" />
@@ -1787,6 +1788,7 @@ function openContextMenuWithKeyboard(): void {
 
 function closeContextMenu(focusTerminal = false): void {
 	contextMenuVisible.value = false;
+	contextSelection.value = '';
 	if (focusTerminal) terminal.value?.focus();
 }
 
@@ -1817,13 +1819,13 @@ function pasteFromMenu(): void {
 }
 
 function onSplitRight(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('split-right', chId);
 }
 
 function onSplitDown(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('split-down', chId);
 }
@@ -1852,14 +1854,14 @@ const mayStartRecording = computed(() => {
 });
 
 function onStartRecording(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) void recordings.start(chId);
 }
 
 /** The save dialog opens in this click, before any request. */
 function onStopRecording(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const rec = openRecording.value;
 	if (rec === undefined) return;
 	void recordings.save({ id: rec.recordingId, title: rec.title, startedAt: rec.startedAt }, true);
@@ -1923,7 +1925,7 @@ const mayUpload = computed(() => {
 
 /** "Upload files here…": the picker, to this terminal's directory. */
 function onUploadHere(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId === null) return;
 	void transfers.pickAndUpload('files', {
@@ -1941,26 +1943,26 @@ function onUploadCardDone(): void {
 
 /** "Files": the panel opens on this pane's terminal, with the keyboard in it (#836). */
 function onShowFiles(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) filesPanel.openFor(chId, { keyboard: true });
 }
 
 function onDetachPane(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('detach-pane', chId);
 }
 
 function onClosePane(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('close-pane', chId);
 }
 
 // Dismiss context menu on any outside click
 function onDocumentClick(): void {
-	contextMenuVisible.value = false;
+	closeContextMenu();
 }
 
 onMounted(() => document.addEventListener('click', onDocumentClick));
@@ -2373,7 +2375,11 @@ function onDragEnd(): void {
 	border: 1px solid var(--nt-tab-hover);
 	border-radius: 6px;
 	padding: 4px 0;
-	min-width: 140px;
+	box-sizing: border-box;
+	min-width: min(140px, 100%);
+	max-width: 100%;
+	max-height: 100%;
+	overflow: auto;
 	z-index: 100;
 	box-shadow: var(--nt-shadow);
 }
@@ -2388,6 +2394,7 @@ function onDragEnd(): void {
 	font-size: 12px;
 	font-family: inherit;
 	text-align: left;
+	overflow-wrap: anywhere;
 	cursor: pointer;
 	transition: background 0.1s;
 }

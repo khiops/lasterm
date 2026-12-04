@@ -8,6 +8,7 @@ import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import * as tauriCore from "@tauri-apps/api/core";
 import * as tauriEvent from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as tauriRuntime from "./utils/tauri-runtime.js";
 
 vi.mock("./services/ws-client.js", () =>
 	import("./App.doubles.fixture.js").then((m) => m.wsClientModule),
@@ -1795,6 +1796,24 @@ describe("each action of the shortcut table, on its chord", () => {
 		await click("Split Right", pane("P2") ?? document);
 
 		expect(splitAround("P2")).toEqual({ direction: "vertical", halves: [["P2"], ["empty"]] });
+	});
+
+	it("keeps a held Escape out of the terminal after its menu closes", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await oneTerminal();
+		const input = focusPane("P1");
+		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
+		const menu = document.querySelector(".context-menu");
+		expect(menu?.contains(document.activeElement)).toBe(true);
+
+		await press("Escape");
+		expect(document.querySelector(".context-menu")).toBeNull();
+		expect(document.activeElement).toBe(input);
+		expect((await press("Escape", { repeat: true })).defaultPrevented).toBe(true);
+
+		input.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
+		expect((await press("Escape")).defaultPrevented).toBe(false);
 	});
 
 	it("splits the tab's terminal from the tab's menu", async () => {

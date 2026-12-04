@@ -518,6 +518,9 @@ export const xtermModule = {
 		focus(): void {
 			this.textarea?.focus();
 		}
+		getSelection(): string {
+			return "";
+		}
 		blur(): void {
 			this.textarea?.blur();
 		}

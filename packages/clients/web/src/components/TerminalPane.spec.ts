@@ -5610,6 +5610,11 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(menu()).toBeNull();
 		expect(document.activeElement).toBe(terminal().textarea);
 		expect(inputs()).toEqual(["one\rtwo"]);
+
+		useSessionStore().connected = false;
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(entry("Paste")?.disabled).toBe(true);
 	});
 
 	it("sends a paste of several lines at once when its host says never ask", async () => {
@@ -5824,6 +5829,21 @@ describe("TerminalPane recording (#80)", () => {
 		expect(button("Stop recording and save…")).toBeUndefined();
 		button("Start recording")?.click();
 		expect(start).toHaveBeenCalledWith(T);
+	});
+
+	it("returns the desktop menu focus to the terminal when starting a recording", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await openLive({ setUp: () => useHostsStore().updateSessionStatus(HOST, "active") });
+		const start = vi.spyOn(useRecordingsStore(), "start").mockResolvedValue();
+		await menu();
+		const entry = button("Start recording");
+		entry?.focus();
+		expect(document.activeElement).toBe(entry);
+		entry?.click();
+		await settle();
+		expect(start).toHaveBeenCalledWith(T);
+		expect(document.activeElement).toBe(terminal().textarea);
 	});
 
 	it("shows REC and offers Stop on a recorded terminal", async () => {

@@ -41,6 +41,29 @@ export interface PendingPaste {
  */
 const PREVIEW_UNITS = 2 * 80 + 1;
 
+/** WebView2 returns focus after its clipboard permission prompt closes. */
+async function readClipboardText(stillCurrent: () => boolean): Promise<string> {
+	try {
+		return await navigator.clipboard.readText();
+	} catch (error) {
+		if (!(error instanceof DOMException) || error.name !== "NotAllowedError") throw error;
+		const permission = await navigator.permissions.query({
+			name: "clipboard-read" as PermissionName,
+		});
+		if (permission.state !== "granted") throw error;
+		if (!document.hasFocus()) {
+			const timeout = AbortSignal.timeout(600);
+			await new Promise<void>((resolve) => {
+				window.addEventListener("focus", () => resolve(), { once: true, signal: timeout });
+				timeout.addEventListener("abort", () => resolve(), { once: true });
+			});
+		}
+		if (!stillCurrent()) return "";
+		if (!document.hasFocus()) throw error;
+		return await navigator.clipboard.readText();
+	}
+}
+
 /** A paste in the form the pane's path sends it (#1012, #1014). */
 type PreparedPaste =
 	| { path: "stream"; bytes: Uint8Array }
@@ -385,9 +408,10 @@ export function useTerminal(
 		if (term === null || !canSendNow()) return;
 		dropPendingPaste();
 		const request = pasteRequest;
+		const stillCurrent = () => request === pasteRequest && terminal.value === term && canSendNow();
 		let text: string;
 		try {
-			text = await navigator.clipboard.readText();
+			text = await readClipboardText(stillCurrent);
 		} catch {
 			if (request === pasteRequest && terminal.value === term) {
 				useToastStore().show(
@@ -398,7 +422,7 @@ export function useTerminal(
 			return;
 		}
 		// An attach or another paste supersedes this read, even with the same channel ID.
-		if (request !== pasteRequest || terminal.value !== term || !canSendNow() || text === "") return;
+		if (!stillCurrent() || text === "") return;
 		receivePaste(term, text);
 	}
 
@@ -1021,6 +1045,8 @@ export function useTerminal(
 		const waiting = answeredBy(msg.channelId);
 		if (waiting.length === 0 || !stillWanted(waiting)) return;
 		const id = msg.channelId;
+		// The answer takes over even from a read that began while it was pending.
+		pasteRequest++;
 
 		// The xterm holds another terminal's output: this one gets a new one,
 		// before anything of it is written or sized, whatever the answer carries

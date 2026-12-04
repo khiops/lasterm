@@ -205,38 +205,58 @@ describe("a terminal whose input was dropped (#767)", () => {
 		expect(hub.listening("INPUT_DROPPED")).toBe(0);
 	});
 
-	it("discards a clipboard read from before the same terminal ID was rebound", async () => {
-		const { hub, pane } = paneOn("ch-1");
-		let resolveRead!: (value: string) => void;
-		const reading = new Promise<string>((resolve) => {
-			resolveRead = resolve;
-		});
-		const clipboard = vi.spyOn(navigator.clipboard, "readText");
-		try {
-			clipboard.mockReturnValueOnce(reading).mockResolvedValueOnce("new");
-			const oldPaste = pane.pasteFromClipboard();
-			expect(clipboard).toHaveBeenCalledOnce();
-			pane.attachChannel("ch-1", { adaptsInput: true });
-			resolveRead("old");
-			await oldPaste;
-			await pane.pasteFromClipboard();
-			expect(
-				vi
-					.mocked(hub.client.send)
-					.mock.calls.map(([message]) => message)
-					.filter(({ type }) => type === "INPUT"),
-			).toEqual([
-				{
-					type: "INPUT",
-					channelId: "ch-1",
-					data: new TextEncoder().encode("\u001b[200~new\u001b[201~"),
-				},
-			]);
-		} finally {
-			clipboard.mockRestore();
-			pane.dispose();
-		}
-	});
+	it.each(["before the attach request", "while awaiting its reply"])(
+		"discards a clipboard read started %s when the same terminal ID is rebound",
+		async (when) => {
+			const { hub, pane } = paneOn("ch-1");
+			let resolveRead!: (value: string) => void;
+			const reading = new Promise<string>((resolve) => {
+				resolveRead = resolve;
+			});
+			const clipboard = vi.spyOn(navigator.clipboard, "readText");
+			try {
+				clipboard.mockReturnValueOnce(reading).mockResolvedValueOnce("new");
+				const waiting =
+					when === "while awaiting its reply"
+						? pane.reattachChannel("ch-1", { preserveContent: true, replaceIfLive: true })
+						: null;
+				const oldPaste = pane.pasteFromClipboard();
+				expect(clipboard).toHaveBeenCalledOnce();
+				if (waiting === null) {
+					pane.attachChannel("ch-1", { adaptsInput: true });
+				} else {
+					hub.hear({
+						type: "ATTACH_OK",
+						channelId: "ch-1",
+						snapshot: null,
+						tail: [],
+						writeLockHolder: null,
+						cached: false,
+						adaptsInput: true,
+					});
+					await waiting;
+				}
+				resolveRead("old");
+				await oldPaste;
+				await pane.pasteFromClipboard();
+				expect(
+					vi
+						.mocked(hub.client.send)
+						.mock.calls.map(([message]) => message)
+						.filter(({ type }) => type === "INPUT"),
+				).toEqual([
+					{
+						type: "INPUT",
+						channelId: "ch-1",
+						data: new TextEncoder().encode("\u001b[200~new\u001b[201~"),
+					},
+				]);
+			} finally {
+				clipboard.mockRestore();
+				pane.dispose();
+			}
+		},
+	);
 });
 
 describe("one size per terminal (#831)", () => {

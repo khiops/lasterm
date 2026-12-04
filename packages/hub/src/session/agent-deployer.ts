@@ -1107,7 +1107,7 @@ export async function stageRecoveryAgent(
 	arch: HostArch | null,
 	options: DeployOptions,
 	path: string,
-): Promise<void> {
+): Promise<string> {
 	const checkedArch = arch ?? (await readRemoteSystem(client))?.parsed?.arch;
 	if (!checkedArch) throw new Error("Lasterm could not determine the remote Linux architecture.");
 	const local = await resolveLocalAgentBinary(
@@ -1123,7 +1123,7 @@ export async function stageRecoveryAgent(
 		if ((await getRemoteSha256(client, path, "linux")) !== sha) {
 			throw new Error("Lasterm could not verify the uploaded Linux agent.");
 		}
-		return;
+		return sha;
 	}
 	const selection = await selectRemoteAgentPath(client, "linux");
 	const source = selection.existing;
@@ -1143,6 +1143,7 @@ export async function stageRecoveryAgent(
 	const executable = await sshExec(client, `chmod 700 -- ${quotePosix(path)}`);
 	if (executable.exitCode !== 0)
 		throw new Error("Lasterm could not make the verified agent executable.");
+	return sha;
 }
 
 /**

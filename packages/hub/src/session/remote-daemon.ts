@@ -173,11 +173,13 @@ export async function reserveRecoveryPaths(
 ): Promise<RemoteDaemonPaths> {
 	const exec = await defaultExec(connectTimeoutMs);
 	const { dir } = await resolveRemoteDaemonPaths(conn, channel, exec);
-	const prefix = `${dir}/r-`;
+	const withinLimit = Buffer.byteLength(`${dir}/r-XXXXXX/agent.sock`) <= 107;
+	const parent = withinLimit ? dir : "/tmp";
+	const prefix = withinLimit ? `${dir}/r-` : `/tmp/lasterm-${channel}-r-`;
 	const result = await exec(
 		conn,
 		posixReplyCommand(
-			`(umask 077; mkdir -p ${quotePosix(dir)} && allocated=$(mktemp -d ${quotePosix(`${prefix}XXXXXX`)}) && printf %s "$allocated")`,
+			`(umask 077; mkdir -p ${quotePosix(parent)} && allocated=$(mktemp -d ${quotePosix(`${prefix}XXXXXX`)}) && printf %s "$allocated")`,
 		),
 	);
 	const allocated = result.exitCode === 0 ? posixAbsolutePath(result.stdout) : null;
@@ -195,6 +197,15 @@ export async function reserveRecoveryPaths(
 	return paths;
 }
 
+/** Discard an allocation that has never been passed to a daemon launch. */
+export async function releaseUnusedRecovery(conn: Client, paths: RemoteDaemonPaths): Promise<void> {
+	const exec = await defaultExec();
+	await exec(
+		conn,
+		`rm -f -- ${quotePosix(`${paths.dir}/lasterm-agent`)} && rmdir -- ${quotePosix(paths.dir)}`,
+	);
+}
+
 /** Quote for a POSIX shell. A Windows command goes through `windowsLaunchCommand`. */
 export function quotePosix(value: string): string {
 	if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value)) return value;
@@ -202,6 +213,7 @@ export function quotePosix(value: string): string {
 }
 
 export interface RemoteDaemonLaunch {
+	channel?: BuildChannel;
 	agentPath: string;
 	paths: RemoteDaemonPaths;
 	logLevel?: string;
@@ -343,7 +355,7 @@ export function remoteDaemonLaunchCommand(launch: RemoteDaemonLaunch): string {
 	// on unchanged. Set whole, word by word, rather than through an unquoted
 	// variable: zsh, a login shell the exec may well run in, does not split one.
 	const argv =
-		`set -- ${agent} --daemon --socket ${socket} --log-level ${level} --format ${format} ` +
+		`set -- ${agent} --daemon${daemonChannelSuffix(launch.channel)} --socket ${socket} --log-level ${level} --format ${format} ` +
 		`--idle-timeout ${idle} --log-files-kept ${kept}`;
 	// `$detach` is the shell's copy of DETACH_SCRIPT, set below.
 	const detachCall = `/bin/sh -c "$detach" lasterm-agent ${log} "$@"`;
@@ -418,8 +430,16 @@ export function describeRemoteDaemonPlacement(placement: RemoteDaemonPlacement):
  * holding ends here — that is the price of replacing it, and the only honest
  * way to pay it is to have said so first (#456).
  */
-export function remoteDaemonStopCommand(agentPath: string, paths: RemoteDaemonPaths): string {
-	return `${quotePosix(agentPath)} --stop --socket ${quotePosix(paths.socket)}`;
+export function remoteDaemonStopCommand(
+	agentPath: string,
+	paths: RemoteDaemonPaths,
+	channel?: BuildChannel,
+): string {
+	return `${quotePosix(agentPath)} --stop${daemonChannelSuffix(channel)} --socket ${quotePosix(paths.socket)}`;
+}
+
+function daemonChannelSuffix(channel?: BuildChannel): string {
+	return channel === "dev" ? " --channel dev" : "";
 }
 
 /**
@@ -1053,6 +1073,7 @@ export async function attachRemoteDaemon(
 			options.conn,
 			remoteDaemonLaunchCommand({
 				agentPath: options.agentPath,
+				channel,
 				paths,
 				...(options.logLevel !== undefined && { logLevel: options.logLevel }),
 				...(options.logFormat !== undefined && { logFormat: options.logFormat }),

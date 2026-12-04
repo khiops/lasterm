@@ -3,7 +3,6 @@ import { sshAddress, targetRoute } from "../ssh-route.js";
 import { remoteDaemonPaths } from "./remote-daemon.js";
 import {
 	hasLiveHostTerminals,
-	holdsSshDaemonTerminals,
 	type SessionMetaDAL,
 	type SessionState,
 	type SharedSessionContext,
@@ -39,14 +38,16 @@ export function selectSshDaemon(
 	const dal = ctx.metaDal;
 	const channel = buildChannel();
 	const saved = dal.sessions.sshDaemonEndpoint(host.id);
-	const here = saved?.route === sshDaemonRoute(dal, host) ? saved : undefined;
-	const hasLive = hasLiveHostTerminals(ctx, host.id);
-	const resumeHeld =
-		holdsSshDaemonTerminals(ctx, session) ||
+	const route = sshDaemonRoute(dal, host);
+	const here = saved?.route === route ? saved : undefined;
+	const mayHoldTerminals =
+		session?.sshTerminalsKept === true ||
 		(keepsDaemon &&
 			session?.sshTerminalsKept === undefined &&
-			hasLive &&
-			(channel === "dev" || intent === "host-action"));
+			(channel === "dev" ||
+				intent === "host-action" ||
+				(saved !== undefined && saved.recovering !== 0)));
+	const resumeHeld = mayHoldTerminals && hasLiveHostTerminals(ctx, host.id);
 	const isolated =
 		keepsDaemon &&
 		here !== undefined &&
@@ -56,9 +57,11 @@ export function selectSshDaemon(
 		return {
 			selection: {
 				channel: selected.channel,
+				route,
 				...(selected.dir.startsWith("/") && { paths: remoteDaemonPaths(selected.dir) }),
 				recovering: selected.recovering === 1,
 				isolated: selected.recovering !== 0,
+				...(selected.binarySha256 != null && { binarySha256: selected.binarySha256 }),
 				...(selected.recovering === 1 &&
 					selected.launchDeadline != null && {
 						launchDeadline: selected.launchDeadline,
@@ -71,7 +74,7 @@ export function selectSshDaemon(
 		};
 	}
 	return {
-		selection: { channel: resumeHeld && saved === undefined ? "release" : channel },
+		selection: { channel: resumeHeld && saved === undefined ? "release" : channel, route },
 		peer: resumeHeld ? session?.sshDaemonPeer : undefined,
 		reachOnly: resumeHeld,
 		resumeHeld,

@@ -40,6 +40,7 @@ import {
 	readRemoteSystem,
 	SFTP_PROBE_TIMEOUT_MS,
 	STALE_UPLOAD_MINUTES,
+	stageRecoveryAgent,
 	uploadAgentBinary,
 	verifiedRelayAgent,
 	WINDOWS_ARCH_COMMANDS,
@@ -3904,6 +3905,34 @@ describe("deploy + verify integration", () => {
 });
 
 // ---------- verifiedRelayAgent (#755) -----------------------------------------
+
+it("refuses a staged recovery copy whose SHA-256 differs from the approved agent", async () => {
+	const source = "/usr/local/bin/lasterm-agent";
+	const privatePath = "/home/user/.local/state/lasterm/r-AbC123/lasterm-agent";
+	const client = makeMockClient({
+		"which lasterm-agent": { stdout: `${source}\n`, stderr: "", exitCode: 0 },
+		[`sha256sum '${source}'`]: {
+			stdout: `${REMOTE_SHA_DIFFERENT}  ${source}\n`,
+			stderr: "",
+			exitCode: 0,
+		},
+		[`umask 077; cp -- ${source} ${privatePath}`]: { stdout: "", stderr: "", exitCode: 0 },
+		[`sha256sum '${privatePath}'`]: {
+			stdout: `${"0".repeat(64)}  ${privatePath}\n`,
+			stderr: "",
+			exitCode: 0,
+		},
+	});
+
+	await expect(
+		stageRecoveryAgent(
+			client,
+			"x64",
+			makeOptions({ pinnedSha256: REMOTE_SHA_DIFFERENT }),
+			privatePath,
+		),
+	).rejects.toThrow("could not verify the copied Linux agent");
+});
 
 describe("verifiedRelayAgent: the agent a daemon-only connection may relay through (#755)", () => {
 	const onPath = "/usr/local/bin/lasterm-agent";

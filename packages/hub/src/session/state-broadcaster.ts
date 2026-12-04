@@ -283,9 +283,6 @@ export class StateBroadcaster {
 		endReason?: ChannelEndReason,
 	): void {
 		const ch = this.ctx.channels.get(channelId);
-		if (ch) {
-			ch.status = status;
-		}
 		const reason =
 			status !== "dead"
 				? undefined
@@ -293,6 +290,7 @@ export class StateBroadcaster {
 		this.ctx.metaDal.updateChannelStatus(channelId, status, exitCode, reason);
 		// The id meta.db gave this end, or kept for an end told again (#932).
 		const endId = status === "dead" ? this.ctx.metaDal.getChannel(channelId)?.endId : undefined;
+		if (ch) ch.status = status;
 
 		const stateMsg: ChannelStateMessage = {
 			type: "CHANNEL_STATE",

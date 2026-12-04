@@ -1497,15 +1497,15 @@ absent from `channels` has ended, or is unknown.
 }
 
 // end_reason "killed": that terminal, or its session, was stopped on purpose.
-// end_reason "ssh_daemon_lost": the agent was absent and the replacement's
-// inventory did not contain the terminal. Keep the saved pane open and offer
-// manual actions, even when automatic close or restart is configured.
 //   - DELETE /api/channels/:id on a live channel (the UI's Kill), including one
 //     this hub run does not hold, which it marks dead with the reason directly;
 //   - DELETE /api/sessions/:id, for every terminal of that session;
 //   - DELETE /api/hosts/:id?force=true, for every terminal of that host (#910);
 //   - POST /api/channels/:id/restart on a live channel whose restart failed after
 //     ending its shell: that shell's exit is the terminal's end (§ 3.2, #1113).
+// end_reason "ssh_daemon_lost": the agent was absent and the replacement's
+// inventory did not contain the terminal. Keep the saved pane open and offer
+// manual actions, even when automatic close or restart is configured.
 // end_reason "stopped": it ended with its agent or its hub, which nobody aimed at it.
 //   - POST /api/hosts/:id/agent/replace, for each CHANNEL_EXIT the stopping agent
 //     sends while the hub stops it, and, once the stop is confirmed, for every other

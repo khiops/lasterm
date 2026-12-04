@@ -444,6 +444,13 @@ export class SessionManager {
 						void agent.close();
 						throw new Error("This host's agent is being stopped.");
 					}
+					if (agent instanceof SshAgent && agent.usedRemoteDaemon && agent.selectedDaemonRoute) {
+						const host = ctx.metaDal.getHost(hostId);
+						if (!host || sshDaemonRoute(ctx.metaDal, host) !== agent.selectedDaemonRoute) {
+							void agent.close();
+							throw new SshTargetChangedError();
+						}
+					}
 					const previous = agents.get(hostId);
 					if (previous && previous !== agent) this.sshPorts.release(hostId, previous);
 					agents.set(hostId, agent);
@@ -489,16 +496,24 @@ export class SessionManager {
 								if (host !== undefined) {
 									const route = sshDaemonRoute(ctx.metaDal, host);
 									const existing = ctx.metaDal.sessions.sshDaemonEndpoint(hostId);
+									const sameEndpoint =
+										existing?.route === route &&
+										existing.dir === agent.remoteDaemonPaths.dir &&
+										existing.channel === agent.remoteDaemonChannel;
 									ctx.metaDal.sessions.saveSshDaemonEndpoint(hostId, {
+										sessionId: session.id,
 										route,
 										...agent.authenticatedPeer,
 										channel: agent.remoteDaemonChannel,
 										dir: agent.remoteDaemonPaths.dir,
 										recovering:
-											agent.recoveringRemoteDaemon ||
-											(existing?.route === route && existing.recovering === 2)
+											agent.recoveringRemoteDaemon || (sameEndpoint && existing.recovering === 2)
 												? 2
 												: 0,
+										...(sameEndpoint &&
+											existing.binarySha256 != null && {
+												binarySha256: existing.binarySha256,
+											}),
 									});
 								}
 							}
@@ -1222,6 +1237,9 @@ export class SessionManager {
 		}
 
 		if (!hostId) {
+			if (recorded) {
+				this.ctx.metaDal.sessions.forgetSshDaemonSession(recorded.hostId, sessionId);
+			}
 			this.ctx.metaDal.updateSessionStatus(sessionId, "closed");
 			return "closed";
 		}
@@ -1261,6 +1279,7 @@ export class SessionManager {
 			}
 		}
 		this.lifecycle.closeSession(hostId, sessionId, "killed");
+		this.ctx.metaDal.sessions.forgetSshDaemonSession(hostId, sessionId);
 		// A daemon older than this hub, which now holds nothing of it, is
 		// stopped rather than left running with nothing to do (#805); the next
 		// terminal there starts the current one. A remote daemon whose list
@@ -3271,6 +3290,7 @@ export class SessionManager {
 				stopped = (await this.runDaemonStopCommand(hostId, agent)).kind === "stopped";
 			}
 			if (this.isQuitting()) return error(409, "HUB_QUITTING", "The hub is quitting.");
+			if (stopped) this.ctx.metaDal.sessions.forgetSshDaemonEndpoint(hostId);
 			let updated: Host | undefined;
 			try {
 				updated = this.ctx.metaDal.updateHost(hostId, { sshRemoteDaemon: false });
@@ -3410,7 +3430,11 @@ export class SessionManager {
 		if (agent.remoteOs === "windows")
 			return windowsDaemonStopCommand(remotePath, agent.remoteDaemonChannel);
 		if (agent.remoteDaemonPaths !== undefined)
-			return remoteDaemonStopCommand(remotePath, agent.remoteDaemonPaths);
+			return remoteDaemonStopCommand(
+				remotePath,
+				agent.remoteDaemonPaths,
+				agent.remoteDaemonChannel,
+			);
 		if (buildChannel() === "dev") return null;
 		const resolved = await agent.execOnHost(REMOTE_STATE_DIR_COMMAND);
 		const stateDir = resolved.exitCode === 0 ? posixAbsolutePath(resolved.stdout) : null;
@@ -3447,8 +3471,10 @@ export class SessionManager {
 		if (this.ctx.agents.get(hostId) !== agent || this.isQuitting()) return { kind: "not_run" };
 		let stopCommand: string | null;
 		try {
-			const remotePath = agent.remoteAgentPath ?? (await agent.verifiedDaemonControlBinary());
-			if (remotePath === null) return { kind: "unknown_path" };
+			const remotePath =
+				agent.remoteAgentPath ??
+				(agent.remoteDaemonPaths !== undefined ? await agent.verifiedDaemonControlBinary() : null);
+			if (typeof remotePath !== "string") return { kind: "unknown_path" };
 			stopCommand = await this.daemonStopCommand(agent, remotePath);
 		} catch {
 			return { kind: "not_run" };
@@ -5035,13 +5061,17 @@ export class SessionManager {
 			!daemonOnly &&
 			explicitlyConnecting &&
 			!changed &&
-			(expectedDaemonPeer !== undefined || storedFingerprint !== null) &&
+			expectedDaemonPeer !== undefined &&
+			selection.paths !== undefined &&
 			route.kind === "direct" &&
 			keepsDaemon;
 		if (recover) {
-			selection.beginRecovery = (paths, peer, launchDeadline) => {
+			selection.beginRecovery = (paths, peer, launchDeadline, binarySha256) => {
 				signal?.throwIfAborted();
-				if (peer.fingerprint !== (expectedDaemonPeer?.fingerprint ?? storedFingerprint)) {
+				if (
+					peer.fingerprint !== expectedDaemonPeer.fingerprint ||
+					peer.username !== expectedDaemonPeer.username
+				) {
 					hostChanged();
 				}
 				if (
@@ -5051,12 +5081,14 @@ export class SessionManager {
 				)
 					hostChanged();
 				this.ctx.metaDal.sessions.saveSshDaemonEndpoint(hostId, {
+					sessionId,
 					route: sshDaemonRoute(this.ctx.metaDal, host),
 					...peer,
 					channel: buildChannel(),
 					dir: paths.dir,
 					recovering: 1,
 					launchDeadline,
+					binarySha256,
 				});
 			};
 		}

@@ -30,6 +30,7 @@ import {
 	type DeployResult,
 	deployAgentIfNeeded,
 	detectRemoteOsArch,
+	getRemoteSha256,
 	type OsDetectResult,
 	probeSftp,
 	type RelayAgent,
@@ -63,6 +64,7 @@ import {
 	type RemoteDaemonPaths,
 	RemoteDaemonUnavailable,
 	relayCommand,
+	releaseUnusedRecovery,
 	reserveRecoveryPaths,
 	SOCKET_FORWARDING_REFUSED_MESSAGE,
 } from "./remote-daemon.js";
@@ -422,19 +424,30 @@ export class SshTcpOpenError extends Error {
 
 export interface SshDaemonSelection {
 	channel: BuildChannel;
+	route: string;
 	paths?: RemoteDaemonPaths;
 	recovering?: boolean;
 	isolated?: boolean;
 	expectedFingerprint?: string;
 	launchDeadline?: number;
+	binarySha256?: string;
 	/** Recheck the acquisition and write the pending endpoint before remote launch. */
-	beginRecovery?: (paths: RemoteDaemonPaths, peer: SshDaemonPeer, launchDeadline: number) => void;
+	beginRecovery?: (
+		paths: RemoteDaemonPaths,
+		peer: SshDaemonPeer,
+		launchDeadline: number,
+		binarySha256: string,
+	) => void;
 }
 
 export class SshAgent extends AgentConnection {
 	remoteDaemonPaths: RemoteDaemonPaths | undefined;
 	remoteDaemonChannel: BuildChannel = buildChannel();
 	recoveringRemoteDaemon = false;
+
+	get selectedDaemonRoute(): string | undefined {
+		return this.daemonSelection?.route;
+	}
 
 	get sharesLegacyDaemon(): boolean {
 		return (
@@ -577,12 +590,7 @@ export class SshAgent extends AgentConnection {
 			const options = this.deployOptions;
 			if (options === undefined)
 				throw new RelayFailed("this hub cannot check the agent on this host");
-			checked ??= verifiedRelayAgent(
-				client,
-				{ os, arch },
-				toDeployOptions(options, this.host, hostname),
-				this.askAboutRelayBinary,
-			);
+			checked ??= this.checkDaemonBinary(client, os, arch, hostname, this.askAboutRelayBinary);
 			let agent: RelayAgent;
 			try {
 				agent = await checked;
@@ -609,6 +617,31 @@ export class SshAgent extends AgentConnection {
 				throw err;
 			}
 		};
+	}
+
+	private async checkDaemonBinary(
+		client: Client,
+		os: HostOs | null,
+		arch: HostArch | null,
+		hostname: string,
+		ask = false,
+	): Promise<RelayAgent> {
+		const selection = this.daemonSelection;
+		if (os === "linux" && selection?.paths && selection.binarySha256) {
+			const path = `${selection.paths.dir}/lasterm-agent`;
+			return (await getRemoteSha256(client, path, os)) === selection.binarySha256
+				? { kind: "verified", path, localCopy: true }
+				: { kind: "refused", reason: "the isolated agent binary could not be verified" };
+		}
+		const options = this.deployOptions;
+		if (!options)
+			return { kind: "refused", reason: "this hub cannot check the agent on this host" };
+		return verifiedRelayAgent(
+			client,
+			{ os, arch },
+			toDeployOptions(options, this.host, hostname),
+			ask,
+		);
 	}
 
 	private async reachRemoteDaemon(
@@ -652,48 +685,59 @@ export class SshAgent extends AgentConnection {
 				options.connectTimeoutMs,
 			);
 			const binary = `${paths.dir}/lasterm-agent`;
-			await stageRecoveryAgent(
-				options.conn,
-				arch,
-				toDeployOptions(deploy, this.host, hostname),
-				binary,
-			);
-			signal?.throwIfAborted();
+			let dispatched = false;
 			try {
-				// Confirm on the exact endpoint with a checked binary. If a daemon
-				// answered in the meantime, keep using that daemon.
-				const stream = await openRelay(
+				const binarySha256 = await stageRecoveryAgent(
 					options.conn,
-					relayCommand(binary, error.paths.socket, "linux", 0),
-					true,
+					arch,
+					toDeployOptions(deploy, this.host, hostname),
+					binary,
 				);
-				return {
-					stream,
-					paths: error.paths,
-					started: false,
-					placement: null,
-					reachedThrough: "relay",
-					refusalProven: false,
-				};
-			} catch (probeError) {
-				if (!(probeError instanceof NothingListens)) throw probeError;
+				signal?.throwIfAborted();
+				try {
+					// Confirm on the exact endpoint with a checked binary. If a daemon
+					// answered in the meantime, keep using that daemon.
+					const stream = await openRelay(
+						options.conn,
+						relayCommand(binary, error.paths.socket, "linux", 0),
+						true,
+					);
+					return {
+						stream,
+						paths: error.paths,
+						started: false,
+						placement: null,
+						reachedThrough: "relay",
+						refusalProven: false,
+					};
+				} catch (probeError) {
+					if (!(probeError instanceof NothingListens)) throw probeError;
+				}
+				signal?.throwIfAborted();
+				const { relay: _legacyRelay, ...recoveryOptions } = options;
+				return await attachRemoteDaemon({
+					...recoveryOptions,
+					paths,
+					channel: recoveryChannel,
+					agentPath: binary,
+					launch: true,
+					beforeLaunch: () => {
+						signal?.throwIfAborted();
+						begin(
+							paths,
+							peer,
+							Date.now() + (options.connectTimeoutMs ?? TRANSPORT_TIMEOUT_MS),
+							binarySha256,
+						);
+						dispatched = true;
+						this.remoteDaemonChannel = recoveryChannel;
+						this.recoveringRemoteDaemon = true;
+						this.remoteAgentPath = binary;
+					},
+				});
+			} finally {
+				if (!dispatched) await releaseUnusedRecovery(options.conn, paths).catch(() => undefined);
 			}
-			signal?.throwIfAborted();
-			const { relay: _legacyRelay, ...recoveryOptions } = options;
-			return await attachRemoteDaemon({
-				...recoveryOptions,
-				paths,
-				channel: recoveryChannel,
-				agentPath: binary,
-				launch: true,
-				beforeLaunch: () => {
-					signal?.throwIfAborted();
-					begin(paths, peer, Date.now() + (options.connectTimeoutMs ?? TRANSPORT_TIMEOUT_MS));
-					this.remoteDaemonChannel = recoveryChannel;
-					this.recoveringRemoteDaemon = true;
-					this.remoteAgentPath = binary;
-				},
-			});
 		}
 	}
 
@@ -1436,10 +1480,11 @@ export class SshAgent extends AgentConnection {
 	async verifiedDaemonControlBinary(): Promise<string | null> {
 		if (!this.client || !this.deployOptions) return null;
 		const { hostname } = parseSshHost(this.host.sshHost ?? this.host.label);
-		const checked = await verifiedRelayAgent(
+		const checked = await this.checkDaemonBinary(
 			this.client,
-			{ os: this.remoteOs, arch: this.host.arch },
-			toDeployOptions(this.deployOptions, this.host, hostname),
+			this.remoteOs,
+			this.host.arch,
+			hostname,
 		);
 		return checked.kind === "verified" ? checked.path : null;
 	}

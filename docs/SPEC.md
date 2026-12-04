@@ -142,7 +142,9 @@ table and requires the verified Linux relay's start and absence markers with exi
 private socket and saves that endpoint for subsequent connections. After the new daemon completes
 its inventory, the old terminal panels show their saved output and stay open. Opening a terminal
 starts a new shell. An inconclusive probe or a temporary connection failure leaves the retained
-session alone. See [the SSH server notes](SSH_SERVER.md).
+session alone. Recovery requires the saved endpoint and its authenticated SSH account. Old
+sessions without that association can resume a reachable daemon and keep their saved output if it
+is unavailable. See [the SSH server notes](SSH_SERVER.md).
 
 **A Windows host (#755).** Its daemon listens on the account's default named pipe, `\\.\pipe\lasterm-agent-<USERNAME>`, which no SSH channel carries: the hub reaches it through the relay alone (below), with no `--socket` on either side, both resolving the pipe by the same function, and reads no socket table. The relay finding nothing is the only thing that launches one: `lasterm-agent --daemon --detach --idle-timeout 1800 …`, run through the PowerShell launch the hub uses for every Windows command (#714). Win32-OpenSSH puts each session's processes in a job that kills them when the session ends; `--detach` starts the daemon again broken away from it (`CREATE_BREAKAWAY_FROM_JOB`, detached, the null device as stdio), says `lasterm-detach: started` on stderr, and exits. A job that forbids breaking away gives `lasterm-detach: breakaway-refused` and a plain line (exit 5): the connection then runs its agent on stdio, its terminals end with it, and the host's status carries that line as `remote_daemon_unavailable` (PROTOCOL.md § 4.7) while that connection lasts. Any other outcome, `failed <text>` or no marker whatever the exit status, fails the connection, naming `%LOCALAPPDATA%\lasterm\logs`. The daemon logs there and honours its idle timeout as on POSIX. Stop keeping and Replace send it STOP as on POSIX; where that cannot be sent, their out-of-band `lasterm-agent --stop` needs no state directory to resolve.
 

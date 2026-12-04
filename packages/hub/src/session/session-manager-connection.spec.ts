@@ -80,7 +80,7 @@ vi.mock("./agent-deployer.js", async (importOriginal) => ({
 		os: null,
 		arch: null,
 	}),
-	stageRecoveryAgent: vi.fn().mockResolvedValue(undefined),
+	stageRecoveryAgent: vi.fn().mockResolvedValue("a".repeat(64)),
 }));
 
 function rsaPem(): string {
@@ -4617,6 +4617,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 	): Promise<void> {
 		const route = routeOf(h, h.host);
 		h.ctx.metaDal.updateHostFingerprint(h.host.id, otherFingerprint(), route);
+		const connections = h.remote.connections;
 		const now = Date.now();
 		let elapsed = 0;
 		const clock = vi.spyOn(Date, "now").mockImplementation(() => now + elapsed);
@@ -4630,7 +4631,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			await until(
 				"the reconnect dial fails and the hub stops trying",
 				() =>
-					h.remote.connections === 2 &&
+					h.remote.connections === connections + 1 &&
 					!h.ctx.reconnectTimers.has(h.host.id) &&
 					!h.ctx.reconnectAbortControllers.has(h.host.id),
 			);
@@ -4804,10 +4805,30 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(h.remote.destroys).toEqual([]);
 			expect(h.remote.spawns).toBe(1);
 			expect(agentOf(h)?.remoteDaemonPaths?.socket).toMatch(/\/r-AbC123\/agent\.sock$/);
+			expect(startingCommands(h)).toContainEqual(
+				expect.stringContaining(
+					"/home/pi/.local/state/lasterm/r-AbC123/lasterm-agent --daemon --socket /home/pi/.local/state/lasterm/r-AbC123/agent.sock",
+				),
+			);
 			const fresh = await spawnFromWindow(h, generateId());
 			expect(fresh).not.toBeNull();
 			expect(fresh).not.toBe(original);
 			expect(h.remote.spawns).toBe(2);
+			if (action === "reconnect" && fresh !== null) {
+				h.remote.held = [fresh];
+				await expireAfterRejectedReconnect(h);
+				await h.sm.startup();
+				await expect(spawnFromWindow(h, generateId())).resolves.not.toBeNull();
+				expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+					"/home/pi/.local/state/lasterm/r-AbC123/agent.sock",
+				);
+				expect(h.metaDal.getChannel(fresh)?.status).toBe("live");
+				expect(h.remote.daemonLaunches).toBe(1);
+				const sessionId = sessionOf(h)?.id;
+				if (sessionId === undefined) throw new Error("no recovered session");
+				await expect(h.sm.closeSession(sessionId)).resolves.toBe("closed");
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toBeUndefined();
+			}
 		},
 	);
 
@@ -4881,8 +4902,68 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		);
 		expect(h.remote.daemonLaunches).toBe(0);
 		expect(h.remote.destroys).toEqual([]);
-		expect(h.metaDal.getChannel(channelId)?.status).not.toBe("dead");
+		expect(h.metaDal.getChannel(channelId)).toMatchObject({ status: "live" });
 		expectSavedOutput(h, channelId, recordingId);
+	});
+
+	it("keeps history when a pre-upgrade pane has no established account and endpoint (#1282)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!channelId) throw new Error("no old terminal");
+		await saveTerminalOutput(h, channelId);
+		await expireAfterRejectedReconnect(h);
+		h.metaDal.sessions.forgetSshDaemonEndpoint(h.host.id);
+		h.metaDal.updateHost(h.host.id, { sshUser: "other-account" });
+		await h.sm.startup();
+		h.remote.daemonSocket = "silent";
+		h.remote.recoveryRelayExit = 3;
+		expect((await h.hostAction("connect")).statusCode).toBe(202);
+		await until("the unbound old daemon is left alone", () =>
+			errorsHeard(h).some((error) => error.code === "NO_AGENT_RUNNING"),
+		);
+		expect(h.metaDal.getChannel(channelId)).toMatchObject({ status: "orphan" });
+		expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toBeUndefined();
+		expect(h.remote.daemonLaunches).toBe(0);
+		expect(h.remote.destroys).toEqual([]);
+	});
+
+	it("keeps cached output when saving recovery fails and retries the same daemon (#1282)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+		if (!channelId) throw new Error("no old terminal");
+		await saveTerminalOutput(h, channelId);
+		await expireAfterRejectedReconnect(h);
+		h.remote.daemonSocket = "silent";
+		h.remote.recoveryRelayExit = 3;
+		const update = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+		const write = vi
+			.spyOn(h.ctx.metaDal, "updateChannelStatus")
+			.mockImplementation((id, status, exitCode, reason) => {
+				if (reason === "ssh_daemon_lost") throw new Error("could not write history");
+				update(id, status, exitCode, reason);
+			});
+		try {
+			expect((await h.hostAction("reconnect")).statusCode).toBe(202);
+			await until(
+				"the pending daemon does not publish on failed history write",
+				() => h.remote.daemonLaunches === 1 && !h.ctx.acquisitions.has(h.host.id),
+			);
+			expect(h.ctx.channels.get(channelId)).toMatchObject({ status: "live" });
+			expect(h.metaDal.getChannel(channelId)).toMatchObject({ status: "live" });
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({ recovering: 1 });
+		} finally {
+			write.mockRestore();
+		}
+		expect((await h.hostAction("reconnect")).statusCode).toBe(202);
+		await until(
+			"the historical ending is durable",
+			() =>
+				agentOf(h) !== undefined &&
+				h.metaDal.getChannel(channelId)?.endReason === "ssh_daemon_lost",
+		);
+		expect(h.remote.daemonLaunches).toBe(1);
 	});
 
 	it.each([

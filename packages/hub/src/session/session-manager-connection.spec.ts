@@ -4822,8 +4822,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		h.remote.recoveryRelayExit = 1;
 		expect((await h.hostAction("reconnect")).statusCode).toBe(202);
 		await until("the relay's incomplete proof was refused", () =>
-			errorsHeard(h).some((error) =>
-				error.message.includes("the relay did not confirm the daemon's absence"),
+			errorsHeard(h).some(
+				(error) =>
+					error.message?.includes("the relay did not confirm the daemon's absence") === true,
 			),
 		);
 		expect(h.remote.daemonLaunches).toBe(0);

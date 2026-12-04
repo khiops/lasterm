@@ -221,13 +221,14 @@
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
 			@mouseleave="closePointerContextMenu"
 			@focusout="onContextMenuFocusOut"
+			@contextmenu.stop.prevent
 			@keydown.esc.stop.prevent="closeContextMenu(true)"
 		>
 			<template v-if="windowsDesktop">
 				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">Copy</button>
 				<button
 					class="context-menu__item"
-					:disabled="!ready || !canWrite || !sessionStore.connected || isDead || hasEnded || isGone || notConnected !== null"
+					:disabled="!menuPasteAvailable"
 					@click="pasteFromMenu"
 				>Paste</button>
 				<hr class="context-menu__divider" />
@@ -691,7 +692,7 @@ const isDirectProcess = computed(() => {
 const isGone = ref(false);
 
 /** A Reconnect or a Restart is already asking for this terminal. */
-let reattaching = false;
+const reattaching = ref(false);
 
 /**
  * The last attach reached the terminal itself, and nothing since says it ended.
@@ -932,8 +933,8 @@ async function attachAndCover(
  */
 async function onReconnect(): Promise<void> {
 	const chId = effectiveChannelId.value;
-	if (chId === null || reattaching) return;
-	reattaching = true;
+	if (chId === null || reattaching.value) return;
+	reattaching.value = true;
 	try {
 		// Over a screen that stopped following the terminal, the live answer
 		// replaces it: it holds what the terminal printed meanwhile (#1010).
@@ -941,7 +942,7 @@ async function onReconnect(): Promise<void> {
 	} catch {
 		// Still unreachable. The banner is already saying so.
 	} finally {
-		reattaching = false;
+		reattaching.value = false;
 	}
 }
 
@@ -1106,6 +1107,11 @@ const cover = computed(() =>
 		// (#980).
 		detached: !holdsSpawn.value && (isDetached.value || hostDisconnectedByUser.value),
 	}),
+);
+
+const menuPasteAvailable = computed(() =>
+	ready.value && canWrite.value && sessionStore.connected &&
+	!reattaching.value && !isDead.value && cover.value === null && notConnected.value === null,
 );
 
 /** Why the last attempt to bring this terminal back failed, if it did. */
@@ -1529,7 +1535,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 	hasEnded.value = false;
 	// The end it saw was the previous run's (#929): see the status watcher.
 	if (endSeenLiveOf === chId) endSeenLiveOf = null;
-	reattaching = true;
+	reattaching.value = true;
 	let result: AttachResult | null;
 	try {
 		result = await attachAndCover(chId, { preserveContent: true });
@@ -1539,7 +1545,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 		error.value = err instanceof Error ? err.message : String(err);
 		return;
 	} finally {
-		reattaching = false;
+		reattaching.value = false;
 	}
 	// Ended again at once, gone, or no longer this pane's: the answer is
 	// already what covers it.
@@ -1772,12 +1778,15 @@ function openContextMenu(x: number, y: number, keyboard = false): void {
 	contextMenuX.value = x - bounds.left;
 	contextMenuY.value = y - bounds.top;
 	contextMenuVisible.value = true;
-	void nextTick(() => {
+	void nextTick(async () => {
 		const menu = contextMenu.value;
 		if (!menu) return;
 		contextMenuX.value = Math.max(0, Math.min(contextMenuX.value, bounds.width - menu.offsetWidth));
 		contextMenuY.value = Math.max(0, Math.min(contextMenuY.value, bounds.height - menu.offsetHeight));
-		if (windowsDesktop || keyboard) menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+		await nextTick();
+		if ((windowsDesktop || keyboard) && contextMenu.value === menu) {
+			menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+		}
 	});
 }
 
@@ -1789,7 +1798,7 @@ function openContextMenuWithKeyboard(): void {
 function closeContextMenu(focusTerminal = false): void {
 	contextMenuVisible.value = false;
 	contextSelection.value = '';
-	if (focusTerminal) terminal.value?.focus();
+	if (focusTerminal) focusPaneKeyboard();
 }
 
 function closePointerContextMenu(): void {
@@ -1797,7 +1806,8 @@ function closePointerContextMenu(): void {
 }
 
 function onContextMenuFocusOut(event: FocusEvent): void {
-	if (contextMenuKeyboard && !(event.relatedTarget instanceof Node && contextMenu.value?.contains(event.relatedTarget))) {
+	if ((windowsDesktop || contextMenuKeyboard) &&
+		!(event.relatedTarget instanceof Node && contextMenu.value?.contains(event.relatedTarget))) {
 		closeContextMenu();
 	}
 }
@@ -1815,7 +1825,7 @@ async function copyFromMenu(): Promise<void> {
 
 function pasteFromMenu(): void {
 	closeContextMenu(true);
-	void pasteFromClipboard();
+	void pasteFromClipboard(() => menuPasteAvailable.value);
 }
 
 function onSplitRight(): void {

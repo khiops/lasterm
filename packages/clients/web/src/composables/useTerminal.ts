@@ -403,12 +403,14 @@ export function useTerminal(
 		if (prepared !== null) sendPreparedPaste(term, prepared);
 	}
 
-	async function pasteFromClipboard(): Promise<void> {
+	async function pasteFromClipboard(isAvailable?: () => boolean): Promise<void> {
 		const term = terminal.value;
-		if (term === null || !canSendNow()) return;
+		const canPasteNow = () =>
+			canSendNow() && pendingAttaches.length === 0 && (isAvailable?.() ?? true);
+		if (term === null || !canPasteNow()) return;
 		dropPendingPaste();
 		const request = pasteRequest;
-		const stillCurrent = () => request === pasteRequest && terminal.value === term && canSendNow();
+		const stillCurrent = () => request === pasteRequest && terminal.value === term && canPasteNow();
 		let text: string;
 		try {
 			text = await readClipboardText(stillCurrent);

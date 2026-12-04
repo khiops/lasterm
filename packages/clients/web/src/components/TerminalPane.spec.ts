@@ -4317,6 +4317,20 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 		);
 	});
 
+	it("disables menu paste when the user disconnects the terminal's host", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await openLive({ setUp: writer });
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(button("Paste")).toHaveProperty("disabled", false);
+
+		useHostsStore().setDisconnectedByUser([HOST]);
+		await settle();
+		expect(banner()).not.toBeNull();
+		expect(button("Paste")).toHaveProperty("disabled", true);
+	});
+
 	it("connects that host on its Reconnect without reauthorizing forwarding, before attaching", async () => {
 		await openLive();
 		useHostsStore().setDisconnectedByUser([HOST]);
@@ -5615,6 +5629,36 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
 		await settle();
 		expect(entry("Paste")?.disabled).toBe(true);
+
+		terminal().textarea.dispatchEvent(
+			new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		const outside = document.createElement("button");
+		root.append(outside);
+		outside.focus();
+		await settle();
+		expect(menu()).toBeNull();
+	});
+
+	it("returns the menu keyboard to the open paste confirmation", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await asked();
+		const card = pasteCard();
+		expect(card).not.toBeNull();
+		card?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		const menu = root.querySelector(".context-menu");
+		expect(menu?.contains(document.activeElement)).toBe(true);
+		document.activeElement?.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+		);
+		await settle();
+		expect(card?.contains(document.activeElement)).toBe(true);
+		expect(root.querySelector(".context-menu")).toBeNull();
+		expect(inputs()).toEqual([]);
 	});
 
 	it("sends a paste of several lines at once when its host says never ask", async () => {

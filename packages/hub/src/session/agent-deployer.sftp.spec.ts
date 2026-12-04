@@ -81,7 +81,7 @@ describe.skipIf(process.platform !== "linux")("POSIX deployment with shell start
 		(home) => ({
 			sftp: false,
 			prelude: "loading fzf/alt_c\nloading fzf/completion ",
-			rewriteStdout: (stdout) => Buffer.concat([stdout, Buffer.from("\nFreeBSD amd64\n")]),
+			rewriteStdout: (stdout) => Buffer.concat([stdout, Buffer.from("\nDarwin arm64\n")]),
 			allowExec: (command) => {
 				if (command.includes('test -x "/')) return false;
 				return (
@@ -158,9 +158,12 @@ describe.skipIf(process.platform !== "linux")("POSIX deployment with shell start
 			open,
 		});
 		const socket = join(state.home, ".local/state/lasterm/agent.sock");
-		expect(attachment.paths.socket).toBe(socket);
-		expect(open).toHaveBeenCalledWith(connected(), socket);
-		attachment.stream.destroy();
+		try {
+			expect(attachment.paths.socket).toBe(socket);
+			expect(open).toHaveBeenCalledWith(connected(), socket);
+		} finally {
+			attachment.stream.destroy();
+		}
 	});
 });
 

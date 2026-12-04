@@ -124,7 +124,10 @@ vi.mock("../session/ssh-agent.js", async (importOriginal) => {
 		});
 		execOnHost = vi.fn(async (command: string) =>
 			command === REMOTE_STATE_DIR_COMMAND
-				? { stdout: fixturePosixReply("/home/pi/.local/state/lasterm"), exitCode: 0 }
+				? {
+						stdout: fixturePosixReply("/home/pi/.local/state/lasterm", "loading fzf "),
+						exitCode: 0,
+					}
 				: { stdout: "", exitCode: 0 },
 		);
 		close = vi.fn(async () => {

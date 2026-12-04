@@ -644,6 +644,7 @@ function makeAgentNotFoundClient(sftp: SFTPWrapper): SshClient {
 	};
 	return makeMockClient(
 		{
+			"uname -sm": { stdout: "Linux x86_64\n", stderr: "", exitCode: 0 },
 			"which lasterm-agent": { stdout: "", stderr: "", exitCode: 1 },
 			'test -x "$HOME/.local/bin/lasterm-agent" && echo "$HOME/.local/bin/lasterm-agent"': {
 				stdout: "",
@@ -895,9 +896,19 @@ describe("detectRemoteOsArch", () => {
 		);
 	});
 
-	it("still tries Windows after a successful but unmapped uname reply", async () => {
+	it.each([
+		["an unmapped reply", { stdout: "MINGW64_NT x86_64\n", stderr: "", exitCode: 0 }],
+		[
+			"an incomplete reply",
+			{ stdout: "Linux x86_64\n", stderr: "", exitCode: 0, frame: "incomplete" },
+		],
+		[
+			"a complete reply with an unsuccessful status",
+			{ stdout: "Linux x86_64\n", stderr: "", exitCode: 1, frame: "complete" },
+		],
+	] as const)("still tries Windows after %s from uname", async (_case, uname) => {
 		const client = makeMockClient({
-			"uname -sm": { stdout: "MINGW64_NT x86_64\n", stderr: "", exitCode: 0 },
+			"uname -sm": uname,
 			[ECHO_ARCH]: { stdout: reply("AMD64"), stderr: "", exitCode: 0 },
 		});
 		expect(await readRemoteSystem(client)).toEqual({
@@ -1739,7 +1750,7 @@ describe("uploadAgentBinary over the SSH command channel (#722)", () => {
 		expect(temp).toMatch(/^\/home\/u\/\.local\/bin\/\.lasterm-agent\.[0-9a-f]{16}\.partial$/);
 		expect(sent.map((command) => fixturePosixCommand(command) ?? command)).toEqual([
 			expect.stringMatching(/^find \/home\/u\/\.local\/bin -maxdepth 1 /),
-			fixturePosixCommand(posixUploadCommand(temp)),
+			expect.stringContaining(`cat > ${temp} && wc -c < ${temp}`),
 			`sha256sum '${temp}'`,
 			`chmod 755 -- ${temp}`,
 			`test ! -d ${target} && mv -f -- ${temp} ${target}`,
@@ -1974,6 +1985,7 @@ describe("uploadAgentBinary over the SSH command channel (#722)", () => {
 
 	it.each([
 		"count has no closing delimiter",
+		"count command fails",
 		"digest has no closing delimiter",
 		"digest command fails",
 	] as const)("leaves the installed agent unchanged when the temporary %s", async (failure) => {
@@ -1984,22 +1996,28 @@ describe("uploadAgentBinary over the SSH command channel (#722)", () => {
 			(command) => {
 				const result = remote.onExec(command);
 				if (!command.startsWith("sha256sum ")) return result;
-				return failure === "digest command fails"
-					? { ...result, exitCode: 1, frame: "complete" }
-					: { ...result, frame: "incomplete" };
+				if (failure === "digest command fails")
+					return { ...result, exitCode: 1, frame: "complete" };
+				if (failure === "digest has no closing delimiter")
+					return { ...result, frame: "incomplete" };
+				return result;
 			},
 			(command, input) => {
 				const result = remote.onUpload(command, input);
-				return failure === "count has no closing delimiter"
-					? { ...result, frame: "incomplete" }
-					: result;
+				if (failure === "count command fails") return { ...result, exitCode: 1, frame: "complete" };
+				if (failure === "count has no closing delimiter") return { ...result, frame: "incomplete" };
+				return result;
 			},
 		);
 
+		const message = {
+			"count has no closing delimiter": "did not say how many bytes",
+			"count command fails": "exit 1",
+			"digest has no closing delimiter": "could not be computed",
+			"digest command fails": "could not be computed",
+		}[failure];
 		await expect(uploadAgentBinary(client, agent.path, target, "linux", refused)).rejects.toThrow(
-			failure === "count has no closing delimiter"
-				? "did not say how many bytes"
-				: "could not be computed",
+			message,
 		);
 		expect([...files.keys()]).toEqual([target]);
 		expect(files.get(target)?.bytes).toEqual(Buffer.from("old agent"));
@@ -3048,7 +3066,7 @@ describe("deployAgentIfNeeded — agent already present", () => {
 
 		const error = await deployAgentIfNeeded(
 			client,
-			{ os: "linux", arch: "x64" },
+			{ os: null, arch: null },
 			makeOptions({
 				detectSea: () => true,
 				fetchAgentBinary: fetcher,
@@ -3280,26 +3298,48 @@ describe("deployAgentIfNeeded — agent already present", () => {
 		[
 			"discovery replies without a complete frame",
 			"which lasterm-agent",
-			"/home/user/.local/bin/lasterm-agent",
-			true,
+			{ stdout: "/home/user/.local/bin/lasterm-agent", exitCode: 0, frame: "incomplete" },
+			"path of its existing agent",
+		],
+		[
+			"discovery succeeds with an empty path",
+			"which lasterm-agent",
+			{ stdout: "", exitCode: 0, frame: "complete" },
 			"path of its existing agent",
 		],
 		[
 			"the home is relative",
 			'printf %s "$HOME"',
-			"relative/home",
-			false,
+			{ stdout: "relative/home", exitCode: 0, frame: "complete" },
 			"absolute home directory",
 		],
-	] as const)("does not install when %s", async (_name, command, stdout, incomplete, cause) => {
+		[
+			"the home reply is incomplete",
+			'printf %s "$HOME"',
+			{ stdout: "/home/user", exitCode: 0, frame: "incomplete" },
+			"absolute home directory",
+		],
+		[
+			"the home command fails with a complete reply",
+			'printf %s "$HOME"',
+			{ stdout: "/home/user", exitCode: 1, frame: "complete" },
+			"absolute home directory",
+		],
+	] as const)("does not install when %s", async (_name, command, reply, cause) => {
 		writeCachedAgentBinary("linux", "x64");
-		const client = makeMockClient({
-			[command]: { stdout, stderr: "", exitCode: 0, frame: incomplete ? "incomplete" : "complete" },
-		});
+		const responses = { [command]: { ...reply, stderr: "" } };
+		const sftp = makeMockSftp();
+		const client = makeMockClient(
+			responses,
+			vi.fn((cb) => cb(undefined, sftp)),
+			"loading fzf ",
+		);
 		await expect(
 			deployAgentIfNeeded(client, { os: "linux", arch: "x64" }, makeOptions()),
 		).rejects.toThrow(cause);
 		expect(client.sftp).not.toHaveBeenCalled();
+		expect(sftp.fastPut).not.toHaveBeenCalled();
+		expect(vi.mocked(client.exec).mock.calls.some(([cmd]) => cmd.includes("cat >"))).toBe(false);
 	});
 
 	it("names a system no agent is built for instead of calling it undetectable (#401)", async () => {
@@ -3881,7 +3921,14 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 					? { stdout: "", stderr: "No such file", exitCode: 1 }
 					: { stdout: `${sha}  ${path}\n`, stderr: "", exitCode: 0 },
 		};
-		return makeMockClient(responses);
+		if (!foundOnPath && path !== installed) {
+			responses[`test -x "${path}" && echo "${path}"`] = {
+				stdout: `${path}\n`,
+				stderr: "",
+				exitCode: 0,
+			};
+		}
+		return makeMockClient(responses, undefined, "loading fzf ");
 	}
 
 	function localSha(): string {
@@ -3901,15 +3948,20 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 		).toEqual({ kind: "verified", path: onPath, localCopy: true });
 	});
 
-	it("accepts it at the install target, off PATH", async () => {
+	it.each([
+		installed,
+		"/usr/local/bin/lasterm-agent",
+		"/usr/bin/lasterm-agent",
+		"/opt/lasterm/lasterm-agent",
+	])("accepts it at %s, off PATH", async (path) => {
 		const sha = localSha();
 		expect(
 			await verifiedRelayAgent(
-				remoteWith(installed, sha, false),
+				remoteWith(path, sha, false),
 				{ os: "linux", arch: "x64" },
 				makeOptions(),
 			),
-		).toEqual({ kind: "verified", path: installed, localCopy: true });
+		).toEqual({ kind: "verified", path, localCopy: true });
 	});
 
 	it("with a local copy, refuses a file matching only the pin: Connect would replace it", async () => {

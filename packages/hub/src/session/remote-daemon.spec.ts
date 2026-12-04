@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -639,7 +639,7 @@ printf '%s\\n' "$@" > ${quotePosix(argv)}
 			...(options.logFilesKept !== undefined && { logFilesKept: options.logFilesKept }),
 		});
 		const [shell = "/bin/sh", ...shellOptions] = options.shell ?? [];
-		const stdout = execFileSync(shell, [...shellOptions, "-c", cmd], {
+		const stdout = execFileSync(shell, [...shellOptions, "-c", `printf 'loading fzf '; ${cmd}`], {
 			encoding: "utf8",
 			env: { ...process.env, PATH: bin },
 		});
@@ -1039,16 +1039,16 @@ describe("attachRemoteDaemon — through the relay (#765, #755)", () => {
 	});
 
 	describe("a host that cannot say whether anything listens", () => {
-		it.each(["no answer", "failed probe with a silent marker"] as const)(
-			"asks the relay before launching when the socket probe gives %s (u1)",
-			async (failure) => {
+		it.each(["", "silent", "listening"] as const)(
+			"asks the relay before launching after a failed socket probe with marker %j (u1)",
+			async (marker) => {
 				const host = remote({ probe: false, listening: true });
 				const attachment = await attachRemoteDaemon({
 					conn,
 					agentPath: "/usr/bin/lasterm-agent",
 					exec: (c, command) =>
-						failure === "failed probe with a silent marker" && command.includes("/proc/net/unix")
-							? Promise.resolve({ stdout: "lasterm-socket: silent\n", exitCode: 1 })
+						marker && command.includes("/proc/net/unix")
+							? Promise.resolve({ stdout: `lasterm-socket: ${marker}\n`, exitCode: 1 })
 							: host.exec(c, command),
 					relay: host.relay,
 					open: async () => {
@@ -1437,6 +1437,29 @@ describe.skipIf(!onPosix)("remoteSocketStateCommand in a shell", () => {
 		);
 	}
 
+	const runInShell = (env: NodeJS.ProcessEnv) => async (_conn: Client, command: string) => {
+		const result = spawnSync("/bin/sh", ["-c", `printf 'loading fzf '; ${command}`], {
+			encoding: "utf8",
+			env: { ...process.env, ...env },
+		});
+		if (result.error) throw result.error;
+		return { stdout: result.stdout, exitCode: result.status ?? 1 };
+	};
+
+	it("does not try to open a socket if neither state base is absolute", async () => {
+		await expect(
+			attachRemoteDaemon({
+				conn,
+				agentPath: "/usr/bin/lasterm-agent",
+				exec: runInShell({ HOME: "relative-home", XDG_STATE_HOME: "relative-state" }),
+				open: async () => {
+					throw new Error("Unexpected socket open");
+				},
+				launch: false,
+			}),
+		).rejects.toThrow("A daemon needs an absolute path for its socket");
+	});
+
 	it("tells a listener from an accepted connection, a space in the path included", () => {
 		const root = mkdtempSync(path.join(os.tmpdir(), "socket-table-"));
 		try {
@@ -1473,6 +1496,46 @@ describe.skipIf(!onPosix)("remoteSocketStateCommand in a shell", () => {
 				expect(parseRemoteSocketState(probe(socket, "/proc/net/unix"))).toBe("silent");
 			} finally {
 				if (server.listening) server.close();
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+
+	it.skipIf(!existsSync("/proc/net/unix")).each(["XDG_STATE_HOME", "HOME"] as const)(
+		"relays to a daemon bound before upgrade with a trailing slash in %s",
+		async (variable) => {
+			const root = mkdtempSync(path.join(os.tmpdir(), "legacy-socket-"));
+			const stateDir =
+				variable === "XDG_STATE_HOME" ? `${root}//lasterm` : `${root}//.local/state/lasterm`;
+			const socket = `${stateDir}/agent.sock`;
+			const server = net.createServer((accepted) => accepted.end());
+			try {
+				mkdirSync(stateDir, { recursive: true });
+				await new Promise<void>((resolve) => server.listen(socket, resolve));
+				const attachment = await attachRemoteDaemon({
+					conn,
+					agentPath: "/usr/bin/lasterm-agent",
+					launch: false,
+					exec: runInShell({ XDG_STATE_HOME: "", [variable]: `${root}/` }),
+					open: async () => {
+						throw Object.assign(new Error("(SSH) Channel open failure: open failed"), {
+							reason: 2,
+						});
+					},
+					relay: async (_conn, endpoint) => {
+						if (endpoint === null) throw new Error("The relay needs a socket");
+						const stream = net.createConnection(endpoint);
+						await new Promise<void>((resolve, reject) =>
+							stream.once("connect", resolve).once("error", reject),
+						);
+						return stream;
+					},
+				});
+				attachment.stream.destroy();
+				expect(attachment.paths.socket).toBe(socket);
+				expect(attachment.reachedThrough).toBe("relay");
+			} finally {
+				if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
 				rmSync(root, { recursive: true, force: true });
 			}
 		},

@@ -133,12 +133,14 @@ export interface RemoteDaemonPaths {
  * It honours `XDG_STATE_HOME` and falls back to `$HOME/.local/state`, which is
  * the rule the agent itself follows — deciding here instead would put the
  * socket somewhere the agent would not have put it.
+ * Keep the root's literal spelling: Linux records an already-bound socket
+ * with its original separators in /proc/net/unix.
  */
 export const REMOTE_STATE_DIR_COMMAND = posixReplyCommand(
 	// biome-ignore lint/suspicious/noTemplateCurlyInString: remote shell parameter expansion
-	'case "${XDG_STATE_HOME:-}" in /*) printf %s "${XDG_STATE_HOME%/}/lasterm" ;; ' +
+	'case "${XDG_STATE_HOME:-}" in /*) printf %s "$XDG_STATE_HOME/lasterm" ;; ' +
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: remote shell parameter expansion
-		'*) case "${HOME:-}" in /*) printf %s "${HOME%/}/.local/state/lasterm" ;; *) false ;; esac ;; esac',
+		'*) case "${HOME:-}" in /*) printf %s "$HOME/.local/state/lasterm" ;; *) false ;; esac ;; esac',
 );
 
 /** What a resolved state directory holds. */

@@ -33,6 +33,7 @@ import { openTestDatabases } from "../storage/db.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import type { AgentConnectionManager } from "./agent-connection-manager.js";
 import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
+import { fixturePosixReply } from "./posix-reply.fixture.js";
 import type { ResolvedJump } from "./proxy-jump.js";
 import type { SessionState, SharedSessionContext } from "./session-context.js";
 import { SessionManager, type WsClient } from "./session-manager.js";
@@ -130,7 +131,7 @@ function mockSshServer(route?: { from: string; toPort: number }): Promise<MockSe
 				accept().on("exec", (acceptExec, _rejectExec, info) => {
 					const stream = acceptExec();
 					if (daemon.channels && info.command.includes("XDG_STATE_HOME")) {
-						stream.write("/home/test/.local/state/lasterm");
+						stream.write(fixturePosixReply("/home/test/.local/state/lasterm"));
 						stream.exit(0);
 						stream.end();
 						return;

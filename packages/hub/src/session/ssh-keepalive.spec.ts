@@ -31,6 +31,7 @@ import { AgentConnectionManager } from "./agent-connection-manager.js";
 import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { hostReconnecting } from "./host-reachability.js";
 import { openJumpRoute } from "./jump-connection.js";
+import { fixturePosixReply } from "./posix-reply.fixture.js";
 import type { SharedSessionContext } from "./session-context.js";
 import { SshAgent } from "./ssh-agent.js";
 import { attemptSshTest, SshConnectionManager } from "./ssh-connection-manager.js";
@@ -151,7 +152,8 @@ function stdioAgent(stream: Stream): void {
  */
 const runningDaemon: MockServerOptions = {
 	onExec: (stream, command) => {
-		if (command.includes("XDG_STATE_HOME")) stream.write("/home/pi/.local/state/lasterm");
+		if (command.includes("XDG_STATE_HOME"))
+			stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 		stream.exit?.(0);
 		stream.end();
 	},

@@ -19,6 +19,7 @@ import { deployAgentIfNeeded } from "./agent-deployer.js";
 import { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { OutputChunker } from "./output-chunker.js";
+import { fixturePosixCommand, fixturePosixReply } from "./posix-reply.fixture.js";
 import type {
 	CommitProtectedMap,
 	SessionMetaDAL,
@@ -153,17 +154,22 @@ function makeDeployingSshClient(): SshClient {
 			stderr: "",
 			exitCode: 1,
 		},
-		"echo $HOME": { stdout: "/home/user\n", stderr: "", exitCode: 0 },
+		'printf %s "$HOME"': { stdout: "/home/user", stderr: "", exitCode: 0 },
 	};
 	const sftp = makeMockSftp();
 
 	return {
 		exec: vi.fn((command: string, cb: SshExecCallback) => {
-			const result = responses[command] ?? { stdout: "", stderr: "", exitCode: 1 };
+			const posix = fixturePosixCommand(command);
+			const result = responses[posix ?? command] ?? { stdout: "", stderr: "", exitCode: 1 };
 			const stream = new MockSshStream();
 			cb(undefined, stream);
 			setImmediate(() => {
-				if (result.stdout) stream.emit("data", Buffer.from(result.stdout));
+				const stdout =
+					posix !== null && result.exitCode === 0
+						? fixturePosixReply(result.stdout)
+						: result.stdout;
+				if (stdout) stream.emit("data", Buffer.from(stdout));
 				if (result.stderr) stream.stderr.emit("data", Buffer.from(result.stderr));
 				stream.emit("close", result.exitCode);
 			});

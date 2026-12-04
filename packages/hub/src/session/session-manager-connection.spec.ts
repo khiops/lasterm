@@ -57,6 +57,7 @@ import {
 import * as agentLauncher from "./agent-launcher.js";
 import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { LastermAgent } from "./lasterm-agent.js";
+import { fixturePosixCommand, fixturePosixReply } from "./posix-reply.fixture.js";
 import { socketForwardingRefusedOn } from "./remote-daemon.js";
 import {
 	type SessionState,
@@ -576,9 +577,7 @@ function mockHost(
 			answerRelay(stream, listening);
 			return;
 		}
-		if (command.includes("XDG_STATE_HOME")) {
-			stream.write("/home/pi/.local/state/lasterm");
-		} else if (command.includes("/proc/net/unix")) {
+		if (command.includes("/proc/net/unix")) {
 			stream.write(`lasterm-socket: ${listening ? "listening" : "silent"}\n`);
 		} else if (command.includes("--daemon")) {
 			result.daemonLaunches++;
@@ -647,10 +646,11 @@ function mockHost(
 				session.on("sftp", (acceptSftp) => acceptSftp());
 				session.on("exec", (acceptExec, _reject, info) => {
 					const stream = acceptExec() as Stream;
-					result.execs.push(info.command);
+					const posix = fixturePosixCommand(info.command);
+					result.execs.push(posix ?? info.command);
 					// What a connection test reads of the system once connected (#1228).
-					if (info.command === "uname -sm") {
-						if (!windowsHost) stream.write("Linux x86_64\n");
+					if (posix === "uname -sm") {
+						if (!windowsHost) stream.write(fixturePosixReply("Linux x86_64\n", "loading fzf "));
 						stream.exit?.(windowsHost ? 1 : 0);
 						stream.end();
 						return;
@@ -681,35 +681,32 @@ function mockHost(
 						stream.end();
 						return;
 					}
+					if (posix !== null) {
+						const installed = result.installedOffPath
+							? "/home/pi/.local/bin/lasterm-agent"
+							: "/usr/local/bin/lasterm-agent";
+						let answer: string | null = null;
+						if (posix.includes("XDG_STATE_HOME")) answer = "/home/pi/.local/state/lasterm";
+						else if (posix === 'printf %s "$HOME"') answer = "/home/pi";
+						else if (result.installedAgentSha) {
+							if (
+								result.installedOffPath
+									? posix.startsWith('test -x "$HOME/.local/bin/lasterm-agent"')
+									: posix === "which lasterm-agent"
+							) {
+								answer = `${installed}\n`;
+							} else if (posix === `sha256sum '${installed}'` && !result.installedHashUnreadable) {
+								answer = `${result.installedAgentSha}  ${installed}\n`;
+							}
+						}
+						if (answer !== null) stream.write(fixturePosixReply(answer, "loading fzf "));
+						stream.exit?.(answer === null ? 1 : 0);
+						stream.end();
+						return;
+					}
 					if (!daemon || info.command.includes("--stdio")) {
 						serveAgent(stream);
 						return;
-					}
-					const installed = result.installedOffPath
-						? "/home/pi/.local/bin/lasterm-agent"
-						: "/usr/local/bin/lasterm-agent";
-					if (
-						result.installedAgentSha &&
-						!result.installedOffPath &&
-						info.command.startsWith("which lasterm-agent")
-					) {
-						stream.write(`${installed}\n`);
-					} else if (
-						result.installedAgentSha &&
-						result.installedOffPath &&
-						info.command.startsWith('test -x "$HOME/.local/bin/lasterm-agent"')
-					) {
-						stream.write(`${installed}\n`);
-					} else if (
-						result.installedAgentSha &&
-						info.command.startsWith(`sha256sum '${installed}'`)
-					) {
-						if (result.installedHashUnreadable) {
-							stream.exit?.(1);
-							stream.end();
-							return;
-						}
-						stream.write(`${result.installedAgentSha}  ${installed}\n`);
 					}
 					if (refusesForwarding) {
 						answerRefusing(stream, info.command);
@@ -722,9 +719,7 @@ function mockHost(
 						);
 						return;
 					}
-					if (info.command.includes("XDG_STATE_HOME")) {
-						stream.write("/home/pi/.local/state/lasterm");
-					} else if (info.command.includes("/proc/net/unix")) {
+					if (info.command.includes("/proc/net/unix")) {
 						// The socket table: what a host that cannot read it prints is nothing.
 						if (result.daemonSocket === "silent") stream.write("lasterm-socket: silent\n");
 						if (result.daemonSocket === "refusing" || result.daemonSocket === "running")

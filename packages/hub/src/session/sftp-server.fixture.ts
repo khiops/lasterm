@@ -72,6 +72,8 @@ export interface SftpServerOptions {
 	sftp?: boolean;
 	/** False: refuse every exec request, as a server that runs no command for this account. */
 	exec?: boolean;
+	/** Limit exec requests made by a fixture that must only write within its temporary paths. */
+	allowExec?: (command: string) => boolean;
 	closeOnRequest?: {
 		type:
 			| "STAT"
@@ -246,7 +248,7 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 				const session = accept();
 				session.on("exec", (acceptExec, rejectExec, info) => {
 					execCommands.push(info.command);
-					if (options.exec === false) {
+					if (options.exec === false || options.allowExec?.(info.command) === false) {
 						rejectExec();
 						return;
 					}

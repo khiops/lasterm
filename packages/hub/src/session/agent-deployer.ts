@@ -30,6 +30,9 @@ import {
 	execWithFileOnStdin,
 	exitFailure,
 	openSftp,
+	posixAbsolutePath,
+	posixReply,
+	posixReplyCommand,
 	powerShellPathVariable,
 	powerShellReply,
 	type SftpSession,
@@ -321,22 +324,16 @@ export async function checkRemoteAgent(client: SshClient, os: HostOs): Promise<s
 		return null;
 	}
 
-	try {
-		const { stdout, exitCode } = await sshExec(client, "which lasterm-agent");
-		if (exitCode === 0 && stdout.trim()) return stdout.trim();
-	} catch {
-		// Continue with the common paths.
-	}
-	for (const rawPath of COMMON_AGENT_PATHS_UNIX) {
-		try {
-			const { stdout, exitCode } = await sshExec(
-				client,
-				`test -x "${rawPath}" && echo "${rawPath}"`,
-			);
-			if (exitCode === 0 && stdout.trim()) return stdout.trim();
-		} catch {
-			// Continue with the next candidate.
-		}
+	const commands = [
+		"which lasterm-agent",
+		...COMMON_AGENT_PATHS_UNIX.map((path) => `test -x "${path}" && echo "${path}"`),
+	];
+	for (const command of commands) {
+		const result = await sshExec(client, posixReplyCommand(command)).catch(() => null);
+		if (result?.exitCode !== 0) continue;
+		const found = posixReply(result.stdout)?.trim();
+		if (!found) throw new Error("The SSH host did not return the path of its existing agent.");
+		return found;
 	}
 	return null;
 }
@@ -373,9 +370,13 @@ export async function readRemoteSystem(
 ): Promise<RemoteSystem | null> {
 	let unix: string | null = null;
 	try {
-		const { stdout, exitCode } = await sshExec(client, "uname -sm", timeoutMs);
-		if (exitCode === 0 && stdout.trim()) {
-			unix = stdout.trim();
+		// Keep POSIX operators inside an argument. Windows PowerShell must still
+		// load its profile before failing the probe so sshExec measures that delay.
+		const command = `sh -c "${posixReplyCommand("uname -sm")}"`;
+		const { stdout, exitCode } = await sshExec(client, command, timeoutMs);
+		const system = exitCode === 0 ? posixReply(stdout)?.trim() : undefined;
+		if (system) {
+			unix = system;
 			const parsed = parseUnameOutput(unix);
 			if (parsed) return { system: unix, parsed };
 		}
@@ -789,7 +790,9 @@ export function posixUploadCommand(temp: string): string {
 	const cut = temp.lastIndexOf("/");
 	const dir = cut === -1 ? "." : temp.slice(0, cut) || "/";
 	const file = quotePosix(temp);
-	return `mkdir -p -- ${quotePosix(dir)} && umask 077 && cat > ${file} && wc -c < ${file}`;
+	return posixReplyCommand(
+		`mkdir -p -- ${quotePosix(dir)} && umask 077 && cat > ${file} && wc -c < ${file}`,
+	);
 }
 
 /**
@@ -903,7 +906,7 @@ async function writeOverExec(
 	const { stdout, stderr, exitCode } = await execWithFileOnStdin(client, command, localPath);
 	if (exitCode !== 0) throw exitFailure(exitCode, stderr);
 	const counted = /^\s*(\d+)\s*$/.exec(
-		(os === "windows" ? windowsReply(stdout) : stdout) ?? "",
+		(os === "windows" ? windowsReply(stdout) : posixReply(stdout)) ?? "",
 	)?.[1];
 	if (counted === undefined) throw new Error("the remote did not say how many bytes it wrote");
 	if (Number(counted) !== size) throw new Error(`${counted} of ${size} bytes arrived`);
@@ -952,26 +955,18 @@ async function uploadOverExec(
 	}
 }
 
-/**
- * Resolve the remote home directory by running echo $HOME via SSH.
- * Falls back to "~" if the command fails or returns the literal $HOME.
- */
+/** Resolve the absolute home directory before a fresh install can write into it. */
 async function resolveRemoteHome(client: SshClient): Promise<string> {
-	try {
-		const { stdout, exitCode } = await sshExec(client, "echo $HOME");
-		if (exitCode === 0) {
-			const home = stdout.trim();
-			if (home && home !== "$HOME") return home;
-		}
-	} catch {
-		// ignore
-	}
-	return "~";
+	const { stdout, exitCode } = await sshExec(client, posixReplyCommand('printf %s "$HOME"'));
+	const home = exitCode === 0 ? posixAbsolutePath(stdout) : null;
+	if (home === null)
+		throw new Error("Could not determine the absolute home directory of the SSH host.");
+	return home;
 }
 
 /**
  * Determine the remote install path for the agent binary.
- * Expands ~ using the actual remote home directory.
+ * Uses the actual remote home directory on POSIX hosts.
  */
 async function resolveRemotePath(client: SshClient, os: HostOs): Promise<string> {
 	if (os === "windows") {
@@ -1279,11 +1274,14 @@ async function hashRemoteFile(
 		} else {
 			cmd = `sha256sum '${escapedPath}'`;
 		}
-		const { stdout, stderr, exitCode } = await sshExec(client, cmd);
+		const { stdout, stderr, exitCode } = await sshExec(
+			client,
+			os === "windows" ? cmd : posixReplyCommand(cmd),
+		);
 		if (exitCode !== 0) return { reason: exitFailure(exitCode, stderr).message };
 		// sha256sum: "hash  filename" — take first 64 hex chars
 		// PowerShell: just the hash, after the marker
-		const trimmed = (os === "windows" ? windowsReply(stdout) : stdout.trim()) ?? "";
+		const trimmed = (os === "windows" ? windowsReply(stdout) : posixReply(stdout)?.trim()) ?? "";
 		const sha256 = trimmed.match(/^([a-f0-9]{64})/i)?.[1]?.toLowerCase();
 		return sha256 !== undefined ? { sha256 } : { reason: "it printed no SHA-256" };
 	} catch (error) {

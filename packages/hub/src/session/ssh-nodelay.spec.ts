@@ -31,6 +31,7 @@ import { HUB_VERSION } from "../build-version.js";
 import { fingerprintOf } from "../ssh/fingerprint.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { openJumpRoute } from "./jump-connection.js";
+import { fixturePosixReply } from "./posix-reply.fixture.js";
 import { SshAgent } from "./ssh-agent.js";
 import { attemptSshTest } from "./ssh-connection-manager.js";
 import { coalesceWritesPerTick } from "./ssh-nodelay.js";
@@ -96,7 +97,7 @@ function mockSshServer(options: MockServerOptions): Promise<{ server: SshServer;
 						}
 						// Where the hub looks for the daemon's socket.
 						if (info.command.includes("XDG_STATE_HOME"))
-							stream.write("/home/pi/.local/state/lasterm");
+							stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 						stream.exit?.(0);
 						stream.end();
 					});

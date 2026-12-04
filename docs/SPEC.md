@@ -769,6 +769,11 @@ SHA-256 of what arrived are checked against the local binary before the same ste
 stays the first choice; it is also skipped when it cannot be opened, and an upload that fails both ways
 names both.
 
+On POSIX hosts, the hub frames the replies to its platform, path, digest and upload-size commands
+so shell startup messages stay outside the reply. A fresh install requires an absolute remote home
+directory. Daemon attachment and the stop lookup use the same framed state-directory lookup,
+preferring an absolute `XDG_STATE_HOME` and falling back to an absolute `HOME`.
+
 **Windows hosts under either shell (#714).** Win32-OpenSSH runs an exec request as
 `cmd.exe /c "<command>"`, or as `powershell.exe -c "<command>"` when its `DefaultShell` names
 PowerShell, and the hub does not know which. Every command it sends there works under both:

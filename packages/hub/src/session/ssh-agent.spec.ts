@@ -22,6 +22,7 @@ import {
 	windowsLaunchCommand,
 } from "./agent-deployer.js";
 import { AuthCancelledError } from "./auth-cancelled.js";
+import { fixturePosixReply } from "./posix-reply.fixture.js";
 import { type ResolvedJump, resolveJump } from "./proxy-jump.js";
 import { type AuthPromptFn, buildJumpAuth, SshAgent } from "./ssh-agent.js";
 import { noSshAgentMessage, sshAgentAddress } from "./ssh-agent-address.js";
@@ -312,7 +313,7 @@ function createForwardingRefusingServer(
 							return;
 						}
 						if (command.includes("XDG_STATE_HOME")) {
-							stream.write("/home/pi/.local/state/lasterm");
+							stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 						} else if (command.includes("/proc/net/unix")) {
 							stream.write(`lasterm-socket: ${listening ? "listening" : "silent"}\n`);
 						} else if (command.includes("--daemon")) {
@@ -684,7 +685,7 @@ describe("SshAgent", () => {
 			(stream, command) => {
 				commands.push(command);
 				if (command.includes("XDG_STATE_HOME")) {
-					stream.write("/home/pi/.local/state/lasterm");
+					stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 				}
 				(stream as unknown as { exit: (code: number) => void }).exit(0);
 				stream.end();
@@ -721,7 +722,7 @@ describe("SshAgent", () => {
 			(stream, command) => {
 				commands.push(command);
 				if (command.includes("XDG_STATE_HOME")) {
-					stream.write("/home/pi/.local/state/lasterm");
+					stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 				}
 				if (command.includes("--daemon")) launched = true;
 				(stream as unknown as { exit: (code: number) => void }).exit(0);
@@ -783,7 +784,7 @@ describe("SshAgent", () => {
 			const { server, port } = await createMockSshServerWithSocket(
 				(stream, command) => {
 					if (command.includes("XDG_STATE_HOME")) {
-						stream.write("/home/pi/.local/state/lasterm");
+						stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 					}
 					if (command.includes("--daemon")) launched = true;
 					(stream as unknown as { exit: (code: number) => void }).exit(0);
@@ -1642,7 +1643,7 @@ describe("SshAgent", () => {
 				const { server, port } = await createMockSshServerWithSocket(
 					(stream, command) => {
 						if (command.includes("XDG_STATE_HOME")) {
-							stream.write("/home/pi/.local/state/lasterm");
+							stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 						}
 						(stream as unknown as { exit: (code: number) => void }).exit(0);
 						stream.end();
@@ -2962,7 +2963,8 @@ describe("SshAgent — the host's connection timeout (#1034)", () => {
 				let launchedAt: number | null = null;
 				const { server, port } = await createMockSshServerWithSocket(
 					(stream, command) => {
-						if (command.includes("XDG_STATE_HOME")) stream.write("/home/pi/.local/state/lasterm");
+						if (command.includes("XDG_STATE_HOME"))
+							stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 						if (command.includes("--daemon")) launchedAt = Date.now();
 						(stream as unknown as { exit: (code: number) => void }).exit(0);
 						stream.end();
@@ -2986,7 +2988,8 @@ describe("SshAgent — the host's connection timeout (#1034)", () => {
 			async () => {
 				const { server, port } = await createMockSshServerWithSocket(
 					(stream, command) => {
-						if (command.includes("XDG_STATE_HOME")) stream.write("/home/pi/.local/state/lasterm");
+						if (command.includes("XDG_STATE_HOME"))
+							stream.write(fixturePosixReply("/home/pi/.local/state/lasterm"));
 						(stream as unknown as { exit: (code: number) => void }).exit(0);
 						stream.end();
 					},
@@ -3027,7 +3030,7 @@ describe("SshAgent — the host's connection timeout (#1034)", () => {
 									}
 								}, ms);
 							if (command.includes("XDG_STATE_HOME"))
-								answer(directoryMs, "/home/pi/.local/state/lasterm");
+								answer(directoryMs, fixturePosixReply("/home/pi/.local/state/lasterm"));
 							else if (command.includes("--daemon"))
 								answer(launchMs, "", () => {
 									launched = true;

@@ -53,6 +53,7 @@ import {
 } from "./agent-deployer.js";
 import { type FetchAgentBinaryOptions, FetchError } from "./agent-fetch.js";
 import { HelloSeeker } from "./hello-seeker.js";
+import { fixturePosixCommand, fixturePosixReply } from "./posix-reply.fixture.js";
 import { attachRemoteDaemon, RemoteDaemonUnavailable } from "./remote-daemon.js";
 import { SHELL_START_CEILING_MS, shellStartAllowance, sshExec } from "./ssh-exec.js";
 
@@ -65,6 +66,8 @@ interface ExecResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+	/** Override whether the mock shell includes the closing delimiter. */
+	frame?: "incomplete" | "complete";
 }
 
 class MockSshStream extends EventEmitter {
@@ -80,11 +83,14 @@ type SshExecCallback = (err: Error | undefined, stream: MockSshStream) => void;
 function makeMockClient(
 	responses: Record<string, ExecResult>,
 	sftpImpl?: (cb: (err: Error | undefined, sftp: SFTPWrapper) => void) => void,
+	prelude = "",
 ): SshClient {
 	const sshExecImpl = vi.fn((command: string, cb: SshExecCallback) => {
+		const posix = fixturePosixCommand(command);
+		const requested = posix ?? command;
 		let result: ExecResult = { stdout: "", stderr: "", exitCode: 1 };
 		for (const [pattern, resp] of Object.entries(responses)) {
-			if (command === pattern || command.startsWith(pattern)) {
+			if (requested === pattern || requested.startsWith(pattern)) {
 				result = resp;
 				break;
 			}
@@ -92,7 +98,8 @@ function makeMockClient(
 		const stream = new MockSshStream();
 		cb(undefined, stream);
 		setImmediate(() => {
-			if (result.stdout) stream.emit("data", Buffer.from(result.stdout));
+			const stdout = posix === null ? result.stdout : posixFixtureOutput(result, prelude);
+			if (stdout) stream.emit("data", Buffer.from(stdout));
 			if (result.stderr) stream.stderr.emit("data", Buffer.from(result.stderr));
 			stream.emit("close", result.exitCode);
 		});
@@ -102,6 +109,13 @@ function makeMockClient(
 		exec: sshExecImpl,
 		sftp: sftpImpl ?? vi.fn(),
 	} as unknown as SshClient;
+}
+
+function posixFixtureOutput(result: ExecResult, prelude = ""): string {
+	const complete = fixturePosixReply(result.stdout, prelude);
+	const closed =
+		result.frame === "complete" || (result.exitCode === 0 && result.frame !== "incomplete");
+	return closed ? complete : complete.slice(0, -1);
 }
 
 function folderCommand(folder: "LocalApplicationData" | "ProgramFiles"): string {
@@ -366,11 +380,15 @@ function makeExecClient(
 ): SshClient {
 	return {
 		exec: vi.fn((command: string, cb: (err: Error | undefined, stream: unknown) => void) => {
-			if (isUploadCommand(command)) {
-				cb(undefined, new MockExecChannel((input) => onUpload(command, input)));
+			const posix = fixturePosixCommand(command);
+			const requested = posix ?? command;
+			const reply = (result: ExecResult): ExecResult =>
+				posix === null ? result : { ...result, stdout: posixFixtureOutput(result) };
+			if (isUploadCommand(requested)) {
+				cb(undefined, new MockExecChannel((input) => reply(onUpload(requested, input))));
 				return;
 			}
-			const result = onExec(command);
+			const result = reply(onExec(requested));
 			const stream = new MockSshStream();
 			cb(undefined, stream);
 			setImmediate(() => {
@@ -647,7 +665,7 @@ function makeAgentNotFoundClient(sftp: SFTPWrapper): SshClient {
 				stderr: "",
 				exitCode: 1,
 			},
-			"echo $HOME": { stdout: "/home/user\n", stderr: "", exitCode: 0 },
+			'printf %s "$HOME"': { stdout: "/home/user", stderr: "", exitCode: 0 },
 		},
 		sftpImpl,
 	);
@@ -802,7 +820,7 @@ describe("OS-specific discovery edges", () => {
 	it.each(["linux", "darwin"] as const)("E6 probes only POSIX paths on %s", async (os) => {
 		const client = makeMockClient({});
 		expect(await checkRemoteAgent(client, os)).toBeNull();
-		expect(vi.mocked(client.exec).mock.calls.map(([cmd]) => cmd)).toEqual([
+		expect(vi.mocked(client.exec).mock.calls.map(([cmd]) => fixturePosixCommand(cmd))).toEqual([
 			"which lasterm-agent",
 			...[
 				"$HOME/.local/bin/lasterm-agent",
@@ -865,7 +883,9 @@ describe("detectRemoteOsArch", () => {
 			system: "Windows AMD64",
 			parsed: { os: "windows", arch: "x64" },
 		});
-		expect(vi.mocked(client.exec).mock.calls.map(([cmd]) => cmd)).toEqual([
+		expect(
+			vi.mocked(client.exec).mock.calls.map(([cmd]) => fixturePosixCommand(cmd) ?? cmd),
+		).toEqual([
 			"uname -sm",
 			`echo ${WINDOWS_REPLY_MARKER}%PROCESSOR_ARCHITECTURE%`,
 			POWERSHELL_ARCH,
@@ -873,6 +893,17 @@ describe("detectRemoteOsArch", () => {
 		expect(POWERSHELL_ARCH).toMatch(
 			/^powershell -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/]+={0,2}$/,
 		);
+	});
+
+	it("still tries Windows after a successful but unmapped uname reply", async () => {
+		const client = makeMockClient({
+			"uname -sm": { stdout: "MINGW64_NT x86_64\n", stderr: "", exitCode: 0 },
+			[ECHO_ARCH]: { stdout: reply("AMD64"), stderr: "", exitCode: 0 },
+		});
+		expect(await readRemoteSystem(client)).toEqual({
+			system: "Windows AMD64",
+			parsed: { os: "windows", arch: "x64" },
+		});
 	});
 
 	// What the account's shell prints first lands in front of every answer: a
@@ -1706,9 +1737,9 @@ describe("uploadAgentBinary over the SSH command channel (#722)", () => {
 		const sent = commands();
 		const temp = /&& cat > (\S+) &&/.exec(sent[1] ?? "")?.[1] ?? "";
 		expect(temp).toMatch(/^\/home\/u\/\.local\/bin\/\.lasterm-agent\.[0-9a-f]{16}\.partial$/);
-		expect(sent).toEqual([
+		expect(sent.map((command) => fixturePosixCommand(command) ?? command)).toEqual([
 			expect.stringMatching(/^find \/home\/u\/\.local\/bin -maxdepth 1 /),
-			posixUploadCommand(temp),
+			fixturePosixCommand(posixUploadCommand(temp)),
 			`sha256sum '${temp}'`,
 			`chmod 755 -- ${temp}`,
 			`test ! -d ${target} && mv -f -- ${temp} ${target}`,
@@ -1928,15 +1959,50 @@ describe("uploadAgentBinary over the SSH command channel (#722)", () => {
 
 	it("quotes the POSIX temporary path for the shell", () => {
 		expect(
-			posixUploadCommand("/home/Jean Dupont/.local/bin/.lasterm-agent.0123456789abcdef.partial"),
+			fixturePosixCommand(
+				posixUploadCommand("/home/Jean Dupont/.local/bin/.lasterm-agent.0123456789abcdef.partial"),
+			),
 		).toBe(
 			"mkdir -p -- '/home/Jean Dupont/.local/bin' && umask 077 && " +
 				"cat > '/home/Jean Dupont/.local/bin/.lasterm-agent.0123456789abcdef.partial' && " +
 				"wc -c < '/home/Jean Dupont/.local/bin/.lasterm-agent.0123456789abcdef.partial'",
 		);
-		expect(posixUploadCommand("/home/o'b/.x.partial")).toBe(
+		expect(fixturePosixCommand(posixUploadCommand("/home/o'b/.x.partial"))).toBe(
 			"mkdir -p -- '/home/o'\\''b' && umask 077 && cat > '/home/o'\\''b/.x.partial' && wc -c < '/home/o'\\''b/.x.partial'",
 		);
+	});
+
+	it.each([
+		"count has no closing delimiter",
+		"digest has no closing delimiter",
+		"digest command fails",
+	] as const)("leaves the installed agent unchanged when the temporary %s", async (failure) => {
+		const agent = localAgent();
+		const { files } = posixRemote();
+		const remote = posixExecRemote(files);
+		const client = makeExecClient(
+			(command) => {
+				const result = remote.onExec(command);
+				if (!command.startsWith("sha256sum ")) return result;
+				return failure === "digest command fails"
+					? { ...result, exitCode: 1, frame: "complete" }
+					: { ...result, frame: "incomplete" };
+			},
+			(command, input) => {
+				const result = remote.onUpload(command, input);
+				return failure === "count has no closing delimiter"
+					? { ...result, frame: "incomplete" }
+					: result;
+			},
+		);
+
+		await expect(uploadAgentBinary(client, agent.path, target, "linux", refused)).rejects.toThrow(
+			failure === "count has no closing delimiter"
+				? "did not say how many bytes"
+				: "could not be computed",
+		);
+		expect([...files.keys()]).toEqual([target]);
+		expect(files.get(target)?.bytes).toEqual(Buffer.from("old agent"));
 	});
 
 	/** PowerShell 7's own modules, when it is installed: what a pwsh parent puts first on PSModulePath. */
@@ -2473,6 +2539,22 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 			} finally {
 				channel.close();
 			}
+		},
+	);
+
+	it.runIf(process.platform === "win32").each(["cmd.exe", "powershell.exe"] as const)(
+		"detects Windows architecture through a real %s with startup output",
+		async (shell) => {
+			const client = localWindowsClient(
+				shell,
+				{ ...windowsProfileEnv(cacheDir), PROCESSOR_ARCHITECTURE: "AMD64" },
+				undefined,
+				{ sleepMs: 0 },
+			);
+			expect(await readRemoteSystem(client)).toEqual({
+				system: "Windows AMD64",
+				parsed: { os: "windows", arch: "x64" },
+			});
 		},
 	);
 
@@ -3096,8 +3178,18 @@ describe("deployAgentIfNeeded — agent already present", () => {
 		expect((error as DeployError).code).toBe("AGENT_NOT_AVAILABLE");
 	});
 
-	it("E7 deploys binary when os/arch auto-detected (host record has nulls)", async () => {
-		writeCachedAgentBinary("linux", "arm64");
+	it.each([
+		{ name: "Linux arm64", output: "Linux aarch64\n", arch: "arm64" },
+		{ name: "Linux x64", output: "Linux x86_64\n", arch: "x64" },
+		{
+			name: "Linux x64 with shell startup output",
+			output: "Linux x86_64\n",
+			prelude: "loading fzf/alt_c\nloading fzf/completion ",
+			arch: "x64",
+		},
+	] as const)("E7 deploys the auto-detected binary on $name", async (testCase) => {
+		const { output, arch } = testCase;
+		writeCachedAgentBinary("linux", arch);
 
 		const sftp = makeMockSftp();
 		const sftpImpl = (cb: (err: Error | undefined, sftp: SFTPWrapper) => void): void => {
@@ -3126,14 +3218,17 @@ describe("deployAgentIfNeeded — agent already present", () => {
 					stderr: "",
 					exitCode: 1,
 				},
-				"uname -sm": { stdout: "Linux aarch64\n", stderr: "", exitCode: 0 },
-				"echo $HOME": { stdout: "/home/user\n", stderr: "", exitCode: 0 },
+				"uname -sm": { stdout: output, stderr: "", exitCode: 0 },
+				'printf %s "$HOME"': { stdout: "/home/user", stderr: "", exitCode: 0 },
 			},
 			sftpImpl,
+			"prelude" in testCase ? testCase.prelude : "",
 		);
 
 		const result = await deployAgentIfNeeded(client, { os: null, arch: null }, makeOptions());
-		const commands = vi.mocked(client.exec).mock.calls.map(([cmd]) => cmd);
+		const commands = vi
+			.mocked(client.exec)
+			.mock.calls.map(([cmd]) => fixturePosixCommand(cmd) ?? cmd);
 		expect(commands[0]).toBe("uname -sm");
 		expect(commands.filter((cmd) => cmd === "uname -sm")).toHaveLength(1);
 		expect(commands[1]).toBe("which lasterm-agent");
@@ -3141,7 +3236,7 @@ describe("deployAgentIfNeeded — agent already present", () => {
 		expect(result.deployed).toBe(true);
 		expect(result.remoteMatchesHubVersionCache).toBe(false);
 		expect(result.os).toBe("linux");
-		expect(result.arch).toBe("arm64");
+		expect(result.arch).toBe(arch);
 	});
 
 	it("E7 throws when OS/arch cannot be detected and they are unknown", async () => {
@@ -3174,11 +3269,35 @@ describe("deployAgentIfNeeded — agent already present", () => {
 		await expect(
 			deployAgentIfNeeded(client, { os: null, arch: null }, makeOptions()),
 		).rejects.toThrow("Cannot detect remote OS/arch");
-		expect(vi.mocked(client.exec).mock.calls.map(([cmd]) => cmd)).toEqual([
-			"uname -sm",
-			ECHO_ARCH,
-			POWERSHELL_ARCH,
-		]);
+		expect(
+			vi.mocked(client.exec).mock.calls.map(([cmd]) => fixturePosixCommand(cmd) ?? cmd),
+		).toEqual(["uname -sm", ECHO_ARCH, POWERSHELL_ARCH]);
+		expect(client.sftp).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[
+			"discovery replies without a complete frame",
+			"which lasterm-agent",
+			"/home/user/.local/bin/lasterm-agent",
+			true,
+			"path of its existing agent",
+		],
+		[
+			"the home is relative",
+			'printf %s "$HOME"',
+			"relative/home",
+			false,
+			"absolute home directory",
+		],
+	] as const)("does not install when %s", async (_name, command, stdout, incomplete, cause) => {
+		writeCachedAgentBinary("linux", "x64");
+		const client = makeMockClient({
+			[command]: { stdout, stderr: "", exitCode: 0, frame: incomplete ? "incomplete" : "complete" },
+		});
+		await expect(
+			deployAgentIfNeeded(client, { os: "linux", arch: "x64" }, makeOptions()),
+		).rejects.toThrow(cause);
 		expect(client.sftp).not.toHaveBeenCalled();
 	});
 
@@ -3604,7 +3723,7 @@ describe("deploy + verify integration", () => {
 					stderr: "",
 					exitCode: 1,
 				},
-				"echo $HOME": { stdout: "/home/user\n", stderr: "", exitCode: 0 },
+				'printf %s "$HOME"': { stdout: "/home/user", stderr: "", exitCode: 0 },
 			},
 			sftpImpl,
 		);
@@ -3755,7 +3874,7 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 			"which lasterm-agent": foundOnPath
 				? { stdout: `${path}\n`, stderr: "", exitCode: 0 }
 				: { stdout: "", stderr: "", exitCode: 1 },
-			"echo $HOME": { stdout: "/home/user\n", stderr: "", exitCode: 0 },
+			'printf %s "$HOME"': { stdout: "/home/user", stderr: "", exitCode: 0 },
 			[`sha256sum '${path}'`]:
 				sha === null
 					? { stdout: "", stderr: "No such file", exitCode: 1 }

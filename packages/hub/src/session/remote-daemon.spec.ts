@@ -16,6 +16,7 @@ import { PassThrough } from "node:stream";
 import { encodeFrame, type Host, type ProtocolMessage } from "@lasterm/shared";
 import type { Client } from "ssh2";
 import { describe, expect, it } from "vitest";
+import { fixturePosixReply } from "./posix-reply.fixture.js";
 import {
 	attachRemoteDaemon,
 	DaemonUnreachable,
@@ -52,7 +53,7 @@ const nothingListens = async (): Promise<never> => {
 };
 
 function stateDirReply(dir: string) {
-	return { stdout: dir, exitCode: 0 };
+	return { stdout: fixturePosixReply(dir), exitCode: 0 };
 }
 
 describe("remoteDaemonPaths", () => {
@@ -456,7 +457,7 @@ describe("remoteDaemonLaunchCommand — its own systemd scope", () => {
 	});
 
 	it("says where the daemon went, last", () => {
-		expect(cmd.endsWith(`printf '%s %s\\n' lasterm-daemon-placement: "$placed"`)).toBe(true);
+		expect(cmd.endsWith(`printf '\\n%s %s\\n' lasterm-daemon-placement: "$placed"`)).toBe(true);
 		expect(cmd).toContain(`then placed='scope ${unit}'`);
 	});
 
@@ -1038,22 +1039,28 @@ describe("attachRemoteDaemon — through the relay (#765, #755)", () => {
 	});
 
 	describe("a host that cannot say whether anything listens", () => {
-		it("asks the relay before launching, and records nothing when it answers (u1)", async () => {
-			const host = remote({ probe: false, listening: true });
-			const attachment = await attachRemoteDaemon({
-				conn,
-				agentPath: "/usr/bin/lasterm-agent",
-				exec: host.exec,
-				relay: host.relay,
-				open: async () => {
-					throw openFailed();
-				},
-				sleep: async () => {},
-			});
-			expect(attachment.reachedThrough).toBe("relay");
-			expect(attachment.refusalProven).toBe(false);
-			expect(host.launches()).toBe(0);
-		});
+		it.each(["no answer", "failed probe with a silent marker"] as const)(
+			"asks the relay before launching when the socket probe gives %s (u1)",
+			async (failure) => {
+				const host = remote({ probe: false, listening: true });
+				const attachment = await attachRemoteDaemon({
+					conn,
+					agentPath: "/usr/bin/lasterm-agent",
+					exec: (c, command) =>
+						failure === "failed probe with a silent marker" && command.includes("/proc/net/unix")
+							? Promise.resolve({ stdout: "lasterm-socket: silent\n", exitCode: 1 })
+							: host.exec(c, command),
+					relay: host.relay,
+					open: async () => {
+						throw openFailed();
+					},
+					sleep: async () => {},
+				});
+				expect(attachment.reachedThrough).toBe("relay");
+				expect(attachment.refusalProven).toBe(false);
+				expect(host.launches()).toBe(0);
+			},
+		);
 
 		it("launches once on nothing listening, then takes the channel that answers (u2)", async () => {
 			const host = remote({ probe: false });
@@ -1421,9 +1428,13 @@ describe.skipIf(!onPosix)("remoteSocketStateCommand in a shell", () => {
 	].join("\n");
 
 	function probe(socket: string, file: string): string {
-		return execFileSync("/bin/sh", ["-c", remoteSocketStateCommand(socket, file)], {
-			encoding: "utf8",
-		});
+		return execFileSync(
+			"/bin/sh",
+			["-c", `printf 'loading fzf '; ${remoteSocketStateCommand(socket, file)}`],
+			{
+				encoding: "utf8",
+			},
+		);
 	}
 
 	it("tells a listener from an accepted connection, a space in the path included", () => {

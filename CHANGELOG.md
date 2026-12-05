@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.2](https://github.com/khiops/lasterm/compare/v0.27.1...v0.27.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **ssh:** read POSIX agent replies after shell startup output ([#1280](https://github.com/khiops/lasterm/issues/1280)) ([85a7e3d](https://github.com/khiops/lasterm/commit/85a7e3d1cbd8bb85edfdb21e3e24c151f6b4943a)), closes [#1279](https://github.com/khiops/lasterm/issues/1279)
+
 ## [0.27.1](https://github.com/khiops/lasterm/compare/v0.27.0...v0.27.1) (2026-12-04)
 
 

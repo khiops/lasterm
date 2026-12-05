@@ -343,8 +343,8 @@ export class MetaDAL {
 		this.channels.updateChannelStatus(id, status, exitCode, endReason);
 	}
 
-	listKilledChannels(): ReturnType<ChannelsDAL["listKilledChannels"]> {
-		return this.channels.listKilledChannels();
+	listEndedChannelsForSync(): ReturnType<ChannelsDAL["listEndedChannelsForSync"]> {
+		return this.channels.listEndedChannelsForSync();
 	}
 
 	reviveChannel(id: string, sessionId: string, cols: number, rows: number): boolean {

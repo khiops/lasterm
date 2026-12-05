@@ -190,14 +190,10 @@ export class StateBroadcaster {
 				});
 			}
 		}
-		// And the ones killed on purpose that it still lists. A window that was
-		// away when one was killed, or that opens later, learns it here rather
-		// than from a report it never heard: a pane finding such a terminal ended
-		// would otherwise take it for a shell that exited, and follow "When a
-		// terminal ends" to bring it back (#592). One stopped with its agent or
-		// its hub is not listed: found later, it follows the setting anyway.
+		// Replay ends that require special handling if a window missed the event:
+		// deliberate kills and saved output detached from its SSH daemon.
 		const listed = new Set(channels.map((entry) => entry.channelId));
-		for (const ended of this.ctx.metaDal.listKilledChannels()) {
+		for (const ended of this.ctx.metaDal.listEndedChannelsForSync()) {
 			if (listed.has(ended.id)) continue;
 			channels.push({
 				channelId: ended.id,

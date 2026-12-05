@@ -1488,7 +1488,8 @@ absent from `channels` has ended, or is unknown.
   // Only with "dead", when the hub ended the terminal itself (#580), or kept
   // local history after SSH daemon recovery (#1282, #1285). Stored with the
   // end in channels.end_reason and cleared when the terminal runs again, so
-  // the channel list (§ 6) carries it too, and STATE_SYNC (§ 4.6) a "killed" (#592).
+  // The channel list (§ 6) carries it too. STATE_SYNC (§ 4.6) replays "killed"
+  // and "ssh_daemon_detached" for channels that are still listed.
   end_reason?: "killed" | "stopped" | "ssh_daemon_lost" | "ssh_daemon_detached",
   // Only with "dead": the ULID the hub gave this end, new at each end and the same when the end is
   // told again (#932). Absent for an end recorded before end ids. A window hearing a "dead" with

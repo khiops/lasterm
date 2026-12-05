@@ -5118,14 +5118,17 @@ export class SessionManager {
 			host,
 			session?.id === sessionId ? session : undefined,
 			keepsDaemon,
-			explicitlyConnecting ? "host-action" : "ordinary",
+			daemonOnly ? "daemon-only" : explicitlyConnecting ? "host-action" : "ordinary",
 		);
 		if (changed && selection.isolated) hostChanged();
 		selection.resumeMigration =
 			selection.migrationState === "pending" && explicitlyConnecting && keepsDaemon;
 		if (resumeHeld && storedFingerprint) selection.expectedFingerprint = storedFingerprint;
 		if (daemonOnly && selection.recovering) {
-			const message = "Reconnect this host to finish recovering its agent.";
+			const message =
+				selection.migrationState === "pending"
+					? "Use Reconnect with the remote agent enabled to check its reserved socket."
+					: "Reconnect this host to finish recovering its agent.";
 			client.send({ type: "ERROR", code: ErrorCode.HOST_BUSY, hostId, message });
 			throw new Error(message);
 		}

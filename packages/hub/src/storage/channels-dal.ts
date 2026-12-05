@@ -289,27 +289,32 @@ export class ChannelsDAL {
 	}
 
 	/**
-	 * The terminals killed on purpose that the hub still lists (#592): what a
-	 * client that connects is told of them, so that no pane brings one back.
+	 * Ends that a client needs to recognize when it missed their live report
+	 * (#592, #1285).
 	 */
-	listKilledChannels(): Array<{
+	listEndedChannelsForSync(): Array<{
 		id: string;
 		sessionId: string;
 		exitCode: number | null;
-		endReason: "killed";
+		endReason: "killed" | "ssh_daemon_detached";
 	}> {
 		const rows = this.db
 			.prepare(
-				`SELECT id, session_id, exit_code FROM channels
-				 WHERE status = 'dead' AND end_reason = 'killed'
+				`SELECT id, session_id, exit_code, end_reason FROM channels
+				 WHERE status = 'dead' AND end_reason IN ('killed', 'ssh_daemon_detached')
 				 ORDER BY created_at ASC`,
 			)
-			.all() as Array<{ id: string; session_id: string; exit_code: number | null }>;
+			.all() as Array<{
+			id: string;
+			session_id: string;
+			exit_code: number | null;
+			end_reason: "killed" | "ssh_daemon_detached";
+		}>;
 		return rows.map((r) => ({
 			id: r.id,
 			sessionId: r.session_id,
 			exitCode: r.exit_code,
-			endReason: "killed",
+			endReason: r.end_reason,
 		}));
 	}
 

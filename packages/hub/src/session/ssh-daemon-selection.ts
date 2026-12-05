@@ -27,7 +27,7 @@ export function selectSshDaemon(
 	host: Host,
 	session: SessionState | undefined,
 	keepsDaemon: boolean,
-	intent: "ordinary" | "host-action" = "ordinary",
+	intent: "ordinary" | "host-action" | "daemon-only" = "ordinary",
 ): {
 	selection: SshDaemonSelection;
 	peer: SshDaemonPeer | undefined;
@@ -51,12 +51,14 @@ export function selectSshDaemon(
 	const hasLiveTerminals =
 		(mayHoldTerminals || (pending && !keepsDaemon)) && hasLiveHostTerminals(ctx, host.id);
 	const resumeHeld = mayHoldTerminals && hasLiveTerminals;
-	const resumeMigration = pending && (keepsDaemon || hasLiveTerminals);
+	const useMigrationEndpoint =
+		(pending && (keepsDaemon || hasLiveTerminals)) ||
+		(intent === "daemon-only" && saved?.migrationState != null);
 	const isolated =
 		here !== undefined &&
 		((here.recovering === 1 && here.migrationState == null) ||
 			(here.recovering !== 0 && keepsDaemon));
-	const selected = resumeHeld || resumeMigration ? saved : isolated ? here : undefined;
+	const selected = resumeHeld || useMigrationEndpoint ? saved : isolated ? here : undefined;
 	if (selected !== undefined) {
 		return {
 			selection: {

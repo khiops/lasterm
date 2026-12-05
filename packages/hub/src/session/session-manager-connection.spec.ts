@@ -5298,6 +5298,13 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				endReason: "ssh_daemon_detached",
 			});
 			expectSavedOutput(h, channelId, recordingId, false);
+			expect(h.sm.getStateSnapshot().channels).toContainEqual(
+				expect.objectContaining({
+					channelId,
+					status: "dead",
+					endReason: "ssh_daemon_detached",
+				}),
+			);
 			const requestId = generateId();
 			expect(
 				await h.sm.handleSpawn(h.window.id, {
@@ -5347,6 +5354,44 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(`${pending.dir}/agent.sock`);
 		expect(h.remote.daemonLaunches).toBe(0);
 	});
+
+	it.each(["pending", "completed"] as const)(
+		"keeps the %s private endpoint when asked to adopt a running agent (#1285)",
+		async (migrationState) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const first = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+			if (!first) throw new Error("no endpoint was stored");
+			const privateEndpoint = {
+				...first,
+				dir: "/home/pi/.local/state/lasterm/r-AbC123",
+				recovering: migrationState === "pending" ? (1 as const) : (2 as const),
+				migrationState,
+			};
+			h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, privateEndpoint);
+			await expect(h.sm.closeSession(first.sessionId)).resolves.toBe("closed");
+			h.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
+			h.remote.onlyDaemonSocket = "/home/pi/.local/state/lasterm/agent.sock";
+			h.remote.recoveryRelayExit = 3;
+			const socketsOpened = h.remote.socketOpens;
+			const connections = h.remote.connections;
+
+			await expect(keptAndConnected(h)).resolves.toBe(false);
+			expect(h.remote.socketOpens).toBe(socketsOpened);
+			expect(h.remote.connections).toBe(connections + (migrationState === "pending" ? 0 : 1));
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toEqual(privateEndpoint);
+			expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+
+			h.remote.onlyDaemonSocket = `${privateEndpoint.dir}/agent.sock`;
+			await expect(keptAndConnected(h)).resolves.toBe(migrationState === "completed");
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
+				dir: privateEndpoint.dir,
+				migrationState,
+			});
+			expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(migrationState === "completed");
+			expect(h.remote.daemonLaunches).toBe(0);
+		},
+	);
 
 	it("never falls back to the release socket when a completed migration expires (#1285)", async () => {
 		const h = await hubWith({ daemon: true, os: "linux" });

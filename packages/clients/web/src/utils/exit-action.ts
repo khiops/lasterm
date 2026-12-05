@@ -196,7 +196,9 @@ export interface EndFacts extends EndSeen {
  *   over it would restart it, and two restarts of one terminal race at the hub.
  */
 export function reactToEnd(prefs: EndedPrefs, end: EndFacts): EndReaction {
-	if (end.endReason === "ssh_daemon_lost") return { kind: "overlay" };
+	if (end.endReason === "ssh_daemon_lost" || end.endReason === "ssh_daemon_detached") {
+		return { kind: "overlay" };
+	}
 	if (end.endReason === "killed" || (end.endReason === "stopped" && end.seen === "live")) {
 		return { kind: "overlay", heldBack: stoppedElsewhere(prefs.whenEnded) };
 	}
@@ -472,6 +474,7 @@ export function answerFoundEnd(end: FoundEnd): WaitingAnswer {
 	if (
 		end.endReason === "killed" ||
 		end.endReason === "ssh_daemon_lost" ||
+		end.endReason === "ssh_daemon_detached" ||
 		end.directProcess ||
 		end.hold !== null
 	)

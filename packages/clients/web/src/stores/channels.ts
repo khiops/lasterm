@@ -71,7 +71,10 @@ function apiRowToChannel(row: Record<string, unknown>): Channel {
 /** Why a listed terminal ended, when the hub says it ended it itself (#592). */
 function endReasonOfRow(row: Record<string, unknown>): ChannelEndReason | undefined {
 	const reason = row.end_reason;
-	return reason === "killed" || reason === "stopped" || reason === "ssh_daemon_lost"
+	return reason === "killed" ||
+		reason === "stopped" ||
+		reason === "ssh_daemon_lost" ||
+		reason === "ssh_daemon_detached"
 		? reason
 		: undefined;
 }

@@ -229,6 +229,7 @@ interface ReachHostOptions {
 	readonly authorizeSshPorts?: boolean | undefined;
 	readonly resumeTerminal?: boolean | undefined;
 	readonly recoverDaemon?: boolean;
+	readonly migrationClientId?: string | undefined;
 	readonly notifyJoinedInventoryLoss?: boolean;
 }
 /** Both phases fit before the pane's twelve-second reply deadline. */
@@ -1114,7 +1115,9 @@ export class SessionManager {
 	}
 
 	async restartChannel(channelId: string, requestingClientId?: string): Promise<boolean | "busy"> {
-		const hostId = this.ctx.metaDal.getChannelWithHost(channelId)?.hostId;
+		const saved = this.ctx.metaDal.getChannelWithHost(channelId);
+		if (saved?.channel.endReason === "ssh_daemon_detached") return false;
+		const hostId = saved?.hostId;
 		// An outdated agent being replaced there (#805): the restart waits, and
 		// lands on the one that replaces it.
 		if (hostId !== undefined && this.retirement.isUnderWay(hostId)) {
@@ -1415,6 +1418,14 @@ export class SessionManager {
 		let reused: ReusedTerminal | undefined;
 		if (msg.reuseChannelId !== undefined) {
 			const existing = this.ctx.metaDal.getChannelWithHost(msg.reuseChannelId);
+			if (existing?.channel.endReason === "ssh_daemon_detached") {
+				client.send({
+					type: "ERROR",
+					code: "CHANNEL_ENDED",
+					message: "This pane shows saved output. Open a new terminal on this host.",
+				});
+				return null;
+			}
 			// A dead entry still in the live map is not a terminal running: it is
 			// one the hub has not finished burying. Reading it as "still running"
 			// is what made Restart impossible on the very terminals that need it.
@@ -2908,6 +2919,13 @@ export class SessionManager {
 		this.sshMgr.handleAgentVerifyResponse(promptId, action, clientId);
 	}
 
+	handleDaemonMigrationResponse(
+		client: WsClient,
+		message: import("@lasterm/shared").SshDaemonMigrationResponseMessage,
+	): void {
+		this.sshMgr.handleDaemonMigrationResponse(client, message);
+	}
+
 	async handleTestConnect(clientId: string, msg: TestConnectMessage): Promise<void> {
 		return this.sshMgr.handleTestConnect(clientId, msg);
 	}
@@ -3900,6 +3918,7 @@ export class SessionManager {
 			/** The user asked to resume a terminal from its banner. */
 			readonly resumeTerminal?: boolean;
 			readonly recoverDaemon?: boolean;
+			readonly migrationClientId?: string;
 			/** Told why the connection was not made, when it failed (#860). */
 			readonly onFailure?: (error: unknown) => void;
 			/** Report a shared inventory-link loss to this window as a host action. */
@@ -3994,6 +4013,7 @@ export class SessionManager {
 				authorizeSshPorts: options.authorizeSshPorts,
 				resumeTerminal: options.resumeTerminal,
 				recoverDaemon: options.recoverDaemon ?? false,
+				migrationClientId: options.migrationClientId,
 				notifyJoinedInventoryLoss: options.notifyJoinedInventoryLoss ?? true,
 			}),
 		};
@@ -4056,6 +4076,7 @@ export class SessionManager {
 			readonly clientId?: string;
 			readonly force?: boolean;
 			readonly recoverDaemon?: boolean;
+			readonly migrationClientId?: string;
 		} = {},
 	): HostConnectionOutcome {
 		const host = this.ctx.metaDal.getHost(hostId);
@@ -4089,6 +4110,7 @@ export class SessionManager {
 			done: this.reachHostOnRequest(hostId, host, options.clientId, {
 				authorizeSshPorts: true,
 				recoverDaemon: options.recoverDaemon ?? false,
+				migrationClientId: options.migrationClientId,
 				notifyJoinedInventoryLoss: true,
 			}),
 		};
@@ -4508,6 +4530,7 @@ export class SessionManager {
 			authorizeSshPorts = false,
 			resumeTerminal = false,
 			recoverDaemon = false,
+			migrationClientId,
 			notifyJoinedInventoryLoss = false,
 		}: ReachHostOptions = {},
 	): Promise<boolean> {
@@ -4575,6 +4598,9 @@ export class SessionManager {
 			? this.sshPorts.routeForAuthorization(host)
 			: null;
 		const { acq, lease } = Acq.acquire(this.ctx, hostId, client.id);
+		if (migrationClientId === client.id && this.ctx.clients.get(client.id) === client) {
+			acq.migrationClient = client;
+		}
 		if (daemonOnly !== undefined) this.daemonOnlyReaches.add(hostId);
 		let session: SessionState | undefined;
 		let neverConnected = false;
@@ -4905,8 +4931,13 @@ export class SessionManager {
 		sessionId: string,
 		signal?: AbortSignal,
 		ownerAcqId?: string,
+		migrationClient?: WsClient,
 	): Promise<string> {
-		const action = await this.sshMgr.buildBinaryVerifyPrompt(client, ownerAcqId)(
+		const action = await this.sshMgr.buildBinaryVerifyPrompt(
+			migrationClient ?? client,
+			ownerAcqId,
+			migrationClient ? signal : undefined,
+		)(
 			found.hostId,
 			found.hostname,
 			found.remotePath,
@@ -4919,7 +4950,10 @@ export class SessionManager {
 		);
 		// Cancelled, as a Disconnect does: the question was withdrawn, and
 		// whoever started this answers it (#1034).
-		if (action === "reject" && signal?.aborted) {
+		if (
+			action === "reject" &&
+			(signal?.aborted || (migrationClient && !this.ctx.clients.has(migrationClient.id)))
+		) {
 			throw Object.assign(new Error("SSH connect aborted"), { name: "AbortError" });
 		}
 		if (action === "reject") {
@@ -5053,6 +5087,8 @@ export class SessionManager {
 			explicitlyConnecting ? "host-action" : "ordinary",
 		);
 		if (changed && selection.isolated) hostChanged();
+		selection.resumeMigration =
+			selection.migrationPending === true && explicitlyConnecting && keepsDaemon;
 		if (resumeHeld && storedFingerprint) selection.expectedFingerprint = storedFingerprint;
 		if (daemonOnly && selection.recovering) {
 			const message = "Reconnect this host to finish recovering its agent.";
@@ -5061,8 +5097,17 @@ export class SessionManager {
 		}
 		const reachExistingDaemon = daemonOnly || reachOnly;
 		const askAboutRelayBinary = resumeHeld && explicitlyConnecting;
+		const migrationClient = this.ctx.acquisitions.get(hostId)?.migrationClient;
+		const migrate =
+			migrationClient !== undefined &&
+			explicitlyConnecting &&
+			resumeHeld &&
+			route.kind === "direct" &&
+			keepsDaemon &&
+			this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId) === undefined;
 		const recover =
 			reachExistingDaemon &&
+			!selection.migrationPending &&
 			!daemonOnly &&
 			explicitlyConnecting &&
 			!changed &&
@@ -5070,13 +5115,18 @@ export class SessionManager {
 			selection.paths !== undefined &&
 			route.kind === "direct" &&
 			keepsDaemon;
-		if (recover) {
+		if (migrate && migrationClient !== undefined) {
+			selection.confirmMigration = (destination, promptSignal) =>
+				this.sshMgr.confirmDaemonMigration(migrationClient, hostId, destination, promptSignal);
+		}
+		if (recover || migrate) {
 			selection.beginRecovery = (paths, peer, launchDeadline, binarySha256) => {
 				signal?.throwIfAborted();
 				const currentHost = this.ctx.metaDal.getHost(hostId);
 				if (
-					peer.fingerprint !== expectedDaemonPeer.fingerprint ||
-					peer.username !== expectedDaemonPeer.username
+					expectedDaemonPeer !== undefined &&
+					(peer.fingerprint !== expectedDaemonPeer.fingerprint ||
+						peer.username !== expectedDaemonPeer.username)
 				) {
 					hostChanged();
 				}
@@ -5088,6 +5138,15 @@ export class SessionManager {
 					!hostKeepsDaemon(currentHost, this.ctx.configResolver?.sshConfig?.remoteDaemon === true)
 				)
 					hostChanged();
+				if (
+					migrate &&
+					(migrationClient === undefined ||
+						this.ctx.clients.get(migrationClient.id) !== migrationClient ||
+						!hasLiveHostTerminals(this.ctx, hostId) ||
+						this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId) !== undefined ||
+						sshDaemonRoute(this.ctx.metaDal, host) !== selection.route)
+				)
+					hostChanged();
 				this.ctx.metaDal.sessions.saveSshDaemonEndpoint(hostId, {
 					sessionId,
 					route: sshDaemonRoute(this.ctx.metaDal, host),
@@ -5097,6 +5156,7 @@ export class SessionManager {
 					recovering: 1,
 					launchDeadline,
 					binarySha256,
+					...(migrate && { migrationPending: 1 }),
 				});
 			};
 		}
@@ -5132,6 +5192,7 @@ export class SessionManager {
 					sessionId,
 					signal,
 					ownerAcqId,
+					migrate ? migrationClient : undefined,
 				);
 				return await this._connectSshAgent(
 					hostId,
@@ -5352,6 +5413,7 @@ export class SessionManager {
 								sessionId,
 								signal,
 								ownerAcqId,
+								migrate ? migrationClient : undefined,
 							);
 							return await dialWithAnsweredKey(this._buildDeployOpts(hostId, host, approvedSha));
 						}

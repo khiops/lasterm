@@ -44,6 +44,7 @@ import {
 import { seedShellProfiles } from "./shell-profile-seed.js";
 import { SshAgent } from "./ssh-agent.js";
 import type { SshConnectionManager } from "./ssh-connection-manager.js";
+import { sshDaemonRoute } from "./ssh-daemon-selection.js";
 import type { StateBroadcaster } from "./state-broadcaster.js";
 
 export class SshTargetChangedError extends Error {
@@ -413,6 +414,22 @@ export class AgentConnectionManager {
 						throw new SshTargetChangedError();
 					}
 					agent.off("message", receiveQueuedOutput);
+					if (agent.migratingRemoteDaemon) {
+						const pending = this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId);
+						if (
+							pending?.migrationPending !== 1 ||
+							pending.route !== sshDaemonRoute(this.ctx.metaDal, currentHost) ||
+							pending.dir !== agent.remoteDaemonPaths?.dir ||
+							pending.fingerprint !== agent.authenticatedPeer?.fingerprint ||
+							pending.username !== agent.authenticatedPeer?.username ||
+							!hostKeepsDaemon(
+								currentHost,
+								this.ctx.configResolver?.sshConfig?.remoteDaemon === true,
+							)
+						)
+							throw new SshTargetChangedError();
+						this.lifecycle.finishSshDaemonMigration(hostId, sessionId, pending);
+					}
 					if (agent.recoveringRemoteDaemon)
 						this.lifecycle.takeUpListed(hostId, agent, listed, true);
 					this.publishSshConnection(host, sessionId, agent, announceActive, adoptWith);

@@ -39,8 +39,11 @@ import { registerConfigRoutes } from "../api/config.js";
 import { registerHostConnectionRoutes, transfersText } from "../api/host-connection.js";
 import { registerHostRoutes } from "../api/hosts.js";
 import { registerSessionRoutes } from "../api/sessions.js";
+import { createToken, upsertPrimaryToken } from "../auth.js";
 import { HUB_VERSION } from "../build-version.js";
 import { ConfigResolver } from "../config.js";
+import { discardingSecurityLog } from "../logging/security-log.js";
+import { createRestBearerCheck } from "../rest-bearer.js";
 import { openTestDatabases } from "../storage/db.js";
 import { MetaDAL } from "../storage/meta.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
@@ -175,6 +178,8 @@ interface MockHost {
 	 * channel still fails. `running` (the default) answers (#701).
 	 */
 	daemonSocket: "running" | "silent" | "unknown" | "refusing";
+	onlyDaemonSocket?: string;
+	dropsOnLaunch?: boolean;
 	stateDir: string;
 	recoveryRelayExit?: number;
 	/** Its daemon says `stop-accepted`, and answers a STOP with STOP_ACCEPTED (#700). */
@@ -696,6 +701,11 @@ function mockHost(
 						else if (posix.includes("mktemp -d")) {
 							const template = /mktemp -d (\/[a-zA-Z0-9._/-]+)XXXXXX\)/.exec(posix)?.[1];
 							if (template !== undefined) answer = `${template}AbC123`;
+						} else if (
+							posix.startsWith("sha256sum ") &&
+							posix.includes("/r-AbC123/lasterm-agent")
+						) {
+							answer = `${"a".repeat(64)}  fixture-agent\n`;
 						} else if (result.installedAgentSha) {
 							if (
 								result.installedOffPath
@@ -721,20 +731,31 @@ function mockHost(
 						return;
 					}
 					if (info.command.includes("--attach")) {
+						const selected =
+							result.onlyDaemonSocket === undefined ||
+							info.command.includes(result.onlyDaemonSocket);
 						answerRelay(
 							stream,
-							result.daemonSocket === "running" || result.daemonSocket === "refusing",
+							selected && (result.daemonSocket === "running" || result.daemonSocket === "refusing"),
 							result.recoveryRelayExit,
 						);
 						return;
 					}
 					if (info.command.includes("/proc/net/unix")) {
 						// The socket table: what a host that cannot read it prints is nothing.
-						if (result.daemonSocket === "silent") stream.write("lasterm-socket: silent\n");
-						if (result.daemonSocket === "refusing" || result.daemonSocket === "running")
+						const outside =
+							result.onlyDaemonSocket !== undefined &&
+							!info.command.includes(result.onlyDaemonSocket);
+						if (outside || result.daemonSocket === "silent")
+							stream.write("lasterm-socket: silent\n");
+						else if (result.daemonSocket === "refusing" || result.daemonSocket === "running")
 							stream.write("lasterm-socket: listening\n");
 					} else if (info.command.includes("--daemon")) {
 						result.daemonLaunches++;
+						if (result.dropsOnLaunch) {
+							conn.end();
+							return;
+						}
 						result.daemonSocket = "running";
 					}
 					stream.exit?.(0);
@@ -745,11 +766,20 @@ function mockHost(
 				conn as unknown as {
 					on: (
 						event: "openssh.streamlocal",
-						listener: (accept: () => Stream, reject: () => void) => void,
+						listener: (
+							accept: () => Stream,
+							reject: () => void,
+							info: { socketPath: string },
+						) => void,
 					) => void;
 				}
-			).on("openssh.streamlocal", (accept, reject) => {
-				if (!daemon || refusesForwarding || result.daemonSocket !== "running") {
+			).on("openssh.streamlocal", (accept, reject, info) => {
+				if (
+					!daemon ||
+					refusesForwarding ||
+					result.daemonSocket !== "running" ||
+					(result.onlyDaemonSocket !== undefined && result.onlyDaemonSocket !== info.socketPath)
+				) {
 					reject();
 					return;
 				}
@@ -795,6 +825,7 @@ interface Harness {
 	sm: SessionManager;
 	ctx: SharedSessionContext;
 	metaDal: MetaDAL;
+	dbManager: ReturnType<typeof openTestDatabases>;
 	sshMgr: SshConnectionManager;
 	host: Host;
 	remote: MockHost;
@@ -939,6 +970,7 @@ async function hubWith(
 		sm,
 		ctx,
 		metaDal,
+		dbManager,
 		sshMgr: internals.sshMgr,
 		host,
 		remote,
@@ -5000,6 +5032,211 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.remote.daemonLaunches).toBe(0);
 		expect(h.remote.destroys).toEqual([]);
 	});
+
+	it.each(["connect", "reconnect"] as const)(
+		"offers one isolated migration for an authenticated pre-upgrade %s (#1285)",
+		async (action) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (!channelId) throw new Error("no old terminal");
+			const recordingId = await saveTerminalOutput(h, channelId);
+			const secondId = action === "reconnect" ? await spawnFromWindow(h, generateId()) : null;
+			await expireAfterRejectedReconnect(h);
+			h.metaDal.sessions.forgetSshDaemonEndpoint(h.host.id);
+			await h.sm.startup();
+			h.remote.daemonSocket = "silent";
+			h.remote.recoveryRelayExit = 3;
+
+			const token = "38".repeat(32);
+			const api = Fastify({ logger: false });
+			cleanups.push(() => api.close());
+			upsertPrimaryToken(h.dbManager.meta, token);
+			api.decorate("security", discardingSecurityLog());
+			api.decorateRequest("authTokenId", null);
+			const check = createRestBearerCheck({
+				store: h.dbManager.meta,
+				primaryToken: token,
+				log: api.log,
+				security: null,
+			});
+			api.addHook("onRequest", async (request, reply) => {
+				if (request.url === "/ws") return;
+				const result = check(request);
+				if (!result.ok) await reply.code(result.status).send(result);
+			});
+			await api.register(websocket);
+			const ws = await registerWsRoutes(api, h.sm, token, h.dbManager.meta);
+			registerHostConnectionRoutes(api, h.metaDal, h.sm, undefined, ws.clientToken);
+			await api.ready();
+			const socket = await api.injectWS("/ws", { socket: { remoteAddress: "127.0.0.1" } } as never);
+			cleanups.push(() => socket.terminate());
+			const messages: ProtocolMessage[] = [];
+			socket.on("message", (data: Buffer) => messages.push(decodeMessage(new Uint8Array(data))));
+			socket.send(encodeMessage({ type: "AUTH", token }));
+			await until("the migration window authenticated", () =>
+				messages.some((m) => m.type === "AUTH_OK"),
+			);
+			const auth = messages.find((m) => m.type === "AUTH_OK");
+			if (auth?.type !== "AUTH_OK") throw new Error("no authenticated client id");
+			const request = (bearer = token) =>
+				api.inject({
+					method: "POST",
+					url: `/api/hosts/${h.host.id}/${action}`,
+					headers: { authorization: `Bearer ${bearer}` },
+					payload: {
+						client_id: auth.clientId,
+						...(action === "connect" && { resume_terminal: true }),
+					},
+				});
+			if (action === "connect") {
+				const foreign = createToken(h.dbManager.meta, {
+					label: "Other credential",
+					expiresAt: null,
+				});
+				expect((await request(foreign.token)).statusCode).toBe(202);
+				await until(
+					"the foreign request could not claim the migration window",
+					() => !h.ctx.acquisitions.has(h.host.id),
+				);
+				expect(messages).toContainEqual(
+					expect.objectContaining({ type: "ERROR", code: "NO_AGENT_RUNNING" }),
+				);
+				expect(messages).not.toContainEqual(
+					expect.objectContaining({ type: "SSH_DAEMON_MIGRATION_CONFIRM" }),
+				);
+				messages.length = 0;
+			}
+			expect((await request()).statusCode).toBe(202);
+			await until("the migration offer or the old refusal arrived", () =>
+				messages.some(
+					(m) => String(m.type) === "SSH_DAEMON_MIGRATION_CONFIRM" || m.type === "ERROR",
+				),
+			);
+			expect(messages).toContainEqual(
+				expect.objectContaining({ type: "SSH_DAEMON_MIGRATION_CONFIRM", hostId: h.host.id }),
+			);
+			expect(h.remote.daemonLaunches).toBe(0);
+			expect(h.remote.daemonStops).toBe(0);
+			expect(h.remote.destroys).toEqual([]);
+			expectSavedOutput(h, channelId, recordingId);
+			const offer = messages.find((m) => m.type === "SSH_DAEMON_MIGRATION_CONFIRM");
+			if (offer?.type !== "SSH_DAEMON_MIGRATION_CONFIRM") throw new Error("no migration offer");
+			expect(offer.destination).toBe(`olivier@127.0.0.1:${h.remote.port}`);
+			const respond = (accept: boolean, deliveryEpoch = offer.deliveryEpoch) =>
+				socket.send(
+					encodeMessage({
+						type: "SSH_DAEMON_MIGRATION_RESPONSE",
+						promptId: offer.promptId,
+						deliveryEpoch,
+						accept,
+					}),
+				);
+			respond(true, offer.deliveryEpoch + 1);
+			socket.send(
+				encodeMessage({
+					type: "AGENT_BINARY_VERIFY_RESPONSE",
+					promptId: offer.promptId,
+					action: "trust_permanent",
+				}),
+			);
+			socket.send(encodeMessage({ type: "PING" }));
+			await until("the hub handled the stale and wrong-kind responses", () =>
+				messages.some((m) => m.type === "PONG"),
+			);
+			expect(h.remote.daemonLaunches).toBe(0);
+
+			if (action === "connect") {
+				respond(false);
+				await until("Cancel settled", () => !h.ctx.acquisitions.has(h.host.id));
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toBeUndefined();
+				expectSavedOutput(h, channelId, recordingId);
+				expect(h.remote.daemonLaunches).toBe(0);
+				return;
+			}
+
+			h.remote.dropsOnLaunch = true;
+			respond(true);
+			await until("the interrupted launch settled", () => !h.ctx.acquisitions.has(h.host.id));
+			expect(h.remote.daemonLaunches).toBe(1);
+			const pending = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+			const reservedDir = "/home/pi/.local/state/lasterm/r-AbC123";
+			expect(pending).toMatchObject({ migrationPending: 1, recovering: 1, dir: reservedDir });
+			if (!pending) throw new Error("no recorded migration");
+			h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, { ...pending, launchDeadline: 1 });
+			await h.sm.startup();
+			h.remote.dropsOnLaunch = false;
+			h.remote.recoveryRelayExit = 3;
+			h.remote.daemonSocket = "running";
+			h.remote.onlyDaemonSocket = "/home/pi/.local/state/lasterm/agent.sock";
+			expect((await request()).statusCode).toBe(202);
+			await until(
+				"Reconnect finished checking the still-silent reservation",
+				() => !h.ctx.acquisitions.has(h.host.id),
+			);
+			expect(h.remote.daemonLaunches).toBe(1);
+			expect(agentOf(h)).toBeUndefined();
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
+				migrationPending: 1,
+				dir: reservedDir,
+			});
+			expectSavedOutput(h, channelId, recordingId);
+
+			h.remote.onlyDaemonSocket = `${reservedDir}/agent.sock`;
+			if (secondId === null) throw new Error("no second saved pane");
+			const setStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+			let archived = 0;
+			const failSecondWrite = vi
+				.spyOn(h.ctx.metaDal, "updateChannelStatus")
+				.mockImplementation((...args) => {
+					if (args[3] === "ssh_daemon_detached" && ++archived === 2)
+						throw new Error("second pane write failed");
+					setStatus(...args);
+				});
+			try {
+				expect((await request()).statusCode).toBe(202);
+				await until(
+					"Reconnect could not publish an incomplete history",
+					() => !h.ctx.acquisitions.has(h.host.id),
+				);
+				expect(archived).toBe(2);
+				expect(agentOf(h)).toBeUndefined();
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
+					migrationPending: 1,
+				});
+				for (const savedId of [channelId, secondId]) {
+					expect(h.metaDal.getChannel(savedId)?.endReason).toBeUndefined();
+					expect(messages).not.toContainEqual(
+						expect.objectContaining({
+							type: "CHANNEL_STATE",
+							channelId: savedId,
+							endReason: "ssh_daemon_detached",
+						}),
+					);
+				}
+			} finally {
+				failSecondWrite.mockRestore();
+			}
+			expect((await request()).statusCode).toBe(202);
+			await until(
+				"Reconnect adopted the originally reserved socket",
+				() => !h.ctx.acquisitions.has(h.host.id),
+			);
+			expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(`${reservedDir}/agent.sock`);
+			expect(h.remote.daemonLaunches).toBe(1);
+			expect(h.remote.daemonStops).toBe(0);
+			expect(h.remote.destroys).toEqual([]);
+			expect(h.metaDal.getChannel(channelId)).toMatchObject({
+				status: "dead",
+				endReason: "ssh_daemon_detached",
+			});
+			expectSavedOutput(h, channelId, recordingId, false);
+			const fresh = await spawnFromWindow(h, generateId());
+			if (fresh === null) throw new Error("a fresh terminal could not be opened");
+			expect(fresh).not.toBe(channelId);
+			expect(h.ctx.channels.get(fresh)?.status).toBe("live");
+		},
+	);
 
 	it.each(["preference change", "digest rejection"] as const)(
 		"does not launch recovery after a %s during staging (#1282)",

@@ -16,6 +16,9 @@ import type {
 	HostArch,
 	HostOs,
 	HostVerifyMessage,
+	ProtocolMessage,
+	SshDaemonMigrationConfirmMessage,
+	SshDaemonMigrationResponseMessage,
 	TestConnectMessage,
 	TestConnectPlatform,
 } from "@lasterm/shared";
@@ -364,7 +367,51 @@ export class SshConnectionManager {
 
 	// ─── Agent binary verify ──────────────────────────────────────────────────
 
-	buildBinaryVerifyPrompt(client: WsClient, ownerAcqId?: string): BinaryVerifyPromptFn {
+	async confirmDaemonMigration(
+		client: WsClient,
+		hostId: string,
+		destination: string,
+		signal: AbortSignal,
+	): Promise<boolean> {
+		if (signal.aborted || this.ctx.clients.get(client.id) !== client) return false;
+		const context = openContext(this.ctx, "daemon_migration", hostId, client.id);
+		const send = (id: string, message: Record<string, unknown>) => {
+			this.ctx.clients.get(id)?.send(message as unknown as ProtocolMessage);
+		};
+		const timeout = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+		const cancel = () => clearContext(this.ctx, context.id, send);
+		timeout.addEventListener("abort", cancel, { once: true });
+		try {
+			const message: Omit<SshDaemonMigrationConfirmMessage, "promptId" | "deliveryEpoch"> = {
+				type: "SSH_DAEMON_MIGRATION_CONFIRM",
+				hostId,
+				destination,
+			};
+			return (
+				(await promptCtx(this.ctx, context.id, "daemon_migration", message, send, null)) === true
+			);
+		} finally {
+			timeout.removeEventListener("abort", cancel);
+			cancel();
+		}
+	}
+
+	handleDaemonMigrationResponse(client: WsClient, msg: SshDaemonMigrationResponseMessage): void {
+		respondCtx(
+			this.ctx,
+			msg.promptId,
+			client.id,
+			msg.deliveryEpoch,
+			msg.accept,
+			"daemon_migration",
+		);
+	}
+
+	buildBinaryVerifyPrompt(
+		client: WsClient,
+		ownerAcqId?: string,
+		migrationSignal?: AbortSignal,
+	): BinaryVerifyPromptFn {
 		return async (
 			hostId: string,
 			hostname: string,
@@ -376,7 +423,14 @@ export class SshConnectionManager {
 			pinnedSha256?: string,
 			previousSha256?: string,
 		): Promise<"trust_permanent" | "trust_once" | "reject"> => {
-			const context = this._getOrOpenSessionPromptContext(ownerAcqId, hostId, client);
+			if (
+				migrationSignal?.aborted ||
+				(migrationSignal && this.ctx.clients.get(client.id) !== client)
+			)
+				return "reject";
+			const context = migrationSignal
+				? openContext(this.ctx, "daemon_migration", hostId, client.id)
+				: this._getOrOpenSessionPromptContext(ownerAcqId, hostId, client);
 			if (!context) return "reject";
 			const clearOnSettle = ownerAcqId === undefined;
 
@@ -403,6 +457,11 @@ export class SshConnectionManager {
 				target.send(msg as unknown as AgentBinaryVerifyMessage);
 			};
 
+			const cancelMigration = () => clearContext(this.ctx, context.id, send);
+			const timeout = migrationSignal
+				? AbortSignal.any([migrationSignal, AbortSignal.timeout(120_000)])
+				: undefined;
+			timeout?.addEventListener("abort", cancelMigration, { once: true });
 			const result = await promptCtx(
 				this.ctx,
 				context.id,
@@ -414,7 +473,8 @@ export class SshConnectionManager {
 				// while it is answered (#444).
 				null,
 			);
-			if (clearOnSettle) {
+			timeout?.removeEventListener("abort", cancelMigration);
+			if (clearOnSettle || migrationSignal) {
 				clearContext(this.ctx, context.id, send);
 			}
 

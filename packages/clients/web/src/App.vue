@@ -58,14 +58,17 @@
 
 		<!-- Confirm dialog — used for Close All / Close Others confirmations -->
 		<ConfirmDialog
-			:visible="confirmDialog.visible"
-			:title="confirmDialog.title"
-			:message="confirmDialog.message"
-			:confirm-label="confirmDialog.confirmLabel"
-			:show-remember="confirmDialog.showRemember"
+			:key="confirmDialog.visible ? 'confirm-action' : agentVerifyStore.pendingMigration?.promptId ?? 'confirm-action'"
+			:visible="confirmDialog.visible || agentVerifyStore.pendingMigration !== null"
+			:title="confirmDialog.visible ? confirmDialog.title : 'Start a new Lasterm agent?'"
+			:message="confirmDialog.visible ? confirmDialog.message
+				: `Lasterm could not reach the previous agent on ${agentVerifyStore.pendingMigration?.destination ?? ''}. Your old terminal output stays available. New terminals will use the new agent.`"
+			:confirm-label="confirmDialog.visible ? confirmDialog.confirmLabel : 'Start new agent'"
+			:show-remember="confirmDialog.visible && confirmDialog.showRemember"
+			:primary="!confirmDialog.visible"
 			:fallback-focus="activePaneTarget"
-			@confirm="onConfirmAction"
-			@cancel="onCancelConfirm"
+			@confirm="confirmDialog.visible ? onConfirmAction($event) : agentVerifyStore.respondToMigration(true)"
+			@cancel="confirmDialog.visible ? onCancelConfirm() : agentVerifyStore.respondToMigration(false)"
 		/>
 
 		<!-- Add/Edit Host modal — opened from rail "+" or host context menu -->

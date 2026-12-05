@@ -13,6 +13,7 @@ export interface SshDaemonEndpoint {
 	recovering: 0 | 1 | 2;
 	launchDeadline?: number | null;
 	binarySha256?: string | null;
+	migrationPending?: 0 | 1;
 }
 
 // ─── Row types ───────────────────────────────────────────────────────────────
@@ -46,7 +47,8 @@ export class SessionsDAL {
 		return this.db
 			.prepare(
 				`SELECT session_id AS sessionId, route, username, fingerprint, channel, state_dir AS dir, recovering,
-			 launch_deadline AS launchDeadline, binary_sha256 AS binarySha256
+		 launch_deadline AS launchDeadline, binary_sha256 AS binarySha256,
+		 migration_pending AS migrationPending
 			 FROM ssh_daemon_endpoints WHERE host_id = ?`,
 			)
 			.get(hostId) as SshDaemonEndpoint | undefined;
@@ -56,13 +58,13 @@ export class SessionsDAL {
 		this.db
 			.prepare(
 				`INSERT INTO ssh_daemon_endpoints
-			 (host_id, session_id, route, username, fingerprint, channel, state_dir, recovering, launch_deadline, binary_sha256)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(host_id) DO UPDATE SET
+		 (host_id, session_id, route, username, fingerprint, channel, state_dir, recovering, launch_deadline, binary_sha256, migration_pending)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(host_id) DO UPDATE SET
 			 session_id = excluded.session_id,
 			 route = excluded.route, username = excluded.username, fingerprint = excluded.fingerprint,
 			 channel = excluded.channel, state_dir = excluded.state_dir,
 			 recovering = excluded.recovering, launch_deadline = excluded.launch_deadline,
-			 binary_sha256 = excluded.binary_sha256`,
+		 binary_sha256 = excluded.binary_sha256, migration_pending = excluded.migration_pending`,
 			)
 			.run(
 				hostId,
@@ -75,16 +77,21 @@ export class SessionsDAL {
 				endpoint.recovering,
 				endpoint.launchDeadline ?? null,
 				endpoint.binarySha256 ?? null,
+				endpoint.migrationPending ?? 0,
 			);
 	}
 
 	forgetSshDaemonEndpoint(hostId: string): void {
-		this.db.prepare("DELETE FROM ssh_daemon_endpoints WHERE host_id = ?").run(hostId);
+		this.db
+			.prepare("DELETE FROM ssh_daemon_endpoints WHERE host_id = ? AND migration_pending = 0")
+			.run(hostId);
 	}
 
 	forgetSshDaemonSession(hostId: string, sessionId: string): void {
 		this.db
-			.prepare("DELETE FROM ssh_daemon_endpoints WHERE host_id = ? AND session_id = ?")
+			.prepare(
+				"DELETE FROM ssh_daemon_endpoints WHERE host_id = ? AND session_id = ? AND migration_pending = 0",
+			)
 			.run(hostId, sessionId);
 	}
 

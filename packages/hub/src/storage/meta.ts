@@ -28,7 +28,7 @@ import type {
 } from "./meta-types.js";
 import { PairRateLimitsDAL } from "./pair-rate-limits-dal.js";
 import { PairingCodesDAL } from "./pairing-codes-dal.js";
-import { SessionsDAL } from "./sessions-dal.js";
+import { SessionsDAL, type SshDaemonEndpoint } from "./sessions-dal.js";
 import type { Database } from "./sqlite.js";
 import { SshPortsDAL } from "./ssh-ports-dal.js";
 
@@ -67,6 +67,36 @@ export class MetaDAL {
 		this.pairingCodes = new PairingCodesDAL(db);
 		this.pairRateLimits = new PairRateLimitsDAL(db);
 		this.sshPorts = new SshPortsDAL(db);
+	}
+
+	finishSshDaemonMigration(
+		hostId: string,
+		sessionId: string,
+		pending: SshDaemonEndpoint,
+		channels: readonly string[],
+	): void {
+		this.db.transaction(() => {
+			const protect = this.db.prepare("INSERT OR IGNORE INTO ssh_detached_terminals VALUES (?)");
+			for (const channelId of channels) {
+				this.updateChannelStatus(channelId, "dead", undefined, "ssh_daemon_detached");
+				protect.run(channelId);
+			}
+			this.sessions.saveSshDaemonEndpoint(hostId, {
+				...pending,
+				sessionId,
+				recovering: 2,
+				migrationPending: 0,
+				launchDeadline: null,
+			});
+		})();
+	}
+
+	isDetachedSshTerminal(channelId: string): boolean {
+		return (
+			this.db
+				.prepare("SELECT 1 FROM ssh_detached_terminals WHERE channel_id = ?")
+				.get(channelId) !== undefined
+		);
 	}
 
 	// ─── Hosts ──────────────────────────────────────────────────────────────

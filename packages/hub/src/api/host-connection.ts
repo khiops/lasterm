@@ -11,6 +11,7 @@ export interface HostConnectionRequest {
 	readonly force: boolean;
 	/** The window whose questions these are: the id AUTH_OK gave it. */
 	readonly clientId?: string;
+	readonly migrationClientId?: string;
 }
 
 /**
@@ -164,6 +165,7 @@ export function registerHostConnectionRoutes(
 		Partial<Pick<SessionManager, "sshPorts">>,
 	/** Stop keeping an agent stores No on the host: every client hears of it (#783). */
 	announce: AnnounceHostsChange = () => {},
+	clientToken?: (clientId: string) => string | null | undefined,
 ): void {
 	if (sessionManager.sshPorts) registerSshPortRoutes(server, metaDal, sessionManager.sshPorts);
 	server.post<{ Params: { id: string }; Body: unknown }>(
@@ -213,6 +215,9 @@ export function registerHostConnectionRoutes(
 				}
 				return sessionManager.connectHost(hostId, {
 					...(request.clientId !== undefined && { clientId: request.clientId }),
+					...(request.migrationClientId !== undefined && {
+						migrationClientId: request.migrationClientId,
+					}),
 					...(resumeTerminal && { resumeTerminal: true }),
 					...(!daemonOnly && { recoverDaemon: true }),
 					...(sessionManager.sshPorts &&
@@ -249,7 +254,16 @@ export function registerHostConnectionRoutes(
 			if ("error" in body) {
 				return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: body.error } });
 			}
-			const outcome = route.act(host.id, body, request.body);
+			const socketTokenId = body.clientId === undefined ? undefined : clientToken?.(body.clientId);
+			const outcome = route.act(
+				host.id,
+				socketTokenId !== undefined &&
+					socketTokenId === request.authTokenId &&
+					body.clientId !== undefined
+					? { ...body, migrationClientId: body.clientId }
+					: body,
+				request.body,
+			);
 			if ("error" in outcome) {
 				return reply
 					.code(400)

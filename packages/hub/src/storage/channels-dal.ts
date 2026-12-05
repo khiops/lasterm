@@ -78,7 +78,8 @@ function rowToChannel(row: ChannelRow): Channel {
 	if (
 		row.end_reason === "killed" ||
 		row.end_reason === "stopped" ||
-		row.end_reason === "ssh_daemon_lost"
+		row.end_reason === "ssh_daemon_lost" ||
+		row.end_reason === "ssh_daemon_detached"
 	) {
 		ch.endReason = row.end_reason;
 	}
@@ -594,7 +595,9 @@ export class ChannelsDAL {
 	/** Dead channels whose updated_at is older than `before` (ISO 8601). */
 	listStaleDeadChannelIds(before: string): string[] {
 		return this.db
-			.prepare("SELECT id FROM channels WHERE status = 'dead' AND updated_at < ?")
+			.prepare(
+				"SELECT id FROM channels WHERE status = 'dead' AND end_reason IS NOT 'ssh_daemon_detached' AND updated_at < ?",
+			)
 			.all(before)
 			.map((r) => (r as { id: string }).id);
 	}

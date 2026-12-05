@@ -50,7 +50,8 @@ export function selectSshDaemon(
 	const resumeHeld = mayHoldTerminals && hasLiveHostTerminals(ctx, host.id);
 	const isolated =
 		here !== undefined && (here.recovering === 1 || (here.recovering === 2 && keepsDaemon));
-	const selected = resumeHeld ? saved : isolated ? here : undefined;
+	const selected =
+		resumeHeld || saved?.migrationPending === 1 ? saved : isolated ? here : undefined;
 	if (selected !== undefined) {
 		return {
 			selection: {
@@ -59,6 +60,7 @@ export function selectSshDaemon(
 				...(selected.dir.startsWith("/") && { paths: remoteDaemonPaths(selected.dir) }),
 				recovering: selected.recovering === 1,
 				isolated: selected.recovering !== 0,
+				migrationPending: selected.migrationPending === 1,
 				...(selected.binarySha256 != null && { binarySha256: selected.binarySha256 }),
 				...(selected.recovering === 1 &&
 					selected.launchDeadline != null && {

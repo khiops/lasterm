@@ -55,6 +55,7 @@ import { authenticateWithPassword, passwordRefusal } from "./password-auth.js";
 import type { ResolvedJump } from "./proxy-jump.js";
 import {
 	attachRemoteDaemon,
+	DaemonUnreachable,
 	describeRemoteDaemonPlacement,
 	NoRunningDaemon,
 	NothingListens,
@@ -431,6 +432,9 @@ export interface SshDaemonSelection {
 	expectedFingerprint?: string;
 	launchDeadline?: number;
 	binarySha256?: string;
+	migrationPending?: boolean;
+	resumeMigration?: boolean;
+	confirmMigration?: (destination: string, signal: AbortSignal) => Promise<boolean>;
 	/** Recheck the acquisition and write the pending endpoint before remote launch. */
 	beginRecovery?: (
 		paths: RemoteDaemonPaths,
@@ -444,6 +448,7 @@ export class SshAgent extends AgentConnection {
 	remoteDaemonPaths: RemoteDaemonPaths | undefined;
 	remoteDaemonChannel: BuildChannel = buildChannel();
 	recoveringRemoteDaemon = false;
+	migratingRemoteDaemon = false;
 
 	get selectedDaemonRoute(): string | undefined {
 		return this.daemonSelection?.route;
@@ -648,10 +653,14 @@ export class SshAgent extends AgentConnection {
 		options: Parameters<typeof attachRemoteDaemon>[0],
 		arch: HostArch | null,
 		hostname: string,
+		port: number,
+		pauseTransportTimeout: () => void,
+		startTransportTimeout: () => void,
 		signal?: AbortSignal,
 	): Promise<RemoteDaemonAttachment> {
 		this.remoteDaemonChannel = this.daemonSelection?.channel ?? buildChannel();
 		this.recoveringRemoteDaemon = this.daemonSelection?.recovering === true;
+		this.migratingRemoteDaemon = this.daemonSelection?.migrationPending === true;
 		try {
 			return await attachRemoteDaemon({
 				...options,
@@ -660,17 +669,32 @@ export class SshAgent extends AgentConnection {
 			});
 		} catch (error) {
 			const begin = this.daemonSelection?.beginRecovery;
+			const confirm = this.daemonSelection?.confirmMigration;
 			const peer = this.authenticatedPeer;
 			const deploy = this.deployOptions;
 			if (
-				!(error instanceof NoRunningDaemon) ||
-				!error.directSilent ||
+				this.migratingRemoteDaemon &&
+				(error instanceof NoRunningDaemon || error instanceof DaemonUnreachable)
+			) {
+				throw new Error(
+					"The requested Lasterm agent launch is still unconfirmed. Reconnect will check the same agent.",
+				);
+			}
+			const needsProof =
+				error instanceof NoRunningDaemon
+					? error.directSilent || confirm !== undefined
+					: confirm !== undefined && error instanceof DaemonUnreachable;
+			if (
+				!needsProof ||
+				!(error instanceof NoRunningDaemon || error instanceof DaemonUnreachable) ||
+				error.paths === null ||
 				options.os !== "linux" ||
 				begin === undefined ||
 				peer === undefined ||
 				deploy === undefined
 			)
 				throw error;
+			const predecessorPaths = error.paths;
 
 			if ((this.daemonSelection?.launchDeadline ?? 0) > Date.now()) {
 				throw new Error(
@@ -694,24 +718,50 @@ export class SshAgent extends AgentConnection {
 					binary,
 				);
 				signal?.throwIfAborted();
-				try {
-					// Confirm on the exact endpoint with a checked binary. If a daemon
-					// answered in the meantime, keep using that daemon.
-					const stream = await openRelay(
-						options.conn,
-						relayCommand(binary, error.paths.socket, "linux", 0),
-						true,
-					);
-					return {
-						stream,
-						paths: error.paths,
-						started: false,
-						placement: null,
-						reachedThrough: "relay",
-						refusalProven: false,
-					};
-				} catch (probeError) {
-					if (!(probeError instanceof NothingListens)) throw probeError;
+				const probePredecessor = async (): Promise<RemoteDaemonAttachment | undefined> => {
+					try {
+						// Confirm on the exact endpoint with a checked binary. If a daemon
+						// answered in the meantime, keep using that daemon.
+						const stream = await openRelay(
+							options.conn,
+							relayCommand(binary, predecessorPaths.socket, "linux", 0),
+							true,
+						);
+						return {
+							stream,
+							paths: predecessorPaths,
+							started: false,
+							placement: null,
+							reachedThrough: "relay",
+							refusalProven: false,
+						};
+					} catch (probeError) {
+						if (!(probeError instanceof NothingListens)) throw probeError;
+						return undefined;
+					}
+				};
+				const predecessor = await probePredecessor();
+				if (predecessor) return predecessor;
+				if (confirm) {
+					pauseTransportTimeout();
+					const closed = new AbortController();
+					const cancel = () => closed.abort();
+					options.conn.once("close", cancel);
+					options.conn.once("end", cancel);
+					const decision = signal ? AbortSignal.any([signal, closed.signal]) : closed.signal;
+					try {
+						const address = hostname.includes(":") ? `[${hostname}]` : hostname;
+						if (
+							!(await confirm(`${peer.username}@${address}:${port}`, decision)) ||
+							decision.aborted
+						) {
+							throw new AuthCancelledError();
+						}
+					} finally {
+						options.conn.off("close", cancel);
+						options.conn.off("end", cancel);
+						startTransportTimeout();
+					}
 				}
 				signal?.throwIfAborted();
 				const { relay: _legacyRelay, ...recoveryOptions } = options;
@@ -721,6 +771,14 @@ export class SshAgent extends AgentConnection {
 					channel: recoveryChannel,
 					agentPath: binary,
 					launch: true,
+					...(confirm && {
+						prepareLaunch: async () => {
+							if ((await getRemoteSha256(options.conn, binary, "linux")) !== binarySha256) {
+								throw new Error("The prepared Lasterm agent binary changed.");
+							}
+							return probePredecessor();
+						},
+					}),
 					beforeLaunch: () => {
 						signal?.throwIfAborted();
 						begin(
@@ -732,6 +790,7 @@ export class SshAgent extends AgentConnection {
 						dispatched = true;
 						this.remoteDaemonChannel = recoveryChannel;
 						this.recoveringRemoteDaemon = true;
+						this.migratingRemoteDaemon = confirm !== undefined;
 						this.remoteAgentPath = binary;
 					},
 				});
@@ -785,6 +844,9 @@ export class SshAgent extends AgentConnection {
 		this.remoteOs = null;
 		this.detectedDaemonPlatform = null;
 		this.authenticatedPeer = undefined;
+		if (this.daemonSelection?.migrationPending && !this.daemonSelection.resumeMigration) {
+			throw new Error("Reconnect this host to finish confirming its requested agent launch.");
+		}
 		this.forwardingRoute = forwardingRoute(this.host, jump?.jump);
 		this.keySigner = null;
 		if (!this.host.sshHost) {
@@ -1161,12 +1223,17 @@ export class SshAgent extends AgentConnection {
 						// own deadline and, past it, says why — the daemon's own words from
 						// its log. Started with the launch, this 5 s timer fired first and
 						// replaced that with "Agent HELLO timeout", which says nothing.
-						let helloTimeout: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
-							// Still a bound on reaching the agent at all, well past the
-							// daemon's own deadline so that its diagnosis comes first.
-							this.cleanup();
-							rejectOnce(new Error("The remote agent could not be reached"));
-						}, connectTimeoutMs ?? TRANSPORT_TIMEOUT_MS);
+						let helloTimeout: ReturnType<typeof setTimeout> | undefined;
+						const pauseTransportTimeout = () => clearTimeout(helloTimeout);
+						const startTransportTimeout = () => {
+							helloTimeout = setTimeout(() => {
+								// Still a bound on reaching the agent at all, well past the
+								// daemon's own deadline so that its diagnosis comes first.
+								this.cleanup();
+								rejectOnce(new Error("The remote agent could not be reached"));
+							}, connectTimeoutMs ?? TRANSPORT_TIMEOUT_MS);
+						};
+						startTransportTimeout();
 						const startHelloClock = (): void => {
 							clearTimeout(helloTimeout);
 							helloTimeout = setTimeout(() => {
@@ -1216,6 +1283,9 @@ export class SshAgent extends AgentConnection {
 								},
 								arch,
 								hostname,
+								port,
+								pauseTransportTimeout,
+								startTransportTimeout,
 								signal,
 							)
 								.then((attachment) => {

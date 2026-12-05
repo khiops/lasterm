@@ -96,6 +96,8 @@ export interface SessionAcquisition {
 	readonly hostId: string;
 	/** The client to which the initiating connection reports its result. */
 	readonly initiatorClientId?: string;
+	/** The authenticated window that may authorize a one-time migration. */
+	migrationClient?: WsClient;
 	state: "CONNECTING" | "RECONNECTING" | "CLOSING" | "FAILED";
 	readonly controller: AbortController;
 	/** Shared promise all waiters await. Resolved by commit(), rejected by fail()/close(). */
@@ -125,7 +127,7 @@ export interface PendingPrompt {
 	/** PromptContext id that owns this prompt. */
 	contextId?: string;
 	/** Discriminator for the prompt type. */
-	type?: "passphrase" | "host_verify" | "agent_verify" | "elevation";
+	type?: "passphrase" | "host_verify" | "agent_verify" | "elevation" | "daemon_migration";
 	/** Monotonic counter incremented on every (re)send / retarget. */
 	deliveryEpoch?: number;
 	/** Payload needed to re-send this prompt to a new route (retarget). */
@@ -150,7 +152,7 @@ export interface PendingPrompt {
  */
 export interface PromptContext {
 	readonly id: string;
-	readonly kind: "session" | "test" | "elevation";
+	readonly kind: "session" | "test" | "elevation" | "daemon_migration";
 	readonly hostId: string;
 	/** The live client that receives this context's prompts. Mutable via retarget(). */
 	routeClientId: string;

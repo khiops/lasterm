@@ -870,6 +870,8 @@ export interface AttachRemoteDaemonOptions {
 	channel?: BuildChannel;
 	paths?: RemoteDaemonPaths;
 	beforeLaunch?: () => void;
+	/** Last read-only check before dispatch; it can find an existing daemon instead. */
+	prepareLaunch?: () => Promise<RemoteDaemonAttachment | undefined>;
 	/** The agent binary on the remote, as the deployer resolved it. */
 	agentPath: string;
 	logLevel?: string;
@@ -1057,7 +1059,9 @@ export async function attachRemoteDaemon(
 			throw err;
 		}
 	};
-	const launchDaemon = async (): Promise<void> => {
+	const launchDaemon = async (): Promise<RemoteDaemonAttachment | undefined> => {
+		const existing = await options.prepareLaunch?.();
+		if (existing) return existing;
 		options.beforeLaunch?.();
 		if (windows) {
 			const launched = await exec(
@@ -1118,7 +1122,8 @@ export async function attachRemoteDaemon(
 			if (!(err instanceof NothingListens)) throw err;
 		}
 		if (daemonOnly) throw new NoRunningDaemon(paths);
-		await launchDaemon();
+		const existing = await launchDaemon();
+		if (existing) return existing;
 		try {
 			return await relayOnce(readyDeadlineMs, refusalProven);
 		} catch (err) {
@@ -1164,7 +1169,8 @@ export async function attachRemoteDaemon(
 	// runs (#701).
 	if (daemonOnly) throw new NoRunningDaemon(paths, before === "silent");
 
-	await launchDaemon();
+	const existing = await launchDaemon();
+	if (existing) return existing;
 	const deadline = now() + readyDeadlineMs;
 	let lastError: unknown;
 	while (now() < deadline) {

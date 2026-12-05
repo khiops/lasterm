@@ -915,7 +915,7 @@ export interface SessionStateMessage {
  * later: in the channel list (`end_reason`), and for `killed` in STATE_SYNC
  * (#592).
  */
-export type ChannelEndReason = "killed" | "stopped" | "ssh_daemon_lost";
+export type ChannelEndReason = "killed" | "stopped" | "ssh_daemon_lost" | "ssh_daemon_detached";
 
 /** Hub → UI: channel lifecycle state change */
 export interface ChannelStateMessage {
@@ -1096,6 +1096,21 @@ export interface AgentBinaryVerifyResponseMessage {
 	type: "AGENT_BINARY_VERIFY_RESPONSE";
 	promptId: string;
 	action: "trust_permanent" | "trust_once" | "reject";
+}
+
+export interface SshDaemonMigrationConfirmMessage {
+	type: "SSH_DAEMON_MIGRATION_CONFIRM";
+	promptId: string;
+	deliveryEpoch: number;
+	hostId: string;
+	destination: string;
+}
+
+export interface SshDaemonMigrationResponseMessage {
+	type: "SSH_DAEMON_MIGRATION_RESPONSE";
+	promptId: string;
+	deliveryEpoch: number;
+	accept: boolean;
 }
 
 export type AgentFetchProgressPhase = "download" | "verify";
@@ -1352,6 +1367,7 @@ export type UiMessage =
 	| HostVerifyResponseMessage
 	| AuthPromptResponseMessage
 	| AgentBinaryVerifyResponseMessage
+	| SshDaemonMigrationResponseMessage
 	| TestConnectMessage
 	| TransferStartMessage
 	| TransferResolveMessage
@@ -1396,6 +1412,7 @@ export type HubToUiMessage =
 	| TestConnectOkMessage
 	| TestConnectFailMessage
 	| AgentBinaryVerifyMessage
+	| SshDaemonMigrationConfirmMessage
 	| AgentFetchProgressMessage
 	| AgentFetchDoneMessage
 	| AgentFetchErrorMessage
@@ -1485,6 +1502,8 @@ export type ProtocolMessage =
 	| TestConnectFailMessage
 	| AgentBinaryVerifyMessage
 	| AgentBinaryVerifyResponseMessage
+	| SshDaemonMigrationConfirmMessage
+	| SshDaemonMigrationResponseMessage
 	| AgentFetchProgressMessage
 	| AgentFetchDoneMessage
 	| AgentFetchErrorMessage

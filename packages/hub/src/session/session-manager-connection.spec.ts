@@ -5037,6 +5037,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		"offers one isolated migration for an authenticated pre-upgrade %s (#1285)",
 		async (action) => {
 			const h = await hubWith({ daemon: true, os: "linux" });
+			h.metaDal.updateHost(h.host.id, { sshUser: "migration-user" });
 			await connected(h);
 			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
 			if (!channelId) throw new Error("no old terminal");
@@ -5122,7 +5123,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expectSavedOutput(h, channelId, recordingId);
 			const offer = messages.find((m) => m.type === "SSH_DAEMON_MIGRATION_CONFIRM");
 			if (offer?.type !== "SSH_DAEMON_MIGRATION_CONFIRM") throw new Error("no migration offer");
-			expect(offer.destination).toBe(`olivier@127.0.0.1:${h.remote.port}`);
+			expect(offer.destination).toBe(`migration-user@127.0.0.1:${h.remote.port}`);
 			const respond = (accept: boolean, deliveryEpoch = offer.deliveryEpoch) =>
 				socket.send(
 					encodeMessage({

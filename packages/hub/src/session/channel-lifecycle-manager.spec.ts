@@ -792,6 +792,7 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 			startedAt?: number;
 		}>,
 		recorded: Record<string, { status: string }> = {},
+		detached: readonly string[] = [],
 	) {
 		const statusCalls: Array<{ channelId: string; sessionId: string; status: string }> = [];
 		const scheduler = { trackChannel: vi.fn(), untrackChannel: vi.fn() };
@@ -800,7 +801,10 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 			...makeMinimalCtx(),
 			scheduler,
 			chunker,
-			metaDal: { getChannel: (id: string) => recorded[id] },
+			metaDal: {
+				getChannel: (id: string) => recorded[id],
+				isDetachedSshTerminal: (id: string) => detached.includes(id),
+			},
 			hubLogger: null,
 			channels: new Map(
 				channels.map((c) => [
@@ -1079,6 +1083,22 @@ describe("ChannelLifecycleManager — reconcileChannelState", () => {
 			lifecycle.reconcileChannelState(HOST, reported("ch-closed"), agent as never);
 
 			expect(destroyed(agent)).toEqual([{ type: "DESTROY", channelId: "ch-closed" }]);
+		});
+
+		it("keeps detached SSH terminals after local history is removed (#1285)", () => {
+			const { lifecycle } = makeHarness([], { "ch-preserved": { status: "dead" } }, [
+				"ch-preserved",
+				"ch-history-deleted",
+			]);
+			const agent = reportingAgent();
+
+			lifecycle.reconcileChannelState(
+				HOST,
+				reported("ch-preserved", "ch-history-deleted", "ch-lost-spawn"),
+				agent as never,
+			);
+
+			expect(destroyed(agent)).toEqual([{ type: "DESTROY", channelId: "ch-lost-spawn" }]);
 		});
 
 		it("leaves one tracked under another host alone: two host entries can reach one daemon", () => {

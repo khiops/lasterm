@@ -196,7 +196,9 @@ export interface EndFacts extends EndSeen {
  *   over it would restart it, and two restarts of one terminal race at the hub.
  */
 export function reactToEnd(prefs: EndedPrefs, end: EndFacts): EndReaction {
-	if (end.endReason === "ssh_daemon_lost") return { kind: "overlay" };
+	if (end.endReason === "ssh_daemon_lost" || end.endReason === "ssh_daemon_detached") {
+		return { kind: "overlay" };
+	}
 	if (end.endReason === "killed" || (end.endReason === "stopped" && end.seen === "live")) {
 		return { kind: "overlay", heldBack: stoppedElsewhere(prefs.whenEnded) };
 	}
@@ -362,6 +364,7 @@ export function endHold(end: EndFacts): EndHold | null {
 export interface WaitingOverlay {
 	channelId: string | null;
 	hostId: string | null;
+	endReason?: ChannelEndReason | undefined;
 	/** What its end holds back, from `endHold`. */
 	hold: EndHold | null;
 	/** Its terminal runs a command rather than a shell. */
@@ -395,6 +398,7 @@ export type WaitingAnswer = "act" | "wait" | "ask";
  */
 export function answerWaiting(choice: AlwaysChoice, overlay: WaitingOverlay): WaitingAnswer {
 	if (overlay.channelId === null || overlay.channelId === choice.channelId) return "ask";
+	if (overlay.endReason === "ssh_daemon_detached") return "ask";
 	if (choice.scope === "host" && (overlay.hostId === null || overlay.hostId !== choice.hostId)) {
 		return "ask";
 	}
@@ -472,6 +476,7 @@ export function answerFoundEnd(end: FoundEnd): WaitingAnswer {
 	if (
 		end.endReason === "killed" ||
 		end.endReason === "ssh_daemon_lost" ||
+		end.endReason === "ssh_daemon_detached" ||
 		end.directProcess ||
 		end.hold !== null
 	)

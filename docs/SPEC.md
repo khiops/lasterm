@@ -1120,6 +1120,19 @@ even if the new key is trusted for the saved host. Connect reports the identity 
 without offering to approve that key for the held session. The original key must still pass
 the normal trust and revocation checks.
 
+On a saved Linux SSH host from before the hub recorded daemon endpoints, explicit Connect and
+Reconnect first try to resume the old daemon. When a verified probe finds no listener, the
+initiating window can approve starting a separate agent on the authenticated SSH destination.
+The host menu, terminal banner and Files Browser use the same flow. The old panels keep their
+saved output even when ordinary ended terminals close automatically. Normal output size and
+age limits still apply. New terminals use the separate agent. If it later expires, Connect or
+Reconnect can recover it on a private socket on the same verified route.
+
+If SSH cuts during startup, Connect and Reconnect check the same reserved socket. The hub
+reports an unconfirmed launch while it cannot complete the connection and read the agent's
+inventory. It keeps the reservation across session closure and daemon preference changes.
+With the daemon disabled and no live terminals to recover, a new terminal can use stdio.
+
 ## 5. Data Flow Diagrams
 
 ### 5.1 Local PTY — Input/Output

@@ -368,6 +368,9 @@ export const useSessionStore = defineStore("session", () => {
 				agentVerifyStore.handleAgentVerify(msg);
 			}
 		});
+		wsClient.on("SSH_DAEMON_MIGRATION_CONFIRM", (msg) => {
+			if (msg.type === "SSH_DAEMON_MIGRATION_CONFIRM") agentVerifyStore.queueMigration(msg);
+		});
 
 		wsClient.on("AGENT_SYNCED", (msg) => {
 			if (msg.type === "AGENT_SYNCED") {

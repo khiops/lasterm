@@ -1073,7 +1073,7 @@ lock: bringing an ended one back is a SPAWN that names it, which is the user's R
 // on ERROR CHANNEL_DEAD answering an ATTACH only; absent from a hub older than #932
 end_id?: string,        // the end it is about, as CHANNEL_STATE names it (§ 4.7); absent for an end recorded before end ids
 exit_code?: number,     // that end's exit code, when it has one
-end_reason?: "killed" | "stopped" | "ssh_daemon_lost",  // as on CHANNEL_STATE (§ 4.7)
+end_reason?: "killed" | "stopped" | "ssh_daemon_lost" | "ssh_daemon_detached",  // as on CHANNEL_STATE (§ 4.7)
 
 // on ERROR CHANNEL_DEAD answering an ATTACH only (#927); absent from a hub older than that
 last_output: {
@@ -1246,7 +1246,8 @@ its own, and the first other one is. The web sends one with every SPAWN.
 
 A SPAWN with `reuse_channel_id` is refused with `ERROR { code: "CHANNEL_NOT_REUSABLE",
 channel_id }`, and starts nothing, when that terminal is not one this hub knows, belongs to
-another host, is still running, or is already starting: another SPAWN naming it, or a
+another host, only shows saved output after an SSH daemon migration, is still running, or is
+already starting: another SPAWN naming it, or a
 `POST /api/channels/:id/restart`, was accepted and has not had its answer yet. The id is claimed
 as the SPAWN is accepted, with no await between the check and the claim, and released once the
 hub has the agent's answer, by which time the terminal is live or did not start. Two windows
@@ -1384,8 +1385,8 @@ Sent immediately after `AUTH_OK`. Full snapshot of all active sessions and chann
     status: "born" | "live" | "orphan" | "dead",
     exit_code?: number,
     display_title?: string,
-    // Only on a "dead" entry: "killed", as on CHANNEL_STATE (§ 4.7) (#592).
-    end_reason?: "killed",
+    // Only on a "dead" entry, as on CHANNEL_STATE (§ 4.7).
+    end_reason?: "killed" | "ssh_daemon_detached",
     // As in ATTACH_OK (§ 4.2, § 3.20): on an entry that has not ended, once its agent said it.
     cwd?: string | null,
     cwd_source?: "shell" | "process" | "start",
@@ -1416,14 +1417,13 @@ Sent immediately after `AUTH_OK`. Full snapshot of all active sessions and chann
 }
 ```
 
-`channels` lists every channel the hub holds that has not ended, and every one killed
-that it still lists: `dead`, with `end_reason: "killed"`, read from
-`channels.end_reason` in meta.db (STORAGE.md § 3.4). A window that was away when such a
-terminal was killed, or that opens later, learns it here rather than from a report it
-never heard, and no pane of it brings the terminal back (#592). A terminal `stopped`
-with its agent or the hub is not listed: a pane that finds it ended follows its setting
-anyway, and reads the reason from the channel list if it wants it. Any other channel
-absent from `channels` has ended, or is unknown.
+`channels` lists every channel the hub holds that has not ended. It also lists retained
+dead channels with `end_reason: "killed"` or `"ssh_daemon_detached"`, read from meta.db
+(STORAGE.md § 3.4). A window that missed the live event learns why the terminal ended.
+It preserves detached panes with their saved output and lets neither kind restart
+automatically. A pane that finds a terminal stopped with its agent or the hub follows
+its setting and can read the reason from the channel list. Any other channel absent
+from `channels` has ended or is unknown.
 
 ### 4.7 State Notifications
 
@@ -1484,11 +1484,12 @@ absent from `channels` has ended, or is unknown.
   session_id: string,
   status: "born" | "live" | "orphan" | "dead",
   exit_code?: number,
-  // Only with "dead", when the hub ended the terminal itself (#580) or confirmed
-  // it was lost while recovering an absent SSH daemon (#1282). Stored with the
+  // Only with "dead", when the hub ended the terminal itself (#580), or kept
+  // local history after SSH daemon recovery (#1282, #1285). Stored with the
   // end in channels.end_reason and cleared when the terminal runs again, so
-  // the channel list (§ 6) carries it too, and STATE_SYNC (§ 4.6) a "killed" (#592).
-  end_reason?: "killed" | "stopped" | "ssh_daemon_lost",
+  // The channel list (§ 6) carries it too. STATE_SYNC (§ 4.6) replays "killed"
+  // and "ssh_daemon_detached" for channels that are still listed.
+  end_reason?: "killed" | "stopped" | "ssh_daemon_lost" | "ssh_daemon_detached",
   // Only with "dead": the ULID the hub gave this end, new at each end and the same when the end is
   // told again (#932). Absent for an end recorded before end ids. A window hearing a "dead" with
   // another end_id than the one it holds for that channel takes that end's exit_code and
@@ -1506,6 +1507,9 @@ absent from `channels` has ended, or is unknown.
 // end_reason "ssh_daemon_lost": the agent was absent and the replacement's
 // inventory did not contain the terminal. Keep the saved pane open and offer
 // manual actions, even when automatic close or restart is configured.
+// end_reason "ssh_daemon_detached": the saved SSH host now uses a separate
+// agent. Preserve the old pane and show its saved output. This reason does
+// not report the state of the old remote PTY or authorize its destruction.
 // end_reason "stopped": it ended with its agent or its hub, which nobody aimed at it.
 //   - POST /api/hosts/:id/agent/replace, for each CHANNEL_EXIT the stopping agent
 //     sends while the hub stops it, and, once the stop is confirmed, for every other
@@ -1822,6 +1826,17 @@ An unknown or refused token is not an ERROR: it is `AUTH_FAIL` (§ 4.1).
 `trust_permanent` pins the hash on the host, `trust_once` trusts it for this hub run, and `reject`
 ends the connection with `AGENT_BINARY_REJECTED` (§ 4.14). The response is checked and routed as
 HOST_VERIFY_RESPONSE's is (§ 4.9).
+
+#### Starting a separate agent for a pre-upgrade host
+
+On explicit Connect or Reconnect for a saved Linux SSH host with old panes but no daemon
+binding, the hub may send `SSH_DAEMON_MIGRATION_CONFIRM` after authenticating the target
+and verifying absence at the attempted socket. It carries `prompt_id`, `delivery_epoch`,
+`host_id` and the authenticated `destination`. The hub sends it only to the requesting
+window whose credential matches the HTTP request. That window replies with
+`SSH_DAEMON_MIGRATION_RESPONSE`, echoing the prompt id and delivery epoch and giving
+`accept: boolean`. Cancellation withdraws the prompt. After an uncertain dispatch, the
+same host's explicit Connect or Reconnect only probes the already reserved endpoint.
 
 ### 4.16 AGENT_SYNCED (Hub → UI)
 
@@ -2530,6 +2545,13 @@ before, such as an empty body sent as `application/json`, keeps Fastify's 400. T
 routes (`connect`, `reconnect`, `disconnect`, `agent/stop-keeping`, `agent/replace`) are not among
 them: they read no body, or `null`, as an empty one.
 
+For a disconnected host with a pending SSH migration, `POST /api/hosts/:id/connect`
+with `daemon_only: true` returns 202 followed by a WebSocket `ERROR` with code
+`HOST_BUSY` before dialing SSH.
+Enable the remote agent and choose Reconnect to check the reservation. After the
+migration completes, `daemon_only` reaches only the recorded private socket, on its
+verified route.
+
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
 | GET | `/api/hosts` | ● | `Host[]`, or a page with `?limit=&offset=` (see Pagination) |
@@ -2663,7 +2685,7 @@ that leaves `~/.ssh` answers 400 `INVALID_PATH`.
 | GET | `/api/channels` | ● | `Channel[]`, each with `display_title` and `host_id` (query: `?host_id=X` or `?session_id=Y`). A dead channel the hub ended itself carries `end_reason`: `"killed"` or `"stopped"` (§ 4.7, #592) |
 | GET | `/api/channels/:id` | ● | `Channel`, with `display_title`, and `end_reason` as in the list |
 | PATCH | `/api/channels/:id` | ● | At least one of `{ title?, group_id?, icon?, shell?, args?, cwd?, direct_process? }`, and no other key → `Channel`. A `null` clears `title`, `group_id`, `icon`, `shell` or `cwd` |
-| POST | `/api/channels/:id/restart` | ● | Restart a channel: a live one is ended (DESTROY) and started again under its id, and its end is not reported unless the restart fails, with an agent that orders that end before its answer (§ 3.2); a dead one is started again → `{ channel_id }`; 409 `HOST_BUSY` while switching transports would interrupt a transfer or another terminal launch, or while the host's agent is being stopped; 503 while a SPAWN or another restart is already starting it (§ 4.4); 503 `{ error: { code: "HOST_UNREACHABLE", message, host_id, host_status } }` while the hub is reconnecting its host, or when the host dropped while it started (§ 4.4, #605). Restart waits for an inventory already in progress before deciding whether the old terminal needs to end. Without an inventory to wait for, it refuses immediately while the host is reconnecting. Other failures return 503 `RESTART_FAILED`; 500 `RESTART_ERROR` when the restart threw |
+| POST | `/api/channels/:id/restart` | ● | Restart a channel: a live one is ended (DESTROY) and started again under its id, and its end is not reported unless the restart fails, with an agent that orders that end before its answer (§ 3.2); a dead one is started again → `{ channel_id }`. A terminal that only shows saved output after an SSH daemon migration returns 409 `CHANNEL_NOT_REUSABLE`. Returns 409 `HOST_BUSY` while switching transports would interrupt a transfer or another terminal launch, or while the host's agent is being stopped; 503 while a SPAWN or another restart is already starting it (§ 4.4); 503 `{ error: { code: "HOST_UNREACHABLE", message, host_id, host_status } }` while the hub is reconnecting its host, or when the host dropped while it started (§ 4.4, #605). Restart waits for an inventory already in progress before deciding whether the old terminal needs to end. Without an inventory to wait for, it refuses immediately while the host is reconnecting. Other failures return 503 `RESTART_FAILED`; 500 `RESTART_ERROR` when the restart threw |
 | DELETE | `/api/channels/:id` | ● | `{ ok: true }`. A live channel is ended, and stored `dead` with `end_reason: "killed"`. A dead one is removed with its output: `{ ok: true, purged: true }`, answered once its row is gone; the output follows in the spool GC's bounded batches (STORAGE.md § 7.2). 409 `{ error: { code: "CHANNEL_STARTING", message } }` while a SPAWN or a restart is starting it again (§ 4.4) |
 | DELETE | `/api/channels/dead` | ● | Remove all dead channels, or a host's with `{ host_id }` → `{ ok: true, purged, purged_ids }`: the count and the ids of the channels the hub deleted, chosen when it handled the request; a client removes exactly those. A dead channel a SPAWN or a restart is starting again is left out (§ 4.4). Their output as above |
 

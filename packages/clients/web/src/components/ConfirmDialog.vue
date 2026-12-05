@@ -28,7 +28,7 @@
 					<button class="btn btn-secondary confirm-cancel" type="button" @click="$emit('cancel')">
 						{{ cancelLabel }}
 					</button>
-					<button class="btn btn-danger" type="button" @click="onConfirm">
+				<button class="btn" :class="primary ? 'btn-primary' : 'btn-danger'" type="button" @click="onConfirm">
 						{{ confirmLabel }}
 					</button>
 				</div>
@@ -49,6 +49,7 @@ const props = withDefaults(
 		confirmLabel?: string;
 		cancelLabel?: string;
 		showRemember?: boolean;
+		primary?: boolean;
 		/** Where the keyboard goes on close when what had it before is gone. */
 		fallbackFocus?: () => HTMLElement | null;
 	}>(),

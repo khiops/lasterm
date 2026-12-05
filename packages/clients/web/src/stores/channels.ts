@@ -71,7 +71,10 @@ function apiRowToChannel(row: Record<string, unknown>): Channel {
 /** Why a listed terminal ended, when the hub says it ended it itself (#592). */
 function endReasonOfRow(row: Record<string, unknown>): ChannelEndReason | undefined {
 	const reason = row.end_reason;
-	return reason === "killed" || reason === "stopped" || reason === "ssh_daemon_lost"
+	return reason === "killed" ||
+		reason === "stopped" ||
+		reason === "ssh_daemon_lost" ||
+		reason === "ssh_daemon_detached"
 		? reason
 		: undefined;
 }
@@ -1153,7 +1156,8 @@ export const useChannelsStore = defineStore("channels", () => {
 	): void {
 		// Remember which channels the hub knows about — used after fetchChannels
 		// to mark unknown channels as dead.
-		lastSyncIds.value = new Set(syncChannels.map((s) => s.channelId));
+		const byId = new Map(syncChannels.map((channel) => [channel.channelId, channel]));
+		lastSyncIds.value = new Set(byId.keys());
 
 		// What the hub says now about every channel it lists, whichever host is
 		// in view. A STATE_SYNC follows every new socket, and a report kept from
@@ -1188,6 +1192,7 @@ export const useChannelsStore = defineStore("channels", () => {
 					bufferedStatus(next.get(sc.channelId), {
 						status: sc.status,
 						...(sc.exitCode !== undefined && { exitCode: sc.exitCode }),
+						...(sc.status === "dead" && sc.endReason !== undefined && { endReason: sc.endReason }),
 						...(sc.status !== "dead" && { replacesEnd: true as const }),
 					}),
 				);
@@ -1198,10 +1203,9 @@ export const useChannelsStore = defineStore("channels", () => {
 		// Channels loaded — apply directly.
 		// Channels present in store but ABSENT from STATE_SYNC are dead
 		// (hub restarted, lost track of them).
-		const _syncIds = new Set(syncChannels.map((s) => s.channelId));
 		let changed = false;
 		const updated = channels.value.map((ch) => {
-			const sc = syncChannels.find((s) => s.channelId === ch.id);
+			const sc = byId.get(ch.id);
 			if (sc) {
 				heardDuringFetch(sc.channelId, {
 					status: sc.status,
@@ -1240,6 +1244,7 @@ export const useChannelsStore = defineStore("channels", () => {
 					bufferedStatus(next.get(sc.channelId), {
 						status: sc.status,
 						...(sc.exitCode !== undefined && { exitCode: sc.exitCode }),
+						...(sc.status === "dead" && sc.endReason !== undefined && { endReason: sc.endReason }),
 						...(sc.status !== "dead" && { replacesEnd: true as const }),
 					}),
 				);

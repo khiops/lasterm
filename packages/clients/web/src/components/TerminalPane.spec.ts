@@ -153,7 +153,7 @@ function writer(): void {
 }
 
 /** The hub reports that T ended. */
-function endIt(endReason?: "killed" | "stopped"): void {
+function endIt(endReason?: "killed" | "stopped" | "ssh_daemon_detached"): void {
 	useChannelsStore().updateChannelStatus(T, "dead", 0, endReason);
 }
 
@@ -3731,7 +3731,11 @@ describe("TerminalPane overlay (#574)", () => {
 
 describe("TerminalPane follows a choice made on another overlay (#586)", () => {
 	/** T, on screen, seen to end after running `ms` on a socket that stayed up. */
-	async function seenEndingAfter(ms: number, open: Open = {}): Promise<void> {
+	async function seenEndingAfter(
+		ms: number,
+		open: Open = {},
+		endReason?: Parameters<typeof endIt>[0],
+	): Promise<void> {
 		await openLive({
 			...open,
 			setUp: () => {
@@ -3741,7 +3745,7 @@ describe("TerminalPane follows a choice made on another overlay (#586)", () => {
 			},
 		});
 		runFor(ms);
-		endIt();
+		endIt(endReason);
 		await vi.waitFor(() => expect(card()).not.toBeNull());
 	}
 
@@ -3770,6 +3774,17 @@ describe("TerminalPane follows a choice made on another overlay (#586)", () => {
 		await settle();
 
 		expect(closes()).toEqual([[T, { keep: false }]]);
+	});
+
+	it("keeps saved output when another pane chooses to always close", async () => {
+		await seenEndingAfter(6_000, {}, "ssh_daemon_detached");
+
+		chosenElsewhere("close", "global");
+		settingNowSays("close");
+		await settle();
+
+		expect(closes()).toEqual([]);
+		expect(card()?.textContent).toContain("Saved terminal output");
 	});
 
 	it("closes as its own Close does, keeping the terminal listed when Settings says so", async () => {

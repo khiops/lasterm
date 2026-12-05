@@ -27,7 +27,7 @@ export function selectSshDaemon(
 	host: Host,
 	session: SessionState | undefined,
 	keepsDaemon: boolean,
-	intent: "ordinary" | "host-action" = "ordinary",
+	intent: "ordinary" | "host-action" | "daemon-only" = "ordinary",
 ): {
 	selection: SshDaemonSelection;
 	peer: SshDaemonPeer | undefined;
@@ -47,10 +47,18 @@ export function selectSshDaemon(
 			(channel === "dev" ||
 				intent === "host-action" ||
 				(saved !== undefined && saved.recovering !== 0)));
-	const resumeHeld = mayHoldTerminals && hasLiveHostTerminals(ctx, host.id);
+	const pending = saved?.migrationState === "pending";
+	const hasLiveTerminals =
+		(mayHoldTerminals || (pending && !keepsDaemon)) && hasLiveHostTerminals(ctx, host.id);
+	const resumeHeld = mayHoldTerminals && hasLiveTerminals;
+	const useMigrationEndpoint =
+		(pending && (keepsDaemon || hasLiveTerminals)) ||
+		(intent === "daemon-only" && saved?.migrationState != null);
 	const isolated =
-		here !== undefined && (here.recovering === 1 || (here.recovering === 2 && keepsDaemon));
-	const selected = resumeHeld ? saved : isolated ? here : undefined;
+		here !== undefined &&
+		((here.recovering === 1 && here.migrationState == null) ||
+			(here.recovering !== 0 && keepsDaemon));
+	const selected = resumeHeld || useMigrationEndpoint ? saved : isolated ? here : undefined;
 	if (selected !== undefined) {
 		return {
 			selection: {
@@ -59,6 +67,7 @@ export function selectSshDaemon(
 				...(selected.dir.startsWith("/") && { paths: remoteDaemonPaths(selected.dir) }),
 				recovering: selected.recovering === 1,
 				isolated: selected.recovering !== 0,
+				migrationState: selected.migrationState ?? null,
 				...(selected.binarySha256 != null && { binarySha256: selected.binarySha256 }),
 				...(selected.recovering === 1 &&
 					selected.launchDeadline != null && {

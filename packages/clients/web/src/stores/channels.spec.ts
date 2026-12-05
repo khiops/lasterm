@@ -316,7 +316,7 @@ describe("useChannelsStore — fetchChannels clears stale state", () => {
 		expect(store.channels).toHaveLength(1);
 	});
 
-	it("applies STATE_SYNC status when it arrives before fetchChannels completes", async () => {
+	it("keeps the archival reason from STATE_SYNC when it arrives before fetchChannels completes", async () => {
 		// Controlled promise to pause the REST response mid-flight
 		let resolveChannels!: (v: unknown) => void;
 		const channelsPromise = new Promise((r) => {
@@ -339,7 +339,14 @@ describe("useChannelsStore — fetchChannels clears stale state", () => {
 
 		// STATE_SYNC arrives while channels.value is still [] (REST not yet complete)
 		// hub says ch-1 is "dead"
-		store.applyStateSync([{ channelId: "ch-1", sessionId: "sess-1", status: "dead" }]);
+		store.applyStateSync([
+			{
+				channelId: "ch-1",
+				sessionId: "sess-1",
+				status: "dead",
+				endReason: "ssh_daemon_detached",
+			},
+		]);
 
 		// Release the REST response
 		resolveChannels(undefined);
@@ -347,7 +354,7 @@ describe("useChannelsStore — fetchChannels clears stale state", () => {
 
 		// STATE_SYNC's "dead" status must win over REST's "live" status
 		expect(store.channels).toHaveLength(1);
-		expect(store.channels[0]?.status).toBe("dead");
+		expect(store.channels[0]).toMatchObject({ status: "dead", endReason: "ssh_daemon_detached" });
 	});
 
 	it("marks channels absent from STATE_SYNC as dead via lastSyncIds", async () => {

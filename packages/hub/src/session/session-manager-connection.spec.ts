@@ -39,9 +39,12 @@ import { registerConfigRoutes } from "../api/config.js";
 import { registerHostConnectionRoutes, transfersText } from "../api/host-connection.js";
 import { registerHostRoutes } from "../api/hosts.js";
 import { registerSessionRoutes } from "../api/sessions.js";
+import { createToken, upsertPrimaryToken } from "../auth.js";
 import { HUB_VERSION } from "../build-version.js";
 import { ConfigResolver } from "../config.js";
-import { openTestDatabases } from "../storage/db.js";
+import { discardingSecurityLog } from "../logging/security-log.js";
+import { createRestBearerCheck } from "../rest-bearer.js";
+import { openDatabases, openTestDatabases } from "../storage/db.js";
 import { MetaDAL } from "../storage/meta.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { registerWsRoutes } from "../ws/ws-handler.js";
@@ -69,6 +72,7 @@ import {
 import { SessionManager, type WsClient } from "./session-manager.js";
 import { SshAgent } from "./ssh-agent.js";
 import type { SshConnectionManager } from "./ssh-connection-manager.js";
+import { sshDaemonRoute } from "./ssh-daemon-selection.js";
 import { encodedPowerShell } from "./ssh-file-transport.js";
 
 // The mock host already runs its agent: nothing to upload, nothing to check.
@@ -144,6 +148,8 @@ interface MockHost {
 	releaseAuthentication: (() => void) | null;
 	/** Times its daemon's socket was reached. */
 	socketOpens: number;
+	socketAttempts: string[];
+	refuseStreamLocal?: boolean;
 	/** The terminals its daemon holds, reported alive on every connection. */
 	held: string[];
 	stops: boolean[];
@@ -175,6 +181,8 @@ interface MockHost {
 	 * channel still fails. `running` (the default) answers (#701).
 	 */
 	daemonSocket: "running" | "silent" | "unknown" | "refusing";
+	onlyDaemonSocket?: string;
+	dropsOnLaunch?: boolean;
 	stateDir: string;
 	recoveryRelayExit?: number;
 	/** Its daemon says `stop-accepted`, and answers a STOP with STOP_ACCEPTED (#700). */
@@ -471,6 +479,7 @@ function mockHost(
 		holdsAuthentication: false,
 		releaseAuthentication: null,
 		socketOpens: 0,
+		socketAttempts: [],
 		held: [],
 		stops: [],
 		daemonLaunches: 0,
@@ -696,6 +705,11 @@ function mockHost(
 						else if (posix.includes("mktemp -d")) {
 							const template = /mktemp -d (\/[a-zA-Z0-9._/-]+)XXXXXX\)/.exec(posix)?.[1];
 							if (template !== undefined) answer = `${template}AbC123`;
+						} else if (
+							posix.startsWith("sha256sum ") &&
+							posix.includes("/r-AbC123/lasterm-agent")
+						) {
+							answer = `${"a".repeat(64)}  fixture-agent\n`;
 						} else if (result.installedAgentSha) {
 							if (
 								result.installedOffPath
@@ -721,20 +735,31 @@ function mockHost(
 						return;
 					}
 					if (info.command.includes("--attach")) {
+						const selected =
+							result.onlyDaemonSocket === undefined ||
+							info.command.includes(result.onlyDaemonSocket);
 						answerRelay(
 							stream,
-							result.daemonSocket === "running" || result.daemonSocket === "refusing",
+							selected && (result.daemonSocket === "running" || result.daemonSocket === "refusing"),
 							result.recoveryRelayExit,
 						);
 						return;
 					}
 					if (info.command.includes("/proc/net/unix")) {
 						// The socket table: what a host that cannot read it prints is nothing.
-						if (result.daemonSocket === "silent") stream.write("lasterm-socket: silent\n");
-						if (result.daemonSocket === "refusing" || result.daemonSocket === "running")
+						const outside =
+							result.onlyDaemonSocket !== undefined &&
+							!info.command.includes(result.onlyDaemonSocket);
+						if (outside || result.daemonSocket === "silent")
+							stream.write("lasterm-socket: silent\n");
+						else if (result.daemonSocket === "refusing" || result.daemonSocket === "running")
 							stream.write("lasterm-socket: listening\n");
 					} else if (info.command.includes("--daemon")) {
 						result.daemonLaunches++;
+						if (result.dropsOnLaunch) {
+							conn.end();
+							return;
+						}
 						result.daemonSocket = "running";
 					}
 					stream.exit?.(0);
@@ -745,11 +770,22 @@ function mockHost(
 				conn as unknown as {
 					on: (
 						event: "openssh.streamlocal",
-						listener: (accept: () => Stream, reject: () => void) => void,
+						listener: (
+							accept: () => Stream,
+							reject: () => void,
+							info: { socketPath: string },
+						) => void,
 					) => void;
 				}
-			).on("openssh.streamlocal", (accept, reject) => {
-				if (!daemon || refusesForwarding || result.daemonSocket !== "running") {
+			).on("openssh.streamlocal", (accept, reject, info) => {
+				result.socketAttempts.push(info.socketPath);
+				if (
+					!daemon ||
+					refusesForwarding ||
+					result.refuseStreamLocal ||
+					result.daemonSocket !== "running" ||
+					(result.onlyDaemonSocket !== undefined && result.onlyDaemonSocket !== info.socketPath)
+				) {
 					reject();
 					return;
 				}
@@ -795,6 +831,7 @@ interface Harness {
 	sm: SessionManager;
 	ctx: SharedSessionContext;
 	metaDal: MetaDAL;
+	dbManager: ReturnType<typeof openTestDatabases>;
 	sshMgr: SshConnectionManager;
 	host: Host;
 	remote: MockHost;
@@ -939,6 +976,7 @@ async function hubWith(
 		sm,
 		ctx,
 		metaDal,
+		dbManager,
 		sshMgr: internals.sshMgr,
 		host,
 		remote,
@@ -5001,6 +5039,633 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.remote.destroys).toEqual([]);
 	});
 
+	it.each([
+		{ entry: "terminal banner", action: "connect", resume: true, outcome: "cancel" },
+		{ entry: "terminal banner", action: "connect", resume: true, outcome: "accept" },
+		{ entry: "Files Browser", action: "connect", resume: false, outcome: "accept" },
+		{ entry: "host menu", action: "reconnect", resume: false, outcome: "initiator closes" },
+		{ entry: "host menu", action: "reconnect", resume: false, outcome: "relay accepts" },
+		{
+			entry: "host menu",
+			action: "reconnect",
+			resume: false,
+			outcome: "relay cannot prove absence",
+		},
+		{ entry: "host menu", action: "reconnect", resume: false, outcome: "predecessor returns" },
+		{ entry: "host menu", action: "reconnect", resume: false, outcome: "interrupted" },
+	] as const)(
+		"handles legacy SSH recovery from the $entry when the outcome is $outcome (#1285)",
+		async ({ action, resume, outcome }) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			h.metaDal.updateHost(h.host.id, { sshUser: "migration-user" });
+			await connected(h);
+			const channelId = await h.sm.handleSpawn(h.window.id, { type: "SPAWN", hostId: h.host.id });
+			if (!channelId) throw new Error("no old terminal");
+			const recordingId = await saveTerminalOutput(h, channelId);
+			const secondId = outcome === "interrupted" ? await spawnFromWindow(h, generateId()) : null;
+			await expireAfterRejectedReconnect(h);
+			h.metaDal.sessions.forgetSshDaemonEndpoint(h.host.id);
+			await h.sm.startup();
+			h.remote.daemonSocket = "silent";
+			h.remote.recoveryRelayExit = 3;
+			const usesRelay = outcome === "relay accepts" || outcome === "relay cannot prove absence";
+			if (usesRelay) {
+				const installedSha = "c".repeat(64);
+				h.metaDal.updateHostOsArch(h.host.id, "linux", "x64");
+				h.metaDal.updateHostAgentSha256(h.host.id, installedSha);
+				h.remote.installedAgentSha = installedSha;
+				h.remote.refuseStreamLocal = true;
+				h.remote.daemonSocket = "unknown";
+				if (outcome === "relay cannot prove absence") h.remote.recoveryRelayExit = 1;
+			}
+
+			const token = "38".repeat(32);
+			const api = Fastify({ logger: false });
+			cleanups.push(() => api.close());
+			upsertPrimaryToken(h.dbManager.meta, token);
+			api.decorate("security", discardingSecurityLog());
+			api.decorateRequest("authTokenId", null);
+			const check = createRestBearerCheck({
+				store: h.dbManager.meta,
+				primaryToken: token,
+				log: api.log,
+				security: null,
+			});
+			api.addHook("onRequest", async (request, reply) => {
+				if (request.url === "/ws") return;
+				const result = check(request);
+				if (!result.ok) await reply.code(result.status).send(result);
+			});
+			await api.register(websocket);
+			const ws = await registerWsRoutes(api, h.sm, token, h.dbManager.meta);
+			registerHostConnectionRoutes(api, h.metaDal, h.sm, undefined, ws.clientToken);
+			await api.ready();
+			const socket = await api.injectWS("/ws", { socket: { remoteAddress: "127.0.0.1" } } as never);
+			cleanups.push(() => socket.terminate());
+			const messages: ProtocolMessage[] = [];
+			socket.on("message", (data: Buffer) => messages.push(decodeMessage(new Uint8Array(data))));
+			socket.send(encodeMessage({ type: "AUTH", token }));
+			await until("the migration window authenticated", () =>
+				messages.some((m) => m.type === "AUTH_OK"),
+			);
+			const auth = messages.find((m) => m.type === "AUTH_OK");
+			if (auth?.type !== "AUTH_OK") throw new Error("no authenticated client id");
+			const request = (bearer = token) =>
+				api.inject({
+					method: "POST",
+					url: `/api/hosts/${h.host.id}/${action}`,
+					headers: { authorization: `Bearer ${bearer}` },
+					payload: {
+						client_id: auth.clientId,
+						...(resume && { resume_terminal: true }),
+					},
+				});
+			if (outcome === "cancel") {
+				const foreign = createToken(h.dbManager.meta, {
+					label: "Other credential",
+					expiresAt: null,
+				});
+				expect((await request(foreign.token)).statusCode).toBe(202);
+				await until(
+					"the foreign request could not claim the migration window",
+					() => !h.ctx.acquisitions.has(h.host.id),
+				);
+				expect(messages).toContainEqual(
+					expect.objectContaining({ type: "ERROR", code: "NO_AGENT_RUNNING" }),
+				);
+				expect(messages).not.toContainEqual(
+					expect.objectContaining({ type: "SSH_DAEMON_MIGRATION_CONFIRM" }),
+				);
+				messages.length = 0;
+			}
+			expect((await request()).statusCode).toBe(202);
+			await until("the migration offer or the old refusal arrived", () =>
+				messages.some(
+					(m) => String(m.type) === "SSH_DAEMON_MIGRATION_CONFIRM" || m.type === "ERROR",
+				),
+			);
+			if (outcome === "relay cannot prove absence") {
+				expect(messages).not.toContainEqual(
+					expect.objectContaining({ type: "SSH_DAEMON_MIGRATION_CONFIRM" }),
+				);
+				await until("the incomplete relay attempt ended", () => !h.ctx.acquisitions.has(h.host.id));
+				expect(messages).toContainEqual(
+					expect.objectContaining({
+						type: "ERROR",
+						message: expect.stringContaining("the relay did not confirm the daemon's absence"),
+					}),
+				);
+				expect(h.remote.daemonLaunches).toBe(0);
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toBeUndefined();
+				expectSavedOutput(h, channelId, recordingId);
+				return;
+			}
+			expect(messages).toContainEqual(
+				expect.objectContaining({ type: "SSH_DAEMON_MIGRATION_CONFIRM", hostId: h.host.id }),
+			);
+			expect(h.remote.daemonLaunches).toBe(0);
+			expect(h.remote.daemonStops).toBe(0);
+			expect(h.remote.destroys).toEqual([]);
+			expectSavedOutput(h, channelId, recordingId);
+			const offer = messages.find((m) => m.type === "SSH_DAEMON_MIGRATION_CONFIRM");
+			if (offer?.type !== "SSH_DAEMON_MIGRATION_CONFIRM") throw new Error("no migration offer");
+			expect(offer.destination).toBe(`migration-user@127.0.0.1:${h.remote.port}`);
+			const respond = (accept: boolean, deliveryEpoch = offer.deliveryEpoch) =>
+				socket.send(
+					encodeMessage({
+						type: "SSH_DAEMON_MIGRATION_RESPONSE",
+						promptId: offer.promptId,
+						deliveryEpoch,
+						accept,
+					}),
+				);
+			respond(true, offer.deliveryEpoch + 1);
+			socket.send(
+				encodeMessage({
+					type: "AGENT_BINARY_VERIFY_RESPONSE",
+					promptId: offer.promptId,
+					action: "trust_permanent",
+				}),
+			);
+			socket.send(encodeMessage({ type: "PING" }));
+			await until("the hub handled the stale and wrong-kind responses", () =>
+				messages.some((m) => m.type === "PONG"),
+			);
+			expect(h.remote.daemonLaunches).toBe(0);
+
+			if (outcome === "cancel") {
+				respond(false);
+				await until("Cancel settled", () => !h.ctx.acquisitions.has(h.host.id));
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toBeUndefined();
+				expectSavedOutput(h, channelId, recordingId);
+				expect(h.remote.daemonLaunches).toBe(0);
+				return;
+			}
+
+			if (outcome === "initiator closes") {
+				const follower = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+				if (follower.kind !== "connecting") throw new Error(follower.kind);
+				await until("the other window joined the acquisition", () =>
+					[...(h.ctx.acquisitions.get(h.host.id)?.leases ?? [])].some(
+						(lease) => lease.clientId === h.window.id,
+					),
+				);
+				socket.terminate();
+				await expect(follower.done).resolves.toBe(false);
+				await until(
+					"the closed window's migration settled",
+					() => !h.ctx.acquisitions.has(h.host.id),
+				);
+				expect(h.ctx.clients.has(h.window.id)).toBe(true);
+				expect(h.heard).not.toContainEqual(
+					expect.objectContaining({ type: "SSH_DAEMON_MIGRATION_CONFIRM" }),
+				);
+				expect(h.remote.daemonLaunches).toBe(0);
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toBeUndefined();
+				expectSavedOutput(h, channelId, recordingId);
+				return;
+			}
+
+			if (outcome === "predecessor returns") {
+				h.remote.daemonSocket = "running";
+				h.remote.onlyDaemonSocket = "/home/pi/.local/state/lasterm/agent.sock";
+				h.remote.held = [channelId];
+				respond(true);
+				await until(
+					"the returning predecessor was adopted",
+					() => !h.ctx.acquisitions.has(h.host.id),
+				);
+				expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+					"/home/pi/.local/state/lasterm/agent.sock",
+				);
+				expect(h.remote.daemonLaunches).toBe(0);
+				expect(h.metaDal.getChannel(channelId)?.endReason).toBeUndefined();
+				expectSavedOutput(h, channelId, recordingId);
+				return;
+			}
+
+			const reservedDir = "/home/pi/.local/state/lasterm/r-AbC123";
+			if (outcome === "accept" || outcome === "relay accepts") {
+				const socketOpens = h.remote.socketOpens;
+				h.remote.onlyDaemonSocket = `${reservedDir}/agent.sock`;
+				const before = h.remote.execs.length;
+				respond(true);
+				await until("the private listener was adopted", () => !h.ctx.acquisitions.has(h.host.id));
+				expect(h.remote.daemonLaunches).toBe(1);
+				expect(h.remote.execs.slice(before).find((cmd) => cmd.includes("--daemon"))).toContain(
+					`${reservedDir}/agent.sock`,
+				);
+				expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(`${reservedDir}/agent.sock`);
+				if (usesRelay) {
+					expect(agentOf(h)?.reachedThrough).toBe("relay");
+					expect(h.remote.socketOpens).toBe(socketOpens);
+					expect(h.remote.execs.slice(before)).toEqual(
+						expect.arrayContaining([
+							expect.stringContaining(
+								`${reservedDir}/lasterm-agent --attach --socket ${reservedDir}/agent.sock`,
+							),
+						]),
+					);
+				}
+				expect(h.metaDal.getChannel(channelId)?.endReason).toBe("ssh_daemon_detached");
+				expectSavedOutput(h, channelId, recordingId, false);
+				const requestId = generateId();
+				const newId = await spawnFromWindow(h, requestId);
+				expect(newId).not.toBeNull();
+				expect(newId).not.toBe(channelId);
+				expect(h.heard).toContainEqual(
+					expect.objectContaining({ type: "SPAWN_OK", channelId: newId, requestId }),
+				);
+				expect(h.remote.spawns).toBe(2);
+				return;
+			}
+
+			h.remote.dropsOnLaunch = true;
+			respond(true);
+			await until("the interrupted launch settled", () => !h.ctx.acquisitions.has(h.host.id));
+			expect(h.remote.daemonLaunches).toBe(1);
+			const pending = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+			const unconfirmed = expect.objectContaining({
+				type: "ERROR",
+				hostId: h.host.id,
+				message:
+					"The requested Lasterm agent launch is still unconfirmed. Reconnect will check the same agent.",
+			});
+			await until("the interrupted launch was reported as unconfirmed", () =>
+				messages.some((message) => unconfirmed.asymmetricMatch(message)),
+			);
+			expect(pending).toMatchObject({ migrationState: "pending", recovering: 1, dir: reservedDir });
+			if (!pending) throw new Error("no recorded migration");
+			h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, { ...pending, launchDeadline: 1 });
+			await h.sm.startup();
+			h.remote.dropsOnLaunch = false;
+			h.remote.recoveryRelayExit = 3;
+			h.remote.daemonSocket = "running";
+			h.remote.onlyDaemonSocket = "/home/pi/.local/state/lasterm/agent.sock";
+			const beforeProbe = h.remote.execs.length;
+			messages.length = 0;
+			expect((await request()).statusCode).toBe(202);
+			await until(
+				"Reconnect finished checking the still-silent reservation",
+				() => !h.ctx.acquisitions.has(h.host.id),
+			);
+			expect(h.remote.daemonLaunches).toBe(1);
+			const probes = h.remote.execs
+				.slice(beforeProbe)
+				.filter((cmd) => cmd.includes("--attach") || cmd.includes("/proc/net/unix"));
+			expect(probes.length).toBeGreaterThan(0);
+			expect(probes.every((cmd) => cmd.includes(`${reservedDir}/agent.sock`))).toBe(true);
+			await until("the silent reservation was reported as unconfirmed", () =>
+				messages.some((message) => unconfirmed.asymmetricMatch(message)),
+			);
+			expect(agentOf(h)).toBeUndefined();
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
+				migrationState: "pending",
+				dir: reservedDir,
+			});
+			expectSavedOutput(h, channelId, recordingId);
+
+			h.remote.onlyDaemonSocket = `${reservedDir}/agent.sock`;
+			if (secondId === null) throw new Error("no second saved pane");
+			const setStatus = h.ctx.metaDal.updateChannelStatus.bind(h.ctx.metaDal);
+			let archived = 0;
+			const failSecondWrite = vi
+				.spyOn(h.ctx.metaDal, "updateChannelStatus")
+				.mockImplementation((...args) => {
+					if (args[3] === "ssh_daemon_detached" && ++archived === 2)
+						throw new Error("second pane write failed");
+					setStatus(...args);
+				});
+			try {
+				messages.length = 0;
+				expect((await request()).statusCode).toBe(202);
+				await until(
+					"Reconnect could not publish an incomplete history",
+					() => !h.ctx.acquisitions.has(h.host.id),
+				);
+				expect(archived).toBe(2);
+				expect(messages).not.toContainEqual(
+					expect.objectContaining({ type: "SESSION_STATE", hostId: h.host.id, status: "active" }),
+				);
+				await until("the unsuccessful inventory was reported as unconfirmed", () =>
+					messages.some((message) => unconfirmed.asymmetricMatch(message)),
+				);
+				expect(agentOf(h)).toBeUndefined();
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
+					migrationState: "pending",
+				});
+				for (const savedId of [channelId, secondId]) {
+					expect(h.metaDal.getChannel(savedId)?.endReason).toBeUndefined();
+					expect(messages).not.toContainEqual(
+						expect.objectContaining({
+							type: "CHANNEL_STATE",
+							channelId: savedId,
+							endReason: "ssh_daemon_detached",
+						}),
+					);
+				}
+			} finally {
+				failSecondWrite.mockRestore();
+			}
+			const originals = [channelId, secondId].map((id) => h.metaDal.getChannel(id));
+			expect(originals.every((channel) => channel !== undefined)).toBe(true);
+			const sessions = h.ctx.metaDal.sessions;
+			const reservation = sessions.sshDaemonEndpoint(h.host.id);
+			const saveEndpoint = sessions.saveSshDaemonEndpoint.bind(sessions);
+			const failFinalBinding = vi
+				.spyOn(sessions, "saveSshDaemonEndpoint")
+				.mockImplementation((id, endpoint) => {
+					if (endpoint.migrationState === "completed") throw new Error("binding write failed");
+					saveEndpoint(id, endpoint);
+				});
+			try {
+				messages.length = 0;
+				expect((await request()).statusCode).toBe(202);
+				await until("the binding write failure was reported as unconfirmed", () =>
+					messages.some((message) => unconfirmed.asymmetricMatch(message)),
+				);
+				await until("the failed binding write settled", () => !h.ctx.acquisitions.has(h.host.id));
+				expect(failFinalBinding).toHaveBeenCalledWith(
+					h.host.id,
+					expect.objectContaining({ migrationState: "completed", dir: reservedDir }),
+				);
+				expect([channelId, secondId].map((id) => h.metaDal.getChannel(id))).toEqual(originals);
+				expect(sessions.sshDaemonEndpoint(h.host.id)).toEqual(reservation);
+				expect(messages).not.toContainEqual(
+					expect.objectContaining({ type: "SESSION_STATE", hostId: h.host.id, status: "active" }),
+				);
+				for (const savedId of [channelId, secondId]) {
+					expect(messages).not.toContainEqual(
+						expect.objectContaining({
+							type: "CHANNEL_STATE",
+							channelId: savedId,
+							endReason: "ssh_daemon_detached",
+						}),
+					);
+				}
+			} finally {
+				failFinalBinding.mockRestore();
+			}
+			expect((await request()).statusCode).toBe(202);
+			await until(
+				"Reconnect adopted the originally reserved socket",
+				() => !h.ctx.acquisitions.has(h.host.id),
+			);
+			expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(`${reservedDir}/agent.sock`);
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
+				migrationState: "completed",
+			});
+			expect(h.remote.daemonLaunches).toBe(1);
+			expect(h.remote.daemonStops).toBe(0);
+			expect(h.remote.destroys).toEqual([]);
+			expect(h.metaDal.getChannel(channelId)).toMatchObject({
+				status: "dead",
+				endReason: "ssh_daemon_detached",
+			});
+			expectSavedOutput(h, channelId, recordingId, false);
+			expect(h.sm.getStateSnapshot().channels).toContainEqual(
+				expect.objectContaining({
+					channelId,
+					status: "dead",
+					endReason: "ssh_daemon_detached",
+				}),
+			);
+			const requestId = generateId();
+			expect(
+				await h.sm.handleSpawn(h.window.id, {
+					type: "SPAWN",
+					hostId: h.host.id,
+					reuseChannelId: channelId,
+					requestId,
+				}),
+			).toBeNull();
+			expect(errorsHeard(h)).toContainEqual(
+				expect.objectContaining({ code: "CHANNEL_NOT_REUSABLE", channelId, requestId }),
+			);
+			const fresh = await spawnFromWindow(h, generateId());
+			if (fresh === null) throw new Error("a fresh terminal could not be opened");
+			expect(fresh).not.toBe(channelId);
+			expect(h.ctx.channels.get(fresh)?.status).toBe("live");
+		},
+	);
+
+	it("resumes a pending SSH migration after reopening the hub's on-disk profile (#1285)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const original = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+		if (!original) throw new Error("no endpoint was stored");
+		await expect(h.sm.closeSession(original.sessionId)).resolves.toBe("closed");
+
+		const directory = makeTempDir("lasterm-pending-migration-restart-");
+		cleanups.push(() => removeTempDir(directory));
+		const firstDb = openDatabases(directory);
+		const firstHub = new SessionManager(firstDb);
+		const firstDal = new MetaDAL(firstDb.meta);
+		const host = firstDal.createHost({
+			type: "ssh",
+			label: "migration target",
+			sshHost: "127.0.0.1",
+			sshPort: h.remote.port,
+			sshUser: original.username,
+			sshAuth: "key",
+			sshKeyPath: CLIENT_KEY_PATH,
+			sshRemoteDaemon: true,
+			os: "linux",
+			arch: "x64",
+		});
+		const sessionId = generateId();
+		const oldPane = generateId();
+		const reservedDir = "/home/pi/.local/state/lasterm/r-AbC123";
+		const reservation = {
+			...original,
+			sessionId,
+			route: sshDaemonRoute(firstDal, host),
+			dir: reservedDir,
+			recovering: 1 as const,
+			migrationState: "pending" as const,
+			launchDeadline: 1,
+			binarySha256: "a".repeat(64),
+		};
+		try {
+			firstDal.createSession({ id: sessionId, hostId: host.id, status: "disconnected" });
+			firstDal.createChannel({ id: oldPane, sessionId, status: "orphan" });
+			firstDal.updateHostFingerprint(
+				host.id,
+				original.fingerprint,
+				targetRoute(host, (id) => sshAddress(firstDal.getHost(id))),
+			);
+			firstDal.sessions.saveSshDaemonEndpoint(host.id, reservation);
+			await firstHub.startup();
+		} finally {
+			firstHub.beginQuit();
+			await firstHub.shutdown();
+			firstDb.close();
+		}
+
+		const secondDb = openDatabases(directory);
+		const secondHub = new SessionManager(secondDb);
+		cleanups.push(async () => {
+			secondHub.beginQuit();
+			await secondHub.shutdown();
+			secondDb.close();
+		});
+		const secondDal = new MetaDAL(secondDb.meta);
+		const heard: ProtocolMessage[] = [];
+		secondHub.addClient({
+			id: "after-restart",
+			send: (msg) => heard.push(msg),
+			attachedChannels: new Set(),
+		});
+		await secondHub.startup();
+		expect(secondDal.sessions.sshDaemonEndpoint(host.id)).toEqual(reservation);
+		h.remote.onlyDaemonSocket = "/home/pi/.local/state/lasterm/agent.sock";
+		h.remote.recoveryRelayExit = 3;
+		const before = h.remote.socketAttempts.length;
+		const reconnect = () => {
+			const outcome = secondHub.reconnectHost(host.id, {
+				clientId: "after-restart",
+				recoverDaemon: true,
+			});
+			if (outcome.kind !== "connecting") throw new Error(outcome.kind);
+			return outcome.done;
+		};
+
+		await expect(reconnect()).resolves.toBe(false);
+		expect(secondDal.sessions.sshDaemonEndpoint(host.id)).toEqual(reservation);
+		expect(heard).toContainEqual(
+			expect.objectContaining({
+				type: "ERROR",
+				message: expect.stringContaining("still unconfirmed"),
+			}),
+		);
+		const reservedSocket = `${reservedDir}/agent.sock`;
+		h.remote.onlyDaemonSocket = reservedSocket;
+		await expect(reconnect()).resolves.toBe(true);
+		expect(h.remote.socketAttempts.slice(before)).toEqual([reservedSocket, reservedSocket]);
+		expect(h.remote.daemonLaunches).toBe(0);
+		expect(secondDal.sessions.sshDaemonEndpoint(host.id)).toMatchObject({
+			dir: reservedDir,
+			migrationState: "completed",
+		});
+		expect(secondDal.getChannel(oldPane)?.endReason).toBe("ssh_daemon_detached");
+	});
+
+	it("allows stdio with the daemon disabled while preserving a pending launch (#1285)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const first = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+		if (!first) throw new Error("no endpoint was stored");
+		const pending = {
+			...first,
+			dir: "/home/pi/.local/state/lasterm/r-AbC123",
+			recovering: 1 as const,
+			migrationState: "pending" as const,
+		};
+		h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, pending);
+		await expect(h.sm.closeSession(first.sessionId)).resolves.toBe("closed");
+		h.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
+
+		expect(await spawnFromWindow(h, generateId())).not.toBeNull();
+		expect(agentOf(h)?.usedRemoteDaemon).toBe(false);
+		expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toEqual(pending);
+		expect(h.remote.daemonLaunches).toBe(0);
+
+		const stdioSession = h.ctx.sessions.get(h.host.id);
+		if (!stdioSession) throw new Error("no stdio session");
+		await expect(h.sm.closeSession(stdioSession.id, { force: true })).resolves.toBe("closed");
+		h.metaDal.updateHost(h.host.id, { sshRemoteDaemon: true });
+		h.remote.onlyDaemonSocket = `${pending.dir}/agent.sock`;
+		expect((await h.hostAction("reconnect")).statusCode).toBe(202);
+		await until("Reconnect checked the reservation", () => !h.ctx.acquisitions.has(h.host.id));
+		expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(`${pending.dir}/agent.sock`);
+		expect(h.remote.daemonLaunches).toBe(0);
+	});
+
+	it.each(["pending", "completed"] as const)(
+		"keeps the %s private endpoint when asked to adopt a running agent (#1285)",
+		async (migrationState) => {
+			const h = await hubWith({ daemon: true, os: "linux" });
+			await connected(h);
+			const first = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+			if (!first) throw new Error("no endpoint was stored");
+			const privateEndpoint = {
+				...first,
+				dir: "/home/pi/.local/state/lasterm/r-AbC123",
+				recovering: migrationState === "pending" ? (1 as const) : (2 as const),
+				migrationState,
+			};
+			h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, privateEndpoint);
+			await expect(h.sm.closeSession(first.sessionId)).resolves.toBe("closed");
+			h.metaDal.updateHost(h.host.id, { sshRemoteDaemon: false });
+			h.remote.onlyDaemonSocket = "/home/pi/.local/state/lasterm/agent.sock";
+			h.remote.recoveryRelayExit = 3;
+			const socketsOpened = h.remote.socketOpens;
+			const connections = h.remote.connections;
+
+			await expect(keptAndConnected(h)).resolves.toBe(false);
+			expect(h.remote.socketOpens).toBe(socketsOpened);
+			expect(h.remote.connections).toBe(connections + (migrationState === "pending" ? 0 : 1));
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toEqual(privateEndpoint);
+			expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
+
+			delete h.remote.onlyDaemonSocket;
+			const beforeAttempts = h.remote.socketAttempts.length;
+			const beforeExecs = h.remote.execs.length;
+			await expect(keptAndConnected(h)).resolves.toBe(migrationState === "completed");
+			const privateSocket = `${privateEndpoint.dir}/agent.sock`;
+			expect(h.remote.socketAttempts.slice(beforeAttempts)).toEqual(
+				migrationState === "completed" ? [privateSocket] : [],
+			);
+			expect(h.remote.execs.slice(beforeExecs).join("\n")).not.toContain(
+				"/home/pi/.local/state/lasterm/agent.sock",
+			);
+			expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+				migrationState === "completed" ? privateSocket : undefined,
+			);
+			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
+				dir: privateEndpoint.dir,
+				migrationState,
+			});
+			expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(migrationState === "completed");
+			expect(h.remote.daemonLaunches).toBe(0);
+		},
+	);
+
+	it("never falls back to the release socket when a completed migration expires (#1285)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const first = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+		if (!first) throw new Error("no endpoint was stored");
+		const sha = "c".repeat(64);
+		const recovered = {
+			...first,
+			dir: "/home/pi/.local/state/lasterm/r-Old123",
+			recovering: 2 as const,
+			migrationState: "completed" as const,
+			binarySha256: sha,
+		};
+		h.metaDal.sessions.saveSshDaemonEndpoint(h.host.id, recovered);
+		await expect(h.sm.closeSession(first.sessionId)).resolves.toBe("closed");
+		await h.sm.startup();
+		h.metaDal.updateHostOsArch(h.host.id, "linux", "x64");
+		h.metaDal.updateHostAgentSha256(h.host.id, sha);
+		h.remote.installedAgentSha = sha;
+		h.remote.daemonSocket = "silent";
+		h.remote.recoveryRelayExit = 3;
+
+		await expect(spawnFromWindow(h, generateId())).resolves.toBeNull();
+		expect(h.remote.daemonLaunches).toBe(0);
+		expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toEqual(recovered);
+
+		expect((await h.hostAction("reconnect")).statusCode).toBe(202);
+		await until("Reconnect recovered the isolated agent", () => !h.ctx.acquisitions.has(h.host.id));
+		expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+			"/home/pi/.local/state/lasterm/r-AbC123/agent.sock",
+		);
+		expect(h.remote.daemonLaunches).toBe(1);
+		expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)?.migrationState).toBe("completed");
+	});
+
 	it.each(["preference change", "digest rejection"] as const)(
 		"does not launch recovery after a %s during staging (#1282)",
 		async (cause) => {
@@ -5238,11 +5903,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					await saveHostDaemonPreference(h, false);
 					if (action === "automatic recovery") clock.mockReturnValue(start + 300_000);
 					await until(
-						"the refused daemon retry settles without queuing another attempt",
+						"the refused daemon link closes without queuing another attempt",
 						() =>
 							h.remote.socketOpens > socketOpens &&
 							!h.ctx.reconnectAbortControllers.has(h.host.id) &&
-							!h.ctx.reconnectTimers.has(h.host.id),
+							!h.ctx.reconnectTimers.has(h.host.id) &&
+							h.metaDal.getSession(sessionId)?.status === "disconnected",
 					);
 				} finally {
 					clock.mockRestore();
@@ -8263,6 +8929,36 @@ describe("A daemon's own list and the stops (#701)", { timeout: 25_000 }, () => 
 			message,
 		});
 		expect(h.remote.stops.length).toBe(stopsBefore);
+	});
+
+	it("counts a detached predecessor held by another saved host after local deletion (#1285)", async () => {
+		const h = await hubWith({ daemon: true, os: "linux" });
+		await connected(h);
+		const predecessor = shownEndedOn(h);
+		const endpoint = h.metaDal.sessions.sshDaemonEndpoint(h.host.id);
+		if (!endpoint) throw new Error("no endpoint was stored");
+		h.metaDal.finishSshDaemonMigration(h.host.id, endpoint.sessionId, endpoint, [predecessor]);
+		h.metaDal.deleteChannel(predecessor);
+		h.ctx.channels.delete(predecessor);
+		h.remote.held = [predecessor];
+
+		const other = secondRecord(h);
+		const stopOnOther = h.sm.connectHost(other.id, { clientId: h.window.id });
+		if (stopOnOther.kind !== "connecting") throw new Error(stopOnOther.kind);
+		await expect(stopOnOther.done).resolves.toBe(true);
+
+		expect(
+			await h.sm.stopKeepingAgent(other.id, { endTerminals: false, force: false }),
+		).toMatchObject({
+			code: "TERMINALS_WOULD_END",
+			terminals: 1,
+		});
+		expect(await h.sm.replaceAgent(other.id, { force: true })).toMatchObject({
+			replaced: false,
+			code: "TERMINALS_SHOWN_ENDED",
+		});
+		expect(h.remote.stops).toEqual([]);
+		expect(h.remote.destroys).toEqual([]);
 	});
 
 	it("does not retire an older daemon holding another record's terminal", async () => {

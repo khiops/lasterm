@@ -2041,6 +2041,35 @@ export class ChannelLifecycleManager {
 		if (!recovering) this.agentMayBeIdle(hostId);
 	}
 
+	finishSshDaemonMigration(
+		hostId: string,
+		sessionId: string,
+		pending: import("../storage/sessions-dal.js").SshDaemonEndpoint,
+	): void {
+		const channels = this.ctx.metaDal
+			.listChannelsOnHost(hostId)
+			.filter((channel) => channel.status !== "dead");
+		this.ctx.metaDal.finishSshDaemonMigration(
+			hostId,
+			sessionId,
+			pending,
+			channels.map((channel) => channel.id),
+		);
+		for (const channel of channels) {
+			const endId = this.ctx.metaDal.getChannel(channel.id)?.endId;
+			this.clearElevationForChannel(channel.id);
+			this.forgetChannel(channel.id);
+			this.broadcaster.broadcastToAllClients({
+				type: "CHANNEL_STATE",
+				channelId: channel.id,
+				sessionId: channel.sessionId,
+				status: "dead",
+				endReason: "ssh_daemon_detached",
+				...(endId !== undefined && { endId }),
+			});
+		}
+	}
+
 	/**
 	 * Judge this host's channels against what the daemon reports holding.
 	 *
@@ -2274,7 +2303,10 @@ export class ChannelLifecycleManager {
 			.filter((channelId) => {
 				if (this.ctx.channels.has(channelId)) return false;
 				const recorded = this.ctx.metaDal.getChannel(channelId);
-				return recorded === undefined || recorded.status === "dead";
+				return (
+					(recorded === undefined || recorded.status === "dead") &&
+					!this.ctx.metaDal.isDetachedSshTerminal(channelId)
+				);
 			});
 		if (orphans.length === 0) return new Set();
 		for (const channelId of orphans) {

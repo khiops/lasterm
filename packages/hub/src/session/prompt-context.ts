@@ -15,6 +15,7 @@
 import { generateId } from "@lasterm/shared";
 import type {
 	ElevationPromptOwner,
+	PendingPrompt,
 	PromptContext,
 	SharedSessionContext,
 } from "./session-context.js";
@@ -42,7 +43,7 @@ export interface PromptCtxSlice {
 /** In-flight prompt entry tracked internally per context. */
 interface InFlightPrompt {
 	readonly contextId: string;
-	readonly type: "passphrase" | "host_verify" | "agent_verify" | "elevation";
+	readonly type: NonNullable<PendingPrompt["type"]>;
 	/** Monotonic counter — incremented on every (re)send / retarget. */
 	deliveryEpoch: number;
 	/** Timer for 120 s timeout (resolved null on expiry). */
@@ -127,7 +128,7 @@ export function openContext(
 export function prompt(
 	ctx: PromptCtxSlice,
 	contextId: string,
-	type: "passphrase" | "host_verify" | "agent_verify" | "elevation",
+	type: InFlightPrompt["type"],
 	payload: unknown,
 	send: (clientId: string, msg: Record<string, unknown>) => void,
 	timeoutMs?: number | null,
@@ -140,6 +141,10 @@ export function prompt(
 
 	let { routeClientId } = context;
 	if (!ctx.clients.has(routeClientId)) {
+		if (context.kind === "daemon_migration") {
+			clearContext(ctx, contextId, send);
+			return null;
+		}
 		const candidate = pickRouteCandidate(ctx, contextId, routeClientId);
 		if (!candidate) {
 			clearContext(ctx, contextId, send);
@@ -234,6 +239,7 @@ export function respond(
 	clientId: string,
 	deliveryEpoch: number | undefined,
 	value: unknown,
+	kind?: "daemon_migration",
 ): boolean {
 	const contextId = ctx.promptIndex.get(promptId);
 	if (!contextId) return false;
@@ -248,6 +254,7 @@ export function respond(
 
 	const inFlight = _inFlight.get(promptId);
 	if (!inFlight) return false;
+	if ((kind === "daemon_migration") !== (inFlight.type === "daemon_migration")) return false;
 
 	// SEC-003: always enforce that the responder is the current route client.
 	if (clientId !== context.routeClientId) {

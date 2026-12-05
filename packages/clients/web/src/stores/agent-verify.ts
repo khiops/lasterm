@@ -1,4 +1,4 @@
-import type { AgentBinaryVerifyMessage } from "@lasterm/shared";
+import type { AgentBinaryVerifyMessage, SshDaemonMigrationConfirmMessage } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { usePromptQueue } from "../composables/usePromptQueue.js";
@@ -25,6 +25,7 @@ export const useAgentVerifyStore = defineStore("agentVerify", () => {
 		stalePromptWarning: "[agent-verify] ignoring stale prompt action",
 	});
 	const deployError = ref<{ message: string; hostId?: string } | null>(null);
+	const migration = usePromptQueue<SshDaemonMigrationConfirmMessage>();
 	let _wsClient: IWsClient | null = null;
 
 	function setWsClient(client: IWsClient): void {
@@ -45,6 +46,23 @@ export const useAgentVerifyStore = defineStore("agentVerify", () => {
 
 	function clearPrompts(): void {
 		pendingPrompts.value = [];
+		migration.pendingPrompts.value = [];
+	}
+
+	function cancelPrompt(promptId: string): void {
+		handlePromptCancel(promptId);
+		migration.handlePromptCancel(promptId);
+	}
+
+	function respondToMigration(accept: boolean): void {
+		const request = migration.resolveHead();
+		if (!request) return;
+		_wsClient?.send({
+			type: "SSH_DAEMON_MIGRATION_RESPONSE",
+			promptId: request.promptId,
+			deliveryEpoch: request.deliveryEpoch,
+			accept,
+		});
 	}
 
 	function respond(action: "trust_permanent" | "trust_once" | "reject", promptId?: string): void {
@@ -89,7 +107,10 @@ export const useAgentVerifyStore = defineStore("agentVerify", () => {
 		deployError,
 		setWsClient,
 		handleAgentVerify,
-		handlePromptCancel,
+		handlePromptCancel: cancelPrompt,
+		pendingMigration: migration.currentPrompt,
+		queueMigration: migration.enqueue,
+		respondToMigration,
 		handleDeployError,
 		clearDeployError,
 		clearPrompts,

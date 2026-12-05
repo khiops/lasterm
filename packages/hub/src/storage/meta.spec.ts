@@ -726,20 +726,27 @@ describe("MetaDAL — why a terminal ended (#592)", () => {
 	});
 
 	// What STATE_SYNC names: those no pane may bring back.
-	it("names the terminals killed that are still listed, and only those", () => {
+	it("names killed and detached terminals still listed, and only those", () => {
 		const exited = "ENDREASON03AAAAAAAAAAAAAAAAA";
 		const running = "ENDREASON04AAAAAAAAAAAAAAAAA";
 		const stopped = "ENDREASON05AAAAAAAAAAAAAAAAA";
+		const detached = "ENDREASON06AAAAAAAAAAAAAAAAA";
 		dal.createChannel({ id: exited, sessionId, status: "live" });
 		dal.createChannel({ id: running, sessionId, status: "live" });
 		dal.createChannel({ id: stopped, sessionId, status: "live" });
+		dal.createChannel({ id: detached, sessionId, status: "live" });
 		dal.updateChannelStatus(id, "dead", 9, "killed");
 		dal.updateChannelStatus(exited, "dead", 0);
 		dal.updateChannelStatus(stopped, "dead", 0, "stopped");
+		dal.updateChannelStatus(detached, "dead", undefined, "ssh_daemon_detached");
 
-		expect(dal.listKilledChannels()).toEqual([{ id, sessionId, exitCode: 9, endReason: "killed" }]);
+		expect(dal.listEndedChannelsForSync()).toEqual([
+			{ id, sessionId, exitCode: 9, endReason: "killed" },
+			{ id: detached, sessionId, exitCode: null, endReason: "ssh_daemon_detached" },
+		]);
 		dal.deleteChannel(id);
-		expect(dal.listKilledChannels()).toEqual([]);
+		dal.deleteChannel(detached);
+		expect(dal.listEndedChannelsForSync()).toEqual([]);
 	});
 
 	// Written by a later hub, say: nothing this one can act on.
@@ -747,7 +754,7 @@ describe("MetaDAL — why a terminal ended (#592)", () => {
 		dal.updateChannelStatus(id, "dead");
 		dbs.meta.prepare("UPDATE channels SET end_reason = 'something-else' WHERE id = ?").run(id);
 		expect(dal.getChannel(id)).not.toHaveProperty("endReason");
-		expect(dal.listKilledChannels()).toEqual([]);
+		expect(dal.listEndedChannelsForSync()).toEqual([]);
 	});
 });
 

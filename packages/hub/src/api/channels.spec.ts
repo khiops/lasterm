@@ -83,6 +83,18 @@ describe("POST /api/channels/:id/restart", () => {
 		expect(res.statusCode).toBe(503);
 		expect(res.json<{ error: { code: string } }>().error.code).toBe("RESTART_FAILED");
 	});
+
+	it("refuses to restart a pane that only shows saved SSH output", async () => {
+		const { channelId } = endedOnAHostAway(false);
+		const dal = new MetaDAL(dbs.meta);
+		dal.updateChannelStatus(channelId, "dead", undefined, "ssh_daemon_detached");
+
+		const res = await server.inject({ method: "POST", url: `/api/channels/${channelId}/restart` });
+
+		expect(res.statusCode).toBe(409);
+		expect(res.json()).toMatchObject({ error: { code: "CHANNEL_NOT_REUSABLE" } });
+		expect(dal.getChannel(channelId)?.endReason).toBe("ssh_daemon_detached");
+	});
 });
 
 // ─── The REST routes carry no end id (#932) ─────────────────────────────────

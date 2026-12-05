@@ -163,6 +163,13 @@ export function resolveTabLabel(
 // Pure helper: purge dead tabs
 // ---------------------------------------------------------------------------
 
+export function isAutomaticallyClosable(channel: {
+	status: string;
+	endReason?: string | undefined;
+}): boolean {
+	return channel.status === "dead" && channel.endReason !== "ssh_daemon_detached";
+}
+
 /**
  * Close tabs whose channels have a "dead" status.
  * Iterates in reverse so that index-based closeTab remains valid as items
@@ -175,12 +182,12 @@ export function resolveTabLabel(
  * an optional layouts map. If provided, checks all panes; otherwise skips.
  */
 export function purgeDeadTabs(
-	channels: ReadonlyArray<{ id: string; status: string }>,
+	channels: ReadonlyArray<{ id: string; status: string; endReason?: string | undefined }>,
 	tabs: ReadonlyArray<{ id: string }>,
 	closeTab: (index: number) => void,
 	layouts?: Record<string, PaneNode | null>,
 ): void {
-	const deadIds = new Set(channels.filter((c) => c.status === "dead").map((c) => c.id));
+	const deadIds = new Set(channels.filter(isAutomaticallyClosable).map((c) => c.id));
 	for (let i = tabs.length - 1; i >= 0; i--) {
 		const tab = tabs[i];
 		if (tab === undefined) continue;

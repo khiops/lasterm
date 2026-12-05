@@ -105,12 +105,12 @@
 				<div class="exit-actions">
 					<!-- A restart under way shows "Restarting…" in place of the card. -->
 					<button
-						v-if="!isGone"
+						v-if="!isGone && !isDetachedHistory"
 						class="exit-btn exit-btn--primary"
 						@click="onOverlayAction('restart')"
 					>Restart</button>
 					<button
-						v-if="isDirectProcess && !isGone"
+						v-if="isDirectProcess && !isGone && !isDetachedHistory"
 						class="exit-btn"
 						@click="onConfigure"
 					>Configure</button>
@@ -121,7 +121,7 @@
 					>Close</button>
 					<button v-else class="exit-btn" @click="onOverlayAction('close')">Close</button>
 				</div>
-				<div v-if="!isGone" class="exit-options">
+			<div v-if="!isGone && !isDetachedHistory" class="exit-options">
 					<label class="exit-option" :for="`${exitId}-always`">
 						<input :id="`${exitId}-always`" v-model="alwaysOn" type="checkbox" />
 						Always do this
@@ -1122,7 +1122,12 @@ const restartFailure = computed(() => {
 	return chId === null ? undefined : channelsStore.restartFailures.get(chId)?.reason;
 });
 
+const isDetachedHistory = computed(
+	() => channelsStore.endReasonOf(effectiveChannelId.value) === 'ssh_daemon_detached',
+);
+
 const exitMessage = computed(() => {
+	if (isDetachedHistory.value) return 'Saved terminal output';
 	const chId = effectiveChannelId.value;
 	if (!chId) return 'Exited';
 	const channel = channelsStore.channels.find((c) => c.id === chId);
@@ -1491,7 +1496,7 @@ onUnmounted(() => {
  */
 async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): Promise<void> {
 	const chId = effectiveChannelId.value;
-	if (chId === null) return;
+	if (chId === null || isDetachedHistory.value) return;
 
 	// Every host takes the same road now: restarting a dead terminal is a spawn
 	// under its own id, over the WS — which is what the SSH branch here existed

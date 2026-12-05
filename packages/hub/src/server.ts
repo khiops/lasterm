@@ -625,7 +625,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		registerHostGroupRoutes(server, metaDal, hostsChange.announce);
 		registerLaunchProfileRoutes(server, metaDal);
 		registerSessionRoutes(server, metaDal, activeSessionManager);
-		registerHostConnectionRoutes(server, metaDal, activeSessionManager, hostsChange.announce);
+		registerHostConnectionRoutes(
+			server,
+			metaDal,
+			activeSessionManager,
+			hostsChange.announce,
+			wsRoutes.clientToken,
+		);
 		registerChannelRoutes(server, metaDal, activeSessionManager);
 		registerRecordingRoutes(server, activeSessionManager);
 		registerFileRoutes(server, { files: hostFiles, writerCheck: wsRoutes.writerCheck });

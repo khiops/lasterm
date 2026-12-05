@@ -10,6 +10,7 @@ import type {
 	PasteMessage,
 	ProtocolMessage,
 	ResizeMessage,
+	SshDaemonMigrationResponseMessage,
 	TestConnectMessage,
 	UiAttachMessage,
 	UiSpawnMessage,
@@ -579,6 +580,16 @@ export async function registerWsRoutes(
 					case "AGENT_BINARY_VERIFY_RESPONSE":
 						handleAgentBinaryVerifyResponse(msg as AgentBinaryVerifyResponseMessage, ctx);
 						break;
+					case "SSH_DAEMON_MIGRATION_RESPONSE": {
+						const answer = msg as SshDaemonMigrationResponseMessage;
+						if (
+							typeof answer.promptId === "string" &&
+							Number.isSafeInteger(answer.deliveryEpoch) &&
+							typeof answer.accept === "boolean"
+						)
+							sessionManager.handleDaemonMigrationResponse(client, answer);
+						break;
+					}
 					case "TEST_CONNECT":
 						handleTestConnect(msg as TestConnectMessage, ctx);
 						break;

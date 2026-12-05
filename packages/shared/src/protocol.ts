@@ -912,8 +912,8 @@ export interface SessionStateMessage {
  *
  * The hub stores it with the end (`channels.end_reason`) and clears it when
  * the terminal runs again, so that it reaches a pane that finds the end
- * later: in the channel list (`end_reason`), and for `killed` in STATE_SYNC
- * (#592).
+ * later: in the channel list (`end_reason`), and for `killed` or
+ * `ssh_daemon_detached` in STATE_SYNC.
  */
 export type ChannelEndReason = "killed" | "stopped" | "ssh_daemon_lost" | "ssh_daemon_detached";
 
@@ -995,10 +995,10 @@ export interface StateSyncMessage {
 	 */
 	transfers?: TransferSyncEntry[];
 	/**
-	 * Every channel the hub holds that has not ended, and every one killed on
-	 * purpose that it still lists (`dead`, with `endReason: "killed"`): a
-	 * window that connects learns how those ended, and none of its panes brings
-	 * one back (#592). Any other channel absent from here has ended.
+	 * Every channel the hub holds that has not ended, and any retained dead
+	 * channels whose reason is `killed` or `ssh_daemon_detached`. A window
+	 * that missed the live event can preserve detached panes and suppress
+	 * automatic restart. Other channels absent from here have ended or are unknown.
 	 */
 	channels: Array<{
 		channelId: string;
@@ -1006,7 +1006,7 @@ export interface StateSyncMessage {
 		status: ChannelStatus;
 		exitCode?: number;
 		displayTitle?: string;
-		/** Only on a `dead` entry: `killed` (#580, #592). */
+		/** Only on a `dead` entry: `killed` or `ssh_daemon_detached`. */
 		endReason?: ChannelEndReason;
 		/** As in ATTACH_OK (#834): on a channel that has not ended, once its agent said it. */
 		cwd?: string | null;

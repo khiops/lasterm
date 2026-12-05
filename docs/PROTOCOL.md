@@ -1385,8 +1385,8 @@ Sent immediately after `AUTH_OK`. Full snapshot of all active sessions and chann
     status: "born" | "live" | "orphan" | "dead",
     exit_code?: number,
     display_title?: string,
-    // Only on a "dead" entry: "killed", as on CHANNEL_STATE (§ 4.7) (#592).
-    end_reason?: "killed",
+    // Only on a "dead" entry, as on CHANNEL_STATE (§ 4.7).
+    end_reason?: "killed" | "ssh_daemon_detached",
     // As in ATTACH_OK (§ 4.2, § 3.20): on an entry that has not ended, once its agent said it.
     cwd?: string | null,
     cwd_source?: "shell" | "process" | "start",
@@ -1417,14 +1417,13 @@ Sent immediately after `AUTH_OK`. Full snapshot of all active sessions and chann
 }
 ```
 
-`channels` lists every channel the hub holds that has not ended, and every one killed
-that it still lists: `dead`, with `end_reason: "killed"`, read from
-`channels.end_reason` in meta.db (STORAGE.md § 3.4). A window that was away when such a
-terminal was killed, or that opens later, learns it here rather than from a report it
-never heard, and no pane of it brings the terminal back (#592). A terminal `stopped`
-with its agent or the hub is not listed: a pane that finds it ended follows its setting
-anyway, and reads the reason from the channel list if it wants it. Any other channel
-absent from `channels` has ended, or is unknown.
+`channels` lists every channel the hub holds that has not ended. It also lists retained
+dead channels with `end_reason: "killed"` or `"ssh_daemon_detached"`, read from meta.db
+(STORAGE.md § 3.4). A window that missed the live event learns why the terminal ended.
+It preserves detached panes with their saved output and lets neither kind restart
+automatically. A pane that finds a terminal stopped with its agent or the hub follows
+its setting and can read the reason from the channel list. Any other channel absent
+from `channels` has ended or is unknown.
 
 ### 4.7 State Notifications
 
@@ -2545,6 +2544,13 @@ but an object: none, `null`, an array or a scalar (#798). What Fastify's own par
 before, such as an empty body sent as `application/json`, keeps Fastify's 400. The connection
 routes (`connect`, `reconnect`, `disconnect`, `agent/stop-keeping`, `agent/replace`) are not among
 them: they read no body, or `null`, as an empty one.
+
+For a disconnected host with a pending SSH migration, `POST /api/hosts/:id/connect`
+with `daemon_only: true` returns 202 followed by a WebSocket `ERROR` with code
+`HOST_BUSY` before dialing SSH.
+Enable the remote agent and choose Reconnect to check the reservation. After the
+migration completes, `daemon_only` reaches only the recorded private socket, on its
+verified route.
 
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|

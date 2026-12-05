@@ -5700,11 +5700,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					await saveHostDaemonPreference(h, false);
 					if (action === "automatic recovery") clock.mockReturnValue(start + 300_000);
 					await until(
-						"the refused daemon retry settles without queuing another attempt",
+						"the refused daemon link closes without queuing another attempt",
 						() =>
 							h.remote.socketOpens > socketOpens &&
 							!h.ctx.reconnectAbortControllers.has(h.host.id) &&
-							!h.ctx.reconnectTimers.has(h.host.id),
+							!h.ctx.reconnectTimers.has(h.host.id) &&
+							h.metaDal.getSession(sessionId)?.status === "disconnected",
 					);
 				} finally {
 					clock.mockRestore();

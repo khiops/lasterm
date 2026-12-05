@@ -147,6 +147,7 @@ interface MockHost {
 	releaseAuthentication: (() => void) | null;
 	/** Times its daemon's socket was reached. */
 	socketOpens: number;
+	socketAttempts: string[];
 	/** The terminals its daemon holds, reported alive on every connection. */
 	held: string[];
 	stops: boolean[];
@@ -476,6 +477,7 @@ function mockHost(
 		holdsAuthentication: false,
 		releaseAuthentication: null,
 		socketOpens: 0,
+		socketAttempts: [],
 		held: [],
 		stops: [],
 		daemonLaunches: 0,
@@ -774,6 +776,7 @@ function mockHost(
 					) => void;
 				}
 			).on("openssh.streamlocal", (accept, reject, info) => {
+				result.socketAttempts.push(info.socketPath);
 				if (
 					!daemon ||
 					refusesForwarding ||
@@ -5294,6 +5297,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			const originals = [channelId, secondId].map((id) => h.metaDal.getChannel(id));
 			expect(originals.every((channel) => channel !== undefined)).toBe(true);
 			const sessions = h.ctx.metaDal.sessions;
+			const reservation = sessions.sshDaemonEndpoint(h.host.id);
 			const saveEndpoint = sessions.saveSshDaemonEndpoint.bind(sessions);
 			const failFinalBinding = vi
 				.spyOn(sessions, "saveSshDaemonEndpoint")
@@ -5308,11 +5312,24 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					messages.some((message) => unconfirmed.asymmetricMatch(message)),
 				);
 				await until("the failed binding write settled", () => !h.ctx.acquisitions.has(h.host.id));
+				expect(failFinalBinding).toHaveBeenCalledWith(
+					h.host.id,
+					expect.objectContaining({ migrationState: "completed", dir: reservedDir }),
+				);
 				expect([channelId, secondId].map((id) => h.metaDal.getChannel(id))).toEqual(originals);
-				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)?.migrationState).toBe("pending");
+				expect(sessions.sshDaemonEndpoint(h.host.id)).toEqual(reservation);
 				expect(messages).not.toContainEqual(
 					expect.objectContaining({ type: "SESSION_STATE", hostId: h.host.id, status: "active" }),
 				);
+				for (const savedId of [channelId, secondId]) {
+					expect(messages).not.toContainEqual(
+						expect.objectContaining({
+							type: "CHANNEL_STATE",
+							channelId: savedId,
+							endReason: "ssh_daemon_detached",
+						}),
+					);
+				}
 			} finally {
 				failFinalBinding.mockRestore();
 			}
@@ -5417,8 +5434,20 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toEqual(privateEndpoint);
 			expect(h.metaDal.getHost(h.host.id)?.sshRemoteDaemon).toBe(false);
 
-			h.remote.onlyDaemonSocket = `${privateEndpoint.dir}/agent.sock`;
+			delete h.remote.onlyDaemonSocket;
+			const beforeAttempts = h.remote.socketAttempts.length;
+			const beforeExecs = h.remote.execs.length;
 			await expect(keptAndConnected(h)).resolves.toBe(migrationState === "completed");
+			const privateSocket = `${privateEndpoint.dir}/agent.sock`;
+			expect(h.remote.socketAttempts.slice(beforeAttempts)).toEqual(
+				migrationState === "completed" ? [privateSocket] : [],
+			);
+			expect(h.remote.execs.slice(beforeExecs).join("\n")).not.toContain(
+				"/home/pi/.local/state/lasterm/agent.sock",
+			);
+			expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(
+				migrationState === "completed" ? privateSocket : undefined,
+			);
 			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
 				dir: privateEndpoint.dir,
 				migrationState,

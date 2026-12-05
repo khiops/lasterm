@@ -4090,46 +4090,82 @@ describe("a paste waiting on its card keeps the pane's keyboard (#1015)", () => 
 	});
 });
 
-it("keeps a split with saved output when Close removes normally ended tabs", async () => {
-	const { hub } = await mountWindow({
-		hosts: [BRAVO],
-		ui: { onChannelDead: "close" },
-		channels: [live("OLD", HOST_B), live("SIBLING", HOST_B), live("CONTROL", HOST_B)],
-		layout: {
-			tabs: [
-				{ id: "TAB1", root: split("vertical", term("OLD", "P1"), term("SIBLING", "P2")) },
-				{ id: "TAB2", root: term("CONTROL", "P3") },
-			],
-		},
-	});
-	expect(tabs().map((tab) => tab.label)).toEqual(["OLD", "CONTROL"]);
-	hub.hear({ type: "CHANNEL_STATE", channelId: "CONTROL", sessionId: "SESSION", status: "dead" });
-	await settle();
-	expect(tabs().map((tab) => tab.label)).toEqual(["OLD"]);
+it.each(["live event", "reconnect snapshot"] as const)(
+	"keeps a split with saved output after a %s when Close removes normally ended tabs",
+	async (source) => {
+		const { hub } = await mountWindow({
+			hosts: [BRAVO],
+			ui: { onChannelDead: "close" },
+			channels: [live("OLD", HOST_B), live("SIBLING", HOST_B), live("CONTROL", HOST_B)],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: split("vertical", term("OLD", "P1"), term("SIBLING", "P2")) },
+					{ id: "TAB2", root: term("CONTROL", "P3") },
+				],
+			},
+		});
+		expect(tabs().map((tab) => tab.label)).toEqual(["OLD", "CONTROL"]);
+		hub.hear({ type: "CHANNEL_STATE", channelId: "CONTROL", sessionId: "SESSION", status: "dead" });
+		await settle();
+		expect(tabs().map((tab) => tab.label)).toEqual(["OLD"]);
 
-	hub.hear({
-		type: "CHANNEL_STATE",
-		channelId: "OLD",
-		sessionId: "SESSION",
-		status: "dead",
-		endReason: "ssh_daemon_detached",
-	});
-	await settle();
-	hub.hear({ type: "CHANNEL_STATE", channelId: "SIBLING", sessionId: "SESSION", status: "dead" });
-	await settle();
-	expect(tabs().map((tab) => tab.label)).toEqual(["OLD"]);
+		const archive = {
+			channelId: "OLD",
+			sessionId: "SESSION",
+			status: "dead",
+			endReason: "ssh_daemon_detached",
+		};
+		if (source === "reconnect snapshot") {
+			let release!: () => void;
+			const staleResponse = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const fetching = vi.fn(async () => {
+				await staleResponse;
+				return undefined;
+			});
+			hub.answers.set("GET /api/channels", fetching);
+			hub.drop();
+			const reconnect = hub.reconnect();
+			try {
+				await vi.waitFor(() => expect(fetching).toHaveBeenCalled());
+				hub.hear({
+					type: "STATE_SYNC",
+					sessions: [{ hostId: HOST_B, sessionId: "SESSION", status: "active" }],
+					channels: [
+						archive,
+						{ channelId: "SIBLING", sessionId: "SESSION", status: "live" },
+						{ channelId: "CONTROL", sessionId: "SESSION", status: "dead" },
+					],
+				});
+				await settle();
+				expect(tabs().map((tab) => tab.label)).toEqual(["OLD"]);
+			} finally {
+				release();
+				await reconnect;
+			}
+		} else {
+			hub.hear({ type: "CHANNEL_STATE", ...archive });
+			await settle();
+		}
+		hub.hear({ type: "CHANNEL_STATE", channelId: "SIBLING", sessionId: "SESSION", status: "dead" });
+		await settle();
+		expect(tabs().map((tab) => tab.label)).toEqual(["OLD"]);
+		expect(pane("P1")).not.toBeNull();
+		expect(pane("P2")).not.toBeNull();
 
-	document
-		.querySelector('.channel-item[data-channel-id="OLD"]')
-		?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
-	await settle();
-	const items = [...document.querySelectorAll(".channel-context-menu button")].map((item) =>
-		item.textContent?.trim(),
-	);
-	expect(items).toContain("Delete");
-	expect(items).not.toContain("Restart");
-	expect(items).not.toContain("Configure Command");
-});
+		document
+			.querySelector('.channel-item[data-channel-id="OLD"]')
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+		await settle();
+		const items = [...document.querySelectorAll(".channel-context-menu button")].map((item) =>
+			item.textContent?.trim(),
+		);
+		expect(items).toContain("Delete");
+		expect(items).not.toContain("Restart");
+		expect(items).not.toContain("Configure Command");
+	},
+);
 
 // "Delete all dead channels" closes a tab once the hub has deleted every terminal it shows: the
 // ids its answer names, not the ones the window saw ended before asking (#1117).

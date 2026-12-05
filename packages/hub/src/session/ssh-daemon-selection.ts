@@ -47,9 +47,11 @@ export function selectSshDaemon(
 			(channel === "dev" ||
 				intent === "host-action" ||
 				(saved !== undefined && saved.recovering !== 0)));
-	const hasLiveTerminals = hasLiveHostTerminals(ctx, host.id);
+	const pending = saved?.migrationState === "pending";
+	const hasLiveTerminals =
+		(mayHoldTerminals || (pending && !keepsDaemon)) && hasLiveHostTerminals(ctx, host.id);
 	const resumeHeld = mayHoldTerminals && hasLiveTerminals;
-	const resumeMigration = saved?.migrationState === "pending" && (keepsDaemon || hasLiveTerminals);
+	const resumeMigration = pending && (keepsDaemon || hasLiveTerminals);
 	const isolated =
 		here !== undefined &&
 		((here.recovering === 1 && here.migrationState == null) ||

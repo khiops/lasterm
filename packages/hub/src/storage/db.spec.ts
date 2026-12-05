@@ -475,7 +475,9 @@ describe("meta.db and its baseline", () => {
 			);
 			CREATE TABLE launch_profiles (id TEXT PRIMARY KEY, name TEXT);
 			CREATE TABLE workspaces (id TEXT PRIMARY KEY);
-			CREATE TABLE channels (id TEXT PRIMARY KEY, status TEXT);
+			CREATE TABLE channels (
+				id TEXT PRIMARY KEY, status TEXT, created_at TEXT NOT NULL, end_reason TEXT
+			);
 		`);
 		before.close();
 
@@ -512,7 +514,13 @@ describe("meta.db and its baseline", () => {
 		]);
 		expect(columns(dbs.meta, "launch_profiles")).toEqual(["id", "name", "report_directory"]);
 		// Migration 030 adds its column to the channels a database of then holds (#932).
-		expect(columns(dbs.meta, "channels")).toEqual(["id", "status", "end_id"]);
+		expect(columns(dbs.meta, "channels")).toEqual([
+			"id",
+			"status",
+			"created_at",
+			"end_reason",
+			"end_id",
+		]);
 		expect(columns(dbs.meta, "hosts")).toEqual([
 			"id",
 			"type",

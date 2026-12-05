@@ -5193,7 +5193,13 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				expect(agentOf(h)?.remoteDaemonPaths?.socket).toBe(`${reservedDir}/agent.sock`);
 				expect(h.metaDal.getChannel(channelId)?.endReason).toBe("ssh_daemon_detached");
 				expectSavedOutput(h, channelId, recordingId, false);
-				expect(await spawnFromWindow(h, generateId())).not.toBe(channelId);
+				const requestId = generateId();
+				const newId = await spawnFromWindow(h, requestId);
+				expect(newId).not.toBeNull();
+				expect(newId).not.toBe(channelId);
+				expect(h.heard).toContainEqual(
+					expect.objectContaining({ type: "SPAWN_OK", channelId: newId, requestId }),
+				);
 				expect(h.remote.spawns).toBe(2);
 				return;
 			}
@@ -5221,6 +5227,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			h.remote.daemonSocket = "running";
 			h.remote.onlyDaemonSocket = "/home/pi/.local/state/lasterm/agent.sock";
 			const beforeProbe = h.remote.execs.length;
+			messages.length = 0;
 			expect((await request()).statusCode).toBe(202);
 			await until(
 				"Reconnect finished checking the still-silent reservation",
@@ -5232,6 +5239,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				.filter((cmd) => cmd.includes("--attach") || cmd.includes("/proc/net/unix"));
 			expect(probes.length).toBeGreaterThan(0);
 			expect(probes.every((cmd) => cmd.includes(`${reservedDir}/agent.sock`))).toBe(true);
+			await until("the silent reservation was reported as unconfirmed", () =>
+				messages.some((message) => unconfirmed.asymmetricMatch(message)),
+			);
 			expect(agentOf(h)).toBeUndefined();
 			expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)).toMatchObject({
 				migrationState: "pending",
@@ -5280,6 +5290,31 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 				}
 			} finally {
 				failSecondWrite.mockRestore();
+			}
+			const originals = [channelId, secondId].map((id) => h.metaDal.getChannel(id));
+			expect(originals.every((channel) => channel !== undefined)).toBe(true);
+			const sessions = h.ctx.metaDal.sessions;
+			const saveEndpoint = sessions.saveSshDaemonEndpoint.bind(sessions);
+			const failFinalBinding = vi
+				.spyOn(sessions, "saveSshDaemonEndpoint")
+				.mockImplementation((id, endpoint) => {
+					if (endpoint.migrationState === "completed") throw new Error("binding write failed");
+					saveEndpoint(id, endpoint);
+				});
+			try {
+				messages.length = 0;
+				expect((await request()).statusCode).toBe(202);
+				await until("the binding write failure was reported as unconfirmed", () =>
+					messages.some((message) => unconfirmed.asymmetricMatch(message)),
+				);
+				await until("the failed binding write settled", () => !h.ctx.acquisitions.has(h.host.id));
+				expect([channelId, secondId].map((id) => h.metaDal.getChannel(id))).toEqual(originals);
+				expect(h.metaDal.sessions.sshDaemonEndpoint(h.host.id)?.migrationState).toBe("pending");
+				expect(messages).not.toContainEqual(
+					expect.objectContaining({ type: "SESSION_STATE", hostId: h.host.id, status: "active" }),
+				);
+			} finally {
+				failFinalBinding.mockRestore();
 			}
 			expect((await request()).statusCode).toBe(202);
 			await until(

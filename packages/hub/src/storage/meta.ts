@@ -85,7 +85,7 @@ export class MetaDAL {
 				...pending,
 				sessionId,
 				recovering: 2,
-				migrationPending: 0,
+				migrationState: "completed",
 				launchDeadline: null,
 			});
 		})();

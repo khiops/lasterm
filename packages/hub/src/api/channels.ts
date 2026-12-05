@@ -203,6 +203,14 @@ export function registerChannelRoutes(
 
 		try {
 			const ok = await sessionManager.restartChannel(id);
+			if (ok === "saved-output") {
+				return reply.code(409).send({
+					error: {
+						code: "CHANNEL_NOT_REUSABLE",
+						message: "This pane shows saved output. Open a new terminal on this host.",
+					},
+				});
+			}
 			if (ok === "busy") {
 				return reply.code(409).send({
 					error: {

@@ -515,6 +515,7 @@ export class SessionManager {
 											existing.binarySha256 != null && {
 												binarySha256: existing.binarySha256,
 											}),
+										migrationState: sameEndpoint ? (existing.migrationState ?? null) : null,
 									});
 								}
 							}
@@ -1114,9 +1115,12 @@ export class SessionManager {
 		return hostUnreachableMessage(info.hostId, label, status, channelId);
 	}
 
-	async restartChannel(channelId: string, requestingClientId?: string): Promise<boolean | "busy"> {
+	async restartChannel(
+		channelId: string,
+		requestingClientId?: string,
+	): Promise<boolean | "busy" | "saved-output"> {
 		const saved = this.ctx.metaDal.getChannelWithHost(channelId);
-		if (saved?.channel.endReason === "ssh_daemon_detached") return false;
+		if (saved?.channel.endReason === "ssh_daemon_detached") return "saved-output";
 		const hostId = saved?.hostId;
 		// An outdated agent being replaced there (#805): the restart waits, and
 		// lands on the one that replaces it.
@@ -1212,6 +1216,9 @@ export class SessionManager {
 				const agent = this.ctx.agents.get(restartHostId);
 				if (agent instanceof SshAgent && agent.sharesLegacyDaemon) return "busy";
 				endStart = this.retirement.startOn(restartHostId);
+			}
+			if (this.ctx.metaDal.getChannel(channelId)?.endReason === "ssh_daemon_detached") {
+				return "saved-output";
 			}
 			return await this.lifecycle.restartChannel(channelId, requestingClientId);
 		} finally {
@@ -1418,14 +1425,7 @@ export class SessionManager {
 		let reused: ReusedTerminal | undefined;
 		if (msg.reuseChannelId !== undefined) {
 			const existing = this.ctx.metaDal.getChannelWithHost(msg.reuseChannelId);
-			if (existing?.channel.endReason === "ssh_daemon_detached") {
-				client.send({
-					type: "ERROR",
-					code: "CHANNEL_ENDED",
-					message: "This pane shows saved output. Open a new terminal on this host.",
-				});
-				return null;
-			}
+			const savedOutput = existing?.channel.endReason === "ssh_daemon_detached";
 			// A dead entry still in the live map is not a terminal running: it is
 			// one the hub has not finished burying. Reading it as "still running"
 			// is what made Restart impossible on the very terminals that need it.
@@ -1435,7 +1435,13 @@ export class SessionManager {
 			// windows following "When a terminal ends" over the same terminal, or
 			// a Restart pressed twice (#592).
 			const starting = this.ctx.startingChannels.has(msg.reuseChannelId);
-			if (existing && existing.hostId === hostId && live === undefined && !starting) {
+			if (
+				existing &&
+				existing.hostId === hostId &&
+				live === undefined &&
+				!starting &&
+				!savedOutput
+			) {
 				reuseChannelId = msg.reuseChannelId;
 				reused = {
 					...(existing.channel.cwd !== undefined && { cwd: existing.channel.cwd }),
@@ -1460,9 +1466,11 @@ export class SessionManager {
 					? "it is not a terminal this hub knows"
 					: existing.hostId !== hostId
 						? "it belongs to another host"
-						: live !== undefined
-							? "it is still running"
-							: "it is already starting";
+						: savedOutput
+							? "it only shows saved output; open a new terminal on this host"
+							: live !== undefined
+								? "it is still running"
+								: "it is already starting";
 				this.ctx.hubLogger?.log("warn", "handleSpawn: refusing to reuse that channel", {
 					channelId: msg.reuseChannelId,
 					reason,
@@ -3400,7 +3408,9 @@ export class SessionManager {
 				message: "This agent has not said which terminals it holds. Reconnect, then try again.",
 			};
 		}
-		const facts = inventoryFacts(inventory, this.ctx.channels, hostId);
+		const facts = inventoryFacts(inventory, this.ctx.channels, hostId, (channelId) =>
+			this.ctx.metaDal.isDetachedSshTerminal(channelId),
+		);
 		const [other] = facts.elsewhere;
 		if (other !== undefined) {
 			const label = this.ctx.metaDal.getHost(other)?.label ?? other;
@@ -5022,6 +5032,30 @@ export class SessionManager {
 			} satisfies ErrorMessage);
 			throw error;
 		};
+		const reportUnconfirmedLaunch = (agent: SshAgent, error: unknown): boolean => {
+			if (
+				!explicitlyConnecting ||
+				signal?.aborted ||
+				!(selection.migrationState === "pending" || agent.migratingRemoteDaemon) ||
+				error instanceof AgentRefusedHub ||
+				error instanceof HubQuittingError ||
+				error instanceof SshTargetChangedError ||
+				(error instanceof Error && error.name === "AbortError") ||
+				sshConnectErrorCode(error) === ErrorCode.AUTH_CANCELLED
+			) {
+				return false;
+			}
+			const pending = this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId);
+			if (pending?.migrationState !== "pending" || pending.route !== selection.route) return false;
+			client.send({
+				type: "ERROR",
+				code: "SSH_CONNECT_FAILED",
+				hostId,
+				message:
+					"The requested Lasterm agent launch is still unconfirmed. Reconnect will check the same agent.",
+			} satisfies ErrorMessage);
+			return true;
+		};
 		const finish = async (agent: SshAgent): Promise<SshAgent> => {
 			let staged = false;
 			try {
@@ -5039,7 +5073,7 @@ export class SessionManager {
 				}
 			} catch (error) {
 				if (error instanceof SshTargetChangedError) hostChanged(error);
-				if (staged && !signal?.aborted) {
+				if (staged && !signal?.aborted && !reportUnconfirmedLaunch(agent, error)) {
 					this.notifyStdioReplacementFailure(client, hostId, error);
 				}
 				throw error;
@@ -5088,7 +5122,7 @@ export class SessionManager {
 		);
 		if (changed && selection.isolated) hostChanged();
 		selection.resumeMigration =
-			selection.migrationPending === true && explicitlyConnecting && keepsDaemon;
+			selection.migrationState === "pending" && explicitlyConnecting && keepsDaemon;
 		if (resumeHeld && storedFingerprint) selection.expectedFingerprint = storedFingerprint;
 		if (daemonOnly && selection.recovering) {
 			const message = "Reconnect this host to finish recovering its agent.";
@@ -5107,7 +5141,7 @@ export class SessionManager {
 			this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId) === undefined;
 		const recover =
 			reachExistingDaemon &&
-			!selection.migrationPending &&
+			selection.migrationState !== "pending" &&
 			!daemonOnly &&
 			explicitlyConnecting &&
 			!changed &&
@@ -5156,7 +5190,7 @@ export class SessionManager {
 					recovering: 1,
 					launchDeadline,
 					binarySha256,
-					...(migrate && { migrationPending: 1 }),
+					migrationState: migrate ? "pending" : (selection.migrationState ?? null),
 				});
 			};
 		}
@@ -5240,6 +5274,7 @@ export class SessionManager {
 				const currentHost = dal.getHost(hostId);
 				if (
 					endpoint?.recovering === 2 &&
+					endpoint.migrationState !== "completed" &&
 					endpoint.dir === err.paths.dir &&
 					endpoint.channel === selection.channel &&
 					endpoint.route === selection.route &&
@@ -5424,7 +5459,7 @@ export class SessionManager {
 								message: retryErr.message,
 								hostId,
 							} satisfies ErrorMessage);
-						} else {
+						} else if (!reportUnconfirmedLaunch(agent, retryErr)) {
 							client.send({
 								type: "ERROR",
 								code: sshConnectErrorCode(retryErr),
@@ -5450,6 +5485,7 @@ export class SessionManager {
 			}
 			// A prompt cancelled is no failure: it is said as what it is, and a
 			// pane shows no reason for it (#812).
+			if (reportUnconfirmedLaunch(sshAgent, err)) throw err;
 			client.send({
 				type: "ERROR",
 				code: sshConnectErrorCode(err),

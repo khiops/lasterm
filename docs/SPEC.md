@@ -1123,13 +1123,15 @@ the normal trust and revocation checks.
 On a saved Linux SSH host from before the hub recorded daemon endpoints, explicit Connect and
 Reconnect first try to resume the old daemon. When a verified probe finds no listener, the
 initiating window can approve starting a separate agent on the authenticated SSH destination.
-The host menu and terminal banner use the same flow. The old panels keep their saved output
-under the normal retention limits and new terminals use the separate agent. Lasterm leaves
-the old remote daemon and its terminals alone.
+The host menu, terminal banner and Files Browser use the same flow. The old panels keep their
+saved output even when ordinary ended terminals close automatically. Normal output size and
+age limits still apply. New terminals use the separate agent. If it later expires, Connect or
+Reconnect can recover it on a private socket on the same verified route.
 
-If SSH cuts during startup, Connect and Reconnect check the same reserved socket. A silent
-socket or a timeout leaves that launch pending. Once the agent answers and supplies its
-complete inventory, the hub makes it the host's connection.
+If SSH cuts during startup, Connect and Reconnect check the same reserved socket. The hub
+reports an unconfirmed launch while it cannot complete the connection and read the agent's
+inventory. It keeps the reservation across session closure and daemon preference changes.
+With the daemon disabled and no live terminals to recover, a new terminal can use stdio.
 
 ## 5. Data Flow Diagrams
 

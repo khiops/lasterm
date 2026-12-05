@@ -92,6 +92,7 @@ export function useWaitingAnswer(sources: WaitingAnswerSources): WaitingAnswerHa
 			channelId: sources.channelId.value,
 			hostId: sources.hostId.value ?? null,
 			hold: sources.hold.value,
+			endReason: sources.endReason.value ?? found.value?.endReason,
 			directProcess: sources.directProcess.value,
 			whenEnded: sources.whenEnded.value,
 			inView: sources.inView.value,

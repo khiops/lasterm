@@ -500,7 +500,7 @@ import {
 } from './composables/displayedChannels.js';
 import { MULTI_PANE_SEARCH_KEY, useMultiPaneSearch } from './composables/useMultiPaneSearch.js';
 import { usePaneBox } from './composables/usePaneBox.js';
-import { findFirstLeafPaneId, MAX_PANE_COUNT, type PaneNode } from './composables/usePaneTree.js';
+import { findFirstLeafPaneId, isAutomaticallyClosable, MAX_PANE_COUNT, type PaneNode } from './composables/usePaneTree.js';
 import { useResizable } from './composables/useResizable.js';
 import { useShortcutsOverlay } from './composables/useShortcutsOverlay.js';
 import { useTabTitle } from './composables/useTabTitle.js';
@@ -1837,7 +1837,7 @@ watch(
 		// The list is the channels *of the host in view*: without saying which
 		// host it was for, a change of host reads as every channel vanishing.
 		hostId: channelsStore.activeHostId,
-		channels: channelsStore.channels.map((c) => ({ id: c.id, status: c.status })),
+		channels: channelsStore.channels.map(({ id, status, endReason }) => ({ id, status, endReason })),
 	}),
 	(currentState, previousState) => {
 		if (!previousState) return;
@@ -1851,8 +1851,9 @@ watch(
 		// Close tabs for channels that died (only in "close" mode).
 		// In the new model, only close a tab if ALL its terminal panes are dead.
 		if (configStore.uiConfig.onChannelDead === 'close') {
+			const deadIds = new Set(current.filter(isAutomaticallyClosable).map((c) => c.id));
 			for (const ch of current) {
-				if (ch.status !== 'dead') continue;
+				if (!deadIds.has(ch.id)) continue;
 				const prev = previous.find((p) => p.id === ch.id);
 				if (prev && prev.status !== 'dead') {
 					// Find which tab contains this channel
@@ -1861,7 +1862,6 @@ watch(
 					// Only close if ALL terminal panes in the tab are dead
 					const root = layout.layouts.value[tabId];
 					if (root !== null && root !== undefined) {
-						const deadIds = new Set(current.filter((c) => c.status === 'dead').map((c) => c.id));
 						const termIds = collectTerminalChannelIds(root);
 						if (termIds.length > 0 && termIds.every((id) => deadIds.has(id))) {
 							const idx = layout.tabs.value.findIndex((t) => t.id === tabId);

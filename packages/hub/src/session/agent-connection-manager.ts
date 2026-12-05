@@ -417,7 +417,7 @@ export class AgentConnectionManager {
 					if (agent.migratingRemoteDaemon) {
 						const pending = this.ctx.metaDal.sessions.sshDaemonEndpoint(hostId);
 						if (
-							pending?.migrationPending !== 1 ||
+							pending?.migrationState !== "pending" ||
 							pending.route !== sshDaemonRoute(this.ctx.metaDal, currentHost) ||
 							pending.dir !== agent.remoteDaemonPaths?.dir ||
 							pending.fingerprint !== agent.authenticatedPeer?.fingerprint ||

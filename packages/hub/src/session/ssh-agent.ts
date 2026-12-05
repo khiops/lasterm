@@ -432,7 +432,7 @@ export interface SshDaemonSelection {
 	expectedFingerprint?: string;
 	launchDeadline?: number;
 	binarySha256?: string;
-	migrationPending?: boolean;
+	migrationState?: "pending" | "completed" | null;
 	resumeMigration?: boolean;
 	confirmMigration?: (destination: string, signal: AbortSignal) => Promise<boolean>;
 	/** Recheck the acquisition and write the pending endpoint before remote launch. */
@@ -660,7 +660,7 @@ export class SshAgent extends AgentConnection {
 	): Promise<RemoteDaemonAttachment> {
 		this.remoteDaemonChannel = this.daemonSelection?.channel ?? buildChannel();
 		this.recoveringRemoteDaemon = this.daemonSelection?.recovering === true;
-		this.migratingRemoteDaemon = this.daemonSelection?.migrationPending === true;
+		this.migratingRemoteDaemon = this.daemonSelection?.migrationState === "pending";
 		try {
 			return await attachRemoteDaemon({
 				...options,
@@ -672,14 +672,6 @@ export class SshAgent extends AgentConnection {
 			const confirm = this.daemonSelection?.confirmMigration;
 			const peer = this.authenticatedPeer;
 			const deploy = this.deployOptions;
-			if (
-				this.migratingRemoteDaemon &&
-				(error instanceof NoRunningDaemon || error instanceof DaemonUnreachable)
-			) {
-				throw new Error(
-					"The requested Lasterm agent launch is still unconfirmed. Reconnect will check the same agent.",
-				);
-			}
 			const needsProof =
 				error instanceof NoRunningDaemon
 					? error.directSilent || confirm !== undefined
@@ -844,7 +836,10 @@ export class SshAgent extends AgentConnection {
 		this.remoteOs = null;
 		this.detectedDaemonPlatform = null;
 		this.authenticatedPeer = undefined;
-		if (this.daemonSelection?.migrationPending && !this.daemonSelection.resumeMigration) {
+		if (
+			this.daemonSelection?.migrationState === "pending" &&
+			!this.daemonSelection.resumeMigration
+		) {
 			throw new Error("Reconnect this host to finish confirming its requested agent launch.");
 		}
 		this.forwardingRoute = forwardingRoute(this.host, jump?.jump);

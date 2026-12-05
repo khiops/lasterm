@@ -51,14 +51,14 @@
 			<div class="channel-context-menu__sep"></div>
 
 			<button class="channel-context-menu__item" @click="onAction('rename')">Rename</button>
-			<button class="channel-context-menu__item" @click="onAction('configureCommand')">Configure Command</button>
+			<button v-if="!isSavedOutput" class="channel-context-menu__item" @click="onAction('configureCommand')">Configure Command</button>
 			<button class="channel-context-menu__item" @click="onAction('setWelcome')">
 				{{ channel.isWelcome ? "Unset Welcome Tab" : "Set as Welcome Tab" }}
 			</button>
 
-			<div v-if="channel.status === 'dead'" class="channel-context-menu__sep"></div>
+			<div v-if="channel.status === 'dead' && !isSavedOutput" class="channel-context-menu__sep"></div>
 			<button
-				v-if="channel.status === 'dead'"
+				v-if="channel.status === 'dead' && !isSavedOutput"
 				class="channel-context-menu__item"
 				@click="onAction('restart')"
 			>Restart</button>
@@ -125,6 +125,7 @@ const emit = defineEmits<{
 
 const notificationStore = useNotificationStore();
 
+const isSavedOutput = computed(() => props.channel.endReason === "ssh_daemon_detached");
 const bellCount = computed(() => notificationStore.bellCounts.get(props.channel.id) ?? 0);
 const hasActivity = computed(() => notificationStore.activityDots.get(props.channel.id) ?? false);
 

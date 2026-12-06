@@ -1,11 +1,13 @@
 # Changelog
 
-## [0.27.2](https://github.com/khiops/lasterm/compare/v0.27.1...v0.27.2) (2026-12-05)
+## [0.27.2](https://github.com/khiops/lasterm/compare/v0.27.1...v0.27.2) (2026-12-06)
 
 
 ### Bug Fixes
 
 * **ssh:** read POSIX agent replies after shell startup output ([#1280](https://github.com/khiops/lasterm/issues/1280)) ([85a7e3d](https://github.com/khiops/lasterm/commit/85a7e3d1cbd8bb85edfdb21e3e24c151f6b4943a)), closes [#1279](https://github.com/khiops/lasterm/issues/1279)
+* **ssh:** start a replacement agent when Connect or Reconnect confirms the agent is gone on the same Linux host, and keep the previous terminal output available ([#1284](https://github.com/khiops/lasterm/pull/1284)), closes [#1282](https://github.com/khiops/lasterm/issues/1282)
+* **ssh:** let users recover saved Linux SSH hosts from earlier versions by confirming the start of an agent on a private socket, with the old terminal output still available ([#1286](https://github.com/khiops/lasterm/pull/1286)), closes [#1285](https://github.com/khiops/lasterm/issues/1285)
 
 ## [0.27.1](https://github.com/khiops/lasterm/compare/v0.27.0...v0.27.1) (2026-12-04)
 

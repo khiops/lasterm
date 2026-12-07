@@ -73,7 +73,15 @@ export const storeUpdateMessages = {
 		"查看新增内容",
 		"新機能を見る",
 	],
-	whatsNew: ["What's new", "Nouveautés", "Novedades", "Neuigkeiten", "Novidades", "新增内容", "新機能"],
+	whatsNew: [
+		"What's new",
+		"Nouveautés",
+		"Novedades",
+		"Neuigkeiten",
+		"Novidades",
+		"新增内容",
+		"新機能",
+	],
 	alwaysUpdate: [
 		"Always update",
 		"Toujours mettre à jour",

@@ -1,4 +1,7 @@
 import type { Host } from "@lasterm/shared";
+import { hostContextMessages } from "../i18n/host-context-messages.js";
+import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
+import { formatCount, isSingular, message } from "../i18n/messages.js";
 import type { HostStatus } from "../stores/hosts.js";
 import { formatConnectionString } from "../utils/host-display.js";
 import type { HostSection } from "./useHostGroups.js";
@@ -24,9 +27,11 @@ export interface RailSection {
 export function railSections(
 	localHost: Host | null,
 	sections: readonly HostSection[],
+	locale = "en",
 ): RailSection[] {
 	const out: RailSection[] = [];
-	if (localHost !== null) out.push({ id: "local", name: "Local", hosts: [localHost] });
+	if (localHost !== null)
+		out.push({ id: "local", name: message(locale, copy.local), hosts: [localHost] });
 	for (const section of sections) {
 		if (section.hosts.length === 0) continue;
 		switch (section.type) {
@@ -34,21 +39,19 @@ export function railSections(
 				out.push({ id: `group:${section.id}`, name: section.name, hosts: section.hosts });
 				break;
 			case "unknown-group":
-				out.push({ id: "unknown-group", name: "Unknown group", hosts: section.hosts });
+				out.push({
+					id: "unknown-group",
+					name: message(locale, copy.unknownGroup),
+					hosts: section.hosts,
+				});
 				break;
 			case "ungrouped":
-				out.push({ id: "ungrouped", name: "Ungrouped", hosts: section.hosts });
+				out.push({ id: "ungrouped", name: message(locale, copy.ungrouped), hosts: section.hosts });
 				break;
 		}
 	}
 	return out;
 }
-
-/**
- * Where the local host is. "Local" is relative to the hub, not to the client
- * looking at it: a paired client may be on another machine altogether.
- */
-export const LOCAL_ADDRESS = "the hub's machine";
 
 /** The host a jump spec names: `user@host:port`, or the last hop of a chain. */
 function jumpSpecHost(spec: string): string {
@@ -77,29 +80,19 @@ function jumpName(host: Host, hosts: readonly Host[]): string | null {
 	return null;
 }
 
-/** A host's address as a row shows it: `user@host`, and "via <jump>" when it has one. */
-export function hostAddress(host: Host, hosts: readonly Host[]): string {
-	if (host.type === "local") return LOCAL_ADDRESS;
+/** Local is relative to the hub. A remote address can include its last jump host. */
+export function hostAddress(host: Host, hosts: readonly Host[], locale = "en"): string {
+	if (host.type === "local") return message(locale, copy.localAddress);
 	const base = formatConnectionString(host);
 	const jump = jumpName(host, hosts);
 	if (jump === null) return base;
-	return base === "" ? `via ${jump}` : `${base} via ${jump}`;
+	const via = message(locale, copy.viaJump, { jump });
+	return base === "" ? via : `${base} ${via}`;
 }
 
 /** A host's status, in words. */
-export function statusWord(status: HostStatus): string {
-	switch (status) {
-		case "live":
-			return "Live";
-		case "reconnecting":
-			return "Reconnecting";
-		case "offline":
-			return "Offline";
-		case "error":
-			return "Error";
-		case "disconnected":
-			return "Disconnected";
-	}
+export function statusWord(status: HostStatus, locale = "en"): string {
+	return message(locale, copy[status]);
 }
 
 /** How a row's right-hand word is coloured. */
@@ -111,19 +104,16 @@ export interface RowAction {
 }
 
 /** The status word, coloured as the rail's dot is. */
-export function statusAction(status: HostStatus): RowAction {
-	switch (status) {
-		case "live":
-			return { text: "Live", tone: "live" };
-		case "reconnecting":
-			return { text: "Reconnecting", tone: "warn" };
-		case "offline":
-			return { text: "Offline", tone: "muted" };
-		case "error":
-			return { text: "Error", tone: "error" };
-		case "disconnected":
-			return { text: "Disconnected", tone: "muted" };
-	}
+const statusTones: Record<HostStatus, RowTone> = {
+	live: "live",
+	reconnecting: "warn",
+	offline: "muted",
+	error: "error",
+	disconnected: "muted",
+};
+
+export function statusAction(status: HostStatus, locale = "en"): RowAction {
+	return { text: statusWord(status, locale), tone: statusTones[status] };
 }
 
 /** What a picker row says on its right, and on a second line when it has one. */
@@ -140,43 +130,59 @@ export interface HostRowView {
  * offers a new terminal, and every other host says its status, as the verb
  * that opening it would be for a host that is not connected.
  */
-export function hostRowView(row: {
-	label: string;
-	status: HostStatus;
-	/** This tab's host, the first row. */
-	current: boolean;
-	/** A terminal on it is on its way to this pane. */
-	opening: boolean;
-	/** Why the last attempt from this pane failed, or null. */
-	failure: string | null;
-}): HostRowView {
+export function hostRowView(
+	row: {
+		label: string;
+		status: HostStatus;
+		/** This tab's host, the first row. */
+		current: boolean;
+		/** A terminal on it is on its way to this pane. */
+		opening: boolean;
+		/** Why the last attempt from this pane failed, or null. */
+		failure: string | null;
+	},
+	locale = "en",
+): HostRowView {
 	if (row.opening) {
 		return {
-			action: { text: "Connecting…", tone: "warn" },
-			note: `The terminal opens here once ${row.label} answers. Esc cancels.`,
+			action: { text: message(locale, copy.connecting), tone: "warn" },
+			note: message(locale, copy.waitForHost, { host: row.label }),
 		};
 	}
 	if (row.failure !== null) {
-		return { action: { text: "Error · retry", tone: "error" }, note: row.failure };
+		return { action: { text: message(locale, copy.retry), tone: "error" }, note: row.failure };
 	}
-	if (row.current) return { action: { text: "New terminal", tone: "accent" }, note: null };
+	if (row.current)
+		return { action: { text: message(locale, copy.newTerminal), tone: "accent" }, note: null };
 	switch (row.status) {
 		case "offline":
-			return { action: { text: "Connect", tone: "accent" }, note: null };
+			return {
+				action: { text: message(locale, hostContextMessages.connect), tone: "accent" },
+				note: null,
+			};
 		// Offline on purpose (#648): said, and connected like any other.
 		case "disconnected":
-			return { action: { text: "Disconnected · connect", tone: "accent" }, note: null };
+			return {
+				action: { text: message(locale, copy.connectDisconnected), tone: "accent" },
+				note: null,
+			};
 		case "error":
-			return { action: { text: "Error · retry", tone: "error" }, note: null };
+			return { action: { text: message(locale, copy.retry), tone: "error" }, note: null };
 		default:
-			return { action: statusAction(row.status), note: null };
+			return { action: statusAction(row.status, locale), note: null };
 	}
 }
 
 /** "2 terminals", or nothing for a host with none. */
-export function terminalCountText(count: number): string {
+export function terminalCountText(count: number, locale = "en", formatLocale = locale): string {
 	if (count <= 0) return "";
-	return count === 1 ? "1 terminal" : `${count} terminals`;
+	return message(
+		locale,
+		isSingular(formatLocale, count) ? copy.terminalCountOne : copy.terminalCountOther,
+		{
+			count: formatCount(formatLocale, count),
+		},
+	);
 }
 
 /**
@@ -257,8 +263,6 @@ export interface PickerList {
 	noRemoteHost: boolean;
 }
 
-export const THIS_TAB_SECTION = "This tab's host";
-
 export interface PickerInput {
 	query: string;
 	/** The host of this tab, or null when there is none in view. */
@@ -278,7 +282,7 @@ export interface PickerInput {
  * title and on its host's. The first row is this tab's host even when another
  * row would match better: it is what the pane is most likely for.
  */
-export function buildPickerList(input: PickerInput): PickerList {
+export function buildPickerList(input: PickerInput, locale = "en"): PickerList {
 	const terms = queryTerms(input.query);
 	const groupOf = new Map<string, string>();
 	for (const section of input.rail) {
@@ -308,7 +312,8 @@ export function buildPickerList(input: PickerInput): PickerList {
 				hostLabel: current.label,
 			});
 		}
-		if (options.length > 0) sections.push({ id: "current", title: THIS_TAB_SECTION, options });
+		if (options.length > 0)
+			sections.push({ id: "current", title: message(locale, copy.thisTab), options });
 	}
 
 	for (const section of input.rail) {
@@ -336,8 +341,10 @@ export function buildPickerList(input: PickerInput): PickerList {
 }
 
 /** What "Add a host…" says: named after the search when nothing matched it. */
-export function addHostText(name: string | null): string {
-	return name === null ? "Add a host…" : `Add a host named "${name}"…`;
+export function addHostText(name: string | null, locale = "en"): string {
+	return name === null
+		? message(locale, copy.addHostEllipsis)
+		: message(locale, copy.addNamedHost, { name });
 }
 
 /** The highlighted row after ↑ or ↓: it stops at either end. */

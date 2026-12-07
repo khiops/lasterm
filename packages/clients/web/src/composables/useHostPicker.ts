@@ -1,6 +1,7 @@
 import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
 import { computed, onScopeDispose, type Ref, ref, watch } from "vue";
 import { restartFailureOf, useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { pickableChannels } from "./displayedChannels.js";
 import {
@@ -67,6 +68,7 @@ export interface PickerKey {
 export function useHostPicker(sources: HostPickerSources, actions: HostPickerActions) {
 	const hostsStore = useHostsStore();
 	const channelsStore = useChannelsStore();
+	const language = useDisplayLanguageStore();
 	const rows = useHostRows();
 
 	const query = ref("");
@@ -94,13 +96,16 @@ export function useHostPicker(sources: HostPickerSources, actions: HostPickerAct
 	);
 
 	const list = computed(() =>
-		buildPickerList({
-			query: query.value,
-			currentHost: currentHost.value,
-			detached: detached.value,
-			rail: rows.rail.value,
-			address: rows.address,
-		}),
+		buildPickerList(
+			{
+				query: query.value,
+				currentHost: currentHost.value,
+				detached: detached.value,
+				rail: rows.rail.value,
+				address: rows.address,
+			},
+			language.locale,
+		),
 	);
 
 	const activeOption = computed<PickerOption | null>(
@@ -248,14 +253,17 @@ export function useHostPicker(sources: HostPickerSources, actions: HostPickerAct
 	function hostView(option: Extract<PickerOption, { kind: "host" }>): HostRowView {
 		const hostId = option.host.id;
 		const status = rows.status(hostId);
-		return hostRowView({
-			label: option.host.label,
-			status,
-			current: option.current,
-			opening: opening.value?.hostId === hostId,
-			// A host connected since, from here or elsewhere, has nothing left to report.
-			failure: status === "live" ? null : (failures.value.get(hostId) ?? null),
-		});
+		return hostRowView(
+			{
+				label: option.host.label,
+				status,
+				current: option.current,
+				opening: opening.value?.hostId === hostId,
+				// A host connected since, from here or elsewhere, has nothing left to report.
+				failure: status === "live" ? null : (failures.value.get(hostId) ?? null),
+			},
+			language.locale,
+		);
 	}
 
 	// The pane is gone: whatever answers now has no pane to go to.

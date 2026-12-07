@@ -1,16 +1,16 @@
 <template>
 	<div class="profile-form">
 		<div class="form-header">
-			<h3 class="form-title">{{ isEdit ? 'Edit Profile' : 'New Profile' }}</h3>
+			<h3 class="form-title">{{ t(isEdit ? 'edit' : 'new') }}</h3>
 			<div class="form-header-actions">
-				<button type="button" class="btn btn-ghost" @click="emit('cancel')">Cancel</button>
+				<button type="button" class="btn btn-ghost" @click="emit('cancel')">{{ message(language.locale, dialogActions.cancel) }}</button>
 				<button
 					type="button"
 					class="btn btn-primary"
 					:disabled="saving"
 					@click="handleSave"
 				>
-					{{ saving ? 'Saving…' : 'Save' }}
+					{{ t(saving ? 'saving' : 'save') }}
 				</button>
 			</div>
 		</div>
@@ -21,23 +21,23 @@
 
 		<!-- ── Basic Info ─────────────────────────────────────────────────── -->
 		<section class="form-section">
-			<h4 class="section-title">Basic</h4>
+			<h4 class="section-title">{{ t('basic') }}</h4>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-name">Name <span class="required">*</span></label>
+				<label class="form-label" for="pf-name">{{ t('name') }} <span class="required">*</span></label>
 				<input
 					id="pf-name"
 					v-model="form.name"
 					class="form-input"
 					type="text"
 					maxlength="100"
-					placeholder="e.g. zsh default"
+					:placeholder="t('nameExample')"
 					autocomplete="off"
 				/>
 			</div>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-shell">Shell <span class="required">*</span></label>
+				<label class="form-label" for="pf-shell">{{ t('shell') }} <span class="required">*</span></label>
 				<input
 					id="pf-shell"
 					v-model="form.shell"
@@ -54,17 +54,17 @@
 			</div>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-mode">Mode <span class="required">*</span></label>
+				<label class="form-label" for="pf-mode">{{ t('mode') }} <span class="required">*</span></label>
 				<select id="pf-mode" v-model="form.mode" class="form-select">
-					<option value="shell">Shell (interactive)</option>
-					<option value="process">Process (direct)</option>
+					<option value="shell">{{ t('interactive') }}</option>
+					<option value="process">{{ t('process') }}</option>
 				</select>
 			</div>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-os">Supported OS <span class="required">*</span></label>
+				<label class="form-label" for="pf-os">{{ t('os') }} <span class="required">*</span></label>
 				<select id="pf-os" v-model="form.supportedOs" class="form-select">
-					<option value="any">Any</option>
+					<option value="any">{{ t('any') }}</option>
 					<option value="linux">Linux</option>
 					<option value="darwin">macOS</option>
 					<option value="windows">Windows</option>
@@ -72,7 +72,7 @@
 			</div>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-cwd">Working Directory</label>
+				<label class="form-label" for="pf-cwd">{{ t('cwd') }}</label>
 				<input
 					id="pf-cwd"
 					v-model="form.cwd"
@@ -87,7 +87,7 @@
 			<div class="form-row form-row-checkbox">
 				<label class="form-label-inline">
 					<input v-model="form.elevated" type="checkbox" class="form-checkbox" />
-					Elevated (run as admin/sudo)
+					{{ t('elevated') }}
 				</label>
 			</div>
 
@@ -100,27 +100,31 @@
 						class="form-checkbox"
 						aria-describedby="pf-report-directory-hint"
 					/>
-					Report its directory
+					{{ t('reportDirectory') }}
 				</label>
 				<p id="pf-report-directory-hint" class="field-hint">
-					PowerShell does not tell other programs its directory. On a Windows host, this starts
-					it with a prompt that does, after your <code>$PROFILE</code> and keeping your prompt, so
-					that Lasterm follows <code>Set-Location</code>. It changes nothing when the arguments
-					run a command or a file.
-					<a :href="POWERSHELL_DIRECTORY_HELP_URL" target="_blank" rel="noopener noreferrer"
-						>How it works, and a snippet for <code>$PROFILE</code></a
-					>
+					<InlineMessage :value="profileFormMessages.reportDirectoryHint">
+						<template #profile><code>$PROFILE</code></template>
+						<template #location><code>Set-Location</code></template>
+						<template #help>
+							<a :href="POWERSHELL_DIRECTORY_HELP_URL" target="_blank" rel="noopener noreferrer">
+								<InlineMessage :value="profileFormMessages.reportDirectoryHelp">
+									<template #profile><code>$PROFILE</code></template>
+								</InlineMessage>
+							</a>
+						</template>
+					</InlineMessage>
 				</p>
 			</div>
 		</section>
 
 		<!-- ── Arguments ─────────────────────────────────────────────────── -->
 		<section class="form-section">
-			<h4 class="section-title">Arguments</h4>
+			<h4 class="section-title">{{ t('args') }}</h4>
 			<div class="args-list">
 				<div v-for="(arg, i) in form.args" :key="i" class="arg-chip">
 					<span class="arg-text">{{ arg }}</span>
-					<button type="button" class="arg-remove" :aria-label="`Remove argument ${arg}`" @click="removeArg(i)">×</button>
+					<button type="button" class="arg-remove" :aria-label="t('removeArg', { argument: arg })" @click="removeArg(i)">×</button>
 				</div>
 				<div class="arg-add-row">
 					<input
@@ -128,31 +132,32 @@
 						class="form-input arg-input"
 						type="text"
 						maxlength="1024"
-						placeholder="Add argument…"
+						:placeholder="t('addArg')"
+						:aria-label="t('addArg')"
 						@keydown.enter.prevent="addArg"
 					/>
-					<button type="button" class="btn btn-ghost btn-sm" @click="addArg">Add</button>
+					<button type="button" class="btn btn-ghost btn-sm" @click="addArg">{{ t('add') }}</button>
 				</div>
 			</div>
-			<p class="field-hint">Press Enter or click Add. Max 64 arguments.</p>
+			<p class="field-hint">{{ t('argsHint') }}</p>
 		</section>
 
 		<!-- ── Icon & Color ───────────────────────────────────────────────── -->
 		<section class="form-section">
-			<h4 class="section-title">Icon &amp; Color</h4>
+			<h4 class="section-title">{{ t('iconAndColor') }}</h4>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-icon-type">Icon Type</label>
+				<label class="form-label" for="pf-icon-type">{{ t('iconType') }}</label>
 				<select id="pf-icon-type" v-model="form.iconType" class="form-select">
-					<option value="auto">Auto</option>
-					<option value="emoji">Emoji</option>
-					<option value="image">Image URL</option>
+					<option value="auto">{{ t('auto') }}</option>
+					<option value="emoji">{{ t('emoji') }}</option>
+					<option value="image">{{ t('imageUrl') }}</option>
 				</select>
 			</div>
 
 			<div v-if="form.iconType !== 'auto'" class="form-row">
 				<label class="form-label" for="pf-icon-value">
-					{{ form.iconType === 'emoji' ? 'Emoji' : 'Image URL' }}
+					{{ t(form.iconType === 'emoji' ? 'emoji' : 'imageUrl') }}
 				</label>
 				<input
 					id="pf-icon-value"
@@ -166,7 +171,7 @@
 			</div>
 
 			<div class="form-row">
-				<span id="pf-color-label" class="form-label">Color</span>
+				<span id="pf-color-label" class="form-label">{{ t('color') }}</span>
 				<div class="color-row" role="group" aria-labelledby="pf-color-label">
 					<label class="form-label-inline">
 						<input
@@ -176,14 +181,14 @@
 							:checked="noColor"
 							@change="onNoColor(($event.target as HTMLInputElement).checked)"
 						/>
-						No color
+						{{ t('noColor') }}
 					</label>
 					<input
 						v-if="!noColor"
 						id="pf-color"
 						type="color"
 						class="color-picker"
-						aria-label="Profile color"
+						:aria-label="t('profileColor')"
 						:value="form.color"
 						@input="form.color = ($event.target as HTMLInputElement).value"
 					/>
@@ -193,7 +198,7 @@
 
 		<!-- ── Environment Variables ─────────────────────────────────────── -->
 		<section class="form-section">
-			<h4 class="section-title">Environment Variables</h4>
+			<h4 class="section-title">{{ t('env') }}</h4>
 			<div class="env-list">
 				<div v-for="(entry, i) in envEntries" :key="i" class="env-row">
 					<input
@@ -201,6 +206,7 @@
 						class="form-input env-key"
 						type="text"
 						placeholder="KEY"
+						:aria-label="t('variableName')"
 						autocomplete="off"
 						@input="syncEnv"
 					/>
@@ -210,7 +216,8 @@
 							v-model="entry.value"
 							class="form-input env-value"
 							:type="isSensitiveKey(entry.key) && !entry.revealed ? 'password' : 'text'"
-							:placeholder="isSensitiveKey(entry.key) ? '••••••••' : 'value'"
+							:placeholder="isSensitiveKey(entry.key) ? '••••••••' : t('value')"
+							:aria-label="t('variableValue')"
 							autocomplete="off"
 							@input="syncEnv"
 						/>
@@ -218,17 +225,18 @@
 							v-if="isSensitiveKey(entry.key)"
 							type="button"
 							class="env-reveal"
-							:title="entry.revealed ? 'Hide' : 'Reveal'"
+							:title="t(entry.revealed ? 'hide' : 'reveal')"
+							:aria-label="t(entry.revealed ? 'hide' : 'reveal')"
 							@click="entry.revealed = !entry.revealed"
 						>
 							{{ entry.revealed ? '🙈' : '👁' }}
 						</button>
 					</div>
-					<button type="button" class="env-remove" aria-label="Remove variable" @click="removeEnvEntry(i)">×</button>
+					<button type="button" class="env-remove" :aria-label="t('removeVariable')" @click="removeEnvEntry(i)">×</button>
 				</div>
 			</div>
-			<button type="button" class="btn btn-ghost btn-sm" @click="addEnvEntry">+ Add Variable</button>
-			<p class="field-hint">Max 100 entries. Sensitive keys (password, secret, token, key, credential) are masked.</p>
+			<button type="button" class="btn btn-ghost btn-sm" @click="addEnvEntry">{{ t('addVariable') }}</button>
+			<p class="field-hint">{{ t('envHint') }}</p>
 		</section>
 
 		<!-- ── Profile Overrides ─────────────────────────────────────────── -->
@@ -239,27 +247,27 @@
 				:aria-expanded="showOverrides"
 				@click="showOverrides = !showOverrides"
 			>
-				<span class="section-title">Terminal Profile Overrides</span>
+				<span class="section-title">{{ t('overrides') }}</span>
 				<span class="collapsible-chevron">{{ showOverrides ? '▲' : '▼' }}</span>
 			</button>
 
 			<div v-if="showOverrides" class="collapsible-content">
-				<p class="field-hint">These settings override the global terminal profile when this launch profile is used.</p>
+				<p class="field-hint">{{ t('overridesHint') }}</p>
 
 				<div class="form-row">
-					<label class="form-label" for="pf-font-family">Font Family</label>
+					<label class="form-label" for="pf-font-family">{{ t('fontFamily') }}</label>
 					<input
 						id="pf-font-family"
 						v-model="form.profileOverrides.fontFamily"
 						class="form-input"
 						type="text"
-						placeholder="Inherited"
+						:placeholder="t('inherited')"
 						autocomplete="off"
 					/>
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="pf-font-size">Font Size</label>
+					<label class="form-label" for="pf-font-size">{{ t('fontSize') }}</label>
 					<input
 						id="pf-font-size"
 						v-model.number="form.profileOverrides.fontSize"
@@ -267,22 +275,22 @@
 						type="number"
 						min="8"
 						max="72"
-						placeholder="Inherited"
+						:placeholder="t('inherited')"
 					/>
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="pf-cursor-style">Cursor Style</label>
+					<label class="form-label" for="pf-cursor-style">{{ t('cursor') }}</label>
 					<select id="pf-cursor-style" v-model="form.profileOverrides.cursorStyle" class="form-select">
-						<option value="">Inherited</option>
-						<option value="block">Block</option>
-						<option value="underline">Underline</option>
-						<option value="bar">Bar</option>
+						<option value="">{{ t('inherited') }}</option>
+						<option value="block">{{ t('block') }}</option>
+						<option value="underline">{{ t('underline') }}</option>
+						<option value="bar">{{ t('bar') }}</option>
 					</select>
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="pf-scrollback">Scrollback Lines</label>
+					<label class="form-label" for="pf-scrollback">{{ t('scrollback') }}</label>
 					<input
 						id="pf-scrollback"
 						v-model.number="form.profileOverrides.scrollback"
@@ -290,16 +298,16 @@
 						type="number"
 						min="0"
 						max="100000"
-						placeholder="Inherited"
+						:placeholder="t('inherited')"
 					/>
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="pf-env-mode">Environment Inheritance</label>
+					<label class="form-label" for="pf-env-mode">{{ t('envInheritance') }}</label>
 					<select id="pf-env-mode" v-model="form.profileOverrides.envMode" class="form-select">
-						<option value="">Inherited</option>
-						<option value="inherit">Inherit with blocklist</option>
-						<option value="minimal">Minimal (secure)</option>
+						<option value="">{{ t('inherited') }}</option>
+						<option value="inherit">{{ t('blocklist') }}</option>
+						<option value="minimal">{{ t('minimal') }}</option>
 					</select>
 				</div>
 			</div>
@@ -315,8 +323,13 @@ import { ref, reactive, computed, watch } from "vue";
 import type { LaunchProfile, LaunchProfileMode, SupportedOs, IconType } from "@lasterm/shared";
 import type { TerminalProfile } from "@lasterm/shared";
 import { isPowerShell, POWERSHELL_DIRECTORY_HELP_URL } from "@lasterm/shared";
-import HostOverridesTable from "./HostOverridesTable.vue";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { message } from "../../i18n/messages.js";
+import { profileFormMessages } from "../../i18n/profile-form-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { type LaunchProfileBody, useProfilesStore } from "../../stores/profiles.js";
+import InlineMessage from "../InlineMessage.vue";
+import HostOverridesTable from "./HostOverridesTable.vue";
 
 // ── Props & emits ───────────────────────────────────────────────────────────
 
@@ -330,6 +343,11 @@ const emit = defineEmits<{
 }>();
 
 const isEdit = computed(() => props.profile !== undefined);
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof profileFormMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, profileFormMessages[key], parameters);
+}
 
 // ── Form state ──────────────────────────────────────────────────────────────
 
@@ -488,7 +506,14 @@ const shellSuggestions = computed<string[]>(() => {
 
 // ── Error state ──────────────────────────────────────────────────────────────
 
-const errorMessage = ref<string | null>(null);
+type FormError =
+	| { key: "nameRequired" | "shellRequired" | "duplicate" }
+	| { detail: string };
+const error = ref<FormError | null>(null);
+const errorMessage = computed(() => {
+	const current = error.value;
+	return current === null ? null : "key" in current ? t(current.key) : current.detail;
+});
 const saving = ref(false);
 
 // ── Save ─────────────────────────────────────────────────────────────────────
@@ -514,15 +539,15 @@ function clearable<K extends ClearableKey>(
 }
 
 async function handleSave(): Promise<void> {
-	errorMessage.value = null;
+	error.value = null;
 
 	// Validate
 	if (form.name.trim() === "") {
-		errorMessage.value = "Name is required.";
+		error.value = { key: "nameRequired" };
 		return;
 	}
 	if (form.shell.trim() === "") {
-		errorMessage.value = "Shell is required.";
+		error.value = { key: "shellRequired" };
 		return;
 	}
 
@@ -580,9 +605,9 @@ async function handleSave(): Promise<void> {
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		if (msg.includes("409") || msg.toLowerCase().includes("duplicate")) {
-			errorMessage.value = "A profile with this name already exists.";
+			error.value = { key: "duplicate" };
 		} else {
-			errorMessage.value = msg;
+			error.value = { detail: msg };
 		}
 	} finally {
 		saving.value = false;

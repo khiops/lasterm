@@ -1,6 +1,7 @@
 import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type HostStatus, useHostsStore } from "../stores/hosts.js";
 import { countTerminals, hostAddress, railSections } from "./hostPicker.js";
 import { useHostGroups } from "./useHostGroups.js";
@@ -13,10 +14,11 @@ import { useHostGroups } from "./useHostGroups.js";
 export function useHostRows() {
 	const hostsStore = useHostsStore();
 	const channelsStore = useChannelsStore();
+	const language = useDisplayLanguageStore();
 	// The rail's own sections, so that both list hosts as the rail does.
 	const { sections, localHost } = useHostGroups();
 
-	const rail = computed(() => railSections(localHost.value, sections.value));
+	const rail = computed(() => railSections(localHost.value, sections.value, language.locale));
 
 	/** Each host's rank in the rail, for lists that sort by it. */
 	const railOrder = computed(() => {
@@ -56,7 +58,7 @@ export function useHostRows() {
 		railOrder,
 		railSectionName,
 		status: (hostId: string): HostStatus => hostsStore.getHostStatus(hostId),
-		address: (host: Host): string => hostAddress(host, hostsStore.hosts),
+		address: (host: Host): string => hostAddress(host, hostsStore.hosts, language.locale),
 		count: (hostId: string): number => counts.value.get(hostId) ?? 0,
 		host: (hostId: string): Host | undefined => hostsStore.hosts.find((h) => h.id === hostId),
 	};

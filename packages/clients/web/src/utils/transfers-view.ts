@@ -16,6 +16,7 @@ import {
 	type TransferNotResumedReason,
 	type TransferOutcome,
 } from "@lasterm/shared";
+import { interruptedUploadMessages as interruptedCopy } from "../i18n/interrupted-upload-messages.js";
 import { formatCount, isSingular, message } from "../i18n/messages.js";
 import { transferMessages } from "../i18n/transfer-messages.js";
 import { formatSize } from "./files-panel.js";
@@ -675,17 +676,12 @@ export function quitPendingText(
 // ─── Interrupted uploads (#837) ──────────────────────────────────────────────
 
 /** Why the last resume did not reach the upload's host: "Not resumed: AD needs its passphrase". */
-export function notResumedText(reason: TransferNotResumedReason, hostLabel: string): string {
-	switch (reason) {
-		case "needs_passphrase":
-			return `Not resumed: ${hostLabel} needs its passphrase`;
-		case "needs_password":
-			return `Not resumed: ${hostLabel} needs its password`;
-		case "host_key_not_accepted":
-			return `Not resumed: ${hostLabel}'s host key was not accepted`;
-		case "host_unreachable":
-			return `Not resumed: ${hostLabel} could not be reached`;
-	}
+export function notResumedText(
+	reason: TransferNotResumedReason,
+	hostLabel: string,
+	locale = "en-US",
+): string {
+	return message(locale, interruptedCopy[reason], { host: hostLabel });
 }
 
 /** A day as the panel says it: "12 Nov". */
@@ -733,26 +729,28 @@ export function placedText(counts: UploadCounts, display = english): string {
  * The device another device's upload can be resumed from, by the name the hub's credentials give
  * it: the desktop app holds the hub's own one ("Primary"), a pairing names its address.
  */
-export function deviceText(label: string | undefined): string {
-	if (label === undefined || label.trim() === "") return "another device";
-	if (label === "Primary") return "the desktop app";
+export function deviceText(label: string | undefined, locale = "en-US"): string {
+	if (label === undefined || label.trim() === "")
+		return message(locale, interruptedCopy.unnamedDevice);
+	if (label === "Primary") return message(locale, interruptedCopy.desktop);
 	const paired = /^Paired from (.+)$/.exec(label);
-	return paired !== null ? `the device paired from ${paired[1]}` : label;
+	return paired?.[1] === undefined
+		? label
+		: message(locale, interruptedCopy.pairedFrom, { address: paired[1] });
 }
 
 /** A resume under way, in words; null when it says nothing of its own. */
-export function resumeText(resume: ResumeState | null | undefined): string | null {
+export function resumeText(
+	resume: ResumeState | null | undefined,
+	locale = "en-US",
+): string | null {
 	switch (resume?.phase) {
 		case "asking":
-			return "Asking for access to its files…";
 		case "checking":
-			return "Checking its files…";
 		case "resuming":
-			return "Resuming…";
 		case "discarding":
-			return "Discarding…";
 		case "redrop":
-			return "Drop the files again to finish";
+			return message(locale, interruptedCopy[resume.phase]);
 		default:
 			return null;
 	}
@@ -774,9 +772,9 @@ export function leftOutText(gone: number, unreadable: number): string | null {
 }
 
 /** A changed file's line: "notes.md · 4 KB, 3 Nov → 6 KB, 5 Nov". */
-export function changedText(file: ChangedFileView): string {
+export function changedText(file: ChangedFileView, formatLocale?: string): string {
 	const side = (it: { size: number; lastModified: number }) =>
-		`${formatSize(it.size)}, ${dayText(new Date(it.lastModified))}`;
+		`${formatSize(it.size, formatLocale)}, ${dayText(new Date(it.lastModified), formatLocale)}`;
 	return `${file.relPath} · ${side(file.was)} → ${side(file.now)}`;
 }
 

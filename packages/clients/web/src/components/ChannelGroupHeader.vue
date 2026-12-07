@@ -27,7 +27,7 @@
 		/>
 
 		<!-- Channel count badge -->
-		<span class="group-header__count">{{ count }}</span>
+		<span class="group-header__count">{{ formatCount(language.formatLocale, count) }}</span>
 	</div>
 
 	<!-- Context menu -->
@@ -38,13 +38,13 @@
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
 			@click.stop
 		>
-			<button class="group-context-menu__item" @click="onRename">Rename</button>
+			<button class="group-context-menu__item" @click="onRename">{{ message(language.locale, terminalNavigationMessages.rename) }}</button>
 			<button v-if="hasDeadChannels" class="group-context-menu__item" @click="onPurgeDead">
-				Clean Up Dead Terminals
+				{{ message(language.locale, terminalNavigationMessages.purgeGroup) }}
 			</button>
 			<div class="group-context-menu__sep"></div>
 			<button class="group-context-menu__item group-context-menu__item--danger" @click="onDelete">
-				Delete group
+				{{ message(language.locale, terminalNavigationMessages.deleteGroup) }}
 			</button>
 		</div>
 		<div
@@ -59,6 +59,9 @@
 <script setup lang="ts">
 import { ref, nextTick, onUnmounted } from "vue";
 import type { ChannelGroup } from "@lasterm/shared";
+import { formatCount, message } from "../i18n/messages.js";
+import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const props = defineProps<{
 	group: ChannelGroup;
@@ -72,6 +75,8 @@ const emit = defineEmits<{
 	delete: [groupId: string];
 	purgeDead: [groupId: string];
 }>();
+
+const language = useDisplayLanguageStore();
 
 // -------------------------------------------------------------------------
 // Inline rename

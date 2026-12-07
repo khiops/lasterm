@@ -7,7 +7,6 @@ import {
 	escapeAction,
 	hostAddress,
 	hostRowView,
-	LOCAL_ADDRESS,
 	matchesTerms,
 	moveHighlight,
 	type PickerInput,
@@ -16,7 +15,6 @@ import {
 	railSections,
 	statusAction,
 	statusWord,
-	THIS_TAB_SECTION,
 	terminalCountText,
 } from "./hostPicker.js";
 import type { HostSection } from "./useHostGroups.js";
@@ -126,7 +124,7 @@ describe("hostAddress", () => {
 	});
 
 	it("says where the local host is relative to the hub, not to this client", () => {
-		expect(hostAddress(local, allHosts)).toBe(LOCAL_ADDRESS);
+		expect(hostAddress(local, allHosts)).toBe("the hub's machine");
 	});
 });
 
@@ -225,7 +223,7 @@ describe("buildPickerList", () => {
 	it("offers this tab's host first, then its detached terminals, then every other host as the rail lists them", () => {
 		const list = buildPickerList(input());
 		expect(list.sections.map((s) => s.title)).toEqual([
-			THIS_TAB_SECTION,
+			"This tab's host",
 			"Local",
 			"Home",
 			"Prod",
@@ -281,7 +279,7 @@ describe("buildPickerList", () => {
 			"terminal:ch-tail",
 			"add",
 		]);
-		expect(byHost.sections.map((s) => s.title)).toEqual([THIS_TAB_SECTION]);
+		expect(byHost.sections.map((s) => s.title)).toEqual(["This tab's host"]);
 	});
 
 	it("says nothing matched, and offers to add a host by that name", () => {

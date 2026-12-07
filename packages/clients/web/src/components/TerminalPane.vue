@@ -9,9 +9,9 @@
 		>
 			<span class="pane-title">{{ paneTitle }}</span>
 			<!-- Its terminal is being recorded (#80): visible as long as it lasts. -->
-			<span v-if="openRecording" class="pane-rec" role="status" title="This terminal is being recorded">
+			<span v-if="openRecording" class="pane-rec" role="status" :title="copyLanguage(terminalMessages.recording)">
 				<span class="pane-rec__dot" aria-hidden="true" />
-				<span>REC</span>
+				<span>{{ copyLanguage(terminalMessages.recordingIndicator) }}</span>
 			</span>
 			<!-- Its terminal's uploads (#837), then its files (#836), left of the lock; only while
 			     file transfer is on. -->
@@ -34,11 +34,11 @@
 				<!-- A spawn the page before this one sent: its terminal may be running,
 				     listed under its host, which the sidebar may not be showing (#992). -->
 				<span v-if="interrupted === 'unconfirmed'">
-					If it started, it is listed under {{ paneHost?.label ?? 'this host' }}.
+					{{ message(language.locale, terminalMessages.startedUnder, { host: paneHost?.label ?? copyLanguage(terminalMessages.thisHost) }) }}
 				</span>
 				<div class="terminal-error__actions">
-					<button class="exit-btn" @click="onRetry">{{ interrupted === 'never-sent' ? 'Start' : 'Retry' }}</button>
-					<button class="exit-btn" @click="onClosePaneFromOverlay">Close</button>
+					<button class="exit-btn" @click="onRetry">{{ copyLanguage(interrupted === 'never-sent' ? terminalMessages.start : terminalMessages.retry) }}</button>
+					<button class="exit-btn" @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</button>
 				</div>
 			</div>
 		</div>
@@ -48,13 +48,13 @@
 			<div class="terminal-error__box">
 				<span>{{ notConnected }}</span>
 				<div class="terminal-error__actions">
-					<button class="exit-btn exit-btn--primary" @click="onRetry">Connect</button>
-					<button class="exit-btn" @click="onClosePaneFromOverlay">Close</button>
+					<button class="exit-btn exit-btn--primary" @click="onRetry">{{ copyLanguage(terminalMessages.connect) }}</button>
+					<button class="exit-btn" @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</button>
 				</div>
 			</div>
 		</div>
 		<div v-else-if="!ready" class="terminal-loading">
-			<span>Connecting…</span>
+			<span>{{ copyLanguage(terminalMessages.connecting) }}</span>
 		</div>
 		<div ref="terminalContainer" class="terminal-container" />
 
@@ -100,7 +100,7 @@
 				</p>
 				<p v-if="heldBack !== null && !isGone" class="exit-reason">{{ heldBackText }}</p>
 				<p v-if="restartFailure && !isGone" class="exit-reason">
-					Could not restart it: {{ restartFailure }}
+					{{ message(language.locale, terminalMessages.restartFailed, { detail: restartFailure }) }}
 				</p>
 				<div class="exit-actions">
 					<!-- A restart under way shows "Restarting…" in place of the card. -->
@@ -108,29 +108,29 @@
 						v-if="!isGone && !isDetachedHistory"
 						class="exit-btn exit-btn--primary"
 						@click="onOverlayAction('restart')"
-					>Restart</button>
+					>{{ copyLanguage(terminalMessages.restart) }}</button>
 					<button
 						v-if="isDirectProcess && !isGone && !isDetachedHistory"
 						class="exit-btn"
 						@click="onConfigure"
-					>Configure</button>
+					>{{ copyLanguage(terminalMessages.configure) }}</button>
 					<button
 						v-if="isGone"
 						class="exit-btn"
 						@click="onClosePaneFromOverlay"
-					>Close</button>
-					<button v-else class="exit-btn" @click="onOverlayAction('close')">Close</button>
+					>{{ copyLanguage(terminalMessages.close) }}</button>
+					<button v-else class="exit-btn" @click="onOverlayAction('close')">{{ copyLanguage(terminalMessages.close) }}</button>
 				</div>
 			<div v-if="!isGone && !isDetachedHistory" class="exit-options">
 					<label class="exit-option" :for="`${exitId}-always`">
 						<input :id="`${exitId}-always`" v-model="alwaysOn" type="checkbox" />
-						Always do this
+						{{ copyLanguage(terminalMessages.always) }}
 					</label>
 					<div
 						class="exit-scope"
 						:class="{ 'exit-scope--off': !alwaysOn }"
 						role="radiogroup"
-						aria-label="Where to always do this"
+						:aria-label="copyLanguage(terminalMessages.alwaysScope)"
 					>
 						<label
 							v-for="where in ALWAYS_SCOPES"
@@ -165,18 +165,18 @@
 				v-if="endedView.kind === 'quiet' && endedView.cancel"
 				class="exit-btn exit-status__cancel"
 				@click="onCancelWaiting"
-			>Cancel</button>
+			>{{ copyLanguage(terminalMessages.cancel) }}</button>
 		</div>
 
 		<!-- Not connected: what is shown is remembered, not live -->
 		<div v-if="cover === 'not-connected'" class="detached-banner">
-			<span class="detached-text">Not connected. This is what this terminal last showed; typing here goes nowhere.</span>
-			<button class="detached-btn" @click="onReconnectClicked">Reconnect</button>
+			<span class="detached-text">{{ copyLanguage(terminalMessages.disconnected) }}</span>
+			<button class="detached-btn" @click="onReconnectClicked">{{ copyLanguage(terminalMessages.reconnect) }}</button>
 		</div>
 
 		<!-- Reconnecting overlay — shown when WS drops after terminal was initialized -->
 		<div v-if="ready && !sessionStore.connected" class="reconnecting-overlay">
-			<span class="reconnecting-text">Reconnecting<span class="reconnecting-dots" /></span>
+			<span class="reconnecting-text">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
 		</div>
 
 		<!-- Unread lines bar -->
@@ -217,7 +217,7 @@
 			class="context-menu"
 			:data-terminal-context-menu="windowsDesktop ? '' : undefined"
 			role="group"
-			aria-label="Terminal actions"
+			:aria-label="copyLanguage(terminalMessages.actions)"
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
 			@mouseleave="closePointerContextMenu"
 			@focusout="onContextMenuFocusOut"
@@ -225,49 +225,52 @@
 			@keydown.esc.stop.prevent="closeContextMenu(true)"
 		>
 			<template v-if="windowsDesktop">
-				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">Copy</button>
+				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">{{ copyLanguage(terminalMessages.copy) }}</button>
 				<button
 					class="context-menu__item"
 					:disabled="!menuPasteAvailable"
 					@click="pasteFromMenu"
-				>Paste</button>
+				>{{ copyLanguage(terminalMessages.paste) }}</button>
 				<hr class="context-menu__divider" />
 			</template>
-			<button class="context-menu__item" @click="onSplitRight">Split Right</button>
-			<button class="context-menu__item" @click="onSplitDown">Split Down</button>
+			<button class="context-menu__item" @click="onSplitRight">{{ copyLanguage(terminalMessages.splitRight) }}</button>
+			<button class="context-menu__item" @click="onSplitDown">{{ copyLanguage(terminalMessages.splitDown) }}</button>
 			<template v-if="openRecording || mayStartRecording">
 				<hr class="context-menu__divider" />
 				<button
 					v-if="openRecording"
 					class="context-menu__item"
 					:disabled="openRecording.detailsPending === true"
-					:title="openRecording.detailsPending ? 'Reading the recording’s details…' : undefined"
+					:title="openRecording.detailsPending ? copyLanguage(terminalMessages.readingRecording) : undefined"
 					@click="onStopRecording"
 				>
-					Stop recording and save…
+					{{ copyLanguage(terminalMessages.stopRecording) }}
 				</button>
-				<button v-else class="context-menu__item" @click="onStartRecording">Start recording</button>
+				<button v-else class="context-menu__item" @click="onStartRecording">{{ copyLanguage(terminalMessages.startRecording) }}</button>
 			</template>
 			<template v-if="configStore.fileTransferEnabled">
 				<hr class="context-menu__divider" />
 				<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
-					<span>Files</span>
+					<span>{{ copyLanguage(terminalMessages.files) }}</span>
 					<span class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
 				</button>
 				<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
-					Upload files here…
+					{{ copyLanguage(terminalMessages.uploadHere) }}
 				</button>
 			</template>
 			<hr class="context-menu__divider" />
-			<button class="context-menu__item" @click="onDetachPane">Detach</button>
+			<button class="context-menu__item" @click="onDetachPane">{{ copyLanguage(terminalMessages.detach) }}</button>
 			<button class="context-menu__item context-menu__item--danger" @click="onClosePane">
-				Close Pane
+				{{ copyLanguage(terminalMessages.closePane) }}
 			</button>
 		</div>
 	</div>
 </template>
 
 <script setup lang="ts">
+import { message, type LocalizedMessage } from "../i18n/messages.js";
+import { terminalMessages } from "../i18n/terminal-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type ChannelEndReason, DEFAULT_CHANNEL_NAME } from '@lasterm/shared';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, toRef, useId, watch } from 'vue';
 import { useActivityTracker } from '../composables/useActivityTracker.js';
@@ -340,6 +343,9 @@ import WriteLockIndicator from './WriteLockIndicator.vue';
 // ---------------------------------------------------------------------------
 // Props + emits
 // ---------------------------------------------------------------------------
+
+const language = useDisplayLanguageStore();
+const copyLanguage = (key: LocalizedMessage) => message(language.locale, key);
 
 const props = withDefaults(
 	defineProps<{

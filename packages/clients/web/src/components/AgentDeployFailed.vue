@@ -20,22 +20,22 @@
 							<circle cx="12" cy="15.5" r="0.75" fill="currentColor" stroke="currentColor" stroke-width="1"/>
 						</svg>
 					</span>
-					<h3 id="adf-title" class="adf-title">Agent binary not available</h3>
+					<h3 id="adf-title" class="adf-title">{{ text(copy.title) }}</h3>
 				</div>
 
 				<p class="adf-body">
-					The agent binary required to connect to <strong>{{ hostname }}</strong> was not found in the local cache.
+					{{ description[0] }}<strong>{{ hostname }}</strong>{{ description[1] }}
 				</p>
 
 				<div class="adf-info-box">
 					<table class="adf-detail-table">
 						<tbody>
 							<tr>
-								<td class="adf-detail-label">Expected file</td>
+								<td class="adf-detail-label">{{ text(copy.expectedFile) }}</td>
 								<td><code class="adf-code">{{ expectedBinary }}</code></td>
 							</tr>
 							<tr>
-								<td class="adf-detail-label">Cache directory</td>
+								<td class="adf-detail-label">{{ text(copy.cacheDirectory) }}</td>
 								<td><code class="adf-code">{{ cacheDir }}</code></td>
 							</tr>
 						</tbody>
@@ -43,27 +43,26 @@
 				</div>
 
 				<div class="adf-info-box">
-					<p class="adf-info-heading">To resolve this:</p>
+					<p class="adf-info-heading">{{ text(copy.instructions) }}</p>
 					<ol class="adf-instructions">
 						<li>
-							Download the matching agent binary from the
-							<a
+							{{ download[0] }}<a
 								:href="EXTERNAL_LINKS.latestRelease"
 								target="_blank"
 								rel="noopener noreferrer"
 								class="adf-link"
-							>releases page</a>
+							>{{ text(copy.releasePage) }}</a>{{ download[1] }}
 						</li>
-						<li>Rename it to <code class="adf-code">{{ expectedBinary }}</code></li>
-						<li>Save it to the cache directory shown above</li>
-						<li>Click "Try Again"</li>
+						<li>{{ rename[0] }}<code class="adf-code">{{ expectedBinary }}</code>{{ rename[1] }}</li>
+						<li>{{ text(copy.save) }}</li>
+						<li>{{ text(copy.clickRetry, { action: text(copy.retry) }) }}</li>
 					</ol>
 				</div>
 
 				<div class="adf-actions">
-					<button class="adf-btn adf-close" @click="handleClose">Close</button>
+					<button class="adf-btn adf-close" @click="handleClose">{{ text(copy.close) }}</button>
 					<button class="adf-btn adf-retry" @click="handleRetry" :disabled="retrying">
-						{{ retrying ? 'Retrying…' : 'Try Again' }}
+						{{ text(retrying ? copy.retrying : copy.retry) }}
 					</button>
 				</div>
 			</div>
@@ -74,12 +73,24 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useModalFocus } from '../composables/useModalFocus.js';
+import { agentDeployMessages as copy } from '../i18n/agent-deploy-messages.js';
+import { type LocalizedMessage, message } from '../i18n/messages.js';
 import { useAgentVerifyStore } from '../stores/agent-verify.js';
 import { useChannelsStore } from '../stores/channels.js';
+import { useDisplayLanguageStore } from '../stores/display-language.js';
 import { EXTERNAL_LINKS } from '../utils/external-links.js';
 
 const store = useAgentVerifyStore();
 const channelsStore = useChannelsStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
+
+const description = computed(() => text(copy.description).split("{host}"));
+const download = computed(() => text(copy.download).split("{link}"));
+const rename = computed(() => text(copy.rename).split("{file}"));
 
 const error = computed(() => store.deployError);
 const retrying = ref(false);
@@ -101,7 +112,7 @@ const parsedDetails = computed(() => {
 	const msg = error.value?.message ?? '';
 	const match = msg.match(/Agent binary not found in cache:\s*(.+?)(?:\s*\.|$)/);
 	if (!match) {
-		return { expectedBinary: 'lasterm-agent-<os>-<arch>', cacheDir: '(unknown)' };
+		return { expectedBinary: 'lasterm-agent-<os>-<arch>', cacheDir: text(copy.unknown) };
 	}
 	const fullPath = (match[1] ?? '').trim();
 	const lastSlash = Math.max(fullPath.lastIndexOf('/'), fullPath.lastIndexOf('\\'));
@@ -116,7 +127,7 @@ const cacheDir = computed(() => parsedDetails.value.cacheDir);
 /**
  * Use hostId as display name — the full sshHost label is not available in the error payload.
  */
-const hostname = computed(() => error.value?.hostId ?? 'remote host');
+const hostname = computed(() => error.value?.hostId ?? text(copy.remoteHost));
 
 function handleClose(): void {
 	store.clearDeployError();

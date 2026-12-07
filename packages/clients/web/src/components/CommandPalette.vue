@@ -9,7 +9,7 @@
 				ref="cardRef"
 				class="palette-card"
 				role="dialog"
-				aria-label="Command Palette"
+				:aria-label="t(copy.palette)"
 				aria-modal="true"
 				data-own-shortcut="palette.open"
 				@keydown="onKeydown"
@@ -22,7 +22,7 @@
 						v-model="localQuery"
 						class="palette-input"
 						type="text"
-						placeholder="Search... (> actions, @ hosts, # channels, ~ profiles)"
+						:placeholder="t(copy.paletteSearch)"
 						autocomplete="off"
 						spellcheck="false"
 						@input="palette.search(localQuery)"
@@ -62,8 +62,8 @@
 								:status="hostRows.status(row.host.id)"
 								:address="hostRows.address(row.host)"
 								:count="hostRows.count(row.host.id)"
-								:action="statusAction(hostRows.status(row.host.id))"
-								:hint="row.index === palette.selectedIndex.value ? HOST_KEYS_HINT : null"
+								:action="statusAction(hostRows.status(row.host.id), language.locale)"
+								:hint="row.index === palette.selectedIndex.value ? t(copy.paletteHostKeys) : null"
 							/>
 							<template v-else>
 								<span class="palette-item-icon" aria-hidden="true">
@@ -86,7 +86,7 @@
 				</div>
 
 				<!-- Empty state -->
-				<div v-else class="palette-empty">No results for "{{ localQuery }}"</div>
+				<div v-else class="palette-empty">{{ t(copy.paletteNoResults, { query: localQuery }) }}</div>
 			</div>
 		</div>
 	</Teleport>
@@ -103,14 +103,18 @@ import {
 	useCommandPalette,
 } from "../composables/useCommandPalette.js";
 import { useHostRows } from "../composables/useHostRows.js";
+import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { trapTab } from "../utils/focusable.js";
 import HostPickRow from "./HostPickRow.vue";
 
 const palette = useCommandPalette();
 const hostRows = useHostRows();
 
-/** What a host row's keys do (#625), named on the row that has them. */
-const HOST_KEYS_HINT = "Enter: new terminal · Shift+Enter: switch";
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 
 const inputRef = ref<HTMLInputElement | null>(null);
 const cardRef = ref<HTMLElement | null>(null);
@@ -156,16 +160,7 @@ const displayRows = computed((): DisplayRow[] =>
 );
 
 function typeBadge(type: PaletteItemType): string {
-	switch (type) {
-		case "host":
-			return "Host";
-		case "channel":
-			return "Channel";
-		case "action":
-			return "Action";
-		case "profile":
-			return "Profile";
-	}
+	return t(copy[type]);
 }
 </script>
 

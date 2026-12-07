@@ -42,7 +42,7 @@ import { ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { confirmationMessages as copy } from "../i18n/confirmation-messages.js";
 import { dialogActions } from "../i18n/dialog-messages.js";
-import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { type LocalizedMessage, message as localize } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const props = withDefaults(
@@ -68,7 +68,7 @@ const emit = defineEmits<{
 }>();
 
 const language = useDisplayLanguageStore();
-const t = (key: LocalizedMessage) => message(language.locale, key);
+const t = (key: LocalizedMessage) => localize(language.locale, key);
 
 // A modal alertdialog (#1189): the keyboard goes onto Cancel, the harmless answer; Esc cancels;
 // Tab stays inside; and the keyboard goes back to where it was, or to `fallbackFocus` when that is

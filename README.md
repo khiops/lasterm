@@ -1,8 +1,10 @@
-# Lasterm
+# ![Lasterm](docs/screenshots/readme-banner.png)
 
-**A local-first terminal workspace for local shells and SSH hosts.** Arrange terminals side by side, save the hosts you work on, and pick up running sessions when you reconnect.
+[![Microsoft Store](https://img.shields.io/badge/Microsoft_Store-Get_Lasterm-2563eb?style=flat-square)](https://apps.microsoft.com/detail/9P82QRJ6VDWL)
+[![Latest GitHub release](https://img.shields.io/github/v/release/khiops/lasterm?label=release&color=6658d4&style=flat-square)](https://github.com/khiops/lasterm/releases/latest)
+[![App license AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-16705a?style=flat-square)](LICENSE)
 
-[Get it from the Microsoft Store](https://apps.microsoft.com/detail/9P82QRJ6VDWL) · [GitHub releases](https://github.com/khiops/lasterm/releases) · [Build from source](DEVELOPMENT.md)
+**A local-first terminal workspace for local shells and SSH hosts.** Arrange terminals side by side, save the hosts you work on, and pick up running sessions when you reconnect. [Build from source](DEVELOPMENT.md)
 
 ![Lasterm with a host sidebar, tabs, and split terminals showing a build log, system monitor, and task output](docs/screenshots/workspace.jpg)
 

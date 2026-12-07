@@ -14,19 +14,19 @@
 						ref="panelEl"
 						class="settings-panel"
 						role="dialog"
-						aria-label="Settings"
+						:aria-label="copy(settingsMessages.title)"
 						aria-modal="true"
 						data-own-shortcut="settings.open"
 						tabindex="-1"
 						@keydown="onPanelKeydown"
 					>
 						<div class="settings-header">
-							<h2 class="settings-title">Settings</h2>
+							<h2 class="settings-title">{{ copy(settingsMessages.title) }}</h2>
 							<button
 								ref="closeEl"
 								class="settings-close"
 								type="button"
-								aria-label="Close settings panel"
+								:aria-label="copy(settingsMessages.close)"
 								@click="$emit('close')"
 							>
 								&#10005;
@@ -52,8 +52,11 @@
 							/>
 							<!-- Focusable itself, for a category with no control: → still goes in. -->
 							<div ref="contentEl" class="settings-content" tabindex="-1">
+								<DisplayLanguageSetting
+									v-if="settingsStore.activeScope === 'global' && settingsStore.activeCategory === 'appearance'"
+								/>
 								<div v-if="settingsStore.loading" class="settings-loading">
-									Loading settings...
+									{{ copy(settingsMessages.loading) }}
 								</div>
 								<template v-else>
 									<AppearanceCategory
@@ -111,7 +114,7 @@
 								type="button"
 								@click="showAbout = true"
 							>
-								About Lasterm
+								{{ copy(settingsMessages.about) }}
 							</button>
 						</div>
 					</div>
@@ -137,6 +140,7 @@ import { useToastStore } from '../../stores/toast.js';
 import AboutModal from '../AboutModal.vue';
 import KeyHintStrip from '../KeyHintStrip.vue';
 import CategoryNav from './CategoryNav.vue';
+import DisplayLanguageSetting from './DisplayLanguageSetting.vue';
 import AgentManagerCategory from './categories/AgentManagerCategory.vue';
 import AppearanceCategory from './categories/AppearanceCategory.vue';
 import DesktopCategory from './categories/DesktopCategory.vue';
@@ -150,6 +154,9 @@ import WallpaperCategory from './categories/WallpaperCategory.vue';
 import ProfilesSettings from './ProfilesSettings.vue';
 import ScopeTabBar from './ScopeTabBar.vue';
 import { isTauriRuntime } from '../../utils/hub-url.js';
+import { message, type LocalizedMessage } from '../../i18n/messages.js';
+import { settingsMessages } from '../../i18n/settings-messages.js';
+import { useDisplayLanguageStore } from '../../stores/display-language.js';
 
 const props = defineProps<{
 	visible: boolean;
@@ -164,6 +171,8 @@ const settingsStore = useSettingsStore();
 const hostsStore = useHostsStore();
 const channelsStore = useChannelsStore();
 const toastStore = useToastStore();
+const language = useDisplayLanguageStore();
+const copy = (key: LocalizedMessage) => message(language.locale, key);
 
 const showAbout = ref(false);
 const runsInTauri = isTauriRuntime();

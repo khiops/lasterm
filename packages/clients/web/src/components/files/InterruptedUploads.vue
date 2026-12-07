@@ -53,7 +53,7 @@
 						</span>
 						<span class="interrupted__dest" :title="upload.dir">→ {{ hostLabel(upload.hostId) }} › {{ upload.dir }}</span>
 					</div>
-					<p class="interrupted__placed">{{ placedText(upload.totals) }}</p>
+					<p class="interrupted__placed">{{ placedText(upload.totals, language) }}</p>
 					<p
 						v-if="noteOf(upload) !== null"
 						class="interrupted__note"
@@ -135,6 +135,7 @@
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
@@ -159,12 +160,13 @@ const props = defineProps<{
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
 const hostsStore = useHostsStore();
 
 const uploads = computed(() => transfers.interrupted);
 const untilDate = computed(() => keptUntil(uploads.value.map((upload) => upload.updatedAt)));
-const until = computed(() => (untilDate.value === null ? null : dayText(untilDate.value)));
-const foldedLine = computed(() => foldedText(uploads.value.length, untilDate.value));
+const until = computed(() => (untilDate.value === null ? null : dayText(untilDate.value, language.formatLocale)));
+const foldedLine = computed(() => foldedText(uploads.value.length, untilDate.value, language));
 
 const controllable = computed(() => uploads.value.filter((upload) => props.mayControl(upload)));
 const resumable = computed(() =>

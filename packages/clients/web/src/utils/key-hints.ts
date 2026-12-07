@@ -10,6 +10,13 @@
  * gives them.
  */
 import type { KeyboardConfig } from "@lasterm/shared";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import {
+	hintMessages,
+	shortcutGroupMessages,
+	shortcutMessages,
+	shortcutRowMessages,
+} from "../i18n/shortcut-messages.js";
 import {
 	APP_SHORTCUT_NAMES,
 	APP_SHORTCUTS,
@@ -225,7 +232,7 @@ export type ShortcutRow =
 	  };
 
 export interface ShortcutGroup {
-	readonly name: ShortcutGroupName;
+	readonly name: string;
 	readonly rows: readonly ShortcutRow[];
 }
 
@@ -277,6 +284,37 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = SHORTCUT_GROUP_NAMES.ma
 		...(name === "Settings" ? SETTINGS_ROWS : []),
 	],
 }));
+
+export function localizedHintDescription(locale: string, description: string): string {
+	const entry = (hintMessages as Readonly<Record<string, LocalizedMessage>>)[description];
+	return entry ? message(locale, entry) : description;
+}
+
+export function localizedShortcutGroups(locale: string): readonly ShortcutGroup[] {
+	if (locale === "en-US") return SHORTCUT_GROUPS;
+	return SHORTCUT_GROUPS.map((group) => ({
+		name: message(locale, shortcutGroupMessages[group.name as ShortcutGroupName]),
+		rows: group.rows.map((row): ShortcutRow => {
+			const entry = (shortcutRowMessages as Readonly<Record<string, LocalizedMessage>>)[row.key];
+			const tab = /^tab\.goTo([1-8])$/.exec(row.key)?.[1];
+			const name = entry
+				? message(locale, entry)
+				: tab
+					? message(locale, shortcutMessages.toTab, { number: tab })
+					: row.name;
+			return row.kind === "chord"
+				? { ...row, name }
+				: {
+						...row,
+						name,
+						hints: row.hints.map((hint) => ({
+							...hint,
+							does: localizedHintDescription(locale, hint.does),
+						})),
+					};
+		}),
+	}));
+}
 
 /** What a row is found by: its group, its name, and its keys as they read. */
 function searchTextOf(group: ShortcutGroup, row: ShortcutRow): string {

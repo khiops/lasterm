@@ -6,6 +6,7 @@ export * from "./build-channel.js";
 export * from "./codec.js";
 export * from "./config.js";
 export * from "./constants.js";
+export { default as DISPLAY_LANGUAGES } from "./display-languages.json" with { type: "json" };
 export * from "./download-names.js";
 export * from "./entities.js";
 export * from "./file-transfer.js";

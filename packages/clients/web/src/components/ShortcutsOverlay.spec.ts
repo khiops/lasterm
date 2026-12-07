@@ -6,9 +6,11 @@
  * Ctrl+/ and the palette's row reach it through App.vue (App.spec.ts), its chord is the table's
  * (utils/app-shortcuts.spec.ts), and the palette's row is tested in useCommandPalette.spec.ts.
  */
+import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type App, createApp, nextTick, ref } from "vue";
 import { useShortcutsOverlay } from "../composables/useShortcutsOverlay.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import {
 	APP_SHORTCUT_NAMES,
 	APP_SHORTCUTS,
@@ -20,12 +22,15 @@ import ShortcutsOverlay from "./ShortcutsOverlay.vue";
 
 let app: App | null = null;
 let opener: HTMLButtonElement;
+let pinia: ReturnType<typeof createPinia>;
 const overlay = useShortcutsOverlay();
 
 /** File transfer's switch, read as the window reads it: reactively. */
 const fileTransferOn = ref(true);
 
 beforeEach(() => {
+	window.localStorage.clear();
+	pinia = createPinia();
 	// Every action of the table, the files panel's too (#836): its switch is on here.
 	fileTransferOn.value = true;
 	readSwitchesFrom(() => fileTransferOn.value);
@@ -38,6 +43,7 @@ beforeEach(() => {
 	const root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp(ShortcutsOverlay);
+	app.use(pinia);
 	app.mount(root);
 });
 
@@ -46,6 +52,7 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	document.body.replaceChildren();
+	document.documentElement.lang = "en";
 	readSwitchesFrom(() => false);
 });
 
@@ -156,6 +163,21 @@ describe("the keyboard shortcuts overlay", () => {
 		await search("no such key");
 		expect(listedIds()).toEqual([]);
 		expect(el(".shortcuts-empty").textContent).toContain("no such key");
+	});
+
+	it("matches a translated group or key hint while keeping the original chord", async () => {
+		await useDisplayLanguageStore(pinia).choose("fr");
+		await openOverlay();
+		expect(el("#shortcuts-title").textContent).toBe("Raccourcis clavier");
+		await search("volets alt");
+		expect(groupNames()).toEqual(["Volets"]);
+		expect(listedIds()).toContain("pane.focusRight");
+		expect(el('[data-shortcut-id="pane.focusRight"]').textContent).toContain(
+			"Activer le volet de droite",
+		);
+		await search("catégories enter");
+		expect(groupNames()).toEqual(["Paramètres"]);
+		expect(el(".shortcuts-keys").textContent).toContain("ouvrir");
 	});
 
 	it("starts again from the whole list each time it opens", async () => {

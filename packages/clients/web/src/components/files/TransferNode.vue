@@ -51,6 +51,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
 	cancellable,
@@ -74,6 +75,7 @@ const props = defineProps<{
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
 const open = ref(false);
 
 const isFolder = computed(() => props.node.item.kind === "dir");
@@ -82,7 +84,7 @@ const text = computed(() =>
 	isFolder.value
 		? props.node.counts.files === 0
 			? itemText(props.node.item)
-			: folderText(props.node.counts)
+			: folderText(props.node.counts, language)
 		: itemText(props.node.item),
 );
 const warn = computed(() => {

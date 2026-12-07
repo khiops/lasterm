@@ -16,7 +16,16 @@ import {
 	type TransferNotResumedReason,
 	type TransferOutcome,
 } from "@lasterm/shared";
+import { formatCount, isSingular, message } from "../i18n/messages.js";
+import { transferMessages } from "../i18n/transfer-messages.js";
 import { formatSize } from "./files-panel.js";
+
+interface DisplayFormat {
+	locale: string;
+	formatLocale: string;
+}
+
+const english: DisplayFormat = { locale: "en-US", formatLocale: "en-US" };
 
 // ─── An upload, as the window holds it ───────────────────────────────────────
 
@@ -190,32 +199,40 @@ export function percentOf(counts: Pick<UploadCounts, "bytes" | "acked">): number
  * An upload's state in words: "117 of 120 placed, 1 failed, 1 sending, 1 waiting"; after a
  * cancel, "64 of 120 placed, 56 cancelled".
  */
-export function stateText(counts: UploadCounts): string {
+export function stateText(counts: UploadCounts, display = english): string {
 	const s = counts.states;
-	const parts = [
-		`${count(s, "placed").toLocaleString("en-US")} of ${counts.files.toLocaleString("en-US")} placed`,
-	];
-	const named: [TransferItemState, string][] = [
-		["failed", "failed"],
-		["conflict", "to decide"],
-		["sending", "sending"],
-		["verifying", "verifying"],
-		["queued", "waiting"],
-		["interrupted", "interrupted"],
-		["skipped", "skipped"],
-		["cancelled", "cancelled"],
-	];
-	for (const [state, words] of named) {
+	const parts = [placedText(counts, display)];
+	const named = [
+		"failed",
+		"conflict",
+		"sending",
+		"verifying",
+		"queued",
+		"interrupted",
+		"skipped",
+		"cancelled",
+	] as const;
+	for (const state of named) {
 		const n = count(s, state);
-		if (n > 0) parts.push(`${n.toLocaleString("en-US")} ${words}`);
+		if (n > 0)
+			parts.push(
+				message(display.locale, transferMessages[state], {
+					count: formatCount(display.formatLocale, n),
+				}),
+			);
 	}
 	return parts.join(", ");
 }
 
 /** "412 MB of 1.2 GB · 4.1 MB/s" while it moves. */
-export function bytesText(counts: UploadCounts, rate: number): string {
-	const bytes = `${formatSize(counts.acked)} of ${formatSize(counts.bytes)}`;
-	return rate > 0 && isActive(counts) ? `${bytes} · ${formatSize(Math.round(rate))}/s` : bytes;
+export function bytesText(counts: UploadCounts, rate: number, display = english): string {
+	const bytes = message(display.locale, transferMessages.ratio, {
+		placed: formatSize(counts.acked, display.formatLocale),
+		total: formatSize(counts.bytes, display.formatLocale),
+	});
+	return rate > 0 && isActive(counts)
+		? `${bytes} · ${formatSize(Math.round(rate), display.formatLocale)}/s`
+		: bytes;
 }
 
 // ─── The tree of an upload ───────────────────────────────────────────────────
@@ -284,13 +301,28 @@ function orderNodes(nodes: TreeNode[]): TreeNode[] {
 }
 
 /** A folder's line: "60 of 62, 1 failed". */
-export function folderText(counts: UploadCounts): string {
+export function folderText(counts: UploadCounts, display = english): string {
 	const failed = count(counts.states, "failed");
 	const conflicts = count(counts.states, "conflict");
 	return [
-		`${count(counts.states, "placed").toLocaleString("en-US")} of ${counts.files.toLocaleString("en-US")}`,
-		...(failed > 0 ? [`${failed} failed`] : []),
-		...(conflicts > 0 ? [`${conflicts} to decide`] : []),
+		message(display.locale, transferMessages.ratio, {
+			placed: formatCount(display.formatLocale, count(counts.states, "placed")),
+			total: formatCount(display.formatLocale, counts.files),
+		}),
+		...(failed > 0
+			? [
+					message(display.locale, transferMessages.failed, {
+						count: formatCount(display.formatLocale, failed),
+					}),
+				]
+			: []),
+		...(conflicts > 0
+			? [
+					message(display.locale, transferMessages.conflict, {
+						count: formatCount(display.formatLocale, conflicts),
+					}),
+				]
+			: []),
 	].join(", ");
 }
 
@@ -632,9 +664,12 @@ export function uploadsReportOf(uploads: readonly UploadView[]): UploadsReport {
 }
 
 /** The line Transfers shows while the desktop waits for these uploads to end before it quits. */
-export function quitPendingText(pending: "quit" | "restart" | null): string | null {
+export function quitPendingText(
+	pending: "quit" | "restart" | null,
+	locale = "en-US",
+): string | null {
 	if (pending === null) return null;
-	return `Lasterm will ${pending} when these uploads end`;
+	return message(locale, transferMessages[pending]);
 }
 
 // ─── Interrupted uploads (#837) ──────────────────────────────────────────────
@@ -654,8 +689,8 @@ export function notResumedText(reason: TransferNotResumedReason, hostLabel: stri
 }
 
 /** A day as the panel says it: "12 Nov". */
-export function dayText(date: Date): string {
-	return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+export function dayText(date: Date, formatLocale = "en-GB"): string {
+	return date.toLocaleDateString(formatLocale, { day: "numeric", month: "short" });
 }
 
 /**
@@ -672,14 +707,26 @@ export function keptUntil(updatedAts: readonly (string | null | undefined)[]): D
 }
 
 /** The block folded by Not now, in one line: "4 interrupted uploads · kept until 12 Nov". */
-export function foldedText(count: number, until: Date | null): string {
-	const what = `${count.toLocaleString("en-US")} interrupted ${count === 1 ? "upload" : "uploads"}`;
-	return until === null ? what : `${what} · kept until ${dayText(until)}`;
+export function foldedText(count: number, until: Date | null, display?: DisplayFormat): string {
+	const { locale, formatLocale } = display ?? english;
+	const forms = isSingular(locale, count)
+		? transferMessages.oneUpload
+		: transferMessages.otherUploads;
+	const summary = message(locale, forms, { count: formatCount(formatLocale, count) });
+	return until === null
+		? summary
+		: message(locale, transferMessages.keptUntil, {
+				summary,
+				date: dayText(until, display?.formatLocale),
+			});
 }
 
 /** What was placed of an upload: "118 of 120 placed". */
-export function placedText(counts: UploadCounts): string {
-	return `${count(counts.states, "placed").toLocaleString("en-US")} of ${counts.files.toLocaleString("en-US")} placed`;
+export function placedText(counts: UploadCounts, display = english): string {
+	return message(display.locale, transferMessages.placed, {
+		placed: formatCount(display.formatLocale, count(counts.states, "placed")),
+		total: formatCount(display.formatLocale, counts.files),
+	});
 }
 
 /**

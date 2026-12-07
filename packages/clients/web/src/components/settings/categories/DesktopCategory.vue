@@ -1,8 +1,8 @@
 <template>
 	<div class="desktop-category">
 		<SettingRow
-			label="Window Close Behavior"
-			description="Choose what the desktop app does when the main window is closed."
+			:label="t('closeBehavior')"
+			:description="t('closeBehaviorHelp')"
 			scope="global"
 			:is-overridden="true"
 		>
@@ -14,15 +14,15 @@
 					@update:model-value="onCloseBehaviorChange"
 				/>
 				<p v-if="closeBehaviorError" class="close-behavior-error" role="alert">
-					{{ closeBehaviorError }}
+					{{ t(closeBehaviorError.key, { detail: closeBehaviorError.detail }) }}
 				</p>
 			</div>
 		</SettingRow>
 
 		<template v-if="update?.eligible">
 			<SettingRow
-				label="Updates"
-				description="What Lasterm does when a newer version is in the Microsoft Store. The Microsoft Store installs Lasterm updates; it may also install them while Lasterm is closed, following its own settings."
+				:label="t('updates')"
+				:description="t('updatesHelp')"
 				scope="global"
 				:is-overridden="true"
 			>
@@ -30,20 +30,20 @@
 					<SettingControl
 						:model-value="update.mode"
 						type="select"
-						:options="UPDATE_MODE_OPTIONS"
+						:options="updateModeOptions"
 						:disabled="savingMode"
 						@update:model-value="onModeChange"
 					/>
 					<p v-if="update.loadError" class="update-error" role="alert">{{ update.loadError }}</p>
-					<p v-if="modeError" class="update-error" role="alert">{{ modeError }}</p>
+					<p v-if="modeError !== null" class="update-error" role="alert">{{ t('updateSaveFailed', { detail: modeError }) }}</p>
 				</div>
 			</SettingRow>
 
-			<SettingRow label="Version" scope="global" :is-overridden="true">
+			<SettingRow :label="t('version')" scope="global" :is-overridden="true">
 				<span class="update-version">{{ threeParts(update.runningVersion) }}</span>
 			</SettingRow>
 
-			<SettingRow label="Check for updates" scope="global" :is-overridden="true">
+			<SettingRow :label="t('check')" scope="global" :is-overridden="true">
 				<div class="update-check">
 					<button
 						class="update-button"
@@ -52,18 +52,20 @@
 						:disabled="update.checking === 'running'"
 						@click="onCheck"
 					>
-						Check for updates
+						{{ t('check') }}
 					</button>
 					<p class="update-status">{{ statusLine }}</p>
 					<div v-if="update.offer" class="update-offer">
-						<span>A newer version of Lasterm is available</span>
+						<span>{{ t('available') }}</span>
 						<button class="update-button" type="button" data-update-opener @click="updates.openFromSettings()">
-							Update now…
+							{{ t('updateNow') }}
 						</button>
-						<button class="update-button" type="button" @click="onWhatsNew">What's new</button>
+						<button class="update-button" type="button" @click="onWhatsNew">{{ t('whatsNew') }}</button>
 					</div>
 					<p v-if="update.checkError" class="update-error">
-						The last check failed: {{ update.checkError }}{{ failureTime }}
+						{{ update.checkFailedAt
+							? t('checkFailedTime', { detail: update.checkError, date: when(update.checkFailedAt) })
+							: t('checkFailed', { detail: update.checkError }) }}
 					</p>
 					<p v-if="checkPressError" class="update-error" role="alert">{{ checkPressError }}</p>
 					<p v-if="linkError" class="update-error" role="alert">{{ linkError }}</p>
@@ -75,10 +77,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { desktopSettingsMessages } from "../../../i18n/desktop-settings-messages.js";
+import { closeDialogMessages } from "../../../i18n/dialog-messages.js";
+import { message } from "../../../i18n/messages.js";
 import { useDesktopUpdatesStore } from "../../../stores/desktopUpdates.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import {
 	type CloseBehavior,
 	closeBehaviorOptionsForTray,
+	closeBehaviorWriteError,
 	isCloseBehavior,
 	readCloseBehavior,
 	saveCloseBehavior,
@@ -87,20 +94,31 @@ import { commandError, type UpdateMode, updateCommands } from "../../../utils/de
 import SettingControl from "../SettingControl.vue";
 import SettingRow from "../SettingRow.vue";
 
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof desktopSettingsMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, desktopSettingsMessages[key], parameters);
+}
+
 const trayAvailable = ref(false);
 const closeBehavior = ref<CloseBehavior>("ask");
-const closeBehaviorError = ref<string | null>(null);
+const closeBehaviorError = ref<{ key: "closeLoadFailed" | "closeSaveFailed"; detail: string } | null>(null);
 const closeBehaviorOptions = computed(() =>
-	closeBehaviorOptionsForTray(trayAvailable.value, closeBehavior.value),
+	closeBehaviorOptionsForTray(trayAvailable.value, closeBehavior.value).map((option) => ({
+		...option,
+		label: option.value === "quit"
+			? message(language.locale, closeDialogMessages.quit)
+			: t(option.disabled ? "hideUnavailable" : option.value),
+	})),
 );
 
 // ── Updates (STORE-UPDATE-NOTICE, #1214) ──
 
-const UPDATE_MODE_OPTIONS: { label: string; value: UpdateMode }[] = [
-	{ label: "Notify me", value: "ask" },
-	{ label: "Leave updates to the Microsoft Store", value: "auto" },
-	{ label: "Don't check", value: "off" },
-];
+const updateModeOptions = computed<{ label: string; value: UpdateMode }[]>(() => [
+	{ label: t("notify"), value: "ask" },
+	{ label: t("storeManages"), value: "auto" },
+	{ label: t("noCheck"), value: "off" },
+]);
 
 const updates = useDesktopUpdatesStore();
 const update = computed(() => updates.state);
@@ -116,27 +134,22 @@ function threeParts(version: string): string {
 	return version.split(".").slice(0, 3).join(".");
 }
 
-function when(iso: string | undefined): string {
-	return iso ? new Date(iso).toLocaleString() : "";
+function when(iso: string): string {
+	return new Date(iso).toLocaleString(language.formatLocale);
 }
 
 const statusLine = computed(() => {
 	const current = update.value;
 	if (!current) return "";
-	if (current.checking === "running") return "Checking…";
-	if (current.checking === "waiting") return "Waiting for the Microsoft Store";
+	if (current.checking === "running") return t("checking");
+	if (current.checking === "waiting") return t("waiting");
 	if (current.lastCheckedAt && !current.offer) {
-		return `The Microsoft Store reports no update (${when(current.lastCheckedAt)})`;
+		return t("noUpdates", { date: when(current.lastCheckedAt) });
 	}
 	// No answer yet, a failed attempt or none: the failure has its own line beneath (D3).
-	if (!current.lastCheckedAt && !current.offer) return "Not checked yet";
+	if (!current.lastCheckedAt && !current.offer) return t("notChecked");
 	return "";
 });
-
-// When that check failed, which the next attempt does not change.
-const failureTime = computed(() =>
-	update.value?.checkFailedAt ? ` (${when(update.value.checkFailedAt)})` : "",
-);
 
 async function onModeChange(value: unknown): Promise<void> {
 	if (value !== "ask" && value !== "auto" && value !== "off") return;
@@ -146,7 +159,7 @@ async function onModeChange(value: unknown): Promise<void> {
 		await updateCommands.setMode(value);
 	} catch (error) {
 		// The selector keeps showing the mode the desktop holds (D3).
-		modeError.value = `The update preference could not be saved: ${commandError(error)}`;
+		modeError.value = commandError(error);
 	} finally {
 		savingMode.value = false;
 	}
@@ -179,7 +192,7 @@ onMounted(async () => {
 	try {
 		closeBehavior.value = await readCloseBehavior();
 	} catch (error) {
-		closeBehaviorError.value = `Close preference could not be loaded: ${errorMessage(error)}`;
+		closeBehaviorError.value = { key: "closeLoadFailed", detail: errorMessage(error) };
 	}
 	try {
 		const { invoke } = await import("@tauri-apps/api/core");
@@ -195,7 +208,9 @@ async function onCloseBehaviorChange(value: unknown): Promise<void> {
 	closeBehaviorError.value = null;
 	const result = await saveCloseBehavior(previous, value);
 	closeBehavior.value = result.behavior;
-	closeBehaviorError.value = result.error;
+	closeBehaviorError.value = result.error === null
+		? null
+		: { key: "closeSaveFailed", detail: result.error.slice(closeBehaviorWriteError("").length) };
 }
 
 function errorMessage(error: unknown): string {

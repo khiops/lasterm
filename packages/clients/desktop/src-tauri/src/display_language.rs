@@ -226,6 +226,10 @@ impl DisplayLanguage {
         self.lock().snapshot.clone()
     }
 
+    pub(super) fn locale(&self) -> &'static str {
+        self.lock().snapshot.active.locale
+    }
+
     fn save_with(
         &self,
         selection: Selection,
@@ -264,6 +268,31 @@ impl DisplayLanguage {
             outcome,
         })
     }
+
+    fn reconcile(&self, selection: Selection) -> SaveReply {
+        let mut state = self.lock();
+        let outcome = match state.last_decision.as_ref() {
+            Some((prior, outcome)) if prior == &selection => outcome.clone(),
+            _ if selection.document == state.snapshot.document
+                && selection.revision == state.snapshot.revision =>
+            {
+                // A transport failure may precede the first delivery. Retire
+                // its revision before reporting refusal, so a delayed retry
+                // cannot commit after reconciliation.
+                let outcome = Outcome::Refused {
+                    message: "The display language selection did not reach Lasterm".to_owned(),
+                };
+                state.snapshot.revision += 1;
+                state.last_decision = Some((selection, outcome.clone()));
+                outcome
+            }
+            _ => Outcome::Superseded,
+        };
+        SaveReply {
+            state: state.snapshot.clone(),
+            outcome,
+        }
+    }
 }
 
 #[tauri::command]
@@ -272,11 +301,20 @@ pub(super) fn get_display_language(language: tauri::State<'_, DisplayLanguage>) 
 }
 
 #[tauri::command]
-pub(super) fn save_display_language(
+pub(super) fn reconcile_display_language(
     language: tauri::State<'_, DisplayLanguage>,
     selection: Selection,
+) -> SaveReply {
+    language.reconcile(selection)
+}
+
+#[tauri::command]
+pub(super) fn save_display_language<R: tauri::Runtime>(
+    language: tauri::State<'_, DisplayLanguage>,
+    app: tauri::AppHandle<R>,
+    selection: Selection,
 ) -> Result<SaveReply, String> {
-    language.save_with(selection, |requested| {
+    let reply = language.save_with(selection, |requested| {
         let path = language
             .path
             .as_deref()
@@ -297,7 +335,11 @@ pub(super) fn save_display_language(
                 std::fs::rename(from, to)
             },
         )
-    })
+    })?;
+    if matches!(reply.outcome, Outcome::Saved) {
+        super::sync_uploads_tray(&app);
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]
@@ -366,6 +408,28 @@ mod tests {
         assert_eq!(retry.outcome, Outcome::Saved);
         assert_eq!(retry.state.preference, "fr");
         assert_eq!(writes.get(), 1);
+    }
+
+    #[test]
+    fn reconciliation_retires_an_unadmitted_selection_and_reports_an_admitted_save() {
+        let language = DisplayLanguage::load(None);
+        language.document_started();
+        let selected = select(&language.snapshot(), "de");
+        let retired = language.reconcile(selected.clone());
+        assert!(matches!(retired.outcome, Outcome::Refused { .. }));
+        assert_eq!(retired.state.revision, 1);
+        assert_eq!(retired.state.preference, SYSTEM);
+        let replay = language
+            .save_with(selected, |_| panic!("retired selection wrote"))
+            .unwrap();
+        assert_eq!(retired.outcome, replay.outcome);
+
+        let selected = select(&replay.state, "fr");
+        language.save_with(selected.clone(), |_| Ok(())).unwrap();
+        let confirmed = language.reconcile(selected);
+        assert_eq!(confirmed.outcome, Outcome::Saved);
+        assert_eq!(confirmed.state.preference, "fr");
+        assert_eq!(confirmed.state.revision, 2);
     }
 
     #[test]

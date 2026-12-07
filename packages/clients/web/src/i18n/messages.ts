@@ -1,0 +1,37 @@
+import { DISPLAY_LANGUAGES } from "@lasterm/shared";
+
+/** Locales are ordered as in the shared inventory. English is always first. */
+export type LocalizedMessage = readonly [string, string, string, string, string, string, string];
+
+const localeIndices = new Map(DISPLAY_LANGUAGES.map(({ locale }, index) => [locale, index]));
+const countFormats = new Map<string, Intl.NumberFormat>();
+const pluralRules = new Map<string, Intl.PluralRules>();
+
+export function formatCount(locale: string, value: number): string {
+	let format = countFormats.get(locale);
+	if (!format) {
+		format = new Intl.NumberFormat(locale);
+		countFormats.set(locale, format);
+	}
+	return format.format(value);
+}
+
+export function isSingular(locale: string, value: number): boolean {
+	let rules = pluralRules.get(locale);
+	if (!rules) {
+		rules = new Intl.PluralRules(locale);
+		pluralRules.set(locale, rules);
+	}
+	return rules.select(value) === "one";
+}
+
+export function message(
+	locale: string,
+	value: LocalizedMessage,
+	parameters: Readonly<Record<string, string | number>> = {},
+): string {
+	const template = value[localeIndices.get(locale) ?? 0] || value[0];
+	return template.replace(/\{([a-z][a-zA-Z0-9]*)\}/g, (token, key: string) =>
+		Object.hasOwn(parameters, key) ? String(parameters[key]) : token,
+	);
+}

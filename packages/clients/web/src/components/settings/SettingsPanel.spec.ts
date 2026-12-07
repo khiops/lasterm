@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -96,6 +97,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 	vi.restoreAllMocks();
 	document.documentElement.removeAttribute("style");
+	document.documentElement.lang = "en";
 });
 
 async function settle(): Promise<void> {
@@ -135,6 +137,40 @@ describe("Settings: opening and closing", () => {
 		await press("Escape");
 		expect(close).toHaveBeenCalledOnce();
 		expect(document.activeElement).toBe(opener);
+	});
+});
+
+describe("Settings: the display language", () => {
+	it("changes the existing settings content while the local preference is available during hub loading", async () => {
+		const { settingsStore } = mountPanel({ category: "appearance" });
+		settingsStore.loading = true;
+		await open();
+		const selector = el("#display-language") as HTMLSelectElement;
+		const panel = el(".settings-panel");
+		expect([...selector.options].map((option) => option.value)).toEqual([
+			"system",
+			"en-US",
+			"fr",
+			"es",
+			"de",
+			"pt-BR",
+			"zh-Hans",
+			"ja",
+		]);
+		expect(selector.querySelector('option[value="ja"]')?.getAttribute("lang")).toBe("ja");
+		selector.value = "fr";
+		selector.dispatchEvent(new Event("change", { bubbles: true }));
+		await settle();
+		expect(el(".settings-panel")).toBe(panel);
+		expect(el("#display-language")).toBe(selector);
+		expect(panel.getAttribute("aria-label")).toBe("Paramètres");
+		expect(document.documentElement.lang).toBe("fr");
+		expect(selector.value).toBe("fr");
+
+		const reloaded = useDisplayLanguageStore(createPinia());
+		await reloaded.initialize();
+		expect(reloaded.preference).toBe("fr");
+		expect(reloaded.locale).toBe("fr");
 	});
 });
 

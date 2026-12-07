@@ -11,24 +11,24 @@
 				data-update-dialog
 				@keydown="onKeydown"
 			>
-				<h3 id="update-dialog-title" class="update-title">A newer version of Lasterm is available</h3>
+				<h3 id="update-dialog-title" class="update-title">{{ text(copy.title) }}</h3>
 				<div id="update-dialog-body" class="update-body">
-					<p>You are running {{ runningVersion }}.</p>
-					<p v-if="latestVersion">Latest stable release on GitHub: {{ latestVersion }}.</p>
+					<p>{{ text(copy.running, { version: runningVersion }) }}</p>
+					<p v-if="latestVersion">{{ text(copy.latest, { version: latestVersion }) }}</p>
 					<p v-if="fallbackLine" class="update-fallback">{{ fallbackLine }}</p>
-					<p>Update now asks before opening the Microsoft Store and quitting Lasterm.</p>
-					<p class="update-sessions">{{ SESSIONS_TEXT }}</p>
+					<p>{{ text(copy.updateExplanation) }}</p>
+					<p class="update-sessions">{{ text(copy.sessions) }}</p>
 					<p v-if="offer?.mandatory" class="update-mandatory">
-						This update is marked as required. It may fix a security problem.
+						{{ text(copy.required) }}
 					</p>
 				</div>
 				<p v-if="errorText" class="update-error" role="alert">{{ errorText }}</p>
 				<div class="update-actions">
 					<button ref="updateNowEl" class="btn btn-primary" type="button" :disabled="busy" @click="onUpdateNow">
-						Update now
+						{{ text(copy.updateNow) }}
 					</button>
 					<button class="btn btn-secondary" type="button" :disabled="busy" @click="onWhatsNew">
-						See what's new
+						{{ text(copy.seeWhatsNew) }}
 					</button>
 					<button
 						v-if="state?.mode !== 'auto'"
@@ -37,10 +37,10 @@
 						:disabled="busy"
 						@click="onAlwaysUpdate"
 					>
-						Always update
+						{{ text(copy.alwaysUpdate) }}
 					</button>
 					<button ref="laterEl" class="btn btn-secondary update-later" type="button" @click="onLater">
-						Later
+						{{ text(copy.later) }}
 					</button>
 				</div>
 			</div>
@@ -58,8 +58,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { storeUpdateMessages as copy } from "../i18n/store-update-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDesktopUpdatesStore } from "../stores/desktopUpdates.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import { commandError, type UpdateNotice, updateCommands } from "../utils/desktop-updates.js";
 import { firstTabbable } from "../utils/focusable.js";
@@ -76,16 +79,14 @@ import CloseModal from "./CloseModal.vue";
  * a dialog that comes later, an SSH prompt or the close question, hides it until it has gone.
  */
 
-const SESSIONS_TEXT =
-	"Installing the update may close Lasterm, or the Microsoft Store may ask you to close it. " +
-	"Save your work first: terminals on this computer can end, whoever is viewing them, and file " +
-	"transfers in progress stop. Terminals kept by a Lasterm agent on another host usually keep " +
-	"running (a host that ends a user's processes at logout may end them): select the host after " +
-	"the update to reattach them. Other SSH terminals end.";
-
 const updates = useDesktopUpdatesStore();
 const auth = useAuthStore();
 const toasts = useToastStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
 
 const state = computed(() => updates.state);
 const offer = computed(() => (state.value?.eligible ? state.value.offer : undefined));
@@ -98,10 +99,10 @@ const runningVersion = computed(() => {
 const fallbackLine = computed(() => {
 	if (state.value?.mode !== "auto" || !offer.value) return null;
 	if (offer.value.signal === "false") {
-		return "The Microsoft Store may not install this update by itself: its automatic app updates are off, or the network is metered.";
+		return text(copy.signalFalse);
 	}
 	if (offer.value.signal === "error") {
-		return "Lasterm could not tell whether the Microsoft Store will install this update by itself.";
+		return text(copy.signalError);
 	}
 	return null;
 });
@@ -310,11 +311,11 @@ type CheckRequired = { checkRequiredAtSeq: number };
 const error = ref<string | CheckRequired | null>(null);
 
 function updateErrorText(refusal: string | CheckRequired): string | null {
-	if (typeof refusal === "string") return refusal;
+	if (typeof refusal === "string") return text(copy.actionFailed, { detail: refusal });
 	const snapshot = state.value;
 	return snapshot && snapshot.seq > refusal.checkRequiredAtSeq && !snapshot.checkError
 		? null
-		: "Check for updates again before opening the Store.";
+		: text(copy.checkAgain);
 }
 
 const errorText = computed(() => (error.value === null ? null : updateErrorText(error.value)));
@@ -345,7 +346,7 @@ async function snoozeShown(key = offer.value?.key): Promise<void> {
 	try {
 		const saved = await updateCommands.snooze(key);
 		if (!saved) {
-			toasts.show("warning", "Lasterm could not save this choice; it holds until Lasterm restarts.");
+			toasts.show("warning", text(copy.saveFailed));
 		}
 	} catch {
 		// A newer offer than the one shown: nothing to snooze (D5).
@@ -374,7 +375,7 @@ async function onConfirmUpdate(): Promise<void> {
 		if (offer.value?.occurrence === occurrence) {
 			if (state.value?.wantsDialog) acceptedOccurrence.value = occurrence;
 			if (saved === false) {
-				toasts.show("warning", "Lasterm could not save this choice; it holds until Lasterm restarts.");
+				toasts.show("warning", text(copy.saveFailed));
 			}
 			updates.closeDialog();
 		}
@@ -424,11 +425,7 @@ async function onAlwaysUpdate(): Promise<void> {
 	}
 	busy.value = false;
 	updates.closeDialog();
-	toasts.show(
-		"info",
-		"Lasterm will no longer ask about ordinary updates. The Microsoft Store installs them while Lasterm is closed when its automatic updates are on. You can change this in Settings › Desktop.",
-		10_000,
-	);
+	toasts.show("info", text(copy.automatic), 10_000);
 }
 
 async function onLater(): Promise<void> {
@@ -454,24 +451,47 @@ const { onKeydown } = useModalFocus({
 // ── Notices ──
 
 /** Each notice id shows once, as a toast that stays until the user closes it. */
-const shownNotices = new Map<number, number>();
+const shownNotices = new Map<number, { toastId: number; refresh: () => void }>();
 /** Acknowledged here and not yet gone from the state: never shown again meanwhile. */
 const acknowledged = new Set<number>();
+
+function noticeText(notice: UpdateNotice): string {
+	// The native notice includes the English message and the reason it is shown.
+	if (language.locale === "en-US") return notice.text;
+	switch (notice.kind) {
+		case "updated":
+			return runningVersion.value ? text(copy.updated, { version: runningVersion.value }) : notice.text;
+		case "mandatory":
+			return text(copy.mandatoryNotice);
+		case "waiting":
+			return text(copy.waitingNotice);
+	}
+}
 
 function noticeToast(notice: UpdateNotice): void {
 	let toastId = -1;
 	let pending = false;
+	let diagnostic: string | undefined;
+	const refresh = () => {
+		const body = noticeText(notice);
+		toasts.update(
+			toastId,
+			diagnostic === undefined ? body : `${body} ${text(copy.actionFailed, { detail: diagnostic })}`,
+		);
+	};
 	const acknowledge = () => {
 		acknowledged.add(notice.id);
-		const toastId = shownNotices.get(notice.id);
+		const shown = shownNotices.get(notice.id);
 		shownNotices.delete(notice.id);
-		if (toastId !== undefined) toasts.dismiss(toastId);
+		if (shown) toasts.dismiss(shown.toastId);
 		void updateCommands.acknowledge(notice.id);
 	};
 	const action =
 		notice.kind === "updated"
 			? {
-					label: "What's new",
+					get label() {
+						return text(copy.whatsNew);
+					},
 					// The toast stays while the Store opens, and stays if it cannot (D9).
 					keepOpen: true,
 					run: () => {
@@ -480,29 +500,32 @@ function noticeToast(notice: UpdateNotice): void {
 						updateCommands.openStorePage().then(acknowledge, (cause) => {
 							pending = false;
 							// On this toast, which stays to be tried again (D9).
-							toasts.update(toastId, `${notice.text} ${commandError(cause)}`);
+							diagnostic = commandError(cause);
+							refresh();
 						});
 					},
 				}
 			: {
-					label: "Open Settings",
+					get label() {
+						return text(copy.openSettings);
+					},
 					run: () => {
 						acknowledge();
 						updates.requestSettings();
 					},
 				};
-	toastId = toasts.show("info", notice.text, null, action, acknowledge);
-	shownNotices.set(notice.id, toastId);
+	toastId = toasts.show("info", noticeText(notice), null, action, acknowledge);
+	shownNotices.set(notice.id, { toastId, refresh });
 }
 
 function showNotices(): void {
 	const notices = state.value?.eligible ? state.value.notices : [];
 	const ids = new Set(notices.map((notice) => notice.id));
 	// A notice that left the state takes its toast with it, unacknowledged.
-	for (const [noticeId, toastId] of shownNotices) {
+	for (const [noticeId, notice] of shownNotices) {
 		if (!ids.has(noticeId)) {
 			shownNotices.delete(noticeId);
-			toasts.dismiss(toastId);
+			toasts.dismiss(notice.toastId);
 		}
 	}
 	for (const noticeId of acknowledged) {
@@ -515,6 +538,9 @@ function showNotices(): void {
 }
 
 watch([() => state.value?.notices, shown], showNotices, { immediate: true });
+watch(() => language.locale, () => {
+	for (const notice of shownNotices.values()) notice.refresh();
+});
 </script>
 
 <style scoped>

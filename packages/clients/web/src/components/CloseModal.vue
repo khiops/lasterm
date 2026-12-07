@@ -16,7 +16,7 @@
 					<button
 						class="close-x"
 						type="button"
-						aria-label="Cancel"
+						:aria-label="t(dialogActions.cancel)"
 						:disabled="busy"
 						@click="onCancel"
 					>
@@ -25,27 +25,26 @@
 				</div>
 
 				<p v-if="storeUpdate" id="store-update-close-description" class="close-message">
-					Lasterm will open the Microsoft Store and ask to quit. Save your work first.
-					Local terminals can end and file transfers can stop.
+					{{ t(closeDialogMessages.updateBody) }}
 				</p>
 				<p v-else class="close-message">
-					Choose whether Lasterm keeps running in the tray or stops the local hub.
+					{{ t(closeDialogMessages.body) }}
 				</p>
 
 				<label v-if="!storeUpdate" class="remember-row">
 					<input v-model="remember" type="checkbox" :disabled="busy" />
-					<span>Remember this choice</span>
+					<span>{{ t(closeDialogMessages.remember) }}</span>
 				</label>
 
 				<div class="close-actions">
 					<button ref="cancelButton" class="btn btn-secondary" type="button" :disabled="busy" @click="onCancel">
-						Cancel
+						{{ t(dialogActions.cancel) }}
 					</button>
 					<button v-if="!storeUpdate" class="btn btn-secondary" type="button" :disabled="busy" @click="select('tray')">
-						Minimize to tray
+						{{ t(closeDialogMessages.minimize) }}
 					</button>
 					<button class="btn btn-danger" type="button" :disabled="busy" @click="select('quit')">
-						{{ storeUpdate ? (busy ? "Opening Store…" : "Open Store and quit") : "Quit completely" }}
+						{{ t(storeUpdate ? (busy ? closeDialogMessages.openingStore : closeDialogMessages.openStoreAndQuit) : closeDialogMessages.quit) }}
 					</button>
 				</div>
 			</div>
@@ -56,6 +55,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { closeDialogMessages, dialogActions } from "../i18n/dialog-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 export type CloseModalAction = "quit" | "tray";
 
@@ -74,7 +76,11 @@ const emit = defineEmits<{
 const remember = defineModel<boolean>("remember", { default: false });
 const root = ref<HTMLElement | null>(null);
 const cancelButton = ref<HTMLButtonElement | null>(null);
-const title = computed(() => (props.storeUpdate ? "Close Lasterm to update?" : "Close Lasterm"));
+const language = useDisplayLanguageStore();
+function t(value: LocalizedMessage): string {
+	return message(language.locale, value);
+}
+const title = computed(() => t(props.storeUpdate ? closeDialogMessages.updateTitle : closeDialogMessages.title));
 const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root,

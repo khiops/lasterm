@@ -19,6 +19,8 @@ import {
 	TRANSFER_PANEL_WIDTH_MIN,
 	type TransferOnConflict,
 } from "@lasterm/shared";
+import { filesMetadataMessages } from "../i18n/files-metadata-messages.js";
+import { message } from "../i18n/messages.js";
 
 /** The panel's element id, which each pane's folder button controls (`aria-controls`). */
 export const FILES_PANEL_ID = "files-panel";
@@ -461,8 +463,10 @@ export function isFolderEntry(entry: FileEntryView): boolean {
 	return entry.kind === "directory" || (entry.kind === "symlink" && entry.linkKind === "directory");
 }
 
+const sizeFormatters = new Map<string, Intl.NumberFormat>();
+
 /** A size as the list shows it: "812 B", "4 KB", "2.1 MB"; "" when the host did not say. */
-export function formatSize(bytes: number | null): string {
+export function formatSize(bytes: number | null, formatLocale = "en-US"): string {
 	if (bytes === null) return "";
 	if (bytes < 1024) return `${bytes} B`;
 	const units = ["KB", "MB", "GB", "TB"];
@@ -472,19 +476,24 @@ export function formatSize(bytes: number | null): string {
 		value /= 1024;
 		unit++;
 	}
-	const shown = value >= 10 ? Math.round(value).toString() : value.toFixed(1).replace(/\.0$/, "");
+	let formatter = sizeFormatters.get(formatLocale);
+	if (!formatter) {
+		formatter = new Intl.NumberFormat(formatLocale, { maximumFractionDigits: 1 });
+		sizeFormatters.set(formatLocale, formatter);
+	}
+	const shown = formatter.format(value >= 10 ? Math.round(value) : value);
 	return `${shown} ${units[unit]}`;
 }
 
 /** When an entry was modified, as the list shows it: the time today, else the day, with the year when not this one. */
-export function formatModified(iso: string | null, now: Date): string {
+export function formatModified(iso: string | null, now: Date, formatLocale?: string): string {
 	if (iso === null) return "";
 	const at = new Date(iso);
 	if (Number.isNaN(at.getTime())) return "";
 	if (at.toDateString() === now.toDateString()) {
-		return at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+		return at.toLocaleTimeString(formatLocale, { hour: "2-digit", minute: "2-digit" });
 	}
-	return at.toLocaleDateString(undefined, {
+	return at.toLocaleDateString(formatLocale, {
 		month: "short",
 		day: "numeric",
 		...(at.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
@@ -495,7 +504,12 @@ export function formatModified(iso: string | null, now: Date): string {
  * What a screen reader says of a row: "folder src", "file notes.md, 4 KB, modified Oct 30,
  * permissions -rw-r--r--".
  */
-export function entryLabel(entry: FileEntryView, now: Date): string {
+export function entryLabel(
+	entry: FileEntryView,
+	now: Date,
+	display?: { locale: string; formatLocale: string },
+): string {
+	const locale = display?.locale ?? "en-US";
 	const what = isFolderEntry(entry)
 		? "folder"
 		: entry.kind === "symlink"
@@ -503,21 +517,27 @@ export function entryLabel(entry: FileEntryView, now: Date): string {
 			: entry.kind === "file"
 				? "file"
 				: "item";
-	const size = isFolderEntry(entry) ? "" : formatSize(entry.size);
-	const modified = formatModified(entry.mtime, now);
+	const size = isFolderEntry(entry) ? "" : formatSize(entry.size, display?.formatLocale);
+	const modified = formatModified(entry.mtime, now, display?.formatLocale);
 	const mode = formatMode(entry.mode);
 	const attributes = formatAttributes(entry.attributes);
 	return [
-		`${what} ${entry.name}`,
+		message(locale, filesMetadataMessages[what], { name: entry.name }),
 		...(size !== "" ? [size] : []),
-		...(modified !== "" ? [`modified ${modified}`] : []),
+		...(modified !== ""
+			? [message(locale, filesMetadataMessages.modified, { value: modified })]
+			: []),
 		...(mode !== ""
-			? [`permissions ${mode}`]
+			? [message(locale, filesMetadataMessages.permissions, { value: mode })]
 			: attributes !== ""
-				? [`attributes ${attributes}`]
+				? [message(locale, filesMetadataMessages.attributes, { value: attributes })]
 				: []),
-		...(entry.owner !== null ? [`owner ${entry.owner}`] : []),
-		...(entry.group !== null ? [`group ${entry.group}`] : []),
+		...(entry.owner !== null
+			? [message(locale, filesMetadataMessages.owner, { value: entry.owner })]
+			: []),
+		...(entry.group !== null
+			? [message(locale, filesMetadataMessages.group, { value: entry.group })]
+			: []),
 	].join(", ");
 }
 

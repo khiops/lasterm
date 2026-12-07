@@ -7,6 +7,7 @@ mod channel;
 mod display_language;
 mod downloads;
 pub mod hub_log;
+mod native_messages;
 mod open_folder;
 mod store_updates;
 pub mod tls_identity;
@@ -16,6 +17,7 @@ pub mod window_material;
 mod windows_clipboard;
 use base64::Engine;
 use futures_util::{Sink, SinkExt, StreamExt};
+use native_messages as messages;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
     RawWindowHandle, WindowHandle,
@@ -2264,25 +2266,9 @@ where
     DesktopRaiseListener { stop }
 }
 
-#[cfg(dev)]
-fn show_desktop_instance_failure_then_exit(app: tauri::AppHandle, message: String) {
-    eprintln!("[lasterm] startup stopped: {message}");
-    app.dialog()
-        .message(message)
-        .title("Lasterm cannot start")
-        .kind(MessageDialogKind::Error)
-        .buttons(MessageDialogButtons::Ok)
-        .show(move |_| app.exit(1));
-}
-
-#[cfg(not(dev))]
-fn show_instance_failure_then_exit(app: tauri::AppHandle, message: String) {
-    show_startup_failure_then_exit(app, message);
-}
-
-#[cfg(dev)]
-fn show_instance_failure_then_exit(app: tauri::AppHandle, message: String) {
-    show_desktop_instance_failure_then_exit(app, message);
+fn native_locale<R: tauri::Runtime>(app: &impl Manager<R>) -> &'static str {
+    app.try_state::<display_language::DisplayLanguage>()
+        .map_or(messages::ENGLISH, |language| language.locale())
 }
 
 #[derive(Clone)]
@@ -5503,15 +5489,16 @@ fn quit_dialog_owner(app: &tauri::AppHandle, placement: DialogPlacement) -> Opti
     })
 }
 
-fn show_shutdown_error(app: &tauri::AppHandle, message: String) {
+fn show_shutdown_error(app: &tauri::AppHandle, context: messages::Message, diagnostic: String) {
     let app = app.clone();
     // Not on the main thread, which places the window first: a failed close
     // preference is reported from the window's close request, on that thread.
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindowIfShown);
+        let locale = native_locale(&app);
         app.dialog()
-            .message(message)
-            .title("Quit Failed")
+            .message(context.with(locale, diagnostic))
+            .title(messages::QUIT_FAILED.text(locale))
             .kind(MessageDialogKind::Error)
             .buttons(MessageDialogButtons::Ok)
             .owned_by(owner.as_ref())
@@ -5526,35 +5513,36 @@ fn show_shutdown_error(app: &tauri::AppHandle, message: String) {
 /// as a crash with no explanation. The main window is still hidden at that point,
 /// which leaves a dialog as the only surface, and the app exits when it is
 /// dismissed rather than continuing without a hub.
-#[cfg(not(dev))]
-fn show_startup_failure_then_exit(app: tauri::AppHandle, message: String) {
-    eprintln!("[lasterm] startup stopped: {message}");
+fn show_startup_failure_then_exit(
+    app: tauri::AppHandle,
+    context: messages::Message,
+    diagnostic: String,
+) {
+    eprintln!("[lasterm] startup stopped: {diagnostic}");
+    let locale = native_locale(&app);
     app.dialog()
-        .message(message)
-        .title("Lasterm cannot start")
+        .message(context.with(locale, diagnostic))
+        .title(messages::STARTUP_FAILED.text(locale))
         .kind(MessageDialogKind::Error)
         .buttons(MessageDialogButtons::Ok)
         .show(move |_| app.exit(1));
 }
 
-#[cfg(dev)]
-fn show_startup_failure_then_exit(app: tauri::AppHandle, message: String) {
-    show_desktop_instance_failure_then_exit(app, message);
-}
-
 fn show_quit_diagnostic_then_exit(app: tauri::AppHandle, diagnostic: String) {
     say_then_leave(
         app,
-        "Agent Stop Not Confirmed",
-        format!("The hub shut down, but the local agent was not confirmed stopped: {diagnostic}"),
+        messages::AGENT_STOP_UNCONFIRMED,
+        messages::AGENT_STOP_UNCONFIRMED_DETAILS,
+        diagnostic,
     );
 }
 
 fn show_unconfirmed_quit_then_exit(app: tauri::AppHandle, message: String) {
     say_then_leave(
         app,
-        "Quit Not Confirmed",
-        format!("Lasterm quits, but the hub was not confirmed stopped: {message}"),
+        messages::QUIT_UNCONFIRMED,
+        messages::QUIT_UNCONFIRMED_DETAILS,
+        message,
     );
 }
 
@@ -5565,20 +5553,29 @@ fn show_unconfirmed_quit_then_exit(app: tauri::AppHandle, message: String) {
 /// end in no dialog and no exit. So the main thread is asked first, to place
 /// the window for the dialog (#874), and one that does not answer gets no
 /// dialog: the reason goes to standard error, and the app leaves without it.
-fn say_then_leave(app: tauri::AppHandle, title: &'static str, message: String) {
+fn say_then_leave(
+    app: tauri::AppHandle,
+    title: messages::Message,
+    context: messages::Message,
+    diagnostic: String,
+) {
     std::thread::spawn(move || {
         let owner = match place_main_window_for_dialog(&app, DialogPlacement::OverWindowIfShown) {
             Ok(owner) => owner,
             Err(error) => {
-                eprintln!("[lasterm] {title}, and no dialog can say it ({error}): {message}");
+                eprintln!(
+                    "[lasterm] {}, and no dialog can say it ({error}): {diagnostic}",
+                    title.text(messages::ENGLISH)
+                );
                 finish_quit(&app);
                 return;
             }
         };
         let leaving = app.clone();
+        let locale = native_locale(&app);
         app.dialog()
-            .message(message)
-            .title(title)
+            .message(context.with(locale, diagnostic))
+            .title(title.text(locale))
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::Ok)
             .owned_by(owner.as_ref())
@@ -5587,37 +5584,50 @@ fn say_then_leave(app: tauri::AppHandle, title: &'static str, message: String) {
 }
 
 fn present_native_quit_consent(app: tauri::AppHandle, others: Option<usize>) {
-    let subject = match others {
-        Some(1) => "1 other client".to_string(),
-        Some(others) => format!("{others} other clients"),
-        None => "other connected clients (the hub did not provide a count)".to_string(),
-    };
     // On the thread that read the hub's answer, never the main thread.
     let owner = quit_dialog_owner(&app, DialogPlacement::OverWindow);
-    let confirmed = app
-        .dialog()
-        .message(format!("{subject} are connected. Quit Lasterm anyway?"))
-        .title("Other Clients Connected")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Quit anyway".to_string(),
-            "Cancel".to_string(),
-        ))
-        .owned_by(owner.as_ref())
-        .blocking_show();
-    if confirmed {
-        let action = quit_coordinator()
-            .lock()
-            .expect("quit coordinator lock poisoned")
-            .resolve_native_consent(true);
-        apply_quit_action(app, action);
-    } else {
-        let action = quit_coordinator()
-            .lock()
-            .expect("quit coordinator lock poisoned")
-            .resolve_native_consent(false);
-        apply_quit_action(app, action);
+    let locale = native_locale(&app);
+    let text = match others {
+        Some(1) => messages::OTHER_CLIENT_ONE.with(locale, 1),
+        Some(count) => messages::OTHER_CLIENTS.with(locale, count),
+        None => messages::OTHER_CLIENTS_UNKNOWN.text(locale).to_owned(),
+    };
+    let confirmed = confirm_native_prompt(
+        app.dialog()
+            .message(text)
+            .title(messages::OTHER_CLIENTS_TITLE.text(locale))
+            .kind(MessageDialogKind::Warning)
+            .owned_by(owner.as_ref()),
+        messages::consent_labels(locale, [messages::QUIT_ANYWAY, messages::CANCEL]),
+    );
+    let action = quit_coordinator()
+        .lock()
+        .expect("quit coordinator lock poisoned")
+        .resolve_native_consent(confirmed);
+    apply_quit_action(app, action);
+}
+
+fn confirm_native_prompt(builder: MessageDialogBuilder<tauri::Wry>, labels: [&str; 2]) -> bool {
+    let [affirmative, cancel] = labels;
+    if !messages::distinct(&labels) {
+        return false;
     }
+    let result = builder
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            affirmative.to_owned(),
+            cancel.to_owned(),
+        ))
+        .blocking_show_with_result();
+    native_prompt_confirmed(labels, &result)
+}
+
+fn native_prompt_confirmed(labels: [&str; 2], result: &MessageDialogResult) -> bool {
+    messages::distinct(&labels)
+        && match result {
+            MessageDialogResult::Custom(label) => label == labels[0],
+            MessageDialogResult::Ok | MessageDialogResult::Yes => true,
+            MessageDialogResult::No | MessageDialogResult::Cancel => false,
+        }
 }
 
 fn apply_quit_action(app: tauri::AppHandle, action: QuitAction) {
@@ -5652,7 +5662,9 @@ fn apply_quit_action(app: tauri::AppHandle, action: QuitAction) {
             show_quit_diagnostic_then_exit(app, diagnostic)
         }
         QuitAction::ExitUnconfirmed(message) => show_unconfirmed_quit_then_exit(app, message),
-        QuitAction::Failed(message) => show_shutdown_error(&app, message),
+        QuitAction::Failed(message) => {
+            show_shutdown_error(&app, messages::QUIT_FAILED_DETAILS, message);
+        }
         QuitAction::Ignore => {}
     }
 }
@@ -5828,17 +5840,15 @@ fn hide_main_window(app: &tauri::AppHandle) {
 fn present_native_window_close_choice(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindow);
-        let confirmed = app
-            .dialog()
-            .message("Quit Lasterm completely?")
-            .title("Quit Lasterm")
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                "Quit completely".to_string(),
-                "Keep running".to_string(),
-            ))
-            .owned_by(owner.as_ref())
-            .blocking_show();
+        let locale = native_locale(&app);
+        let confirmed = confirm_native_prompt(
+            app.dialog()
+                .message(messages::QUIT_CLOSE_QUESTION.text(locale))
+                .title(messages::QUIT_TITLE.text(locale))
+                .kind(MessageDialogKind::Warning)
+                .owned_by(owner.as_ref()),
+            messages::consent_labels(locale, [messages::QUIT_COMPLETELY, messages::KEEP_RUNNING]),
+        );
         if confirmed {
             request_app_quit(app);
         }
@@ -5887,10 +5897,7 @@ fn handle_native_window_close(app: tauri::AppHandle) {
             request_app_quit(app);
         }
         Ok(CloseBehavior::Ask) => begin_window_close_presentation(app),
-        Err(message) => show_shutdown_error(
-            &app,
-            format!("Close preference could not be loaded: {message}"),
-        ),
+        Err(message) => show_shutdown_error(&app, messages::CLOSE_PREFERENCE_FAILED, message),
     }
 }
 
@@ -5964,7 +5971,7 @@ fn cancel_desktop_close(attempt_id: u64) {
 #[derive(Default)]
 struct UploadsShell {
     gate: uploads::QuitGate,
-    tray_text: uploads::TrayTextThrottle,
+    tray_text: uploads::TrayTextThrottle<uploads::TrayTransferStatus>,
 }
 
 static UPLOADS_SHELL: OnceLock<Mutex<UploadsShell>> = OnceLock::new();
@@ -6045,7 +6052,11 @@ fn carry_out_uploads_step(app: &tauri::AppHandle, step: Step) {
 fn ask_about_uploads(app: tauri::AppHandle, ending: Ending, in_progress: u32) {
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindow);
-        let question = uploads::question(ending, in_progress);
+        let question = uploads::question(ending, in_progress, native_locale(&app));
+        if !question.has_distinct_actions() {
+            update_uploads(&app, |gate| gate.answer(Answer::Cancel));
+            return;
+        }
         let result = app
             .dialog()
             .message(question.message.clone())
@@ -6066,6 +6077,9 @@ fn ask_about_uploads(app: tauri::AppHandle, ending: Ending, in_progress: u32) {
 /// The answer a closed question gives. The first button, Quit and resume later,
 /// is the default; Esc and the close box are Cancel.
 fn uploads_answer(question: &uploads::Question, result: &MessageDialogResult) -> Answer {
+    if !question.has_distinct_actions() {
+        return Answer::Cancel;
+    }
     match result {
         MessageDialogResult::Custom(label) => uploads::answer_for_label(question, label),
         // A dialog that reports its three buttons by place rather than label.
@@ -6085,17 +6099,22 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
     }
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindowIfShown);
-        let show = app
-            .dialog()
-            .message(uploads::waiting_notice(waiting))
-            .title(channel::product_name())
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                show_label(channel::build_channel()),
-                "Later".to_string(),
-            ))
-            .owned_by(owner.as_ref())
-            .blocking_show();
+        let locale = native_locale(&app);
+        let channel = channel::build_channel();
+        let mut label = show_label(channel, locale);
+        let mut later = messages::LATER.text(locale);
+        if !messages::distinct(&[&label, later]) {
+            label = show_label(channel, messages::ENGLISH);
+            later = messages::LATER.text(messages::ENGLISH);
+        }
+        let show = confirm_native_prompt(
+            app.dialog()
+                .message(uploads::waiting_notice(waiting, locale))
+                .title(channel.product_name())
+                .kind(MessageDialogKind::Info)
+                .owned_by(owner.as_ref()),
+            [&label, later],
+        );
         UPLOADS_NOTICE_SHOWN.store(false, Ordering::SeqCst);
         if show {
             if let Err(error) = raise_main_window(app) {
@@ -6112,8 +6131,8 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
 fn refresh_uploads_tray(app: &tauri::AppHandle, pending_changed: bool) {
     let step = {
         let mut shell = uploads_shell();
-        let text = uploads::tray_text(&shell.gate.uploads(), shell.gate.pending());
-        shell.tray_text.offer(text, Instant::now())
+        let status = uploads::TrayTransferStatus::new(shell.gate.uploads(), shell.gate.pending());
+        shell.tray_text.offer(status, Instant::now())
     };
     follow_tray_text_step(app, step, pending_changed);
 }
@@ -6140,14 +6159,14 @@ fn follow_tray_text_step(app: &tauri::AppHandle, step: TrayTextStep, pending_cha
 /// Bring the tray to the shell's state, on the main thread, where the tray
 /// lives. It reads that state there rather than carrying it, so tasks queued
 /// out of order still leave the latest.
-fn sync_uploads_tray(app: &tauri::AppHandle) {
+fn sync_uploads_tray<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if !TRAY_AVAILABLE.load(Ordering::Relaxed) {
         return;
     }
     let main_app = app.clone();
     if let Err(error) = app.run_on_main_thread(move || {
         if let Some(tray) = main_app.try_state::<UploadsTray>() {
-            tray.sync();
+            tray.sync(native_locale(&main_app));
         }
     }) {
         eprintln!("[lasterm] WARN: cannot update the tray for the uploads: {error}");
@@ -6155,8 +6174,8 @@ fn sync_uploads_tray(app: &tauri::AppHandle) {
 }
 
 /// The tray's show item: "Show Lasterm", or "Show Lasterm Dev" (#1084).
-fn show_label(channel: channel::Channel) -> String {
-    format!("Show {}", channel.product_name())
+fn show_label(channel: channel::Channel, locale: &str) -> String {
+    messages::SHOW.with(locale, channel.product_name())
 }
 
 /// The Tauri context, with this build's identity (build.rs merged it in).
@@ -6172,32 +6191,48 @@ struct UploadsTray {
     menu: Menu<tauri::Wry>,
     status: MenuItem<tauri::Wry>,
     cancel: MenuItem<tauri::Wry>,
+    show: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
     separator: PredefinedMenuItem<tauri::Wry>,
     /// What the tray shows; touched on the main thread only.
-    shown: Mutex<(String, TrayMenuTop)>,
+    shown: Mutex<(&'static str, String, TrayMenuTop)>,
 }
 
 impl UploadsTray {
-    fn sync(&self) {
-        let (text, pending) = {
+    fn sync(&self, locale: &'static str) {
+        let (status, pending) = {
             let shell = uploads_shell();
-            (shell.tray_text.shown().to_string(), shell.gate.pending())
+            (*shell.tray_text.shown(), shell.gate.pending())
         };
+        let text = status.text(locale);
         let top = TrayMenuTop::for_state(&text, pending);
         let mut shown = self
             .shown
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if shown.0 != text {
+        let language_changed = shown.0 != locale;
+        if language_changed {
+            let _ = self
+                .show
+                .set_text(show_label(channel::build_channel(), locale));
+            let _ = self.quit.set_text(messages::QUIT.text(locale));
+            shown.0 = locale;
+        }
+        if shown.1 != text {
             if let Err(error) = self.tray.set_tooltip(Some(&text)) {
                 eprintln!("[lasterm] WARN: cannot set the tray's tooltip: {error}");
             }
             let _ = self.status.set_text(&text);
-            shown.0 = text;
+            shown.1 = text;
         }
-        if shown.1 != top {
-            self.lay_out(shown.1, top);
-            shown.1 = top;
+        if let Some(ending) = top.cancel.filter(|_| language_changed || shown.2 != top) {
+            let _ = self
+                .cancel
+                .set_text(uploads::cancel_pending_label(ending, locale));
+        }
+        if shown.2 != top {
+            self.lay_out(shown.2, top);
+            shown.2 = top;
         }
     }
 
@@ -6216,8 +6251,7 @@ impl UploadsTray {
             let _ = self.menu.insert(&self.status, at);
             at += 1;
         }
-        if let Some(ending) = to.cancel {
-            let _ = self.cancel.set_text(uploads::cancel_pending_label(ending));
+        if to.cancel.is_some() {
             let _ = self.menu.insert(&self.cancel, at);
             at += 1;
         }
@@ -6329,7 +6363,7 @@ async fn pick_download_target(
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     app.dialog()
         .file()
-        .set_title("Save download")
+        .set_title(messages::SAVE_DOWNLOAD.text(native_locale(&app)))
         .set_file_name(&name)
         .save_file(move |file_path| {
             let _ = tx.blocking_send(file_path);
@@ -6647,16 +6681,17 @@ async fn pick_and_read_agent_file(
     kind: String,
 ) -> Result<Option<PickedAgentFile>, String> {
     let kind = AgentFileKind::try_from(kind.as_str())?;
+    let locale = native_locale(&app);
     let mut dialog = app.dialog().file().set_can_create_directories(false);
 
     dialog = match kind {
         AgentFileKind::Binary => dialog
-            .set_title("Select agent binary")
-            .add_filter("All files", &["*"]),
+            .set_title(messages::SELECT_AGENT_BINARY.text(locale))
+            .add_filter(messages::ALL_FILES.text(locale), &["*"]),
         AgentFileKind::Manifest => dialog
-            .set_title("Select SHA256SUMS manifest")
-            .add_filter("SHA256SUMS manifests", &["txt"])
-            .add_filter("All files", &["*"]),
+            .set_title(messages::SELECT_MANIFEST.text(locale))
+            .add_filter(messages::MANIFEST_FILTER.text(locale), &["txt"])
+            .add_filter(messages::ALL_FILES.text(locale), &["*"]),
     };
 
     let (tx, mut rx) = tauri::async_runtime::channel(1);
@@ -7009,7 +7044,11 @@ fn setup_app(
             return Ok(());
         }
         Err(error) => {
-            show_instance_failure_then_exit(app.handle().clone(), error);
+            show_startup_failure_then_exit(
+                app.handle().clone(),
+                messages::STARTUP_INSTANCE_FAILED,
+                error,
+            );
             return Ok(());
         }
     };
@@ -7026,8 +7065,10 @@ fn setup_app(
     build_main_window(app.handle(), window_material::surface_for_host(&background))?;
 
     // System tray
-    let show = MenuItemBuilder::with_id("show", show_label(channel::build_channel())).build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+    let locale = native_locale(app);
+    let show = MenuItemBuilder::with_id("show", show_label(channel::build_channel(), locale))
+        .build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", messages::QUIT.text(locale)).build(app)?;
     let menu = MenuBuilder::new(app).items(&[&show, &quit]).build()?;
     // Added above those two only while uploads run (#837), so the menu is as it
     // was otherwise.
@@ -7036,7 +7077,7 @@ fn setup_app(
         .build(app)?;
     let cancel_uploads_quit_item = MenuItemBuilder::with_id(
         "cancel-quit-when-finished",
-        uploads::cancel_pending_label(Ending::Quit),
+        uploads::cancel_pending_label(Ending::Quit, locale),
     )
     .build(app)?;
     let uploads_separator = PredefinedMenuItem::separator(app)?;
@@ -7079,8 +7120,11 @@ fn setup_app(
                 menu,
                 status: uploads_status,
                 cancel: cancel_uploads_quit_item,
+                show,
+                quit,
                 separator: uploads_separator,
                 shown: Mutex::new((
+                    locale,
                     uploads::tray_text_idle().to_string(),
                     TrayMenuTop::default(),
                 )),
@@ -7100,7 +7144,11 @@ fn setup_app(
         match launch_hub(app.handle()) {
             Ok(port) => eprintln!("[lasterm] hub port resolved to {port}"),
             Err(message) => {
-                show_startup_failure_then_exit(app.handle().clone(), message);
+                show_startup_failure_then_exit(
+                    app.handle().clone(),
+                    messages::STARTUP_HUB_FAILED,
+                    message,
+                );
                 return Ok(());
             }
         }
@@ -7167,7 +7215,11 @@ fn setup_app(
     }
     match present_main_window_at_startup(main_window.as_ref()) {
         MainWindowStartupOutcome::Fatal(message) => {
-            show_startup_failure_then_exit(app.handle().clone(), message);
+            show_startup_failure_then_exit(
+                app.handle().clone(),
+                messages::STARTUP_WINDOW_FAILED,
+                message,
+            );
             return Ok(());
         }
         MainWindowStartupOutcome::Shown {
@@ -7209,7 +7261,11 @@ fn setup_app(
         match start_desktop_raise_listener(app.handle().clone(), &instance.endpoint) {
             Ok(listener) => Some(listener),
             Err(error) => {
-                show_instance_failure_then_exit(app.handle().clone(), error);
+                show_startup_failure_then_exit(
+                    app.handle().clone(),
+                    messages::STARTUP_INSTANCE_FAILED,
+                    error,
+                );
                 return Ok(());
             }
         };
@@ -7296,6 +7352,7 @@ pub fn run() {
                 get_close_behavior,
                 set_close_behavior,
                 display_language::get_display_language,
+                display_language::reconcile_display_language,
                 display_language::save_display_language,
                 set_shutdown_caller_client_id,
                 acknowledge_desktop_close,
@@ -7897,7 +7954,7 @@ mod tests {
     /// however the dialog reports it, and closing it any other way cancels.
     #[test]
     fn the_uploads_question_reads_each_button() {
-        let question = uploads::question(Ending::Quit, 2);
+        let question = uploads::question(Ending::Quit, 2, messages::ENGLISH);
         let custom = |label: &str| MessageDialogResult::Custom(label.to_string());
         assert_eq!(
             uploads_answer(&question, &custom("Quit and resume later")),
@@ -7920,6 +7977,54 @@ mod tests {
             uploads_answer(&question, &MessageDialogResult::Cancel),
             Answer::Cancel
         );
+
+        let german = uploads::question(Ending::Quit, 2, "de");
+        let french = uploads::question(Ending::Quit, 2, "fr");
+        assert_eq!(
+            uploads_answer(&german, &custom("Beenden und später fortsetzen")),
+            Answer::ResumeLater
+        );
+        assert_eq!(
+            uploads_answer(&german, &custom("Nach Abschluss beenden")),
+            Answer::WhenFinished
+        );
+        assert_eq!(
+            uploads_answer(&german, &custom("Abbrechen")),
+            Answer::Cancel
+        );
+        assert_eq!(
+            uploads_answer(&french, &custom("Beenden und später fortsetzen")),
+            Answer::Cancel
+        );
+        let ambiguous = uploads::Question {
+            cancel: german.resume_later,
+            ..german
+        };
+        assert_eq!(
+            uploads_answer(&ambiguous, &custom("Beenden und später fortsetzen")),
+            Answer::Cancel
+        );
+        assert_eq!(
+            uploads_answer(&ambiguous, &MessageDialogResult::Yes),
+            Answer::Cancel
+        );
+    }
+
+    #[test]
+    fn native_quit_consent_accepts_only_the_shown_affirmative_action() {
+        let german = messages::consent_labels("de", [messages::QUIT_ANYWAY, messages::CANCEL]);
+        let custom = |label: &str| MessageDialogResult::Custom(label.to_owned());
+        assert!(native_prompt_confirmed(german, &custom("Trotzdem beenden")));
+        assert!(!native_prompt_confirmed(german, &custom("Quit anyway")));
+        assert!(!native_prompt_confirmed(german, &custom("Abbrechen")));
+        assert!(!native_prompt_confirmed(
+            german,
+            &MessageDialogResult::Cancel
+        ));
+        assert!(!native_prompt_confirmed(
+            ["Trotzdem beenden", "Trotzdem beenden"],
+            &custom("Trotzdem beenden"),
+        ));
     }
 
     struct TestWindowRaiseTarget {
@@ -10158,6 +10263,7 @@ mod tests {
             .manage(display_language::DisplayLanguage::load(Some(path.clone())))
             .invoke_handler(tauri::generate_handler![
                 display_language::get_display_language,
+                display_language::reconcile_display_language,
                 display_language::save_display_language,
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -10201,14 +10307,23 @@ mod tests {
         assert_eq!(ignored["state"], current);
         assert!(!path.exists());
 
-        let saved = invoke(
-            "save_display_language",
-            json!({"selection": {
-                "document": current["document"], "revision": current["revision"], "preference": "fr"
-            }}),
-        );
+        let pending = json!({"selection": {
+            "document": current["document"], "revision": current["revision"], "preference": "de"
+        }});
+        let retired = invoke("reconcile_display_language", pending.clone());
+        assert_eq!(retired["status"], "refused");
+        assert_eq!(retired["state"]["preference"], current["preference"]);
+        assert_eq!(retired["state"]["revision"], 1);
+        assert_eq!(invoke("save_display_language", pending), retired);
+        assert!(!path.exists());
+
+        let selection = json!({"selection": {
+            "document": current["document"], "revision": retired["state"]["revision"], "preference": "fr"
+        }});
+        let saved = invoke("save_display_language", selection.clone());
         assert_eq!(saved["status"], "saved");
         assert_eq!(saved["state"]["locale"], "fr");
+        assert_eq!(invoke("reconcile_display_language", selection), saved);
         let late_again = invoke("save_display_language", from_old_document);
         assert_eq!(late_again["status"], "superseded");
         assert_eq!(late_again["state"], saved["state"]);
@@ -11878,8 +11993,14 @@ mod tests {
     // AC14. Mutation: the show item left "Show Lasterm".
     #[test]
     fn the_tray_show_item_names_the_channels_product() {
-        assert_eq!(show_label(channel::Channel::Release), "Show Lasterm");
-        assert_eq!(show_label(channel::Channel::Dev), "Show Lasterm Dev");
+        assert_eq!(
+            show_label(channel::Channel::Release, messages::ENGLISH),
+            "Show Lasterm"
+        );
+        assert_eq!(
+            show_label(channel::Channel::Dev, messages::ENGLISH),
+            "Show Lasterm Dev"
+        );
     }
 
     // AC11, the compiled identity. Mutation: the identity merged only by

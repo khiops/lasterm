@@ -30,6 +30,12 @@
 
   <Resources>
     <Resource Language="en-us" />
+    <Resource Language="fr" />
+    <Resource Language="es" />
+    <Resource Language="de" />
+    <Resource Language="pt-BR" />
+    <Resource Language="zh-Hans" />
+    <Resource Language="ja" />
   </Resources>
 
   <Applications>

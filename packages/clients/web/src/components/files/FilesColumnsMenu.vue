@@ -3,7 +3,7 @@
 		ref="menu"
 		class="files-menu"
 		role="menu"
-		aria-label="Columns"
+		:aria-label="message(language.locale, filesBrowserMessages.columns)"
 		data-own-escape
 		:style="{ left: `${x}px`, top: `${y}px` }"
 		@keydown="onKeydown"
@@ -21,21 +21,23 @@
 			@click="emit('toggle', column)"
 		>
 			<span class="files-menu__check" aria-hidden="true">{{ chosen.includes(column) ? "✓" : "" }}</span>
-			{{ FILES_COLUMN_LABELS[column] }}
+			{{ message(language.locale, filesColumnMessages[column]) }}
 		</button>
 		<hr class="files-menu__rule" />
 		<button type="button" class="files-menu__item" role="menuitem" tabindex="-1" @click="emit('reset')">
 			<span class="files-menu__check" aria-hidden="true" />
-			Reset columns
+			{{ message(language.locale, filesBrowserMessages.resetColumns) }}
 		</button>
-		<p class="files-menu__note">A narrow panel shows fewer.</p>
+		<p class="files-menu__note">{{ message(language.locale, filesBrowserMessages.narrowPanel) }}</p>
 	</div>
 </template>
 
 <script setup lang="ts">
 import { FILES_COLUMNS, type FilesColumn } from "@lasterm/shared";
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
-import { FILES_COLUMN_LABELS } from "../../utils/files-panel.js";
+import { filesBrowserMessages, filesColumnMessages } from "../../i18n/files-browser-messages.js";
+import { message } from "../../i18n/messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 
 /**
  * The columns the files list shows (#1209): one checkbox per column after Name, and Reset. It
@@ -50,6 +52,7 @@ const emit = defineEmits<{
 	(e: "close", refocus: boolean): void;
 }>();
 
+const language = useDisplayLanguageStore();
 const menu = ref<HTMLElement | null>(null);
 
 function items(): HTMLElement[] {

@@ -19,7 +19,7 @@
 				role="alert"
 				:title="hostsStore.error"
 			>
-				<span>Hosts not loaded</span>
+				<span>{{ t('hostsNotLoaded') }}</span>
 				<span class="visually-hidden">{{ hostsStore.error }}</span>
 				<button
 					type="button"
@@ -27,7 +27,7 @@
 					:disabled="hostsStore.loading"
 					@click="void hostsStore.fetchHosts()"
 				>
-					Retry
+					{{ t('retry') }}
 				</button>
 			</div>
 
@@ -105,7 +105,7 @@
 						<span
 							v-if="notificationStore.getBellCountForHost(host.id) > 0"
 							class="host-bell-badge"
-						>{{ notificationStore.getBellCountForHost(host.id) }}</span>
+						>{{ formatCount(notificationStore.getBellCountForHost(host.id)) }}</span>
 						<!-- Where a dropped badge lands: before this one, in reading order. -->
 						<span
 							v-if="dropTargetHostId === host.id"
@@ -119,7 +119,7 @@
 					v-else-if="row.kind === 'group'"
 					class="group-header"
 					:class="{ 'drop-target': dropTargetGroup === row.section.id }"
-					:title="`${row.section.name} (${row.section.hosts.length} hosts)`"
+					:title="groupTitle(row.section)"
 					draggable="true"
 					@click="toggleGroup(row.section.id)"
 					@contextmenu.prevent="
@@ -146,7 +146,7 @@
 					<span
 						v-if="grid || row.section.collapsed"
 						class="group-count"
-					>{{ row.section.hosts.length }}</span>
+					>{{ formatCount(row.section.hosts.length) }}</span>
 					<span v-if="grid" class="group-hairline" aria-hidden="true"></span>
 				</div>
 
@@ -161,8 +161,8 @@
 					@drop.prevent="onGroupHeaderDrop($event, null)"
 				>
 					<span v-if="grid" class="group-hairline" aria-hidden="true"></span>
-					<span class="group-label">Ungrouped</span>
-					<span v-if="grid" class="group-count">{{ row.section.hosts.length }}</span>
+					<span class="group-label">{{ t('ungrouped') }}</span>
+					<span v-if="grid" class="group-count">{{ formatCount(row.section.hosts.length) }}</span>
 					<span v-if="grid" class="group-hairline" aria-hidden="true"></span>
 				</div>
 
@@ -171,11 +171,11 @@
 				<div
 					v-else-if="row.kind === 'unknown-group'"
 					class="group-header unknown-group-header"
-					:title="UNKNOWN_GROUP_TOOLTIP"
+					:title="t('unknownGroupDetails')"
 				>
 					<span v-if="grid" class="group-hairline" aria-hidden="true"></span>
-					<span class="group-label">Unknown group</span>
-					<span v-if="grid" class="group-count">{{ row.section.hosts.length }}</span>
+					<span class="group-label">{{ t('unknownGroup') }}</span>
+					<span v-if="grid" class="group-count">{{ formatCount(row.section.hosts.length) }}</span>
 					<span v-if="grid" class="group-hairline" aria-hidden="true"></span>
 				</div>
 
@@ -194,8 +194,8 @@
 					<button
 						v-if="action === 'palette'"
 						class="rail-icon-btn"
-						:title="PALETTE_TOOLTIP"
-						aria-label="Open command palette"
+						:title="t('palette', { shortcut: shortcutLabel('palette.open') })"
+						:aria-label="t('openPalette')"
 						@click="$emit('toggle-palette')"
 					>
 						<svg
@@ -215,8 +215,8 @@
 					<button
 						v-else-if="action === 'recordings'"
 						class="rail-icon-btn rail-rec-btn"
-						:title="recordingsFull ? 'Recordings: full' : `Recordings: ${recordingCount} waiting`"
-						:aria-label="recordingsFull ? 'Recordings, full' : `Recordings, ${recordingCount} waiting`"
+						:title="recordingsFull ? t('recordingsFull') : t('recordingsWaiting', { count: formatCount(recordingCount) })"
+						:aria-label="recordingsFull ? t('recordingsFullAccessible') : t('recordingsWaitingAccessible', { count: formatCount(recordingCount) })"
 						@click="$emit('open-recordings')"
 					>
 						<svg
@@ -233,14 +233,14 @@
 							<circle cx="12" cy="12" r="3.5" fill="currentColor" />
 						</svg>
 						<span class="rail-rec-badge" :class="{ 'rail-rec-badge--full': recordingsFull }">{{
-							recordingsFull ? "full" : recordingCount
+							recordingsFull ? t('full') : formatCount(recordingCount)
 						}}</span>
 					</button>
 					<button
 						v-else-if="action === 'settings'"
 						class="rail-icon-btn"
-						:title="SETTINGS_TOOLTIP"
-						aria-label="Open settings panel"
+						:title="t('settings', { shortcut: shortcutLabel('settings.open') })"
+						:aria-label="t('openSettings')"
 						@click="$emit('toggle-settings')"
 					>
 						<svg
@@ -260,8 +260,8 @@
 					<button
 						v-else
 						class="add-host-btn"
-						title="Add host"
-						aria-label="Add new host"
+						:title="t('addHost')"
+						:aria-label="t('addNewHost')"
 						@click="$emit('add-host')"
 					>
 						<span class="add-icon">+</span>
@@ -274,12 +274,15 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { hostRailMessages } from "../i18n/host-rail-messages.js";
+import { message } from "../i18n/messages.js";
 import { shortcutLabel } from "../utils/app-shortcuts.js";
 import { gridMove } from "../utils/focus-zones.js";
 import { toastRefusal } from "../utils/hub-answer.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { readableForeground } from "../stores/theme.js";
 import {
 	useHostGroups,
@@ -330,7 +333,27 @@ const emit = defineEmits<{
 const hostsStore = useHostsStore();
 const notificationStore = useNotificationStore();
 const channelsStore = useChannelsStore();
+const language = useDisplayLanguageStore();
 const { sections, localHost, toggleGroup, reorderGroups } = useHostGroups();
+
+function t(key: keyof typeof hostRailMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, hostRailMessages[key], parameters);
+}
+
+const countFormatter = computed(() => new Intl.NumberFormat(language.formatLocale));
+const hostPlural = computed(() => new Intl.PluralRules(language.locale));
+
+function formatCount(count: number): string {
+	return countFormatter.value.format(count);
+}
+
+function groupTitle(section: HostGroupSection): string {
+	const count = section.hosts.length;
+	return t(hostPlural.value.select(count) === "one" ? "hostsOne" : "hostsOther", {
+		name: section.name,
+		count: formatCount(count),
+	});
+}
 
 const grid = computed(() => props.columns > 1);
 
@@ -358,9 +381,6 @@ type RailRow =
 	| { kind: "unknown-group"; key: string; section: UnknownGroupSection }
 	| { kind: "ungrouped"; key: string; section: UngroupedSection }
 	| { kind: "separator"; key: string };
-
-const UNKNOWN_GROUP_TOOLTIP =
-	"Hosts in a group this window could not load. The hub still has them in it.";
 
 const rows = computed<RailRow[]>(() => {
 	const result: RailRow[] = [];
@@ -440,9 +460,6 @@ function onBadgesFocusOut(event: FocusEvent): void {
 
 const FOOTER_ACTIONS = ["palette", "settings", "add-host"] as const;
 
-// The footer's shortcuts, from the table the window runs them from (#631, #637).
-const PALETTE_TOOLTIP = `Command palette (${shortcutLabel("palette.open")})`;
-const SETTINGS_TOOLTIP = `Settings (${shortcutLabel("settings.open")})`;
 const footerRows = computed(() =>
 	chunkIntoRows(
 		// Shown while one waits, and while the space is full (a discard still
@@ -471,7 +488,7 @@ function agentIsOlder(hostId: string): boolean {
 function olderAgentHint(hostId: string): string {
 	const outdated = hostsStore.getOutdatedAgent(hostId);
 	if (outdated === null) return "";
-	return `Served by agent ${outdated.running}; this hub carries ${outdated.expected}. It is replaced as soon as none of this hub's terminals runs on it, unless other hubs hold terminals there.`;
+	return t("olderAgent", { running: outdated.running, expected: outdated.expected });
 }
 
 const dragHostId = ref<string | null>(null);
@@ -503,15 +520,22 @@ watch(
 	{ deep: false },
 );
 
-/** Format elapsed ms into human-readable duration string. */
+const durationFormats = computed(() => ({
+	hour: new Intl.NumberFormat(language.formatLocale, { style: "unit", unit: "hour", unitDisplay: "narrow" }),
+	minute: new Intl.NumberFormat(language.formatLocale, { style: "unit", unit: "minute", unitDisplay: "narrow" }),
+	second: new Intl.NumberFormat(language.formatLocale, { style: "unit", unit: "second", unitDisplay: "narrow" }),
+}));
+
+/** Format the two most significant elapsed units at most. */
 function formatDuration(ms: number): string {
 	const totalSeconds = Math.floor(ms / 1000);
 	const hours = Math.floor(totalSeconds / 3600);
 	const minutes = Math.floor((totalSeconds % 3600) / 60);
 	const seconds = totalSeconds % 60;
-	if (hours > 0) return `${hours}h ${minutes}m`;
-	if (minutes > 0) return `${minutes}m ${seconds}s`;
-	return `${seconds}s`;
+	const format = durationFormats.value;
+	if (hours > 0) return `${format.hour.format(hours)} ${format.minute.format(minutes)}`;
+	if (minutes > 0) return `${format.minute.format(minutes)} ${format.second.format(seconds)}`;
+	return format.second.format(seconds);
 }
 
 /** Count active (non-dead) channels for a host using the persistent channelHostMap. */
@@ -532,30 +556,27 @@ function getTooltip(host: Host): string {
 			`${host.sshUser ?? ""}@${host.sshHost}:${host.sshPort ?? 22}`,
 		);
 	const groupName = hostsStore.getHostGroupName(host);
-	if (groupName !== null) parts.push(`Group: ${groupName}`);
+	if (groupName !== null) parts.push(t("group", { name: groupName }));
 	// Offline on purpose: said, since its dot is only hollow (#648).
-	if (hostsStore.getHostStatus(host.id) === "disconnected") parts.push("Disconnected");
+	if (hostsStore.getHostStatus(host.id) === "disconnected") parts.push(t("disconnected"));
 	// A note, not an error: the agent went over the SSH command channel (#722).
-	if (hostsStore.isSftpUnavailable(host.id)) parts.push("No SFTP: agent sent over SSH commands");
+	if (hostsStore.isSftpUnavailable(host.id)) parts.push(t("noSftp"));
 	// Its SSH server refuses socket forwarding (#765): the agent is reached
 	// through a relay instead (#755).
 	if (hostsStore.isSocketForwardingRefused(host.id))
-		parts.push("Socket forwarding refused: agent reached through a relay");
+		parts.push(t("forwardingRefused"));
 	// A Windows host whose SSH session lets nothing outlive it (#755).
 	const unavailable = hostsStore.remoteDaemonUnavailable(host.id);
-	if (unavailable !== null)
-		parts.push(
-			`This host does not let Lasterm keep its agent running (${unavailable}); its terminals run over the connection and end with it.`,
-		);
+	if (unavailable !== null) parts.push(t("daemonUnavailable", { reason: unavailable }));
 
 	// Channel count
 	const channelCount = getChannelCount(host.id);
-	parts.push(`Channels: ${channelCount}`);
+	parts.push(t("channels", { count: formatCount(channelCount) }));
 
 	// Connection duration (only when live)
 	const connectedAt = connectedAtMap.value.get(host.id);
 	if (connectedAt !== undefined) {
-		parts.push(`Connected: ${formatDuration(Date.now() - connectedAt)}`);
+		parts.push(t("connected", { duration: formatDuration(Date.now() - connectedAt) }));
 	}
 
 	return parts.join("\n");

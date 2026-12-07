@@ -1,5 +1,5 @@
 <template>
-	<div ref="tablistEl" class="scope-tabs" role="tablist" aria-label="Settings scope" @keydown="onKeydown">
+	<div ref="tablistEl" class="scope-tabs" role="tablist" :aria-label="message(language.locale, settingsNavigationMessages.scope)" @keydown="onKeydown">
 		<button
 			role="tab"
 			class="scope-tab"
@@ -9,7 +9,7 @@
 			:tabindex="modelValue === 'global' ? 0 : -1"
 			@click="emit('update:modelValue', 'global')"
 		>
-			Global
+			{{ message(language.locale, settingsNavigationMessages.global) }}
 		</button>
 		<button
 			v-if="showHost"
@@ -21,7 +21,7 @@
 			:tabindex="modelValue === 'host' ? 0 : -1"
 			@click="emit('update:modelValue', 'host')"
 		>
-			Host: {{ hostName ?? "—" }}
+			{{ message(language.locale, settingsNavigationMessages.host, { name: hostName ?? "—" }) }}
 		</button>
 		<button
 			v-if="showChannel"
@@ -33,13 +33,16 @@
 			:tabindex="modelValue === 'channel' ? 0 : -1"
 			@click="emit('update:modelValue', 'channel')"
 		>
-			Channel: {{ channelName ?? "—" }}
+			{{ message(language.locale, settingsNavigationMessages.channel, { name: channelName ?? "—" }) }}
 		</button>
 	</div>
 </template>
 
 <script setup lang="ts">
 import { nextTick, ref } from "vue";
+import { message } from "../../i18n/messages.js";
+import { settingsNavigationMessages } from "../../i18n/settings-navigation-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import type { Scope } from "../../stores/settings.js";
 import { listMove } from "../../utils/focus-zones.js";
 
@@ -55,6 +58,7 @@ const emit = defineEmits<{
 	"update:modelValue": [value: Scope];
 }>();
 
+const language = useDisplayLanguageStore();
 const tablistEl = ref<HTMLElement | null>(null);
 
 /**

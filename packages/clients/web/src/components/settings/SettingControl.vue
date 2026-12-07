@@ -26,6 +26,7 @@
 
 		<select
 			v-else-if="type === 'select'"
+			:id="controlId"
 			class="control-select"
 			:aria-labelledby="labelledBy"
 			:value="modelValue"
@@ -36,6 +37,7 @@
 				v-for="opt in options"
 				:key="String(opt.value)"
 				:disabled="opt.disabled"
+				:lang="opt.lang"
 				:value="opt.value"
 			>
 				{{ opt.label }}
@@ -113,7 +115,9 @@ import { SETTING_ROW_LABEL_ID } from "./settingRowLabel.js";
 const props = defineProps<{
 	modelValue: unknown;
 	type: "text" | "number" | "select" | "toggle" | "range" | "color" | "font";
-	options?: { disabled?: boolean; label: string; value: string | number }[];
+	options?: { disabled?: boolean; label: string; value: string | number; lang?: string }[];
+	controlId?: string;
+	confirmSelection?: boolean;
 	min?: number;
 	max?: number;
 	step?: number;
@@ -142,7 +146,9 @@ function onInput(event: Event): void {
 
 function onSelectChange(event: Event): void {
 	const target = event.target as HTMLSelectElement;
-	emit("update:modelValue", target.value);
+	const choice = target.value;
+	if (props.confirmSelection) target.value = String(props.modelValue ?? "");
+	emit("update:modelValue", choice);
 }
 
 function onToggleChange(event: Event): void {

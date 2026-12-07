@@ -1,31 +1,31 @@
+import type { settingsCategoryMessages } from "../../i18n/settings-navigation-messages.js";
 import type { Scope } from "../../stores/settings.js";
 
 export interface CategoryDef {
-	id: string;
-	label: string;
+	id: keyof typeof settingsCategoryMessages;
 	scopes: Scope[];
 	desktopOnly?: boolean;
 }
 
 export const ALL_CATEGORIES: CategoryDef[] = [
-	{ id: "appearance", label: "Appearance", scopes: ["global", "host", "channel"] },
-	{ id: "wallpaper", label: "Wallpaper", scopes: ["global", "host", "channel"] },
-	{ id: "terminal", label: "Terminal", scopes: ["global", "host", "channel"] },
-	{ id: "environment", label: "Environment", scopes: ["global", "host", "channel"] },
+	{ id: "appearance", scopes: ["global", "host", "channel"] },
+	{ id: "wallpaper", scopes: ["global", "host", "channel"] },
+	{ id: "terminal", scopes: ["global", "host", "channel"] },
+	{ id: "environment", scopes: ["global", "host", "channel"] },
 	// Only its experimental switch until that is on (#835).
-	{ id: "transfer", label: "File transfer", scopes: ["global", "host", "channel"] },
-	{ id: "tabs", label: "Tabs", scopes: ["global"] },
-	{ id: "confirmations", label: "Confirmations", scopes: ["global"] },
-	{ id: "channels", label: "Channels", scopes: ["global"] },
-	{ id: "panes", label: "Panes", scopes: ["global"] },
+	{ id: "transfer", scopes: ["global", "host", "channel"] },
+	{ id: "tabs", scopes: ["global"] },
+	{ id: "confirmations", scopes: ["global"] },
+	{ id: "channels", scopes: ["global"] },
+	{ id: "panes", scopes: ["global"] },
 	// Per host and per terminal it holds Scrollbar Markers alone (#614).
-	{ id: "search", label: "Search", scopes: ["global", "host", "channel"] },
-	{ id: "startup", label: "Startup", scopes: ["global"] },
-	{ id: "elevation", label: "Elevation", scopes: ["global"] },
-	{ id: "desktop", label: "Desktop", scopes: ["global"], desktopOnly: true },
-	{ id: "agents", label: "Agents", scopes: ["global"] },
-	{ id: "profiles", label: "Profiles", scopes: ["global"] },
-	{ id: "keybindings", label: "Keybindings", scopes: ["global"] },
+	{ id: "search", scopes: ["global", "host", "channel"] },
+	{ id: "startup", scopes: ["global"] },
+	{ id: "elevation", scopes: ["global"] },
+	{ id: "desktop", scopes: ["global"], desktopOnly: true },
+	{ id: "agents", scopes: ["global"] },
+	{ id: "profiles", scopes: ["global"] },
+	{ id: "keybindings", scopes: ["global"] },
 ];
 
 export function getVisibleSettingsCategories(scope: Scope, showDesktop: boolean): CategoryDef[] {

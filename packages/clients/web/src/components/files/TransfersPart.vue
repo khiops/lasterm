@@ -115,6 +115,7 @@ import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
 import { computed, ref, shallowRef, useId, watch } from "vue";
 import { useAuthStore } from "../../stores/auth.js";
 import { useChannelsStore } from "../../stores/channels.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
@@ -152,6 +153,7 @@ const FILTERS: readonly { value: TransfersFilter; label: string }[] = [
 
 const filesPanel = useFilesPanelStore();
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
 const hostsStore = useHostsStore();
 const channelsStore = useChannelsStore();
 const writeLockStore = useWriteLockStore();
@@ -164,7 +166,7 @@ const uploads = computed(() => transfers.uploads.filter((upload) => upload.state
 // Collapsed, the header still counts what runs, fails and waits for a resume; a failure turns it
 // to the warning style and does not expand it.
 const count = computed(() => transfersCount(transfers.uploads));
-const quitLine = computed(() => quitPendingText(transfers.quitPending));
+const quitLine = computed(() => quitPendingText(transfers.quitPending, language.locale));
 const finished = computed(() => uploads.value.filter((upload) => isOver(upload)).length);
 
 // ─── The focus, and rows that never move under the pointer or the keyboard ──

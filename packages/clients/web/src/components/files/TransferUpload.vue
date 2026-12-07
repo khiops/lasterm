@@ -73,6 +73,7 @@
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
 import { computed, ref } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
 	buildTree,
@@ -103,12 +104,13 @@ const props = defineProps<{
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
 const open = ref(false);
 
 const counts = computed(() => props.upload.totals);
 const percent = computed(() => percentOf(counts.value));
-const state = computed(() => stateText(counts.value));
-const bytes = computed(() => bytesText(counts.value, props.upload.rate));
+const state = computed(() => stateText(counts.value, language));
+const bytes = computed(() => bytesText(counts.value, props.upload.rate, language));
 const attention = computed(() => needsAttention(counts.value));
 const settled = computed(() => isOver(props.upload));
 // What its resume left out of it, gone or unreadable on this device (#837).

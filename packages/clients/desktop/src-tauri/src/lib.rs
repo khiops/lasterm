@@ -4,6 +4,7 @@ use window_material::WindowSurface;
 #[path = "../build_channel.rs"]
 mod build_channel;
 mod channel;
+mod display_language;
 mod downloads;
 pub mod hub_log;
 mod open_folder;
@@ -7232,6 +7233,11 @@ pub fn run() {
         open_folder::StartupDecision::Exit(code) => std::process::exit(code),
     };
     tauri::Builder::default()
+        .manage(display_language::DisplayLanguage::load(
+            lasterm_config_dir()
+                .ok()
+                .map(|directory| directory.join("display-language.json")),
+        ))
         // Install the navigation boundary before setup_app constructs the main
         // window from its configuration. It then also applies to every later
         // webview the application creates.
@@ -7262,6 +7268,9 @@ pub fn run() {
         // A new document holds no uploads yet, whatever the last one reported.
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
+                webview
+                    .state::<display_language::DisplayLanguage>()
+                    .document_started();
                 update_uploads(webview.app_handle(), |gate| gate.page_started());
             }
         })
@@ -7286,6 +7295,8 @@ pub fn run() {
                 is_tray_available,
                 get_close_behavior,
                 set_close_behavior,
+                display_language::get_display_language,
+                display_language::save_display_language,
                 set_shutdown_caller_client_id,
                 acknowledge_desktop_close,
                 answer_desktop_close,
@@ -10135,6 +10146,76 @@ mod tests {
                 .join(unique)
                 .join("close-behavior.json"),
         )
+    }
+
+    #[test]
+    fn display_language_ipc_rejects_a_first_delivery_from_the_previous_document() {
+        use serde_json::{json, Value};
+
+        let fixture = close_behavior_test_path("display-language");
+        let path = fixture.path().with_file_name("display-language.json");
+        let app = tauri::test::mock_builder()
+            .manage(display_language::DisplayLanguage::load(Some(path.clone())))
+            .invoke_handler(tauri::generate_handler![
+                display_language::get_display_language,
+                display_language::save_display_language,
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("build the mock app");
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("open the mock webview");
+        let invoke = |command: &str, body: Value| {
+            let url = if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            };
+            tauri::test::get_ipc_response(
+                &window,
+                tauri::webview::InvokeRequest {
+                    cmd: command.into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: url.parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(body),
+                    headers: tauri::http::HeaderMap::new(),
+                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                },
+            )
+            .expect("display language IPC replies")
+            .deserialize::<Value>()
+            .unwrap()
+        };
+        let language = app.state::<display_language::DisplayLanguage>();
+        language.document_started();
+        let earlier = invoke("get_display_language", json!({}));
+        let from_old_document = json!({"selection": {
+            "document": earlier["document"], "revision": earlier["revision"], "preference": "de"
+        }});
+        language.document_started();
+        let current = invoke("get_display_language", json!({}));
+
+        let ignored = invoke("save_display_language", from_old_document.clone());
+        assert_eq!(ignored["status"], "superseded");
+        assert_eq!(ignored["state"], current);
+        assert!(!path.exists());
+
+        let saved = invoke(
+            "save_display_language",
+            json!({"selection": {
+                "document": current["document"], "revision": current["revision"], "preference": "fr"
+            }}),
+        );
+        assert_eq!(saved["status"], "saved");
+        assert_eq!(saved["state"]["locale"], "fr");
+        let late_again = invoke("save_display_language", from_old_document);
+        assert_eq!(late_again["status"], "superseded");
+        assert_eq!(late_again["state"], saved["state"]);
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            r#"{"language":"fr"}"#
+        );
     }
 
     #[test]

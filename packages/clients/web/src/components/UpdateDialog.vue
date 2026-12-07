@@ -14,7 +14,7 @@
 				<h3 id="update-dialog-title" class="update-title">A newer version of Lasterm is available</h3>
 				<div id="update-dialog-body" class="update-body">
 					<p>You are running {{ runningVersion }}.</p>
-					<p v-if="latestVersion">Latest published on GitHub: {{ latestVersion }}.</p>
+					<p v-if="latestVersion">Latest stable release on GitHub: {{ latestVersion }}.</p>
 					<p v-if="fallbackLine" class="update-fallback">{{ fallbackLine }}</p>
 					<p>Update now asks before opening the Microsoft Store and quitting Lasterm.</p>
 					<p class="update-sessions">{{ SESSIONS_TEXT }}</p>
@@ -180,11 +180,16 @@ onUnmounted(() => {
 	document.removeEventListener("visibilitychange", onVisibility);
 });
 
+const confirmation = ref<number | null>(null);
+const busy = ref(false);
+const acceptedOccurrence = ref<number | null>(null);
 const wanted = computed(
-	() => offer.value !== undefined && (state.value?.wantsDialog === true || updates.openedFromSettings),
+	() =>
+		offer.value !== undefined &&
+		(updates.openedFromSettings ||
+			(state.value?.wantsDialog === true && acceptedOccurrence.value !== offer.value.occurrence)),
 );
 const visible = computed(() => wanted.value && shown.value && !otherDialog.value);
-const confirmation = ref<number | null>(null);
 const publishedVersion = ref<string | null>(null);
 const latestVersion = computed(() => {
 	const published = publishedVersion.value;
@@ -218,11 +223,13 @@ watch(
 	visible,
 	(shown) => {
 		if (!shown) {
-			confirmation.value = null;
+			if (!busy.value) confirmation.value = null;
 			return;
 		}
+		if (otherDialogPresent()) return;
 		if (publicationLookup || Date.now() - lastPublicationLookup < 60_000) return;
 		lastPublicationLookup = Date.now();
+		publishedVersion.value = null;
 		publicationLookup = loadPublication().finally(() => {
 			publicationLookup = null;
 		});
@@ -233,7 +240,7 @@ watch(
 watch(
 	() => updates.openedFromSettings,
 	(now, before) => {
-		if (before && !now) confirmation.value = null;
+		if (before && !now && !busy.value) confirmation.value = null;
 	},
 );
 
@@ -299,7 +306,6 @@ watch(otherDialog, (present) => {
 
 // ── Its buttons ──
 
-const busy = ref(false);
 const error = ref<string | null>(null);
 
 // A refusal stays with the offer it was for, through any stepping aside.
@@ -307,7 +313,20 @@ watch(
 	() => offer.value?.occurrence,
 	() => {
 		confirmation.value = null;
+		acceptedOccurrence.value = null;
 		error.value = null;
+	},
+);
+watch(
+	() => state.value?.wantsDialog,
+	(wantsDialog) => {
+		if (!wantsDialog) acceptedOccurrence.value = null;
+	},
+);
+watch(
+	() => state.value?.checkError,
+	(current, previous) => {
+		if (!current && previous) error.value = null;
 	},
 );
 
@@ -346,6 +365,7 @@ async function onConfirmUpdate(): Promise<void> {
 	try {
 		const saved = await updateCommands.confirmStoreUpdate(occurrence);
 		if (offer.value?.occurrence === occurrence) {
+			if (state.value?.wantsDialog) acceptedOccurrence.value = occurrence;
 			if (saved === false) {
 				toasts.show("warning", "Lasterm could not save this choice; it holds until Lasterm restarts.");
 			}

@@ -7,6 +7,7 @@
 				role="dialog"
 				aria-modal="true"
 				:aria-label="title"
+				:aria-describedby="storeUpdate ? 'store-update-close-description' : undefined"
 				:data-store-update-confirmation="storeUpdate ? '' : undefined"
 				@keydown.stop="onKeydown"
 			>
@@ -23,7 +24,7 @@
 					</button>
 				</div>
 
-				<p v-if="storeUpdate" class="close-message">
+				<p v-if="storeUpdate" id="store-update-close-description" class="close-message">
 					Lasterm will open the Microsoft Store and ask to quit. Save your work first.
 					Local terminals can end and file transfers can stop.
 				</p>
@@ -44,7 +45,7 @@
 						Minimize to tray
 					</button>
 					<button class="btn btn-danger" type="button" :disabled="busy" @click="select('quit')">
-						{{ storeUpdate ? "Open Store and quit" : "Quit completely" }}
+						{{ storeUpdate ? (busy ? "Opening Store…" : "Open Store and quit") : "Quit completely" }}
 					</button>
 				</div>
 			</div>

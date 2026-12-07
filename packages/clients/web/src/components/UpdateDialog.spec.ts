@@ -235,7 +235,22 @@ describe("when the update dialog shows (AC-8)", () => {
 		await settle();
 		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
 		expect(dialog()?.textContent).toContain("You are running 0.9.9.");
-		expect(dialog()?.textContent).toContain("Latest published on GitHub: 0.10.0.");
+		expect(dialog()?.textContent).toContain("Latest stable release on GitHub: 0.10.0.");
+	});
+
+	it("waits for a pre-existing dialog to close before performing the lookup", async () => {
+		const store = await mountDialog(eligible({ offer: null }));
+		const prompt = document.createElement("div");
+		prompt.setAttribute("aria-modal", "true");
+		document.body.appendChild(prompt);
+		store.state = eligible();
+		await settle();
+		expect(dialog()).toBeNull();
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
+		prompt.remove();
+		await settle();
+		expect(dialog()).not.toBeNull();
+		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
 	});
 
 	it.each(["0.24.0", "0.23.9", "0.25.0-preview", null])(
@@ -243,7 +258,7 @@ describe("when the update dialog shows (AC-8)", () => {
 		async (version) => {
 			mocks.hubFetch.mockResolvedValue(Response.json({ version }));
 			await mountDialog(eligible());
-			expect(dialog()?.textContent).not.toContain("Latest published on GitHub");
+			expect(dialog()?.textContent).not.toContain("Latest stable release on GitHub");
 			expect(button("Update now")?.disabled).toBe(false);
 		},
 	);
@@ -259,6 +274,9 @@ describe("the update dialog's buttons (AC-9)", () => {
 		const confirm = confirmation();
 		expect(confirm).not.toBeNull();
 		expect(confirm?.textContent).toContain("Local terminals can end");
+		expect(
+			document.getElementById(confirm?.getAttribute("aria-describedby") ?? "")?.textContent,
+		).toContain("file transfers can stop");
 		expect(confirm?.textContent).not.toContain("Minimize to tray");
 		expect(confirm?.querySelector('input[type="checkbox"]')).toBeNull();
 		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
@@ -275,6 +293,7 @@ describe("the update dialog's buttons (AC-9)", () => {
 		await submitUpdate();
 		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }]);
 		expect(invoked("snooze_update")).toEqual([]);
+		expect(dialog()).toBeNull();
 		store.state = eligible({ wantsDialog: false });
 		await settle();
 		expect(dialog()).toBeNull();

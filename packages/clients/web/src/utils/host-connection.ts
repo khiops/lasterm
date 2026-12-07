@@ -13,6 +13,7 @@ import { hostConnectionMessages as copy } from "../i18n/host-connection-messages
 import { hostPickerMessages } from "../i18n/host-picker-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import type { HostConnectionAnswer } from "../stores/hosts.js";
+import { runtimeErrorText } from "./runtime-error.js";
 
 /** The two gestures that close a connection. */
 export type HostConnectionAction = "reconnect" | "disconnect";
@@ -148,7 +149,11 @@ function stoppingTransfers(refusal: {
 
 /** The hub's reason for refusing, as a sentence to show. */
 export function hostConnectionFailure(answer: HostConnectionAnswer, locale = "en-US"): string {
-	return answer.body.error?.message ?? message(locale, copy.hubStatus, { status: answer.status });
+	return runtimeErrorText(locale, {
+		code: answer.body.error?.code,
+		detail: answer.body.error?.message,
+		status: answer.status,
+	});
 }
 
 /** Ask for the action, and for its forced form only after a yes. */

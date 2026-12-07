@@ -11,6 +11,7 @@ import { type App, createApp, h, nextTick } from "vue";
 import type { IWsClient } from "../../services/ws-client.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useToastStore } from "../../stores/toast.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
@@ -873,6 +874,12 @@ describe("Download… (#840)", () => {
 		expect(alert?.textContent?.trim()).toBe(
 			"report.txt could not be downloaded: File transfer is off: [experimental] file_transfer",
 		);
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(alert?.textContent?.trim()).toBe(
+			"Impossible de télécharger report.txt : File transfer is off: [experimental] file_transfer",
+		);
+		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
 	});
 
 	it("download a file as a reader: on the desktop, events of another item are not this one's", async () => {

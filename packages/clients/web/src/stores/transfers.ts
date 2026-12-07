@@ -26,6 +26,12 @@ import {
 } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
+import {
+	transferErrorMessages as copy,
+	transferItemError,
+	transferRemoteError,
+} from "../i18n/transfer-error-messages.js";
 import type { IWsClient } from "../services/ws-client.js";
 import {
 	type DesktopBridge,
@@ -88,6 +94,7 @@ import {
 import { useAuthStore } from "./auth.js";
 import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { useHostsStore } from "./hosts.js";
 import { useToastStore } from "./toast.js";
@@ -146,6 +153,9 @@ export interface UploadTarget {
 }
 
 /** A drop or a pick being counted, or waiting for its confirmation. */
+const localStartCopy = Symbol("local upload start error");
+type StartRefusal = TransferErrorMessage & { readonly [localStartCopy]?: LocalizedMessage };
+
 export interface PendingUpload {
 	readonly id: number;
 	target: UploadTarget;
@@ -157,7 +167,7 @@ export interface PendingUpload {
 	/** Names a Windows host cannot hold, for the whole tree. */
 	problems: NameProblem[];
 	/** What the hub refused the start with, said in the card. */
-	error: string | null;
+	error: StartRefusal | null;
 	/** The count takes long enough to show. */
 	slow: boolean;
 	/** The interrupted upload of the same tree it finishes, by its name; null for a new one. */
@@ -251,6 +261,7 @@ function readFilter(): "all" | "terminal" {
 const SLOW_COUNT_MS = 400;
 
 export const useTransfersStore = defineStore("transfers", () => {
+	const language = useDisplayLanguageStore();
 	let ws: IWsClient | null = null;
 	let handles: HandleStore | null = null;
 	let put: (
@@ -258,7 +269,21 @@ export const useTransfersStore = defineStore("transfers", () => {
 		itemId: number,
 		offset: number,
 		chunk: Blob,
-	) => Promise<ChunkAnswer> = putChunk;
+	) => Promise<ChunkAnswer> = (transferId, itemId, offset, chunk) =>
+		putChunk(transferId, itemId, offset, chunk, language);
+
+	function refusalText(refusal: StartRefusal): string {
+		return refusal[localStartCopy]
+			? message(language.locale, refusal[localStartCopy])
+			: transferRemoteError(language.locale, refusal.code, refusal.message);
+	}
+
+	function labeledError(label: string, refusal: StartRefusal): string {
+		return message(language.locale, copy.remoteError, {
+			summary: label,
+			detail: refusalText(refusal),
+		});
+	}
 
 	function setWsClient(client: IWsClient): void {
 		ws = client;
@@ -403,7 +428,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	// ─── The hub's messages ──────────────────────────────────────────────
 
-	const answers = new Map<string, (msg: TransferAcceptedMessage | TransferErrorMessage) => void>();
+	const answers = new Map<string, (msg: TransferAcceptedMessage | StartRefusal) => void>();
 
 	function onAccepted(msg: TransferAcceptedMessage): void {
 		answers.get(msg.requestId)?.(msg);
@@ -429,7 +454,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			const toast = useToastStore();
 			toast.show(
 				"error",
-				record === undefined ? msg.message : `${record.label}: ${msg.message}`,
+				record === undefined ? refusalText(msg) : labeledError(record.label, msg),
 				10_000,
 			);
 		}
@@ -648,16 +673,26 @@ export const useTransfersStore = defineStore("transfers", () => {
 		if (fresh.length === 0) return;
 		for (const item of fresh) failedSaid.add(`${record.id}:${item.itemId}`);
 		const first = fresh[0] as UploadItemView;
+		const reason =
+			first.reason === undefined
+				? first.relPath
+				: message(language.locale, copy.remoteError, {
+						summary: first.relPath,
+						detail: transferItemError(language.locale, first.code, first.reason),
+					});
 		const what =
 			fresh.length === 1
-				? `${first.relPath}${first.reason !== undefined ? `: ${first.reason}` : ""}`
-				: `${plural(fresh.length, "file")} of ${record.label}`;
+				? reason
+				: message(language.locale, copy.failedFiles, {
+						count: formatCount(language.formatLocale, fresh.length),
+						upload: record.label,
+					});
 		useToastStore().show(
 			"error",
-			`Upload to ${hostLabelOf(record.hostId)} failed: ${what}`,
+			message(language.locale, copy.uploadFailed, { host: hostLabelOf(record.hostId), what }),
 			10_000,
 			{
-				label: "Show",
+				label: message(language.locale, copy.show),
 				run: () => showTransfers(record.channelId),
 			},
 		);
@@ -711,7 +746,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 					type: "TRANSFER_ERROR",
 					requestId,
 					code: "HUB_UNREACHABLE",
-					message: "The connection to the hub was lost before it answered",
+					message: copy.disconnectedWhileStarting[0],
+					[localStartCopy]: copy.disconnectedWhileStarting,
 				});
 			}
 			// What this window was sending is interrupted at the hub. It still holds the files:
@@ -945,9 +981,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 		if (outcome.kind !== "failed") return;
 		// It holds a place at the hub while it is `sending`: given up here, it is cancelled there,
 		// and a Retry sends it again.
-		const item = setItem(record, itemId, { reason: outcome.message });
+		const item = setItem(record, itemId, { reason: outcome.message, code: outcome.code });
 		send({ type: "TRANSFER_CANCEL", transferId: record.id, scope: itemId });
-		if (item !== undefined) sayFailed(record, [{ ...item, reason: outcome.message }]);
+		if (item !== undefined) sayFailed(record, [item]);
 	}
 
 	/**
@@ -971,7 +1007,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			void start({ ...plan.target, dir: record.dir }, plan.roots, plan.items).then((refused) => {
 				rejoinInFlight.delete(transferId);
 				if (typeof refused === "string") return;
-				useToastStore().show("error", `${record.label}: ${refused.message}`, 10_000);
+				useToastStore().show("error", labeledError(record.label, refused), 10_000);
 				// Not joined: it waits among the interrupted uploads, for a resume or a drop.
 				const now = recordOf(transferId);
 				if (now !== undefined && !now.sender) {
@@ -1017,11 +1053,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			const plan = conflictScopePlan(action, always, record, layers);
 			saved = plan === null ? false : await configStore.saveProfileWrite(plan);
 			if (!saved)
-				useToastStore().show(
-					"error",
-					"The answer could not be saved: it holds this time only",
-					8_000,
-				);
+				useToastStore().show("error", message(language.locale, copy.saveConflictFailed), 8_000);
 		}
 		send({ type: "TRANSFER_RESOLVE", transferId, scope, action });
 		return saved;
@@ -1108,7 +1140,11 @@ export const useTransfersStore = defineStore("transfers", () => {
 		if (record === null) return null;
 		if (body === null) {
 			record.resume = null;
-			useToastStore().show("error", `${record.label}: the hub could not say where it is`, 8_000);
+			useToastStore().show(
+				"error",
+				message(language.locale, copy.locateUploadFailed, { upload: record.label }),
+				8_000,
+			);
 			return null;
 		}
 		refreshFrom(record, body);
@@ -1255,7 +1291,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 				stopSending(record);
 				record.resume = null;
 			}
-			useToastStore().show("error", "Not resumed: not connected to the hub", 8_000);
+			useToastStore().show("error", message(language.locale, copy.resumeOffline), 8_000);
 		}
 	}
 
@@ -1267,7 +1303,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		});
 		if (ids.length === 0) return;
 		if (!send({ type: "TRANSFER_DISCARD", transferIds: ids })) {
-			useToastStore().show("error", "Nothing was discarded: not connected to the hub", 8_000);
+			useToastStore().show("error", message(language.locale, copy.discardOffline), 8_000);
 			return;
 		}
 		for (const transferId of ids) {
@@ -1281,6 +1317,10 @@ export const useTransfersStore = defineStore("transfers", () => {
 	// ─── Starting: walk, confirm, start ──────────────────────────────────
 
 	const pending = ref<PendingUpload | null>(null);
+	const pendingError = computed(() => {
+		const error = pending.value?.error;
+		return error ? refusalText(error) : null;
+	});
 	let pendingSeq = 0;
 	let pendingAbort: AbortController | null = null;
 
@@ -1385,7 +1425,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		}
 		current.problems =
 			hostOsOf(target.hostId) === "windows"
-				? windowsNameProblems(current.target.dir, walk.items)
+				? windowsNameProblems(current.target.dir, walk.items, language)
 				: [];
 		current.phase = "ready";
 		if (!pendingShown.value) await confirmPending();
@@ -1404,7 +1444,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		if (p === null || dir.trim() === "") return;
 		p.target = { ...p.target, dir: dir.trim(), origin: "folder" };
 		if (p.walk !== null && hostOsOf(p.target.hostId) === "windows")
-			p.problems = windowsNameProblems(p.target.dir, p.walk.items);
+			p.problems = windowsNameProblems(p.target.dir, p.walk.items, language);
 		p.error = null;
 	}
 
@@ -1451,7 +1491,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			return;
 		}
 		p.phase = "ready";
-		p.error = answer.message;
+		p.error = answer;
 		if (answer.names !== undefined && answer.names.length > 0) {
 			p.problems = answer.names.map((name) => ({ relPath: name.relPath, reason: name.reason }));
 		}
@@ -1462,13 +1502,11 @@ export const useTransfersStore = defineStore("transfers", () => {
 		target: UploadTarget,
 		roots: readonly UploadRoot[],
 		items: ReturnType<typeof withoutPaths>,
-	): Promise<string | TransferErrorMessage> {
+	): Promise<string | StartRefusal> {
 		const requestId = generateId();
-		const answered = new Promise<TransferAcceptedMessage | TransferErrorMessage>(
-			(resolveAnswer) => {
-				answers.set(requestId, resolveAnswer);
-			},
-		);
+		const answered = new Promise<TransferAcceptedMessage | StartRefusal>((resolveAnswer) => {
+			answers.set(requestId, resolveAnswer);
+		});
 		const sent = send({
 			type: "TRANSFER_START",
 			requestId,
@@ -1483,7 +1521,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 				type: "TRANSFER_ERROR",
 				requestId,
 				code: "HUB_UNREACHABLE",
-				message: "Not connected to the hub",
+				message: copy.disconnected[0],
+				[localStartCopy]: copy.disconnected,
 			};
 		}
 		const answer = await answered;
@@ -1649,7 +1688,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 		} catch (error) {
 			useToastStore().show(
 				"error",
-				`The picker failed: ${error instanceof Error ? error.message : String(error)}`,
+				message(language.locale, copy.pickerFailed, {
+					detail: error instanceof Error ? error.message : String(error),
+				}),
 				8_000,
 			);
 			return;
@@ -1661,11 +1702,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 				? { dir: where.dir, origin: "panel" as const }
 				: await terminalDestination(where.channelId);
 		if (found === null || hostId === undefined) {
-			useToastStore().show(
-				"error",
-				"Nothing was uploaded: the folder to upload to could not be read on this terminal's host",
-				8_000,
-			);
+			useToastStore().show("error", message(language.locale, copy.uploadFolderUnreadable), 8_000);
 			return;
 		}
 		const settings = settingsFor(where.channelId);
@@ -1758,6 +1795,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 	return {
 		uploads,
 		pending,
+		pendingError,
 		pendingShown,
 		dropHover,
 		refusal,

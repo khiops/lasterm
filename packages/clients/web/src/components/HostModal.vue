@@ -412,7 +412,7 @@
 									{{
 										testResult.ok
 											? t('connected')
-											: errorText(testResult.message)
+											: errorText(testResult.message, testResult.code)
 									}}
 								</span>
 								<span
@@ -631,6 +631,7 @@ import { hostContextMessages } from "../i18n/host-context-messages.js";
 import { hostModalMessages } from "../i18n/host-modal-messages.js";
 import { hostRailMessages } from "../i18n/host-rail-messages.js";
 import { formatCount, isSingular, message } from "../i18n/messages.js";
+import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { readableForeground } from "../stores/theme.js";
@@ -638,6 +639,7 @@ import { DEFAULT_VISUAL_PROFILE } from "../utils/visual-presets.js";
 import { EXTERNAL_LINKS } from "../utils/external-links.js";
 import { resolveEmojiShortcode } from "../utils/emoji-shortcodes.js";
 import { iconImageFromFile, isDisplayableIconImage } from "../utils/host-icon.js";
+import { runtimeErrorText } from "../utils/runtime-error.js";
 import VisualProfileSettings from "./VisualProfileSettings.vue";
 import EmojiPicker from "./EmojiPicker.vue";
 import InlineMessage from "./InlineMessage.vue";
@@ -669,7 +671,8 @@ function t(key: keyof typeof hostModalMessages, parameters?: Readonly<Record<str
 	return message(language.locale, hostModalMessages[key], parameters);
 }
 
-function errorText(error?: string): string {
+function errorText(error?: string, code?: string): string {
+	if (code) return runtimeErrorText(language.locale, { code, detail: error }, runtimeErrorMessages.sshFailed);
 	if (!error) return "";
 	if (error === PORT_ERROR) return t("portInvalid");
 	if (error === CONNECT_TIMEOUT_ERROR) return t("timeoutInvalid");

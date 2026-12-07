@@ -24,6 +24,7 @@ import {
 import { useAuthStore } from "./auth.js";
 import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { useToastStore } from "./toast.js";
 import { type UploadTarget, useTransfersStore } from "./transfers.js";
@@ -364,9 +365,12 @@ describe("starting and sending", () => {
 			message: "No room",
 		});
 		await flush();
-		expect(transfers.pending?.error).toBe("No room");
+		expect(transfers.pendingError).toBe("No room");
+		await useDisplayLanguageStore().choose("fr");
+		expect(transfers.pendingError).toBe("Espace insuffisant sur l’hôte : No room");
 		expect(transfers.pendingShown).toBe(true);
 		expect(transfers.uploads).toHaveLength(0);
+		expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(1);
 	});
 });
 

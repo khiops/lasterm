@@ -1,4 +1,6 @@
 import { type ChannelStatus, ErrorCode } from "@lasterm/shared";
+import { message } from "../i18n/messages.js";
+import { runtimeErrorMessages as copy } from "../i18n/runtime-error-messages.js";
 
 /** What a terminal pane knows about the terminal behind it. */
 export interface PaneFacts {
@@ -100,6 +102,12 @@ export function secretNotGiven(err: unknown): SecretNotGiven | null {
 }
 
 /** What the pane says of it: "Not connected: the passphrase was not given". */
-export function notGivenMessage(notGiven: SecretNotGiven): string {
-	return `Not connected: the ${notGiven.asked ?? "password or passphrase"} was not given`;
+export function notGivenMessage(notGiven: SecretNotGiven, locale = "en-US"): string {
+	const key =
+		notGiven.asked === "password"
+			? copy.notGivenPassword
+			: notGiven.asked === "passphrase"
+				? copy.notGivenPassphrase
+				: copy.notGiven;
+	return message(locale, key);
 }

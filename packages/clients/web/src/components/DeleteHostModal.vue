@@ -145,6 +145,7 @@ async function onDelete(): Promise<void> {
 			answer = value;
 			return value;
 		}),
+		language.locale,
 	);
 	if (hostId !== props.hostId || sentFrom !== opening || !props.visible) return;
 	submitting.value = false;

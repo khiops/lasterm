@@ -14,6 +14,7 @@ import { useChannelsStore } from "../stores/channels.js";
 import { useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
 import { pasteFirstLines, pasteLineCount, pasteWarningAsks } from "../utils/paste-confirm.js";
+import { runtimeException } from "../utils/runtime-error.js";
 import { terminalScrollbarWidth } from "../utils/terminal-scrollbar.js";
 import { PasteStream, pasteInProgress } from "./paste-stream.js";
 import { awaitTerminalFont } from "./terminal-font.js";
@@ -1198,7 +1199,12 @@ export function useTerminal(
 	 */
 	function onDeadline(entry: PendingAttach): void {
 		if (pendingAttaches.value.some((other) => other.request > entry.request)) return;
-		fail(new Error(`ATTACH timeout — no response after ${ATTACH_REPLY_TIMEOUT_MS / 1_000}s`));
+		fail(
+			runtimeException(
+				"ATTACH_TIMEOUT",
+				`ATTACH timeout — no response after ${ATTACH_REPLY_TIMEOUT_MS / 1_000}s`,
+			),
+		);
 	}
 
 	/** Every attach waiting fails with `err`, as superseded if the pane left their terminal. */

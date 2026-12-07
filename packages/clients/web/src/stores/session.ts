@@ -8,8 +8,10 @@ import {
 import { defineStore } from "pinia";
 import { markRaw, ref, watch } from "vue";
 import { showSimpleNotification } from "../composables/useDesktopNotifications.js";
+import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import { createWsClient } from "../services/ws-client.js";
 import { hubWsUrl } from "../utils/hub-url.js";
+import { isRuntimeCode, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
 import { windowId } from "../utils/window-id.js";
 import { useAgentManagerStore } from "./agent-manager.js";
 import { useAgentVerifyStore } from "./agent-verify.js";
@@ -17,6 +19,7 @@ import { useAuthStore } from "./auth.js";
 import { useAuthPromptStore } from "./auth-prompt.js";
 import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { useHostVerifyStore } from "./host-verify.js";
 import { useHostsStore } from "./hosts.js";
@@ -375,14 +378,27 @@ export const useSessionStore = defineStore("session", () => {
 		wsClient.on("AGENT_SYNCED", (msg) => {
 			if (msg.type === "AGENT_SYNCED") {
 				const toastStore = useToastStore();
-				toastStore.show("info", msg.message);
+				toastStore.show(
+					"info",
+					runtimeErrorText(
+						useDisplayLanguageStore().locale,
+						{ detail: msg.message },
+						runtimeErrorMessages.agentSynced,
+					),
+				);
 			}
 		});
 
 		wsClient.on("ERROR", (msg) => {
 			if (msg.type === "ERROR") {
 				if (msg.code === ErrorCode.SSH_PORTS_ROUTE_CHANGED) {
-					useToastStore().show("warning", msg.message);
+					useToastStore().show(
+						"warning",
+						runtimeErrorText(useDisplayLanguageStore().locale, {
+							code: msg.code,
+							detail: msg.message,
+						}),
+					);
 					return;
 				}
 				if (msg.code === "AGENT_NOT_AVAILABLE") {
@@ -412,7 +428,13 @@ export const useSessionStore = defineStore("session", () => {
 				// All other error codes (SSH_CONNECT_FAILED, SPAWN_FAILED,
 				// SSH_HOST_KEY_REJECTED, etc.) are surfaced as error toasts.
 				const toastStore = useToastStore();
-				toastStore.show("error", msg.message, 10_000);
+				const message = isRuntimeCode(msg.code)
+					? runtimeErrorText(useDisplayLanguageStore().locale, {
+							code: msg.code,
+							detail: msg.message,
+						})
+					: msg.message;
+				toastStore.show("error", message, 10_000);
 			}
 		});
 	}
@@ -696,7 +718,7 @@ export const useSessionStore = defineStore("session", () => {
 		return new Promise<string>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				unsub();
-				reject(new Error("SPAWN timeout — no SPAWN_OK after 10s"));
+				reject(runtimeException("SPAWN_TIMEOUT", "SPAWN timeout — no SPAWN_OK after 10s"));
 			}, 10_000);
 
 			const unsub = wsClient.on("SPAWN_OK", (msg) => {

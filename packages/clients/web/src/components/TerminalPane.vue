@@ -30,7 +30,7 @@
 
 		<div v-if="error" class="terminal-error">
 			<div class="terminal-error__box">
-				<span>{{ error }}</span>
+				<span>{{ errorText }}</span>
 				<!-- A spawn the page before this one sent: its terminal may be running,
 				     listed under its host, which the sidebar may not be showing (#992). -->
 				<span v-if="interrupted === 'unconfirmed'">
@@ -46,7 +46,7 @@
 		     started and nothing failed (#875). Connect spawns again, which asks again. -->
 		<div v-else-if="notConnected" class="terminal-error terminal-error--not-connected">
 			<div class="terminal-error__box">
-				<span>{{ notConnected }}</span>
+				<span>{{ notGivenMessage(notConnected, language.locale) }}</span>
 				<div class="terminal-error__actions">
 					<button class="exit-btn exit-btn--primary" @click="onRetry">{{ copyLanguage(terminalMessages.connect) }}</button>
 					<button class="exit-btn" @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</button>
@@ -269,6 +269,7 @@
 
 <script setup lang="ts">
 import { message, type LocalizedMessage } from "../i18n/messages.js";
+import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import { terminalEndMessages } from "../i18n/terminal-end-messages.js";
 import { terminalMessages } from "../i18n/terminal-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -327,7 +328,9 @@ import {
 	notGivenMessage,
 	paneCover,
 	secretNotGiven,
+	type SecretNotGiven,
 } from '../utils/pane-cover.js';
+import { type RuntimeDiagnostic, runtimeDiagnostic, runtimeErrorText } from '../utils/runtime-error.js';
 import { shortcutLabel } from '../utils/app-shortcuts.js';
 import { terminalKeyHandler } from '../utils/terminal-keys.js';
 import { isWindowsDesktop } from '../utils/tauri-runtime.js';
@@ -419,19 +422,26 @@ const filesPanel = useFilesPanelStore();
 const notificationStore = useNotificationStore();
 const terminalContainer = ref<HTMLElement | null>(null);
 const ready = ref(false);
-const error = ref<string | null>(null);
+const error = ref<RuntimeDiagnostic | null>(null);
 /**
  * The error shown is a spawn the page before this one owed (#992): one whose
  * SPAWN never went out, so nothing started, or one whose start was never
  * confirmed. Null for any other error.
  */
 const interrupted = ref<'never-sent' | 'unconfirmed' | null>(null);
+const errorText = computed(() => {
+	if (!error.value) return '';
+	if (interrupted.value && language.locale !== 'en-US') {
+		return copyLanguage(interrupted.value === 'never-sent' ? runtimeErrorMessages.neverStarted : runtimeErrorMessages.startUnconfirmed);
+	}
+	return runtimeErrorText(language.locale, error.value, runtimeErrorMessages.openTerminal);
+});
 /**
  * Why the terminal this pane was to start is not there: its host asked for a
  * password or passphrase and none was given (#875). No shell started, so it is
  * neither an end nor a failure; Connect asks again.
  */
-const notConnected = ref<string | null>(null);
+const notConnected = ref<SecretNotGiven | null>(null);
 /**
  * Host of a spawn this pane owes, kept until the channel exists: the one App.vue
  * registered for this pane, kept so a retry can spawn it.
@@ -538,7 +548,7 @@ function onPasteConfirmed(dontAskAgain: 'host' | 'global' | null): void {
 			channelId: effectiveChannelId.value,
 		})
 		.then((saved) => {
-			if (!saved) useToastStore().show('error', 'Could not save "Don\'t ask again".');
+			if (!saved) useToastStore().show('error', copyLanguage(runtimeErrorMessages.neverAskFailed));
 		});
 }
 
@@ -965,7 +975,7 @@ async function onReconnectClicked(): Promise<void> {
 		try {
 			const answer = await hostsStore.connectHost(hostId, { resumeTerminal: true });
 			if (!answer.ok) {
-				useToastStore().show('error', hostConnectionFailure(answer));
+				useToastStore().show('error', hostConnectionFailure(answer, language.locale));
 				return;
 			}
 		} catch {
@@ -1271,7 +1281,7 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 				askAgainOnNewSocket = false;
 				endSeenLiveOf = null;
 				void attachAndCover(now).catch((err) => {
-					error.value = err instanceof Error ? err.message : String(err);
+					error.value = runtimeDiagnostic(err);
 				});
 			} else if (askAgainOnNewSocket) {
 				askAgainOnNewSocket = false;
@@ -1333,7 +1343,7 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 		// only a click starts it.
 		if (code === SPAWN_INTERRUPTED) {
 			interrupted.value = (err as InterruptedSpawnError).neverSent ? 'never-sent' : 'unconfirmed';
-			error.value = msg;
+			error.value = runtimeDiagnostic(err);
 			return;
 		}
 		// The channel died between page load and ATTACH: the pane shows it dead,
@@ -1355,7 +1365,7 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 		// is not connected, and its spawn stays owed, for Connect (#875).
 		const notGiven = secretNotGiven(err);
 		if (notGiven !== null) {
-			notConnected.value = notGivenMessage(notGiven);
+			notConnected.value = notGiven;
 			return;
 		}
 		// AGENT_NOT_AVAILABLE is explained by the AgentDeployFailed modal, so the
@@ -1363,10 +1373,10 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 		// returning here left a pane waiting for ever on something that had
 		// already failed, with nothing on it to click and no keystroke accepted.
 		if (msg.startsWith('AGENT_NOT_AVAILABLE:')) {
-			error.value = 'This host could not be reached.';
+			error.value = { code: 'HOST_UNREACHABLE', detail: runtimeErrorMessages.hostUnreachable[0] };
 			return;
 		}
-		error.value = msg;
+		error.value = runtimeDiagnostic(err);
 		console.error('[TerminalPane] Initialization failed:', err);
 		// An attach lost with its socket is worth sending again by itself. A
 		// spawn is not: the hub may have created the channel and only the answer
@@ -1422,7 +1432,7 @@ watch(
 				error.value = null;
 				await attachAndCover(newId);
 			} catch (err) {
-				error.value = err instanceof Error ? err.message : String(err);
+				error.value = runtimeDiagnostic(err);
 			}
 		}
 	},
@@ -1463,7 +1473,7 @@ watch(
 				// keeps: it stays as it is if the hub says it still ended (#927).
 				await attachAndCover(chId, endSeenLiveOf === chId ? { keepScreenIfEnded: true } : undefined);
 			} catch (err) {
-				error.value = err instanceof Error ? err.message : String(err);
+				error.value = runtimeDiagnostic(err);
 			}
 		}
 	},
@@ -1556,7 +1566,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 	} catch (err) {
 		// No answer about the terminal: said as every other attach failure is,
 		// with Retry (#942). Every caller starts this without waiting for it.
-		error.value = err instanceof Error ? err.message : String(err);
+		error.value = runtimeDiagnostic(err);
 		return;
 	} finally {
 		reattaching.value = false;
@@ -1623,7 +1633,7 @@ function onOverlayAction(action: OverlayAction): void {
 				channelId: effectiveChannelId.value,
 			})
 			.then((saved) => {
-				if (!saved) useToastStore().show('error', 'Could not save "Always do this".');
+				if (!saved) useToastStore().show('error', copyLanguage(runtimeErrorMessages.alwaysFailed));
 			});
 	}
 	if (act.kind === 'restart') void onRestart();
@@ -1843,7 +1853,7 @@ async function copyFromMenu(): Promise<void> {
 	try {
 		await navigator.clipboard.writeText(text);
 	} catch {
-		useToastStore().show('error', 'Could not copy the terminal selection.');
+		useToastStore().show('error', copyLanguage(runtimeErrorMessages.copyFailed));
 	}
 }
 

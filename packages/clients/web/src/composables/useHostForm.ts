@@ -8,7 +8,9 @@ import {
 	sshPortFromText,
 } from "@lasterm/shared";
 import { computed, readonly, ref, shallowRef, watch } from "vue";
+import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { type HostVisibleProfile, useProfilesStore } from "../stores/profiles.js";
 
@@ -29,7 +31,7 @@ export function proxyFields(
 }
 
 import { resolveEmojiShortcode } from "../utils/emoji-shortcodes.js";
-import { hubRefusal, hubUnreachable } from "../utils/hub-answer.js";
+import { hubRefusal, hubRefusalText, hubUnreachable } from "../utils/hub-answer.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { type SshConfigWireAnswer, sshConfigEntryFromWire } from "../utils/ssh-config.js";
@@ -177,6 +179,7 @@ function changedFields(
 
 export function useHostForm(editHost?: Host) {
 	const hostsStore = useHostsStore();
+	const language = useDisplayLanguageStore();
 	const authStore = useAuthStore();
 
 	const isEdit = !!editHost;
@@ -357,6 +360,7 @@ export function useHostForm(editHost?: Host) {
 	const testResult = ref<{
 		ok: boolean;
 		message?: string;
+		code?: string | undefined;
 		platform?: TestConnectPlatform;
 	} | null>(null);
 	const testing = ref(false);
@@ -421,7 +425,7 @@ export function useHostForm(editHost?: Host) {
 					sshConfigEntries.value = [];
 					return;
 				}
-				sshConfigError.value = (await hubRefusal(res)).message;
+				sshConfigError.value = hubRefusalText(await hubRefusal(res), language.locale);
 				return;
 			}
 			// Snake_case, as the hub sends it: read in camelCase, or an entry's
@@ -430,7 +434,7 @@ export function useHostForm(editHost?: Host) {
 			sshConfigEntries.value = data.entries.map(sshConfigEntryFromWire);
 			sshConfigHasInclude.value = data.has_include;
 		} catch (error) {
-			sshConfigError.value = hubUnreachable(error);
+			sshConfigError.value = hubUnreachable(error, language.locale);
 		} finally {
 			loadingSshConfig.value = false;
 		}
@@ -523,6 +527,7 @@ export function useHostForm(editHost?: Host) {
 			const result = await new Promise<{
 				ok: boolean;
 				message?: string;
+				code?: string | undefined;
 				platform?: TestConnectPlatform;
 			} | null>((resolve) => {
 				const cleanup = (): void => {
@@ -541,7 +546,9 @@ export function useHostForm(editHost?: Host) {
 					if (msg.type === "TEST_CONNECT_FAIL" && msg.hostId === testHostId) {
 						cleanup();
 						resolve(
-							msg.code === ErrorCode.AUTH_CANCELLED ? null : { ok: false, message: msg.message },
+							msg.code === ErrorCode.AUTH_CANCELLED
+								? null
+								: { ok: false, message: msg.message, code: msg.code },
 						);
 					}
 				});
@@ -635,7 +642,11 @@ export function useHostForm(editHost?: Host) {
 			if (showNewGroup.value && newGroupName.value.trim()) {
 				const created = await hostsStore.createHostGroup(newGroupName.value.trim());
 				if (!created.ok) {
-					saveError.value = created.message;
+					saveError.value = hubRefusalText(
+						created,
+						language.locale,
+						created.code === "CONFLICT" ? runtimeErrorMessages.nameConflict : undefined,
+					);
 					return null;
 				}
 				// Chosen in the form, so a save the hub then refuses keeps it.
@@ -666,7 +677,11 @@ export function useHostForm(editHost?: Host) {
 						})
 					: await hostsStore.createHost({ ...body, ...extraBody });
 			if (!answer.ok) {
-				saveError.value = answer.message;
+				saveError.value = hubRefusalText(
+					answer,
+					language.locale,
+					answer.code === "CONFLICT" ? runtimeErrorMessages.nameConflict : undefined,
+				);
 				return null;
 			}
 			// The Default Shell is the host's default profile, saved apart (#802).
@@ -679,7 +694,7 @@ export function useHostForm(editHost?: Host) {
 			}
 			return answer.host;
 		} catch (error) {
-			saveError.value = hubUnreachable(error);
+			saveError.value = hubUnreachable(error, language.locale);
 			return null;
 		} finally {
 			saving.value = false;

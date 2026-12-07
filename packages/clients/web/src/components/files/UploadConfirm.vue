@@ -31,7 +31,7 @@
 				{{ t(copy.resume, { upload: p.joins }) }}
 			</p>
 			<p v-if="limit !== null" class="files-card__text upload-confirm__warn" role="alert">{{ limit }}</p>
-			<p v-if="p.error !== null" class="files-card__text upload-confirm__warn" role="alert">{{ p.error }}</p>
+			<p v-if="transfers.pendingError !== null" class="files-card__text upload-confirm__warn" role="alert">{{ transfers.pendingError }}</p>
 			<template v-if="p.problems.length > 0">
 				<p class="files-card__text upload-confirm__warn">
 					{{ t(isSingular(language.locale, p.problems.length) ? copy.oneBadName : copy.otherBadNames, { count: number(p.problems.length), host: hostLabel }) }}

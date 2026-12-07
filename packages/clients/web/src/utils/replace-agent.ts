@@ -10,6 +10,7 @@
 import { hostConnectionMessages as copy } from "../i18n/host-connection-messages.js";
 import { formatCount, isSingular, message } from "../i18n/messages.js";
 import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
+import { runtimeErrorText } from "./runtime-error.js";
 import { type HostConnectionQuestion, transfersText } from "./host-connection.js";
 
 /** What the hub answered, reduced to what this flow reads. */
@@ -129,7 +130,11 @@ export async function replaceAgentWithConsent(
 			declined = transfersDeclined(error.transfers, error.downloads ?? 0, locale);
 			next = { ...consent, stop_transfers: true };
 		} else {
-			return error?.message ?? message(locale, copy.hubStatus, { status: answer.status });
+			return runtimeErrorText(locale, {
+				code: error?.code,
+				detail: error?.message,
+				status: answer.status,
+			});
 		}
 		if (!(await deps.confirm(question))) return declined;
 		consent = next;

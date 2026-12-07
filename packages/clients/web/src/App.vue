@@ -513,6 +513,7 @@ import {
 import { useWindowTitle } from './composables/useWindowTitle.js';
 import { appMessages } from './i18n/app-messages.js';
 import { message, type LocalizedMessage } from './i18n/messages.js';
+import { runtimeErrorMessages } from './i18n/runtime-error-messages.js';
 import { useServiceWorker } from './pwa/service-worker.js';
 import { useAgentVerifyStore } from './stores/agent-verify.js';
 import { useAuthPromptStore } from './stores/auth-prompt.js';
@@ -540,6 +541,7 @@ import {
 	hostConnectionFailure,
 } from './utils/host-connection.js';
 import { hubUnreachable, whyRefused } from './utils/hub-answer.js';
+import { runtimeErrorText } from './utils/runtime-error.js';
 import {
 	createFolderOpener,
 	folderRequestsAvailable,
@@ -2382,7 +2384,7 @@ function onAddGroupFromRail(): void {
 
 async function onCreateGroupConfirmed(name?: string): Promise<void> {
 	if (!name?.trim()) return;
-	hostGroupDialogError.value = await whyRefused(hostsStore.createHostGroup(name.trim()));
+	hostGroupDialogError.value = await whyRefused(hostsStore.createHostGroup(name.trim()), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	createGroupDialogVisible.value = false;
 	await hostsStore.fetchHosts();
@@ -2407,9 +2409,9 @@ function onDeleteHost(hostId: string): void {
 async function onConnectHost(hostId: string): Promise<void> {
 	try {
 		const answer = await hostsStore.connectHost(hostId);
-		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer));
+		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer, language.locale));
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2420,9 +2422,9 @@ async function onConnectHost(hostId: string): Promise<void> {
 async function onKeepAgent(hostId: string): Promise<void> {
 	try {
 		const answer = await hostsStore.connectHost(hostId, { daemonOnly: true });
-		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer));
+		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer, language.locale));
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2436,16 +2438,16 @@ async function onStopAgent(hostId: string): Promise<void> {
 		const result = await stopAgentWithConsent(label, {
 			post: (body) => hostsStore.stopKeepingAgent(hostId, body),
 			confirm: askToConfirm,
-		});
+		}, language.locale);
 		if (result.kind === 'failed') toastStore.show('error', result.message);
 		if (result.kind === 'done') {
 			hostsStore.replaceCachedHost(result.outcome.host);
 			if (result.outcome.outcome === 'disabled_not_stopped' && result.outcome.message) {
-				toastStore.show('error', result.outcome.message);
+				toastStore.show('error', runtimeErrorText(language.locale, { detail: result.outcome.message }, runtimeErrorMessages.agentStillRunning));
 			}
 		}
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2491,7 +2493,7 @@ async function onReplaceAgent(hostId: string): Promise<void> {
 		// A refusal of the hub is an error; a no to its question is only said.
 		toastStore.show(refused && !declined ? 'error' : 'info', message);
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2516,7 +2518,7 @@ async function closeHostConnection(hostId: string, action: HostConnectionAction)
 		}, language);
 		if (result.kind === 'failed') toastStore.show('error', result.message);
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2536,7 +2538,7 @@ function onRenameGroup(groupId: string): void {
 async function onRenameGroupConfirmed(newName?: string): Promise<void> {
 	const id = renameGroupId.value;
 	if (!id || !newName?.trim()) return;
-	hostGroupDialogError.value = await whyRefused(hostsStore.renameHostGroup(id, newName.trim()));
+	hostGroupDialogError.value = await whyRefused(hostsStore.renameHostGroup(id, newName.trim()), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	renameGroupId.value = null;
 }
@@ -2552,7 +2554,7 @@ function onDeleteGroup(groupId: string): void {
 async function onDeleteGroupConfirmed(): Promise<void> {
 	const id = deleteGroupId.value;
 	if (!id) return;
-	hostGroupDialogError.value = await whyRefused(hostsStore.deleteHostGroup(id));
+	hostGroupDialogError.value = await whyRefused(hostsStore.deleteHostGroup(id), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	deleteGroupId.value = null;
 	await hostsStore.fetchHosts();

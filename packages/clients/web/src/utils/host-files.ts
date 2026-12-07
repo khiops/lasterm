@@ -3,7 +3,10 @@
  * panel asks them (#836): a folder's listing, the folder it opens at, and a new folder. Answers
  * come back as values, never thrown: the panel shows each failure where it happened.
  */
+import { message } from "../i18n/messages.js";
+import { transferErrorMessages, transferRemoteError } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import type { FileEntryView } from "./files-panel.js";
 import { hubUnreachable } from "./hub-answer.js";
 import { hubFetch } from "./hub-fetch.js";
@@ -29,26 +32,42 @@ export type FilesAnswer<T> =
 /** The code of an answer that never reached the hub. */
 export const HUB_UNREACHABLE = "HUB_UNREACHABLE";
 
+type FileRefusal = Extract<FilesAnswer<never>, { ok: false }>;
+
 function channelUrl(channelId: string, route: string): string {
 	return `${hubBaseUrl()}/api/channels/${encodeURIComponent(channelId)}${route}`;
 }
 
-async function refusal(response: Response): Promise<{ ok: false; code: string; message: string }> {
+async function refusal(response: Response, language: { locale: string }): Promise<FileRefusal> {
+	let code = `HTTP_${response.status}`;
+	let detail: string | undefined;
 	try {
 		const body = (await response.json()) as { error?: { code?: unknown; message?: unknown } };
-		const code = typeof body.error?.code === "string" ? body.error.code : `HTTP_${response.status}`;
-		const message =
-			typeof body.error?.message === "string"
-				? body.error.message
-				: `The hub answered ${response.status}`;
-		return { ok: false, code, message };
+		if (typeof body.error?.code === "string") code = body.error.code;
+		if (typeof body.error?.message === "string") detail = body.error.message;
 	} catch {
-		return {
-			ok: false,
-			code: `HTTP_${response.status}`,
-			message: `The hub answered ${response.status}`,
-		};
+		// If there is no JSON refusal, the response status still identifies the failure.
 	}
+	return {
+		ok: false,
+		code,
+		get message() {
+			return detail !== undefined
+				? transferRemoteError(language.locale, code, detail)
+				: message(language.locale, transferErrorMessages.httpStatus, { status: response.status });
+		},
+	};
+}
+
+function unreachable(error: unknown, language: { locale: string }): FileRefusal {
+	const detail = error instanceof Error ? error.message : String(error);
+	return {
+		ok: false,
+		code: HUB_UNREACHABLE,
+		get message() {
+			return hubUnreachable(detail, language.locale);
+		},
+	};
 }
 
 function entryOf(raw: Record<string, unknown>): FileEntryView | null {
@@ -88,6 +107,7 @@ export async function listHostFiles(
 	path: string | undefined,
 	hidden: boolean,
 ): Promise<FilesAnswer<FileListingView>> {
+	const language = useDisplayLanguageStore();
 	const query = new URLSearchParams();
 	if (path !== undefined) query.set("path", path);
 	if (hidden) query.set("hidden", "1");
@@ -96,7 +116,7 @@ export async function listHostFiles(
 		const response = await hubFetch(channelUrl(channelId, `/files${qs ? `?${qs}` : ""}`), {
 			headers: { Authorization: `Bearer ${useAuthStore().token}` },
 		});
-		if (!response.ok) return refusal(response);
+		if (!response.ok) return refusal(response, language);
 		const body = (await response.json()) as Record<string, unknown>;
 		const entries = Array.isArray(body.entries)
 			? body.entries
@@ -116,7 +136,7 @@ export async function listHostFiles(
 			},
 		};
 	} catch (error) {
-		return { ok: false, code: HUB_UNREACHABLE, message: hubUnreachable(error) };
+		return unreachable(error, language);
 	}
 }
 
@@ -129,6 +149,7 @@ export async function createHostFolder(
 	path: string,
 ): Promise<FilesAnswer<{ path: string }>> {
 	const auth = useAuthStore();
+	const language = useDisplayLanguageStore();
 	try {
 		const response = await hubFetch(channelUrl(channelId, "/folders"), {
 			method: "POST",
@@ -139,10 +160,10 @@ export async function createHostFolder(
 			},
 			body: JSON.stringify({ path }),
 		});
-		if (!response.ok) return refusal(response);
+		if (!response.ok) return refusal(response, language);
 		const body = (await response.json()) as { path?: unknown };
 		return { ok: true, value: { path: typeof body.path === "string" ? body.path : path } };
 	} catch (error) {
-		return { ok: false, code: HUB_UNREACHABLE, message: hubUnreachable(error) };
+		return unreachable(error, language);
 	}
 }

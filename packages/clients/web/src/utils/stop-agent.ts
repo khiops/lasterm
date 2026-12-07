@@ -1,6 +1,7 @@
 import type { StopKeepingAgentResponse } from "@lasterm/shared";
 import type { StopKeepingAgentAnswer, StopKeepingAgentBody } from "../stores/hosts.js";
 import { type HostConnectionQuestion, transfersText } from "./host-connection.js";
+import { runtimeErrorText } from "./runtime-error.js";
 
 export interface StopAgentDeps {
 	readonly post: (body: StopKeepingAgentBody) => Promise<StopKeepingAgentAnswer>;
@@ -32,6 +33,7 @@ function transfersStopMessage(
 export async function stopAgentWithConsent(
 	hostLabel: string,
 	deps: StopAgentDeps,
+	locale = "en-US",
 ): Promise<StopAgentResult> {
 	let body: StopKeepingAgentBody = {};
 	while (true) {
@@ -61,7 +63,14 @@ export async function stopAgentWithConsent(
 			message = `${count ?? "Unknown"} terminal${count === 1 ? "" : "s"} opened by other Lasterm hubs would end too.`;
 			consent = { force: true };
 		} else {
-			return { kind: "failed", message: error?.message ?? `The hub answered ${answer.status}.` };
+			return {
+				kind: "failed",
+				message: runtimeErrorText(locale, {
+					code: error?.code,
+					detail: error?.message,
+					status: answer.status,
+				}),
+			};
 		}
 		if (
 			!(await deps.confirm({

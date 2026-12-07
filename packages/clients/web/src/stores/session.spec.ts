@@ -1,5 +1,6 @@
 import { type AuthMessage, type Channel, isValidUlid, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { factsFromAttachOk, factsFromRefusal, paneCover } from "../utils/pane-cover.js";
@@ -955,6 +956,24 @@ describe("useSessionStore — a host coming back (#605)", () => {
 		expect(toastStore.messages[0]).toMatchObject({
 			level: "error",
 			text: "connect ECONNREFUSED 192.0.2.7:22",
+		});
+
+		await useDisplayLanguageStore().choose("fr");
+		ws?.emit({
+			type: "ERROR",
+			code: "SSH_CONNECT_FAILED",
+			message: "connect ECONNREFUSED 192.0.2.7:22",
+		});
+		ws?.emit({
+			type: "ERROR",
+			code: "AUTH_CANCELLED",
+			message: "Authentication cancelled by user",
+		});
+		await useDisplayLanguageStore().choose("en-US");
+		expect(toastStore.messages).toHaveLength(2);
+		expect(toastStore.messages[1]).toMatchObject({
+			level: "error",
+			text: "La connexion SSH a échoué. Détails : connect ECONNREFUSED 192.0.2.7:22",
 		});
 	});
 });

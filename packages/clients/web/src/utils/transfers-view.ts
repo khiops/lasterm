@@ -18,6 +18,7 @@ import {
 } from "@lasterm/shared";
 import { interruptedUploadMessages as interruptedCopy } from "../i18n/interrupted-upload-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { transferItemError } from "../i18n/transfer-error-messages.js";
 import { transferListMessages as listCopy } from "../i18n/transfer-list-messages.js";
 import { transferMessages } from "../i18n/transfer-messages.js";
 import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
@@ -385,7 +386,10 @@ export function itemText(item: UploadItemView, display = english): string {
 		case "interrupted": {
 			const state = message(locale, listCopy[item.state]);
 			return item.reason !== undefined
-				? message(locale, listCopy.itemReason, { state, reason: item.reason })
+				? message(locale, listCopy.itemReason, {
+						state,
+						reason: transferItemError(locale, item.code, item.reason),
+					})
 				: state;
 		}
 		case "conflict":

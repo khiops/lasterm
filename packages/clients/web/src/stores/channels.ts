@@ -9,11 +9,20 @@ import {
 } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { runtimeErrorMessages as copy } from "../i18n/runtime-error-messages.js";
+import { hubUnreachable } from "../utils/hub-answer.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import type { AskedSecret } from "../utils/pane-cover.js";
+import {
+	type RuntimeDiagnostic,
+	runtimeDiagnostic,
+	runtimeErrorText,
+	runtimeException,
+} from "../utils/runtime-error.js";
 import { useAuthStore } from "./auth.js";
 import { useConfigStore } from "./config.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useHostsStore } from "./hosts.js";
 import { listedRecordings, useRecordingsStore } from "./recordings.js";
 import { useSessionStore } from "./session.js";
@@ -242,8 +251,8 @@ function writeStoredSpawns(spawns: ReadonlyMap<string, StoredSpawn>): void {
 export const LOCAL_ONLY_SPAWN_REFUSAL = "This folder can only open on this computer's local host.";
 
 /** A run that failed before its SPAWN went out, with the reason its pane shows. */
-function refusedRun(message: string): PendingSpawnRun {
-	const outcome = Promise.reject<SpawnedTerminal>(new Error(message));
+function refusedRun(code: string, message: string): PendingSpawnRun {
+	const outcome = Promise.reject<SpawnedTerminal>(runtimeException(code, message));
 	outcome.catch(() => {});
 	return { state: "failed", outcome };
 }
@@ -280,14 +289,21 @@ export interface RestartFailure {
  * nothing failed: the person cancelled the password or passphrase the host
  * asked for (`AUTH_CANCELLED`), and the pane stays as it was (#812).
  */
-export function restartFailureOf(err: unknown, hostIdHint: string): RestartFailure | null {
+export function restartFailureOf(
+	err: unknown,
+	hostIdHint: string,
+	locale = () => "en-US",
+): RestartFailure | null {
 	const refusal = err as { code?: unknown; hostId?: unknown } | null;
 	if (refusal?.code === ErrorCode.AUTH_CANCELLED) return null;
-	const reason = restartFailureReason(err);
-	if (refusal?.code !== ErrorCode.HOST_UNREACHABLE) return { reason };
+	const diagnostic = { ...runtimeDiagnostic(err), detail: restartFailureReason(err) };
 	return {
-		reason,
-		hostAway: { hostId: typeof refusal.hostId === "string" ? refusal.hostId : hostIdHint },
+		get reason() {
+			return runtimeErrorText(locale(), diagnostic, copy.openTerminal);
+		},
+		...(refusal?.code === ErrorCode.HOST_UNREACHABLE
+			? { hostAway: { hostId: typeof refusal.hostId === "string" ? refusal.hostId : hostIdHint } }
+			: {}),
 	};
 }
 
@@ -404,12 +420,17 @@ export interface ChannelIndexEntry {
 
 export const useChannelsStore = defineStore("channels", () => {
 	const authStore = useAuthStore();
+	const language = useDisplayLanguageStore();
 
 	const channels = ref<Channel[]>([]);
 	const groups = ref<ChannelGroup[]>([]);
 	const selectedChannelId = ref<string | null>(null);
 	const loading = ref(false);
-	const error = ref<string | null>(null);
+	const listFailure = ref<RuntimeDiagnostic | null>(null);
+	const error = computed(
+		() =>
+			listFailure.value && runtimeErrorText(language.locale, listFailure.value, copy.terminalList),
+	);
 
 	/**
 	 * Set of channel IDs that have received new output since the user last
@@ -744,7 +765,7 @@ export const useChannelsStore = defineStore("channels", () => {
 		const myStart = ++requestSeq;
 
 		loading.value = true;
-		error.value = null;
+		listFailure.value = null;
 
 		// Clear stale channel state only when switching hosts (or on first
 		// load).  When refreshing the same host (e.g. after SPAWN), keep
@@ -899,7 +920,7 @@ export const useChannelsStore = defineStore("channels", () => {
 			// ── 5. Guarded catch — a stale failed fetch must not clobber a newer
 			// generation's (cleared or set) error state.
 			if (fetchGeneration.value === myGeneration) {
-				error.value = err instanceof Error ? err.message : String(err);
+				listFailure.value = runtimeDiagnostic(err);
 			}
 		} finally {
 			// Clean up the WS-added tracking set for this generation.
@@ -1571,7 +1592,7 @@ export const useChannelsStore = defineStore("channels", () => {
 		if (record.cwd !== undefined) {
 			const host = useHostsStore().hosts.find((h) => h.id === record.hostId);
 			if (host?.type !== "local") {
-				record.run = refusedRun(LOCAL_ONLY_SPAWN_REFUSAL);
+				record.run = refusedRun("LOCAL_ONLY_SPAWN", LOCAL_ONLY_SPAWN_REFUSAL);
 				return record.run;
 			}
 		}
@@ -1692,19 +1713,24 @@ export const useChannelsStore = defineStore("channels", () => {
 			let deadline = Date.now() + SPAWN_DEADLINE_MS;
 			let timer = setTimeout(() => {
 				stopWaiting();
-				reject(new Error(`SPAWN timeout — no SPAWN_OK after ${SPAWN_DEADLINE_MS / 1000}s`));
+				reject(
+					runtimeException(
+						"SPAWN_TIMEOUT",
+						`SPAWN timeout — no SPAWN_OK after ${SPAWN_DEADLINE_MS / 1000}s`,
+					),
+				);
 			}, SPAWN_DEADLINE_MS);
 			// Waits longer, for `why`: never shorter than a hold already given, so
 			// that a prompt shown while the hub connects keeps the connection's
 			// wait, and a late one gets its own in full (#1034).
-			const holdFor = (ms: number, why: string): void => {
+			const holdFor = (ms: number, code: string, why: string): void => {
 				const until = Date.now() + ms;
 				if (until <= deadline) return;
 				deadline = until;
 				clearTimeout(timer);
 				timer = setTimeout(() => {
 					stopWaiting();
-					reject(new Error(why));
+					reject(runtimeException(code, why));
 				}, ms);
 			};
 			/** The hub said it is connecting the host for this SPAWN (#1034). */
@@ -1730,7 +1756,11 @@ export const useChannelsStore = defineStore("channels", () => {
 				) {
 					asked = msg.promptType;
 				}
-				holdFor(SPAWN_PROMPTED_DEADLINE_MS, "The hub stopped answering while a prompt was open.");
+				holdFor(
+					SPAWN_PROMPTED_DEADLINE_MS,
+					"AUTH_PROMPT_TIMEOUT",
+					"The hub stopped answering while a prompt was open.",
+				);
 			};
 			unsubPrompts = (["HOST_VERIFY", "AUTH_PROMPT", "AGENT_BINARY_VERIFY"] as const).map((type) =>
 				sessionStore.wsClient.on(type, (msg) => {
@@ -1817,12 +1847,18 @@ export const useChannelsStore = defineStore("channels", () => {
 				connecting = true;
 				holdFor(
 					SPAWN_CONNECTING_DEADLINE_MS,
+					"HOST_CONNECT_TIMEOUT",
 					"The hub stopped answering while it connected the host.",
 				);
 				unsubDisconnect = sessionStore.wsClient.onDisconnect(() => {
 					clearTimeout(timer);
 					stopWaiting();
-					reject(new Error("The connection to the hub was lost while it connected the host."));
+					reject(
+						runtimeException(
+							"HOST_CONNECT_LOST",
+							"The connection to the hub was lost while it connected the host.",
+						),
+					);
 				});
 			});
 
@@ -2154,7 +2190,14 @@ export const useChannelsStore = defineStore("channels", () => {
 	 * its host away, with the status the hub gave it (#605), or the status code.
 	 */
 	async function restFailureOf(res: Response): Promise<RestartFailure> {
-		const generic: RestartFailure = { reason: `The hub could not restart it (${res.status}).` };
+		let diagnostic: RuntimeDiagnostic = { status: res.status };
+		const generic: RestartFailure = {
+			get reason() {
+				return language.locale === "en-US"
+					? `The hub could not restart it (${res.status}).`
+					: runtimeErrorText(language.locale, diagnostic, copy.openTerminal);
+			},
+		};
 		let body: {
 			error?: { code?: unknown; message?: unknown; host_id?: unknown; host_status?: unknown };
 		};
@@ -2164,6 +2207,11 @@ export const useChannelsStore = defineStore("channels", () => {
 			return generic;
 		}
 		const error = body?.error;
+		diagnostic = {
+			...diagnostic,
+			code: typeof error?.code === "string" ? error.code : undefined,
+			detail: typeof error?.message === "string" ? error.message : undefined,
+		};
 		if (error?.code !== ErrorCode.HOST_UNREACHABLE || typeof error.host_id !== "string") {
 			return generic;
 		}
@@ -2171,7 +2219,11 @@ export const useChannelsStore = defineStore("channels", () => {
 			useHostsStore().updateSessionStatus(error.host_id, error.host_status as SessionStatus);
 		}
 		return {
-			reason: typeof error.message === "string" ? error.message : generic.reason,
+			get reason() {
+				return diagnostic.detail === undefined
+					? generic.reason
+					: runtimeErrorText(language.locale, diagnostic, copy.openTerminal);
+			},
 			hostAway: { hostId: error.host_id },
 		};
 	}
@@ -2214,7 +2266,10 @@ export const useChannelsStore = defineStore("channels", () => {
 				return true;
 			} catch (err) {
 				// A cancelled prompt leaves none: nothing failed (#812).
-				setRestartFailure(channelId, restartFailureOf(err, hostId));
+				setRestartFailure(
+					channelId,
+					restartFailureOf(err, hostId, () => language.locale),
+				);
 				return false;
 			}
 		}
@@ -2230,7 +2285,13 @@ export const useChannelsStore = defineStore("channels", () => {
 		} catch (err) {
 			// The hub was not reached: a failure to restart like any other, said
 			// on the terminal's card rather than thrown at a pane (#942).
-			setRestartFailure(channelId, { reason: restartFailureReason(err) });
+			setRestartFailure(channelId, {
+				get reason() {
+					return language.locale === "en-US"
+						? restartFailureReason(err)
+						: hubUnreachable(err, language.locale);
+				},
+			});
 			return false;
 		}
 		if (!res.ok) {

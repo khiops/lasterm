@@ -11,6 +11,7 @@ import {
 	windowsNameProblem,
 } from "@lasterm/shared";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { transferErrorMessages as errors } from "../i18n/transfer-error-messages.js";
 import { uploadPreflightMessages as copy } from "../i18n/upload-preflight-messages.js";
 import { formatSize } from "./files-panel.js";
 import type { WalkCounts, WalkedItem, WalkResult, WalkSkip } from "./upload-walk.js";
@@ -207,7 +208,11 @@ export interface NameProblem {
  * it (PROTOCOL.md § 4.19): a name it cannot hold, two names that differ only by case, a full
  * path over 259 characters at the destination. A folder refused takes everything in it along.
  */
-export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): NameProblem[] {
+export function windowsNameProblems(
+	dir: string,
+	items: readonly WalkedItem[],
+	display = english,
+): NameProblem[] {
 	const problems: NameProblem[] = [];
 	const seen = new Map<string, string>();
 	const base = dir.endsWith("\\") ? dir : `${dir}\\`;
@@ -216,7 +221,17 @@ export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): 
 		const name = segments.at(-1) ?? "";
 		const reason = windowsNameProblem(name);
 		if (reason !== null) {
-			problems.push({ relPath: item.relPath, reason });
+			problems.push({
+				relPath: item.relPath,
+				get reason() {
+					return display.locale === "en-US"
+						? reason
+						: message(display.locale, errors.remoteError, {
+								summary: message(display.locale, errors.windowsName),
+								detail: reason,
+							});
+				},
+			});
 			continue;
 		}
 		const lower = item.relPath.toLowerCase();
@@ -224,7 +239,9 @@ export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): 
 		if (other !== undefined && other !== item.relPath) {
 			problems.push({
 				relPath: item.relPath,
-				reason: `differs from ${other} only by case, which Windows takes as the same name`,
+				get reason() {
+					return message(display.locale, errors.windowsCaseClash, { other });
+				},
 			});
 			continue;
 		}
@@ -233,7 +250,12 @@ export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): 
 		if (full.length > WINDOWS_MAX_PATH_LENGTH) {
 			problems.push({
 				relPath: item.relPath,
-				reason: `the full path would be ${full.length} characters, over Windows' ${WINDOWS_MAX_PATH_LENGTH}`,
+				get reason() {
+					return message(display.locale, errors.windowsPathTooLong, {
+						length: full.length,
+						limit: WINDOWS_MAX_PATH_LENGTH,
+					});
+				},
 			});
 		}
 	}

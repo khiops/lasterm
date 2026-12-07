@@ -313,10 +313,10 @@
 				<button type="button" class="files-link" @click="requestWrite">{{ t('requestWrite') }}</button>
 			</p>
 			<p v-if="createFailure !== null" class="files-actions__note files-actions__note--warn" role="alert">
-				{{ createFailure }}
+				{{ createFailure.message }}
 			</p>
 			<p v-if="downloadFailure !== null" class="files-actions__note files-actions__note--warn" role="alert">
-				{{ downloadFailure }}
+				{{ downloadFailure.message }}
 			</p>
 		</div>
 	</div>
@@ -373,7 +373,7 @@ import {
 import { listMove } from "../../utils/focus-zones.js";
 import { useUploadDrop } from "../../composables/useUploadDrop.js";
 import { useTransfersStore } from "../../stores/transfers.js";
-import { downloadHostFile } from "../../utils/host-download.js";
+import { type DownloadStart, downloadHostFile } from "../../utils/host-download.js";
 import { createHostFolder, type FileListingView, listHostFiles } from "../../utils/host-files.js";
 import { hostConnectionFailure } from "../../utils/host-connection.js";
 import { overlayText, refusalText } from "../../utils/upload-drop.js";
@@ -520,7 +520,7 @@ async function load(): Promise<void> {
 	loading.value = false;
 	now.value = new Date();
 	if (!answer.ok) {
-		failure.value = { code: answer.code, message: answer.message };
+		failure.value = answer;
 		listing.value = null;
 		if (answer.code === "NOT_FOUND" && aside.value !== undefined) {
 			filesPanel.resolveAside(props.channelId, true);
@@ -1023,7 +1023,7 @@ onUnmounted(() => {
 const naming = ref(false);
 const newName = ref("");
 const creating = ref(false);
-const createFailure = ref<string | null>(null);
+const createFailure = ref<{ message: string } | null>(null);
 const nameInput = ref<HTMLInputElement | null>(null);
 const readerNoteId = useId();
 
@@ -1047,7 +1047,7 @@ async function createFolder(): Promise<void> {
 	const answer = await createHostFolder(props.channelId, joinPath(at, name, style.value));
 	creating.value = false;
 	if (!answer.ok) {
-		createFailure.value = answer.message;
+		createFailure.value = answer;
 		return;
 	}
 	naming.value = false;
@@ -1129,7 +1129,7 @@ function pick(kind: "files" | "folder"): void {
 
 const downloadNoteId = useId();
 const downloading = ref(false);
-const downloadFailure = ref<string | null>(null);
+const downloadFailure = ref<Extract<DownloadStart, { kind: "failed" }> | null>(null);
 
 /** Why "Download…" cannot act on the selected row, or null when it can (#840). */
 const downloadBlocked = computed<string | null>(() => {
@@ -1162,7 +1162,7 @@ async function download(): Promise<void> {
 			name: entry.name,
 			windows: onWindows(),
 		});
-		if (started.kind === "failed") downloadFailure.value = started.message;
+		if (started.kind === "failed") downloadFailure.value = started;
 	} finally {
 		downloading.value = false;
 	}

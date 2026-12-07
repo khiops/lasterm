@@ -1286,21 +1286,37 @@ fn open_page(core: &Mutex<Core>) -> Result<(), String> {
     open_link(core, opener.as_ref(), "page", STORE_PAGE_URI)
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub(crate) enum ConfirmUpdateError {
+    CheckRequired {
+        #[serde(rename = "checkRequiredAtSeq")]
+        seq: u64,
+    },
+    Failed(String),
+}
+
+impl From<String> for ConfirmUpdateError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
 /// Admit the displayed offer before handing the external launch to Windows.
 /// A later check can still finish while the native opener is running.
 pub(crate) fn confirm_update(
     service: &UpdateService,
     occurrence: u64,
     quit: impl FnOnce(),
-) -> Result<bool, String> {
+) -> Result<bool, ConfirmUpdateError> {
     let core = service.core()?;
     let opener = {
         let current = lock(core);
         if current.offer.as_ref().map(|offer| offer.occurrence) != Some(occurrence) {
-            return Err(STALE_OFFER.to_string());
+            return Err(STALE_OFFER.to_string().into());
         }
         if current.check_error.is_some() {
-            return Err("Check for updates again before opening the Store.".to_string());
+            return Err(ConfirmUpdateError::CheckRequired { seq: current.seq });
         }
         current.opener()
     };
@@ -3212,7 +3228,9 @@ mod tests {
             confirm_update(&UpdateService::Eligible(core.clone()), occurrence, || {
                 panic!("an opener refusal reached quit");
             }),
-            Err("The Microsoft Store could not be opened.".into())
+            Err(ConfirmUpdateError::Failed(
+                "The Microsoft Store could not be opened.".into()
+            ))
         );
         assert!(state(&core).wants_dialog);
         assert!(!refusing.read().contains("snoozedKey"));
@@ -3248,19 +3266,23 @@ mod tests {
         );
         let current = state(&core).offer.unwrap().occurrence;
         check(&fixture, &core, QueryOutcome::Failed("0x80072EE7".into()));
-        assert!(matches!(state(&core).checking, Checking::Idle));
+        let failed = state(&core);
+        assert!(matches!(failed.checking, Checking::Idle));
+        let error =
+            confirm_update(&service, current, || panic!("failed check reached quit")).unwrap_err();
         assert_eq!(
-            confirm_update(&service, current, || panic!("failed check reached quit")),
-            Err("Check for updates again before opening the Store.".into()),
+            serde_json::to_value(error).unwrap(),
+            serde_json::json!({ "checkRequiredAtSeq": failed.seq }),
         );
         observe(vec![offer(KEY_26, None, false)], Signal::True);
         lock(&core).check_now();
         fixture.store.begin();
         poll_for(&fixture, &core, 61);
-        assert!(matches!(state(&core).checking, Checking::Waiting));
+        let waiting = state(&core);
+        assert!(matches!(waiting.checking, Checking::Waiting));
         assert_eq!(
             confirm_update(&service, current, || panic!("timed-out offer reached quit")),
-            Err("Check for updates again before opening the Store.".into()),
+            Err(ConfirmUpdateError::CheckRequired { seq: waiting.seq }),
         );
         assert!(fixture.opener.opened.lock().unwrap().is_empty());
     }

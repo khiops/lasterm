@@ -22,7 +22,7 @@
 						This update is marked as required. It may fix a security problem.
 					</p>
 				</div>
-				<p v-if="error" class="update-error" role="alert">{{ error }}</p>
+				<p v-if="errorText" class="update-error" role="alert">{{ errorText }}</p>
 				<div class="update-actions">
 					<button ref="updateNowEl" class="btn btn-primary" type="button" :disabled="busy" @click="onUpdateNow">
 						Update now
@@ -306,7 +306,21 @@ watch(otherDialog, (present) => {
 
 // ── Its buttons ──
 
-const error = ref<string | null>(null);
+type CheckRequired = { checkRequiredAtSeq: number };
+const error = ref<string | CheckRequired | null>(null);
+
+function updateErrorText(refusal: string | CheckRequired): string | null {
+	if (typeof refusal === "string") return refusal;
+	const snapshot = state.value;
+	return snapshot && snapshot.seq > refusal.checkRequiredAtSeq && !snapshot.checkError
+		? null
+		: "Check for updates again before opening the Store.";
+}
+
+const errorText = computed(() => (error.value === null ? null : updateErrorText(error.value)));
+watch(state, () => {
+	if (errorText.value === null) error.value = null;
+});
 
 // A refusal stays with the offer it was for, through any stepping aside.
 watch(
@@ -366,9 +380,16 @@ async function onConfirmUpdate(): Promise<void> {
 		}
 	} catch (cause) {
 		if (offer.value?.occurrence === occurrence) {
-			const message = commandError(cause);
-			if (wanted.value) error.value = message;
-			else toasts.show("error", message);
+			const refusal =
+				cause &&
+				typeof cause === "object" &&
+				"checkRequiredAtSeq" in cause &&
+				typeof cause.checkRequiredAtSeq === "number"
+					? { checkRequiredAtSeq: cause.checkRequiredAtSeq }
+					: commandError(cause);
+			const message = updateErrorText(refusal);
+			if (message && wanted.value) error.value = refusal;
+			else if (message) toasts.show("error", message);
 		}
 	} finally {
 		busy.value = false;

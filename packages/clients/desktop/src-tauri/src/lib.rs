@@ -5688,7 +5688,7 @@ fn confirm_store_update(
     app: tauri::AppHandle,
     service: tauri::State<'_, store_updates::UpdateService>,
     occurrence: u64,
-) -> Result<bool, String> {
+) -> Result<bool, store_updates::ConfirmUpdateError> {
     store_updates::confirm_update(service.inner(), occurrence, || request_app_quit(app))
 }
 

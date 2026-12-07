@@ -412,6 +412,20 @@ describe("the update dialog's buttons (AC-9)", () => {
 		);
 	});
 
+	it("clears the retry instruction after a successful Store check for the same offer", async () => {
+		const instruction = "Check for updates again before opening the Store.";
+		mocks.invoke.mockRejectedValueOnce({ checkRequiredAtSeq: 1 }).mockResolvedValue(true);
+		const store = await mountDialog(eligible({ checkError: "The Store did not answer." }));
+		await submitUpdate();
+		expect(dialog()?.querySelector(".update-error")?.textContent).toBe(instruction);
+		store.state = eligible({ seq: 2 });
+		await settle();
+		expect(dialog()?.querySelector(".update-error")).toBeNull();
+		await submitUpdate();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }, { occurrence: 1 }]);
+		expect(dialog()).toBeNull();
+	});
+
 	it("Always update writes auto with the shown offer, then closes with its toast", async () => {
 		const store = await mountDialog(eligible());
 		store.openFromSettings();

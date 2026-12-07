@@ -5683,6 +5683,15 @@ fn request_app_quit(app: tauri::AppHandle) {
     }
 }
 
+#[tauri::command]
+fn confirm_store_update(
+    app: tauri::AppHandle,
+    service: tauri::State<'_, store_updates::UpdateService>,
+    occurrence: u64,
+) -> Result<bool, String> {
+    store_updates::confirm_update(service.inner(), occurrence, || request_app_quit(app))
+}
+
 /// The quit itself: the hub is asked to stop, then the app leaves.
 fn begin_hub_quit(app: tauri::AppHandle) {
     let started = quit_coordinator()
@@ -7283,6 +7292,7 @@ pub fn run() {
                 cancel_desktop_close,
                 pick_and_read_agent_file,
                 quit_after_hub_exit,
+                confirm_store_update,
                 restart_hub_after_exit,
                 apply_window_background,
                 apply_window_tone,

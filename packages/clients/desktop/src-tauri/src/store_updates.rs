@@ -406,6 +406,7 @@ pub(crate) enum NoticeKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OfferView {
+    occurrence: u64,
     key: String,
     mandatory: bool,
     signal: Signal,
@@ -609,6 +610,7 @@ fn rename_replace() -> Replace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Offer {
+    occurrence: u64,
     key: String,
     mandatory: bool,
     signal: Signal,
@@ -831,6 +833,7 @@ impl Core {
             check_error: self.check_error.clone(),
             check_failed_at: self.check_failed_at.map(iso),
             offer: self.offer.as_ref().map(|offer| OfferView {
+                occurrence: offer.occurrence,
                 key: offer.key.clone(),
                 mandatory: offer.mandatory,
                 signal: offer.signal,
@@ -1058,6 +1061,11 @@ impl Core {
             return;
         };
         let offer = Offer {
+            occurrence: self
+                .offer
+                .as_ref()
+                .filter(|offer| offer.key == first.full_name)
+                .map_or(self.seq + 1, |offer| offer.occurrence),
             key: first.full_name.clone(),
             mandatory: ours.iter().any(|entry| entry.mandatory),
             signal,
@@ -1255,11 +1263,12 @@ impl Core {
 }
 
 /// Opens a Store link without holding the core's lock (D9).
-fn open_link(core: &Mutex<Core>, which: &str, uri: &str) -> Result<(), String> {
-    let opener = core
-        .lock()
-        .expect("store update core lock poisoned")
-        .opener();
+fn open_link(
+    core: &Mutex<Core>,
+    opener: &dyn Opener,
+    which: &str,
+    uri: &str,
+) -> Result<(), String> {
     let result = opener.open(uri);
     let line = match &result {
         Ok(()) => format!("store link: {which} accepted"),
@@ -1273,12 +1282,45 @@ fn open_link(core: &Mutex<Core>, which: &str, uri: &str) -> Result<(), String> {
 
 /// See what's new, and the `updated` notice's action (D9).
 fn open_page(core: &Mutex<Core>) -> Result<(), String> {
-    open_link(core, "page", STORE_PAGE_URI)
+    let opener = lock(core).opener();
+    open_link(core, opener.as_ref(), "page", STORE_PAGE_URI)
 }
 
-/// Update now (D8).
-fn open_updates(core: &Mutex<Core>) -> Result<(), String> {
-    open_link(core, "updates", STORE_UPDATES_URI)
+/// Admit the displayed offer before handing the external launch to Windows.
+/// A later check can still finish while the native opener is running.
+pub(crate) fn confirm_update(
+    service: &UpdateService,
+    occurrence: u64,
+    quit: impl FnOnce(),
+) -> Result<bool, String> {
+    let core = service.core()?;
+    let opener = {
+        let current = lock(core);
+        if current.offer.as_ref().map(|offer| offer.occurrence) != Some(occurrence) {
+            return Err(STALE_OFFER.to_string());
+        }
+        if current.check_error.is_some() {
+            return Err("Check for updates again before opening the Store.".to_string());
+        }
+        current.opener()
+    };
+    open_link(core, opener.as_ref(), "updates", STORE_UPDATES_URI)?;
+    let saved = {
+        let mut current = lock(core);
+        match current
+            .offer
+            .as_ref()
+            .filter(|offer| offer.occurrence == occurrence)
+        {
+            Some(offer) => {
+                let key = offer.key.clone();
+                current.snooze(&key)?
+            }
+            None => true,
+        }
+    };
+    quit();
+    Ok(saved)
 }
 
 // ── The service the commands reach ────────────────────────────────────────────
@@ -1338,11 +1380,6 @@ fn open_store_page(service: tauri::State<'_, UpdateService>) -> Result<(), Strin
 }
 
 #[tauri::command]
-fn open_store_updates(service: tauri::State<'_, UpdateService>) -> Result<(), String> {
-    open_updates(service.core()?)
-}
-
-#[tauri::command]
 fn acknowledge_notice(
     service: tauri::State<'_, UpdateService>,
     notice_id: u64,
@@ -1359,7 +1396,6 @@ pub(crate) const COMMANDS: &[&str] = &[
     "check_for_updates",
     "snooze_update",
     "open_store_page",
-    "open_store_updates",
     "acknowledge_notice",
 ];
 
@@ -1371,7 +1407,6 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         check_for_updates,
         snooze_update,
         open_store_page,
-        open_store_updates,
         acknowledge_notice
     ]
 }
@@ -2632,7 +2667,12 @@ mod tests {
         let seen = state(&core).offer.unwrap();
         assert_eq!(
             serde_json::to_value(&seen).unwrap(),
-            serde_json::json!({ "key": KEY_25, "mandatory": true, "signal": "true" }),
+            serde_json::json!({
+                "key": KEY_25,
+                "occurrence": seen.occurrence,
+                "mandatory": true,
+                "signal": "true"
+            }),
             "a package version cannot identify the update offered by the Store"
         );
 
@@ -3117,7 +3157,32 @@ mod tests {
         let fixture = Fixture::new();
         let core = fixture.core();
         assert_eq!(open_page(&core), Ok(()));
-        assert_eq!(open_updates(&core), Ok(()));
+        check(
+            &fixture,
+            &core,
+            answer(vec![offer(KEY_25, None, false)], Signal::True),
+        );
+        let occurrence = state(&core).offer.unwrap().occurrence;
+        let service = UpdateService::Eligible(core.clone());
+        let quit = std::cell::Cell::new(false);
+        assert_eq!(
+            confirm_update(&service, occurrence, || {
+                assert!(fixture.read().contains("snoozedKey"));
+                assert_eq!(
+                    fixture
+                        .opener
+                        .opened
+                        .lock()
+                        .unwrap()
+                        .last()
+                        .map(String::as_str),
+                    Some(STORE_UPDATES_URI)
+                );
+                quit.set(true);
+            }),
+            Ok(true)
+        );
+        assert!(quit.get());
         assert_eq!(
             *fixture.opener.opened.lock().unwrap(),
             vec![
@@ -3137,8 +3202,16 @@ mod tests {
             },
         );
         let core = refusing.core();
+        check(
+            &refusing,
+            &core,
+            answer(vec![offer(KEY_25, None, false)], Signal::True),
+        );
+        let occurrence = state(&core).offer.unwrap().occurrence;
         assert_eq!(
-            open_updates(&core),
+            confirm_update(&UpdateService::Eligible(core), occurrence, || {
+                panic!("an opener refusal reached quit");
+            }),
             Err("The Microsoft Store could not be opened.".into())
         );
         assert!(refusing
@@ -3147,6 +3220,76 @@ mod tests {
             .unwrap()
             .iter()
             .any(|line| line.starts_with("store link: updates refused")));
+    }
+
+    #[test]
+    fn update_confirmation_tracks_the_continuous_offer_and_refuses_a_timed_out_check() {
+        let fixture = Fixture::new();
+        let core = fixture.core();
+        let service = UpdateService::Eligible(core.clone());
+        let observe = |entries, signal| check(&fixture, &core, answer(entries, signal));
+        observe(vec![offer(KEY_25, None, false)], Signal::False);
+        let original = state(&core).offer.unwrap().occurrence;
+        observe(vec![offer(KEY_25, None, true)], Signal::True);
+        assert_eq!(state(&core).offer.unwrap().occurrence, original);
+
+        observe(vec![], Signal::True);
+        observe(vec![offer(KEY_25, None, false)], Signal::True);
+        assert!(confirm_update(&service, original, || panic!("stale offer reached quit")).is_err());
+        assert!(fixture.opener.opened.lock().unwrap().is_empty());
+
+        let current = state(&core).offer.unwrap().occurrence;
+        lock(&core).check_now();
+        fixture.store.begin();
+        poll_for(&fixture, &core, 61);
+        assert!(matches!(state(&core).checking, Checking::Waiting));
+        assert_eq!(
+            confirm_update(&service, current, || panic!("timed-out offer reached quit")),
+            Err("Check for updates again before opening the Store.".into()),
+        );
+        assert!(fixture.opener.opened.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn accepted_launch_does_not_snooze_a_new_occurrence_of_the_same_key() {
+        struct DuringLaunch(Box<dyn Fn() + Send + Sync>);
+        impl Opener for DuringLaunch {
+            fn open(&self, uri: &str) -> Result<(), String> {
+                assert_eq!(uri, STORE_UPDATES_URI);
+                self.0();
+                Ok(())
+            }
+        }
+
+        let fixture = Fixture::new();
+        let core = fixture.core();
+        check(
+            &fixture,
+            &core,
+            answer(vec![offer(KEY_25, None, false)], Signal::True),
+        );
+        let occurrence = state(&core).offer.unwrap().occurrence;
+        let weak = Arc::downgrade(&core);
+        let store = fixture.store.clone();
+        lock(&core).opener = Arc::new(DuringLaunch(Box::new(move || {
+            let core = weak.upgrade().unwrap();
+            for entries in [vec![], vec![offer(KEY_25, None, false)]] {
+                core.try_lock()
+                    .expect("Store core locked during launch")
+                    .check_now();
+                store.answer(answer(entries, Signal::True));
+            }
+        })));
+        let quit = std::cell::Cell::new(false);
+        assert_eq!(
+            confirm_update(&UpdateService::Eligible(core.clone()), occurrence, || {
+                assert!(!fixture.read().contains("snoozedKey"));
+                quit.set(true);
+            }),
+            Ok(true)
+        );
+        assert!(quit.get());
+        assert!(state(&core).wants_dialog);
     }
 
     // ── AC-15 ──

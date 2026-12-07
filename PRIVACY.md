@@ -8,7 +8,7 @@ Effective 26 November 2026.
 > else. Beyond your computer, the app connects only to:
 >
 > - the hosts you add, over SSH;
-> - GitHub, to download the agent it installs on a host;
+> - GitHub, to download the agent it installs on a host or look up the latest published version;
 > - the Microsoft Store, through Windows, to check for updates, in the package the Store signs.
 
 This policy covers the Lasterm desktop application for Windows and what comes with it: the hub,
@@ -23,9 +23,8 @@ from GitHub releases are covered too.
   its agents.
 - Lasterm contains no analytics, no usage statistics and no crash reporting. It does not report
   what you do, which hosts you use, or what your terminals show.
-- Lasterm has no server of its own. Apart from the hosts you add, the only service it contacts is
-  GitHub, to download the files described under
-  [Connections Lasterm makes](#connections-lasterm-makes).
+- Lasterm has no server of its own. Its connections to GitHub and the Microsoft Store are described
+  under [Connections Lasterm makes](#connections-lasterm-makes).
 
 ## What stays on your computer
 
@@ -128,13 +127,20 @@ again. The same download happens when you ask for it in *Settings › Agents* or
 **Update checks, through the Microsoft Store.** The desktop app signed by the Microsoft Store asks
 the Microsoft Store, through Windows, whether a newer Lasterm exists: a minute after its window first
 shows, once a day while it runs, and when you press *Check for updates*. Lasterm downloads and installs
-nothing itself: *Update now* opens the Microsoft Store's updates page, and the Store installs updates,
+nothing itself. *Update now* asks for confirmation before opening the Microsoft Store's updates
+page and requesting that Lasterm quit. The Store installs updates,
 also on its own while Lasterm is closed, following its settings. *Notify me* shows a dialog when an
 update is available. *Leave updates to the Microsoft Store* shows it only when the Store may not install
 the update by itself, and a notice for a required update or one waiting 7 days. *What's new* opens
 Lasterm's page in the Microsoft Store app. Lasterm contacts no server of its own for any of this.
 *Don't check* stops the scheduled checks; *Check for updates* still asks the Store when you press it.
 Builds made from this repository never check.
+
+**To GitHub, to look up the latest version.** When the Store update dialog is visible, the hub can
+ask `https://api.github.com/repos/khiops/lasterm/releases/latest` for the latest stable publication.
+The request uses the same user agent, `lasterm-release-check`, for everyone. It carries no token,
+installed version, offer identifier, session data or telemetry. The Store decides whether to offer
+an update to this installation.
 
 **The installers, when WebView2 is missing.** The desktop app needs Microsoft Edge WebView2. If it
 is not installed, the `setup.exe` installer downloads Microsoft's installer for it from
@@ -146,14 +152,14 @@ a host set to sign in with your SSH agent, the hub asks that agent (`SSH_AUTH_SO
 agent's pipe on Windows) to sign. A second launch of the desktop app hands over to the first
 through a local pipe or socket. None of these leaves your computer. The hub listens on `127.0.0.1`
 only, so other computers cannot connect to it. Links you click in the
-app, such as those in *About*, open in your web browser; *What's new* and *Update now* open the
-Microsoft Store app. The programs you run in a terminal make
+app, such as those in *About*, open in your web browser. *What's new* opens the Microsoft Store,
+as does confirming *Update now*. The programs you run in a terminal make
 their own connections; those are theirs, not Lasterm's.
 
 ## What others do on their side
 
-- **GitHub** receives the download requests above, with your IP address, as it does for any
-  download. The [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+- **GitHub** receives the download and version lookup requests above, with your IP address.
+  The [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
   covers what it does with them.
 - **The Microsoft Store**, if you install Lasterm from it, installs and updates the app, and answers
   the app's update checks, under the

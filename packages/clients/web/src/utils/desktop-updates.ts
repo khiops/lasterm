@@ -10,6 +10,7 @@ export type UpdateMode = "ask" | "auto" | "off";
 
 export interface UpdateOffer {
 	key: string;
+	occurrence: number;
 	mandatory: boolean;
 	signal: "true" | "false" | "error";
 }
@@ -54,7 +55,8 @@ export const updateCommands = {
 	/** `false` when the choice holds until Lasterm restarts only. */
 	snooze: (key: string) => invoke<boolean>("snooze_update", { key }),
 	openStorePage: () => invoke<void>("open_store_page"),
-	openStoreUpdates: () => invoke<void>("open_store_updates"),
+	confirmStoreUpdate: (occurrence: number) =>
+		invoke<boolean>("confirm_store_update", { occurrence }),
 	acknowledge: (noticeId: number) => invoke<void>("acknowledge_notice", { noticeId }),
 };
 

@@ -1,6 +1,6 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" class="update-overlay">
+		<div v-if="visible" v-show="confirmation === null" class="update-overlay">
 			<div
 				ref="dialogEl"
 				class="update-dialog"
@@ -14,8 +14,9 @@
 				<h3 id="update-dialog-title" class="update-title">A newer version of Lasterm is available</h3>
 				<div id="update-dialog-body" class="update-body">
 					<p>You are running {{ runningVersion }}.</p>
+					<p v-if="latestVersion">Latest published on GitHub: {{ latestVersion }}.</p>
 					<p v-if="fallbackLine" class="update-fallback">{{ fallbackLine }}</p>
-					<p>Update now opens the Microsoft Store, which installs the update.</p>
+					<p>Update now asks before opening the Microsoft Store and quitting Lasterm.</p>
 					<p class="update-sessions">{{ SESSIONS_TEXT }}</p>
 					<p v-if="offer?.mandatory" class="update-mandatory">
 						This update is marked as required. It may fix a security problem.
@@ -23,7 +24,7 @@
 				</div>
 				<p v-if="error" class="update-error" role="alert">{{ error }}</p>
 				<div class="update-actions">
-					<button class="btn btn-primary" type="button" :disabled="busy" @click="onUpdateNow">
+					<button ref="updateNowEl" class="btn btn-primary" type="button" :disabled="busy" @click="onUpdateNow">
 						Update now
 					</button>
 					<button class="btn btn-secondary" type="button" :disabled="busy" @click="onWhatsNew">
@@ -45,16 +46,27 @@
 			</div>
 		</div>
 	</Teleport>
+	<CloseModal
+		:visible="visible && confirmation !== null"
+		:busy="busy"
+		store-update
+		@select="onConfirmUpdate"
+		@cancel="returnToOffer"
+	/>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { useAuthStore } from "../stores/auth.js";
 import { useDesktopUpdatesStore } from "../stores/desktopUpdates.js";
 import { useToastStore } from "../stores/toast.js";
 import { commandError, type UpdateNotice, updateCommands } from "../utils/desktop-updates.js";
 import { firstTabbable } from "../utils/focusable.js";
+import { hubFetch } from "../utils/hub-fetch.js";
+import { hubBaseUrl } from "../utils/hub-url.js";
 import { isTauriRuntime } from "../utils/tauri-runtime.js";
+import CloseModal from "./CloseModal.vue";
 
 /**
  * The desktop's update dialog and its notices (STORE-UPDATE-NOTICE, #1214).
@@ -72,6 +84,7 @@ const SESSIONS_TEXT =
 	"the update to reattach them. Other SSH terminals end.";
 
 const updates = useDesktopUpdatesStore();
+const auth = useAuthStore();
 const toasts = useToastStore();
 
 const state = computed(() => updates.state);
@@ -105,6 +118,7 @@ const shown = computed(() => pageShown.value && windowShown.value);
 const otherDialog = ref(false);
 const dialogEl = ref<HTMLElement | null>(null);
 const laterEl = ref<HTMLElement | null>(null);
+const updateNowEl = ref<HTMLButtonElement | null>(null);
 
 let refreshWindow: () => Promise<void> = async () => {};
 let stopWindow: (() => void) | null = null;
@@ -140,7 +154,7 @@ async function followWindow(): Promise<void> {
 
 function otherDialogPresent(): boolean {
 	for (const element of document.querySelectorAll<HTMLElement>('[aria-modal="true"]')) {
-		if (element.closest("[data-update-dialog]")) continue;
+		if (element.closest("[data-update-dialog], [data-store-update-confirmation]")) continue;
 		if (updates.openedFromSettings && element.classList.contains("settings-panel")) continue;
 		return true;
 	}
@@ -170,6 +184,58 @@ const wanted = computed(
 	() => offer.value !== undefined && (state.value?.wantsDialog === true || updates.openedFromSettings),
 );
 const visible = computed(() => wanted.value && shown.value && !otherDialog.value);
+const confirmation = ref<number | null>(null);
+const publishedVersion = ref<string | null>(null);
+const latestVersion = computed(() => {
+	const published = publishedVersion.value;
+	if (!published || !runningVersion.value) return null;
+	const version = published.split(".").map(Number);
+	const installed = runningVersion.value.split(".").map(Number);
+	const difference = version.findIndex((part, index) => part !== installed[index]);
+	return difference >= 0 && version[difference]! > installed[difference]! ? published : null;
+});
+
+let publicationLookup: Promise<void> | null = null;
+let lastPublicationLookup = 0;
+
+async function loadPublication(): Promise<void> {
+	try {
+		const response = await hubFetch(`${hubBaseUrl()}/api/release/latest`, {
+			headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {},
+		});
+		const release = response.ok ? ((await response.json()) as { version?: unknown }) : null;
+		const version = release?.version;
+		publishedVersion.value =
+			typeof version === "string" && /^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/.test(version)
+				? version
+				: null;
+	} catch {
+		publishedVersion.value = null;
+	}
+}
+
+watch(
+	visible,
+	(shown) => {
+		if (!shown) {
+			confirmation.value = null;
+			return;
+		}
+		if (publicationLookup || Date.now() - lastPublicationLookup < 60_000) return;
+		lastPublicationLookup = Date.now();
+		publicationLookup = loadPublication().finally(() => {
+			publicationLookup = null;
+		});
+	},
+	{ immediate: true },
+);
+
+watch(
+	() => updates.openedFromSettings,
+	(now, before) => {
+		if (before && !now) confirmation.value = null;
+	},
+);
 
 // The page's other dialogs are watched only while this one is wanted: the terminal's output
 // changes the page all the time, and nothing needs to look at it otherwise.
@@ -238,8 +304,9 @@ const error = ref<string | null>(null);
 
 // A refusal stays with the offer it was for, through any stepping aside.
 watch(
-	() => offer.value?.key,
+	() => offer.value?.occurrence,
 	() => {
+		confirmation.value = null;
 		error.value = null;
 	},
 );
@@ -259,21 +326,41 @@ async function snoozeShown(key = offer.value?.key): Promise<void> {
 	}
 }
 
-async function onUpdateNow(): Promise<void> {
-	// The offer the user saw: a newer answer arriving meanwhile is not snoozed in its place (D5).
-	const key = offer.value?.key;
+function onUpdateNow(): void {
+	if (busy.value || !offer.value || !visible.value) return;
+	confirmation.value = offer.value.occurrence;
+	error.value = null;
+}
+
+function returnToOffer(): void {
+	confirmation.value = null;
+	if (visible.value) void nextTick(() => updateNowEl.value?.focus());
+}
+
+async function onConfirmUpdate(): Promise<void> {
+	const occurrence = confirmation.value;
+	if (busy.value || occurrence === null || occurrence !== offer.value?.occurrence || !visible.value)
+		return;
 	busy.value = true;
 	error.value = null;
 	try {
-		await updateCommands.openStoreUpdates();
+		const saved = await updateCommands.confirmStoreUpdate(occurrence);
+		if (offer.value?.occurrence === occurrence) {
+			if (saved === false) {
+				toasts.show("warning", "Lasterm could not save this choice; it holds until Lasterm restarts.");
+			}
+			updates.closeDialog();
+		}
 	} catch (cause) {
-		error.value = commandError(cause);
+		if (offer.value?.occurrence === occurrence) {
+			const message = commandError(cause);
+			if (wanted.value) error.value = message;
+			else toasts.show("error", message);
+		}
+	} finally {
 		busy.value = false;
-		return;
+		returnToOffer();
 	}
-	await snoozeShown(key);
-	busy.value = false;
-	updates.closeDialog();
 }
 
 async function onWhatsNew(): Promise<void> {

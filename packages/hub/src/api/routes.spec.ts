@@ -65,6 +65,49 @@ afterEach(async () => {
 	dbs.close();
 });
 
+describe("GET /api/release/latest", () => {
+	it("reads the public release without forwarding local credentials", async () => {
+		const upstream = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(
+				Response.json({ tag_name: "v0.10.0", draft: false, prerelease: false }),
+			);
+		try {
+			const reply = await server.inject({
+				url: "/api/release/latest",
+				headers: { authorization: "Bearer local-caller" },
+			});
+			expect(reply.json()).toEqual({ version: "0.10.0" });
+			expect(upstream).toHaveBeenCalledExactlyOnceWith(
+				"https://api.github.com/repos/khiops/lasterm/releases/latest",
+				{
+					headers: { Accept: "application/vnd.github+json", "User-Agent": "lasterm-release-check" },
+					redirect: "error",
+					signal: expect.any(AbortSignal),
+				},
+			);
+		} finally {
+			upstream.mockRestore();
+		}
+	});
+
+	it.each([
+		["limited", () => new Response(null, { status: 429 })],
+		["preview", () => Response.json({ tag_name: "v0.10.0", draft: false, prerelease: true })],
+		["invalid tag", () => Response.json({ tag_name: "nightly", draft: false, prerelease: false })],
+		["oversized", () => new Response(" ".repeat(256 * 1024 + 1))],
+	])("returns no version with an unusable %s response", async (_label, response) => {
+		const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response());
+		try {
+			expect((await server.inject({ url: "/api/release/latest" })).json()).toEqual({
+				version: null,
+			});
+		} finally {
+			upstream.mockRestore();
+		}
+	});
+});
+
 // ─── Hosts ────────────────────────────────────────────────────────────────────
 
 describe("GET /api/hosts", () => {

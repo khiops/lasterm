@@ -6,16 +6,7 @@
 				<label :id="labelId" class="setting-label">{{ label }}</label>
 				<p v-if="description" class="setting-description">{{ description }}</p>
 				<p v-if="isNonGlobal && !isOverridden && inheritedFrom" class="setting-inherited">
-					(inherited: {{ formatInheritedValue(inheritedFrom.value) }}
-					<template v-if="inheritedFrom.source === 'host' && hostName">
-						— from Host: {{ hostName }}
-					</template>
-					<template v-else-if="inheritedFrom.source === 'global'">
-						— from Global
-					</template>
-					<template v-else-if="inheritedFrom.source === 'defaults'">
-						— default
-					</template>)
+					{{ inheritedText }}
 				</p>
 			</div>
 			<div class="setting-actions">
@@ -36,6 +27,9 @@
 
 <script setup lang="ts">
 import { computed, provide, useId } from "vue";
+import { formatCount, message } from "../../i18n/messages.js";
+import { settingRowMessages } from "../../i18n/shared-settings-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import type { Scope } from "../../stores/settings.js";
 import { SETTING_ROW_LABEL_ID } from "./settingRowLabel.js";
 
@@ -57,19 +51,34 @@ const labelId = `setting-label-${useId()}`;
 provide(SETTING_ROW_LABEL_ID, labelId);
 
 const isNonGlobal = computed(() => props.scope !== "global");
+const language = useDisplayLanguageStore();
 
-const resetLabel = computed(() => {
-	if (props.scope === "channel") {
-		return props.inheritedFrom?.source === "host" ? "reset to host" : "reset to global";
-	}
-	return "reset to global";
-});
+const resetLabel = computed(() =>
+	message(language.locale, props.scope === "channel" && props.inheritedFrom?.source === "host"
+		? settingRowMessages.resetHost
+		: settingRowMessages.resetGlobal),
+);
 
 function formatInheritedValue(value: unknown): string {
-	if (value === null || value === undefined) return "none";
-	if (typeof value === "boolean") return value ? "on" : "off";
+	if (value === null || value === undefined) return message(language.locale, settingRowMessages.none);
+	if (typeof value === "boolean") {
+		return message(language.locale, value ? settingRowMessages.on : settingRowMessages.off);
+	}
+	if (typeof value === "number") return formatCount(language.formatLocale, value);
 	return String(value);
 }
+
+const inheritedText = computed(() => {
+	const from = props.inheritedFrom;
+	if (!from) return "";
+	const value = formatInheritedValue(from.value);
+	if (from.source === "host" && props.hostName) {
+		return message(language.locale, settingRowMessages.fromHost, { value, host: props.hostName });
+	}
+	if (from.source === "global") return message(language.locale, settingRowMessages.fromGlobal, { value });
+	if (from.source === "defaults") return message(language.locale, settingRowMessages.fromDefaults, { value });
+	return message(language.locale, settingRowMessages.inherited, { value });
+});
 </script>
 
 <style scoped>

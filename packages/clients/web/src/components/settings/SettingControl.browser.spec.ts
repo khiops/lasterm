@@ -3,6 +3,7 @@
  * be seen and a click on the track reached nothing of it. This takes layout and hit-testing,
  * which happy-dom does not do, so it runs in a browser: the row mounted with its own rules.
  */
+import { createPinia } from "pinia";
 import { afterEach, expect, it } from "vitest";
 import { type App, createApp, h } from "vue";
 import "../../styles/base.css";
@@ -26,6 +27,7 @@ it("has a box: the checkbox covers the track, invisible, and takes a click on it
 				h(SettingControl, { type: "toggle", modelValue: false }),
 			),
 	});
+	app.use(createPinia());
 	app.mount(root);
 	const input = root.querySelector('input[role="switch"]') as HTMLInputElement;
 	const track = root.querySelector(".toggle-track") as HTMLElement;

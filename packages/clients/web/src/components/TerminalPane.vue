@@ -145,7 +145,7 @@
 								:value="where.value"
 								@change="alwaysOn = true"
 							/>
-							{{ where.label }}
+							{{ copyLanguage(terminalEndMessages[where.value]) }}
 						</label>
 					</div>
 				</div>
@@ -269,6 +269,7 @@
 
 <script setup lang="ts">
 import { message, type LocalizedMessage } from "../i18n/messages.js";
+import { terminalEndMessages } from "../i18n/terminal-end-messages.js";
 import { terminalMessages } from "../i18n/terminal-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type ChannelEndReason, DEFAULT_CHANNEL_NAME } from '@lasterm/shared';
@@ -765,7 +766,7 @@ watch(
 
 /** Why the setting's restart did not happen, shown on the overlay. */
 const heldBack = ref<HeldBack | null>(null);
-const heldBackText = computed(() => (heldBack.value === null ? '' : heldBackMessage(heldBack.value)));
+const heldBackText = computed(() => (heldBack.value === null ? '' : heldBackMessage(heldBack.value, language.locale)));
 
 /**
  * What about the end shown keeps this overlay asking, whatever "Always do
@@ -1750,7 +1751,7 @@ const endedView = computed(() =>
 		found: waitingAnswer.found.value,
 		settingOverdue: waitingAnswer.settingOverdue.value,
 		exitMessage: exitMessage.value,
-	}),
+	}, language.locale),
 );
 
 // Each time the card comes up, "Always do this" starts unchecked, on this

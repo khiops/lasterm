@@ -7,7 +7,7 @@
 				type="button"
 				class="upload__expand"
 				:aria-expanded="open"
-				:aria-label="open ? `Hide the files of ${upload.label}` : `Show the files of ${upload.label}`"
+				:aria-label="t(open ? copy.hideFiles : copy.showFiles, { upload: upload.label })"
 				@click="open = !open"
 			>
 				<FilesIcon :name="open ? 'chevron-down' : 'chevron-right'" />
@@ -19,8 +19,8 @@
 				v-if="settled"
 				type="button"
 				class="upload__dismiss"
-				:aria-label="`Dismiss ${upload.label}`"
-				title="Dismiss"
+				:aria-label="t(copy.dismissUpload, { upload: upload.label })"
+				:title="t(uploadPreflightMessages.dismiss)"
 				@click="transfers.dismiss(upload.id)"
 			>
 				<FilesIcon name="close" />
@@ -29,11 +29,11 @@
 		<div
 			class="upload__bar"
 			role="progressbar"
-			:aria-label="`${upload.label} to ${hostLabel}`"
+			:aria-label="t(copy.progress, { upload: upload.label, host: hostLabel })"
 			aria-valuemin="0"
 			aria-valuemax="100"
 			:aria-valuenow="percent"
-			:aria-valuetext="`${percent} %, ${state}`"
+			:aria-valuetext="t(copy.progressValue, { percent: number(percent), state })"
 		>
 			<div class="upload__fill" :style="{ width: `${percent}%` }" />
 		</div>
@@ -42,19 +42,19 @@
 			<span class="upload__state">{{ state }}</span>
 		</p>
 		<p v-if="upload.notResumable && !settled" class="upload__note">
-			Can't be resumed after a restart: drop it again if it is interrupted
+			{{ t(copy.notResumable) }}
 		</p>
 		<p v-if="leftOut !== null" class="upload__note" data-upload-left-out>{{ leftOut }}</p>
 		<div v-if="mayControl && (failedCount > 0 || cancellableCount > 0)" class="upload__actions">
 			<button v-if="failedCount > 0" type="button" class="upload__btn" @click="transfers.retry(upload.id, 'upload')">
-				Retry all failed ({{ failedCount }})
+				{{ t(copy.retryAll, { count: number(failedCount) }) }}
 			</button>
 			<button v-if="cancellableCount > 0 && !settled" type="button" class="upload__btn" @click="transfers.cancel(upload.id, 'upload')">
-				Cancel the rest
+				{{ t(copy.cancelRest) }}
 			</button>
 		</div>
 		<TransferConflicts :upload="upload" :host-label="hostLabel" :may-control="mayControl" />
-		<ul v-if="open" class="upload__tree" role="tree" :aria-label="`Files of ${upload.label}`">
+		<ul v-if="open" class="upload__tree" role="tree" :aria-label="t(copy.files, { upload: upload.label })">
 			<TransferNode
 				v-for="node in shownRoots"
 				:key="node.item.itemId"
@@ -64,7 +64,7 @@
 				:depth="0"
 			/>
 			<li v-if="tree.length > shownRoots.length" class="upload__more">
-				{{ (tree.length - shownRoots.length).toLocaleString("en-US") }} more
+				{{ t(uploadPreflightMessages.more, { count: number(tree.length - shownRoots.length) }) }}
 			</li>
 		</ul>
 	</div>
@@ -73,6 +73,9 @@
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
 import { computed, ref } from "vue";
+import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
+import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
@@ -105,6 +108,9 @@ const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
 const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
+const number = (count: number) => formatCount(language.formatLocale, count);
 const open = ref(false);
 
 const counts = computed(() => props.upload.totals);
@@ -115,7 +121,7 @@ const attention = computed(() => needsAttention(counts.value));
 const settled = computed(() => isOver(props.upload));
 // What its resume left out of it, gone or unreadable on this device (#837).
 const leftOut = computed(() =>
-	props.upload.leftOut ? leftOutText(props.upload.leftOut.gone, props.upload.leftOut.unreadable) : null,
+	props.upload.leftOut ? leftOutText(props.upload.leftOut.gone, props.upload.leftOut.unreadable, language) : null,
 );
 const failedCount = computed(() => retriable(counts.value));
 const cancellableCount = computed(() => cancellable(counts.value));

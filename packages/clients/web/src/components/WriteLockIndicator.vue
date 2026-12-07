@@ -7,35 +7,38 @@
 			v-if="isReader && channelId && !isDead"
 			class="wl-action-btn"
 			@click="handleClaim"
-			title="Request write access"
+			:title="text(copy.requestTitle)"
 		>
-			Request Write
+			{{ text(copy.request) }}
 		</button>
 
 		<button
 			v-if="isReader && channelId && !isDead"
 			class="wl-action-btn wl-force"
 			@click="handleForce"
-			title="Force-take write lock immediately"
+			:title="text(copy.forceTitle)"
 		>
-			Force Take
+			{{ text(copy.force) }}
 		</button>
 
 		<button
 			v-if="isCurrentWriter && channelId && !isDead"
 			class="wl-action-btn wl-release"
 			@click="handleRelease"
-			title="Release your write lock"
+			:title="text(copy.releaseTitle)"
 		>
-			Release
+			{{ text(copy.release) }}
 		</button>
 	</div>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { writeLockMessages as copy } from "../i18n/write-lock-messages.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const props = defineProps<{
 	channelId: string | null;
@@ -44,6 +47,11 @@ const props = defineProps<{
 
 const writeLockStore = useWriteLockStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
 
 const lockState = computed(() => {
 	if (!props.channelId) return null;
@@ -75,20 +83,20 @@ const stateClass = computed(() => {
 });
 
 const label = computed(() => {
-	if (isCurrentWriter.value) return "Writer";
-	if (hasHolder.value) return "Reader";
-	if (isReserved.value) return "Writer reconnecting";
-	return "No lock";
+	if (isCurrentWriter.value) return text(copy.writer);
+	if (hasHolder.value) return text(copy.reader);
+	if (isReserved.value) return text(copy.reconnecting);
+	return text(copy.noLock);
 });
 
 const tooltip = computed(() => {
 	const holder = lockState.value?.holder;
-	if (isCurrentWriter.value) return "You have write access";
-	if (holder) return `Client ${holder} holds write access`;
+	if (isCurrentWriter.value) return text(copy.yourLock);
+	if (holder) return text(copy.otherLock, { client: holder });
 	if (isReserved.value) {
-		return "The writer's window is reconnecting: write access is kept for it a few seconds, then handed on";
+		return text(copy.reconnectingTitle);
 	}
-	return "No client holds write access";
+	return text(copy.free);
 });
 
 function handleClaim(): void {

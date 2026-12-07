@@ -1,5 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { type LocalizedMessage, message } from "../../../i18n/messages.js";
+import { sharedSchemaDescriptions, sharedSchemaLabels, sharedSchemaOptions } from "../../../i18n/shared-settings-messages.js";
+import {
+	transferSchemaDescriptions,
+	transferSchemaLabels,
+	transferSchemaMessages,
+	transferSchemaOptions,
+} from "../../../i18n/transfer-schema-messages.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import SettingRow from "../SettingRow.vue";
 import SettingControl from "../SettingControl.vue";
 import { useSettingsStore, type Scope } from "../../../stores/settings.js";
@@ -17,6 +26,24 @@ const props = defineProps<{
 }>();
 
 const settingsStore = useSettingsStore();
+const language = useDisplayLanguageStore();
+
+type CopyRegistry<T> = Readonly<Partial<Record<string, T>>>;
+
+function schemaCopy<T>(def: SettingDefinition, transfer: CopyRegistry<T>, shared: CopyRegistry<T>): T | undefined {
+	return (def.category === "transfer" ? transfer : shared)[def.key];
+}
+
+function labelFor(def: SettingDefinition): string {
+	const entry = schemaCopy<LocalizedMessage>(def, transferSchemaLabels, sharedSchemaLabels);
+	return entry ? message(language.locale, entry) : def.label;
+}
+
+function descriptionFor(def: SettingDefinition): string | undefined {
+	const entry = schemaCopy<LocalizedMessage>(def, transferSchemaDescriptions, sharedSchemaDescriptions);
+	// biome-ignore lint/suspicious/noTemplateCurlyInString: the expansion syntax used by the remote agent
+	return entry ? message(language.locale, entry, { variable: "${VAR}" }) : def.description;
+}
 
 const filteredSchema = computed(() =>
 	getSchemaForCategoryScope(props.category, props.scope).filter((def) => {
@@ -53,7 +80,13 @@ function isOverriddenForDef(def: SettingDefinition): boolean {
 
 function inheritedFromForDef(def: SettingDefinition) {
 	const { storeSection, storeKey } = storeFor(def);
-	return settingsStore.inheritedFrom(props.scope, storeSection, storeKey);
+	const from = settingsStore.inheritedFrom(props.scope, storeSection, storeKey);
+	if (from === null || language.locale === "en-US") return from;
+	const entries = optionCopyFor(def);
+	const value = from.value;
+	if (!entries || (typeof value !== "string" && typeof value !== "number") || !Object.hasOwn(entries, value)) return from;
+	const entry = entries[value];
+	return entry ? { ...from, value: message(language.locale, entry) } : from;
 }
 
 function handleUpdate(def: SettingDefinition, value: unknown) {
@@ -82,9 +115,17 @@ function normalizedOptions(
 	def: SettingDefinition,
 ): { label: string; value: string | number }[] | undefined {
 	if (!def.options) return undefined;
+	const entries = optionCopyFor(def);
 	return def.options
 		.filter((o): o is { label: string; value: string | number } => typeof o.value !== "boolean")
-		.map((o) => ({ label: o.label, value: o.value }));
+		.map((o) => {
+			const entry = entries?.[o.value];
+			return { label: entry ? message(language.locale, entry) : o.label, value: o.value };
+		});
+}
+
+function optionCopyFor(def: SettingDefinition): CopyRegistry<LocalizedMessage> | undefined {
+	return schemaCopy<CopyRegistry<LocalizedMessage>>(def, transferSchemaOptions, sharedSchemaOptions);
 }
 
 /**
@@ -104,13 +145,17 @@ function disabledFor(def: SettingDefinition): { disabled: boolean; reason?: stri
 	if (!sibling) return { disabled: false };
 	const { storeSection, storeKey } = storeFor(sibling);
 	const current = settingsStore.getValue(props.scope, storeSection, storeKey);
-	return current === value ? { disabled: true, reason } : { disabled: false };
+	if (current !== value) return { disabled: false };
+	const localized = def.category === "tabs" && def.key === "hostMarker"
+		? message(language.locale, sharedSchemaDescriptions.hostMarkerDisabled)
+		: reason;
+	return { disabled: true, reason: localized };
 }
 
 function rowBindings(def: SettingDefinition): Record<string, unknown> {
 	const inherited = inheritedFromForDef(def);
 	const blocked = disabledFor(def);
-	const description = blocked.reason ?? def.description;
+	const description = blocked.reason ?? descriptionFor(def);
 	return {
 		...(description !== undefined && { description }),
 		...(inherited !== null && { inheritedFrom: inherited }),
@@ -123,20 +168,25 @@ function rowBindings(def: SettingDefinition): Record<string, unknown> {
  */
 function controlBindings(def: SettingDefinition): Record<string, unknown> {
 	const opts = normalizedOptions(def);
+	const placeholder = def.category === "transfer" && def.key === "transferFallbackDir"
+		? message(language.locale, transferSchemaMessages.homeFolder)
+		: def.placeholder;
 	return {
 		...(opts !== undefined && { options: opts }),
 		...(def.min !== undefined && { min: def.min }),
 		...(def.max !== undefined && { max: def.max }),
 		...(def.step !== undefined && { step: def.step }),
-		...(def.placeholder !== undefined && { placeholder: def.placeholder }),
+		...(placeholder !== undefined && { placeholder }),
 	};
 }
 
 /** The heading a setting starts, when it is the first shown of its group. */
 function groupHeading(index: number): string | null {
 	const group = filteredSchema.value[index]?.group;
-	if (group === undefined) return null;
-	return filteredSchema.value[index - 1]?.group === group ? null : group;
+	if (group === undefined || filteredSchema.value[index - 1]?.group === group) return null;
+	return props.category === "transfer" && (group === "Uploads" || group === "Panel")
+		? message(language.locale, transferSchemaMessages[group])
+		: group;
 }
 </script>
 
@@ -145,7 +195,7 @@ function groupHeading(index: number): string | null {
 		<template v-for="(def, index) in filteredSchema" :key="`${def.section}.${def.key}`">
 			<h3 v-if="groupHeading(index) !== null" class="schema-group">{{ groupHeading(index) }}</h3>
 			<SettingRow
-				:label="def.label"
+				:label="labelFor(def)"
 				:scope="scope"
 				:is-overridden="isOverriddenForDef(def)"
 				v-bind="rowBindings(def)"

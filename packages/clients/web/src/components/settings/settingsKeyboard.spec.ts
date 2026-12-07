@@ -24,6 +24,7 @@ import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
+import SchemaCategory from "./categories/SchemaCategory.vue";
 import WallpaperCategory from "./categories/WallpaperCategory.vue";
 import HostOverridesTable from "./HostOverridesTable.vue";
 import ThemeEditor from "./ThemeEditor.vue";
@@ -94,6 +95,61 @@ function cascadeChoosing(wallpaper: string): CascadeResponse {
 }
 
 describe("Settings from the keyboard", () => {
+	it("translates inherited schema values and reset actions while keeping terminal-setting IDs", async () => {
+		const settings = useSettingsStore();
+		const cascade = cascadeChoosing("forest.png");
+		const host = {
+			cursorStyle: "underline",
+			fontFamily: "Custom{host}",
+			scrollback: 1200,
+			bellBadge: true,
+		} as const;
+		const channel = { bellBadge: false };
+		settings.cascade = {
+			...cascade,
+			terminal: {
+				...cascade.terminal,
+				host,
+				channel,
+				resolved: { ...cascade.terminal.resolved, ...host, ...channel },
+			},
+		};
+		const update = vi.spyOn(settings, "updateSetting").mockResolvedValue();
+		const reset = vi.spyOn(settings, "resetSetting").mockResolvedValue();
+		await mount(SchemaCategory, {
+			category: "terminal",
+			scope: "channel",
+			hostName: "Build{value}",
+		});
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+
+		const row = (label: string) =>
+			[...root.querySelectorAll(".setting-row")].find(
+				(item) => item.querySelector(".setting-label")?.textContent?.trim() === label,
+			);
+		const inherited = (label: string) =>
+			row(label)?.querySelector(".setting-inherited")?.textContent?.trim();
+		expect(inherited("Forme du curseur")).toBe("(hérité de l’hôte Build{value} : Soulignement)");
+		expect(inherited("Famille de police")).toBe("(hérité de l’hôte Build{value} : Custom{host})");
+		expect(inherited("Lignes d’historique")).toBe("(hérité de l’hôte Build{value} : 1\u202f200)");
+		expect(update).not.toHaveBeenCalled();
+		expect(reset).not.toHaveBeenCalled();
+
+		const cursor = row("Forme du curseur")?.querySelector("select");
+		expect(cursor?.value).toBe("underline");
+		if (!cursor) throw new Error("no cursor style select");
+		cursor.value = "bar";
+		cursor.dispatchEvent(new Event("change"));
+		expect(update).toHaveBeenCalledExactlyOnceWith("channel", "terminal", "cursorStyle", "bar");
+
+		const resetButton =
+			row("Badge de la cloche")?.querySelector<HTMLButtonElement>(".reset-button");
+		expect(resetButton?.textContent?.trim()).toBe("rétablir le réglage de l’hôte");
+		resetButton?.click();
+		expect(reset).toHaveBeenCalledExactlyOnceWith("channel", "terminal", "bellBadge");
+	});
+
 	it("names theme color codes and validation in the active language, keeping theme data verbatim", async () => {
 		const theme = BUNDLED_THEMES["one-half-dark"];
 		if (!theme) throw new Error("no one-half-dark theme");

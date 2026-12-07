@@ -1,10 +1,16 @@
 import { computed, ref } from "vue";
+import { hostModalMessages } from "../i18n/host-modal-messages.js";
+import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { pairingMessages } from "../i18n/pairing-messages.js";
+import { shortcutRowMessages } from "../i18n/shortcut-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useProfilesStore } from "../stores/profiles.js";
 import { useWriteLockStore } from "../stores/writelock.js";
-import { APP_SHORTCUT_NAMES, isActionOffered, shortcutLabel } from "../utils/app-shortcuts.js";
+import { isActionOffered, shortcutLabel } from "../utils/app-shortcuts.js";
 import { formatConnectionString } from "../utils/host-display.js";
 import { useHostRows } from "./useHostRows.js";
 import { useRecentPaletteItems } from "./useRecentPaletteItems.js";
@@ -61,19 +67,16 @@ export type PaletteRow =
 	| { kind: "item"; key: string; item: PaletteItem; index: number };
 
 /** What a block of results is headed by. */
-export function paletteGroupLabel(group: PaletteItemType | "recent"): string {
-	switch (group) {
-		case "recent":
-			return "Recent";
-		case "host":
-			return "Hosts";
-		case "channel":
-			return "Channels";
-		case "action":
-			return "Actions";
-		case "profile":
-			return "Profiles";
-	}
+const groupLabels = {
+	recent: copy.recent,
+	host: copy.hosts,
+	channel: copy.channels,
+	action: copy.actions,
+	profile: copy.profiles,
+};
+
+export function paletteGroupLabel(group: PaletteItemType | "recent", locale = "en-US"): string {
+	return message(locale, groupLabels[group]);
 }
 
 /**
@@ -82,7 +85,11 @@ export function paletteGroupLabel(group: PaletteItemType | "recent"): string {
  * (#625). `results` is already in this order (`arrangeForDisplay`), so a row's
  * index is its place for ↑ and ↓.
  */
-export function paletteRows(results: readonly PaletteItem[], recentCount: number): PaletteRow[] {
+export function paletteRows(
+	results: readonly PaletteItem[],
+	recentCount: number,
+	locale = "en-US",
+): PaletteRow[] {
 	const rows: PaletteRow[] = [];
 	let group: PaletteItemType | "recent" | null = null;
 	let section: string | null = null;
@@ -93,7 +100,7 @@ export function paletteRows(results: readonly PaletteItem[], recentCount: number
 			rows.push({
 				kind: "heading",
 				key: `group:${itemGroup}`,
-				label: paletteGroupLabel(itemGroup),
+				label: paletteGroupLabel(itemGroup, locale),
 				sub: false,
 			});
 			group = itemGroup;
@@ -202,6 +209,8 @@ export function useCommandPalette() {
 	const writeLockStore = useWriteLockStore();
 	const _authStore = useAuthStore();
 	const profilesStore = useProfilesStore();
+	const language = useDisplayLanguageStore();
+	const t = (key: LocalizedMessage) => message(language.locale, key);
 	const hostRows = useHostRows();
 	const { recentIds, pushRecent } = useRecentPaletteItems();
 
@@ -226,7 +235,7 @@ export function useCommandPalette() {
 				const score = q ? fuzzyMatch(q, searchText) : 1;
 				if (score > 0) {
 					// Build description (SC-20)
-					const desc = h.type === "ssh" ? formatConnectionString(h) : "Local";
+					const desc = h.type === "ssh" ? formatConnectionString(h) : t(copy.local);
 					const hostIcon = h.iconType === "emoji" && h.iconValue ? h.iconValue : "🖥";
 					const hostIconUrl = h.iconType === "image" && h.iconValue ? h.iconValue : undefined;
 					const section = hostRows.railSectionName.value.get(h.id);
@@ -275,28 +284,28 @@ export function useCommandPalette() {
 			const actions: PaletteItem[] = [
 				{
 					id: "action:new-channel",
-					label: "New Channel",
+					label: t(copy.newChannel),
 					type: "action",
 					icon: "⊕",
 					shortcut: shortcutLabel("tab.new"),
 				},
 				{
 					id: "action:split-right",
-					label: "Split Right",
+					label: t(shortcutRowMessages["pane.splitRight"]),
 					type: "action",
 					icon: "⬌",
 					shortcut: shortcutLabel("pane.splitRight"),
 				},
 				{
 					id: "action:split-down",
-					label: "Split Down",
+					label: t(shortcutRowMessages["pane.splitDown"]),
 					type: "action",
 					icon: "⬍",
 					shortcut: shortcutLabel("pane.splitDown"),
 				},
 				{
 					id: "action:close-pane",
-					label: "Close Pane",
+					label: t(shortcutRowMessages["pane.close"]),
 					type: "action",
 					icon: "✕",
 					shortcut: shortcutLabel("pane.close"),
@@ -304,32 +313,32 @@ export function useCommandPalette() {
 				// Its chord went to Close Pane, as in Windows Terminal (#637); the row stays.
 				{
 					id: "action:close-tab",
-					label: "Close Tab",
+					label: t(copy.closeTab),
 					type: "action",
 					icon: "✕",
 				},
 				{
 					id: "action:pairing-code",
-					label: "Generate Pairing Code",
+					label: t(pairingMessages.generate),
 					type: "action",
 					icon: "🔗",
 				},
 				{
 					id: "action:toggle-writelock",
-					label: holdsLock ? "Release Write Lock" : "Claim Write Lock",
+					label: t(holdsLock ? copy.releaseWrite : copy.claimWrite),
 					type: "action",
 					icon: holdsLock ? "🔓" : "🔒",
 				},
 				// New actions (SC-22/23)
 				{
 					id: "action:add-host",
-					label: "Add Host",
+					label: t(hostModalMessages.add),
 					type: "action",
 					icon: "➕",
 				},
 				{
 					id: "action:settings",
-					label: "Settings",
+					label: t(shortcutRowMessages["settings.open"]),
 					type: "action",
 					icon: "⚙",
 					shortcut: shortcutLabel("settings.open"),
@@ -337,20 +346,20 @@ export function useCommandPalette() {
 				// Every shortcut, and the keys inside each area (#639).
 				{
 					id: "action:keyboard-shortcuts",
-					label: APP_SHORTCUT_NAMES["help.shortcuts"],
+					label: t(shortcutRowMessages["help.shortcuts"]),
 					type: "action",
 					icon: "⌨",
 					shortcut: shortcutLabel("help.shortcuts"),
 				},
 				{
 					id: "action:ssh-import",
-					label: "Import SSH Config",
+					label: t(copy.importSsh),
 					type: "action",
 					icon: "📥",
 				},
 				{
 					id: "action:toggle-sidebar",
-					label: "Toggle Sidebar",
+					label: t(copy.sidebar),
 					type: "action",
 					icon: "◧",
 				},
@@ -359,7 +368,7 @@ export function useCommandPalette() {
 					? [
 							{
 								id: "action:files-show",
-								label: "Files: Show panel",
+								label: t(copy.showFiles),
 								type: "action" as const,
 								icon: "📁",
 								shortcut: shortcutLabel("files.toggle"),
@@ -367,7 +376,7 @@ export function useCommandPalette() {
 							// The picker, to the focused terminal's directory, without a drag (#837).
 							{
 								id: "action:files-upload",
-								label: "Files: Upload to this terminal's directory…",
+								label: t(copy.uploadFiles),
 								type: "action" as const,
 								icon: "⬆",
 							},

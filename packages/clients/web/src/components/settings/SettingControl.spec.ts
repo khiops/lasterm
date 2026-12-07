@@ -41,6 +41,7 @@ function mountRow(type: "toggle" | "select" | "text", initial: unknown) {
 				}),
 			),
 	});
+	app.use(createPinia());
 	app.mount(root);
 	return { value, updates };
 }

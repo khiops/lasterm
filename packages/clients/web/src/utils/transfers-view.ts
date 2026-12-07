@@ -17,8 +17,10 @@ import {
 	type TransferOutcome,
 } from "@lasterm/shared";
 import { interruptedUploadMessages as interruptedCopy } from "../i18n/interrupted-upload-messages.js";
-import { formatCount, isSingular, message } from "../i18n/messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { transferListMessages as listCopy } from "../i18n/transfer-list-messages.js";
 import { transferMessages } from "../i18n/transfer-messages.js";
+import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
 import { formatSize } from "./files-panel.js";
 
 interface DisplayFormat {
@@ -27,6 +29,10 @@ interface DisplayFormat {
 }
 
 const english: DisplayFormat = { locale: "en-US", formatLocale: "en-US" };
+
+function counted(key: LocalizedMessage, value: number, display: DisplayFormat): string {
+	return message(display.locale, key, { count: formatCount(display.formatLocale, value) });
+}
 
 // ─── An upload, as the window holds it ───────────────────────────────────────
 
@@ -353,34 +359,37 @@ export function cancellable(counts: UploadCounts): number {
 }
 
 /** A file's state in words: "waiting", "sending 40 %", "placed as a (1).txt", "failed: no space". */
-export function itemText(item: UploadItemView): string {
+export function itemText(item: UploadItemView, display = english): string {
+	const locale = display.locale;
 	switch (item.state) {
 		case "queued":
-			return "waiting";
+		case "verifying":
+		case "cancelled":
+			return message(locale, listCopy[item.state]);
 		case "sending":
 			return item.size > 0
-				? `sending ${percentOf({ bytes: item.size, acked: item.acked })} %`
-				: "sending";
-		case "verifying":
-			return "verifying";
+				? message(locale, listCopy.sendingPercent, {
+						percent: formatCount(
+							display.formatLocale,
+							percentOf({ bytes: item.size, acked: item.acked }),
+						),
+					})
+				: message(locale, listCopy.sending);
 		case "placed":
-			if (item.outcome === "replaced") return "replaced";
+			if (item.outcome === "replaced") return message(locale, listCopy.replaced);
 			if (item.outcome === "kept_both" && item.finalName !== undefined)
-				return `placed as ${item.finalName}`;
-			if (item.outcome === "merged") return "merged into the folder there";
-			return "placed";
+				return message(locale, listCopy.keptAs, { name: item.finalName });
+			return message(locale, item.outcome === "merged" ? listCopy.merged : listCopy.placed);
 		case "failed":
-			return item.reason !== undefined ? `failed: ${item.reason}` : "failed";
 		case "skipped":
-			return item.reason !== undefined ? `skipped: ${item.reason}` : "skipped";
+		case "interrupted": {
+			const state = message(locale, listCopy[item.state]);
+			return item.reason !== undefined
+				? message(locale, listCopy.itemReason, { state, reason: item.reason })
+				: state;
+		}
 		case "conflict":
-			return item.typeClash === true
-				? "to decide: a folder and a file"
-				: "to decide: already there";
-		case "cancelled":
-			return "cancelled";
-		case "interrupted":
-			return item.reason !== undefined ? `interrupted: ${item.reason}` : "interrupted";
+			return message(locale, item.typeClash === true ? listCopy.typeClash : listCopy.alreadyThere);
 	}
 }
 
@@ -513,6 +522,7 @@ export function filterGroups(
 export function groupSummary(
 	hostLabel: string,
 	uploads: readonly UploadView[],
+	display = english,
 ): { text: string; warn: boolean } {
 	let running = 0;
 	let failed = 0;
@@ -533,10 +543,17 @@ export function groupSummary(
 		}
 	}
 	const parts = [
-		...(failed > 0 ? [`${failed} failed`] : []),
-		...(deciding > 0 ? [`${deciding} to decide`] : []),
-		...(running > 0 ? [`${running} running, ${percentOf({ bytes, acked })} %`] : []),
-		...(done > 0 ? [`${done} done`] : []),
+		...(failed > 0 ? [counted(transferMessages.failed, failed, display)] : []),
+		...(deciding > 0 ? [counted(transferMessages.conflict, deciding, display)] : []),
+		...(running > 0
+			? [
+					message(display.locale, listCopy.runningProgress, {
+						count: formatCount(display.formatLocale, running),
+						percent: formatCount(display.formatLocale, percentOf({ bytes, acked })),
+					}),
+				]
+			: []),
+		...(done > 0 ? [counted(listCopy.done, done, display)] : []),
 	];
 	return {
 		text: [hostLabel, ...(parts.length > 0 ? [parts.join(", ")] : [])].join(" · "),
@@ -545,7 +562,10 @@ export function groupSummary(
 }
 
 /** What the Transfers header counts: "2 running, 1 failed, 1 interrupted", or "none". */
-export function transfersCount(uploads: readonly UploadView[]): { text: string; warn: boolean } {
+export function transfersCount(
+	uploads: readonly UploadView[],
+	display = english,
+): { text: string; warn: boolean } {
 	let running = 0;
 	let failed = 0;
 	let deciding = 0;
@@ -561,12 +581,15 @@ export function transfersCount(uploads: readonly UploadView[]): { text: string; 
 		if (count(counts.states, "conflict") > 0) deciding++;
 	}
 	const parts = [
-		...(running > 0 ? [`${running} running`] : []),
-		...(failed > 0 ? [`${failed} failed`] : []),
-		...(deciding > 0 ? [`${deciding} to decide`] : []),
-		...(interrupted > 0 ? [`${interrupted} interrupted`] : []),
+		...(running > 0 ? [counted(listCopy.running, running, display)] : []),
+		...(failed > 0 ? [counted(transferMessages.failed, failed, display)] : []),
+		...(deciding > 0 ? [counted(transferMessages.conflict, deciding, display)] : []),
+		...(interrupted > 0 ? [counted(transferMessages.interrupted, interrupted, display)] : []),
 	];
-	return { text: parts.length > 0 ? parts.join(", ") : "none", warn: failed + deciding > 0 };
+	return {
+		text: parts.length > 0 ? parts.join(", ") : message(display.locale, listCopy.none),
+		warn: failed + deciding > 0,
+	};
 }
 
 /**
@@ -757,18 +780,30 @@ export function resumeText(
 }
 
 /** What a resume left out, said on its row: "1 file no longer there, left out". */
-export function leftOutText(gone: number, unreadable: number): string | null {
+export function leftOutText(gone: number, unreadable: number, display = english): string | null {
 	const parts = [
 		...(gone > 0
-			? [`${gone.toLocaleString("en-US")} ${gone === 1 ? "file" : "files"} no longer there`]
+			? [
+					counted(
+						isSingular(display.locale, gone) ? listCopy.missingOne : listCopy.missingMany,
+						gone,
+						display,
+					),
+				]
 			: []),
 		...(unreadable > 0
 			? [
-					`${unreadable.toLocaleString("en-US")} ${unreadable === 1 ? "file" : "files"} could not be read`,
+					counted(
+						isSingular(display.locale, unreadable) ? listCopy.unreadOne : listCopy.unreadMany,
+						unreadable,
+						display,
+					),
 				]
 			: []),
 	];
-	return parts.length === 0 ? null : `${parts.join(", ")}: left out`;
+	return parts.length === 0
+		? null
+		: message(display.locale, listCopy.leftOut, { summary: parts.join(", ") });
 }
 
 /** A changed file's line: "notes.md · 4 KB, 3 Nov → 6 KB, 5 Nov". */
@@ -826,11 +861,27 @@ export function folderConflicts(upload: UploadView): FolderConflict[] {
  * A folder conflict's summary: "photos/ already exists in assets: 7 of 120 files would conflict.
  * The 113 others merge in." A folder is never replaced as a whole.
  */
-export function folderConflictText(conflict: FolderConflict, dir: string): string {
+export function folderConflictText(
+	conflict: FolderConflict,
+	dir: string,
+	display = english,
+): string {
 	const others = Math.max(0, conflict.total - conflict.conflicting);
 	const name = baseName(conflict.item.relPath);
-	const lead = `${name}/ already exists in ${baseName(dir)}: ${conflict.conflicting.toLocaleString("en-US")} of ${conflict.total.toLocaleString("en-US")} ${conflict.total === 1 ? "file" : "files"} would conflict.`;
-	return others > 0 ? `${lead} The ${others.toLocaleString("en-US")} others merge in.` : lead;
+	const total = counted(
+		isSingular(display.locale, conflict.total)
+			? uploadPreflightMessages.fileOne
+			: uploadPreflightMessages.fileOther,
+		conflict.total,
+		display,
+	);
+	const lead = message(display.locale, listCopy.folderConflict, {
+		folder: name,
+		dir: baseName(dir),
+		conflicts: formatCount(display.formatLocale, conflict.conflicting),
+		total,
+	});
+	return others > 0 ? `${lead} ${counted(listCopy.mergeOthers, others, display)}` : lead;
 }
 
 /** The files of an upload waiting for an answer that no folder conflict covers. */
@@ -843,30 +894,30 @@ export function fileConflicts(upload: UploadView): UploadItemView[] {
 }
 
 /** "Existing: 4 KB, 3 Nov · New: 6 KB, today" for one file. */
-export function conflictDetail(item: UploadItemView, now: Date): string {
+export function conflictDetail(item: UploadItemView, now: Date, display = english): string {
 	const existing = item.existing;
 	const when = (ms: number | null): string => {
 		if (ms === null || Number.isNaN(ms)) return "";
 		const at = new Date(ms);
 		return at.toDateString() === now.toDateString()
-			? at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-			: at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+			? at.toLocaleTimeString(display.formatLocale, { hour: "2-digit", minute: "2-digit" })
+			: at.toLocaleDateString(display.formatLocale, { month: "short", day: "numeric" });
 	};
 	const there =
 		existing === null || existing === undefined
-			? "something is there"
+			? message(display.locale, listCopy.unknownExisting)
 			: existing.kind === "directory"
-				? "a folder is there"
+				? message(display.locale, listCopy.existingFolder)
 				: [
-						formatSize(existing.size),
+						formatSize(existing.size, display.formatLocale),
 						when(existing.mtime === null ? null : Date.parse(existing.mtime)),
 					]
 						.filter((part) => part !== "")
 						.join(", ");
-	const incoming = [formatSize(item.size), when(item.mtime ?? null)]
+	const incoming = [formatSize(item.size, display.formatLocale), when(item.mtime ?? null)]
 		.filter((part) => part !== "")
 		.join(", ");
-	return `Existing: ${there} · New: ${incoming}`;
+	return message(display.locale, listCopy.conflictDetail, { existing: there, incoming });
 }
 
 /** Where "Always do this" saves the answer: not at all (this time only), the host, or everywhere. */

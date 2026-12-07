@@ -148,7 +148,7 @@ type DisplayRow =
  * rail headings as well (#625).
  */
 const displayRows = computed((): DisplayRow[] =>
-	paletteRows(palette.results.value, palette.recentResults.value.length).map((row) =>
+	paletteRows(palette.results.value, palette.recentResults.value.length, language.locale).map((row) =>
 		row.kind === "heading"
 			? row
 			: {

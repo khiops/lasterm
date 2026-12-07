@@ -2,15 +2,15 @@
 	<div class="transfer-category">
 		<section class="settings-section settings-section--first">
 			<h3 class="section-title">
-				File transfer <span class="experimental-badge">Experimental</span>
+				{{ title }} <span class="experimental-badge">{{ message(language.locale, transferGateMessages.experimental) }}</span>
 			</h3>
 
 			<!-- `[experimental] file_transfer`: global whatever the scope shown, so no override. -->
 			<SettingRow
-				label="File transfer"
+				:label="title"
 				scope="global"
 				:is-overridden="true"
-				description="Send files to a host by dropping them on its terminal, with a panel to follow them. Not finished yet. For every host."
+				:description="message(language.locale, transferGateMessages.description)"
 			>
 				<SettingControl
 					type="toggle"
@@ -20,7 +20,7 @@
 			</SettingRow>
 
 			<p v-if="!enabled" class="transfer-off">
-				Off: dropping files on a terminal sends nothing. Turn it on to choose how files reach a host.
+				{{ message(language.locale, transferGateMessages.off) }}
 			</p>
 		</section>
 
@@ -36,6 +36,10 @@
 <script setup lang="ts">
 import { isFileTransferEnabled } from "@lasterm/shared";
 import { computed } from "vue";
+import { transferGateMessages } from "../../../i18n/files-options-messages.js";
+import { message } from "../../../i18n/messages.js";
+import { settingsCategoryMessages } from "../../../i18n/settings-navigation-messages.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import SettingControl from "../SettingControl.vue";
 import SettingRow from "../SettingRow.vue";
@@ -53,6 +57,8 @@ defineProps<{
 }>();
 
 const settingsStore = useSettingsStore();
+const language = useDisplayLanguageStore();
+const title = computed(() => message(language.locale, settingsCategoryMessages.transfer));
 
 /** As the hub resolves `[experimental]`, with the change just made. */
 const enabled = computed(() => isFileTransferEnabled(settingsStore.cascade?.ui.resolved));

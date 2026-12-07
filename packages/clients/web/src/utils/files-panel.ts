@@ -20,6 +20,11 @@ import {
 	type TransferOnConflict,
 } from "@lasterm/shared";
 import { filesMetadataMessages } from "../i18n/files-metadata-messages.js";
+import {
+	filesOptionsMessages,
+	transferConflictLabels,
+	transferConflictSummaries,
+} from "../i18n/files-options-messages.js";
 import { message } from "../i18n/messages.js";
 
 /** The panel's element id, which each pane's folder button controls (`aria-controls`). */
@@ -796,21 +801,20 @@ export function sourceLabel(source: OptionSource, hostLabel: string): string {
 	return source === "terminal" ? "this terminal" : source === "host" ? hostLabel : "everywhere";
 }
 
-/** "When a file already exists", each answer as Options and Settings name it. */
-export const CONFLICT_LABELS: Readonly<Record<TransferOnConflict, string>> = {
-	ask: "Ask",
-	replace: "Replace",
-	keep_both: "Keep both",
-	skip: "Skip",
-};
-
-/** The same answer as the collapsed Options line says it. */
-const CONFLICT_SUMMARY: Readonly<Record<TransferOnConflict, string>> = {
-	ask: "Ask if a file exists",
-	replace: "Replace existing files",
-	keep_both: "Keep both",
-	skip: "Skip existing files",
-};
+/** A source caption in the active display language, with a host's name treated as data. */
+export function optionSourceDescription(
+	source: OptionSource,
+	host: string,
+	locale: string,
+): string {
+	const entry =
+		source === "terminal"
+			? filesOptionsMessages.fromTerminal
+			: source === "host"
+				? filesOptionsMessages.fromHost
+				: filesOptionsMessages.fromEverywhere;
+	return message(locale, entry, { host });
+}
 
 /** The effective values the collapsed line names. */
 export interface OptionsSummaryFacts {
@@ -825,21 +829,24 @@ export interface OptionsSummaryFacts {
  * Options collapsed: one line naming the effective values in words, "Options · Ask if a file
  * exists · Following · Verify", the last only on a host without SFTP.
  */
-export function optionsSummary(facts: OptionsSummaryFacts): string {
+export function optionsSummary(facts: OptionsSummaryFacts, locale = "en-US"): string {
 	return [
-		"Options",
-		CONFLICT_SUMMARY[facts.onConflict],
-		facts.followCwd ? "Following" : "Not following",
-		...(facts.verifyApplies && facts.verify ? ["Verify"] : []),
+		message(locale, filesOptionsMessages.options),
+		message(locale, transferConflictSummaries[facts.onConflict]),
+		message(
+			locale,
+			facts.followCwd ? filesOptionsMessages.following : filesOptionsMessages.notFollowing,
+		),
+		...(facts.verifyApplies && facts.verify ? [message(locale, filesOptionsMessages.verify)] : []),
 	].join(" · ");
 }
 
 /** A value of an option, in words: On, Off, or the answer's name. */
-export function optionValueText(value: unknown): string {
-	if (value === true) return "On";
-	if (value === false) return "Off";
-	if (typeof value === "string" && value in CONFLICT_LABELS) {
-		return CONFLICT_LABELS[value as TransferOnConflict];
+export function optionValueText(value: unknown, locale = "en-US"): string {
+	if (value === true) return message(locale, filesOptionsMessages.on);
+	if (value === false) return message(locale, filesOptionsMessages.off);
+	if (typeof value === "string" && Object.hasOwn(transferConflictLabels, value)) {
+		return message(locale, transferConflictLabels[value as TransferOnConflict]);
 	}
 	return String(value);
 }
@@ -857,14 +864,21 @@ function dropsText(
 	label: string,
 	dropped: readonly DroppedOverride[],
 	hostLabel: string,
+	locale: string,
 ): string | null {
 	if (dropped.length === 0) return null;
 	const parts = dropped.map((drop) =>
-		drop.scope === "host"
-			? `${hostLabel}'s own value (${optionValueText(drop.value)})`
-			: `this terminal's own value (${optionValueText(drop.value)})`,
+		message(
+			locale,
+			drop.scope === "host" ? filesOptionsMessages.hostOwn : filesOptionsMessages.terminalOwn,
+			{
+				host: hostLabel,
+				value: optionValueText(drop.value, locale),
+			},
+		),
 	);
-	return `${label} also drops ${parts.join(" and ")}.`;
+	const items = new Intl.ListFormat(locale).format(parts);
+	return message(locale, filesOptionsMessages.drops, { scope: label, items });
 }
 
 /**
@@ -877,15 +891,16 @@ export function scopeChoices(
 	target: { hostId: string | null; channelId: string | null },
 	layers: ProfileWriteLayers,
 	hostLabel: string,
+	locale = "en-US",
 ): ScopeChoice[] {
 	const choices: ScopeChoice[] = [];
 	for (const [scope, label] of [
 		["host", hostLabel],
-		["global", "Everywhere"],
+		["global", message(locale, filesOptionsMessages.everywhere)],
 	] as const) {
 		const plan = planProfileWrite(key, value, scope, target, layers);
 		if (plan === null) continue;
-		choices.push({ scope, label, drops: dropsText(label, plan.dropped, hostLabel) });
+		choices.push({ scope, label, drops: dropsText(label, plan.dropped, hostLabel, locale) });
 	}
 	return choices;
 }

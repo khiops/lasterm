@@ -10,7 +10,11 @@
 			@click="filesPanel.setOptionsExpanded(!expanded)"
 		>
 			<FilesIcon :name="expanded ? 'chevron-down' : 'chevron-right'" />
-			<span v-if="expanded">Options <span class="files-options__for">for {{ hostLabel }}</span></span>
+			<span v-if="expanded">
+				<InlineMessage :value="filesOptionsMessages.optionsFor">
+					<template #host><span class="files-options__for">{{ hostLabel }}</span></template>
+				</InlineMessage>
+			</span>
 			<span v-else>{{ summary }}</span>
 		</button>
 		<div v-if="expanded" :id="bodyId" class="files-options__body">
@@ -26,8 +30,7 @@
 							{{ row.label }}
 						</label>
 						<span class="files-option__source">
-							<template v-if="pending?.key === row.key">changed, not saved</template>
-							<template v-else>from {{ row.source }}</template>
+							{{ pending?.key === row.key ? t('unsaved') : row.source }}
 							<template v-if="row.dim !== null"> · {{ row.dim }}</template>
 						</span>
 					</div>
@@ -39,7 +42,7 @@
 						:value="shownValue(row.key)"
 						@change="ask(row.key, ($event.target as HTMLSelectElement).value)"
 					>
-						<option v-for="(label, value) in CONFLICT_LABELS" :key="value" :value="value">{{ label }}</option>
+						<option v-for="(label, value) in transferConflictLabels" :key="value" :value="value">{{ message(language.locale, label) }}</option>
 					</select>
 					<input
 						v-else
@@ -59,11 +62,11 @@
 					ref="question"
 					class="files-card files-scope"
 					role="group"
-					:aria-label="`Keep ${row.label}: ${optionValueText(pending.value)} for`"
+					:aria-label="t('keepNamed', { option: row.label, value: optionValueText(pending.value, language.locale) })"
 					data-own-escape
 					@keydown.esc.prevent.stop="cancel"
 				>
-					<p class="files-scope__ask">Keep "{{ optionValueText(pending.value) }}" for</p>
+					<p class="files-scope__ask">{{ t('keep', { value: optionValueText(pending.value, language.locale) }) }}</p>
 					<div class="files-scope__choices">
 						<button
 							v-for="choice in choices"
@@ -76,7 +79,7 @@
 						>
 							{{ choice.label }}
 						</button>
-						<button type="button" class="files-btn" :disabled="saving" @click="cancel">Cancel</button>
+						<button type="button" class="files-btn" :disabled="saving" @click="cancel">{{ message(language.locale, dialogActions.cancel) }}</button>
 					</div>
 					<p v-for="choice in choicesThatDrop" :key="choice.scope" class="files-scope__drops">
 						{{ choice.drops }}
@@ -87,7 +90,7 @@
 				<div class="files-option__line">
 					<div class="files-option__text">
 						<label :for="`${bodyId}-${row.key}-control`" class="files-option__label">{{ row.label }}</label>
-						<span class="files-option__source">everywhere only</span>
+						<span class="files-option__source">{{ t('everywhereOnly') }}</span>
 					</div>
 					<input
 						:id="`${bodyId}-${row.key}-control`"
@@ -100,7 +103,7 @@
 				</div>
 			</div>
 			<button type="button" class="files-link files-options__all" @click="openSettings">
-				All file transfer settings…
+				{{ t('all') }}
 			</button>
 		</div>
 	</section>
@@ -116,19 +119,24 @@ import {
 	type TransferOnConflict,
 } from "@lasterm/shared";
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { filesOptionsMessages, scopedOptionMessages, transferConflictLabels } from "../../i18n/files-options-messages.js";
+import { message } from "../../i18n/messages.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useToastStore } from "../../stores/toast.js";
 import {
-	CONFLICT_LABELS,
 	optionSource,
+	optionSourceDescription,
 	optionsSummary,
 	optionValueText,
+	SCOPED_OPTION_KEYS,
 	type ScopedOptionKey,
 	scopeChoices,
-	sourceLabel,
 } from "../../utils/files-panel.js";
+import InlineMessage from "../InlineMessage.vue";
 import FilesIcon from "./FilesIcon.vue";
 
 const props = defineProps<{
@@ -142,11 +150,16 @@ const props = defineProps<{
 }>();
 
 const configStore = useConfigStore();
+const language = useDisplayLanguageStore();
 const filesPanel = useFilesPanelStore();
 const settingsStore = useSettingsStore();
 const bodyId = useId();
 
 const expanded = computed(() => filesPanel.optionsExpanded);
+
+function t(key: keyof typeof filesOptionsMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, filesOptionsMessages[key], parameters);
+}
 
 /** A change made on a row, which waits for its scope. */
 const pending = ref<{ key: ScopedOptionKey; value: unknown } | null>(null);
@@ -194,23 +207,16 @@ function effective(key: ScopedOptionKey): unknown {
 
 // ─── The rows ────────────────────────────────────────────────────────────────
 
-const LABELS: Readonly<Record<ScopedOptionKey, string>> = {
-	transferOnConflict: "When a file already exists",
-	transferConfirmDrop: "Show the destination before a dropped upload",
-	transferFollowCwd: "Follow the terminal's directory",
-	transferVerify: "Verify uploads by SHA-256",
-};
-
 const scopedRows = computed(() => {
 	const layers = {
 		global: cascade.value?.terminal.global,
 		host: cascade.value?.terminal.host,
 		channel: cascade.value?.terminal.channel,
 	};
-	return (Object.keys(LABELS) as ScopedOptionKey[]).map((key) => ({
+	return SCOPED_OPTION_KEYS.map((key) => ({
 		key,
-		label: LABELS[key],
-		source: sourceLabel(optionSource(layers, key), props.hostLabel),
+		label: message(language.locale, scopedOptionMessages[key]),
+		source: optionSourceDescription(optionSource(layers, key), props.hostLabel, language.locale),
 		dim: key === "transferVerify" && !props.verifyApplies ? props.verifyReason : null,
 	}));
 });
@@ -218,10 +224,10 @@ const scopedRows = computed(() => {
 const transfer = computed(() => ({ ...DEFAULT_TRANSFER_CONFIG, ...configStore.uiConfig.transfer }));
 
 const windowRows = computed(() => [
-	{ key: "showHidden" as const, label: "Show hidden files", value: transfer.value.showHidden },
+	{ key: "showHidden" as const, label: t("showHidden"), value: transfer.value.showHidden },
 	{
 		key: "openOnDrag" as const,
-		label: "Open this panel when a file is dragged over a terminal",
+		label: t("openOnDrag"),
 		value: transfer.value.openOnDrag,
 	},
 ]);
@@ -232,7 +238,7 @@ const summary = computed(() =>
 		followCwd: effective("transferFollowCwd") === true,
 		verify: effective("transferVerify") === true,
 		verifyApplies: props.verifyApplies,
-	}),
+	}, language.locale),
 );
 
 // ─── A change asks its scope ─────────────────────────────────────────────────
@@ -258,7 +264,7 @@ const layers = computed(() => ({
 const choices = computed(() =>
 	pending.value === null
 		? []
-		: scopeChoices(pending.value.key, pending.value.value, target.value, layers.value, props.hostLabel),
+		: scopeChoices(pending.value.key, pending.value.value, target.value, layers.value, props.hostLabel, language.locale),
 );
 const choicesThatDrop = computed(() => choices.value.filter((choice) => choice.drops !== null));
 
@@ -288,7 +294,7 @@ async function choose(scope: ProfileWriteScope): Promise<void> {
 	saving.value = true;
 	const ok = await configStore.saveProfileWrite(plan);
 	saving.value = false;
-	if (!ok) useToastStore().show("error", `Could not save "${LABELS[change.key]}".`);
+	if (!ok) useToastStore().show("error", t("saveFailed", { option: message(language.locale, scopedOptionMessages[change.key]) }));
 	await readLayers();
 	pending.value = null;
 	void nextTick(() => controls.get(change.key)?.focus());
@@ -297,7 +303,7 @@ async function choose(scope: ProfileWriteScope): Promise<void> {
 /** The window's own options are global only, and apply at once. */
 function saveWindowOption(key: "showHidden" | "openOnDrag", value: boolean): void {
 	void configStore.saveUiSettings("transfer", { [key]: value }).then((ok) => {
-		if (!ok) useToastStore().show("error", "Could not save the files panel's option.");
+		if (!ok) useToastStore().show("error", t("saveWindowFailed"));
 	});
 }
 

@@ -6,15 +6,15 @@
 				class="player"
 				role="dialog"
 				aria-modal="true"
-				:aria-label="`Replay of ${title}`"
+				:aria-label="text(copy.replay, { title })"
 				@keydown="onKeydown"
 			>
 				<div class="player__head">
 					<h3 class="player__title">{{ title }}</h3>
-					<button class="player__close" aria-label="Close the player" @click="emit('close')">×</button>
+					<button class="player__close" :aria-label="text(copy.close)" @click="emit('close')">×</button>
 				</div>
 
-				<p v-if="error" class="player__error" role="alert">{{ error }}</p>
+				<p v-if="error" class="player__error" role="alert">{{ typeof error === "string" ? error : text(error) }}</p>
 				<div v-else ref="stage" class="player__stage">
 					<div ref="screen" class="player__screen" :style="{ transform: `scale(${scale})` }" />
 				</div>
@@ -22,7 +22,7 @@
 				<div v-if="!error" class="player__controls">
 					<button
 						class="player__btn"
-						:aria-label="playing ? 'Pause' : 'Play'"
+						:aria-label="text(playing ? copy.pause : copy.play)"
 						@click="togglePlay"
 					>
 						<svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" /><rect x="14" y="5" width="4" height="14" /></svg>
@@ -36,7 +36,7 @@
 							:max="total"
 							step="any"
 							:value="time"
-							aria-label="Position"
+							:aria-label="text(copy.position)"
 							@input="onSeek"
 						/>
 						<span
@@ -44,19 +44,19 @@
 							:key="i"
 							class="player__marker"
 							:style="{ left: `${total > 0 ? (m.time / total) * 100 : 0}%` }"
-							:title="m.label || 'Marker'"
+							:title="m.label || text(copy.marker)"
 						/>
 					</div>
 					<span class="player__time">{{ clock(time) }} / {{ clock(total) }}</span>
 					<label class="player__field">
-						<span class="visually-hidden">Speed</span>
-						<select :value="speed" aria-label="Speed" @change="onSpeed">
-							<option v-for="s in SPEEDS" :key="s" :value="s">{{ s }}×</option>
+						<span class="visually-hidden">{{ text(copy.speed) }}</span>
+						<select :value="speed" :aria-label="text(copy.speed)" @change="onSpeed">
+							<option v-for="s in SPEEDS" :key="s" :value="s">{{ formatCount(language.formatLocale, s) }}×</option>
 						</select>
 					</label>
 					<label class="player__field">
 						<input type="checkbox" :checked="skipIdle" @change="onSkipIdle" />
-						Skip idle
+						{{ text(copy.skipIdle) }}
 					</label>
 				</div>
 			</div>
@@ -67,11 +67,14 @@
 <script setup lang="ts">
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
-import { nextTick, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { castPlayerMessages as copy } from "../i18n/cast-player-messages.js";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { useConfigStore } from "../stores/config.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
-import { NOT_A_CAST, type ParsedCast, parseCastChunks } from "../utils/cast-parse.js";
+import { EVENT_TOO_LARGE, NOT_A_CAST, type ParsedCast, parseCastChunks } from "../utils/cast-parse.js";
 import { CastPlayback } from "../utils/cast-playback.js";
 
 const props = defineProps<{
@@ -81,13 +84,18 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ close: [] }>();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
 
 const SPEEDS = [0.5, 1, 2, 4, 8] as const;
 
 const root = ref<HTMLElement | null>(null);
 const stage = ref<HTMLElement | null>(null);
 const screen = ref<HTMLElement | null>(null);
-const error = ref<string | null>(null);
+const error = ref<string | LocalizedMessage | null>(null);
 const playing = ref(false);
 const time = ref(0);
 const total = ref(0);
@@ -246,12 +254,20 @@ function onSkipIdle(event: Event): void {
 	time.value = p.currentTime;
 }
 
+const paddedClockNumber = computed(() => new Intl.NumberFormat(language.formatLocale, {
+	minimumIntegerDigits: 2,
+	useGrouping: false,
+}));
+const clockNumber = computed(() => new Intl.NumberFormat(language.formatLocale, { useGrouping: false }));
+
 function clock(seconds: number): string {
 	const s = Math.max(0, Math.floor(seconds));
 	const h = Math.floor(s / 3600);
 	const m = Math.floor((s % 3600) / 60);
-	const rest = String(s % 60).padStart(2, "0");
-	return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${rest}` : `${m}:${rest}`;
+	const rest = paddedClockNumber.value.format(s % 60);
+	return h > 0
+		? `${clockNumber.value.format(h)}:${paddedClockNumber.value.format(m)}:${rest}`
+		: `${clockNumber.value.format(m)}:${rest}`;
 }
 
 /** Where the keyboard was before the player opened: it goes back there when the player closes. */
@@ -264,12 +280,15 @@ onMounted(async () => {
 	try {
 		parsed = await parseCastChunks(props.chunks(), () => closed);
 	} catch {
-		if (!closed) error.value = "The recording could not be read.";
+		if (!closed) error.value = copy.readFailed;
 		return;
 	}
 	if (parsed === null || closed) return;
 	if ("error" in parsed) {
-		error.value = parsed.error ?? NOT_A_CAST;
+		const reason = parsed.error ?? NOT_A_CAST;
+		error.value = reason === NOT_A_CAST
+			? copy.notACast
+			: reason === EVENT_TOO_LARGE ? copy.eventTooLarge : reason;
 		return;
 	}
 	await nextTick();

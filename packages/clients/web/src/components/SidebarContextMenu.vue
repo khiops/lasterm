@@ -8,7 +8,7 @@
 			@click.stop
 		>
 			<button class="ctx-item" @click="onAddGroup">
-				Add new group
+				{{ message(language.locale, terminalNavigationMessages.addNewGroup) }}
 			</button>
 		</div>
 	</Teleport>
@@ -16,6 +16,9 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
+import { message } from "../i18n/messages.js";
+import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 defineProps<{
 	visible: boolean;
@@ -29,6 +32,7 @@ const emit = defineEmits<{
 }>();
 
 const menuEl = ref<HTMLElement | null>(null);
+const language = useDisplayLanguageStore();
 
 // ── Click-outside close ──────────────────────────────────────────────────
 

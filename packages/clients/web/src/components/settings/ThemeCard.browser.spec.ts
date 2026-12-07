@@ -5,6 +5,7 @@
  * mounted with its own rules.
  */
 import { BUNDLED_THEMES } from "@lasterm/shared";
+import { createPinia } from "pinia";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 import { type App, createApp, h } from "vue";
@@ -25,6 +26,7 @@ beforeEach(async () => {
 	app = createApp({
 		render: () => h(ThemeCard, { theme: THEME, isActive: false, isCustom: true }),
 	});
+	app.use(createPinia());
 	app.mount(root);
 });
 

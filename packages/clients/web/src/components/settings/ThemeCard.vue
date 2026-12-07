@@ -32,8 +32,8 @@
 			v-if="isCustom"
 			class="theme-card-edit"
 			type="button"
-			title="Edit theme"
-			:aria-label="`Edit ${theme.name}`"
+			:title="message(language.locale, copy.edit)"
+			:aria-label="message(language.locale, copy.editNamed, { name: theme.name })"
 			:style="{ color: theme.colors.foreground }"
 			@click="$emit('edit', theme)"
 		>
@@ -45,6 +45,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { LastermTheme } from "@lasterm/shared";
+import { message } from "../../i18n/messages.js";
+import { themeCardMessages as copy } from "../../i18n/theme-card-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 
 const props = defineProps<{
 	theme: LastermTheme;
@@ -59,6 +62,7 @@ defineEmits<{
 	edit: [theme: LastermTheme];
 }>();
 
+const language = useDisplayLanguageStore();
 const cardStyle = computed(() => ({
 	backgroundColor: props.theme.colors.background,
 	color: props.theme.colors.foreground,

@@ -3,6 +3,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 /**
  * What the player's terminals were asked: every write and resize, in order.
@@ -122,6 +123,36 @@ describe("CastPlayer", () => {
 		mount(() => parts(`${HEADER}\n`));
 		await settle();
 		expect(playButton()?.getAttribute("aria-label")).toBe("Play");
+	});
+
+	it("translates an open replay without changing speed values, markers, or the terminal", async () => {
+		mount(() =>
+			parts(
+				`${HEADER}\n`,
+				'[0, "o", "A"]\n[0.25, "m", "<marker> {title}"]\n[0.25, "m", ""]\n[1, "o", "B"]\n',
+			),
+		);
+		await settle();
+		const language = useDisplayLanguageStore();
+		try {
+			await language.choose("fr");
+			await nextTick();
+			expect(document.querySelector(".player")?.getAttribute("aria-label")).toBe(
+				"Lecture de build",
+			);
+			const speed = document.querySelector<HTMLSelectElement>(".player__field select");
+			expect(speed?.getAttribute("aria-label")).toBe("Vitesse");
+			expect(speed?.options[0]?.value).toBe("0.5");
+			expect(speed?.options[0]?.textContent).toBe("0,5×");
+			expect(
+				[...document.querySelectorAll(".player__marker")].map((marker) =>
+					marker.getAttribute("title"),
+				),
+			).toEqual(["<marker> {title}", "Marqueur"]);
+			expect(built.count).toBe(1);
+		} finally {
+			await language.choose("system");
+		}
 	});
 
 	// Mutation caught: the clock moving only at events.

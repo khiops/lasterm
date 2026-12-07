@@ -2458,7 +2458,7 @@ async function onReplaceAgent(hostId: string): Promise<void> {
 	const outdated = hostsStore.getOutdatedAgent(hostId);
 	if (!host || outdated === null) return;
 	try {
-		if (!(await askToConfirm(replaceAgentQuestion(host.label, outdated)))) return;
+		if (!(await askToConfirm(replaceAgentQuestion(host.label, outdated, language.locale)))) return;
 		let refused = false;
 		let declined = false;
 		const message = await replaceAgentWithConsent({
@@ -2487,7 +2487,7 @@ async function onReplaceAgent(hostId: string): Promise<void> {
 				declined = !yes;
 				return yes;
 			},
-		});
+		}, language.locale, language.formatLocale);
 		// A refusal of the hub is an error; a no to its question is only said.
 		toastStore.show(refused && !declined ? 'error' : 'info', message);
 	} catch (err) {
@@ -2513,7 +2513,7 @@ async function closeHostConnection(hostId: string, action: HostConnectionAction)
 					? hostsStore.reconnectHost(hostId, force)
 					: hostsStore.disconnectHost(hostId, force),
 			confirm: askToConfirm,
-		});
+		}, language);
 		if (result.kind === 'failed') toastStore.show('error', result.message);
 	} catch (err) {
 		toastStore.show('error', hubUnreachable(err));

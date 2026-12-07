@@ -326,6 +326,7 @@ import { isPowerShell, POWERSHELL_DIRECTORY_HELP_URL } from "@lasterm/shared";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { message } from "../../i18n/messages.js";
 import { profileFormMessages } from "../../i18n/profile-form-messages.js";
+import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { type LaunchProfileBody, useProfilesStore } from "../../stores/profiles.js";
 import InlineMessage from "../InlineMessage.vue";
@@ -512,7 +513,11 @@ type FormError =
 const error = ref<FormError | null>(null);
 const errorMessage = computed(() => {
 	const current = error.value;
-	return current === null ? null : "key" in current ? t(current.key) : current.detail;
+	if (current === null) return null;
+	if ("key" in current) return t(current.key);
+	return language.locale === "en-US"
+		? current.detail
+		: message(language.locale, settingsRuntimeMessages.profileSave, { detail: current.detail });
 });
 const saving = ref(false);
 

@@ -1,7 +1,9 @@
 import type { CascadeResponse } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { getNestedValue, useSettingsStore } from "./settings.js";
+import { useToastStore } from "./toast.js";
 
 // Stub localStorage — useAuthStore reads from it
 const localStorageMap = new Map<string, string>();
@@ -403,6 +405,7 @@ describe("useSettingsStore", () => {
 
 		it("marks key dirty and shows toast on API failure", async () => {
 			vi.useFakeTimers();
+			await useDisplayLanguageStore().choose("fr");
 			const store = useSettingsStore();
 			store.cascade = makeCascade();
 
@@ -421,6 +424,9 @@ describe("useSettingsStore", () => {
 			// Dirty should contain the key
 			expect(store.dirty.has("global:terminal:fontSize")).toBe(true);
 			expect(store.lastError).toBe("Network error");
+			expect(useToastStore().messages.at(-1)?.text).toBe(
+				"Impossible d’enregistrer le réglage : Network error",
+			);
 
 			// Optimistic value is still there (no rollback)
 			expect(store.getValue("global", "terminal", "fontSize")).toBe(20);

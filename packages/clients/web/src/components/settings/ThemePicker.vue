@@ -85,6 +85,7 @@ import type { LastermTheme } from "@lasterm/shared";
 import { BUNDLED_THEME_NAMES, validateTheme } from "@lasterm/shared";
 import { themePickerMessages as copy } from "../../i18n/appearance-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
+import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
 import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -109,10 +110,8 @@ const t = (key: LocalizedMessage, params?: Readonly<Record<string, string | numb
 	message(language.locale, key, params);
 const searchQuery = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
-const importError = ref<null | string | (() => string)>(null);
-const errorText = computed(() =>
-	typeof importError.value === "function" ? importError.value() : importError.value,
-);
+const importError = ref<(() => string) | null>(null);
+const errorText = computed(() => importError.value?.() ?? null);
 
 function triggerImport() {
 	importError.value = null;
@@ -148,7 +147,11 @@ async function handleImport(event: Event) {
 			const body = (await response.json().catch(() => null)) as {
 				message?: string;
 			} | null;
-			importError.value = body?.message ?? (() => t(copy.failed, { status: response.status }));
+			const detail = body?.message;
+			importError.value = () => {
+				if (detail == null) return t(copy.failed, { status: response.status });
+				return language.locale === "en-US" ? detail : t(settingsRuntimeMessages.themeImport, { detail });
+			};
 			input.value = "";
 			return;
 		}

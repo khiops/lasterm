@@ -196,6 +196,7 @@ import type { LastermTheme, LastermThemeColors, LastermThemeUi } from "@lasterm/
 import { THEME_NAME_REGEX } from "@lasterm/shared";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { message } from "../../i18n/messages.js";
+import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
 import { terminalColorMessages, themeEditorMessages, themeUiColorMessages } from "../../i18n/theme-editor-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -259,7 +260,10 @@ const saveFailure = ref<SaveFailure | null>(null);
 const saveError = computed(() => {
 	const failure = saveFailure.value;
 	if (failure === null) return "";
-	if ("detail" in failure) return failure.detail;
+	if ("detail" in failure) {
+		return language.locale === "en-US" ? failure.detail
+			: message(language.locale, settingsRuntimeMessages.themeSave, { detail: failure.detail });
+	}
 	if ("status" in failure) return t("saveFailed", { status: failure.status });
 	return t("network");
 });

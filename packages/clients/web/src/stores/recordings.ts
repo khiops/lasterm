@@ -1,9 +1,12 @@
 import { type RecordingStateMessage, recordingFileName } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { recordingErrorMessages as copy } from "../i18n/recording-error-messages.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { useAuthStore } from "./auth.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useToastStore } from "./toast.js";
 
 /** A recording as `GET /api/recordings` lists it (#80). */
@@ -54,6 +57,13 @@ function authHeaders(): Record<string, string> {
 	const token = useAuthStore().token;
 	return token ? { Authorization: `Bearer ${token}` } : {};
 }
+
+const startRefusals = new Map<string, LocalizedMessage>([
+	["CHANNEL_NOT_LIVE", copy.liveOnly],
+	["ALREADY_RECORDING", copy.alreadyRecording],
+	["RECORDING_CAP", copy.storageFull],
+	["RECORDING_STORAGE_ERROR", copy.storageFailed],
+]);
 
 /**
  * Terminal recordings (#80). The hub keeps a recording only until it is saved
@@ -169,12 +179,12 @@ export const useRecordingsStore = defineStore("recordings", () => {
 		} else {
 			next.delete(msg.channelId);
 			if (msg.refused !== undefined) {
-				const name = msg.title ? `“${msg.title}”` : "A terminal";
+				const terminal = msg.title
+					? text(copy.namedTerminal, { title: msg.title })
+					: text(copy.terminal);
 				useToastStore().show(
 					"warning",
-					msg.refused === "cap"
-						? `${name} was not recorded: recordings take all the space allowed. Save or discard some in Recordings.`
-						: `${name} was not recorded: the recording could not be stored.`,
+					text(msg.refused === "cap" ? copy.autoStorageFull : copy.autoStorageFailed, { terminal }),
 				);
 			}
 		}
@@ -324,6 +334,10 @@ export const useRecordingsStore = defineStore("recordings", () => {
 		if (unknown) refreshSoon();
 	}
 
+	function text(key: LocalizedMessage, values?: Record<string, string>): string {
+		return message(useDisplayLanguageStore().locale, key, values);
+	}
+
 	/** Start recording a terminal now. */
 	async function start(channelId: string): Promise<void> {
 		let res: Response;
@@ -333,12 +347,24 @@ export const useRecordingsStore = defineStore("recordings", () => {
 				{ method: "POST", headers: authHeaders() },
 			);
 		} catch {
-			useToastStore().show("error", "The recording could not start: the hub did not answer.");
+			useToastStore().show("error", text(copy.startNoReply));
 			return;
 		}
 		if (!res.ok) {
-			const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-			useToastStore().show("error", body?.error?.message ?? "The recording could not start.");
+			const body = (await res.json().catch(() => null)) as {
+				error?: { code?: string; message?: string };
+			} | null;
+			const remote = body?.error?.message;
+			const key = startRefusals.get(body?.error?.code ?? "") ?? copy.startFailed;
+			const locale = useDisplayLanguageStore().locale;
+			const explanation = message(locale, key);
+			const detail = typeof remote === "string" && remote !== key[0] ? remote : "";
+			const notice = detail
+				? locale === "en-US"
+					? detail
+					: `${explanation} — ${detail}`
+				: explanation;
+			useToastStore().show("error", notice);
 		}
 	}
 
@@ -412,7 +438,10 @@ export const useRecordingsStore = defineStore("recordings", () => {
 			handle = picker({
 				suggestedName,
 				types: [
-					{ description: "asciicast recording", accept: { "application/x-asciicast": [".cast"] } },
+					{
+						description: text(copy.pickerDescription),
+						accept: { "application/x-asciicast": [".cast"] },
+					},
 				],
 			});
 		} catch (err) {
@@ -425,10 +454,7 @@ export const useRecordingsStore = defineStore("recordings", () => {
 			} catch (err) {
 				// Cancelled: nothing changes. Any other refusal of the dialog is said.
 				if (!(err instanceof DOMException && err.name === "AbortError")) {
-					useToastStore().show(
-						"error",
-						"The save dialog could not open. The recording is still in Recordings.",
-					);
+					useToastStore().show("error", text(copy.pickerFailed));
 				}
 				return;
 			}
@@ -442,18 +468,12 @@ export const useRecordingsStore = defineStore("recordings", () => {
 			} catch {
 				await writable?.abort().catch(() => undefined);
 				// The dialog made the file already: it is left empty, or as it was.
-				useToastStore().show(
-					"error",
-					"The recording could not be saved, and the file you chose may be empty. It is still in Recordings.",
-				);
+				useToastStore().show("error", text(copy.saveFailed));
 				void refresh();
 				return;
 			}
 			if (!(await discard(recording.id))) {
-				useToastStore().show(
-					"warning",
-					"The recording was saved, but its copy could not be removed from Recordings.",
-				);
+				useToastStore().show("warning", text(copy.copyNotRemoved));
 			}
 		})();
 	}
@@ -475,7 +495,7 @@ export const useRecordingsStore = defineStore("recordings", () => {
 			// drop a download whose URL goes in the same turn as the click.
 			setTimeout(() => URL.revokeObjectURL(url), 60_000);
 		} catch {
-			useToastStore().show("error", "The recording could not be saved. It is still in Recordings.");
+			useToastStore().show("error", text(copy.downloadFailed));
 		}
 		void refresh();
 	}

@@ -3,6 +3,10 @@
 ## [0.27.3](https://github.com/khiops/lasterm/compare/v0.27.2...v0.27.3) (2026-12-07)
 
 
+### Bug Fixes
+
+* **desktop:** show the latest published version in the update dialog and ask before opening the Microsoft Store and requesting to quit ([#1289](https://github.com/khiops/lasterm/pull/1289)) ([51a8bb7](https://github.com/khiops/lasterm/commit/51a8bb753bca030ca171d1e9eae9135d04b06f07))
+
 ### Documentation
 
 * showcase Lasterm features and move developer guidance ([#1291](https://github.com/khiops/lasterm/issues/1291)) ([3af7fd7](https://github.com/khiops/lasterm/commit/3af7fd76e0317be96a4e4361c3dc1e4faad8bb22))

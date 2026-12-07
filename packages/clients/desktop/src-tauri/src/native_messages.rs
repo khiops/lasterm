@@ -23,6 +23,22 @@ impl Message {
     pub(super) fn with(self, locale: &str, value: impl std::fmt::Display) -> String {
         self.text(locale).replace("{value}", &value.to_string())
     }
+
+    pub(super) fn with_pair(
+        self,
+        locale: &str,
+        first: impl std::fmt::Display,
+        second: impl std::fmt::Display,
+    ) -> String {
+        let text = self.text(locale);
+        let Some((before, rest)) = text.split_once("{value}") else {
+            return text.to_owned();
+        };
+        let Some((between, after)) = rest.split_once("{value}") else {
+            return format!("{before}{first}{rest}");
+        };
+        format!("{before}{first}{between}{second}{after}")
+    }
 }
 
 macro_rules! messages {
@@ -175,6 +191,114 @@ messages! {
     SAVE_DOWNLOAD => [
         "Save download", "Enregistrer le téléchargement", "Guardar descarga", "Download speichern",
         "Salvar download", "ダウンロードを保存", "保存下载",
+    ],
+    DOWNLOAD_REFUSED => [
+        "The hub refused the download ({value})", "Le hub a refusé le téléchargement ({value})",
+        "El hub rechazó la descarga ({value})", "Der Hub hat den Download abgelehnt ({value})",
+        "O hub recusou o download ({value})", "ハブがダウンロードを拒否しました（{value}）", "中心服务拒绝了下载（{value}）",
+    ],
+    DOWNLOAD_NO_REASON => [
+        "no reason given", "aucune raison indiquée", "sin motivo indicado", "kein Grund angegeben",
+        "sem motivo informado", "理由の提示なし", "未说明原因",
+    ],
+    DOWNLOAD_MISSING_LENGTH => [
+        "The hub did not say how long the file is", "Le hub n’a pas indiqué la taille du fichier",
+        "El hub no indicó el tamaño del archivo", "Der Hub hat die Dateigröße nicht angegeben",
+        "O hub não informou o tamanho do arquivo", "ハブからファイルサイズが通知されませんでした", "中心服务未提供文件大小",
+    ],
+    DOWNLOAD_CREATE_FAILED => [
+        "The file could not be created: {value}", "Impossible de créer le fichier : {value}",
+        "No se pudo crear el archivo: {value}", "Die Datei konnte nicht erstellt werden: {value}",
+        "Não foi possível criar o arquivo: {value}", "ファイルを作成できませんでした: {value}", "无法创建文件：{value}",
+    ],
+    DOWNLOAD_STOPPED => [
+        "The download stopped: {value}", "Le téléchargement s’est interrompu : {value}",
+        "La descarga se interrumpió: {value}", "Der Download wurde unterbrochen: {value}",
+        "O download foi interrompido: {value}", "ダウンロードが中断されました: {value}", "下载已中断：{value}",
+    ],
+    DOWNLOAD_WRITE_FAILED => [
+        "The file could not be written: {value}", "Impossible d’écrire le fichier : {value}",
+        "No se pudo escribir el archivo: {value}", "Die Datei konnte nicht geschrieben werden: {value}",
+        "Não foi possível gravar o arquivo: {value}", "ファイルに書き込めませんでした: {value}", "无法写入文件：{value}",
+    ],
+    DOWNLOAD_ENDED_EARLY => [
+        "The download ended early: {value} of {value} bytes came",
+        "Le téléchargement s’est interrompu : {value} octets reçus sur {value}",
+        "La descarga terminó antes de tiempo: se recibieron {value} de {value} bytes",
+        "Der Download endete vorzeitig: {value} von {value} Bytes empfangen",
+        "O download terminou antes da hora: {value} de {value} bytes recebidos",
+        "ダウンロードが途中で終了しました（受信 {value} バイト、合計 {value} バイト）", "下载提前结束：已接收 {value} 字节，共 {value} 字节",
+    ],
+    DOWNLOAD_KEPT_AS => [
+        "{value}; kept as {value}", "{value} ; fichier conservé sous le nom {value}",
+        "{value}; el archivo se conservó como {value}", "{value}; Datei als {value} behalten",
+        "{value}; arquivo mantido como {value}", "{value}。ファイルは {value} として残しました", "{value}；文件已保留为 {value}",
+    ],
+    DOWNLOAD_NOT_PLAIN_FILE => [
+        "{value} is not a plain file", "{value} n’est pas un fichier ordinaire",
+        "{value} no es un archivo normal", "{value} ist keine reguläre Datei",
+        "{value} não é um arquivo comum", "{value} は通常のファイルではありません", "{value} 不是普通文件",
+    ],
+    DOWNLOAD_TARGET_CHANGED => [
+        "{value} changed after the save dialog", "{value} a changé après la boîte de dialogue d’enregistrement",
+        "{value} cambió después del diálogo de guardado", "{value} wurde nach dem Speicherdialog geändert",
+        "{value} mudou depois da caixa de diálogo de salvamento", "保存ダイアログを閉じた後に {value} が変更されました", "关闭保存对话框后，{value} 发生了变化",
+    ],
+    DOWNLOAD_TARGET_APPEARED => [
+        "{value} appeared meanwhile", "{value} est apparu entre-temps",
+        "{value} apareció mientras tanto", "{value} wurde in der Zwischenzeit angelegt",
+        "{value} apareceu nesse meio-tempo", "途中で {value} が作成されました", "期间出现了 {value}",
+    ],
+    DOWNLOAD_PLACE_FAILED => [
+        "{value} could not be placed: {value}", "Impossible de mettre {value} à sa destination : {value}",
+        "No se pudo colocar {value} en su destino: {value}", "{value} konnte nicht am Ziel abgelegt werden: {value}",
+        "Não foi possível colocar {value} no destino: {value}", "{value} を保存先に配置できませんでした: {value}", "无法将 {value} 放到目标位置：{value}",
+    ],
+    DOWNLOAD_HUB_UNREACHABLE => [
+        "The hub could not be reached: {value}", "Impossible de joindre le hub : {value}",
+        "No se pudo conectar con el hub: {value}", "Der Hub konnte nicht erreicht werden: {value}",
+        "Não foi possível acessar o hub: {value}", "ハブに接続できませんでした: {value}", "无法连接到中心服务：{value}",
+    ],
+    DOWNLOAD_FOLDER_OPEN_FAILED => [
+        "The folder could not be opened: {value}", "Impossible d’ouvrir le dossier : {value}",
+        "No se pudo abrir la carpeta: {value}", "Der Ordner konnte nicht geöffnet werden: {value}",
+        "Não foi possível abrir a pasta: {value}", "フォルダーを開けませんでした: {value}", "无法打开文件夹：{value}",
+    ],
+    STORE_OPEN_FAILED => [
+        "The Microsoft Store could not be opened.", "Impossible d’ouvrir le Microsoft Store.",
+        "No se pudo abrir Microsoft Store.", "Der Microsoft Store konnte nicht geöffnet werden.",
+        "Não foi possível abrir a Microsoft Store.", "Microsoft Store を開けませんでした。", "无法打开 Microsoft Store。",
+    ],
+    STORE_LOAD_ERROR => [
+        "The update preference could not be loaded", "Impossible de charger le réglage de mise à jour",
+        "No se pudo cargar la preferencia de actualización", "Die Update-Einstellung konnte nicht geladen werden",
+        "Não foi possível carregar a preferência de atualização", "更新設定を読み込めませんでした", "无法加载更新偏好设置",
+    ],
+    STORE_CHOOSE_MODE => [
+        "The update preference could not be loaded. Choose a mode under Settings › Desktop › Updates.",
+        "Impossible de charger le réglage de mise à jour. Sélectionnez un mode dans Paramètres › Application de bureau › Mises à jour.",
+        "No se pudo cargar la preferencia de actualización. Elige un modo en Configuración › Aplicación de escritorio › Actualizaciones.",
+        "Die Update-Einstellung konnte nicht geladen werden. Wählen Sie unter Einstellungen › Desktop-App › Updates einen Modus aus.",
+        "Não foi possível carregar a preferência de atualização. Escolha um modo em Configurações › Aplicativo de desktop › Atualizações.",
+        "更新設定を読み込めませんでした。設定 › デスクトップ › 更新でモードを選んでください。", "无法加载更新偏好设置。请在“设置 › 桌面应用 › 更新”中选择模式。",
+    ],
+    STORE_NO_ANSWER => [
+        "The Microsoft Store did not answer", "Le Microsoft Store n’a pas répondu",
+        "Microsoft Store no respondió", "Der Microsoft Store hat nicht geantwortet",
+        "A Microsoft Store não respondeu", "Microsoft Store が応答しませんでした", "Microsoft Store 未响应",
+    ],
+    STORE_UNAVAILABLE => [
+        "The Microsoft Store is not available on this computer right now",
+        "Le Microsoft Store est actuellement indisponible sur cet ordinateur",
+        "Microsoft Store no está disponible en este equipo en este momento",
+        "Der Microsoft Store ist auf diesem Computer zurzeit nicht verfügbar",
+        "A Microsoft Store não está disponível neste computador no momento",
+        "このコンピューターでは現在 Microsoft Store を利用できません", "此计算机当前无法使用 Microsoft Store",
+    ],
+    STORE_CHECK_FAILED => [
+        "The Microsoft Store could not answer ({value})", "Le Microsoft Store n’a pas pu répondre ({value})",
+        "Microsoft Store no pudo responder ({value})", "Der Microsoft Store konnte nicht antworten ({value})",
+        "A Microsoft Store não conseguiu responder ({value})", "Microsoft Store が応答できませんでした（{value}）", "Microsoft Store 无法响应（{value}）",
     ],
     SELECT_AGENT_BINARY => [
         "Select agent binary", "Sélectionner le binaire de l’agent", "Seleccionar el binario del agente", "Agentenprogramm auswählen",

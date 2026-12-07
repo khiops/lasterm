@@ -6554,9 +6554,16 @@ async fn download_hub_file_to(
             .bearer_auth(&token)
             .send()
             .map_err(|error| error_with_sources(&error));
-        run_download(&job, response, &cancel, &key, &|event, payload| {
-            let _ = app.emit(event, payload);
-        });
+        run_download(
+            &job,
+            response,
+            &cancel,
+            &key,
+            || native_locale(&app),
+            &|event, payload| {
+                let _ = app.emit(event, payload);
+            },
+        );
     });
     Ok(())
 }
@@ -6568,6 +6575,7 @@ fn run_download(
     response: Result<impl downloads::Source, String>,
     cancel: &AtomicBool,
     key: &(String, String),
+    locale: impl Fn() -> &'static str,
     emit: &dyn Fn(&str, serde_json::Value),
 ) {
     let send = |event: &str, payload: serde_json::Result<serde_json::Value>| {
@@ -6603,10 +6611,11 @@ fn run_download(
                 );
             },
             &downloads::RealOps,
+            &locale,
         ),
         Err(_) if cancel.load(Ordering::SeqCst) => downloads::Outcome::Cancelled,
         Err(error) => downloads::Outcome::Failed {
-            error: format!("The hub could not be reached: {error}"),
+            error: messages::DOWNLOAD_HUB_UNREACHABLE.with(locale(), error),
             code: None,
         },
     };
@@ -6652,9 +6661,14 @@ fn cancel_hub_download(download_id: String, item_id: Option<String>) -> Result<(
 
 /// Show a downloaded file in Explorer, selected.
 #[tauri::command]
-fn reveal_downloaded(root_id: String, rel_path: String) -> Result<(), String> {
+fn reveal_downloaded(
+    app: tauri::AppHandle,
+    root_id: String,
+    rel_path: String,
+) -> Result<(), String> {
     let name = checked_rel_path(&rel_path)?;
     let path = download_root(&root_id)?.dir.join(name);
+    let locale = native_locale(&app);
     #[cfg(windows)]
     {
         let mut select = std::ffi::OsString::from("/select,");
@@ -6662,7 +6676,7 @@ fn reveal_downloaded(root_id: String, rel_path: String) -> Result<(), String> {
         std::process::Command::new("explorer")
             .arg(select)
             .spawn()
-            .map_err(|error| format!("Explorer could not be opened: {error}"))?;
+            .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(locale, error))?;
     }
     #[cfg(not(windows))]
     {
@@ -6670,7 +6684,7 @@ fn reveal_downloaded(root_id: String, rel_path: String) -> Result<(), String> {
         std::process::Command::new("xdg-open")
             .arg(folder)
             .spawn()
-            .map_err(|error| format!("the folder could not be opened: {error}"))?;
+            .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(locale, error))?;
     }
     Ok(())
 }
@@ -8500,6 +8514,7 @@ mod tests {
                 |_, _| {},
                 |_, _| {},
                 &downloads::RealOps,
+                || messages::ENGLISH,
             ),
             Err(error) => downloads::Outcome::Failed {
                 error: error.to_string(),
@@ -8618,6 +8633,7 @@ mod tests {
             Ok(HubAnswer(std::io::Cursor::new(body.clone()))),
             &AtomicBool::new(false),
             &key,
+            || messages::ENGLISH,
             &|event, payload| {
                 seen.lock()
                     .unwrap()
@@ -8657,6 +8673,35 @@ mod tests {
         #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
         let written = std::fs::read(dir.join("f.bin")).unwrap();
         assert_eq!(written, body);
+    }
+
+    #[test]
+    fn localized_native_download_emits_connection_error_with_its_diagnostic() {
+        let job = downloads::FileJob {
+            dir: PathBuf::new(),
+            name: "f.bin".to_string(),
+            partial: None,
+            existing_at_dialog: None,
+        };
+        let seen = std::sync::Mutex::new(Vec::new());
+        run_download(
+            &job,
+            Err::<HubAnswer, _>("os error 10061".into()),
+            &AtomicBool::new(false),
+            &("d840".into(), "9".into()),
+            || "fr",
+            &|event, payload| seen.lock().unwrap().push((event.to_owned(), payload)),
+        );
+        assert_eq!(
+            seen.into_inner().unwrap(),
+            vec![(
+                "download-ended".into(),
+                serde_json::json!({
+                    "download_id": "d840", "item_id": "9", "outcome": "failed",
+                    "error": "Impossible de joindre le hub : os error 10061", "code": null
+                }),
+            )]
+        );
     }
 
     #[test]

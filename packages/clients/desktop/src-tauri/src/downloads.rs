@@ -11,6 +11,7 @@
 //!
 //! Nothing here logs a path or a name: they are the user's.
 
+use crate::native_messages as messages;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -273,6 +274,7 @@ pub(crate) fn write_file(
     started: impl FnOnce(Option<String>, u64),
     mut progress: impl FnMut(u64, Option<u64>),
     ops: &dyn PlaceOps,
+    locale: impl Fn() -> &'static str,
 ) -> Outcome {
     // A cancel that came while the request waited for its answer.
     if cancel.load(Ordering::SeqCst) {
@@ -283,16 +285,18 @@ pub(crate) fn write_file(
         let (code, message) = source.refusal();
         // The hub's own words when it gave them (spec W2).
         let error = message.unwrap_or_else(|| {
-            format!(
-                "The hub refused the download ({})",
-                code.as_deref().unwrap_or("no reason given")
+            let locale = locale();
+            messages::DOWNLOAD_REFUSED.with(
+                locale,
+                code.as_deref()
+                    .unwrap_or_else(|| messages::DOWNLOAD_NO_REASON.text(locale)),
             )
         });
         return Outcome::Failed { error, code };
     }
     let Some(total) = source.content_length() else {
         return Outcome::Failed {
-            error: "The hub did not say how long the file is".to_string(),
+            error: messages::DOWNLOAD_MISSING_LENGTH.text(locale()).to_owned(),
             code: None,
         };
     };
@@ -307,7 +311,7 @@ pub(crate) fn write_file(
         Ok(file) => file,
         Err(error) => {
             return Outcome::Failed {
-                error: format!("The file could not be created: {error}"),
+                error: messages::DOWNLOAD_CREATE_FAILED.with(locale(), error),
                 code: None,
             }
         }
@@ -334,10 +338,10 @@ pub(crate) fn write_file(
                 let _ = ops.remove(&partial);
                 return Outcome::Cancelled;
             }
-            Err(error) => return fail(format!("The download stopped: {error}")),
+            Err(error) => return fail(messages::DOWNLOAD_STOPPED.with(locale(), error)),
         };
         if let Err(error) = file.write_all(&buffer[..read]) {
-            return fail(format!("The file could not be written: {error}"));
+            return fail(messages::DOWNLOAD_WRITE_FAILED.with(locale(), error));
         }
         written += read as u64;
         if told.elapsed() >= PROGRESS_EVERY {
@@ -346,12 +350,10 @@ pub(crate) fn write_file(
         }
     }
     if written != total {
-        return fail(format!(
-            "The download ended early: {written} of {total} bytes came"
-        ));
+        return fail(messages::DOWNLOAD_ENDED_EARLY.with_pair(locale(), written, total));
     }
     if let Err(error) = file.sync_all() {
-        return fail(format!("The file could not be written: {error}"));
+        return fail(messages::DOWNLOAD_WRITE_FAILED.with(locale(), error));
     }
     drop(file);
     // The last chance to cancel: nothing is placed after it.
@@ -366,6 +368,7 @@ pub(crate) fn write_file(
         &job.name,
         job.existing_at_dialog,
         ops,
+        locale(),
     )
 }
 
@@ -410,11 +413,13 @@ fn place(
     name: &str,
     existing_at_dialog: Option<Identity>,
     ops: &dyn PlaceOps,
+    locale: &str,
 ) -> Outcome {
     let kept = |why: String| Outcome::Failed {
-        error: format!("{why}; kept as {partial_name}"),
+        error: messages::DOWNLOAD_KEPT_AS.with_pair(locale, why, partial_name),
         code: None,
     };
+    let failed = |error| kept(messages::DOWNLOAD_PLACE_FAILED.with_pair(locale, name, error));
     let done = |removed: bool| Outcome::Done {
         final_name: name.to_string(),
         kept_partial: (!removed).then(|| partial_name.to_string()),
@@ -422,16 +427,16 @@ fn place(
     // What a name taken at placement is: something the dialog saw that is no
     // plain file, or something that appeared meanwhile.
     let taken = || match existing_at_dialog {
-        Some(seen) if !seen.is_file => kept(format!("{name} is not a plain file")),
-        Some(_) => kept(format!("{name} changed after the save dialog")),
-        None => kept(format!("{name} appeared meanwhile")),
+        Some(seen) if !seen.is_file => kept(messages::DOWNLOAD_NOT_PLAIN_FILE.with(locale, name)),
+        Some(_) => kept(messages::DOWNLOAD_TARGET_CHANGED.with(locale, name)),
+        None => kept(messages::DOWNLOAD_TARGET_APPEARED.with(locale, name)),
     };
     // The dialog asked about replacing it, and it is still that file.
     if let Some(agreed) = existing_at_dialog {
         if agreed.is_file && identity_of(target) == Some(agreed) {
             return match with_retries(ops, || ops.rename(partial, target)) {
                 Ok(()) => done(true),
-                Err(error) => kept(format!("{name} could not be placed: {error}")),
+                Err(error) => failed(error),
             };
         }
     }
@@ -442,10 +447,10 @@ fn place(
             match with_retries(ops, || ops.copy_new(partial, target)) {
                 Ok(()) => done(with_retries(ops, || ops.remove(partial)).is_ok()),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => taken(),
-                Err(error) => kept(format!("{name} could not be placed: {error}")),
+                Err(error) => failed(error),
             }
         }
-        Err(error) => kept(format!("{name} could not be placed: {error}")),
+        Err(error) => failed(error),
     }
 }
 
@@ -482,6 +487,19 @@ pub(crate) fn download_client(
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    fn write_file(
+        job: &FileJob,
+        source: impl Source,
+        cancel: &AtomicBool,
+        started: impl FnOnce(Option<String>, u64),
+        progress: impl FnMut(u64, Option<u64>),
+        ops: &dyn PlaceOps,
+    ) -> Outcome {
+        super::write_file(job, source, cancel, started, progress, ops, || {
+            messages::ENGLISH
+        })
+    }
 
     struct Bytes {
         status: u16,
@@ -823,27 +841,34 @@ mod tests {
     }
 
     #[test]
-    fn download_short_body_fails() {
+    fn localized_native_download_short_body_fails() {
         let dir = temp_dir("short");
         let source = Bytes {
             status: 200,
             length: Some(10),
             body: std::io::Cursor::new(b"12345".to_vec()),
         };
-        let outcome = write_file(
+        let outcome = super::write_file(
             &job(&dir, "f.bin"),
             source,
             &AtomicBool::new(false),
             |_, _| {},
             |_, _| {},
             &RealOps,
+            || "fr",
         );
-        assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
+        assert_eq!(
+            outcome,
+            Outcome::Failed {
+                error: "Le téléchargement s’est interrompu : 5 octets reçus sur 10".into(),
+                code: None,
+            }
+        );
         assert!(entries(&dir).is_empty());
     }
 
     #[test]
-    fn download_refuses_error_status() {
+    fn localized_native_download_refuses_error_status() {
         let dir = temp_dir("refused");
         let route = br#"{"error":{"code":"NOT_FOUND","message":"The file is not there"}}"#;
         let source = Bytes {
@@ -851,13 +876,14 @@ mod tests {
             length: Some(route.len() as u64),
             body: std::io::Cursor::new(route.to_vec()),
         };
-        let outcome = write_file(
+        let outcome = super::write_file(
             &job(&dir, "f.bin"),
             source,
             &AtomicBool::new(false),
             |_, _| {},
             |_, _| {},
             &RealOps,
+            || "fr",
         );
         assert!(
             matches!(&outcome, Outcome::Failed { code: Some(code), error } if code == "NOT_FOUND" && error == "The file is not there"),
@@ -869,16 +895,17 @@ mod tests {
             length: Some(hook.len() as u64),
             body: std::io::Cursor::new(hook.to_vec()),
         };
-        let outcome = write_file(
+        let outcome = super::write_file(
             &job(&dir, "f.bin"),
             source,
             &AtomicBool::new(false),
             |_, _| {},
             |_, _| {},
             &RealOps,
+            || "ja",
         );
         assert!(
-            matches!(&outcome, Outcome::Failed { code: Some(code), .. } if code == "UNAUTHORIZED"),
+            matches!(&outcome, Outcome::Failed { code: Some(code), error } if code == "UNAUTHORIZED" && error == "ハブがダウンロードを拒否しました（UNAUTHORIZED）"),
             "{outcome:?}"
         );
         assert!(entries(&dir).is_empty(), "nothing written");

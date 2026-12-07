@@ -1111,13 +1111,13 @@ const dropHere = computed<"list" | "row" | "refused" | null>(() => {
 const dropText = computed(() => {
 	const hover = transfers.dropHover;
 	if (dropHere.value === null || hover === null) return null;
-	if (hover.decision.kind === "refuse") return refusalText(hover.decision.reason, props.hostLabel);
+	if (hover.decision.kind === "refuse") return refusalText(hover.decision.reason, props.hostLabel, language.locale);
 	return overlayText({
 		count: hover.count,
 		hostLabel: props.hostLabel,
 		dir: hover.dir,
 		origin: hover.folder === null ? "panel" : "folder",
-	});
+	}, language);
 });
 
 /** "Upload files…", "Upload folder…": to the folder shown. */

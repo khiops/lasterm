@@ -7,7 +7,7 @@
 				class="ssh-picker-dialog"
 				role="dialog"
 				aria-modal="true"
-				aria-label="SSH Key Picker"
+				:aria-label="text(copy.title)"
 				@keydown="onKeydown"
 				@dragenter="onDragEnter"
 				@dragover="onDragOver"
@@ -20,14 +20,14 @@
 						<circle cx="12" cy="16" r="7" stroke="currentColor" stroke-width="2"/>
 						<path d="M18 16h10M26 12v4M22 12v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 					</svg>
-					<div class="ssh-picker-drop-hint">Drop key files to upload</div>
-					<div class="ssh-picker-drop-note">Permissions will be set automatically (chmod 600)</div>
+					<div class="ssh-picker-drop-hint">{{ text(copy.drop) }}</div>
+					<div class="ssh-picker-drop-note">{{ text(copy.permissions, { command: "chmod 600" }) }}</div>
 				</div>
 
 				<!-- Header -->
 				<div class="dialog-header">
-					<span class="dialog-title">SSH Key Picker</span>
-					<button class="dialog-close" title="Close" @click="emit('close')">
+					<span class="dialog-title">{{ text(copy.title) }}</span>
+					<button class="dialog-close" :title="text(copy.close)" @click="emit('close')">
 						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 							<path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 						</svg>
@@ -48,9 +48,9 @@
 
 				<!-- Body -->
 				<div class="ssh-picker-body">
-					<div v-if="loading" class="ssh-picker-empty">Loading…</div>
+					<div v-if="loading" class="ssh-picker-empty">{{ text(copy.loading) }}</div>
 					<div v-else-if="entries.length === 0" class="ssh-picker-empty">
-						No SSH keys found. Drop key files here or click "+ Upload key" below.
+						{{ text(copy.empty, { upload: text(copy.upload) }) }}
 					</div>
 					<div v-else class="ssh-picker-list">
 						<SshKeyCard
@@ -67,7 +67,7 @@
 				<!-- Footer -->
 				<div class="ssh-picker-footer">
 					<button class="ssh-picker-add-btn" :disabled="uploading" @click="fileInput?.click()">
-						{{ uploading ? "Uploading…" : "+ Upload key" }}
+						{{ text(uploading ? copy.uploading : copy.upload) }}
 					</button>
 					<input
 						ref="fileInput"
@@ -88,8 +88,11 @@ import type { SshKeyEntry } from "@lasterm/shared";
 import SshKeyCard from "./SshKeyCard.vue";
 import { useFileDrop } from "../composables/useFileDrop.js";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { sshKeyPickerMessages as copy } from "../i18n/ssh-import-messages.js";
 import { useToastStore } from "../stores/toast.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 
@@ -105,6 +108,15 @@ const emit = defineEmits<{
 
 const toastStore = useToastStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
+
+function detailOf(reason: unknown): string {
+	return reason instanceof Error ? reason.message : String(reason);
+}
 
 const currentDir = ref("");
 const entries = ref<SshKeyEntry[]>([]);
@@ -134,13 +146,13 @@ async function loadEntries(): Promise<void> {
 		const resp = await hubFetch(`${hubBaseUrl()}/api/ssh-keys${params}`, { headers: authHeader() });
 		if (!resp.ok) {
 			const msg = await resp.text().catch(() => resp.statusText);
-			toastStore.show("error", `Failed to load SSH keys: ${msg}`);
+			toastStore.show("error", text(copy.loadFailed, { detail: msg }));
 			return;
 		}
 		const data = (await resp.json()) as { path: string; entries: SshKeyEntry[] };
 		entries.value = data.entries;
 	} catch (e) {
-		toastStore.show("error", `Failed to load SSH keys: ${e instanceof Error ? e.message : String(e)}`);
+		toastStore.show("error", text(copy.loadFailed, { detail: detailOf(e) }));
 	} finally {
 		loading.value = false;
 	}
@@ -190,11 +202,11 @@ async function onDelete(entry: SshKeyEntry): Promise<void> {
 		});
 		if (!resp.ok) {
 			const msg = await resp.text().catch(() => resp.statusText);
-			toastStore.show("error", `Failed to delete "${entry.name}": ${msg}`);
+			toastStore.show("error", text(copy.deleteFailed, { name: entry.name, detail: msg }));
 			return;
 		}
 	} catch (e) {
-		toastStore.show("error", `Failed to delete "${entry.name}": ${e instanceof Error ? e.message : String(e)}`);
+		toastStore.show("error", text(copy.deleteFailed, { name: entry.name, detail: detailOf(e) }));
 		return;
 	}
 	await loadEntries();
@@ -215,11 +227,11 @@ async function uploadFiles(files: File[]): Promise<void> {
 			});
 			if (!resp.ok) {
 				const msg = await resp.text().catch(() => resp.statusText);
-				toastStore.show("error", `Failed to upload "${file.name}": ${msg}`);
+				toastStore.show("error", text(copy.uploadFailed, { name: file.name, detail: msg }));
 				break;
 			}
 		} catch (e) {
-			toastStore.show("error", `Failed to upload "${file.name}": ${e instanceof Error ? e.message : String(e)}`);
+			toastStore.show("error", text(copy.uploadFailed, { name: file.name, detail: detailOf(e) }));
 			break;
 		}
 	}

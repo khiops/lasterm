@@ -9,6 +9,7 @@ import type { SshKeyEntry } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import SshKeyPicker from "./SshKeyPicker.vue";
 
 let app: App | null = null;
@@ -22,6 +23,29 @@ function listing(entries: SshKeyEntry[]): Response {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function openPicker(modelValue?: string) {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const show = ref(false);
+	const select = vi.fn();
+	root = document.createElement("div");
+	document.body.appendChild(root);
+	app = createApp({
+		render: () =>
+			h(SshKeyPicker, {
+				modelValue,
+				show: show.value,
+				"onUpdate:modelValue": select,
+			}),
+	});
+	app.use(pinia);
+	app.mount(root);
+	show.value = true;
+	await nextTick();
+	await settle();
+	return { language: useDisplayLanguageStore(pinia), select };
+}
 
 afterEach(() => {
 	app?.unmount();
@@ -38,17 +62,7 @@ describe("SshKeyPicker upload (#768)", () => {
 			.mockResolvedValueOnce(listing([]))
 			.mockResolvedValueOnce(new Response(JSON.stringify({ name: "id_ed25519" }), { status: 200 }))
 			.mockResolvedValue(listing([]));
-		const pinia = createPinia();
-		setActivePinia(pinia);
-		const show = ref(false);
-		root = document.createElement("div");
-		document.body.appendChild(root);
-		app = createApp({ render: () => h(SshKeyPicker, { modelValue: undefined, show: show.value }) });
-		app.use(pinia);
-		app.mount(root);
-		show.value = true;
-		await nextTick();
-		await settle();
+		await openPicker();
 
 		document.body.querySelector<HTMLElement>(".key-card--dir")?.click();
 		await nextTick();
@@ -67,5 +81,29 @@ describe("SshKeyPicker upload (#768)", () => {
 		const form = body as FormData;
 		expect([...form.keys()]).toEqual(["dir", "file"]);
 		expect(form.get("dir")).toBe("work");
+	});
+
+	it("changes the picker language without reloading the directory or changing the selected key", async () => {
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(listing([{ name: "work", type: "directory", items: 1 }]))
+			.mockResolvedValueOnce(listing([{ name: "id_ed25519", type: "key" }]));
+		const { language, select } = await openPicker("~/.ssh/work/id_ed25519");
+		document.body.querySelector<HTMLElement>(".key-card--dir")?.click();
+		await settle();
+		try {
+			await language.choose("de");
+			await nextTick();
+			const picker = document.body.querySelector(".ssh-picker-dialog");
+			expect(picker?.getAttribute("aria-label")).toBe("SSH-Schlüsselauswahl");
+			expect(picker?.querySelector(".ssh-picker-breadcrumb")?.textContent).toContain("~/.ssh");
+			const key = picker?.querySelector<HTMLElement>(".key-card--selected");
+			expect(key?.textContent).toContain("id_ed25519");
+			expect(fetchSpy).toHaveBeenCalledTimes(2);
+			key?.click();
+			expect(select).toHaveBeenCalledExactlyOnceWith("~/.ssh/work/id_ed25519");
+		} finally {
+			await language.choose("system");
+		}
 	});
 });

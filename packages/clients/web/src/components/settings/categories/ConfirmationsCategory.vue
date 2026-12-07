@@ -1,17 +1,13 @@
 <template>
 	<div class="confirmations-category">
 		<section class="settings-section settings-section--first">
-			<h3 class="section-title">Confirmations</h3>
+			<h3 class="section-title">{{ message(language.locale, settingsCategoryMessages.confirmations) }}</h3>
 
 			<p class="confirmations-help">
-				What Lasterm asks before doing something nothing undoes. Each question can be
-				answered once with "don't ask again"; this is where it comes back. The answers
-				are kept in this browser, on this machine.
+				{{ message(language.locale, confirmationSettingsMessages.intro) }}
 			</p>
 			<p class="confirmations-help">
-				Closing a terminal that has ended is not asked about: Settings › Terminal says
-				whether it is deleted or kept in the sidebar. A paste of several lines is asked
-				about there too, globally, per host or per terminal.
+				{{ message(language.locale, confirmationSettingsMessages.terminal) }}
 			</p>
 
 			<label v-for="entry in CONFIRMATIONS" :key="entry.key" class="confirmation-row">
@@ -21,8 +17,8 @@
 					@change="onToggle(entry.key, ($event.target as HTMLInputElement).checked)"
 				/>
 				<span class="confirmation-text">
-					<span class="confirmation-label">Ask before {{ entry.label.toLowerCase() }}</span>
-					<span class="confirmation-description">{{ entry.description }}</span>
+					<span class="confirmation-label">{{ message(language.locale, confirmationSettingLabels[entry.key]) }}</span>
+					<span class="confirmation-description">{{ message(language.locale, confirmationSettingDescriptions[entry.key]) }}</span>
 				</span>
 			</label>
 		</section>
@@ -31,12 +27,18 @@
 
 <script setup lang="ts">
 import { reactive } from "vue";
+import { message } from "../../../i18n/messages.js";
+import { confirmationSettingDescriptions, confirmationSettingLabels, confirmationSettingsMessages } from "../../../i18n/settings-category-messages.js";
+import { settingsCategoryMessages } from "../../../i18n/settings-navigation-messages.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import {
 	CONFIRMATIONS,
 	type ConfirmationKey,
 	confirmationIsAsked,
 	setConfirmationAsked,
 } from "../../../utils/confirmations.js";
+
+const language = useDisplayLanguageStore();
 
 /** Read once on open: nothing else in this session changes these. */
 const asked = reactive(

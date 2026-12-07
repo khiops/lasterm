@@ -2,9 +2,11 @@
  * Settings › Keybindings shows the app's shortcuts from the table the window and the terminals
  * read (#631, #637): what it says cannot drift from what works.
  */
+import { createPinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type App, type Component, createApp } from "vue";
+import { type App, type Component, createApp, nextTick } from "vue";
 import { useShortcutsOverlay } from "../../../composables/useShortcutsOverlay.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import {
 	APP_SHORTCUTS,
 	type AppActionId,
@@ -24,6 +26,8 @@ afterEach(() => {
 	readSwitchesFrom(() => false);
 	vi.doUnmock("../../../utils/app-shortcuts.js");
 	vi.resetModules();
+	document.documentElement.removeAttribute("lang");
+	localStorage.removeItem("lasterm:display-language");
 });
 
 interface Row {
@@ -41,6 +45,7 @@ function mountRows(page: Component = KeybindingsCategory): Row[] {
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp(page);
+	app.use(createPinia());
 	app.mount(root);
 	const caps = (el: Element | null): string[] =>
 		el === null ? [] : [...el.querySelectorAll(":scope > kbd")].map((k) => k.textContent ?? "");
@@ -62,6 +67,23 @@ function mountRows(page: Component = KeybindingsCategory): Row[] {
 }
 
 describe("Settings › Keybindings", () => {
+	it("updates actions and search settings in the active language, with the original chords", async () => {
+		mountRows();
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+
+		const rows = [...root.querySelectorAll(".keybinding-row")];
+		const expectKeys = (label: string, keys: string[]) => {
+			const row = rows.find(
+				(element) => element.querySelector(".keybinding-label")?.textContent === label,
+			);
+			expect([...(row?.querySelectorAll("kbd") ?? [])].map((k) => k.textContent)).toEqual(keys);
+		};
+		expectKeys("Palette de commandes", ["Ctrl", "Shift", "P"]);
+		expectKeys("Respecter la casse", ["Alt", "C"]);
+		expectKeys("Aller à l’onglet 2", ["Ctrl", "Alt", "2"]);
+	});
+
 	// The label each action of the table is shown under, and the group it is in.
 	const SHOWN: Record<AppActionId, [string, string]> = {
 		"palette.open": ["General", "Command Palette"],

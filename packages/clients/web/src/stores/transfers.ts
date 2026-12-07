@@ -57,7 +57,6 @@ import {
 	type DropRefusal,
 	type NameProblem,
 	startItems,
-	walkSummary,
 	windowsNameProblems,
 	withoutPaths,
 } from "../utils/upload-drop.js";
@@ -157,7 +156,6 @@ export interface PendingUpload {
 	limits: WalkLimits;
 	/** Names a Windows host cannot hold, for the whole tree. */
 	problems: NameProblem[];
-	summary: string;
 	/** What the hub refused the start with, said in the card. */
 	error: string | null;
 	/** The count takes long enough to show. */
@@ -1359,7 +1357,6 @@ export const useTransfersStore = defineStore("transfers", () => {
 			walk: null,
 			limits: { refuse: false, warn: false },
 			problems: [],
-			summary: "",
 			error: null,
 			slow: false,
 			joins: null,
@@ -1390,7 +1387,6 @@ export const useTransfersStore = defineStore("transfers", () => {
 			hostOsOf(target.hostId) === "windows"
 				? windowsNameProblems(current.target.dir, walk.items)
 				: [];
-		current.summary = walkSummary(roots, walk.counts, walk.skipped);
 		current.phase = "ready";
 		if (!pendingShown.value) await confirmPending();
 	}

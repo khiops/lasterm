@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import BatchImportModal from "./BatchImportModal.vue";
 
 let app: App | null = null;
@@ -89,5 +90,43 @@ describe("BatchImportModal remote daemon choice", () => {
 		expect(await importBody(false)).toEqual([
 			{ name: "app", label: "app", sshRemoteDaemon: false },
 		]);
+	});
+
+	it("translates the action and an existing conflict while retaining the imported alias", async () => {
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(sshConfigResponse())
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						error: { conflicting_labels: ["app"], message: "Duplicate name" },
+					}),
+					{ status: 409 },
+				),
+			);
+		await mountModal();
+		await settle();
+		const submit = document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-primary")!;
+		expect(submit.textContent?.trim()).toBe("Import 1 host");
+		submit.click();
+		await settle();
+		expect(document.body.querySelector(".error-banner")?.textContent?.trim()).toBe(
+			"These host names already exist: app",
+		);
+		const language = useDisplayLanguageStore();
+		try {
+			await language.choose("fr");
+			await nextTick();
+			expect(submit.textContent?.trim()).toBe("Importer 1 hôte");
+			expect(document.body.querySelector(".error-banner")?.textContent?.trim()).toBe(
+				"Ces noms d’hôtes existent déjà : app",
+			);
+			expect(fetchSpy).toHaveBeenCalledTimes(2);
+			expect(JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body))).toEqual({
+				entries: [{ name: "app", label: "app", sshRemoteDaemon: true }],
+			});
+		} finally {
+			await language.choose("system");
+		}
 	});
 });

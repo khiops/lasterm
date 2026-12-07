@@ -15,34 +15,33 @@
 	>
 		<p :id="titleId" class="upload-confirm__title">
 			<HostBadge v-if="host" :host="host" :size="16" />
-			<span>Upload to <strong>{{ hostLabel }}</strong> › <code class="upload-confirm__dir">{{ p.target.dir }}</code></span>
+			<span>{{ t(copy.uploadTo) }} <strong>{{ hostLabel }}</strong> › <code class="upload-confirm__dir">{{ p.target.dir }}</code></span>
 		</p>
 		<p class="upload-confirm__origin">{{ originText }}</p>
 
 		<template v-if="p.phase === 'counting'">
-			<p class="files-card__text" role="status">{{ countingText(p.counts) }}</p>
+			<p class="files-card__text" role="status">{{ countingText(p.counts, language) }}</p>
 			<div class="files-card__actions">
-				<button ref="primary" type="button" class="files-btn" @click="cancel">Cancel</button>
+				<button ref="primary" type="button" class="files-btn" @click="cancel">{{ t(dialogActions.cancel) }}</button>
 			</div>
 		</template>
 		<template v-else>
-			<p class="files-card__text">{{ p.summary }}</p>
+			<p class="files-card__text">{{ summary }}</p>
 			<p v-if="p.joins !== null" class="files-card__text">
-				This finishes the interrupted upload of {{ p.joins }}: what is placed is not sent again.
+				{{ t(copy.resume, { upload: p.joins }) }}
 			</p>
 			<p v-if="limit !== null" class="files-card__text upload-confirm__warn" role="alert">{{ limit }}</p>
 			<p v-if="p.error !== null" class="files-card__text upload-confirm__warn" role="alert">{{ p.error }}</p>
 			<template v-if="p.problems.length > 0">
 				<p class="files-card__text upload-confirm__warn">
-					{{ p.problems.length === 1 ? "1 name" : `${p.problems.length.toLocaleString("en-US")} names` }}
-					cannot be on {{ hostLabel }}:
+					{{ t(isSingular(language.locale, p.problems.length) ? copy.oneBadName : copy.otherBadNames, { count: number(p.problems.length), host: hostLabel }) }}
 				</p>
 				<ul class="upload-confirm__problems">
 					<li v-for="problem in p.problems.slice(0, PROBLEMS_SHOWN)" :key="problem.relPath">
 						<code>{{ problem.relPath }}</code>: {{ problem.reason }}
 					</li>
 					<li v-if="p.problems.length > PROBLEMS_SHOWN">
-						{{ (p.problems.length - PROBLEMS_SHOWN).toLocaleString("en-US") }} more
+						{{ t(copy.more, { count: number(p.problems.length - PROBLEMS_SHOWN) }) }}
 					</li>
 				</ul>
 			</template>
@@ -52,16 +51,16 @@
 					v-model="dirText"
 					class="upload-confirm__input"
 					type="text"
-					aria-label="Folder to upload to"
+					:aria-label="t(copy.destination)"
 					spellcheck="false"
 					autocomplete="off"
 					@keydown.enter.prevent="applyDir"
 				/>
-				<button type="button" class="files-btn" @click="applyDir">Use this folder</button>
+				<button type="button" class="files-btn" @click="applyDir">{{ t(copy.useFolder) }}</button>
 			</div>
 			<div class="files-card__actions">
 				<template v-if="p.limits.refuse">
-					<button ref="primary" type="button" class="files-btn files-btn--primary" @click="cancel">Close</button>
+					<button ref="primary" type="button" class="files-btn files-btn--primary" @click="cancel">{{ t(appMessages.close) }}</button>
 				</template>
 				<template v-else-if="p.problems.length > 0">
 					<button
@@ -71,9 +70,9 @@
 						:disabled="p.phase === 'starting'"
 						@click="upload(true)"
 					>
-						Skip those
+						{{ t(copy.skipInvalid) }}
 					</button>
-					<button type="button" class="files-btn" @click="cancel">Cancel</button>
+					<button type="button" class="files-btn" @click="cancel">{{ t(dialogActions.cancel) }}</button>
 				</template>
 				<template v-else>
 					<button
@@ -83,22 +82,22 @@
 						:disabled="p.phase === 'starting'"
 						@click="upload(false)"
 					>
-						{{ p.phase === "starting" ? "Starting…" : "Upload" }}
+						{{ t(p.phase === "starting" ? copy.starting : copy.upload) }}
 					</button>
-					<button v-if="!choosing" type="button" class="files-btn" @click="startChoosing">Choose folder…</button>
-					<button type="button" class="files-btn" @click="cancel">Cancel</button>
+					<button v-if="!choosing" type="button" class="files-btn" @click="startChoosing">{{ t(copy.chooseFolder) }}</button>
+					<button type="button" class="files-btn" @click="cancel">{{ t(dialogActions.cancel) }}</button>
 				</template>
 			</div>
 			<div v-if="p.target.confirm && !p.limits.refuse" class="upload-confirm__options">
 				<label class="upload-confirm__option">
 					<input v-model="dontAsk" type="checkbox" />
-					Don't ask again
+					{{ t(pasteConfirmMessages.dontAsk) }}
 				</label>
 				<div
 					class="upload-confirm__scope"
 					:class="{ 'upload-confirm__scope--off': !dontAsk }"
 					role="radiogroup"
-					aria-label="Where not to ask again"
+					:aria-label="t(pasteConfirmMessages.scope)"
 				>
 					<label class="upload-confirm__option">
 						<input v-model="where" type="radio" value="host" :name="scopeName" @change="dontAsk = true" />
@@ -106,7 +105,7 @@
 					</label>
 					<label class="upload-confirm__option">
 						<input v-model="where" type="radio" value="global" :name="scopeName" @change="dontAsk = true" />
-						Everywhere
+						{{ t(pasteConfirmMessages.everywhere) }}
 					</label>
 				</div>
 			</div>
@@ -116,9 +115,15 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from "vue";
+import { appMessages } from "../../i18n/app-messages.js";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { pasteConfirmMessages } from "../../i18n/terminal-dialog-messages.js";
+import { uploadPreflightMessages as copy } from "../../i18n/upload-preflight-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
-import { countingText, limitText } from "../../utils/upload-drop.js";
+import { countingText, limitText, walkSummary } from "../../utils/upload-drop.js";
 import HostBadge from "../HostBadge.vue";
 
 const props = defineProps<{
@@ -137,6 +142,10 @@ const PROBLEMS_SHOWN = 20;
 
 const transfers = useTransfersStore();
 const hostsStore = useHostsStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
+const number = (count: number) => formatCount(language.formatLocale, count);
 const titleId = useId();
 const scopeName = useId();
 
@@ -147,19 +156,12 @@ const shown = computed(() => {
 	return props.place === "panel" || pending.target.paneId === (props.paneId ?? null);
 });
 const host = computed(() => hostsStore.hosts.find((h) => h.id === p.value?.target.hostId));
-const hostLabel = computed(() => host.value?.label ?? "this host");
-const limit = computed(() => (p.value === null ? null : limitText(p.value.limits, p.value.counts)));
-const originText = computed(() => {
-	switch (p.value?.target.origin) {
-		case "terminal":
-			return "This terminal's directory";
-		case "start":
-			return "The folder for unknown directories: the terminal's own is not known";
-		case "panel":
-			return "The folder the files panel shows";
-		default:
-			return "The folder chosen";
-	}
+const hostLabel = computed(() => host.value?.label ?? t(copy.thisHost));
+const limit = computed(() => (p.value === null ? null : limitText(p.value.limits, p.value.counts, language)));
+const originText = computed(() => t(copy[p.value?.target.origin ?? "folder"]));
+const summary = computed(() => {
+	const pending = p.value;
+	return pending?.walk ? walkSummary(pending.roots, pending.walk.counts, pending.walk.skipped, language) : "";
 });
 
 const card = ref<HTMLElement | null>(null);

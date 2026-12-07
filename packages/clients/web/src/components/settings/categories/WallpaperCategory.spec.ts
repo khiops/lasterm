@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import { useAuthStore } from "../../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { invalidateAsset, resetAssetHolderForTests } from "../../../utils/asset-holder.js";
 import { setHubPortForTests } from "../../../utils/hub-url.js";
 import WallpaperCategory from "./WallpaperCategory.vue";
@@ -100,9 +101,29 @@ afterEach(() => {
 	setHubPortForTests(null);
 	Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
 	vi.restoreAllMocks();
+	document.documentElement.removeAttribute("lang");
+	localStorage.removeItem("lasterm:display-language");
 });
 
 describe("wallpaper thumbnails on the desktop (#194)", () => {
+	it("updates wallpaper labels without changing the displayed filename or reloading the image", async () => {
+		listed = ["forest{host}.png"];
+		await mount();
+		const image = root.querySelector(".wallpaper-thumb img");
+
+		// Choose a browser-local language; the desktop fixture deliberately provides no preference IPC.
+		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+
+		expect(root.querySelector(".wallpaper-thumb img")).toBe(image);
+		expect(image?.getAttribute("alt")).toBe("forest{host}.png");
+		expect(root.querySelector(".wallpaper-delete")?.getAttribute("aria-label")).toBe(
+			"Supprimer l’arrière-plan forest{host}.png",
+		);
+		expect(fileLoads()).toEqual(["/public/wallpapers/forest%7Bhost%7D.png"]);
+	});
+
 	it("loads each listed file once, however often the grid renders or the list reloads", async () => {
 		listed = ["dunes.jpg", "forest.png", "extra.png"];
 		await mount();

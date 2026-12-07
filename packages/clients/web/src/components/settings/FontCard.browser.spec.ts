@@ -5,6 +5,7 @@
  * runs in a browser: the card mounted with its own rules.
  */
 import type { FontFamily } from "@lasterm/shared";
+import { createPinia } from "pinia";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 import { type App, createApp, h } from "vue";
@@ -25,6 +26,7 @@ beforeEach(async () => {
 	app = createApp({
 		render: () => h(FontCard, { family: FAMILY, selected: false, onSelect() {}, onDelete() {} }),
 	});
+	app.use(createPinia());
 	app.mount(root);
 });
 

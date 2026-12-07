@@ -8,13 +8,13 @@
 			@click.stop
 		>
 			<button class="ctx-item" @click="onAddHost">
-				Add new host
+				{{ t(hostRailMessages.addNewHost) }}
 			</button>
 			<button class="ctx-item" @click="onAddGroup">
-				Add new group
+				{{ t(terminalNavigationMessages.addNewGroup) }}
 			</button>
 			<button class="ctx-item" @click="onOpenRecordings">
-				Recordings…
+				{{ t(terminalNavigationMessages.openRecordings) }}
 			</button>
 		</div>
 	</Teleport>
@@ -22,6 +22,13 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
+import { hostRailMessages } from "../i18n/host-rail-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
+
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage) => message(language.locale, key);
 
 defineProps<{
 	visible: boolean;

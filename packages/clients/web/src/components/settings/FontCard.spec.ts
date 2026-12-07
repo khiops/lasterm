@@ -7,6 +7,7 @@ import { BUNDLED_THEMES, type FontFamily } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useThemeStore } from "../../stores/theme.js";
 import FontCard from "./FontCard.vue";
 
@@ -24,11 +25,13 @@ afterEach(() => {
 
 function mountCard(selected: boolean) {
 	const handlers = { onSelect: vi.fn(), onDelete: vi.fn() };
+	const pinia = createPinia();
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp({ render: () => h(FontCard, { family: FAMILY, selected, ...handlers }) });
+	app.use(pinia);
 	app.mount(root);
-	return handlers;
+	return { ...handlers, language: useDisplayLanguageStore(pinia) };
 }
 
 const select = (): HTMLButtonElement =>
@@ -57,6 +60,30 @@ describe("FontCard", () => {
 		expect(onSelect).not.toHaveBeenCalled();
 		// The delete control is not inside the choosing button.
 		expect(select().querySelector("button")).toBeNull();
+	});
+
+	it("translates an open delete confirmation while preserving the font identity", async () => {
+		const { language, onSelect, onDelete } = mountCard(true);
+		const remove = root.querySelector(".font-card-delete") as HTMLButtonElement;
+		remove.click();
+		await nextTick();
+		try {
+			await language.choose("fr");
+			await nextTick();
+			expect(select().getAttribute("aria-label")).toBe("Iosevka Term");
+			expect(root.querySelector(".font-card-confirm-label")?.textContent?.trim()).toBe(
+				"Supprimer ?",
+			);
+			(
+				root.querySelector(
+					".font-card-confirm-btn:not(.font-card-confirm-btn--danger)",
+				) as HTMLButtonElement
+			).click();
+			expect(onDelete).not.toHaveBeenCalled();
+			expect(onSelect).not.toHaveBeenCalled();
+		} finally {
+			await language.choose("system");
+		}
 	});
 
 	// Its delete button with the keyboard on the card, or the mouse: FontCard.browser.spec.ts.

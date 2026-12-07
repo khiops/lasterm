@@ -11,11 +11,11 @@
 				class="profile-dropdown"
 				:style="positionStyle"
 				role="menu"
-				aria-label="Launch profiles"
+				:aria-label="t('title')"
 			>
 				<!-- Profile list -->
 				<template v-if="loadingProfiles">
-					<div class="profile-dropdown__loading">Loading…</div>
+					<div class="profile-dropdown__loading">{{ t('loading') }}</div>
 				</template>
 
 				<template v-else>
@@ -34,7 +34,7 @@
 						<span class="profile-dropdown__info">
 							<span class="profile-dropdown__name">
 								{{ profile.name }}
-								<span v-if="isDefault(profile.id)" class="profile-dropdown__default-mark" aria-label="Default profile">✓</span>
+								<span v-if="isDefault(profile.id)" class="profile-dropdown__default-mark" :aria-label="t('default')">✓</span>
 							</span>
 							<span class="profile-dropdown__shell" :title="profile.shell">{{ truncateShell(profile.shell) }}</span>
 						</span>
@@ -54,7 +54,7 @@
 					>
 						<span class="profile-dropdown__icon" aria-hidden="true">⌨</span>
 						<span class="profile-dropdown__info">
-							<span class="profile-dropdown__name">Run command…</span>
+							<span class="profile-dropdown__name">{{ t('runCommand') }}</span>
 						</span>
 					</button>
 
@@ -72,6 +72,9 @@
 import type { LaunchProfile } from "@lasterm/shared";
 import type { HostVisibleProfile } from "../stores/profiles.js";
 import { onMounted, onUnmounted, ref, watch } from "vue";
+import { message } from "../i18n/messages.js";
+import { profileDropdownMessages } from "../i18n/profile-navigation-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useProfilesStore } from "../stores/profiles.js";
 import QuickCommandInput from "./QuickCommandInput.vue";
 
@@ -88,6 +91,11 @@ const emit = defineEmits<{
 }>();
 
 const profilesStore = useProfilesStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof profileDropdownMessages): string {
+	return message(language.locale, profileDropdownMessages[key]);
+}
 
 const dropdownEl = ref<HTMLElement | null>(null);
 const loadingProfiles = ref(false);

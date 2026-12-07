@@ -2,10 +2,10 @@
 	<Teleport to="body">
 		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
 			<div class="dialog-content">
-				<h3 class="dialog-title">Configure Command</h3>
+				<h3 class="dialog-title">{{ t(copy.title) }}</h3>
 
 				<div class="field">
-					<label class="field-label">Program</label>
+					<label class="field-label">{{ t(copy.program) }}</label>
 					<input
 						v-model="form.shell"
 						class="field-input"
@@ -14,7 +14,7 @@
 				</div>
 
 				<div class="field">
-					<label class="field-label">Arguments</label>
+					<label class="field-label">{{ t(copy.args) }}</label>
 					<input
 						v-model="argsString"
 						class="field-input"
@@ -23,7 +23,7 @@
 				</div>
 
 				<div class="field">
-					<label class="field-label">Working Directory</label>
+					<label class="field-label">{{ t(copy.cwd) }}</label>
 					<input
 						v-model="form.cwd"
 						class="field-input"
@@ -32,35 +32,35 @@
 				</div>
 
 				<div class="field">
-					<label class="field-label">Icon</label>
+					<label class="field-label">{{ t(copy.icon) }}</label>
 					<select v-model="form.icon" class="field-select">
-						<option value="">None</option>
-						<option value="terminal">Terminal</option>
-						<option value="cpu">CPU</option>
-						<option value="database">Database</option>
-						<option value="code">Code</option>
-						<option value="log">Log</option>
+						<option value="">{{ t(copy.none) }}</option>
+						<option value="terminal">{{ t(copy.terminal) }}</option>
+						<option value="cpu">{{ t(copy.cpu) }}</option>
+						<option value="database">{{ t(copy.database) }}</option>
+						<option value="code">{{ t(copy.code) }}</option>
+						<option value="log">{{ t(copy.log) }}</option>
 					</select>
 				</div>
 
 				<div class="field field--checkbox">
 					<label class="field-label">
 						<input type="checkbox" v-model="form.directProcess" />
-						Direct Process (show exit overlay when process ends)
+						{{ t(copy.directProcess) }}
 					</label>
 				</div>
 
-				<div v-if="restartError" class="field-error">{{ restartError }}</div>
+				<div v-if="restartError" class="field-error">{{ typeof restartError === 'string' ? restartError : t(restartError) }}</div>
 
 				<div class="dialog-actions">
 					<button class="btn btn-secondary" @click="$emit('close')">
-						Cancel
+						{{ t(dialogActions.cancel) }}
 					</button>
 					<button class="btn btn-primary" :disabled="!form.shell?.trim()" @click="onApply">
-						Apply
+						{{ t(copy.apply) }}
 					</button>
 					<button class="btn btn-accent" :disabled="!form.shell?.trim()" @click="onApplyRestart">
-						Apply &amp; Restart
+						{{ t(copy.applyRestart) }}
 					</button>
 				</div>
 			</div>
@@ -70,7 +70,11 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { configureCommandMessages as copy } from "../i18n/configure-command-messages.js";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const props = defineProps<{
 	visible: boolean;
@@ -83,8 +87,10 @@ const emit = defineEmits<{
 }>();
 
 const channelsStore = useChannelsStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage) => message(language.locale, key);
 
-const restartError = ref<string | null>(null);
+const restartError = ref<string | LocalizedMessage | null>(null);
 
 const form = ref({
 	shell: "",
@@ -145,7 +151,7 @@ async function onApplyRestart(): Promise<void> {
 		direct_process: form.value.directProcess,
 	});
 	if (!configOk) {
-		restartError.value = "Failed to save configuration";
+		restartError.value = copy.saveFailed;
 		return;
 	}
 	const restartOk = await channelsStore.restartChannel(props.channelId);

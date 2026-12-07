@@ -43,5 +43,9 @@ describe("About", () => {
 			["GitHub", "https://github.com/khiops/lasterm"],
 			["Report an issue", "https://github.com/khiops/lasterm/issues"],
 		]);
+		const license = [...document.querySelectorAll(".about-row")].find(
+			(row) => row.querySelector(".about-label")?.textContent?.trim() === "License",
+		);
+		expect(license?.querySelector(".about-value")?.textContent?.trim()).toBe("AGPL-3.0-only");
 	});
 });

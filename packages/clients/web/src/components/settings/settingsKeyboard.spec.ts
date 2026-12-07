@@ -20,6 +20,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, type Component, createApp, nextTick } from "vue";
 import { useAuthStore } from "../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -56,6 +57,8 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root?.remove();
+	document.documentElement.removeAttribute("lang");
+	localStorage.removeItem("lasterm:display-language");
 });
 
 async function settle(): Promise<void> {
@@ -91,6 +94,34 @@ function cascadeChoosing(wallpaper: string): CascadeResponse {
 }
 
 describe("Settings from the keyboard", () => {
+	it("names theme color codes and validation in the active language, keeping theme data verbatim", async () => {
+		const theme = BUNDLED_THEMES["one-half-dark"];
+		if (!theme) throw new Error("no one-half-dark theme");
+		useThemeStore().availableThemes = Object.values(BUNDLED_THEMES);
+		await mount(ThemeEditor, { theme });
+
+		const name = root.querySelector<HTMLInputElement>("#te-name");
+		if (!name) throw new Error("no theme name input");
+		name.value = "Invalid Name";
+		name.dispatchEvent(new Event("input"));
+		await useDisplayLanguageStore().choose("ja");
+		await nextTick();
+
+		expect(root.querySelector<HTMLInputElement>("#te-name")?.value).toBe("Invalid Name");
+		expect(
+			root
+				.querySelector<HTMLSelectElement>("#te-based-on")
+				?.selectedOptions[0]?.textContent?.trim(),
+		).toBe("one-half-dark");
+		expect(root.querySelector(".theme-editor-error")?.textContent?.trim()).toBe(
+			"英小文字、数字、ハイフンのみ使用できます（a-z、0-9、-）",
+		);
+		expect(root.querySelector('input[aria-label="前景の16進カラー値"]')).not.toBeNull();
+		expect(root.querySelector<HTMLButtonElement>(".theme-editor-btn--primary")?.disabled).toBe(
+			true,
+		);
+	});
+
 	it("says which wallpaper is chosen, and names each one's delete button", async () => {
 		const settingsStore = useSettingsStore();
 		settingsStore.cascade = cascadeChoosing("forest.png");

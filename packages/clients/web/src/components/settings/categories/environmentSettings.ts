@@ -10,6 +10,8 @@
  * something shown, not stored: the agent's variables for the mode, then the
  * outer scopes' changes, then this scope's.
  */
+import { environmentMessages as copy } from "../../../i18n/environment-messages.js";
+import { formatCount, message } from "../../../i18n/messages.js";
 
 /** A scope's changes: a value sets the variable, `null` removes it. */
 export type EnvChanges = Record<string, string | null>;
@@ -173,18 +175,38 @@ export function changeCounts(rows: readonly EnvironmentRow[]): ChangeCounts {
 }
 
 /** "2 removed · 1 changed", or nothing when this scope changes nothing. */
-export function describeCounts(counts: ChangeCounts): string {
+export function describeCounts(
+	counts: ChangeCounts,
+	locale = "en-US",
+	formatLocale = locale,
+): string {
 	const parts: string[] = [];
-	if (counts.removed > 0) parts.push(`${counts.removed} removed`);
-	if (counts.changed > 0) parts.push(`${counts.changed} changed`);
-	if (counts.added > 0) parts.push(`${counts.added} added`);
+	if (counts.removed > 0) {
+		parts.push(
+			message(locale, copy.countRemoved, { count: formatCount(formatLocale, counts.removed) }),
+		);
+	}
+	if (counts.changed > 0) {
+		parts.push(
+			message(locale, copy.countChanged, { count: formatCount(formatLocale, counts.changed) }),
+		);
+	}
+	if (counts.added > 0) {
+		parts.push(
+			message(locale, copy.countAdded, { count: formatCount(formatLocale, counts.added) }),
+		);
+	}
 	return parts.join(" · ");
 }
 
 /** What the mode select says: the mode, and whether this scope changes it. */
-export function modeLabel(mode: "inherit" | "minimal", customized: boolean): string {
-	const name = mode === "minimal" ? "Minimal" : "Inherited";
-	return customized ? `${name} (customized)` : name;
+export function modeLabel(
+	mode: "inherit" | "minimal",
+	customized: boolean,
+	locale = "en-US",
+): string {
+	const name = message(locale, copy[mode]);
+	return customized ? message(locale, copy.custom, { mode: name }) : name;
 }
 
 /** This scope's changes with `name` set to `value`. */

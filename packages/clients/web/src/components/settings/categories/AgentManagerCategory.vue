@@ -3,46 +3,31 @@
 		<section class="agent-section agent-section--first">
 			<div class="section-heading">
 				<div>
-					<h3 class="section-title">Terminals that outlive the connection</h3>
-					<p class="section-note">
-						The default for hosts reached over SSH. Each host can answer for itself in
-						its own settings, and that answer wins.
-					</p>
+					<h3 class="section-title">{{ text(copy.persistentTerminals) }}</h3>
+					<p class="section-note">{{ text(copy.sshDefault) }}</p>
 				</div>
 			</div>
 
 			<label class="daemon-row">
 				<input v-model="remoteDaemon" type="checkbox" :disabled="savingDaemon" />
 				<span>
-					Keep an agent running on remote hosts
-					<span class="daemon-note">
-						Their terminals then survive a dropped connection and a Lasterm restart. It
-						is a process left on the other machine, which ends by itself half an hour
-						after it holds no terminals and no Lasterm is connected to it. After an
-						update, Lasterm replaces it as soon as it runs none of this Lasterm's
-						terminals. On Windows hosts too, where the SSH server lets a process
-						outlive the session; where it does not, terminals end with the connection
-						and the host says why.
-					</span>
+					{{ text(copy.keepRemoteAgent) }}
+					<span class="daemon-note">{{ text(copy.daemonLifetime) }}</span>
 				</span>
 			</label>
-			<p v-if="daemonError" class="agent-warning">{{ daemonError }}</p>
+			<p v-if="daemonError" class="agent-warning">{{ saveErrorText(daemonError.reason) }}</p>
 		</section>
 
 		<section class="agent-section">
 			<div class="section-heading">
 				<div>
-					<h3 class="section-title">Agent logs</h3>
-					<p class="section-note">
-						An agent daemon, local or remote, writes one log file a day it has something to
-						log, and deletes the oldest beyond this number. A change applies when a daemon
-						next starts.
-					</p>
+					<h3 class="section-title">{{ text(copy.logs) }}</h3>
+					<p class="section-note">{{ text(copy.retention) }}</p>
 				</div>
 			</div>
 
 			<div class="files-kept-row">
-				<label for="agent-log-files-kept">Log files kept</label>
+				<label for="agent-log-files-kept">{{ text(copy.filesKept) }}</label>
 				<input
 					id="agent-log-files-kept"
 					class="files-kept-input"
@@ -54,47 +39,45 @@
 					:disabled="savingFilesKept"
 					@change="saveFilesKept"
 				/>
-				<span class="daemon-note">One file a day; 0 keeps them all.</span>
+				<span class="daemon-note">{{ text(copy.fileLimit) }}</span>
 			</div>
-			<p v-if="filesKeptError" class="agent-warning">{{ filesKeptError }}</p>
+			<p v-if="filesKeptErrorText" class="agent-warning">{{ filesKeptErrorText }}</p>
 		</section>
 
 		<section class="agent-section">
 			<div class="section-heading">
 				<div>
-					<h3 class="section-title">Agents</h3>
-					<p class="section-note">Cached remote agent binaries for built targets.</p>
+					<h3 class="section-title">{{ text(copy.agents) }}</h3>
+					<p class="section-note">{{ text(copy.cachedForTargets) }}</p>
 				</div>
 				<button class="agent-button agent-button--secondary" type="button" @click="refresh">
-					Refresh
+					{{ text(copy.refresh) }}
 				</button>
 			</div>
 
-			<div class="version-triplet" aria-label="Version triplet diagnostic">
+			<div class="version-triplet" :aria-label="text(copy.versionDiagnostic)">
 				<div class="triplet-item">
-					<span class="triplet-label">Desktop</span>
-					<span class="triplet-value">{{ desktopVersionLabel }}</span>
+					<span class="triplet-label">{{ text(copy.desktop) }}</span>
+					<span class="triplet-value">{{ effectiveDesktopVersion ?? text(copy.notAvailable) }}</span>
 				</div>
 				<div class="triplet-item">
-					<span class="triplet-label">Hub</span>
-					<span class="triplet-value">{{ store.hubVersion ?? "N/A" }}</span>
+					<span class="triplet-label">{{ text(copy.hub) }}</span>
+					<span class="triplet-value">{{ store.hubVersion ?? text(copy.notAvailable) }}</span>
 				</div>
 				<div class="triplet-item">
-					<span class="triplet-label">Bundled agent</span>
-					<span class="triplet-value">{{ bundledAgentVersion ?? "N/A" }}</span>
+					<span class="triplet-label">{{ text(copy.bundledAgent) }}</span>
+					<span class="triplet-value">{{ bundledAgentVersion ?? text(copy.notAvailable) }}</span>
 				</div>
 			</div>
 
 			<div v-if="versionMismatch" class="agent-warning">
-				Desktop, hub, and bundled agent versions do not match. Use the update path tracked in
-				<a
+				{{ mismatchParts[0] }}<a
 					:href="EXTERNAL_LINKS.updatePathIssue"
 					target="_blank"
 					rel="noreferrer"
 				>
 					#94
-				</a>
-				.
+				</a>{{ mismatchParts[1] }}
 			</div>
 		</section>
 
@@ -106,7 +89,7 @@
 					:disabled="bulkFetching || fetchAllTargets.length === 0"
 					@click="onFetchAll"
 				>
-					{{ bulkFetching ? "Fetching..." : "Fetch all built" }}
+					{{ text(bulkFetching ? copy.fetching : copy.fetchAll) }}
 				</button>
 				<button
 					class="agent-button agent-button--secondary"
@@ -114,27 +97,27 @@
 					:disabled="pruning"
 					@click="onPruneStale"
 				>
-					{{ pruning ? "Pruning..." : "Prune stale" }}
+					{{ text(pruning ? copy.pruning : copy.prune) }}
 				</button>
 				<button class="agent-button agent-button--secondary" type="button" @click="showImport = true">
-					Import...
+					{{ text(copy.import) }}
 				</button>
 			</div>
 
-			<div v-if="store.lastError" class="agent-error">{{ store.lastError }}</div>
+			<div v-if="store.lastError" class="agent-error">{{ operationError(copy.loadFailed, store.lastError) }}</div>
 			<div v-if="store.loading && sortedTargets.length === 0" class="agent-empty">
-				Loading agent targets...
+				{{ text(copy.loading) }}
 			</div>
 
 			<div v-else class="targets-table-wrap">
 				<table class="targets-table">
 					<thead>
 						<tr>
-							<th>Target</th>
-							<th>Triple</th>
-							<th>Status</th>
-							<th>Version</th>
-							<th class="action-col">Action</th>
+							<th>{{ text(copy.target) }}</th>
+							<th>{{ text(copy.triple) }}</th>
+							<th>{{ text(copy.status) }}</th>
+							<th>{{ text(copy.version) }}</th>
+							<th class="action-col">{{ text(copy.action) }}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -146,23 +129,23 @@
 								<td>
 									<span class="target-name">{{ formatTarget(target) }}</span>
 								</td>
-								<td class="mono-cell">{{ target.triple ?? "N/A" }}</td>
+								<td class="mono-cell">{{ target.triple ?? text(copy.notAvailable) }}</td>
 								<td>
 									<span
 										class="status-badge"
 										:class="`status-badge--${target.status}`"
 									>
-										{{ target.status }}
+										{{ statusText(target.status) }}
 									</span>
 								</td>
 								<td>
 									<div class="version-cell">
-										<span>{{ target.version ?? "N/A" }}</span>
+										<span>{{ target.version ?? text(copy.notAvailable) }}</span>
 										<span
 											v-if="target.expectedVersion && target.expectedVersion !== target.version"
 											class="expected-version"
 										>
-											expected {{ target.expectedVersion }}
+											{{ text(copy.expected, { version: target.expectedVersion }) }}
 										</span>
 									</div>
 								</td>
@@ -174,7 +157,7 @@
 										:disabled="store.isTargetInFlight(target.os, target.arch) || target.status === 'cached'"
 										@click="onFetchTarget(target)"
 									>
-										{{ store.isTargetInFlight(target.os, target.arch) ? "Fetching..." : target.status === "cached" ? "Up to date" : "Fetch" }}
+										{{ fetchButtonLabel(target) }}
 									</button>
 								</td>
 							</tr>
@@ -182,7 +165,7 @@
 								<td colspan="5">
 									<div class="target-progress">
 										<div class="progress-meta">
-											<span>{{ progressFor(target)?.phase }}</span>
+											<span>{{ progressPhase(progressFor(target)) }}</span>
 											<span>{{ formatProgress(progressFor(target)) }}</span>
 										</div>
 										<div
@@ -217,14 +200,18 @@ import {
 	MAX_AGENT_LOG_FILES_KEPT,
 } from "@lasterm/shared";
 import { computed, inject, onMounted, ref, watch } from "vue";
+import { agentManagerMessages as copy } from "../../../i18n/agent-manager-messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../../../i18n/messages.js";
 import AgentImportModal from "../AgentImportModal.vue";
 import {
 	agentTargetKey,
 	type AgentFetchJob,
 	type AgentTarget,
+	type AgentTargetStatus,
 	useAgentManagerStore,
 } from "../../../stores/agent-manager.js";
 import { useAuthStore } from "../../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useToastStore } from "../../../stores/toast.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { hubBaseUrl } from "../../../utils/hub-url.js";
@@ -245,12 +232,34 @@ const props = defineProps<{
 
 const injectedDesktopVersion = inject<string | undefined>("desktopVersion", undefined);
 const store = useAgentManagerStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string | number>>): string {
+	return message(language.locale, value, parameters);
+}
+
+function detailOf(reason: unknown): string {
+	return reason instanceof Error ? reason.message : String(reason);
+}
+
+class HubStatusError extends Error {
+	constructor(readonly status: number) {
+		super(String(status));
+	}
+}
+
+function saveErrorText(reason: unknown): string {
+	const detail = reason instanceof HubStatusError
+		? text(copy.hubStatus, { status: reason.status })
+		: detailOf(reason);
+	return text(copy.saveFailed, { detail });
+}
 
 // ─── Terminals that outlive the connection ──────────────────────────────────
 
 const remoteDaemon = ref(false);
 const savingDaemon = ref(false);
-const daemonError = ref<string | null>(null);
+const daemonError = ref<{ reason: unknown } | null>(null);
 /** Set while loading, so the watcher does not save what it just read. */
 let readingDaemon = true;
 
@@ -288,10 +297,10 @@ watch(remoteDaemon, async (wanted) => {
 			method: "PUT",
 			body: JSON.stringify({ remoteDaemon: wanted }),
 		});
-		if (!response.ok) throw new Error(`hub answered ${response.status}`);
+		if (!response.ok) throw new HubStatusError(response.status);
 	} catch (error) {
 		// A checkbox that silently failed would be read as a decision made.
-		daemonError.value = `Could not save that: ${error instanceof Error ? error.message : String(error)}`;
+		daemonError.value = { reason: error };
 		readingDaemon = true;
 		remoteDaemon.value = !wanted;
 		readingDaemon = false;
@@ -304,7 +313,14 @@ watch(remoteDaemon, async (wanted) => {
 
 const filesKept = ref(DEFAULT_AGENT_LOG_FILES_KEPT);
 const savingFilesKept = ref(false);
-const filesKeptError = ref<string | null>(null);
+const filesKeptError = ref<{ invalid: true } | { reason: unknown } | null>(null);
+const filesKeptErrorText = computed(() => {
+	const error = filesKeptError.value;
+	if (!error) return null;
+	return "invalid" in error
+		? text(copy.wholeNumber, { max: formatCount(language.formatLocale, MAX_AGENT_LOG_FILES_KEPT) })
+		: saveErrorText(error.reason);
+});
 
 async function loggingConfigFetch(init?: RequestInit): Promise<Response> {
 	return hubFetch(`${hubBaseUrl()}/api/config/logging`, {
@@ -334,7 +350,7 @@ async function saveFilesKept(event: Event): Promise<void> {
 	const wanted = input.value.trim() === "" ? Number.NaN : Number(input.value);
 	filesKeptError.value = null;
 	if (!isAgentLogFilesKept(wanted)) {
-		filesKeptError.value = `A whole number from 0 to ${MAX_AGENT_LOG_FILES_KEPT}.`;
+		filesKeptError.value = { invalid: true };
 		input.value = String(filesKept.value);
 		return;
 	}
@@ -345,12 +361,12 @@ async function saveFilesKept(event: Event): Promise<void> {
 			method: "PUT",
 			body: JSON.stringify({ agentFilesKept: wanted }),
 		});
-		if (!response.ok) throw new Error(`hub answered ${response.status}`);
+		if (!response.ok) throw new HubStatusError(response.status);
 		const saved = (await response.json()) as LoggingSettings;
 		filesKept.value = saved.agentFilesKept;
 	} catch (error) {
 		// A field that silently kept a value it never saved would be read as saved.
-		filesKeptError.value = `Could not save that: ${error instanceof Error ? error.message : String(error)}`;
+		filesKeptError.value = { reason: error };
 		input.value = String(filesKept.value);
 	} finally {
 		savingFilesKept.value = false;
@@ -364,7 +380,7 @@ const bulkFetching = ref(false);
 const pruning = ref(false);
 
 const effectiveDesktopVersion = computed(() => props.desktopVersion ?? injectedDesktopVersion);
-const desktopVersionLabel = computed(() => effectiveDesktopVersion.value ?? "N/A");
+const mismatchParts = computed(() => text(copy.versionMismatch).split("{issue}"));
 const bundledAgentVersion = computed(
 	() => store.targets.find((target) => target.status === "bundled")?.version,
 );
@@ -401,7 +417,7 @@ async function refresh(): Promise<void> {
 	try {
 		await store.loadTargets();
 	} catch (error) {
-		toastStore.show("error", error instanceof Error ? error.message : String(error), 10_000);
+		toastStore.show("error", operationError(copy.loadFailed, detailOf(error)), 10_000);
 	}
 }
 
@@ -413,14 +429,56 @@ watch(
 	() => store.lastFetchError,
 	(error) => {
 		if (!error) return;
+		const summary = text(fetchErrorSummary(error.code));
 		toastStore.show(
 			"error",
-			`${error.message}\n\nFor an offline or air-gapped hub, use Import... with the agent binary and SHA256SUMS manifest.`,
+			`${text(copy.errorWithDetail, { summary, code: error.code, detail: error.message })}\n\n${text(copy.offlineImport)}`,
 			12_000,
 		);
 		store.clearLastFetchError();
 	},
 );
+
+function fetchErrorSummary(code: string): LocalizedMessage {
+	switch (code) {
+		case "NETWORK":
+			return copy.networkFailed;
+		case "CHECKSUM_MISSING":
+		case "CHECKSUM_MISMATCH":
+			return copy.checksumFailed;
+		case "UNSUPPORTED_TARGET":
+		case "RELEASE_INCOMPLETE":
+		case "NOT_FOUND":
+			return copy.releaseMissing;
+		default:
+			return copy.genericFetchError;
+	}
+}
+
+function operationError(action: LocalizedMessage, diagnostic: string): string {
+	if (diagnostic === "Authentication token missing") return text(copy.authMissing);
+	// The store prefixes HTTP failures before presenting them. Replace that
+	// application's prefix while preserving the original cause and code.
+	const prefix = action[0].split("{detail}")[0];
+	const detail = prefix && diagnostic.startsWith(prefix)
+		? diagnostic.slice(prefix.length)
+		: diagnostic;
+	return text(action, { detail });
+}
+
+const targetStatuses: Record<AgentTargetStatus, LocalizedMessage> = {
+	bundled: copy.bundled,
+	error: copy.error,
+	cached: copy.cached,
+	stale: copy.stale,
+	missing: copy.missing,
+	untrusted: copy.untrusted,
+	unsupported: copy.unsupported,
+};
+
+function statusText(status: AgentTargetStatus): string {
+	return Object.hasOwn(targetStatuses, status) ? text(targetStatuses[status]) : status;
+}
 
 function canFetchTarget(target: AgentTarget): boolean {
 	return !["bundled", "error", "unsupported"].includes(target.status);
@@ -430,11 +488,21 @@ function progressFor(target: AgentTarget): AgentFetchJob | null {
 	return store.progressFor(target.os, target.arch);
 }
 
+function progressPhase(progress: AgentFetchJob | null): string {
+	if (!progress) return "";
+	return text(progress.phase === "verify" ? copy.verify : copy.download);
+}
+
+function fetchButtonLabel(target: AgentTarget): string {
+	if (store.isTargetInFlight(target.os, target.arch)) return text(copy.fetching);
+	return text(target.status === "cached" ? copy.upToDate : copy.fetch);
+}
+
 async function onFetchTarget(target: AgentTarget): Promise<void> {
 	try {
 		await store.fetchTarget(target.os, target.arch);
 	} catch (error) {
-		toastStore.show("error", error instanceof Error ? error.message : String(error), 10_000);
+		toastStore.show("error", operationError(copy.fetchFailed, detailOf(error)), 10_000);
 	}
 }
 
@@ -443,21 +511,22 @@ async function onFetchAll(): Promise<void> {
 	try {
 		await store.fetchAllMissing();
 	} catch (error) {
-		toastStore.show("error", error instanceof Error ? error.message : String(error), 10_000);
+		toastStore.show("error", operationError(copy.fetchFailed, detailOf(error)), 10_000);
 	} finally {
 		bulkFetching.value = false;
 	}
 }
 
 async function onPruneStale(): Promise<void> {
-	if (!window.confirm("Remove stale cached agent binaries?")) return;
+	if (!window.confirm(text(copy.pruneConfirm))) return;
 
 	pruning.value = true;
 	try {
 		const removed = await store.pruneStale();
-		toastStore.show("info", `Removed ${removed} stale agent ${removed === 1 ? "binary" : "binaries"}.`);
+		const result = isSingular(language.locale, removed) ? copy.removedOne : copy.removedMany;
+		toastStore.show("info", text(result, { count: formatCount(language.formatLocale, removed) }));
 	} catch (error) {
-		toastStore.show("error", error instanceof Error ? error.message : String(error), 10_000);
+		toastStore.show("error", operationError(copy.pruneFailed, detailOf(error)), 10_000);
 	} finally {
 		pruning.value = false;
 	}
@@ -473,10 +542,14 @@ function formatOs(os: HostOs): string {
 	return "Linux";
 }
 
+const sizeNumber = computed(() =>
+	new Intl.NumberFormat(language.formatLocale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+);
+
 function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	if (bytes < 1024) return text(copy.bytes, { amount: formatCount(language.formatLocale, bytes) });
+	if (bytes < 1024 * 1024) return text(copy.kilobytes, { amount: sizeNumber.value.format(bytes / 1024) });
+	return text(copy.megabytes, { amount: sizeNumber.value.format(bytes / (1024 * 1024)) });
 }
 
 function progressPercent(progress: AgentFetchJob | null): number | null {

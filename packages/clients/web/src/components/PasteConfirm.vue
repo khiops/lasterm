@@ -12,34 +12,30 @@
 		data-own-escape
 		@keydown.esc.stop.prevent="emit('cancel')"
 	>
-		<p :id="titleId" class="paste-confirm__title">Paste {{ pending.lines.toLocaleString("en-US") }} lines?</p>
+		<p :id="titleId" class="paste-confirm__title">{{ t(copy.title, { lines: formatCount(language.formatLocale, pending.lines) }) }}</p>
 		<p :id="textId" class="paste-confirm__text">
-			{{
-				pending.bracketed
-					? "The program in this terminal has asked to receive pastes as one block."
-					: "Its line breaks may run commands as soon as they arrive."
-			}}
+			{{ t(pending.bracketed ? copy.bracketed : copy.unbracketed) }}
 		</p>
-		<ol class="paste-confirm__preview" aria-label="First lines">
+		<ol class="paste-confirm__preview" :aria-label="t(copy.firstLines)">
 			<li v-for="(line, index) in previewLines" :key="index">{{ line }}</li>
 		</ol>
 		<p v-if="moreLines > 0" class="paste-confirm__more">
-			{{ moreLines === 1 ? "1 more line" : `${moreLines.toLocaleString("en-US")} more lines` }}
+			{{ t(isSingular(language.locale, moreLines) ? copy.moreOne : copy.moreOther, { lines: formatCount(language.formatLocale, moreLines) }) }}
 		</p>
 		<div class="paste-confirm__actions">
-			<button type="button" class="paste-confirm__btn paste-confirm__btn--primary" @click="onPaste">Paste</button>
-			<button type="button" class="paste-confirm__btn" @click="emit('cancel')">Cancel</button>
+			<button type="button" class="paste-confirm__btn paste-confirm__btn--primary" @click="onPaste">{{ t(copy.paste) }}</button>
+			<button type="button" class="paste-confirm__btn" @click="emit('cancel')">{{ t(dialogActions.cancel) }}</button>
 		</div>
 		<div class="paste-confirm__options">
 			<label class="paste-confirm__option">
 				<input v-model="dontAsk" type="checkbox" />
-				Don't ask again
+				{{ t(copy.dontAsk) }}
 			</label>
 			<div
 				class="paste-confirm__scope"
 				:class="{ 'paste-confirm__scope--off': !dontAsk }"
 				role="radiogroup"
-				aria-label="Where not to ask again"
+				:aria-label="t(copy.scope)"
 			>
 				<label class="paste-confirm__option">
 					<input v-model="where" type="radio" value="host" :name="scopeName" @change="dontAsk = true" />
@@ -47,7 +43,7 @@
 				</label>
 				<label class="paste-confirm__option">
 					<input v-model="where" type="radio" value="global" :name="scopeName" @change="dontAsk = true" />
-					Everywhere
+					{{ t(copy.everywhere) }}
 				</label>
 			</div>
 		</div>
@@ -57,6 +53,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
 import type { PendingPaste } from "../composables/useTerminal.js";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { pasteConfirmMessages as copy } from "../i18n/terminal-dialog-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
+
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 
 /** How many lines the card shows, and how much of each, in code points. */
 const PREVIEW_LINES = 3;

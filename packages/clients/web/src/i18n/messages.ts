@@ -30,7 +30,7 @@ export function message(
 	value: LocalizedMessage,
 	parameters: Readonly<Record<string, string | number>> = {},
 ): string {
-	const template = value[localeIndices.get(locale) ?? 0] || value[0];
+	const template = value?.[localeIndices.get(locale) ?? 0] || value?.[0] || "Message unavailable";
 	return template.replace(/\{([a-z][a-zA-Z0-9]*)\}/g, (token, key: string) =>
 		Object.hasOwn(parameters, key) ? String(parameters[key]) : token,
 	);

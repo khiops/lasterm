@@ -1,5 +1,6 @@
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { message } from "../i18n/messages.js";
 import { resolveDisplayLanguage, useDisplayLanguageStore } from "./display-language.js";
 
 const mock = vi.hoisted(() => ({ desktop: false, invoke: vi.fn() }));
@@ -34,6 +35,13 @@ afterEach(() => {
 });
 
 describe("display language", () => {
+	it("uses English for a missing translation and shows readable text when English is missing", () => {
+		expect(message("fr", ["Open {file}", "", "", "", "", "", ""], { file: "{name}.txt" })).toBe(
+			"Open {name}.txt",
+		);
+		expect(message("ja", ["", "", "", "", "", "", ""])).toBe("Message unavailable");
+	});
+
 	it("matches an ordered browser preference list while retaining regional formatting", () => {
 		expect(resolveDisplayLanguage("system", ["it-IT", "es-MX"])).toEqual({
 			locale: "es",

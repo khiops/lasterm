@@ -2,12 +2,12 @@
 	<div class="theme-editor">
 		<div class="theme-editor-header">
 			<h3 class="theme-editor-title">
-				{{ isNew ? "New Theme" : "Edit Theme" }}
+				{{ t(isNew ? 'new' : 'edit') }}
 			</h3>
 			<button
 				class="theme-editor-close"
 				type="button"
-				aria-label="Close editor"
+				:aria-label="t('close')"
 				@click="handleCancel"
 			>
 				&#10005;
@@ -17,7 +17,7 @@
 		<div class="theme-editor-body">
 			<!-- Based on -->
 			<div class="theme-editor-field">
-				<label class="theme-editor-label" for="te-based-on">Based on</label>
+				<label class="theme-editor-label" for="te-based-on">{{ t('basedOn') }}</label>
 				<select
 					id="te-based-on"
 					class="theme-editor-select"
@@ -36,7 +36,7 @@
 
 			<!-- Name -->
 			<div class="theme-editor-field">
-				<label class="theme-editor-label" for="te-name">Name</label>
+				<label class="theme-editor-label" for="te-name">{{ t('name') }}</label>
 				<input
 					id="te-name"
 					v-model="draft.name"
@@ -52,13 +52,13 @@
 
 			<!-- Author -->
 			<div class="theme-editor-field">
-				<label class="theme-editor-label" for="te-author">Author</label>
+				<label class="theme-editor-label" for="te-author">{{ t('author') }}</label>
 				<input
 					id="te-author"
 					v-model="draft.author"
 					class="theme-editor-input"
 					type="text"
-					placeholder="optional"
+					:placeholder="t('optional')"
 					autocomplete="off"
 					spellcheck="false"
 				/>
@@ -66,7 +66,7 @@
 
 			<!-- Type toggle -->
 			<div class="theme-editor-field">
-				<span id="te-type-label" class="theme-editor-label">Type</span>
+				<span id="te-type-label" class="theme-editor-label">{{ t('type') }}</span>
 				<!-- Two buttons, one pressed: which one says so to the keyboard too (#637). -->
 				<div class="theme-editor-toggle" role="group" aria-labelledby="te-type-label">
 					<button
@@ -76,7 +76,7 @@
 						:aria-pressed="draft.type === 'dark'"
 						@click="draft.type = 'dark'"
 					>
-						Dark
+						{{ t('dark') }}
 					</button>
 					<button
 						class="theme-editor-toggle-btn"
@@ -85,38 +85,39 @@
 						:aria-pressed="draft.type === 'light'"
 						@click="draft.type = 'light'"
 					>
-						Light
+						{{ t('light') }}
 					</button>
 				</div>
 			</div>
 
 			<!-- Terminal Colors -->
 			<div class="theme-editor-section">
-				<h4 class="theme-editor-section-label">Terminal Colors</h4>
+				<h4 class="theme-editor-section-label">{{ t('terminalColors') }}</h4>
 				<div class="theme-editor-colors">
 					<div
-						v-for="field in terminalColorFields"
-						:key="field.key"
+						v-for="[key, label] in terminalColorFields"
+						:key="key"
 						class="theme-editor-color"
 					>
-						<label class="theme-editor-color-label" :for="`te-color-${field.key}`">
-							{{ field.label }}
+						<label class="theme-editor-color-label" :for="`te-color-${key}`">
+							{{ message(language.locale, label) }}
 						</label>
 						<div class="theme-editor-color-controls">
 							<input
-								:id="`te-color-${field.key}`"
+								:id="`te-color-${key}`"
 								type="color"
 								class="theme-editor-color-picker"
-								:value="getColorValue(field.key)"
-								@input="setColorValue(field.key, ($event.target as HTMLInputElement).value)"
+								:value="getColorValue(key)"
+								@input="setColorValue(key, ($event.target as HTMLInputElement).value)"
 							/>
 							<input
 								class="theme-editor-color-hex"
 								type="text"
-								:value="getColorValue(field.key)"
+								:aria-label="t('hexColor', { field: message(language.locale, label) })"
+								:value="getColorValue(key)"
 								maxlength="9"
 								spellcheck="false"
-								@change="setColorValue(field.key, ($event.target as HTMLInputElement).value)"
+								@change="setColorValue(key, ($event.target as HTMLInputElement).value)"
 							/>
 						</div>
 					</div>
@@ -125,31 +126,32 @@
 
 			<!-- UI Chrome Colors -->
 			<div class="theme-editor-section">
-				<h4 class="theme-editor-section-label">UI Chrome</h4>
+				<h4 class="theme-editor-section-label">{{ t('uiChrome') }}</h4>
 				<div class="theme-editor-colors">
 					<div
-						v-for="field in uiColorFields"
-						:key="field.key"
+						v-for="[key, label] in uiColorFields"
+						:key="key"
 						class="theme-editor-color"
 					>
-						<label class="theme-editor-color-label" :for="`te-ui-${field.key}`">
-							{{ field.label }}
+						<label class="theme-editor-color-label" :for="`te-ui-${key}`">
+							{{ message(language.locale, label) }}
 						</label>
 						<div class="theme-editor-color-controls">
 							<input
-								:id="`te-ui-${field.key}`"
+								:id="`te-ui-${key}`"
 								type="color"
 								class="theme-editor-color-picker"
-								:value="getUiValue(field.key)"
-								@input="setUiValue(field.key, ($event.target as HTMLInputElement).value)"
+								:value="getUiValue(key)"
+								@input="setUiValue(key, ($event.target as HTMLInputElement).value)"
 							/>
 							<input
 								class="theme-editor-color-hex"
 								type="text"
-								:value="getUiValue(field.key)"
+								:aria-label="t('hexColor', { field: message(language.locale, label) })"
+								:value="getUiValue(key)"
 								maxlength="9"
 								spellcheck="false"
-								@change="setUiValue(field.key, ($event.target as HTMLInputElement).value)"
+								@change="setUiValue(key, ($event.target as HTMLInputElement).value)"
 							/>
 						</div>
 					</div>
@@ -164,14 +166,14 @@
 				type="button"
 				@click="handleCancel"
 			>
-				Cancel
+				{{ message(language.locale, dialogActions.cancel) }}
 			</button>
 			<button
 				class="theme-editor-btn theme-editor-btn--secondary"
 				type="button"
 				@click="handleExport"
 			>
-				Export JSON
+				{{ t('exportJson') }}
 			</button>
 			<button
 				class="theme-editor-btn theme-editor-btn--primary"
@@ -179,7 +181,7 @@
 				:disabled="!!nameError || saving"
 				@click="handleSave"
 			>
-				{{ saving ? "Saving..." : "Save" }}
+				{{ t(saving ? 'saving' : 'save') }}
 			</button>
 		</div>
 
@@ -192,6 +194,10 @@
 import { ref, reactive, computed, watch, onUnmounted } from "vue";
 import type { LastermTheme, LastermThemeColors, LastermThemeUi } from "@lasterm/shared";
 import { THEME_NAME_REGEX } from "@lasterm/shared";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { message } from "../../i18n/messages.js";
+import { terminalColorMessages, themeEditorMessages, themeUiColorMessages } from "../../i18n/theme-editor-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useThemeStore } from "../../stores/theme.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { hubBaseUrl } from "../../utils/hub-url.js";
@@ -209,6 +215,11 @@ const emit = defineEmits<{
 
 const themeStore = useThemeStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof themeEditorMessages, parameters?: Readonly<Record<string, string | number>>): string {
+	return message(language.locale, themeEditorMessages[key], parameters);
+}
 
 const isNew = computed(() => props.theme === undefined);
 
@@ -217,7 +228,7 @@ const isNew = computed(() => props.theme === undefined);
 function getSourceTheme(): LastermTheme {
 	const fallback = themeStore.availableThemes[0];
 	if (fallback === undefined) {
-		throw new Error("No themes available to base editor on");
+		throw new Error(t("noTheme"));
 	}
 	return props.theme ?? props.baseTheme ?? fallback;
 }
@@ -243,14 +254,22 @@ const draft = reactive(cloneTheme(source));
 const basedOnName = ref(source.name);
 const originalTheme = themeStore.currentTheme ?? source;
 const saving = ref(false);
-const saveError = ref("");
+type SaveFailure = { detail: string } | { status: number } | { network: true };
+const saveFailure = ref<SaveFailure | null>(null);
+const saveError = computed(() => {
+	const failure = saveFailure.value;
+	if (failure === null) return "";
+	if ("detail" in failure) return failure.detail;
+	if ("status" in failure) return t("saveFailed", { status: failure.status });
+	return t("network");
+});
 
 // ── Name validation ─────────────────────────────────────────────────
 
 const nameError = computed(() => {
-	if (draft.name === "") return "Name is required";
+	if (draft.name === "") return t("nameRequired");
 	if (!THEME_NAME_REGEX.test(draft.name))
-		return "Lowercase alphanumeric and hyphens only (a-z, 0-9, -)";
+		return t("nameSyntax");
 	return "";
 });
 
@@ -272,52 +291,8 @@ function handleBasedOnChange(event: Event) {
 
 // ── Color field definitions ─────────────────────────────────────────
 
-const terminalColorFields = [
-	{ key: "foreground", label: "Foreground" },
-	{ key: "background", label: "Background" },
-	{ key: "cursor", label: "Cursor" },
-	{ key: "cursorAccent", label: "Cursor Accent" },
-	{ key: "selectionBackground", label: "Selection BG" },
-	{ key: "selectionForeground", label: "Selection FG" },
-	{ key: "black", label: "Black" },
-	{ key: "red", label: "Red" },
-	{ key: "green", label: "Green" },
-	{ key: "yellow", label: "Yellow" },
-	{ key: "blue", label: "Blue" },
-	{ key: "magenta", label: "Magenta" },
-	{ key: "cyan", label: "Cyan" },
-	{ key: "white", label: "White" },
-	{ key: "brightBlack", label: "Bright Black" },
-	{ key: "brightRed", label: "Bright Red" },
-	{ key: "brightGreen", label: "Bright Green" },
-	{ key: "brightYellow", label: "Bright Yellow" },
-	{ key: "brightBlue", label: "Bright Blue" },
-	{ key: "brightMagenta", label: "Bright Magenta" },
-	{ key: "brightCyan", label: "Bright Cyan" },
-	{ key: "brightWhite", label: "Bright White" },
-] as const;
-
-const uiColorFields = [
-	{ key: "tabBar", label: "Tab Bar" },
-	{ key: "tabActive", label: "Tab Active" },
-	{ key: "tabInactive", label: "Tab Inactive" },
-	{ key: "tabHover", label: "Tab Hover" },
-	{ key: "sidebar", label: "Sidebar" },
-	{ key: "sidebarText", label: "Sidebar Text" },
-	{ key: "sidebarActive", label: "Sidebar Active" },
-	{ key: "hostRail", label: "Host Rail" },
-	{ key: "border", label: "Border" },
-	{ key: "accent", label: "Accent" },
-	{ key: "badge", label: "Badge" },
-	{ key: "scrollbarThumb", label: "Scrollbar Thumb" },
-	{ key: "scrollbarTrack", label: "Scrollbar Track" },
-	{ key: "searchHighlight", label: "Search Highlight" },
-	{ key: "searchHighlightActive", label: "Search Active" },
-	{ key: "badgeInfo", label: "Badge Info" },
-	{ key: "badgeWarning", label: "Badge Warning" },
-	{ key: "badgeSuccess", label: "Badge Success" },
-	{ key: "badgeDanger", label: "Badge Danger" },
-] as const;
+const terminalColorFields = Object.entries(terminalColorMessages);
+const uiColorFields = Object.entries(themeUiColorMessages);
 
 // ── Color getters/setters ───────────────────────────────────────────
 
@@ -401,7 +376,7 @@ function handleExport() {
 async function handleSave() {
 	if (nameError.value) return;
 	saving.value = true;
-	saveError.value = "";
+	saveFailure.value = null;
 
 	const theme = buildThemeFromDraft();
 
@@ -424,7 +399,7 @@ async function handleSave() {
 			const body = (await response.json().catch(() => null)) as {
 				message?: string;
 			} | null;
-			saveError.value = body?.message ?? `Save failed (${response.status})`;
+			saveFailure.value = body?.message == null ? { status: response.status } : { detail: body.message };
 			return;
 		}
 
@@ -434,7 +409,7 @@ async function handleSave() {
 		await themeStore.setTheme(theme);
 		emit("saved", theme);
 	} catch (err) {
-		saveError.value = err instanceof Error ? err.message : "Network error";
+		saveFailure.value = err instanceof Error ? { detail: err.message } : { network: true };
 	} finally {
 		saving.value = false;
 	}

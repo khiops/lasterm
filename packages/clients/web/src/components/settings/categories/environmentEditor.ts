@@ -1,6 +1,9 @@
 import type { AgentEnvironmentResponse, EnvMode } from "@lasterm/shared";
 import { computed, type Ref, ref, watch } from "vue";
+import { environmentMessages as copy } from "../../../i18n/environment-messages.js";
+import { message } from "../../../i18n/messages.js";
 import { useAuthStore } from "../../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { hubBaseUrl } from "../../../utils/hub-url.js";
@@ -28,17 +31,21 @@ export type AgentEnvironmentState =
 	| { status: "none" }
 	| { status: "loading" }
 	| { status: "ready"; os: string; env: Record<string, string> }
-	| { status: "unavailable"; message: string };
+	| { status: "unavailable"; httpStatus: number; code: string | undefined };
 
 /** What the page says when the host's variables cannot be shown. */
-export function agentEnvironmentMessage(status: number, code: string | undefined): string {
+export function agentEnvironmentMessage(
+	status: number,
+	code: string | undefined,
+	locale = "en-US",
+): string {
 	switch (code) {
 		case "HOST_NOT_CONNECTED":
-			return "This host is not connected, so its variables cannot be shown. Open a terminal on it, then come back here. Changes can still be made by name.";
+			return message(locale, copy.notConnected);
 		case "AGENT_TIMEOUT":
-			return "The agent on this host did not answer in time. Changes can still be made by name.";
+			return message(locale, copy.timeout);
 		default:
-			return `The host's variables could not be read (${status}). Changes can still be made by name.`;
+			return message(locale, copy.readFailed, { status });
 	}
 }
 
@@ -50,6 +57,7 @@ export function agentEnvironmentMessage(status: number, code: string | undefined
 export function useEnvironmentEditor(scope: Ref<Scope>) {
 	const settings = useSettingsStore();
 	const auth = useAuthStore();
+	const language = useDisplayLanguageStore();
 	const agent = ref<AgentEnvironmentState>({ status: "none" });
 
 	/** The mode a terminal of this scope starts with: its own, or the one it inherits. */
@@ -92,7 +100,7 @@ export function useEnvironmentEditor(scope: Ref<Scope>) {
 	const modeOptions = computed(() =>
 		(["inherit", "minimal"] as const).map((value) => ({
 			value,
-			label: modeLabel(value, customized.value && mode.value === value),
+			label: modeLabel(value, customized.value && mode.value === value, language.locale),
 		})),
 	);
 
@@ -121,7 +129,8 @@ export function useEnvironmentEditor(scope: Ref<Scope>) {
 				if (ask === asked) {
 					agent.value = {
 						status: "unavailable",
-						message: agentEnvironmentMessage(res.status, code),
+						httpStatus: res.status,
+						code,
 					};
 				}
 				return;
@@ -134,7 +143,8 @@ export function useEnvironmentEditor(scope: Ref<Scope>) {
 			if (ask === asked) {
 				agent.value = {
 					status: "unavailable",
-					message: agentEnvironmentMessage(0, undefined),
+					httpStatus: 0,
+					code: undefined,
 				};
 			}
 		}
@@ -148,7 +158,15 @@ export function useEnvironmentEditor(scope: Ref<Scope>) {
 	}
 
 	return {
-		agent,
+		agent: computed(() => {
+			const state = agent.value;
+			return state.status === "unavailable"
+				? {
+						status: state.status,
+						message: agentEnvironmentMessage(state.httpStatus, state.code, language.locale),
+					}
+				: state;
+		}),
 		mode,
 		modeOptions,
 		rows,

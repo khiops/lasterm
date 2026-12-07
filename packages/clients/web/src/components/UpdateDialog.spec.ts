@@ -13,6 +13,7 @@ import UpdateDialog from "./UpdateDialog.vue";
 
 const mocks = vi.hoisted(() => ({
 	invoke: vi.fn(),
+	hubFetch: vi.fn(),
 	listen: vi.fn(),
 	/** The native window, as `@tauri-apps/api/window` gives it. */
 	win: {
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => mocks.win }));
+vi.mock("../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 const KEY_25 = "O2CSI.Lasterm_0.25.0.0_x64__sx7tynvv0nmw4";
 const KEY_26 = "O2CSI.Lasterm_0.26.0.0_x64__sx7tynvv0nmw4";
@@ -41,7 +43,7 @@ function eligible(
 		mode: "ask",
 		runningVersion: "0.24.0.0",
 		checking: "idle",
-		offer: { key: KEY_25, mandatory: false, signal: "true" },
+		offer: { key: KEY_25, occurrence: 1, mandatory: false, signal: "true" },
 		wantsDialog: true,
 		notices: [],
 		...rest,
@@ -59,6 +61,7 @@ beforeEach(() => {
 	setActivePinia(pinia);
 	mocks.invoke.mockReset();
 	mocks.invoke.mockResolvedValue(undefined);
+	mocks.hubFetch.mockReset().mockImplementation(async () => Response.json({ version: null }));
 	mocks.listen.mockReset();
 	mocks.windowEvents.length = 0;
 	mocks.win.isVisible.mockReset().mockResolvedValue(true);
@@ -116,6 +119,15 @@ const button = (label: string) =>
 	);
 const invoked = (command: string) =>
 	mocks.invoke.mock.calls.filter(([name]) => name === command).map(([, args]) => args);
+const confirmation = () => document.querySelector<HTMLElement>("[data-store-update-confirmation]");
+const confirmButton = () => confirmation()?.querySelector<HTMLButtonElement>(".btn-danger");
+
+async function submitUpdate(): Promise<void> {
+	button("Update now")?.click();
+	await settle();
+	confirmButton()?.click();
+	await settle();
+}
 
 describe("when the update dialog shows (AC-8)", () => {
 	it("waits for another modal dialog and for a hidden window, then shows", async () => {
@@ -125,15 +137,18 @@ describe("when the update dialog shows (AC-8)", () => {
 		Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
 		await mountDialog(eligible());
 		expect(dialog()).toBeNull();
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
 
 		other.remove();
 		await settle();
 		expect(dialog()).toBeNull();
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
 
 		Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 		document.dispatchEvent(new Event("visibilitychange"));
 		await settle();
 		expect(dialog()).not.toBeNull();
+		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
 	});
 
 	it("hides, unsnoozed, for a dialog that comes after it, and comes back", async () => {
@@ -198,14 +213,14 @@ describe("when the update dialog shows (AC-8)", () => {
 		expect(document.querySelector(".update-sessions")?.textContent).toBe(
 			"Installing the update may close Lasterm, or the Microsoft Store may ask you to close it. Save your work first: terminals on this computer can end, whoever is viewing them, and file transfers in progress stop. Terminals kept by a Lasterm agent on another host usually keep running (a host that ends a user's processes at logout may end them): select the host after the update to reattach them. Other SSH terminals end.",
 		);
-		expect(body?.textContent).toContain("Update now opens the Microsoft Store");
+		expect(body?.textContent).toContain("Update now asks before opening the Microsoft Store");
 		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
 			"A newer version of Lasterm is available",
 		);
 	});
 
 	it("shows the running version and keeps the Store offer unnumbered", async () => {
-		const offer = { key: KEY_25, version: "0.25.0", mandatory: false, signal: "true" } as const;
+		const offer = { key: KEY_25, occurrence: 1, mandatory: false, signal: "true" } as const;
 		await mountDialog(eligible({ offer }));
 		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
 			"A newer version of Lasterm is available",
@@ -214,21 +229,102 @@ describe("when the update dialog shows (AC-8)", () => {
 			"You are running 0.24.0.",
 		);
 	});
+
+	it("looks up the latest publication only when the Store notice is visible", async () => {
+		mocks.hubFetch.mockResolvedValue(Response.json({ version: "0.10.0" }));
+		const store = await mountDialog(eligible({ offer: null }));
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
+		store.state = eligible({ runningVersion: "0.9.9.0" });
+		await settle();
+		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
+		expect(dialog()?.textContent).toContain("You are running 0.9.9.");
+		expect(dialog()?.textContent).toContain("Latest stable release on GitHub: 0.10.0.");
+	});
+
+	it("waits for a pre-existing dialog to close before performing the lookup", async () => {
+		const store = await mountDialog(eligible({ offer: null }));
+		const prompt = document.createElement("div");
+		prompt.setAttribute("aria-modal", "true");
+		document.body.appendChild(prompt);
+		store.state = eligible();
+		await settle();
+		expect(dialog()).toBeNull();
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
+		prompt.remove();
+		await settle();
+		expect(dialog()).not.toBeNull();
+		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["0.24.0", "0.23.9", "0.25.0-preview", null])(
+		"leaves the Store action available without displaying publication %s",
+		async (version) => {
+			mocks.hubFetch.mockResolvedValue(Response.json({ version }));
+			await mountDialog(eligible());
+			expect(dialog()?.textContent).not.toContain("Latest stable release on GitHub");
+			expect(button("Update now")?.disabled).toBe(false);
+		},
+	);
+
+	it("keeps the offer actionable when a later GitHub lookup fails", async () => {
+		const clock = vi.spyOn(Date, "now");
+		try {
+			clock.mockReturnValue(120_000);
+			mocks.hubFetch.mockResolvedValueOnce(Response.json({ version: "0.25.0" }));
+			const store = await mountDialog(eligible());
+			expect(dialog()?.textContent).toContain("Latest stable release on GitHub: 0.25.0.");
+
+			store.state = eligible({ seq: 2, offer: null });
+			await settle();
+			expect(dialog()).toBeNull();
+			clock.mockReturnValue(181_000);
+			mocks.hubFetch.mockRejectedValueOnce(new Error("network unavailable"));
+			store.state = eligible({
+				seq: 3,
+				offer: { key: KEY_26, occurrence: 3, mandatory: false, signal: "true" },
+			});
+			await settle();
+			expect(mocks.hubFetch).toHaveBeenCalledTimes(2);
+			expect(dialog()?.textContent).not.toContain("Latest stable release on GitHub");
+			expect(button("Update now")?.disabled).toBe(false);
+		} finally {
+			clock.mockRestore();
+		}
+	});
 });
 
 describe("the update dialog's buttons (AC-9)", () => {
-	it("Update now opens the Store's updates page, then snoozes the shown offer and closes", async () => {
-		mocks.invoke.mockImplementation(async (command: string) =>
-			command === "snooze_update" ? true : undefined,
-		);
-		const store = await mountDialog(eligible());
+	it.each(["Cancel", "Escape"])("asks before opening the Store and honours %s", async (action) => {
+		await mountDialog(eligible());
 		button("Update now")?.click();
 		await settle();
-		expect(mocks.invoke.mock.calls.map(([name]) => name)).toEqual([
-			"open_store_updates",
-			"snooze_update",
-		]);
-		expect(invoked("snooze_update")).toEqual([{ key: KEY_25 }]);
+		expect(invoked("open_store_updates")).toHaveLength(0);
+		expect(invoked("confirm_store_update")).toHaveLength(0);
+		const confirm = confirmation();
+		expect(confirm).not.toBeNull();
+		expect(confirm?.textContent).toContain("Local terminals can end");
+		expect(
+			document.getElementById(confirm?.getAttribute("aria-describedby") ?? "")?.textContent,
+		).toContain("file transfers can stop");
+		expect(confirm?.textContent).not.toContain("Minimize to tray");
+		expect(confirm?.querySelector('input[type="checkbox"]')).toBeNull();
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+		if (action === "Cancel") (document.activeElement as HTMLButtonElement).click();
+		else confirm?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		await settle();
+		expect(document.activeElement).toBe(button("Update now"));
+		expect(invoked("confirm_store_update")).toHaveLength(0);
+		expect(invoked("open_store_updates")).toHaveLength(0);
+	});
+
+	it("submits only the confirmed occurrence even while the release lookup waits", async () => {
+		mocks.hubFetch.mockImplementation(() => new Promise(() => {}));
+		mocks.invoke.mockResolvedValue(true);
+		const store = await mountDialog(eligible());
+		await submitUpdate();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }]);
+		expect(invoked("snooze_update")).toEqual([]);
+		expect(dialog()).toBeNull();
 		store.state = eligible({ wantsDialog: false });
 		await settle();
 		expect(dialog()).toBeNull();
@@ -236,12 +332,11 @@ describe("the update dialog's buttons (AC-9)", () => {
 
 	it("Update now refused: the message, no snooze, and it can be tried again", async () => {
 		mocks.invoke.mockImplementation(async (command: string) => {
-			if (command === "open_store_updates") throw "The Microsoft Store could not be opened.";
+			if (command === "confirm_store_update") throw "The Microsoft Store could not be opened.";
 			return undefined;
 		});
 		await mountDialog(eligible());
-		button("Update now")?.click();
-		await settle();
+		await submitUpdate();
 		expect(invoked("snooze_update")).toEqual([]);
 		expect(dialog()?.querySelector(".update-error")?.textContent).toBe(
 			"The Microsoft Store could not be opened.",
@@ -257,28 +352,33 @@ describe("the update dialog's buttons (AC-9)", () => {
 		expect(dialog()?.querySelector(".update-error")?.textContent).toBe(
 			"The Microsoft Store could not be opened.",
 		);
+		mocks.invoke.mockResolvedValue(true);
+		await submitUpdate();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }, { occurrence: 1 }]);
 	});
 
 	it("leaves Later and Esc to wait while Update now is on its way, and opens a page once", async () => {
 		let opened: (() => void) | undefined;
 		mocks.invoke.mockImplementation(async (command: string) => {
-			if (command === "open_store_updates" || command === "open_store_page") {
+			if (command === "confirm_store_update" || command === "open_store_page") {
 				await new Promise<void>((resolve) => {
 					opened = resolve;
 				});
 			}
-			return command === "snooze_update" ? true : undefined;
+			return true;
 		});
 		await mountDialog(eligible());
-		button("Update now")?.click();
+		await submitUpdate();
+		confirmButton()?.click();
+		confirmation()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 		await settle();
-		button("Later")?.click();
-		dialog()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-		await settle();
+		expect(confirmation()).not.toBeNull();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }]);
 		expect(invoked("snooze_update")).toEqual([]);
 		opened?.();
 		await settle();
-		expect(invoked("snooze_update")).toEqual([{ key: KEY_25 }]);
+		expect(confirmation()).toBeNull();
+		expect(invoked("snooze_update")).toEqual([]);
 
 		// See what's new pressed twice while the first is on its way: one page.
 		await reload(eligible({ seq: 2 }));
@@ -294,6 +394,36 @@ describe("the update dialog's buttons (AC-9)", () => {
 		await settle();
 		expect(invoked("open_store_page")).toHaveLength(1);
 		expect(dialog()).not.toBeNull();
+		expect(invoked("confirm_store_update")).toEqual([]);
+	});
+
+	it("keeps a failed Store opening visible when a separate update check succeeds", async () => {
+		mocks.invoke.mockRejectedValueOnce("The Microsoft Store could not be opened.");
+		const store = await mountDialog(eligible({ checkError: "The Store did not answer." }));
+		button("See what's new")?.click();
+		await settle();
+		expect(dialog()?.querySelector(".update-error")?.textContent).toBe(
+			"The Microsoft Store could not be opened.",
+		);
+		store.state = eligible({ seq: 2 });
+		await settle();
+		expect(dialog()?.querySelector(".update-error")?.textContent).toBe(
+			"The Microsoft Store could not be opened.",
+		);
+	});
+
+	it("clears the retry instruction after a successful Store check for the same offer", async () => {
+		const instruction = "Check for updates again before opening the Store.";
+		mocks.invoke.mockRejectedValueOnce({ checkRequiredAtSeq: 1 }).mockResolvedValue(true);
+		const store = await mountDialog(eligible({ checkError: "The Store did not answer." }));
+		await submitUpdate();
+		expect(dialog()?.querySelector(".update-error")?.textContent).toBe(instruction);
+		store.state = eligible({ seq: 2 });
+		await settle();
+		expect(dialog()?.querySelector(".update-error")).toBeNull();
+		await submitUpdate();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }, { occurrence: 1 }]);
+		expect(dialog()).toBeNull();
 	});
 
 	it("Always update writes auto with the shown offer, then closes with its toast", async () => {
@@ -303,6 +433,7 @@ describe("the update dialog's buttons (AC-9)", () => {
 		await settle();
 		expect(invoked("choose_always_update")).toEqual([{ key: KEY_25 }]);
 		expect(invoked("set_update_mode")).toEqual([]);
+		expect(invoked("confirm_store_update")).toEqual([]);
 		expect(store.openedFromSettings).toBe(false);
 		expect(useToastStore().messages.at(-1)?.text).toBe(
 			"Lasterm will no longer ask about ordinary updates. The Microsoft Store installs them while Lasterm is closed when its automatic updates are on. You can change this in Settings › Desktop.",
@@ -333,6 +464,7 @@ describe("the update dialog's buttons (AC-9)", () => {
 		button("Later")?.click();
 		await settle();
 		expect(invoked("snooze_update")).toEqual([{ key: KEY_25 }]);
+		expect(invoked("confirm_store_update")).toEqual([]);
 
 		dialog()?.dispatchEvent(
 			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
@@ -351,7 +483,10 @@ describe("the update dialog's buttons (AC-9)", () => {
 
 	it("has no Always update in auto", async () => {
 		await mountDialog(
-			eligible({ mode: "auto", offer: { key: KEY_25, mandatory: false, signal: "false" } }),
+			eligible({
+				mode: "auto",
+				offer: { key: KEY_25, occurrence: 1, mandatory: false, signal: "false" },
+			}),
 		);
 		expect(button("Always update")).toBeUndefined();
 		expect(button("Update now")).toBeDefined();
@@ -375,7 +510,9 @@ describe("the update dialog's keyboard and names (AC-10)", () => {
 
 describe("a required update (AC-11)", () => {
 	it("says so, and can still be put off", async () => {
-		await mountDialog(eligible({ offer: { key: KEY_25, mandatory: true, signal: "true" } }));
+		await mountDialog(
+			eligible({ offer: { key: KEY_25, occurrence: 1, mandatory: true, signal: "true" } }),
+		);
 		expect(dialog()?.textContent).toContain(
 			"This update is marked as required. It may fix a security problem.",
 		);
@@ -386,14 +523,17 @@ describe("a required update (AC-11)", () => {
 describe("the auto fallback (AC-13)", () => {
 	it("says why for a false signal and for an unreadable one", async () => {
 		const store = await mountDialog(
-			eligible({ mode: "auto", offer: { key: KEY_25, mandatory: false, signal: "false" } }),
+			eligible({
+				mode: "auto",
+				offer: { key: KEY_25, occurrence: 1, mandatory: false, signal: "false" },
+			}),
 		);
 		expect(dialog()?.querySelector(".update-fallback")?.textContent).toBe(
 			"The Microsoft Store may not install this update by itself: its automatic app updates are off, or the network is metered.",
 		);
 		store.state = eligible({
 			mode: "auto",
-			offer: { key: KEY_25, mandatory: false, signal: "error" },
+			offer: { key: KEY_25, occurrence: 1, mandatory: false, signal: "error" },
 		});
 		await settle();
 		expect(dialog()?.querySelector(".update-fallback")?.textContent).toBe(
@@ -594,18 +734,28 @@ describe("the update dialog and the native window (AC-8)", () => {
 		await mountDialog(eligible({ notices: [updated] }));
 		expect(dialog()).toBeNull();
 		expect(useToastStore().messages).toEqual([]);
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
 
 		mocks.win.isMinimized.mockResolvedValue(false);
 		windowEvent();
 		await settle();
 		expect(dialog()).not.toBeNull();
 		expect(useToastStore().messages.map((message) => message.text)).toEqual([updated.text]);
+		button("Update now")?.click();
+		await settle();
+		expect(confirmation()).not.toBeNull();
 
 		mocks.win.isVisible.mockResolvedValue(false);
 		windowEvent();
 		await settle();
 		expect(dialog()).toBeNull();
 		expect(invoked("snooze_update")).toEqual([]);
+		mocks.win.isVisible.mockResolvedValue(true);
+		windowEvent();
+		await settle();
+		expect(dialog()).not.toBeNull();
+		expect(confirmation()).toBeNull();
+		expect(invoked("confirm_store_update")).toEqual([]);
 	});
 });
 
@@ -623,6 +773,9 @@ describe("an opening from Settings belongs to its offer (AC-8)", () => {
 		await settle();
 		expect(dialog()).not.toBeNull();
 
+		button("Update now")?.click();
+		await settle();
+		expect(confirmation()).not.toBeNull();
 		store.state = eligible({ seq: 2, mode: "off", wantsDialog: false, offer: null });
 		await settle();
 		expect(dialog()).toBeNull();
@@ -630,11 +783,12 @@ describe("an opening from Settings belongs to its offer (AC-8)", () => {
 			seq: 3,
 			mode: "off",
 			wantsDialog: false,
-			offer: { key: KEY_26, mandatory: false, signal: "true" },
+			offer: { key: KEY_26, occurrence: 2, mandatory: false, signal: "true" },
 		});
 		await settle();
 		expect(dialog()).toBeNull();
 		expect(store.openedFromSettings).toBe(false);
+		expect(invoked("confirm_store_update")).toEqual([]);
 	});
 });
 
@@ -650,35 +804,104 @@ describe("Update now (AC-9)", () => {
 		const store = await mountDialog(eligible({ mode: "off", wantsDialog: false }));
 		store.openFromSettings();
 		await settle();
-		button("Update now")?.click();
-		await settle();
-		expect(invoked("open_store_updates")).toHaveLength(1);
-		expect(invoked("snooze_update")).toEqual([{ key: KEY_25 }]);
+		await submitUpdate();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }]);
 		expect(dialog()).toBeNull();
 		expect(store.openedFromSettings).toBe(false);
 	});
 
-	it("snoozes the offer the user saw, not one that arrived while the Store opened", async () => {
-		let opened: (() => void) | undefined;
-		mocks.invoke.mockImplementation(async (command: string) => {
-			if (command === "open_store_updates") {
-				await new Promise<void>((resolve) => {
-					opened = resolve;
-				});
-			}
-			return command === "snooze_update" ? true : undefined;
-		});
+	it.each([KEY_25, KEY_26])(
+		"does not attach a late opener failure to the new offer %s",
+		async (key) => {
+			let refused: ((reason: string) => void) | undefined;
+			mocks.invoke.mockImplementation(async (command: string) => {
+				if (command === "confirm_store_update") {
+					await new Promise<void>((_resolve, reject) => {
+						refused = reject;
+					});
+				}
+				return true;
+			});
+			const store = await mountDialog(eligible());
+			await submitUpdate();
+			if (key === KEY_25) store.state = eligible({ seq: 2, offer: null });
+			store.state = eligible({
+				seq: 3,
+				offer: { key, occurrence: 3, mandatory: false, signal: "true" },
+			});
+			await settle();
+			refused?.("The Microsoft Store could not be opened.");
+			await settle();
+			expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }]);
+			expect(dialog()?.querySelector(".update-error")).toBeNull();
+			expect(useToastStore().messages).toHaveLength(0);
+		},
+	);
+
+	it("keeps the confirmation through a refresh of the same offer and discards it on replacement", async () => {
 		const store = await mountDialog(eligible());
 		button("Update now")?.click();
 		await settle();
 		store.state = eligible({
 			seq: 2,
-			offer: { key: KEY_26, mandatory: false, signal: "true" },
+			offer: { key: KEY_25, occurrence: 1, mandatory: true, signal: "true" },
 		});
 		await settle();
-		opened?.();
+		expect(confirmation()).not.toBeNull();
+
+		store.state = eligible({
+			seq: 3,
+			offer: { key: KEY_26, occurrence: 3, mandatory: false, signal: "true" },
+		});
 		await settle();
-		expect(invoked("snooze_update")).toEqual([{ key: KEY_25 }]);
+		expect(confirmation()).toBeNull();
+		expect(invoked("confirm_store_update")).toEqual([]);
+		await submitUpdate();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 3 }]);
+	});
+
+	it("abandons an unsent confirmation when another modal takes priority", async () => {
+		await mountDialog(eligible());
+		button("Update now")?.click();
+		await settle();
+		expect(confirmation()).not.toBeNull();
+		const prompt = document.createElement("div");
+		prompt.setAttribute("aria-modal", "true");
+		document.body.appendChild(prompt);
+		await settle();
+		expect(confirmation()).toBeNull();
+		prompt.remove();
+		await settle();
+		expect(dialog()).not.toBeNull();
+		expect(confirmation()).toBeNull();
+		expect(invoked("confirm_store_update")).toHaveLength(0);
+	});
+
+	it("reports a refused launch after the automatic dialog has gone", async () => {
+		let refused: ((reason: string) => void) | undefined;
+		mocks.invoke.mockImplementation(async (command: string) => {
+			if (command !== "confirm_store_update") return undefined;
+			await new Promise<void>((_resolve, reject) => {
+				refused = reject;
+			});
+		});
+		const store = await mountDialog(eligible({ mode: "auto" }));
+		await submitUpdate();
+		store.state = eligible({ seq: 2, mode: "auto", wantsDialog: false });
+		await settle();
+		refused?.("The Microsoft Store could not be opened.");
+		await settle();
+		expect(dialog()).toBeNull();
+		expect(useToastStore().messages.at(-1)?.text).toBe("The Microsoft Store could not be opened.");
+		const opener = document.createElement("button");
+		opener.setAttribute("data-update-opener", "");
+		document.body.appendChild(opener);
+		mocks.invoke.mockResolvedValue(true);
+		store.openFromSettings();
+		await settle();
+		expect(button("Update now")?.disabled).toBe(false);
+		await submitUpdate();
+		expect(invoked("confirm_store_update")).toEqual([{ occurrence: 1 }, { occurrence: 1 }]);
 	});
 });
 

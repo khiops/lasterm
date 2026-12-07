@@ -10,6 +10,7 @@ export type UpdateMode = "ask" | "auto" | "off";
 
 export interface UpdateOffer {
 	key: string;
+	occurrence: number;
 	mandatory: boolean;
 	signal: "true" | "false" | "error";
 }
@@ -44,7 +45,7 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
 	return invoke<T>(command, args);
 }
 
-/** The desktop commands, one function each (D10). Each rejects with the desktop's message. */
+/** The desktop commands, one function each (D10). */
 export const updateCommands = {
 	getState: () => invoke<UpdateState>("get_update_state"),
 	setMode: (mode: UpdateMode) => invoke<void>("set_update_mode", { mode }),
@@ -54,7 +55,9 @@ export const updateCommands = {
 	/** `false` when the choice holds until Lasterm restarts only. */
 	snooze: (key: string) => invoke<boolean>("snooze_update", { key }),
 	openStorePage: () => invoke<void>("open_store_page"),
-	openStoreUpdates: () => invoke<void>("open_store_updates"),
+	/** A failed Store check rejects with its state sequence in `{ checkRequiredAtSeq }`. */
+	confirmStoreUpdate: (occurrence: number) =>
+		invoke<boolean>("confirm_store_update", { occurrence }),
 	acknowledge: (noticeId: number) => invoke<void>("acknowledge_notice", { noticeId }),
 };
 

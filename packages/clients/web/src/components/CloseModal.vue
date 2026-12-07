@@ -6,11 +6,13 @@
 				class="close-dialog"
 				role="dialog"
 				aria-modal="true"
-				aria-label="Close Lasterm"
+				:aria-label="title"
+				:aria-describedby="storeUpdate ? 'store-update-close-description' : undefined"
+				:data-store-update-confirmation="storeUpdate ? '' : undefined"
 				@keydown.stop="onKeydown"
 			>
 				<div class="close-header">
-					<h3 class="close-title">Close Lasterm</h3>
+					<h3 class="close-title">{{ title }}</h3>
 					<button
 						class="close-x"
 						type="button"
@@ -22,24 +24,28 @@
 					</button>
 				</div>
 
-				<p class="close-message">
+				<p v-if="storeUpdate" id="store-update-close-description" class="close-message">
+					Lasterm will open the Microsoft Store and ask to quit. Save your work first.
+					Local terminals can end and file transfers can stop.
+				</p>
+				<p v-else class="close-message">
 					Choose whether Lasterm keeps running in the tray or stops the local hub.
 				</p>
 
-				<label class="remember-row">
+				<label v-if="!storeUpdate" class="remember-row">
 					<input v-model="remember" type="checkbox" :disabled="busy" />
 					<span>Remember this choice</span>
 				</label>
 
 				<div class="close-actions">
-					<button class="btn btn-secondary" type="button" :disabled="busy" @click="onCancel">
+					<button ref="cancelButton" class="btn btn-secondary" type="button" :disabled="busy" @click="onCancel">
 						Cancel
 					</button>
-					<button class="btn btn-secondary" type="button" :disabled="busy" @click="select('tray')">
+					<button v-if="!storeUpdate" class="btn btn-secondary" type="button" :disabled="busy" @click="select('tray')">
 						Minimize to tray
 					</button>
 					<button class="btn btn-danger" type="button" :disabled="busy" @click="select('quit')">
-						Quit completely
+						{{ storeUpdate ? (busy ? "Opening Store…" : "Open Store and quit") : "Quit completely" }}
 					</button>
 				</div>
 			</div>
@@ -48,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 
 export type CloseModalAction = "quit" | "tray";
@@ -56,6 +62,7 @@ export type CloseModalAction = "quit" | "tray";
 const props = defineProps<{
 	visible: boolean;
 	busy?: boolean;
+	storeUpdate?: boolean;
 	fallbackFocus?: () => HTMLElement | null;
 }>();
 
@@ -66,10 +73,13 @@ const emit = defineEmits<{
 
 const remember = defineModel<boolean>("remember", { default: false });
 const root = ref<HTMLElement | null>(null);
+const cancelButton = ref<HTMLButtonElement | null>(null);
+const title = computed(() => (props.storeUpdate ? "Close Lasterm to update?" : "Close Lasterm"));
 const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root,
 	raiseOnOpen: true,
+	initial: () => (props.storeUpdate ? cancelButton.value : null),
 	close: onCancel,
 	fallback: () => props.fallbackFocus?.() ?? null,
 });

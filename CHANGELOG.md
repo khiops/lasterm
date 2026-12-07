@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.3](https://github.com/khiops/lasterm/compare/v0.27.2...v0.27.3) (2026-12-07)
+
+
+### Documentation
+
+* showcase Lasterm features and move developer guidance ([#1291](https://github.com/khiops/lasterm/issues/1291)) ([3af7fd7](https://github.com/khiops/lasterm/commit/3af7fd76e0317be96a4e4361c3dc1e4faad8bb22))
+
 ## [0.27.2](https://github.com/khiops/lasterm/compare/v0.27.1...v0.27.2) (2026-12-06)
 
 

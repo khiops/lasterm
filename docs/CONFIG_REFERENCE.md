@@ -16,6 +16,15 @@ replaces the release file's whole. It never writes the release file: Settings an
 socket_path`, which names the release build's agent, but uses one set in its own file. A file
 that does not parse is ignored, with one warning (SPEC.md § 7, Build channels).
 
+## State directory and hub port
+
+The hub stores databases, logs, TLS material and `runtime.json` in
+`~/.local/state/lasterm/` on Linux and `%LOCALAPPDATA%\lasterm\` on Windows.
+`runtime.json` records the hub's HTTPS endpoint and the TLS public key fingerprint.
+
+The hub uses `--port` when passed, then `LASTERM_PORT` when set. Otherwise,
+Windows or Linux assigns a free port.
+
 ## Config Cascade
 
 Settings are resolved through four layers. Each layer deep-merges on top of the previous; the last layer wins.
@@ -370,3 +379,65 @@ dead_retention_hours = 48
 - Layers 3–4 (host/channel profiles) only support `[terminal]` keys. UI sections such as `[tabs]`, `[search]`, `[appearance]`, and `[gc]` are global-only.
 - Setting a key to `null` in a profile JSON removes that key, causing resolution to fall back to the previous layer. Inside `env` it goes further: `null` on a variable removes the variable from the terminal's environment, whether an outer layer set it or the agent would have passed it on (`false` in `config.toml`).
 - The `[terminal].wallpaper` value is a filename, not a path. Files must be placed in `$XDG_CONFIG_HOME/lasterm/` (or the platform equivalent) and served by the hub.
+
+---
+
+## Following PowerShell's directory
+
+Lasterm keeps track of the directory each terminal is in, so that what it does with a terminal's
+files, such as uploads, starts where you are. It learns it from what the shell writes at its prompt
+(OSC 7, OSC 9;9 and the like), or by reading the shell's process. PowerShell cannot be read that
+way: `Set-Location` moves its location, not its process directory. So PowerShell has to say where
+it is, at every prompt. There are two ways, for PowerShell 7 (`pwsh`) and Windows PowerShell 5.1
+(`powershell.exe`) alike.
+
+**The switch: Report its directory.** In Settings › Profiles, a profile whose shell is `pwsh` or
+`powershell` has a **Report its directory** box, off by default. When it is on, a Windows host
+starts that PowerShell with `-NoExit -EncodedCommand` and the script below. The script runs after
+your `$PROFILE`, keeps the prompt it set (a prompt theme's included), and has it write the directory
+first. It also applies when the terminal restarts, and on remote Windows hosts, whose agent must be
+as recent as the hub. It changes nothing when the profile's arguments run a command or a file
+(`-Command`, `-File`, `-EncodedCommand`, a script's path) or hold one it does not know, and it does
+nothing for other shells or on Linux hosts.
+
+**The snippet, in `$PROFILE`.** This needs no switch, and it works in every terminal that loads the
+profile, PowerShell 7 on Linux included. Open the profile with `notepad $PROFILE` (create it first
+with `New-Item -Force $PROFILE` if it does not exist), and paste the contents of
+[`report-directory.ps1`](../crates/lasterm-agent/src/report-directory.ps1) at the end, after anything
+that sets your prompt. It is the very script the switch runs.
+
+Windows PowerShell and PowerShell 7 have a profile each: paste it into both if you use both. Run
+`. $PROFILE` to load it into the shell you are in. It wraps the prompt once, even when the profile
+runs again or the switch is on as well. A prompt set later, after the snippet has run, reports
+nothing (a theme switched in the shell, for example): run `. $PROFILE` once more.
+
+**Remote hosts, over SSH.** Put the snippet in the profile of the account you log in with, on that
+host. This covers both a host that Lasterm reaches over SSH and an `ssh` session you start inside a
+terminal. The snippet prints nothing, so it is safe in the profile of an account the hub reaches
+over SSH, which runs before each of the hub's commands there (see
+[Configuring an SSH server](SSH_SERVER.md#windows-the-default-shell)). On a host that Lasterm
+reaches, the switch works too.
+
+**WSL, on a Windows host.** The agent reads no process directory there (only `cmd` is read on
+Windows), so a `wsl.exe` terminal reports its directory too, as a Windows path that the files panel
+lists through `\\wsl.localhost\<distro>\…`. Add this to `~/.bashrc` in the distribution:
+
+```bash
+_lasterm_cwd() { printf '\e]9;9;%s\e\\' "$(wslpath -w "$PWD")"; }
+if [[ ${BLE_VERSION-} ]]; then blehook PRECMD+=_lasterm_cwd; else PROMPT_COMMAND=${PROMPT_COMMAND:+"$PROMPT_COMMAND; "}_lasterm_cwd; fi
+_lasterm_cwd
+```
+
+With ble.sh loaded, a plain `PROMPT_COMMAND` reports only at the first prompt, so the snippet uses
+its `PRECMD` hook there.
+
+Until a terminal reports a directory, the files panel's **Follow** button is disabled, and its
+tooltip says what makes it work; it turns on, and follows, with the first report.
+
+**What it writes, and why OSC 7.** Before each prompt, the snippet writes
+`ESC ] 7 ; file://<host>/<path> ESC \`, with the path percent-encoded, for example
+`file://PC/C%3A/Users/me/My%20Files`. Lasterm also reads ConEmu's OSC 9;9, which Windows Terminal
+documents for PowerShell, but OSC 9;9 carries a path and no host. OSC 7 names the host, so a
+PowerShell reached by `ssh` inside a terminal says that it is on another machine, and Lasterm does
+not take its directory for one on this host. A location that is not on the file system, such as
+`HKCU:` or `Env:`, reports nothing, and Lasterm keeps the last directory it was told.

@@ -349,10 +349,11 @@ of its own: `-NoLogo`, `-NoProfile`, `-NoProfileLoadTime`, `-NonInteractive`, `-
 `-Login`, `-STA`, `-MTA`, `-NoExit`, and `-ExecutionPolicy`, `-WindowStyle`, `-WorkingDirectory`,
 `-InputFormat`, `-OutputFormat` or `-SettingsFile` with their value, spelt with `-`, `--` or `/`, in
 full or as PowerShell abbreviates them. It then adds `-NoExit` (unless given) and
-`-EncodedCommand <script>`, after the `${VAR}` expansion of `args`. The script is the README's
-snippet ("Following PowerShell's directory"): it runs after the user's `$PROFILE`, keeps the
-`prompt` that profile defined, and has it write OSC 7 (`file://<host>/<path>`) first, which the
-agent reads as a shell report. Any other arguments are passed as they are: `-Command`, `-File`,
+`-EncodedCommand <script>`, after the `${VAR}` expansion of `args`. The
+[PowerShell directory snippet](CONFIG_REFERENCE.md#following-powershells-directory)
+runs after the user's `$PROFILE` and keeps its `prompt`. It makes that prompt write OSC 7
+(`file://<host>/<path>`) first, which the agent reads as a shell report.
+Any other arguments are passed as they are: `-Command`, `-File`,
 `-EncodedCommand`, `-CommandWithArgs`, `-Version`, `-Help`, a session configuration, a script named
 on its own, a parameter the agent does not know. A Unix agent ignores it, and so does an agent
 before #839. The hub sends it whenever the terminal's launch profile has it on: on the first start,
@@ -845,9 +846,10 @@ agent keeps it and where it came from:
      `report-directory.ps1` in `$PROFILE` or the launch profile's `report_directory` (§ 3.2, #839).
    - On a Windows agent only `cmd.exe` is read, so a `wsl.exe` terminal is never read either: its
      prompt reports the directory as a Windows path, `\\wsl.localhost\<distro>\…`, with OSC 9;9
-     (README, "Following PowerShell's directory"). The web client disables Follow for a program
-     the agent does not read until a shell report arrives, and for an SSH host whose agent is flagged outdated and has not yet
-     reported a directory; a `null` directory from a program the agent reads never disables it.
+     (see [the shell directory guide](CONFIG_REFERENCE.md#following-powershells-directory)).
+     The web client disables Follow until a shell report arrives for a program the agent does
+     not read, or until a directory is reported by an outdated remote agent. A `null` directory
+     from a program the agent reads never disables Follow.
    - `null` when the process cannot tell: its directory deleted, a process the agent may not read
      (an elevated shell), a terminal that has ended.
 3. **`start`**: the directory the agent started the terminal in, before any read, for a program

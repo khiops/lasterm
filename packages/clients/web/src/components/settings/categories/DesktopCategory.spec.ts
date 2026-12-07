@@ -153,7 +153,7 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 	});
 
 	it("keeps a known offer and its buttons beside a failed check", async () => {
-		const offer = { key: "k", version: "0.25.0", mandatory: false, signal: "true" } as const;
+		const offer = { key: "k", occurrence: 1, mandatory: false, signal: "true" } as const;
 		await mountCategory(
 			eligible({
 				offer,
@@ -219,7 +219,7 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 			return command === "get_close_behavior" ? "ask" : undefined;
 		});
 		const store = await mountCategory(
-			eligible({ offer: { key: "k", mandatory: false, signal: "true" } }),
+			eligible({ offer: { key: "k", occurrence: 1, mandatory: false, signal: "true" } }),
 		);
 		button("Update now…")?.click();
 		expect(store.openedFromSettings).toBe(true);

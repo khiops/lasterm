@@ -25,6 +25,7 @@ import { registerLaunchProfileRoutes } from "./api/launch-profiles.js";
 import { registerLogRoutes } from "./api/logs.js";
 import { registerPairRoutes } from "./api/pair.js";
 import { registerRecordingRoutes } from "./api/recordings.js";
+import { registerReleasePublicationRoute } from "./api/release-publication.js";
 import { registerSessionRoutes } from "./api/sessions.js";
 import { registerSshKeyRoutes } from "./api/ssh-keys.js";
 import { registerThemeRoutes } from "./api/themes.js";
@@ -442,6 +443,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 	server.get("/api/health", async () => {
 		return { status: "ok", version: HUB_VERSION, build: BUILD_HASH };
 	});
+	registerReleasePublicationRoute(server);
 
 	server.get("/api/assets/token", async () => {
 		const token = getBootAssetToken();

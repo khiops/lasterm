@@ -323,13 +323,6 @@ watch(
 		if (!wantsDialog) acceptedOccurrence.value = null;
 	},
 );
-watch(
-	() => state.value?.checkError,
-	(current, previous) => {
-		if (!current && previous) error.value = null;
-	},
-);
-
 /** A Store page asked for and not yet answered: one at a time. */
 const opening = ref(false);
 

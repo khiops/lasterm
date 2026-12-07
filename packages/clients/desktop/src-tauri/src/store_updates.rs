@@ -3209,11 +3209,13 @@ mod tests {
         );
         let occurrence = state(&core).offer.unwrap().occurrence;
         assert_eq!(
-            confirm_update(&UpdateService::Eligible(core), occurrence, || {
+            confirm_update(&UpdateService::Eligible(core.clone()), occurrence, || {
                 panic!("an opener refusal reached quit");
             }),
             Err("The Microsoft Store could not be opened.".into())
         );
+        assert!(state(&core).wants_dialog);
+        assert!(!refusing.read().contains("snoozedKey"));
         assert!(refusing
             .logged
             .lock()
@@ -3234,11 +3236,24 @@ mod tests {
         assert_eq!(state(&core).offer.unwrap().occurrence, original);
 
         observe(vec![], Signal::True);
+        assert!(confirm_update(&service, original, || panic!("withdrawn offer quit")).is_err());
         observe(vec![offer(KEY_25, None, false)], Signal::True);
         assert!(confirm_update(&service, original, || panic!("stale offer reached quit")).is_err());
         assert!(fixture.opener.opened.lock().unwrap().is_empty());
 
+        let previous = state(&core).offer.unwrap().occurrence;
+        observe(vec![offer(KEY_26, None, false)], Signal::True);
+        assert!(
+            confirm_update(&service, previous, || panic!("replaced offer reached quit")).is_err()
+        );
         let current = state(&core).offer.unwrap().occurrence;
+        check(&fixture, &core, QueryOutcome::Failed("0x80072EE7".into()));
+        assert!(matches!(state(&core).checking, Checking::Idle));
+        assert_eq!(
+            confirm_update(&service, current, || panic!("failed check reached quit")),
+            Err("Check for updates again before opening the Store.".into()),
+        );
+        observe(vec![offer(KEY_26, None, false)], Signal::True);
         lock(&core).check_now();
         fixture.store.begin();
         poll_for(&fixture, &core, 61);
@@ -3273,6 +3288,13 @@ mod tests {
         let store = fixture.store.clone();
         lock(&core).opener = Arc::new(DuringLaunch(Box::new(move || {
             let core = weak.upgrade().unwrap();
+            {
+                let current = core.try_lock().expect("Store core locked during launch");
+                assert!(
+                    current.records.snoozed.is_none(),
+                    "snoozed before Store accepted"
+                );
+            }
             for entries in [vec![], vec![offer(KEY_25, None, false)]] {
                 core.try_lock()
                     .expect("Store core locked during launch")
@@ -3290,6 +3312,34 @@ mod tests {
         );
         assert!(quit.get());
         assert!(state(&core).wants_dialog);
+    }
+
+    #[test]
+    fn accepted_launch_requests_normal_quit_even_if_the_snooze_cannot_be_saved() {
+        let fixture = Fixture::new();
+        let core = fixture.core();
+        check(
+            &fixture,
+            &core,
+            answer(vec![offer(KEY_25, None, false)], Signal::True),
+        );
+        lock(&core).replace = Box::new(|_, _| Err(std::io::Error::other("write denied")));
+        let occurrence = state(&core).offer.unwrap().occurrence;
+        let quit = std::cell::Cell::new(false);
+        assert_eq!(
+            confirm_update(&UpdateService::Eligible(core.clone()), occurrence, || {
+                assert_eq!(
+                    *fixture.opener.opened.lock().unwrap(),
+                    vec![STORE_UPDATES_URI]
+                );
+                assert!(state(&core).save_error.is_some());
+                quit.set(true);
+            }),
+            Ok(false)
+        );
+        assert!(quit.get());
+        assert!(!fixture.read().contains("snoozedKey"));
+        assert!(!state(&core).wants_dialog);
     }
 
     // ── AC-15 ──

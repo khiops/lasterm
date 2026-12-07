@@ -92,12 +92,23 @@ describe("GET /api/release/latest", () => {
 	});
 
 	it.each([
+		["offline", () => Promise.reject(new Error("network unavailable"))],
 		["limited", () => new Response(null, { status: 429 })],
 		["preview", () => Response.json({ tag_name: "v0.10.0", draft: false, prerelease: true })],
+		["draft", () => Response.json({ tag_name: "v0.10.0", draft: true, prerelease: false })],
 		["invalid tag", () => Response.json({ tag_name: "nightly", draft: false, prerelease: false })],
-		["oversized", () => new Response(" ".repeat(256 * 1024 + 1))],
+		[
+			"oversized",
+			() =>
+				Response.json({
+					tag_name: "v0.10.0",
+					draft: false,
+					prerelease: false,
+					body: "x".repeat(256 * 1024),
+				}),
+		],
 	])("returns no version with an unusable %s response", async (_label, response) => {
-		const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response());
+		const upstream = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => response());
 		try {
 			expect((await server.inject({ url: "/api/release/latest" })).json()).toEqual({
 				version: null,

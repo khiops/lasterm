@@ -41,7 +41,6 @@ function labelFor(def: SettingDefinition): string {
 
 function descriptionFor(def: SettingDefinition): string | undefined {
 	const entry = schemaCopy<LocalizedMessage>(def, transferSchemaDescriptions, sharedSchemaDescriptions);
-	// biome-ignore lint/suspicious/noTemplateCurlyInString: the expansion syntax used by the remote agent
 	return entry ? message(language.locale, entry, { variable: "${VAR}" }) : def.description;
 }
 

@@ -38,7 +38,7 @@ export interface HostConnectionDeps {
 	readonly confirm: (question: HostConnectionQuestion) => boolean | Promise<boolean>;
 }
 
-interface DisplayFormat {
+export interface DisplayFormat {
 	locale: string;
 	formatLocale: string;
 }

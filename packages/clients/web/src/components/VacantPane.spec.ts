@@ -5,6 +5,7 @@ import { type App, createApp, h, nextTick } from "vue";
 import { useCommandPalette } from "../composables/useCommandPalette.js";
 import type { PaneNode } from "../composables/usePaneTree.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useThemeStore } from "../stores/theme.js";
 import CommandPalette from "./CommandPalette.vue";
@@ -140,6 +141,33 @@ function rgb(css: string): string {
 }
 
 describe("VacantPane picker", () => {
+	it("translates an existing SSH refusal when the display language changes", async () => {
+		const language = useDisplayLanguageStore();
+		await language.choose("en-US");
+		const spawn = vi
+			.spyOn(useChannelsStore(), "spawnChannel")
+			.mockRejectedValue(
+				Object.assign(new Error("Connection reset by peer"), { code: "SSH_CONNECT_FAILED" }),
+			);
+		try {
+			await mountPane();
+			const option = [...root.querySelectorAll<HTMLElement>('[role="option"]')].find((row) =>
+				row.textContent?.includes("pi"),
+			);
+			expect(option).toBeDefined();
+			option?.click();
+			await vi.waitFor(() => expect(option?.textContent).toContain("Connection reset by peer"));
+			await language.choose("fr");
+			await nextTick();
+			expect(option?.textContent).toContain(
+				"La connexion SSH a échoué. Détails : Connection reset by peer",
+			);
+			expect(spawn).toHaveBeenCalledExactlyOnceWith("pi", { select: false });
+		} finally {
+			spawn.mockRestore();
+		}
+	});
+
 	it("is a search box driving a list of options, the lit one named to assistive tech", async () => {
 		await mountPane();
 		const input = search();

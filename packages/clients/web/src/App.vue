@@ -514,6 +514,7 @@ import { useWindowTitle } from './composables/useWindowTitle.js';
 import { appMessages } from './i18n/app-messages.js';
 import { message, type LocalizedMessage } from './i18n/messages.js';
 import { runtimeErrorMessages } from './i18n/runtime-error-messages.js';
+import { terminalMessages } from './i18n/terminal-messages.js';
 import { useServiceWorker } from './pwa/service-worker.js';
 import { useAgentVerifyStore } from './stores/agent-verify.js';
 import { useAuthPromptStore } from './stores/auth-prompt.js';
@@ -2433,12 +2434,12 @@ function onReconnectHost(hostId: string): Promise<void> {
 }
 
 async function onStopAgent(hostId: string): Promise<void> {
-	const label = hostsStore.hosts.find((h) => h.id === hostId)?.label ?? 'this host';
+	const label = hostsStore.hosts.find((h) => h.id === hostId)?.label ?? copy(terminalMessages.thisHost);
 	try {
 		const result = await stopAgentWithConsent(label, {
 			post: (body) => hostsStore.stopKeepingAgent(hostId, body),
 			confirm: askToConfirm,
-		}, language.locale);
+		}, language);
 		if (result.kind === 'failed') toastStore.show('error', result.message);
 		if (result.kind === 'done') {
 			hostsStore.replaceCachedHost(result.outcome.host);

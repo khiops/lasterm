@@ -94,6 +94,47 @@ describe("stopAgentWithConsent", () => {
 		]);
 	});
 
+	it("localizes the three distinct confirmations with a named host and mixed transfers", async () => {
+		const post = vi
+			.fn()
+			.mockResolvedValueOnce(refusal("TERMINALS_WOULD_END"))
+			.mockResolvedValueOnce({
+				ok: false,
+				status: 409,
+				body: {
+					error: {
+						code: "TRANSFERS_WOULD_STOP",
+						message: "hub reason",
+						transfers: 3,
+						downloads: 2,
+					},
+				},
+			})
+			.mockResolvedValueOnce(refusal("OTHER_HUBS_HOLD_CHANNELS"));
+		const confirm = vi
+			.fn()
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(false);
+		expect(
+			await stopAgentWithConsent("pi", { post, confirm }, { locale: "fr", formatLocale: "fr-FR" }),
+		).toEqual({ kind: "declined" });
+		expect(confirm.mock.calls).toEqual(
+			[
+				"Ses 2 terminaux ouverts ici vont se fermer.",
+				"Transferts à interrompre sur cet hôte : 1 envoi et 2 téléchargements.",
+				"Les 3 terminaux ouverts par d’autres hubs Lasterm vont aussi se fermer.",
+			].map((message) => [
+				{ title: "Arrêter l’agent sur pi ?", message, confirmLabel: "Arrêter l’agent" },
+			]),
+		);
+		expect(post.mock.calls).toEqual([
+			[{}],
+			[{ end_terminals: true }],
+			[{ end_terminals: true, stop_transfers: true }],
+		]);
+	});
+
 	it("keeps every consent given when the uploads ask last (#1090)", async () => {
 		const post = vi
 			.fn()

@@ -42,8 +42,8 @@ impl Message {
 }
 
 macro_rules! messages {
-    ($($name:ident => [$($translation:literal),+ $(,)?]),+ $(,)?) => {
-        $(pub(super) const $name: Message = Message([$($translation),+]);)+
+    ($($(#[$attr:meta])* $name:ident => [$($translation:literal),+ $(,)?]),+ $(,)?) => {
+        $($(#[$attr])* pub(super) const $name: Message = Message([$($translation),+]);)+
         #[cfg(test)]
         const CATALOGUE: &[(&str, Message)] = &[$((stringify!($name), $name)),+];
     };
@@ -128,6 +128,7 @@ messages! {
         "Lasterm の起動または既存のウィンドウの表示ができませんでした。詳細: {value}",
         "无法启动 Lasterm 或打开现有窗口。详细信息：{value}",
     ],
+    #[cfg(any(not(dev), test))]
     STARTUP_HUB_FAILED => [
         "Lasterm could not connect to its local hub. Details: {value}",
         "Lasterm n’a pas pu se connecter à son hub local. Détails : {value}",

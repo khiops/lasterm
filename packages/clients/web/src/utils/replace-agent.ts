@@ -10,8 +10,8 @@
 import { hostConnectionMessages as copy } from "../i18n/host-connection-messages.js";
 import { formatCount, isSingular, message } from "../i18n/messages.js";
 import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
-import { runtimeErrorText } from "./runtime-error.js";
 import { type HostConnectionQuestion, transfersText } from "./host-connection.js";
+import { runtimeErrorText } from "./runtime-error.js";
 
 /** What the hub answered, reduced to what this flow reads. */
 export interface ReplaceAgentResponse {

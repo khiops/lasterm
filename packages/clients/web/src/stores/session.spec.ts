@@ -1,12 +1,12 @@
 import { type AuthMessage, type Channel, isValidUlid, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { useDisplayLanguageStore } from "./display-language.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { factsFromAttachOk, factsFromRefusal, paneCover } from "../utils/pane-cover.js";
 import { windowId } from "../utils/window-id.js";
 import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { HOSTS_CHANGED_READ_DELAY_MS, useHostsStore } from "./hosts.js";
 import { useRecordingsStore } from "./recordings.js";

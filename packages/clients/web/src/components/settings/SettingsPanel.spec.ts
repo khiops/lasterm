@@ -143,7 +143,7 @@ describe("Settings: opening and closing", () => {
 });
 
 describe("Settings: the display language", () => {
-	it("waits for the saved desktop language when the first reply arrives after startup", async () => {
+	it("waits for the saved desktop language before mounting when the first reply is slow", async () => {
 		vi.useFakeTimers();
 		const saved = {
 			document: 2,
@@ -158,18 +158,21 @@ describe("Settings: the display language", () => {
 				() => new Promise((resolve) => setTimeout(() => resolve(saved), 2501)),
 			);
 		vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
-		const startup = useDisplayLanguageStore(pinia).initialize();
+		let mountedLocale: string | null = null;
+		const startup = useDisplayLanguageStore(pinia)
+			.initialize()
+			.then(() => {
+				mountedLocale = document.documentElement.lang;
+				mountPanel({ category: "appearance" });
+			});
 		await vi.dynamicImportSettled();
 		await vi.advanceTimersByTimeAsync(2500);
-		await startup;
-		mountPanel({ category: "appearance" });
-		await open();
-		expect(document.querySelector("#display-language")).toBeNull();
-		expect(el(".language-feedback").textContent?.trim()).toBe(
-			"Waiting for the desktop to confirm the language.",
-		);
+		expect(mountedLocale).toBeNull();
 
 		await vi.advanceTimersByTimeAsync(1);
+		await startup;
+		expect(mountedLocale).toBe("fr");
+		await open();
 		const selector = el("#display-language") as HTMLSelectElement;
 		expect(selector.disabled).toBe(false);
 		expect(selector.value).toBe("fr");

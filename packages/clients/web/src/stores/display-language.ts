@@ -136,34 +136,20 @@ export const useDisplayLanguageStore = defineStore("display-language", () => {
 		apply(state.preference, { locale: state.locale, formatLocale: state.formatLocale });
 	}
 
-	function readNative(): Promise<void> {
-		// The deadline bounds the wait, while a late reply can still confirm the language.
-		return withIpcTimeout(invokeNative<NativeState>("get_display_language").then(applyNative));
-	}
-
-	async function retryNativeRead(): Promise<void> {
-		for (;;) {
-			await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-			if (lastNativeState) return;
-			try {
-				await readNative();
-				return;
-			} catch {
-				// Keep the selector unavailable until a read confirms the native preference.
-			}
-		}
-	}
-
 	async function initialize(): Promise<void> {
 		if (!isTauriRuntime()) {
 			const choice = readBrowserChoice();
 			apply(choice, resolveDisplayLanguage(choice, navigator.languages));
 			return;
 		}
-		try {
-			await readNative();
-		} catch {
-			void retryNativeRead();
+		// Mount in the confirmed language. A slow reply remains the only read in flight.
+		for (;;) {
+			try {
+				applyNative(await invokeNative<NativeState>("get_display_language"));
+				return;
+			} catch {
+				await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+			}
 		}
 	}
 

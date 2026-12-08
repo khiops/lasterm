@@ -108,31 +108,33 @@ describe("display language", () => {
 		expect(reloaded.preference).toBe("fr");
 	});
 
-	it("recovers an unanswered startup read and keeps a subsequent confirmed selection", async () => {
+	it("retries a rejected read without repeating an outstanding one or saving early", async () => {
 		vi.useFakeTimers();
 		mock.desktop = true;
-		let finishFirstRead: (state: typeof french) => void = () => {};
+		let finishRead: (state: typeof french) => void = () => {};
 		mock.invoke
+			.mockRejectedValueOnce(new Error("desktop bridge is starting"))
 			.mockReturnValueOnce(
 				new Promise((resolve) => {
-					finishFirstRead = resolve;
+					finishRead = resolve;
 				}),
 			)
-			.mockResolvedValueOnce(french)
 			.mockResolvedValueOnce({ state: { ...original, revision: 2 }, status: "saved" });
 		const language = useDisplayLanguageStore(createPinia());
-		const startup = language.initialize();
+		const mounted = vi.fn();
+		const startup = language.initialize().then(mounted);
 		await vi.dynamicImportSettled();
-		await vi.advanceTimersByTimeAsync(2500);
-		await startup;
+		await vi.advanceTimersByTimeAsync(20_000);
 		await language.choose("ja");
-		expect(mock.invoke.mock.calls.map(([command]) => command)).toEqual(["get_display_language"]);
-
-		await vi.advanceTimersByTimeAsync(1000);
+		expect(mock.invoke.mock.calls.map(([command]) => command)).toEqual([
+			"get_display_language",
+			"get_display_language",
+		]);
+		expect(mounted).not.toHaveBeenCalled();
+		finishRead(french);
+		await startup;
 		expect(language.preference).toBe("fr");
 		await language.choose("system");
-		finishFirstRead(french);
-		await vi.advanceTimersByTimeAsync(0);
 		expect(language.preference).toBe("system");
 		expect(document.documentElement.lang).toBe("ja");
 		expect(mock.invoke.mock.calls).toEqual([

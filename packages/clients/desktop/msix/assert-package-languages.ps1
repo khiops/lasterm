@@ -4,6 +4,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if ($PSVersionTable.PSEdition -eq "Desktop") {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+}
 
 $inventory = Join-Path $PSScriptRoot "../../../shared/src/display-languages.json"
 $expected = @(

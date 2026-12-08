@@ -150,20 +150,24 @@ describe.skipIf(process.platform !== "win32")("packaged MSIX languages", () => {
 				if (packed.error) throw packed.error;
 				expect(packed.status, packed.stderr).toBe(0);
 				renameSync(zip, packagePath);
-				const result = spawnSync(
-					pwsh(),
-					["-NoProfile", "-NonInteractive", "-File", LANGUAGE_CHECK, "-Path", packagePath],
-					{ encoding: "utf8", timeout: TIMEOUT_MS },
-				);
-				if (result.error) throw result.error;
-				return { status: result.status, output: result.stdout + result.stderr };
+				return [pwsh(), "powershell.exe"].map((shell) => {
+					const result = spawnSync(
+						shell,
+						["-NoProfile", "-NonInteractive", "-File", LANGUAGE_CHECK, "-Path", packagePath],
+						{ encoding: "utf8", timeout: TIMEOUT_MS },
+					);
+					if (result.error) throw result.error;
+					return { shell, status: result.status, output: result.stdout + result.stderr };
+				});
 			};
 
-			const complete = check(languages);
-			expect(complete.status, complete.output).toBe(0);
-			const incomplete = check(languages.slice(1));
-			expect(incomplete.status, incomplete.output).toBe(1);
-			expect(incomplete.output).toContain("Packaged MSIX languages do not match");
+			for (const { shell, status, output } of check(languages)) {
+				expect(status, `${shell}: ${output}`).toBe(0);
+			}
+			for (const { shell, status, output } of check(languages.slice(1))) {
+				expect(status, `${shell}: ${output}`).toBe(1);
+				expect(output).toContain("Packaged MSIX languages do not match");
+			}
 		},
 		TIMEOUT_MS,
 	);

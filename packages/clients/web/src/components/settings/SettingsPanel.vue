@@ -61,6 +61,7 @@
 								<template v-else>
 									<AppearanceCategory
 										v-if="settingsStore.activeCategory === 'appearance'"
+										:class="{ 'appearance-with-language': settingsStore.activeScope === 'global' }"
 										:scope="settingsStore.activeScope"
 									/>
 									<WallpaperCategory
@@ -463,6 +464,10 @@ watch(
 	padding: 20px;
 	scrollbar-width: thin;
 	scrollbar-color: var(--nt-scrollbar-thumb) var(--nt-scrollbar-track);
+}
+
+.appearance-with-language {
+	margin-block-start: 12px;
 }
 
 .settings-loading {

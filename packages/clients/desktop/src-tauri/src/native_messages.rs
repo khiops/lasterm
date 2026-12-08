@@ -42,17 +42,21 @@ impl Message {
 }
 
 macro_rules! messages {
-    ($($(#[$attr:meta])* $name:ident => [$($translation:literal),+ $(,)?]),+ $(,)?) => {
+    (@slots) => { 0 };
+    (@slots $slots:literal) => { $slots };
+    ($($(#[$attr:meta])* $name:ident $(($slots:literal))? => [$($translation:literal),+ $(,)?]),+ $(,)?) => {
         $($(#[$attr])* pub(super) const $name: Message = Message([$($translation),+]);)+
         #[cfg(test)]
-        const CATALOGUE: &[(&str, Message)] = &[$((stringify!($name), $name)),+];
+        const CATALOGUE: &[(&str, Message, usize)] =
+            &[$((stringify!($name), $name, messages!(@slots $($slots)?))),+];
     };
 }
 
 // Each message has English, French, Spanish, German, Brazilian Portuguese,
 // Japanese and Simplified Chinese text in that order.
+// The optional number is the required count of interpolation slots.
 messages! {
-    SHOW => [
+    SHOW(1) => [
         "Show {value}", "Afficher {value}", "Mostrar {value}", "{value} anzeigen",
         "Mostrar {value}", "{value} を表示", "显示 {value}",
     ],
@@ -88,7 +92,7 @@ messages! {
         "Other Clients Connected", "Autres clients connectés", "Otros clientes conectados",
         "Andere Clients verbunden", "Outros clientes conectados", "他のクライアントが接続中", "其他客户端已连接",
     ],
-    OTHER_CLIENT_ONE => [
+    OTHER_CLIENT_ONE(1) => [
         "{value} other client is connected. Quit Lasterm anyway?",
         "{value} autre client est connecté. Quitter Lasterm quand même ?",
         "Hay {value} cliente más conectado. ¿Salir de Lasterm de todos modos?",
@@ -97,7 +101,7 @@ messages! {
         "他に {value} 台のクライアントが接続しています。Lasterm を終了しますか？",
         "还有 {value} 个客户端已连接。仍要退出 Lasterm 吗？",
     ],
-    OTHER_CLIENTS => [
+    OTHER_CLIENTS(1) => [
         "{value} other clients are connected. Quit Lasterm anyway?",
         "{value} autres clients sont connectés. Quitter Lasterm quand même ?",
         "Hay {value} clientes más conectados. ¿Salir de Lasterm de todos modos?",
@@ -119,7 +123,7 @@ messages! {
         "Lasterm cannot start", "Impossible de démarrer Lasterm", "No se puede iniciar Lasterm",
         "Lasterm kann nicht gestartet werden", "Não foi possível iniciar o Lasterm", "Lasterm を起動できません", "无法启动 Lasterm",
     ],
-    STARTUP_INSTANCE_FAILED => [
+    STARTUP_INSTANCE_FAILED(1) => [
         "Lasterm could not start or open the running window. Details: {value}",
         "Impossible de démarrer Lasterm ou d’ouvrir la fenêtre existante. Détails : {value}",
         "No se pudo iniciar Lasterm ni abrir la ventana existente. Detalles: {value}",
@@ -129,7 +133,7 @@ messages! {
         "无法启动 Lasterm 或打开现有窗口。详细信息：{value}",
     ],
     #[cfg(any(not(dev), test))]
-    STARTUP_HUB_FAILED => [
+    STARTUP_HUB_FAILED(1) => [
         "Lasterm could not connect to its local hub. Details: {value}",
         "Lasterm n’a pas pu se connecter à son hub local. Détails : {value}",
         "Lasterm no pudo conectarse a su hub local. Detalles: {value}",
@@ -138,7 +142,7 @@ messages! {
         "Lasterm がローカルハブに接続できませんでした。詳細: {value}",
         "Lasterm 无法连接到本地中心服务。详细信息：{value}",
     ],
-    STARTUP_WINDOW_FAILED => [
+    STARTUP_WINDOW_FAILED(1) => [
         "Lasterm could not show its main window. Details: {value}",
         "Lasterm n’a pas pu afficher sa fenêtre principale. Détails : {value}",
         "Lasterm no pudo mostrar su ventana principal. Detalles: {value}",
@@ -151,13 +155,13 @@ messages! {
         "Quit Failed", "Échec de la fermeture", "Error al salir", "Beenden fehlgeschlagen",
         "Falha ao sair", "終了できませんでした", "退出失败",
     ],
-    QUIT_FAILED_DETAILS => [
+    QUIT_FAILED_DETAILS(1) => [
         "Lasterm could not quit. Details: {value}", "Lasterm n’a pas pu se fermer. Détails : {value}",
         "Lasterm no pudo salir. Detalles: {value}", "Lasterm konnte nicht beendet werden. Details: {value}",
         "O Lasterm não pôde sair. Detalhes: {value}", "Lasterm を終了できませんでした。詳細: {value}",
         "Lasterm 无法退出。详细信息：{value}",
     ],
-    CLOSE_PREFERENCE_FAILED => [
+    CLOSE_PREFERENCE_FAILED(1) => [
         "Close preference could not be loaded: {value}", "Impossible de charger le réglage de fermeture : {value}",
         "No se pudo cargar la preferencia de cierre: {value}", "Die Einstellung zum Schließen konnte nicht geladen werden: {value}",
         "Não foi possível carregar a preferência de fechamento: {value}", "ウィンドウを閉じるときの設定を読み込めませんでした: {value}",
@@ -167,7 +171,7 @@ messages! {
         "Agent Stop Not Confirmed", "Arrêt de l’agent non confirmé", "Detención del agente sin confirmar",
         "Beenden des Agenten nicht bestätigt", "Encerramento do agente não confirmado", "エージェントの停止を確認できません", "未确认代理已停止",
     ],
-    AGENT_STOP_UNCONFIRMED_DETAILS => [
+    AGENT_STOP_UNCONFIRMED_DETAILS(1) => [
         "The hub shut down, but the local agent was not confirmed stopped: {value}",
         "Le hub s’est arrêté, mais l’arrêt de l’agent local n’a pas été confirmé : {value}",
         "El hub se cerró, pero no se confirmó la detención del agente local: {value}",
@@ -180,7 +184,7 @@ messages! {
         "Quit Not Confirmed", "Fermeture non confirmée", "Salida sin confirmar", "Beenden nicht bestätigt",
         "Saída não confirmada", "終了を確認できません", "未确认已退出",
     ],
-    QUIT_UNCONFIRMED_DETAILS => [
+    QUIT_UNCONFIRMED_DETAILS(1) => [
         "Lasterm quits, but the hub was not confirmed stopped: {value}",
         "Lasterm se ferme, mais l’arrêt du hub n’a pas été confirmé : {value}",
         "Lasterm sale, pero no se confirmó la detención del hub: {value}",
@@ -193,7 +197,7 @@ messages! {
         "Save download", "Enregistrer le téléchargement", "Guardar descarga", "Download speichern",
         "Salvar download", "ダウンロードを保存", "保存下载",
     ],
-    DOWNLOAD_REFUSED => [
+    DOWNLOAD_REFUSED(1) => [
         "The hub refused the download ({value})", "Le hub a refusé le téléchargement ({value})",
         "El hub rechazó la descarga ({value})", "Der Hub hat den Download abgelehnt ({value})",
         "O hub recusou o download ({value})", "ハブがダウンロードを拒否しました（{value}）", "中心服务拒绝了下载（{value}）",
@@ -207,22 +211,22 @@ messages! {
         "El hub no indicó el tamaño del archivo", "Der Hub hat die Dateigröße nicht angegeben",
         "O hub não informou o tamanho do arquivo", "ハブからファイルサイズが通知されませんでした", "中心服务未提供文件大小",
     ],
-    DOWNLOAD_CREATE_FAILED => [
+    DOWNLOAD_CREATE_FAILED(1) => [
         "The file could not be created: {value}", "Impossible de créer le fichier : {value}",
         "No se pudo crear el archivo: {value}", "Die Datei konnte nicht erstellt werden: {value}",
         "Não foi possível criar o arquivo: {value}", "ファイルを作成できませんでした: {value}", "无法创建文件：{value}",
     ],
-    DOWNLOAD_STOPPED => [
+    DOWNLOAD_STOPPED(1) => [
         "The download stopped: {value}", "Le téléchargement s’est interrompu : {value}",
         "La descarga se interrumpió: {value}", "Der Download wurde unterbrochen: {value}",
         "O download foi interrompido: {value}", "ダウンロードが中断されました: {value}", "下载已中断：{value}",
     ],
-    DOWNLOAD_WRITE_FAILED => [
+    DOWNLOAD_WRITE_FAILED(1) => [
         "The file could not be written: {value}", "Impossible d’écrire le fichier : {value}",
         "No se pudo escribir el archivo: {value}", "Die Datei konnte nicht geschrieben werden: {value}",
         "Não foi possível gravar o arquivo: {value}", "ファイルに書き込めませんでした: {value}", "无法写入文件：{value}",
     ],
-    DOWNLOAD_ENDED_EARLY => [
+    DOWNLOAD_ENDED_EARLY(2) => [
         "The download ended early: {value} of {value} bytes came",
         "Le téléchargement s’est interrompu : {value} octets reçus sur {value}",
         "La descarga terminó antes de tiempo: se recibieron {value} de {value} bytes",
@@ -230,37 +234,37 @@ messages! {
         "O download terminou antes da hora: {value} de {value} bytes recebidos",
         "ダウンロードが途中で終了しました（受信 {value} バイト、合計 {value} バイト）", "下载提前结束：已接收 {value} 字节，共 {value} 字节",
     ],
-    DOWNLOAD_KEPT_AS => [
+    DOWNLOAD_KEPT_AS(2) => [
         "{value}; kept as {value}", "{value} ; fichier conservé sous le nom {value}",
         "{value}; el archivo se conservó como {value}", "{value}; Datei als {value} behalten",
         "{value}; arquivo mantido como {value}", "{value}。ファイルは {value} として残しました", "{value}；文件已保留为 {value}",
     ],
-    DOWNLOAD_NOT_PLAIN_FILE => [
+    DOWNLOAD_NOT_PLAIN_FILE(1) => [
         "{value} is not a plain file", "{value} n’est pas un fichier ordinaire",
         "{value} no es un archivo normal", "{value} ist keine reguläre Datei",
         "{value} não é um arquivo comum", "{value} は通常のファイルではありません", "{value} 不是普通文件",
     ],
-    DOWNLOAD_TARGET_CHANGED => [
+    DOWNLOAD_TARGET_CHANGED(1) => [
         "{value} changed after the save dialog", "{value} a changé après la boîte de dialogue d’enregistrement",
         "{value} cambió después del diálogo de guardado", "{value} wurde nach dem Speicherdialog geändert",
         "{value} mudou depois da caixa de diálogo de salvamento", "保存ダイアログを閉じた後に {value} が変更されました", "关闭保存对话框后，{value} 发生了变化",
     ],
-    DOWNLOAD_TARGET_APPEARED => [
+    DOWNLOAD_TARGET_APPEARED(1) => [
         "{value} appeared meanwhile", "{value} est apparu entre-temps",
         "{value} apareció mientras tanto", "{value} wurde in der Zwischenzeit angelegt",
         "{value} apareceu nesse meio-tempo", "途中で {value} が作成されました", "期间出现了 {value}",
     ],
-    DOWNLOAD_PLACE_FAILED => [
+    DOWNLOAD_PLACE_FAILED(2) => [
         "{value} could not be placed: {value}", "Impossible de mettre {value} à sa destination : {value}",
         "No se pudo colocar {value} en su destino: {value}", "{value} konnte nicht am Ziel abgelegt werden: {value}",
         "Não foi possível colocar {value} no destino: {value}", "{value} を保存先に配置できませんでした: {value}", "无法将 {value} 放到目标位置：{value}",
     ],
-    DOWNLOAD_HUB_UNREACHABLE => [
+    DOWNLOAD_HUB_UNREACHABLE(1) => [
         "The hub could not be reached: {value}", "Impossible de joindre le hub : {value}",
         "No se pudo conectar con el hub: {value}", "Der Hub konnte nicht erreicht werden: {value}",
         "Não foi possível acessar o hub: {value}", "ハブに接続できませんでした: {value}", "无法连接到中心服务：{value}",
     ],
-    DOWNLOAD_FOLDER_OPEN_FAILED => [
+    DOWNLOAD_FOLDER_OPEN_FAILED(1) => [
         "The folder could not be opened: {value}", "Impossible d’ouvrir le dossier : {value}",
         "No se pudo abrir la carpeta: {value}", "Der Ordner konnte nicht geöffnet werden: {value}",
         "Não foi possível abrir a pasta: {value}", "フォルダーを開けませんでした: {value}", "无法打开文件夹：{value}",
@@ -296,7 +300,7 @@ messages! {
         "A Microsoft Store não está disponível neste computador no momento",
         "このコンピューターでは現在 Microsoft Store を利用できません", "此计算机当前无法使用 Microsoft Store",
     ],
-    STORE_CHECK_FAILED => [
+    STORE_CHECK_FAILED(1) => [
         "The Microsoft Store could not answer ({value})", "Le Microsoft Store n’a pas pu répondre ({value})",
         "Microsoft Store no pudo responder ({value})", "Der Microsoft Store konnte nicht antworten ({value})",
         "A Microsoft Store não conseguiu responder ({value})", "Microsoft Store が応答できませんでした（{value}）", "Microsoft Store 无法响应（{value}）",
@@ -340,44 +344,44 @@ messages! {
         "Restart when finished", "Redémarrer à la fin", "Reiniciar al finalizar", "Nach Abschluss neu starten",
         "Reiniciar ao concluir", "完了後に再起動", "完成后重启",
     ],
-    UPLOAD_COUNT_ONE => [
+    UPLOAD_COUNT_ONE(1) => [
         "{value} upload", "{value} envoi", "{value} subida", "{value} Upload",
         "{value} envio", "アップロード {value} 件", "{value} 项上传",
     ],
-    UPLOAD_COUNT_MANY => [
+    UPLOAD_COUNT_MANY(1) => [
         "{value} uploads", "{value} envois", "{value} subidas", "{value} Uploads",
         "{value} envios", "アップロード {value} 件", "{value} 项上传",
     ],
-    TRAY_QUIT_ONE => [
+    TRAY_QUIT_ONE(1) => [
         "quits when {value} upload finishes", "fermeture après {value} envoi", "sale al terminar {value} subida",
         "beendet nach {value} Upload", "sai após {value} envio", "アップロード {value} 件の完了後に終了", "{value} 项上传完成后退出",
     ],
-    TRAY_QUIT_MANY => [
+    TRAY_QUIT_MANY(1) => [
         "quits when {value} uploads finish", "fermeture après {value} envois", "sale al terminar {value} subidas",
         "beendet nach {value} Uploads", "sai após {value} envios", "アップロード {value} 件の完了後に終了", "{value} 项上传完成后退出",
     ],
-    TRAY_RESTART_ONE => [
+    TRAY_RESTART_ONE(1) => [
         "restarts when {value} upload finishes", "redémarrage après {value} envoi", "se reinicia al terminar {value} subida",
         "Neustart nach {value} Upload", "reinicia após {value} envio", "アップロード {value} 件の完了後に再起動", "{value} 项上传完成后重启",
     ],
-    TRAY_RESTART_MANY => [
+    TRAY_RESTART_MANY(1) => [
         "restarts when {value} uploads finish", "redémarrage après {value} envois", "se reinicia al terminar {value} subidas",
         "Neustart nach {value} Uploads", "reinicia após {value} envios", "アップロード {value} 件の完了後に再起動", "{value} 项上传完成后重启",
     ],
-    TRAY_PERCENT => ["{value} %", "{value} %", "{value} %", "{value} %", "{value}%", "{value}%", "{value}%"],
-    TRAY_WAITING_ONE => [
+    TRAY_PERCENT(1) => ["{value} %", "{value} %", "{value} %", "{value} %", "{value}%", "{value}%", "{value}%"],
+    TRAY_WAITING_ONE(1) => [
         "{value} waiting for an answer", "{value} en attente de réponse", "{value} pendiente de respuesta",
         "{value} wartet auf Antwort", "{value} aguardando resposta", "{value} 件の応答待ち", "{value} 项等待确认",
     ],
-    TRAY_WAITING_MANY => [
+    TRAY_WAITING_MANY(1) => [
         "{value} waiting for an answer", "{value} en attente de réponse", "{value} pendientes de respuesta",
         "{value} warten auf Antwort", "{value} aguardando resposta", "{value} 件の応答待ち", "{value} 项等待确认",
     ],
-    TRAY_FAILED => [
+    TRAY_FAILED(1) => [
         "{value} failed", "{value} en échec", "{value} con error", "{value} fehlgeschlagen",
         "{value} com falha", "{value} 件失敗", "{value} 项失败",
     ],
-    QUIT_UPLOAD_ONE => [
+    QUIT_UPLOAD_ONE(1) => [
         "{value} upload in progress.\n\nQuit now and resume it at the next start, or keep Lasterm running hidden and quit once it ends.",
         "{value} envoi en cours.\n\nQuittez maintenant et reprenez-le au prochain démarrage, ou laissez Lasterm tourner en arrière-plan pour qu’il se ferme à la fin de l’envoi.",
         "{value} subida en curso.\n\nSal ahora y reanúdala la próxima vez que abras Lasterm, o deja Lasterm en segundo plano para que se cierre cuando termine.",
@@ -386,7 +390,7 @@ messages! {
         "{value} 件のアップロードが進行中です。\n\n今すぐ終了して次回起動時に再開するか、Lasterm をバックグラウンドで実行し、完了後に終了します。",
         "有 {value} 项上传正在进行。\n\n立即退出并在下次启动时继续，或让 Lasterm 在后台运行，上传完成后退出。",
     ],
-    QUIT_UPLOAD_MANY => [
+    QUIT_UPLOAD_MANY(1) => [
         "{value} uploads in progress.\n\nQuit now and resume them at the next start, or keep Lasterm running hidden and quit once they end.",
         "{value} envois en cours.\n\nQuittez maintenant et reprenez-les au prochain démarrage, ou laissez Lasterm tourner en arrière-plan pour qu’il se ferme à la fin des envois.",
         "{value} subidas en curso.\n\nSal ahora y reanúdalas la próxima vez que abras Lasterm, o deja Lasterm en segundo plano para que se cierre cuando terminen.",
@@ -395,7 +399,7 @@ messages! {
         "{value} 件のアップロードが進行中です。\n\n今すぐ終了して次回起動時に再開するか、Lasterm をバックグラウンドで実行し、すべて完了してから終了します。",
         "有 {value} 项上传正在进行。\n\n立即退出并在下次启动时继续，或让 Lasterm 在后台运行，所有上传完成后退出。",
     ],
-    RESTART_UPLOAD_ONE => [
+    RESTART_UPLOAD_ONE(1) => [
         "{value} upload in progress.\n\nRestart now and resume it after the restart, or restart once it ends.",
         "{value} envoi en cours.\n\nRedémarrez maintenant puis reprenez l’envoi, ou redémarrez à la fin de l’envoi.",
         "{value} subida en curso.\n\nReinicia ahora y reanuda la subida después, o reinicia cuando termine.",
@@ -404,7 +408,7 @@ messages! {
         "{value} 件のアップロードが進行中です。\n\n今すぐ再起動してから再開するか、アップロードが完了してから再起動します。",
         "有 {value} 项上传正在进行。\n\n立即重启并在重启后继续，或等上传完成后再重启。",
     ],
-    RESTART_UPLOAD_MANY => [
+    RESTART_UPLOAD_MANY(1) => [
         "{value} uploads in progress.\n\nRestart now and resume them after the restart, or restart once they end.",
         "{value} envois en cours.\n\nRedémarrez maintenant puis reprenez les envois, ou redémarrez à la fin des envois.",
         "{value} subidas en curso.\n\nReinicia ahora y reanuda las subidas después, o reinicia cuando terminen.",
@@ -422,7 +426,7 @@ messages! {
         "アップロードが 1 件、応答を待っています。応答し、他のアップロードもすべて完了すると Lasterm が終了します。",
         "有一项上传正在等待您确认。确认后，Lasterm 将在其余上传全部结束时退出。",
     ],
-    WAITING_NOTICE_MANY => [
+    WAITING_NOTICE_MANY(1) => [
         "{value} uploads are waiting for your answer. Lasterm will quit once they are answered and any other uploads end.",
         "{value} envois attendent votre réponse. Lasterm se fermera une fois que vous aurez répondu et que tous les autres envois éventuels seront terminés.",
         "{value} subidas están esperando tu respuesta. Lasterm se cerrará cuando respondas y terminen las demás subidas, si las hay.",
@@ -480,14 +484,10 @@ mod tests {
                 "{locale} has no Explorer menu title",
             );
         }
-        for (key, message) in CATALOGUE {
+        for &(key, message, slots) in CATALOGUE {
             for (locale, value) in LOCALES.iter().zip(message.0) {
                 assert!(!value.trim().is_empty(), "{locale}/{key}");
-                assert_eq!(
-                    value.matches("{value}").count(),
-                    message.0[0].matches("{value}").count(),
-                    "{locale}/{key}",
-                );
+                assert_eq!(value.matches("{value}").count(), slots, "{locale}/{key}");
             }
         }
     }

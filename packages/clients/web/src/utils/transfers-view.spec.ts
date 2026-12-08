@@ -183,6 +183,17 @@ describe("an upload's row", () => {
 		expect(stateText(countItems(cancelled))).toBe("64 of 120 placed, 56 cancelled");
 	});
 
+	it("labels a single German file in each active state", () => {
+		const items = [
+			file(1, "a.txt", "sending"),
+			file(2, "b.txt", "verifying"),
+			file(3, "c.txt", "queued"),
+		];
+		expect(stateText(countItems(items), { locale: "de", formatLocale: "de-DE" })).toBe(
+			"0 von 3 übertragen, Im Versand: 1, In Prüfung: 1, Wartend: 1",
+		);
+	});
+
 	it("builds its tree, a folder summing what it holds, failures first", () => {
 		const tree = buildTree([
 			dir(0, "photos", "placed"),

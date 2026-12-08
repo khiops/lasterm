@@ -379,10 +379,18 @@ describe("panes closing, and the connection coming back", () => {
 		const transfers = useTransfersStore();
 		transfers.noteChannelsInTabs(new Set([C1, C2]));
 		await startPhotos();
-		const show = vi.spyOn(useToastStore(), "show");
+		const toasts = useToastStore();
+		const show = vi.spyOn(toasts, "show");
 		transfers.noteChannelsInTabs(new Set());
 		expect(show).toHaveBeenCalledTimes(1);
-		expect(show.mock.calls[0]?.[1]).toBe("1 upload continues in Transfers");
+		expect(toasts.messages[0]?.text).toBe("1 upload continues in Transfers");
+		const notice = toasts.messages[0]!;
+		await useDisplayLanguageStore().choose("fr");
+		expect(toasts.messages[0]).toMatchObject({
+			id: notice.id,
+			text: "1 envoi se poursuit dans Transferts",
+			action: { label: "Afficher", run: notice.action?.run },
+		});
 		expect(transfers.uploads).toHaveLength(1);
 		expect(transfers.originOf({ channelId: C1 })).toBe("pane closed");
 		expect(socket.sent.some((msg) => msg.type === "TRANSFER_CANCEL")).toBe(false);
@@ -776,7 +784,7 @@ describe("resuming after a crash or a restart", () => {
 				resume: null,
 			}),
 		]);
-		expect(show.mock.calls.map((call) => call[1])).toEqual([
+		expect(useToastStore().messages.map((notice) => notice.text)).toEqual([
 			"1 upload was interrupted: resume it in Transfers",
 		]);
 		await started({ id: T1 });

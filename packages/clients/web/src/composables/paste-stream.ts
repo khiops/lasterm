@@ -7,6 +7,10 @@ import {
 	type PasteMessage,
 	type ProtocolMessage,
 } from "@lasterm/shared";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { formatCount, message } from "../i18n/messages.js";
+import { pasteStreamMessages as copy } from "../i18n/paste-stream-messages.js";
+import type { useToastStore } from "../stores/toast.js";
 import { formatSize } from "../utils/files-panel.js";
 
 /**
@@ -27,11 +31,6 @@ export function pasteInProgress(channelId: string | null): PasteStream | null {
 	return channelId === null ? null : (inProgress.get(channelId) ?? null);
 }
 
-/** A byte count in full, for a paste's outcome: exact, or a lower bound said as one. */
-function bytes(count: number): string {
-	return `${count.toLocaleString("en-US")} bytes`;
-}
-
 /** How long a paste goes before its progress shows. */
 export const PASTE_PROGRESS_DELAY_MS = 1000;
 
@@ -43,16 +42,8 @@ export interface PasteStreamDeps {
 	connected(): boolean;
 	/** The pane may send input (socket up, write lock held). */
 	canSend(): boolean;
-	toast: {
-		show(
-			level: "error" | "warning" | "info",
-			text: string,
-			durationMs?: number | null,
-			action?: { label: string; run: () => void },
-		): number;
-		update(id: number, text: string): void;
-		dismiss(id: number): void;
-	};
+	toast: Pick<ReturnType<typeof useToastStore>, "show" | "update" | "dismiss">;
+	display(): { locale: string; formatLocale: string };
 	/** Send `data` as INPUT, as `onData` does. */
 	sendInput(data: string): void;
 }
@@ -114,8 +105,8 @@ export class PasteStream {
 		paste.progressTimer = setTimeout(() => {
 			paste.progressTimer = null;
 			if (this.paste !== paste) return;
-			paste.progressToast = this.deps.toast.show("info", this.progressText(paste), null, {
-				label: "Cancel",
+			paste.progressToast = this.deps.toast.show("info", () => this.progressText(paste), null, {
+				label: () => message(this.deps.display().locale, dialogActions.cancel),
 				run: () => this.cancelByUser(),
 			});
 		}, PASTE_PROGRESS_DELAY_MS);
@@ -154,7 +145,7 @@ export class PasteStream {
 			return;
 		}
 		if (paste.progressToast !== null) {
-			this.deps.toast.update(paste.progressToast, this.progressText(paste));
+			this.deps.toast.update(paste.progressToast, () => this.progressText(paste));
 		}
 		this.pump(paste);
 	}
@@ -166,12 +157,7 @@ export class PasteStream {
 		this.finish(paste);
 		// Typed for this terminal, still shown: it goes, unless its agent is gone.
 		if (msg.reason !== "agent_lost") this.release(paste.held);
-		const reached =
-			msg.written === undefined ? `at least ${bytes(paste.ackedBytes)}` : bytes(msg.written);
-		this.deps.toast.show(
-			"error",
-			`Paste interrupted: ${reached} of ${bytes(paste.total)} reached the terminal.`,
-		);
+		this.deps.toast.show("error", this.outcomeText("interrupted", paste, msg.written));
 	}
 
 	/** The toast's Cancel, or a Ctrl+C typed meanwhile (`after`). */
@@ -181,10 +167,7 @@ export class PasteStream {
 		this.finish(paste);
 		this.sendCancel(paste);
 		this.release([...paste.held, ...after]);
-		this.deps.toast.show(
-			"info",
-			`Paste cancelled: at least ${bytes(paste.ackedBytes)} of ${bytes(paste.total)} reached the terminal.`,
-		);
+		this.deps.toast.show("info", this.outcomeText("cancelled", paste));
 	}
 
 	/**
@@ -197,10 +180,7 @@ export class PasteStream {
 		if (paste === null) return;
 		this.finish(paste);
 		if (this.deps.connected()) this.sendCancel(paste);
-		this.deps.toast.show(
-			"error",
-			`Paste interrupted: at least ${bytes(paste.ackedBytes)} of ${bytes(paste.total)} reached the terminal.`,
-		);
+		this.deps.toast.show("error", this.outcomeText("interrupted", paste));
 	}
 
 	private pump(paste: Paste): void {
@@ -252,7 +232,27 @@ export class PasteStream {
 	}
 
 	private progressText(paste: Paste): string {
+		const { locale, formatLocale } = this.deps.display();
 		const percent = paste.total === 0 ? 100 : Math.floor((paste.ackedBytes * 100) / paste.total);
-		return `Pasting ${formatSize(paste.ackedBytes)} of ${formatSize(paste.total)} (${percent} %)`;
+		return message(locale, copy.progress, {
+			sent: formatSize(paste.ackedBytes, formatLocale),
+			total: formatSize(paste.total, formatLocale),
+			percent: formatCount(formatLocale, percent),
+		});
+	}
+
+	private outcomeText(
+		outcome: "interrupted" | "cancelled",
+		paste: Paste,
+		written?: number,
+	): string {
+		const { locale, formatLocale } = this.deps.display();
+		const bytes = (count: number) =>
+			message(locale, copy.bytes, { count: formatCount(formatLocale, count) });
+		const received =
+			written === undefined
+				? message(locale, copy.minimum, { received: bytes(paste.ackedBytes) })
+				: bytes(written);
+		return message(locale, copy[outcome], { received, total: bytes(paste.total) });
 	}
 }

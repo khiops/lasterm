@@ -337,6 +337,7 @@ pub(super) fn save_display_language<R: tauri::Runtime>(
         )
     })?;
     if matches!(reply.outcome, Outcome::Saved) {
+        super::store_updates::sync_locale(&app);
         super::sync_uploads_tray(&app);
     }
     Ok(reply)

@@ -180,6 +180,16 @@ describe("the keyboard shortcuts overlay", () => {
 		expect(el(".shortcuts-keys").textContent).toContain("ouvrir");
 	});
 
+	it("finds German shortcuts using the terms displayed beside their keys", async () => {
+		await useDisplayLanguageStore(pinia).choose("de");
+		await openOverlay();
+		expect(el(".shortcuts-dialog").textContent).toContain("→ oder Enter");
+		await search("menü → oder Enter");
+		expect(el(".shortcuts-dialog").textContent).toContain("→ oder Enter");
+		await search("f6 außerhalb eines terminals");
+		expect(listedIds()).toContain("zone.next");
+	});
+
 	it("starts again from the whole list each time it opens", async () => {
 		await openOverlay();
 		await search("split");

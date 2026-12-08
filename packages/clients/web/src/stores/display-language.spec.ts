@@ -31,6 +31,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	document.documentElement.lang = "en";
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
 
@@ -105,6 +106,40 @@ describe("display language", () => {
 		const reloaded = useDisplayLanguageStore(createPinia());
 		await reloaded.initialize();
 		expect(reloaded.preference).toBe("fr");
+	});
+
+	it("recovers an unanswered startup read and keeps a subsequent confirmed selection", async () => {
+		vi.useFakeTimers();
+		mock.desktop = true;
+		let finishFirstRead: (state: typeof french) => void = () => {};
+		mock.invoke
+			.mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishFirstRead = resolve;
+				}),
+			)
+			.mockResolvedValueOnce(french)
+			.mockResolvedValueOnce({ state: { ...original, revision: 2 }, status: "saved" });
+		const language = useDisplayLanguageStore(createPinia());
+		const startup = language.initialize();
+		await vi.dynamicImportSettled();
+		await vi.advanceTimersByTimeAsync(2500);
+		await startup;
+		await language.choose("ja");
+		expect(mock.invoke.mock.calls.map(([command]) => command)).toEqual(["get_display_language"]);
+
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(language.preference).toBe("fr");
+		await language.choose("system");
+		finishFirstRead(french);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(language.preference).toBe("system");
+		expect(document.documentElement.lang).toBe("ja");
+		expect(mock.invoke.mock.calls).toEqual([
+			["get_display_language", undefined],
+			["get_display_language", undefined],
+			["save_display_language", { selection: { document: 1, revision: 1, preference: "system" } }],
+		]);
 	});
 
 	it("shows only the confirmed language when a desktop write is pending or refused", async () => {

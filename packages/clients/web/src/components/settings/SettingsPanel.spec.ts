@@ -95,6 +95,8 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	document.body.replaceChildren();
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	document.documentElement.removeAttribute("style");
 	document.documentElement.lang = "en";
@@ -141,6 +143,41 @@ describe("Settings: opening and closing", () => {
 });
 
 describe("Settings: the display language", () => {
+	it("waits for the saved desktop language when the first reply arrives after startup", async () => {
+		vi.useFakeTimers();
+		const saved = {
+			document: 2,
+			revision: 1,
+			preference: "fr",
+			locale: "fr",
+			formatLocale: "fr-FR",
+		};
+		const invoke = vi
+			.fn()
+			.mockImplementationOnce(
+				() => new Promise((resolve) => setTimeout(() => resolve(saved), 2501)),
+			);
+		vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+		const startup = useDisplayLanguageStore(pinia).initialize();
+		await vi.dynamicImportSettled();
+		await vi.advanceTimersByTimeAsync(2500);
+		await startup;
+		mountPanel({ category: "appearance" });
+		await open();
+		expect(document.querySelector("#display-language")).toBeNull();
+		expect(el(".language-feedback").textContent?.trim()).toBe(
+			"Waiting for the desktop to confirm the language.",
+		);
+
+		await vi.advanceTimersByTimeAsync(1);
+		const selector = el("#display-language") as HTMLSelectElement;
+		expect(selector.disabled).toBe(false);
+		expect(selector.value).toBe("fr");
+		expect(el(".settings-panel").getAttribute("aria-label")).toBe("Paramètres");
+		expect(document.documentElement.lang).toBe("fr");
+		expect(invoke.mock.calls.map(([command]) => command)).toEqual(["get_display_language"]);
+	});
+
 	it("changes the existing settings content while the local preference is available during hub loading", async () => {
 		const { settingsStore } = mountPanel({ category: "appearance" });
 		settingsStore.loading = true;

@@ -31,7 +31,7 @@ export interface PaletteItem {
 	/** Opaque payload used by execute() */
 	payload?: unknown;
 	/** A host's heading in the rail — "Local", its group, "Ungrouped" — which the list shows it under (#625). */
-	section?: string;
+	section?: { id: string; name: string };
 }
 
 /** How a chosen item is acted on: Shift+Enter on a host only switches to it (#625). */
@@ -110,10 +110,15 @@ export function paletteRows(
 			!inRecent &&
 			item.type === "host" &&
 			item.section !== undefined &&
-			item.section !== section
+			item.section.id !== section
 		) {
-			rows.push({ kind: "heading", key: `section:${index}`, label: item.section, sub: true });
-			section = item.section;
+			rows.push({
+				kind: "heading",
+				key: `section:${item.section.id}`,
+				label: item.section.name,
+				sub: true,
+			});
+			section = item.section.id;
 		}
 		rows.push({ kind: "item", key: item.id, item, index });
 	});
@@ -238,7 +243,7 @@ export function useCommandPalette() {
 					const desc = h.type === "ssh" ? formatConnectionString(h) : t(copy.local);
 					const hostIcon = h.iconType === "emoji" && h.iconValue ? h.iconValue : "🖥";
 					const hostIconUrl = h.iconType === "image" && h.iconValue ? h.iconValue : undefined;
-					const section = hostRows.railSectionName.value.get(h.id);
+					const section = hostRows.railSection.value.get(h.id);
 					scored.push({
 						item: {
 							id: `host:${h.id}`,

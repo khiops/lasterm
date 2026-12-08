@@ -5351,6 +5351,13 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 		expect(useToastStore().messages[0]?.action?.label).toBe("Cancel");
 		for (let seq = 0; seq < 16; seq++) ack(seq);
 		expect(toasts()).toEqual(["Pasting 512 KB of 1 MB (50 %)"]);
+		const progress = useToastStore().messages[0]!;
+		await useDisplayLanguageStore().choose("fr");
+		expect(toasts()).toEqual(["Collage de 512 KB sur 1 MB (50 %)"]);
+		expect(useToastStore().messages[0]).toMatchObject({
+			id: progress.id,
+			action: { label: "Annuler", run: progress.action?.run },
+		});
 
 		vi.advanceTimersByTime(10_000);
 		expect(toasts()).toHaveLength(1);

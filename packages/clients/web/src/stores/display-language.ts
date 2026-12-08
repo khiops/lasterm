@@ -66,12 +66,16 @@ export function resolveDisplayLanguage(preference: string, preferred: readonly s
 	return { locale: ENGLISH, formatLocale: ENGLISH };
 }
 
-async function nativeCommand<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function invokeNative<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 	const { invoke } = await import("@tauri-apps/api/core");
+	return invoke<T>(command, args);
+}
+
+async function withIpcTimeout<T>(request: Promise<T>): Promise<T> {
 	let timeout: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
-			invoke<T>(command, args),
+			request,
 			new Promise<never>((_, reject) => {
 				timeout = setTimeout(
 					() => reject(new Error("Display language IPC timed out")),
@@ -104,7 +108,7 @@ function isNativeState(state: NativeState): boolean {
 }
 
 export const useDisplayLanguageStore = defineStore("display-language", () => {
-	const preference = ref(SYSTEM_LANGUAGE);
+	const preference = ref<string | null>(isTauriRuntime() ? null : SYSTEM_LANGUAGE);
 	const active = ref<Language>({ locale: ENGLISH, formatLocale: ENGLISH });
 	const pending = ref(false);
 	const feedback = ref<"saveFailed" | "connectionLost" | null>(null);
@@ -132,8 +136,22 @@ export const useDisplayLanguageStore = defineStore("display-language", () => {
 		apply(state.preference, { locale: state.locale, formatLocale: state.formatLocale });
 	}
 
-	async function readNative(): Promise<void> {
-		applyNative(await nativeCommand<NativeState>("get_display_language"));
+	function readNative(): Promise<void> {
+		// The deadline bounds the wait, while a late reply can still confirm the language.
+		return withIpcTimeout(invokeNative<NativeState>("get_display_language").then(applyNative));
+	}
+
+	async function retryNativeRead(): Promise<void> {
+		for (;;) {
+			await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+			if (lastNativeState) return;
+			try {
+				await readNative();
+				return;
+			} catch {
+				// Keep the selector unavailable until a read confirms the native preference.
+			}
+		}
 	}
 
 	async function initialize(): Promise<void> {
@@ -145,32 +163,27 @@ export const useDisplayLanguageStore = defineStore("display-language", () => {
 		try {
 			await readNative();
 		} catch {
-			apply(SYSTEM_LANGUAGE, { locale: ENGLISH, formatLocale: ENGLISH });
-			window.addEventListener("focus", function restoreLanguage() {
-				// A failed startup read has no authority to overwrite the native preference.
-				if (pending.value) return;
-				void readNative().then(
-					() => window.removeEventListener("focus", restoreLanguage),
-					() => {},
-				);
-			});
+			void retryNativeRead();
 		}
 	}
 
 	async function chooseNative(choice: string): Promise<void> {
-		if (!lastNativeState) await readNative();
 		if (!lastNativeState) throw new Error("No native display language state");
 		const { document, revision } = lastNativeState;
 		const selection: Selection = { document, revision, preference: choice };
 		let result: SaveReply;
 		try {
-			result = await nativeCommand<SaveReply>("save_display_language", { selection });
+			result = await withIpcTimeout(
+				invokeNative<SaveReply>("save_display_language", { selection }),
+			);
 		} catch {
 			feedback.value = "connectionLost";
 			// Reconciliation observes or retires this operation. It never saves it again.
 			for (;;) {
 				try {
-					result = await nativeCommand<SaveReply>("reconcile_display_language", { selection });
+					result = await withIpcTimeout(
+						invokeNative<SaveReply>("reconcile_display_language", { selection }),
+					);
 					break;
 				} catch {
 					await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
@@ -182,7 +195,13 @@ export const useDisplayLanguageStore = defineStore("display-language", () => {
 	}
 
 	async function choose(choice: string): Promise<void> {
-		if (!isPreference(choice) || pending.value || choice === preference.value) return;
+		if (
+			!isPreference(choice) ||
+			preference.value === null ||
+			pending.value ||
+			choice === preference.value
+		)
+			return;
 		pending.value = true;
 		feedback.value = null;
 		try {

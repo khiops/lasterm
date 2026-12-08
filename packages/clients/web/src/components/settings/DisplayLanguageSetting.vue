@@ -1,6 +1,7 @@
 <template>
 	<SettingRow :label="copy(settingsMessages.language)" scope="global" :is-overridden="false">
 		<SettingControl
+			v-if="language.preference !== null"
 			control-id="display-language"
 			type="select"
 			:options="options"
@@ -10,8 +11,8 @@
 			@update:model-value="choose"
 		/>
 	</SettingRow>
-	<p v-if="language.feedback" class="language-feedback" role="status">
-		{{ copy(settingsMessages[language.feedback]) }}
+	<p v-if="language.preference === null || language.feedback" class="language-feedback" role="status">
+		{{ copy(settingsMessages[language.feedback ?? 'connectionLost']) }}
 	</p>
 </template>
 

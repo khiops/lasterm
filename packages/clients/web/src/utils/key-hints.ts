@@ -35,8 +35,9 @@ export interface KeyHint {
 }
 
 /** A hint line as it reads: "↑↓ categories · → or Enter open · Esc close". */
-export function keyHintText(hints: readonly KeyHint[]): string {
-	return hints.map((hint) => `${hint.keys.join(" or ")} ${hint.does}`).join(" · ");
+export function keyHintText(hints: readonly KeyHint[], locale = "en-US"): string {
+	const separator = ` ${message(locale, shortcutMessages.or)} `;
+	return hints.map((hint) => `${hint.keys.join(separator)} ${hint.does}`).join(" · ");
 }
 
 /** Whether the strip shows at all: `[keyboard] key_hints`, on unless turned off. */
@@ -317,11 +318,13 @@ export function localizedShortcutGroups(locale: string): readonly ShortcutGroup[
 }
 
 /** What a row is found by: its group, its name, and its keys as they read. */
-function searchTextOf(group: ShortcutGroup, row: ShortcutRow): string {
+function searchTextOf(group: ShortcutGroup, row: ShortcutRow, locale: string): string {
 	const keys =
 		row.kind === "chord"
-			? [row.chord.join("+"), row.outsideTerminal?.join("+") ?? ""].join(" ")
-			: keyHintText(row.hints);
+			? row.outsideTerminal === null
+				? row.chord.join("+")
+				: `${row.chord.join("+")} ${row.outsideTerminal.join("+")} ${message(locale, shortcutMessages.outside)}`
+			: keyHintText(row.hints, locale);
 	return `${group.name} ${row.name} ${keys}`.toLowerCase();
 }
 
@@ -343,6 +346,7 @@ export function offeredShortcutGroups(groups: readonly ShortcutGroup[]): readonl
 export function filterShortcutGroups(
 	groups: readonly ShortcutGroup[],
 	query: string,
+	locale = "en-US",
 ): readonly ShortcutGroup[] {
 	const words = query
 		.toLowerCase()
@@ -353,7 +357,7 @@ export function filterShortcutGroups(
 		.map((group) => ({
 			name: group.name,
 			rows: group.rows.filter((row) => {
-				const text = searchTextOf(group, row);
+				const text = searchTextOf(group, row, locale);
 				return words.every((word) => text.includes(word));
 			}),
 		}))

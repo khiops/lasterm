@@ -26,12 +26,13 @@ import {
 } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import {
 	transferErrorMessages as copy,
 	transferItemError,
 	transferRemoteError,
 } from "../i18n/transfer-error-messages.js";
+import { transferToastMessages } from "../i18n/transfer-toast-messages.js";
 import type { IWsClient } from "../services/ws-client.js";
 import {
 	type DesktopBridge,
@@ -262,6 +263,21 @@ const SLOW_COUNT_MS = 400;
 
 export const useTransfersStore = defineStore("transfers", () => {
 	const language = useDisplayLanguageStore();
+
+	function countedNotice(
+		count: number,
+		one: LocalizedMessage,
+		many: LocalizedMessage,
+		values: Record<string, string> = {},
+	): string {
+		const locale = language.locale;
+		return message(locale, isSingular(locale, count) ? one : many, {
+			...values,
+			count: formatCount(language.formatLocale, count),
+		});
+	}
+
+	const showTransfersLabel = () => message(language.locale, copy.show);
 	let ws: IWsClient | null = null;
 	let handles: HandleStore | null = null;
 	let put: (
@@ -522,11 +538,20 @@ export const useTransfersStore = defineStore("transfers", () => {
 		}
 		// Said when the panel is closed: open, the row says it.
 		if (record.sender && left === 0 && !useFilesPanelStore().shown) {
+			const count = states.placed ?? 0;
+			const host = hostLabelOf(record.hostId);
+			const directory = record.dir;
 			useToastStore().show(
 				"info",
-				`Uploaded ${plural(states.placed ?? 0, "file")} to ${hostLabelOf(record.hostId)} › ${record.dir}`,
+				() =>
+					countedNotice(
+						count,
+						transferToastMessages.uploadedOne,
+						transferToastMessages.uploadedMany,
+						{ host, directory },
+					),
 				6_000,
-				{ label: "Show", run: () => showTransfers(record.channelId) },
+				{ label: showTransfersLabel, run: () => showTransfers(record.channelId) },
 			);
 		}
 	}
@@ -594,9 +619,14 @@ export const useTransfersStore = defineStore("transfers", () => {
 			interruptedSaid = true;
 			useToastStore().show(
 				"info",
-				`${plural(ours, "upload")} ${ours === 1 ? "was" : "were"} interrupted: resume ${ours === 1 ? "it" : "them"} in Transfers`,
+				() =>
+					countedNotice(
+						ours,
+						transferToastMessages.interruptedOne,
+						transferToastMessages.interruptedMany,
+					),
 				8_000,
-				{ label: "Show", run: () => showTransfers(null) },
+				{ label: showTransfersLabel, run: () => showTransfers(null) },
 			);
 		}
 		if (entries !== undefined || useConfigStore().fileTransferEnabled) void forgetStaleHandles();
@@ -906,10 +936,15 @@ export const useTransfersStore = defineStore("transfers", () => {
 		const channelId = running[0]?.channelId ?? null;
 		useToastStore().show(
 			"info",
-			`${plural(running.length, "upload")} continue${running.length === 1 ? "s" : ""} in Transfers`,
+			() =>
+				countedNotice(
+					running.length,
+					transferToastMessages.continuesOne,
+					transferToastMessages.continuesMany,
+				),
 			6_000,
 			{
-				label: "Show",
+				label: showTransfersLabel,
 				run: () => showTransfers(channelId),
 			},
 		);

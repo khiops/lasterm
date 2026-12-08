@@ -1,7 +1,7 @@
 import { downloadRename } from "@lasterm/shared";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { downloadErrorMessages as copy } from "../i18n/download-error-messages.js";
-import { message } from "../i18n/messages.js";
+import { formatCount, message } from "../i18n/messages.js";
 import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -69,11 +69,17 @@ function contentPath(channelId: string, query: string): string {
 }
 
 /** "1.2 MB", "340 KB": a size as the progress line says it. */
-function sizeText(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+function sizeText(bytes: number, locale: string): string {
+	if (bytes < 1024) return `${formatCount(locale, bytes)} B`;
+	if (bytes < 1024 * 1024) return `${formatCount(locale, Math.round(bytes / 1024))} KB`;
+	const fraction = new Intl.NumberFormat(locale, {
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1,
+	});
+	const megabytes = bytes / (1024 * 1024);
+	return megabytes < 1024
+		? `${fraction.format(megabytes)} MB`
+		: `${fraction.format(megabytes / 1024)} GB`;
 }
 
 /**
@@ -184,8 +190,8 @@ async function downloadOnDesktop(
 		void bridge.invoke(CANCEL_COMMAND, { downloadId, itemId }).catch(() => {});
 	};
 	const progressTitle = () => message(language.locale, copy.downloading, { name: target.name });
-	const toast = toasts.show("info", progressTitle(), null, {
-		label: message(language.locale, dialogActions.cancel),
+	const toast = toasts.show("info", progressTitle, null, {
+		label: () => message(language.locale, dialogActions.cancel),
 		run: cancel,
 	});
 	const mine = (payload: unknown): payload is Record<string, unknown> =>
@@ -201,11 +207,10 @@ async function downloadOnDesktop(
 				if (!mine(payload)) return;
 				const written = Number(payload.written);
 				const total = typeof payload.total === "number" ? payload.total : null;
-				toasts.update(
-					toast,
+				toasts.update(toast, () =>
 					total !== null && total > 0
-						? `${progressTitle()} · ${Math.floor((written / total) * 100)} %`
-						: `${progressTitle()} · ${sizeText(written)}`,
+						? `${progressTitle()} · ${formatCount(language.formatLocale, Math.floor((written / total) * 100))} %`
+						: `${progressTitle()} · ${sizeText(written, language.formatLocale)}`,
 				);
 			}),
 		);
@@ -216,15 +221,16 @@ async function downloadOnDesktop(
 				toasts.dismiss(toast);
 				if (payload.outcome === "done") {
 					const saved = typeof payload.final_name === "string" ? payload.final_name : target.name;
-					const savedText =
-						typeof payload.kept_partial === "string"
+					const partial = payload.kept_partial;
+					const savedText = () =>
+						typeof partial === "string"
 							? message(language.locale, copy.savedWithPartial, {
 									name: saved,
-									partial: payload.kept_partial,
+									partial,
 								})
 							: message(language.locale, copy.saved, { name: saved });
 					toasts.show("info", savedText, 8000, {
-						label: message(language.locale, copy.reveal),
+						label: () => message(language.locale, copy.reveal),
 						run: () => {
 							void bridge
 								.invoke(REVEAL_COMMAND, { rootId: target.root_id, relPath: saved })
@@ -276,7 +282,8 @@ async function downloadOnDesktop(
 	} catch (error) {
 		stop();
 		toasts.dismiss(toast);
-		return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+		const detail = error instanceof Error ? error.message : String(error);
+		return failure(() => message(language.locale, copy.start, { detail }));
 	}
 	// A Cancel before the shell held the job found nothing to stop: ask again now.
 	if (cancelled) cancel();

@@ -1375,6 +1375,13 @@ impl UpdateService {
     }
 }
 
+/// Refreshes the published copy after a display-language save.
+pub(crate) fn sync_locale<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(UpdateService::Eligible(core)) = app.try_state::<UpdateService>().as_deref() {
+        lock(core).publish();
+    }
+}
+
 fn lock(core: &Mutex<Core>) -> std::sync::MutexGuard<'_, Core> {
     core.lock().expect("store update core lock poisoned")
 }
@@ -3549,6 +3556,8 @@ mod tests {
 
     #[test]
     fn localized_native_store_failures_follow_the_display_language() {
+        use crate::display_language::{save_display_language, DisplayLanguage};
+
         let fixture = Fixture::with(
             RecordingStore::default(),
             RecordingOpener {
@@ -3556,31 +3565,43 @@ mod tests {
                 ..RecordingOpener::default()
             },
         );
-        let locale = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let current_locale = locale.clone();
+        let preference = fixture.path.with_file_name("display-language.json");
+        let app = tauri::test::mock_builder()
+            .manage(DisplayLanguage::load(Some(preference)))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let save_language = |revision, preference| {
+            let selection = serde_json::from_value(serde_json::json!({
+                "document": 0, "revision": revision, "preference": preference,
+            }))
+            .unwrap();
+            let reply =
+                save_display_language(app.state(), app.handle().clone(), selection).unwrap();
+            assert_eq!(serde_json::to_value(reply).unwrap()["status"], "saved");
+        };
+        save_language(0, "en-US");
+
+        let locale_app = app.handle().clone();
         let mut parts = fixture.parts();
-        parts.locale = Box::new(move || {
-            if current_locale.load(Ordering::SeqCst) {
-                "fr"
-            } else {
-                messages::ENGLISH
-            }
-        });
+        parts.locale = Box::new(move || crate::native_locale(&locale_app));
         let core = Core::create(parts);
+        app.manage(UpdateService::Eligible(core.clone()));
         check(&fixture, &core, QueryOutcome::Failed("0x80004005".into()));
-        let original = lock(&core).current();
+        let original = fixture.last_state();
         assert_eq!(
             original.check_error.as_deref(),
             Some("The Microsoft Store could not answer (0x80004005)")
         );
 
-        locale.store(true, Ordering::SeqCst);
-        let localized = lock(&core).current();
+        save_language(1, "fr");
         assert_eq!(
-            localized.check_error.as_deref(),
-            Some("Le Microsoft Store n’a pas pu répondre (0x80004005)")
+            fixture.last_state(),
+            UpdateState {
+                seq: original.seq + 1,
+                check_error: Some("Le Microsoft Store n’a pas pu répondre (0x80004005)".into()),
+                ..original
+            }
         );
-        assert_eq!(localized.check_failed_at, original.check_failed_at);
         assert_eq!(fixture.store.queries(), 1);
         assert_eq!(
             open_page(&core),

@@ -53,6 +53,7 @@ const known: Readonly<Record<string, LocalizedMessage>> = {
 	[ErrorCode.TERMINALS_SHOWN_ENDED]: copy.agentHasOtherTerminals,
 	[ErrorCode.AGENT_INVENTORY_UNKNOWN]: copy.agentInventoryUnknown,
 	[ErrorCode.SSH_PORTS_ROUTE_CHANGED]: copy.sshPortsRouteChanged,
+	SSH_PORT_CLAIMED: copy.sshPortClaimed,
 	SPAWN_TIMEOUT: copy.spawnTimeout,
 	ATTACH_TIMEOUT: copy.attachTimeout,
 	AUTH_PROMPT_TIMEOUT: copy.promptTimeout,

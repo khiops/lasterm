@@ -104,6 +104,7 @@ import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { topModalDialog } from "../utils/focusable.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
+import { type RuntimeDiagnostic, runtimeDiagnostic, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
 
 const props = defineProps<{
 	hostId: string;
@@ -128,10 +129,13 @@ const rules = ref<SshPortView[]>([]);
 const results = ref<Record<string, SshPortTestResult>>({});
 const loading = ref(true);
 const busy = ref(false);
-const error = ref<{ key: "updateFailed" | "copyFailed"; detail?: string } | null>(null);
+const error = ref<{ key: "updateFailed" | "copyFailed"; diagnostic?: RuntimeDiagnostic } | null>(null);
 const errorText = computed(() => {
 	const failure = error.value;
-	return failure ? failure.detail ?? text(copyMessages[failure.key]) : "";
+	if (!failure) return "";
+	return failure.diagnostic
+		? runtimeErrorText(language.locale, failure.diagnostic, copyMessages[failure.key])
+		: text(copyMessages[failure.key]);
 });
 const remoteAddress = ref<HTMLInputElement | null>(null);
 const draft = ref<{
@@ -176,8 +180,8 @@ function request(suffix = "", method = "GET", data?: Partial<SshPortInput>): Pro
 
 async function check(response: Response): Promise<Response> {
 	if (response.ok) return response;
-	const body: { error?: { message?: string } } = await response.json().catch(() => ({}));
-	throw new Error(body.error?.message ?? "");
+	const body: { error?: { code?: string; message?: string } } = await response.json().catch(() => ({}));
+	throw runtimeException(body.error?.code ?? "", body.error?.message ?? "");
 }
 
 async function refresh(): Promise<void> {
@@ -227,10 +231,7 @@ function endpoint(rule: SshPortView): string {
 }
 
 function showError(reason: unknown): void {
-	error.value = {
-		key: "updateFailed",
-		...(reason instanceof Error && reason.message && { detail: reason.message }),
-	};
+	error.value = { key: "updateFailed", diagnostic: runtimeDiagnostic(reason) };
 }
 
 async function act(action: () => Promise<void>): Promise<void> {

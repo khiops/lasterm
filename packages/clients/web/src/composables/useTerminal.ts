@@ -11,6 +11,7 @@ import { Terminal } from "@xterm/xterm";
 import { computed, type MaybeRefOrGetter, type Ref, ref, shallowRef, toValue, watch } from "vue";
 import type { IWsClient } from "../services/ws-client.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
 import { pasteFirstLines, pasteLineCount, pasteWarningAsks } from "../utils/paste-confirm.js";
@@ -295,6 +296,7 @@ export function useTerminal(
 		send: (msg) => wsClient.send(msg),
 		connected: () => wsClient.isConnected,
 		canSend: () => Boolean(channelId && wsClient.isConnected && canWrite.value),
+		display: () => useDisplayLanguageStore(),
 		toast: {
 			show: (level, text, durationMs, action) =>
 				useToastStore().show(level, text, durationMs, action),

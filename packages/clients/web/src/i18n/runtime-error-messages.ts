@@ -433,6 +433,15 @@ export const runtimeErrorMessages = {
 		"无法保存始终执行此操作的选择。",
 		"この操作を常に行う設定を保存できませんでした。",
 	],
+	sshPortClaimed: [
+		"This local port is already reserved by an SSH forward.",
+		"Ce port local est déjà réservé par une redirection SSH.",
+		"Este puerto local ya está reservado por una redirección SSH.",
+		"Dieser lokale Port ist bereits durch eine SSH-Weiterleitung belegt.",
+		"Esta porta local já está reservada por um redirecionamento SSH.",
+		"此本地端口已被 SSH 转发占用。",
+		"このローカルポートは既に SSH 転送で使用されています。",
+	],
 	copyFailed: [
 		"Could not copy the terminal selection.",
 		"Impossible de copier la sélection du terminal.",

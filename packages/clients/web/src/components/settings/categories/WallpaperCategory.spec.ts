@@ -113,7 +113,9 @@ describe("wallpaper thumbnails on the desktop (#194)", () => {
 
 		// Choose a browser-local language; the desktop fixture deliberately provides no preference IPC.
 		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
-		await useDisplayLanguageStore().choose("fr");
+		const language = useDisplayLanguageStore();
+		await language.initialize();
+		await language.choose("fr");
 		await settle();
 
 		expect(root.querySelector(".wallpaper-thumb img")).toBe(image);

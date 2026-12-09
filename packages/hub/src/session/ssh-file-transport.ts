@@ -309,11 +309,25 @@ export function execWithStdin(
 	input: () => Readable,
 	stallMs: number = EXEC_UPLOAD_STALL_MS,
 	what = "the upload",
+	signal?: AbortSignal,
 ): Promise<StdinExecResult> {
 	return new Promise((resolve, reject) => {
+		let cancel = () => reject(signal?.reason);
+		const onAbort = () => cancel();
+		if (signal?.aborted) {
+			onAbort();
+			return;
+		}
+		signal?.addEventListener("abort", onAbort, { once: true });
 		const onChannel = (err: Error | undefined, stream: ClientChannel): void => {
 			if (err) {
+				signal?.removeEventListener("abort", onAbort);
 				reject(err);
+				return;
+			}
+			if (signal?.aborted) {
+				stream.on("error", () => {});
+				stream.close();
 				return;
 			}
 			const stdout: Buffer[] = [];
@@ -325,6 +339,7 @@ export function execWithStdin(
 			const finish = (): void => {
 				settled = true;
 				clearTimeout(stall);
+				signal?.removeEventListener("abort", onAbort);
 				source.unpipe(stream);
 				source.destroy();
 			};
@@ -334,6 +349,10 @@ export function execWithStdin(
 				finish();
 				stream.close();
 				reject(error);
+			};
+			cancel = () => {
+				const reason = signal?.reason;
+				giveUp(reason instanceof Error ? reason : new Error("SSH upload was cancelled"));
 			};
 			const moved = (): void => {
 				if (settled) return;
@@ -374,6 +393,7 @@ export function execWithStdin(
 		try {
 			client.exec(command, onChannel);
 		} catch (error) {
+			signal?.removeEventListener("abort", onAbort);
 			reject(error);
 		}
 	});
@@ -387,9 +407,15 @@ export async function execWithFileOnStdin(
 	client: SshClient,
 	command: string,
 	localPath: string,
+	signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
-	const { stdout, stderr, exitCode } = await execWithStdin(client, command, () =>
-		createReadStream(localPath),
+	const { stdout, stderr, exitCode } = await execWithStdin(
+		client,
+		command,
+		() => createReadStream(localPath),
+		EXEC_UPLOAD_STALL_MS,
+		"the upload",
+		signal,
 	);
 	return { stdout: stdout.toString("utf8"), stderr, exitCode };
 }

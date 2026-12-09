@@ -2660,6 +2660,9 @@ the recorded direct Linux SSH endpoint. Each request receives its usual HTTP ack
 If the retry fails, each participating connected window receives one failure notification.
 The original terminal-open answer remains tied to its request. A connected host does not
 confirm recovery of an individual terminal until the inventory identifies it (#1297).
+The temporary Linux relay confirms absence only if it exits with status 3 after reporting
+both its start and no listener. Connect and Reconnect report `NO_AGENT_RUNNING` in that case.
+An incomplete absence report returns `DAEMON_UNREACHABLE`.
 
 #### SSH Config Import
 

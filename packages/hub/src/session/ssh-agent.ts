@@ -458,6 +458,7 @@ export class SshAgent extends AgentConnection {
 	migratingRemoteDaemon = false;
 	/** Present only on a connection through a temporary relay for a held daemon. */
 	assertStagedRelayCurrent?: () => void;
+	private interruptRelayStaging: ((error: Error) => void) | undefined;
 
 	get selectedDaemonRoute(): string | undefined {
 		return this.daemonSelection?.route;
@@ -658,7 +659,28 @@ export class SshAgent extends AgentConnection {
 				directory = await reserveRelayDirectory(client);
 				assertCurrent();
 				path = `${directory}/lasterm-agent`;
-				await stageTrustedRelay(client, reference, path, this.sftpSupport, assertCurrent);
+				const controller = new AbortController();
+				const interrupted = new Promise<never>((_, reject) => {
+					this.interruptRelayStaging = (error) => {
+						controller.abort(error);
+						reject(error);
+					};
+				});
+				try {
+					await Promise.race([
+						stageTrustedRelay(
+							client,
+							reference,
+							path,
+							this.sftpSupport,
+							assertCurrent,
+							controller.signal,
+						),
+						interrupted,
+					]);
+				} finally {
+					this.interruptRelayStaging = undefined;
+				}
 				assertCurrent();
 			} catch (error) {
 				throw new RelayFailed(
@@ -1290,8 +1312,14 @@ export class SshAgent extends AgentConnection {
 							helloTimeout = setTimeout(() => {
 								// Still a bound on reaching the agent at all, well past the
 								// daemon's own deadline so that its diagnosis comes first.
+								const error = new Error("The remote agent could not be reached");
+								if (this.interruptRelayStaging !== undefined) {
+									// Stop the upload without closing the connection its cleanup needs.
+									this.interruptRelayStaging(error);
+									return;
+								}
 								this.cleanup();
-								rejectOnce(new Error("The remote agent could not be reached"));
+								rejectOnce(error);
 							}, connectTimeoutMs ?? TRANSPORT_TIMEOUT_MS);
 						};
 						startTransportTimeout();

@@ -901,15 +901,22 @@ async function writeOverExec(
 	command: string,
 	remotePath: string,
 	os: HostOs,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const size = statSync(localPath).size;
-	const { stdout, stderr, exitCode } = await execWithFileOnStdin(client, command, localPath);
+	const { stdout, stderr, exitCode } = await execWithFileOnStdin(
+		client,
+		command,
+		localPath,
+		signal,
+	);
 	if (exitCode !== 0) throw exitFailure(exitCode, stderr);
 	const counted = /^\s*(\d+)\s*$/.exec(
 		(os === "windows" ? windowsReply(stdout) : posixReply(stdout)) ?? "",
 	)?.[1];
 	if (counted === undefined) throw new Error("the remote did not say how many bytes it wrote");
 	if (Number(counted) !== size) throw new Error(`${counted} of ${size} bytes arrived`);
+	signal?.throwIfAborted();
 	const localSha = getLocalSha256(localPath);
 	const hashed = await hashRemoteFile(client, remotePath, os);
 	if (!("sha256" in hashed)) {
@@ -1114,25 +1121,32 @@ export async function stageTrustedRelay(
 	remotePath: string,
 	sftp: SftpSupport | null,
 	assertCurrent: () => void,
+	signal: AbortSignal,
 ): Promise<void> {
 	const session = sftp?.offered === false ? null : await openSftp(client).catch(() => null);
+	const cancelSftp = () => session?.channel.end();
 	try {
 		assertCurrent();
+		signal.throwIfAborted();
 		if (session !== null) {
+			signal.addEventListener("abort", cancelSftp, { once: true });
 			await sftpFastPut(session, reference.path, remotePath);
 		} else {
 			const file = quotePosix(remotePath);
 			const command = posixReplyCommand(`umask 077; cat > ${file} && wc -c < ${file}`);
-			await writeOverExec(client, reference.path, command, remotePath, "linux");
+			await writeOverExec(client, reference.path, command, remotePath, "linux", signal);
 		}
 	} finally {
-		session?.channel.end();
+		signal.removeEventListener("abort", cancelSftp);
+		cancelSftp();
 	}
 	assertCurrent();
+	signal.throwIfAborted();
 	if ((await getRemoteSha256(client, remotePath, "linux")) !== reference.sha256) {
 		throw new Error("Lasterm could not verify the uploaded relay.");
 	}
 	assertCurrent();
+	signal.throwIfAborted();
 	const { exitCode } = await sshExec(client, `chmod 700 -- ${quotePosix(remotePath)}`);
 	if (exitCode !== 0) throw new Error("Lasterm could not make the verified relay executable.");
 }

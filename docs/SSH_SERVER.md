@@ -2,7 +2,22 @@
 
 What the hub needs from the sshd of a host it reaches, and what a hardened configuration can take
 away. A default OpenSSH or Win32-OpenSSH configuration has all of it. How the hub deploys and starts
-the agent is in [`SPEC.md` §3.5](SPEC.md).
+the agent is in [the architecture specification](SPEC.md#35-agent-binary-distribution).
+
+## Remote agent platforms
+
+| Remote OS | How the hub detects it | Agent availability |
+| --- | --- | --- |
+| Linux | `uname -sm` through the account's POSIX-compatible shell | GitHub Releases publish x64 and arm64 agents. |
+| macOS | `uname -sm` through the account's POSIX-compatible shell | The hub detects x64 and arm64. GitHub Releases carry no macOS agent. |
+| Windows | `PROCESSOR_ARCHITECTURE` through `cmd.exe`, or through an encoded PowerShell command when needed | GitHub Releases publish an x64 agent. The hub also detects arm64. |
+
+The hub runs these probes over SSH exec channels and reads their marked replies separately from
+shell startup output. On Windows, the scripts run in Windows PowerShell with profiles and interaction
+disabled. The account's outer shell can still load its own profile before handing off the command.
+The hub uses SFTP to transfer an agent where available, with an SSH exec fallback. After the agent
+starts, its protocol carries terminal operations over the connection.
+For a detected target with no release asset, provide a compatible agent in the hub's cache.
 
 ## The account
 

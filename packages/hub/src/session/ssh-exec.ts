@@ -91,9 +91,9 @@ export function onShellStartMeasured(
  * reply exceeding the combined stdout and stderr byte budget.
  *
  * The bound is `timeoutMs` plus the shell's start-up on this connection
- * (#749): the first command of a connection may take `SHELL_START_CEILING_MS`
- * more, and what it took, the shell's start-up and its own work, up to that
- * ceiling, is what every later command gets on top of its own bound. A host
+ * (#749): without a measurement a command may take `SHELL_START_CEILING_MS`
+ * more. After a response or timeout records a measurement, later commands get
+ * that time, up to that ceiling, on top of their own bound. A host
  * whose shell starts at once keeps its bounds as they were; one with a slow
  * profile gets the time it needs, measured rather than assumed, since nothing
  * says which shell the server runs.

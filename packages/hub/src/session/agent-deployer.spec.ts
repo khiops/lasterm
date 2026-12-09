@@ -67,6 +67,7 @@ interface ExecResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+	channelError?: string;
 	/** Override whether the mock shell includes the closing delimiter. */
 	frame?: "incomplete" | "complete";
 }
@@ -97,6 +98,10 @@ function makeMockClient(
 			}
 		}
 		const stream = new MockSshStream();
+		if (result.channelError !== undefined) {
+			cb(new Error(result.channelError), stream);
+			return;
+		}
 		cb(undefined, stream);
 		setImmediate(() => {
 			const stdout = posix === null ? result.stdout : posixFixtureOutput(result, prelude);
@@ -2752,23 +2757,58 @@ describe("probeSftp", () => {
 
 describe("deployAgentIfNeeded — agent already present", () => {
 	const existingPath = "/usr/local/bin/lasterm-agent";
+	const fallbackPath =
+		'test -x "$HOME/.local/bin/lasterm-agent" && echo "$HOME/.local/bin/lasterm-agent"';
 
 	it.each([
-		{ probe: "uname -sm", os: null, arch: null, expectedCalls: 1 },
-		{ probe: ECHO_ARCH, os: null, arch: null, expectedCalls: 2 },
-		{ probe: "which lasterm-agent", os: "linux", arch: "x64", expectedCalls: 1 },
-		{ probe: findAgentCommand(), os: "windows", arch: "x64", expectedCalls: 1 },
-		{ probe: `sha256sum '${existingPath}'`, os: "linux", arch: "x64", expectedCalls: 2 },
+		{ name: "uname", probe: "uname -sm", os: null, arch: null, expectedCalls: 1 },
+		{ name: "cmd architecture", probe: ECHO_ARCH, os: null, arch: null, expectedCalls: 2 },
 		{
+			name: "PowerShell architecture",
+			probe: POWERSHELL_ARCH,
+			os: null,
+			arch: null,
+			expectedCalls: 3,
+		},
+		{ name: "which", probe: "which lasterm-agent", os: "linux", arch: "x64", expectedCalls: 1 },
+		{
+			name: "POSIX fallback path",
+			probe: fallbackPath,
+			os: "linux",
+			arch: "x64",
+			expectedCalls: 2,
+		},
+		{
+			name: "Windows lookup",
+			probe: findAgentCommand(),
+			os: "windows",
+			arch: "x64",
+			expectedCalls: 1,
+		},
+		{
+			name: "checksum",
+			probe: `sha256sum '${existingPath}'`,
+			os: "linux",
+			arch: "x64",
+			expectedCalls: 2,
+		},
+		{
+			name: "Windows install location",
 			probe: windowsKnownFolderCommand("LocalApplicationData"),
 			os: "windows",
 			arch: "x64",
 			expectedCalls: 2,
 		},
-	] as const)("stops deploy after an oversized reply to probe $#", async (test) => {
+	] as const)("stops deploy after an oversized reply to $name", async (test) => {
 		writeCachedAgentBinary(test.os ?? "linux", "x64", "local-binary");
 		const client = makeMockClient({
-			"which lasterm-agent": { stdout: `${existingPath}\n`, stderr: "", exitCode: 0 },
+			"which lasterm-agent":
+				test.probe === fallbackPath
+					? { stdout: "", stderr: "", exitCode: 1 }
+					: { stdout: `${existingPath}\n`, stderr: "", exitCode: 0 },
+			...(test.probe === POWERSHELL_ARCH && {
+				[ECHO_ARCH]: { stdout: "%PROCESSOR_ARCHITECTURE%\n", stderr: "", exitCode: 0 },
+			}),
 			[test.probe]: { stdout: "", stderr: "d".repeat(16_777_217), exitCode: 0 },
 		});
 		const onAgentUpdated = vi.fn();
@@ -2785,6 +2825,21 @@ describe("deployAgentIfNeeded — agent already present", () => {
 		expect(client.exec).toHaveBeenCalledTimes(test.expectedCalls);
 		expect(client.sftp).not.toHaveBeenCalled();
 		expect(onAgentUpdated).not.toHaveBeenCalled();
+	});
+
+	it("still checks a fallback path after a channel refusal from which", async () => {
+		const agent = "/home/user/.local/bin/lasterm-agent";
+		const client = makeMockClient({
+			"which lasterm-agent": {
+				stdout: "",
+				stderr: "",
+				exitCode: 1,
+				channelError: "Channel refused",
+			},
+			[fallbackPath]: { stdout: `${agent}\n`, stderr: "", exitCode: 0 },
+		});
+		await expect(checkRemoteAgent(client, "linux")).resolves.toBe(agent);
+		expect(client.exec).toHaveBeenCalledTimes(2);
 	});
 
 	it("1. SHA256 match (local cache) → deployed: false, no upload", async () => {

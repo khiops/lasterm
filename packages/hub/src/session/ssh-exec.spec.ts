@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Client as SshClient } from "ssh2";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ExecFileBackend } from "../files/exec-files.js";
 import { SHELL_START_CEILING_MS, shellStartAllowance, sshExec } from "./ssh-exec.js";
 
 // ─── Mock SSH stream ──────────────────────────────────────────────────────────
@@ -50,13 +51,16 @@ describe("sshExec", () => {
 		const stream = new MockSshStream();
 		const client = makeMockClient(stream);
 		const reading = sshExec(client, "read metadata");
-		const text = "é".repeat(4_194_304);
-		const bytes = Buffer.from(text);
-		stream.emit("data", bytes.subarray(0, 3));
-		stream.emit("data", bytes.subarray(3));
-		stream.stderr.emit("data", bytes);
+		const stdout = "é".repeat(4_194_304);
+		const stderr = "ø".repeat(4_194_304);
+		const outBytes = Buffer.from(stdout);
+		const errBytes = Buffer.from(stderr);
+		stream.emit("data", outBytes.subarray(0, 3));
+		stream.emit("data", outBytes.subarray(3));
+		stream.stderr.emit("data", errBytes.subarray(0, 3));
+		stream.stderr.emit("data", errBytes.subarray(3));
 		stream.emit("close", 7);
-		await expect(reading).resolves.toEqual({ stdout: text, stderr: text, exitCode: 7 });
+		await expect(reading).resolves.toEqual({ stdout, stderr, exitCode: 7 });
 		expect(stream.close).not.toHaveBeenCalled();
 	});
 
@@ -77,7 +81,10 @@ describe("sshExec", () => {
 					throw new Error("Unable to close channel");
 				});
 			}
-			const result = sshExec(client, "read metadata").catch((error: unknown) => error);
+			const refusal = expect(sshExec(client, "read metadata")).rejects.toMatchObject({
+				name: "SshCommandOutputLimitError",
+				message: "SSH command output exceeded 16 MiB",
+			});
 			const bytes = Buffer.from("é".repeat(4_194_304));
 			stream.emit("data", bytes);
 			stream.stderr.emit("data", bytes);
@@ -87,22 +94,34 @@ describe("sshExec", () => {
 			expect(vi.getTimerCount()).toBe(0);
 			expect(shellStartAllowance(client)).toBeNull();
 			expect(end).not.toHaveBeenCalled();
-			await expect(result).resolves.toMatchObject({
-				name: "SshCommandOutputLimitError",
-				message: "SSH command output exceeded 16 MiB",
-			});
+			await refusal;
 			const stillConnected = sshExec(client, "read another reply");
+			expect(replies).toHaveLength(0);
+			stream.emit("data", bytes);
+			stream.stderr.emit("data", bytes);
+			emitter.emit("data", Buffer.from("x"));
+			stream.simulateError(new Error("late stream error"));
+			stream.emit("close", 0);
+			expect(stream.close).toHaveBeenCalledOnce();
+			expect(shellStartAllowance(client)).toBeNull();
 			await vi.advanceTimersByTimeAsync(37);
 			next.simulateOutput("ready", "", 0);
 			await expect(stillConnected).resolves.toEqual({ stdout: "ready", stderr: "", exitCode: 0 });
 			expect(shellStartAllowance(client)).toBe(37);
-			stream.emit("data", Buffer.from("late stdout"));
-			stream.stderr.emit("data", Buffer.from("late stderr"));
-			stream.simulateError(new Error("late stream error"));
-			stream.emit("close", 0);
-			expect(stream.close).toHaveBeenCalledOnce();
 		},
 	);
+
+	it("reports an oversized one-shot Windows directory listing as a file error", async () => {
+		const stream = new MockSshStream();
+		const files = new ExecFileBackend(makeMockClient(stream), "windows", () => false);
+		const refused = expect(files.list("C:\\Users", true)).rejects.toMatchObject({
+			code: "FILE_ACCESS_FAILED",
+			message: "The folder could not be listed: SSH command output exceeded 16 MiB",
+		});
+		stream.emit("data", Buffer.alloc(16_777_217, 0x61));
+		await refused;
+		expect(stream.close).toHaveBeenCalledOnce();
+	});
 
 	it("resolves with stdout, stderr, and exitCode=0 on success", async () => {
 		const stream = new MockSshStream();

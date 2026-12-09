@@ -5,6 +5,9 @@
 		</p>
 		<p v-if="store.status !== 'ready'" class="keybinding-status" role="status">{{ t(editCopy[store.status]) }}</p>
 		<p v-if="store.snapshot?.diagnostic" class="keybinding-status" role="status">{{ store.snapshot.diagnostic }}</p>
+		<p v-if="!isActionOffered('files.toggle') && store.operations['files.toggle']" class="keybinding-status" role="status">
+			{{ actionName('files.toggle') }} · {{ resultText('files.toggle') }}
+		</p>
 		<!-- The overlay lists these too, with the keys inside each area, and searches them (#639). -->
 		<button type="button" class="keybindings-overlay-link" @click="shortcutsOverlay.open()">
 			{{ message(language.locale, keybindingCategoryMessages.searchAll) }}
@@ -73,7 +76,7 @@
 // The app's shortcuts are shown from the table the window and the terminals read (#631, #637),
 // under the names it gives them (#639).
 import { validateShortcutOverrides } from "@lasterm/shared";
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useModalFocus } from "../../../composables/useModalFocus.js";
 import { useShortcutsOverlay } from "../../../composables/useShortcutsOverlay.js";
 import { dialogActions } from "../../../i18n/dialog-messages.js";
@@ -161,7 +164,8 @@ function resultText(id: AppActionId): string {
 
 function recordKey(event: KeyboardEvent): boolean {
 	const current = draft.value;
-	if (!current || topModalDialog() !== recorderRoot.value) return false;
+	if (!current || event.isComposing || event.getModifierState?.("AltGraph") ||
+		topModalDialog() !== recorderRoot.value) return false;
 	const noChord = !event.ctrlKey && !event.altKey && !event.metaKey;
 	if (noChord && event.key === "Escape") {
 		closeRecorder();
@@ -194,11 +198,18 @@ function recordKey(event: KeyboardEvent): boolean {
 const uninstallRecorder = installShortcutRecorder(recordKey);
 onUnmounted(uninstallRecorder);
 watch(() => isActionOffered("files.toggle"), (offered) => {
-	if (!offered && draft.value?.id === "files.toggle") closeRecorder();
+	if (!offered && draft.value?.id === "files.toggle") {
+		closeRecorder();
+		void nextTick(() => {
+			if (returnCategory?.isConnected && returnCategory.closest(".settings-panel") === topModalDialog()) {
+				returnCategory.focus();
+			}
+		});
+	}
 });
 
 function onRecorderKeydown(event: KeyboardEvent): void {
-	modalKeydown(event);
+	if (!event.isComposing && !event.getModifierState?.("AltGraph")) modalKeydown(event);
 }
 
 async function saveDraft(): Promise<void> {

@@ -63,7 +63,10 @@ function sourceTable(config: TOML.JsonMap, source: string): Record<string, unkno
 function readOwned(file: string): { text: string; mode: number | undefined } {
 	try {
 		const mode = statSync(file).mode & 0o777;
-		return { text: readFileSync(file, "utf8"), mode };
+		const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+			readFileSync(file),
+		);
+		return { text, mode };
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { text: "", mode: undefined };
 		throw new KeybindingError(
@@ -93,9 +96,19 @@ function inheritedTable(): Record<string, unknown> {
 	}
 }
 
-function validateMap(input: object, source: string): ShortcutOverrides {
+function validateMap(
+	input: object,
+	source: string,
+	activeCandidate?: ShortcutOverrides,
+): ShortcutOverrides {
 	const result = validateShortcutOverrides(input);
 	if ("issue" in result) {
+		if (result.issue.kind === "conflict" && activeCandidate) {
+			const active = validateShortcutOverrides(activeCandidate);
+			if (!("issue" in active) || !isDeepStrictEqual(result.issue, active.issue)) {
+				source = "Config file (staged changes)";
+			}
+		}
 		const hint =
 			"id" in result.issue && result.issue.id === "files.toggle"
 				? " Enable File Transfer to edit this row, or repair the config file."
@@ -144,12 +157,19 @@ export function writeKeybinding(
 	configDir: string,
 	id: AppActionId,
 	requested: string | null,
+	published: ShortcutSnapshot,
 ): ShortcutSnapshot {
 	let value = requested;
 	if (value !== null && value.toLowerCase() !== "none") {
 		const parsed = parseShortcut(value);
-		if ("error" in parsed)
-			throw new KeybindingError(400, `${describeIssue({ kind: parsed.error, id })}.`);
+		if ("error" in parsed) {
+			throw new KeybindingError(
+				400,
+				parsed.error === "reserved" && parsed.value
+					? `Reserved chord ${parsed.value} for ${id}.`
+					: `${describeIssue({ kind: parsed.error, id })}.`,
+			);
+		}
 		value = parsed.value;
 	} else if (value !== null) value = "none";
 
@@ -162,12 +182,15 @@ export function writeKeybinding(
 		const expected = shortcutValue(APP_SHORTCUTS[id]);
 		const stored = inherited[id];
 		const parsed = typeof stored === "string" ? parseShortcut(stored) : undefined;
-		if (parsed === undefined || !("value" in parsed) || parsed.value !== expected) value = expected;
+		if (parsed === undefined || !("chord" in parsed) || parsed.value !== expected) value = expected;
 	}
 	const candidate = { ...own };
 	if (value === null) delete candidate[id];
 	else candidate[id] = value;
-	const overrides = validateMap({ ...inherited, ...candidate }, "Config file");
+	const activeCandidate = { ...published.overrides };
+	if (requested === null) delete activeCandidate[id];
+	else if (value !== null) activeCandidate[id] = value;
+	const overrides = validateMap({ ...inherited, ...candidate }, "Config file", activeCandidate);
 	const unchangedSources = () => {
 		const latest = readOwned(file);
 		if (!isDeepStrictEqual(latest, owned) || !isDeepStrictEqual(inheritedTable(), inherited)) {
@@ -177,14 +200,12 @@ export function writeKeybinding(
 			);
 		}
 	};
-	if (value === null && !Object.hasOwn(own, id)) {
-		unchangedSources();
-		return { overrides, diagnostic: null };
-	}
-
 	const temp = `${file}.keybindings-${randomUUID()}.tmp`;
 	try {
-		const updated = setOwnedShortcut(owned.text, id, value);
+		const updated =
+			value === null && !Object.hasOwn(own, id)
+				? owned.text
+				: setOwnedShortcut(owned.text, id, value);
 		const { keybindings: _own, ...before } = config;
 		const updatedConfig = parseOwned(updated);
 		const { keybindings: _updated, ...after } = updatedConfig;

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TRANSFER_PROFILE_KEYS, UI_SECTION_KEYS } from "@lasterm/shared";
+import * as fileReplacement from "@lasterm/shared/dist/replace-file.js";
 import type { FastifyInstance } from "fastify";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -597,7 +598,9 @@ describe("configurable application shortcuts", () => {
 				})
 			).statusCode,
 		).toBe(200);
-		expect((await save("tab.new", "ctrl+shift+j")).statusCode).toBe(409);
+		const conflict = await save("tab.new", "ctrl+shift+j");
+		expect(conflict.statusCode).toBe(409);
+		expect(conflict.json().error.message).toContain("Config file (staged changes)");
 		expect((await read()).overrides).toEqual({ "palette.open": "ctrl+shift+y" });
 		expect((await save("palette.open", null)).statusCode).toBe(200);
 		expect((await read()).overrides).toEqual({ "tab.next": "none" });
@@ -634,6 +637,48 @@ describe("configurable application shortcuts", () => {
 		expect(refused.body).not.toContain("test-only secret");
 		expect(await read()).toEqual(active);
 		expect(readConfigToml()).toBe(broken);
+	});
+
+	it("refuses a shortcut edit when decoding would silently replace invalid config bytes", async () => {
+		const unsafe = Buffer.concat([
+			Buffer.from("# "),
+			Buffer.from([0xff]),
+			Buffer.from("\n[keybindings]\n"),
+		]);
+		const file = join(configDir, "config.toml");
+		writeFileSync(file, unsafe);
+		const save = await server.inject({
+			method: "PUT",
+			url: "/api/config/keybindings",
+			payload: { id: "palette.open", value: "ctrl+shift+y" },
+		});
+		expect(save.statusCode).toBe(409);
+		expect(save.json().error.message).toContain("config cannot be read");
+		expect(readFileSync(file)).toEqual(unsafe);
+	});
+
+	it("does not adopt staged edits when publishing a reset over an absent override fails", async () => {
+		const file = join(configDir, "config.toml");
+		const text = '[keybindings]\n"palette.open" = "ctrl+shift+y"\n';
+		writeFileSync(file, text);
+		const failed = vi.spyOn(fileReplacement, "replaceFileSync").mockImplementationOnce(() => {
+			throw new Error("Cannot replace the owned config");
+		});
+		try {
+			const save = await server.inject({
+				method: "PUT",
+				url: "/api/config/keybindings",
+				payload: { id: "tab.new", value: null },
+			});
+			expect(save.statusCode).toBe(500);
+			expect(readConfigToml()).toBe(text);
+			expect((await server.inject({ url: "/api/config/ui" })).json().keybindings).toEqual({
+				overrides: {},
+				diagnostic: null,
+			});
+		} finally {
+			failed.mockRestore();
+		}
 	});
 });
 

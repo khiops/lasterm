@@ -1697,6 +1697,10 @@ describe("the window's shortcuts", () => {
 		expectPreview(["Alt", "/"]);
 		await press("ArrowLeft", { ctrl: true, alt: true, code: "Numpad4" });
 		expectPreview(["Alt", "/"]);
+		await press("1", { alt: true, code: "Numpad1" });
+		expectPreview(["Alt", "/"]);
+		expect((await press("Escape", { composing: true })).defaultPrevented).toBe(false);
+		expectPreview(["Alt", "/"]);
 		await click("Save", recorder() ?? document);
 		await click("Change shortcut: Split Right");
 		await press("Dead", { alt: true, shift: true, code: "Equal" });

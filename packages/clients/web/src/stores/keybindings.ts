@@ -27,11 +27,14 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 	let read: Promise<void> | null = null;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let delay = 250;
+	let sequence = 0;
+	let minimumRead = 0;
 
 	function disconnected(): void {
 		connection++;
 		authenticated = false;
 		queued = false;
+		minimumRead = 0;
 		clearTimeout(retry);
 		status.value = snapshot.value ? "unavailable" : "loading";
 	}
@@ -44,6 +47,7 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 	}
 
 	async function readSnapshot(generation: number): Promise<void> {
+		const currentRead = ++sequence;
 		const token = useAuthStore().token;
 		if (!token) return;
 		try {
@@ -53,7 +57,8 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 			});
 			if (!response.ok) throw new Error("Shortcut read was refused");
 			const data: unknown = await response.json();
-			if (generation !== connection || token !== useAuthStore().token) return;
+			if (generation !== connection || token !== useAuthStore().token || currentRead < minimumRead)
+				return;
 			if (
 				!isPlainObject(data) ||
 				(data.onChannelDead !== "readonly" && data.onChannelDead !== "close")
@@ -78,7 +83,8 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 			status.value = "ready";
 			delay = 250;
 		} catch {
-			if (generation !== connection || token !== useAuthStore().token) return;
+			if (generation !== connection || token !== useAuthStore().token || currentRead < minimumRead)
+				return;
 			status.value = "unavailable";
 			if (!queued) {
 				retry = setTimeout(() => {
@@ -138,9 +144,14 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 		} catch {
 			result = { kind: "unknown" };
 		}
-		if (generation !== connection) result = { kind: "unknown" };
+		if (generation !== connection) {
+			result = { kind: "unknown" };
+			operations.value[id] = result;
+			return result;
+		}
 		operations.value[id] = result;
 		if (result.kind === "unknown") {
+			minimumRead = sequence + 1;
 			status.value = "unavailable";
 			void refresh();
 		} else if (result.kind === "confirmed") void refresh();

@@ -124,7 +124,9 @@ export interface ShortcutSnapshot {
 	diagnostic: string | null;
 }
 
-type ChordResult = { chord: Chord; value: string } | { error: "invalid" | "reserved" };
+type ChordResult =
+	| { chord: Chord; value: string }
+	| { error: "invalid" | "reserved"; value?: string };
 export type ShortcutIssue =
 	| { kind: "table" }
 	| { kind: "action" }
@@ -174,7 +176,7 @@ export function parseShortcut(input: string): ChordResult {
 		(ctrl && shift && (key === "f" || /^[1-9]$/.test(key))) ||
 		(alt && ["c", "r", "w"].includes(key))
 	)
-		return { error: "reserved" };
+		return { error: "reserved", value: shortcutValue(chord) };
 	return { chord, value: shortcutValue(chord) };
 }
 

@@ -1155,7 +1155,7 @@ export class ConfigResolver {
 
 	saveKeybinding(id: AppActionId, value: string | null): void {
 		if (!this._configDir) throw new KeybindingError(500, "Shortcut configuration is unavailable.");
-		this.keybindings = writeKeybinding(this._configDir, id, value);
+		this.keybindings = writeKeybinding(this._configDir, id, value, this.keybindings);
 	}
 
 	/** Write a terminal profile key to config.toml (validates against whitelist). */

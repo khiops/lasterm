@@ -12,6 +12,7 @@ export function captureShortcut(event: KeyboardEvent): ReturnType<typeof parseSh
 	if (event.key === "Dead" && !Object.hasOwn(physical, event.code)) return { error: "invalid" };
 	let key: string;
 	if (event.key === "," || event.key === "/") key = event.key;
+	else if (event.code.startsWith("Numpad")) return null;
 	else if (Object.hasOwn(physical, event.code)) key = physical[event.code] ?? "";
 	else if (/^Digit[0-9]$/.test(event.code)) key = event.code.slice(-1);
 	else if (/^Arrow(?:Left|Right|Up|Down)$/.test(event.key)) {

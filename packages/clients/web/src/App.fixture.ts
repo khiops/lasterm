@@ -189,6 +189,7 @@ export async function press(
 		shift?: boolean;
 		code?: string;
 		repeat?: boolean;
+		composing?: boolean;
 		phase?: "keydown" | "keypress" | "keyup";
 	} = {},
 	target: Element | null = document.activeElement,
@@ -200,6 +201,7 @@ export async function press(
 		altKey: mods.alt === true,
 		shiftKey: mods.shift === true,
 		repeat: mods.repeat === true,
+		isComposing: mods.composing === true,
 		bubbles: true,
 		cancelable: true,
 	});

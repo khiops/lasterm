@@ -136,7 +136,10 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 		// It exists: it is S, whether or not it can be used.
 		try {
 			checkConfigDirectoryPermissions(path.dirname(candidate));
-			const parsed = TOML.parse(readFileSync(candidate, "utf8"));
+			const text = strict
+				? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(candidate))
+				: readFileSync(candidate, "utf8");
+			const parsed = TOML.parse(text);
 			return withoutSharedSocketPath(parsed);
 		} catch (error) {
 			if (strict) throw new Error(`Shared config is unavailable: ${describeConfigError(error)}`);

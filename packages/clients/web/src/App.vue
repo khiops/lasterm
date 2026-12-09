@@ -557,6 +557,7 @@ import { hubFetch } from './utils/hub-fetch.js';
 import { type ReplaceAgentResponse, replaceAgentQuestion, replaceAgentWithConsent } from './utils/replace-agent.js';
 import {
 	type AppActionId,
+	isActionOffered,
 	isDefaultShortcut,
 	keyboardPlaceOf,
 	matchingShortcuts,
@@ -960,7 +961,7 @@ function keyboardInFilesPanel(): boolean {
 }
 
 /**
- * Ctrl+Shift+E: the panel opens on the focused terminal with the keyboard in it; open, the
+ * The Files Panel shortcut opens on the focused terminal with the keyboard in it; open, the
  * keyboard goes into it; with the keyboard in it already, it closes, back to the pane.
  */
 function toggleFilesPanel(): void {
@@ -1948,14 +1949,16 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const own = dialog?.getAttribute('data-own-shortcut') ?? null;
 	const inside = event.target instanceof Node && dialog?.contains(event.target);
 	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
+	const pane = focusedPane()?.leaf;
 	const candidates = matchingShortcuts(event, keyboardPlaceOf(event.target)).filter((match) =>
-		isDefaultShortcut(match) || !filesSeparatorOwns(event));
+		((match.id !== 'pane.splitRight' && match.id !== 'pane.splitDown') || pane?.node.type === 'terminal') &&
+		(isDefaultShortcut(match) || !filesSeparatorOwns(event)));
 	const allowed = candidates.filter(({ id }) =>
 		sshPortsHost.value === undefined && (dialog === null || runsInModalDialog(id, own) ||
 			(settingsOwnKeyboard && inside && (id === 'zone.next' || id === 'zone.previous'))));
 	const shortcut = allowed.length === 1 ? allowed[0] ?? null : null;
 	const blocked = allowed.length === 0 && candidates.length > 0;
-	const context = [dialog, event.target, layout.activeTab.value?.id, focusedPane()?.leaf.id];
+	const context = [dialog, event.target, layout.activeTab.value?.id, pane?.id];
 	if (event.repeat) {
 		const press = shortcutPresses.repeat(event, context, shortcut);
 		if (press?.owned) {
@@ -2113,7 +2116,7 @@ function onShortcutContextChange(): void {
 }
 
 watch(() => keybindingsStore.snapshot, () => shortcutPresses.bindingsChanged(), { flush: 'sync' });
-watch([showSettings, commandPalette.isOpen, shortcutsOverlay.isOpen, sshPortsHost],
+watch([showSettings, commandPalette.isOpen, shortcutsOverlay.isOpen, sshPortsHost, () => isActionOffered('files.toggle')],
 	onShortcutContextChange, { flush: 'sync' });
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,

@@ -478,8 +478,8 @@ overlay leave it out. The Files Panel shortcut (`files.toggle`, Ctrl+Shift+E by 
   An empty pane, or no tab: "No terminal". The attached pane's folder button shows pressed
   (`aria-pressed`, `aria-controls`).
 - **Entry points.** The folder button in each pane header, left of the write-lock indicator (it
-  toggles); Ctrl+Shift+E, which opens the panel with the keyboard in it, moves the keyboard into it
-  when open, and closes it back to the pane when pressed inside it; the palette's "Files: Show panel";
+  toggles); the Files Panel shortcut (Ctrl+Shift+E by default) focuses it on open and returns focus
+  to the pane when closing it; the palette's "Files: Show panel";
   the pane menu's "Files"; files dragged into the window, under `[transfer] open_on_drag` (on by
   default), so that its folders are there to drop on. A file dragged over a terminal is upload's (below).
 - **Two parts.** **Files** on top, the attached host's: its badge and name in the header, its banner,

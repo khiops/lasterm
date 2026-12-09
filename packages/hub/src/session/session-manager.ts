@@ -293,6 +293,7 @@ export type ReplaceAgentOutcome =
 				| typeof ErrorCode.TRANSFERS_WOULD_STOP
 				| typeof ErrorCode.OTHER_HOST_TERMINALS
 				| typeof ErrorCode.NO_DAEMON_CONNECTION
+				| typeof ErrorCode.AGENT_UPDATE_STORE_ONLY
 				| typeof ErrorCode.AGENT_INVENTORY_UNKNOWN
 				| typeof ErrorCode.TERMINALS_SHOWN_ENDED;
 			/** How many, when the agent said. */
@@ -3411,6 +3412,7 @@ export class SessionManager {
 		| {
 				readonly code:
 					| typeof ErrorCode.NO_DAEMON_CONNECTION
+					| typeof ErrorCode.AGENT_UPDATE_STORE_ONLY
 					| typeof ErrorCode.AGENT_INVENTORY_UNKNOWN
 					| typeof ErrorCode.OTHER_HOST_TERMINALS
 					| typeof ErrorCode.TERMINALS_SHOWN_ENDED;
@@ -3418,6 +3420,13 @@ export class SessionManager {
 		  }
 		| { readonly shownEnded: number } {
 		if (agent.sharesLegacyDaemon) {
+			if (asking === "replace") {
+				return {
+					code: ErrorCode.AGENT_UPDATE_STORE_ONLY,
+					message:
+						"The agent is connected. Only the Microsoft Store version of Lasterm can update it. Updating ends all terminals held by this agent.",
+				};
+			}
 			return {
 				code: ErrorCode.NO_DAEMON_CONNECTION,
 				message:

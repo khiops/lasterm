@@ -2230,7 +2230,9 @@ function windowsProfileEnv(
 	for (const [name, value] of Object.entries(parentEnv)) {
 		if (!/^(path|userprofile|processor_architecture)$/i.test(name)) env[name] = value;
 	}
-	const root = parentEnv.SystemRoot ?? "C:\\Windows";
+	const root =
+		Object.entries(parentEnv).find(([name]) => name.toLowerCase() === "systemroot")?.[1] ??
+		"C:\\Windows";
 	env.Path = [
 		join(root, "System32"),
 		root,
@@ -2321,12 +2323,38 @@ describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () 
 	const architectures = [
 		{ architecture: "AMD64", arch: "x64", inherited: undefined },
 		{ architecture: "AMD64", arch: "x64", inherited: "ARM64" },
+		{ architecture: "ARM64", arch: "arm64", inherited: undefined },
 		{ architecture: "ARM64", arch: "arm64", inherited: "AMD64" },
 	] as const;
 	const programFilesAgent = join(
 		process.env.ProgramFiles ?? "C:\\Program Files",
 		"lasterm",
 		"lasterm-agent.exe",
+	);
+
+	it.runIf(process.platform === "win32")(
+		"builds the profile environment from the selected parent",
+		() => {
+			const profile = "C:\\fixture\\profile";
+			expect(
+				windowsProfileEnv(profile, {
+					SYSTEMROOT: "D:\\Windows",
+					Path: "C:\\ignored",
+					UserProfile: "C:\\ignored",
+					Processor_Architecture: "ARM64",
+					LASTERM_FIXTURE_SENTINEL: "retained",
+				}),
+			).toEqual({
+				SYSTEMROOT: "D:\\Windows",
+				LASTERM_FIXTURE_SENTINEL: "retained",
+				Path: "D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+				USERPROFILE: profile,
+				PROCESSOR_ARCHITECTURE: "AMD64",
+			});
+			expect(windowsProfileEnv(profile, {}).Path).toBe(
+				"C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+			);
+		},
 	);
 
 	it
@@ -2341,10 +2369,8 @@ describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () 
 				),
 			);
 			if (inherited !== undefined) parentEnv.PROCESSOR_ARCHITECTURE = inherited;
-			const client = localWindowsClient(
-				shell,
-				windowsProfileEnv(cacheDir, parentEnv, architecture),
-			);
+			const requested = architecture === "ARM64" ? architecture : undefined;
+			const client = localWindowsClient(shell, windowsProfileEnv(cacheDir, parentEnv, requested));
 
 			const read = await readRemoteSystem(client);
 
@@ -2352,8 +2378,8 @@ describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () 
 		},
 	);
 
-	// The reopen condition of #714, on this machine: the platform detected, the
-	// agent deployed, found again, and started, with a profile whose name holds
+	// #714 uses a known x64 target: deploy the agent, find it again, and start it
+	// when a built binary is available. The profile's name holds
 	// what cmd.exe and PowerShell would expand, through either shell. Not where
 	// an agent is installed in Program Files: the known-folder search would find
 	// it, and the deploy replace it.

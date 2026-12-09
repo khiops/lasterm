@@ -2658,8 +2658,10 @@ If explicit Connect or Reconnect requests are waiting for an implicit terminal o
 fails on an installed-relay digest mismatch, eligible requests share one verified retry to
 the recorded direct Linux SSH endpoint. Each request receives its usual HTTP acknowledgement.
 If the retry fails, each participating connected window receives one failure notification.
-The original terminal-open answer remains tied to its request. A connected host does not
-confirm recovery of an individual terminal until the inventory identifies it (#1297).
+The original terminal-open answer remains tied to its request. A connected host alone does not
+confirm terminal recovery. When inventory is incomplete, a correlated Attach reply from the same
+authenticated daemon can confirm the requested retained terminal. Each unconfirmed terminal keeps
+its cached output (#1297).
 The temporary Linux relay confirms absence only if it exits with status 3 after reporting
 both its start and no listener. Connect and Reconnect report `NO_AGENT_RUNNING` in that case.
 An incomplete absence report returns `DAEMON_UNREACHABLE`.

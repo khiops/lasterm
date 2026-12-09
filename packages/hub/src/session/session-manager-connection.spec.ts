@@ -3288,6 +3288,19 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					expect.objectContaining({ type: "ATTACH_OK", channelId, cached: false }),
 				);
 				expectSavedOutput(h, channelId, recordingId);
+				const beforeAttach = h.heard.length;
+				h.remote.answerHeldAttach = true;
+				await expect(h.sm.handleAttach(h.window.id, channelId)).resolves.toBe(true);
+				expect(h.remote.attaches).toEqual([channelId]);
+				expect(h.heard.slice(beforeAttach)).toContainEqual(
+					expect.objectContaining({ type: "ATTACH_OK", channelId, cached: false }),
+				);
+				h.sm.handleInput(h.window.id, channelId, Buffer.from("echo individual attach\r"));
+				await until("the confirmed terminal receives input", () =>
+					h.remote.inputs.some(
+						(input) => input.channelId === channelId && input.text === "echo individual attach\r",
+					),
+				);
 			} else {
 				h.sm.handleInput(h.window.id, channelId, Buffer.from("echo shared relay\r"));
 				await until(

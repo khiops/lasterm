@@ -289,6 +289,15 @@ export const runtimeErrorMessages = {
 		"未连接到在后台运行的代理。",
 		"バックグラウンドのエージェントに接続されていません。",
 	],
+	agentUpdateStoreOnly: [
+		"The agent is connected. Only the Microsoft Store version of Lasterm can update it. Updating ends all terminals held by this agent.",
+		"L’agent est connecté. Seule la version Microsoft Store de Lasterm peut le mettre à jour. La mise à jour fermera tous les terminaux de cet agent.",
+		"El agente está conectado. Solo la versión de Lasterm de Microsoft Store puede actualizarlo. La actualización cerrará todos los terminales de este agente.",
+		"Der Agent ist verbunden. Nur die Microsoft Store-Version von Lasterm kann ihn aktualisieren. Die Aktualisierung beendet alle Terminals dieses Agenten.",
+		"O agente está conectado. Só a versão do Lasterm da Microsoft Store pode atualizá-lo. A atualização encerrará todos os terminais desse agente.",
+		"代理已连接。只有 Microsoft Store 版 Lasterm 可以更新它。更新将关闭此代理的所有终端。",
+		"エージェントは接続されています。更新できるのは Microsoft Store 版の Lasterm だけです。更新すると、このエージェントのすべてのターミナルが終了します。",
+	],
 	nameConflict: [
 		"This name is already in use.",
 		"Ce nom est déjà utilisé.",

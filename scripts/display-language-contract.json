@@ -1029,6 +1029,7 @@
 		"runtimeErrorMessages.agentStillRunning": "",
 		"runtimeErrorMessages.agentSynced": "",
 		"runtimeErrorMessages.agentTimeout": "",
+		"runtimeErrorMessages.agentUpdateStoreOnly": "",
 		"runtimeErrorMessages.alwaysFailed": "",
 		"runtimeErrorMessages.attachTimeout": "",
 		"runtimeErrorMessages.authentication": "",

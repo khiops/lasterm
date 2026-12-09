@@ -24,6 +24,27 @@ const replaced: ReplaceAgentResponse = {
 	body: { message: "The agent was stopped." },
 };
 
+it("shows the Store-only warning in French without offering another update attempt", async () => {
+	const post = mockedHub({
+		ok: false,
+		status: 409,
+		body: {
+			error: {
+				code: "AGENT_UPDATE_STORE_ONLY",
+				message:
+					"The agent is connected. Only the Microsoft Store version of Lasterm can update it. Updating ends all terminals held by this agent.",
+			},
+		},
+	});
+	const confirm = vi.fn(() => true);
+
+	await expect(replaceAgentWithConsent({ post, confirm }, "fr")).resolves.toBe(
+		"L’agent est connecté. Seule la version Microsoft Store de Lasterm peut le mettre à jour. La mise à jour fermera tous les terminaux de cet agent.",
+	);
+	expect(post.mock.calls).toEqual([[{ force: false, stop_transfers: false }]]);
+	expect(confirm).not.toHaveBeenCalled();
+});
+
 const otherHubsHold = (count?: number): ReplaceAgentResponse => ({
 	ok: false,
 	status: 409,

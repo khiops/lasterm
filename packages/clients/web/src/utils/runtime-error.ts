@@ -48,6 +48,7 @@ const known: Readonly<Record<string, LocalizedMessage>> = {
 	[ErrorCode.HOST_CHANGED]: copy.hostChanged,
 	[ErrorCode.DAEMON_CONNECTED]: copy.daemonConnected,
 	[ErrorCode.NO_DAEMON_CONNECTION]: copy.noDaemonConnection,
+	[ErrorCode.AGENT_UPDATE_STORE_ONLY]: copy.agentUpdateStoreOnly,
 	[ErrorCode.OTHER_HOST_TERMINALS]: copy.agentHasOtherTerminals,
 	[ErrorCode.OTHER_HUBS_HOLD_CHANNELS]: copy.agentHasOtherTerminals,
 	[ErrorCode.TERMINALS_SHOWN_ENDED]: copy.agentHasOtherTerminals,

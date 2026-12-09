@@ -1,11 +1,11 @@
 <template>
 	<Teleport to="body">
 		<div v-if="show" class="dialog-overlay" @click.self="emit('close')">
-			<div class="dialog-content about-modal" role="dialog" aria-modal="true" aria-label="About Lasterm">
+			<div class="dialog-content about-modal" role="dialog" aria-modal="true" :aria-label="t(copy.label)">
 				<!-- Header -->
 				<div class="dialog-header">
-					<h3 class="dialog-title">About</h3>
-					<button class="dialog-close" type="button" aria-label="Close" @click="emit('close')">
+					<h3 class="dialog-title">{{ t(copy.title) }}</h3>
+					<button class="dialog-close" type="button" :aria-label="t(copy.close)" @click="emit('close')">
 						&times;
 					</button>
 				</div>
@@ -15,18 +15,18 @@
 					<!-- App identity -->
 					<div class="about-identity">
 						<span class="about-appname">Lasterm</span>
-						<span class="about-tagline">Local-first session terminal platform</span>
+						<span class="about-tagline">{{ t(copy.tagline) }}</span>
 					</div>
 
 					<!-- Version row -->
 					<div class="about-row">
-						<span class="about-label">Version</span>
+						<span class="about-label">{{ t(copy.version) }}</span>
 						<span class="about-value version-value">
 							<span class="version-text">{{ versionString }}</span>
 							<button
 								class="btn-copy"
 								type="button"
-								:title="copied ? 'Copied!' : 'Copy version for bug reports'"
+								:title="t(copied ? copy.copied : copy.copyVersion)"
 								@click="copyVersion"
 							>
 								<span v-if="copied" class="copy-icon copy-ok">✓</span>
@@ -37,8 +37,8 @@
 
 					<!-- License row -->
 					<div class="about-row">
-						<span class="about-label">License</span>
-						<span class="about-value">MIT</span>
+						<span class="about-label">{{ t(copy.license) }}</span>
+						<span class="about-value">AGPL-3.0-only</span>
 					</div>
 
 					<!-- Links -->
@@ -49,7 +49,7 @@
 							rel="noopener noreferrer"
 							class="about-link"
 						>
-							Website
+							{{ t(copy.website) }}
 							<span class="ext-icon">↗</span>
 						</a>
 						<a
@@ -67,7 +67,7 @@
 							rel="noopener noreferrer"
 							class="about-link"
 						>
-							Report an issue
+							{{ t(copy.report) }}
 							<span class="ext-icon">↗</span>
 						</a>
 					</div>
@@ -76,7 +76,7 @@
 				<!-- Footer -->
 				<div class="dialog-actions">
 					<button class="btn btn-secondary" type="button" @click="emit('close')">
-						Close
+						{{ t(copy.close) }}
 					</button>
 				</div>
 			</div>
@@ -86,7 +86,10 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { aboutMessages as copy } from '../i18n/about-messages.js';
+import { type LocalizedMessage, message } from '../i18n/messages.js';
 import { useAuthStore } from '../stores/auth.js';
+import { useDisplayLanguageStore } from '../stores/display-language.js';
 import { hubBaseUrl } from '../utils/hub-url.js';
 import { hubFetch } from '../utils/hub-fetch.js';
 import { EXTERNAL_LINKS } from '../utils/external-links.js';
@@ -102,6 +105,9 @@ const emit = defineEmits<{
 }>();
 
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 
 // ─── Version fetch (lazy, cached) ─────────────────────────────────────
 
@@ -119,7 +125,6 @@ async function fetchVersion(): Promise<void> {
 		version.value = data.version;
 	} catch {
 		fetchError.value = true;
-		version.value = 'unknown';
 	}
 }
 
@@ -133,7 +138,8 @@ watch(
 // ─── Derived display strings ───────────────────────────────────────────
 
 const versionString = computed(() => {
-	if (version.value === null) return 'Loading…';
+	if (fetchError.value) return t(copy.unknownVersion, { build: BUILD_HASH });
+	if (version.value === null) return t(copy.loading);
 	return `v${version.value} (${BUILD_HASH})`;
 });
 

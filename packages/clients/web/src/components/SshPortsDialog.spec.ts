@@ -2,6 +2,7 @@ import type { SshPortView } from "@lasterm/shared";
 import { createPinia } from "pinia";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp, h, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import SshPortsDialog from "./SshPortsDialog.vue";
 
@@ -12,6 +13,7 @@ it("manages and copies the selected host's rules", async () => {
 	document.body.append(root);
 	const writes: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
 	let saved: SshPortView | undefined;
+	let portClaimed = false;
 	let heldList: { reached: () => void; wait: Promise<void> } | undefined;
 	vi.mocked(hubFetch).mockImplementation(async (url, init) => {
 		const path = new URL(String(url), "http://localhost").pathname;
@@ -26,6 +28,12 @@ it("manages and copies the selected host's rules", async () => {
 		const body =
 			init?.body === undefined ? {} : (JSON.parse(String(init.body)) as Record<string, unknown>);
 		writes.push({ method, path, body });
+		if (portClaimed) {
+			return Response.json(
+				{ error: { code: "SSH_PORT_CLAIMED", message: "Local port 9000 is already claimed." } },
+				{ status: 409 },
+			);
+		}
 		if (method === "DELETE") {
 			saved = undefined;
 			return new Response(null, { status: 204 });
@@ -46,7 +54,8 @@ it("manages and copies the selected host's rules", async () => {
 				unusableJump: false,
 			}),
 	});
-	app.use(createPinia()).mount(root);
+	const pinia = createPinia();
+	app.use(pinia).mount(root);
 	onTestFinished(() => {
 		app.unmount();
 		root.remove();
@@ -179,4 +188,18 @@ it("manages and copies the selected host's rules", async () => {
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
 	expect(document.querySelector(".ports-form")).toBeNull();
 	expect(writes[5]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
+
+	portClaimed = true;
+	await click("Add port");
+	change(inputField("Remote port"), "9000");
+	await nextTick();
+	await click("Save port");
+	const warning = () => document.querySelector(".ports-warning")?.textContent?.trim();
+	await vi.waitFor(() => expect(warning()).toBe("Local port 9000 is already claimed."));
+	await useDisplayLanguageStore(pinia).choose("fr");
+	await nextTick();
+	expect(warning()).toBe(
+		"Ce port local est déjà réservé par une redirection SSH. Détails : Local port 9000 is already claimed.",
+	);
+	expect(writes).toHaveLength(7);
 });

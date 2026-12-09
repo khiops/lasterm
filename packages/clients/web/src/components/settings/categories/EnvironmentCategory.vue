@@ -1,14 +1,14 @@
 <template>
 	<div class="environment-category">
 		<section class="settings-section settings-section--first">
-			<h3 class="section-title">Environment</h3>
+			<h3 class="section-title">{{ t(copy.title) }}</h3>
 
 			<SettingRow
-				label="Inherited environment"
+				:label="t(copy.inherited)"
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'envMode')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'envMode')"
-				description="What a terminal starts with, on its host: the environment of the lasterm agent running there, or only what programs need to run (HOME, PATH, the locale…). Either way the terminal says what it is: TERM, COLORTERM and TERM_PROGRAM are set."
+				:description="t(copy.description)"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'envMode')"
 			>
 				<SettingControl
@@ -21,20 +21,15 @@
 
 			<div class="env-editor">
 				<p class="env-help">
-					Remove a variable, change its value, or add one. Only these changes are stored,
-					never the whole environment: a variable that appears on the host later still
-					reaches new terminals unless it is removed here. A host changes what Global sets,
-					a terminal both. A running terminal keeps what it was given — changes reach the
-					next one, and the ones you restart. Values are stored in the clear: no place for
-					secrets.
+					{{ t(copy.help) }}
 				</p>
 
 				<p v-if="editor.customized.value" class="env-summary">
-					This scope: {{ describeCounts(editor.counts.value) }}
+					{{ t(copy.scopeSummary, { changes: describeCounts(editor.counts.value, language.locale, language.formatLocale) }) }}
 				</p>
 
 				<p v-if="editor.agent.value.status === 'loading'" class="env-notice">
-					Asking the host for its variables…
+					{{ t(copy.asking) }}
 				</p>
 				<p
 					v-else-if="editor.agent.value.status === 'unavailable'"
@@ -42,12 +37,10 @@
 					role="status"
 				>
 					{{ editor.agent.value.message }}
-					<button class="env-link" type="button" @click="editor.reload()">Try again</button>
+					<button class="env-link" type="button" @click="editor.reload()">{{ t(copy.retry) }}</button>
 				</p>
 				<p v-else-if="editor.agent.value.status === 'ready'" class="env-notice">
-					The variables a terminal on this host starts with, in
-					{{ editor.mode.value === 'minimal' ? 'minimal' : 'inherited' }} mode, and what the
-					scopes change.
+					{{ t(copy.ready, { mode: t(editor.mode.value === 'minimal' ? copy.minimalMode : copy.inheritedMode) }) }}
 				</p>
 
 				<ul v-if="editor.rows.value.length > 0" class="env-rows">
@@ -62,7 +55,7 @@
 							class="env-input env-input--name"
 							type="text"
 							:value="row.name"
-							:aria-label="`Name of ${row.name}`"
+							:aria-label="t(copy.nameOf, { name: row.name })"
 							spellcheck="false"
 							autocapitalize="off"
 							autocomplete="off"
@@ -77,15 +70,15 @@
 							class="env-value env-value--struck"
 							:title="row.value"
 						>
-							{{ row.value || "(not set)" }}
+							{{ row.value || t(copy.unassigned) }}
 						</span>
 						<input
 							v-else
 							class="env-input env-input--value"
 							type="text"
 							:value="row.value"
-							:aria-label="`Value of ${row.name}`"
-							:title="row.before !== undefined ? `Was: ${row.before}` : row.value"
+							:aria-label="t(copy.valueOf, { name: row.name })"
+							:title="row.before !== undefined ? t(copy.was, { value: row.before }) : row.value"
 							spellcheck="false"
 							autocapitalize="off"
 							autocomplete="off"
@@ -98,8 +91,8 @@
 							v-if="row.state === 'inherited'"
 							class="env-action"
 							type="button"
-							:aria-label="`Remove ${row.name}`"
-							title="Remove it from what terminals start with"
+							:aria-label="t(copy.remove, { name: row.name })"
+							:title="t(copy.removeTitle)"
 							@click="editor.remove(row.name)"
 						>
 							✕
@@ -108,8 +101,8 @@
 							v-else-if="row.state !== 'removed-above'"
 							class="env-action"
 							type="button"
-							:aria-label="`Restore ${row.name}`"
-							:title="row.state === 'added' ? 'Take it out' : 'Undo this change'"
+							:aria-label="t(copy.restore, { name: row.name })"
+							:title="t(row.state === 'added' ? copy.undoAddition : copy.undo)"
 							@click="editor.restore(row.name)"
 						>
 							↺
@@ -123,7 +116,7 @@
 						class="env-input env-input--name"
 						type="text"
 						placeholder="NAME"
-						aria-label="Name of a variable to add"
+						:aria-label="t(copy.nameToAdd)"
 						spellcheck="false"
 						autocapitalize="off"
 						autocomplete="off"
@@ -134,13 +127,13 @@
 						class="env-input env-input--value"
 						type="text"
 						placeholder="value"
-						aria-label="Value of a variable to add"
+						:aria-label="t(copy.valueToAdd)"
 						spellcheck="false"
 						autocapitalize="off"
 						autocomplete="off"
 					/>
 					<button class="env-button" type="submit" :disabled="newName.trim() === ''">
-						Add
+						{{ t(copy.add) }}
 					</button>
 				</form>
 
@@ -154,13 +147,13 @@
 						class="env-input env-input--name"
 						type="text"
 						placeholder="NAME"
-						aria-label="Name of a variable to remove"
+						:aria-label="t(copy.nameToRemove)"
 						spellcheck="false"
 						autocapitalize="off"
 						autocomplete="off"
 					/>
 					<button class="env-button" type="submit" :disabled="removedName.trim() === ''">
-						Remove by name
+						{{ t(copy.removeByName) }}
 					</button>
 				</form>
 			</div>
@@ -170,6 +163,9 @@
 
 <script setup lang="ts">
 import { ref, toRef } from "vue";
+import { environmentMessages as copy } from "../../../i18n/environment-messages.js";
+import { type LocalizedMessage, message } from "../../../i18n/messages.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import SettingControl from "../SettingControl.vue";
 import SettingRow from "../SettingRow.vue";
@@ -179,27 +175,28 @@ import { describeCounts, type EnvironmentRow } from "./environmentSettings.js";
 const props = defineProps<{ scope: Scope }>();
 
 const settingsStore = useSettingsStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 const editor = useEnvironmentEditor(toRef(props, "scope"));
 
 const newName = ref("");
 const newValue = ref("");
 const removedName = ref("");
 
-const SOURCES = { agent: "host", global: "Global", host: "Host" } as const;
+const SOURCES = { agent: copy.underlyingHost, global: copy.global, host: copy.host } as const;
 
 /** What a row says of itself, beside its value. */
 function tag(row: EnvironmentRow): string {
 	switch (row.state) {
 		case "changed":
-			return "changed";
 		case "added":
-			return "added";
 		case "removed":
-			return "removed";
+			return t(copy[row.state]);
 		case "removed-above":
-			return row.from === null ? "removed" : `removed at ${SOURCES[row.from]}`;
+			return row.from === null ? t(copy.removed) : t(copy.removedAt, { source: t(SOURCES[row.from]) });
 		default:
-			return row.from === null || row.from === "agent" ? "" : `from ${SOURCES[row.from]}`;
+			return row.from === null || row.from === "agent" ? "" : t(copy.from, { source: t(SOURCES[row.from]) });
 	}
 }
 

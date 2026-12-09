@@ -2,7 +2,7 @@
 	<div
 		v-show="isOpen"
 		role="search"
-		aria-label="Terminal search"
+		:aria-label="t(copy.landmark)"
 		:class="['search-overlay', `search-overlay--${position}`]"
 		@keydown.stop
 	>
@@ -11,10 +11,10 @@
 				<input
 					ref="inputRef"
 					type="text"
-					aria-label="Search terminal"
+					:aria-label="t(copy.input)"
 					class="search-overlay__input"
 					:class="{ 'search-overlay__input--error': regexError }"
-					placeholder="Search..."
+					:placeholder="t(copy.placeholder)"
 					:value="query"
 					@input="onInput"
 					@keydown.enter.exact.prevent="onEnter"
@@ -45,12 +45,12 @@
 			</div>
 
 			<span class="search-overlay__match-count">
-				{{ matchCount > 0 ? `${currentMatch}/${matchCount}` : "0/0" }}
+				{{ displayedMatch }}
 			</span>
 
 			<button
 				class="search-overlay__btn"
-				title="Previous match (Shift+Enter)"
+				:title="t(copy.previous)"
 				:disabled="matchCount === 0"
 				@click="$emit('find-previous')"
 			>
@@ -58,7 +58,7 @@
 			</button>
 			<button
 				class="search-overlay__btn"
-				title="Next match (Enter)"
+				:title="t(copy.next)"
 				:disabled="matchCount === 0"
 				@click="$emit('find-next')"
 			>
@@ -72,10 +72,10 @@
 				v-if="showScopeToggle"
 				class="search-overlay__toggle"
 				:class="{ 'search-overlay__toggle--active': scope === 'all' }"
-				:title="scope === 'pane' ? 'Search this pane (click for all panes)' : 'Search all panes (click for this pane)'"
+				:title="t(scope === 'pane' ? copy.pane : copy.allPanes)"
 				@click="$emit('update:scope', scope === 'pane' ? 'all' : 'pane')"
 			>
-				{{ scope === "pane" ? "1" : "All" }}
+				{{ scope === "pane" ? "1" : t(copy.all) }}
 			</button>
 
 			<span v-if="showScopeToggle" class="search-overlay__separator" />
@@ -83,7 +83,7 @@
 			<button
 				class="search-overlay__toggle"
 				:class="{ 'search-overlay__toggle--active': options.caseSensitive }"
-				title="Match Case"
+				:title="t(copy.case)"
 				@click="toggleOption('caseSensitive')"
 			>
 				Aa
@@ -91,7 +91,7 @@
 			<button
 				class="search-overlay__toggle"
 				:class="{ 'search-overlay__toggle--active': options.regex }"
-				title="Use Regular Expression"
+				:title="t(copy.regex)"
 				@click="toggleOption('regex')"
 			>
 				.*
@@ -99,7 +99,7 @@
 			<button
 				class="search-overlay__toggle"
 				:class="{ 'search-overlay__toggle--active': options.wholeWord }"
-				title="Match Whole Word"
+				:title="t(copy.word)"
 				@click="toggleOption('wholeWord')"
 			>
 				W
@@ -109,7 +109,7 @@
 
 			<button
 				class="search-overlay__btn search-overlay__btn--close"
-				title="Close (Escape)"
+				:title="t(copy.close)"
 				@click="$emit('close')"
 			>
 				&#10005;
@@ -121,7 +121,7 @@
 			v-if="matchPane && scope === 'all'"
 			class="search-overlay__match-pane"
 		>
-			Match in: {{ matchPane }}
+			{{ t(copy.matchPane, { pane: matchPane }) }}
 		</div>
 	</div>
 </template>
@@ -131,6 +131,9 @@ import { computed, ref, watch, nextTick } from "vue";
 import type { SearchHistoryEntry } from "../composables/useSearchHistory.js";
 import type { SearchOptions } from "../composables/useTerminalSearch.js";
 import type { SearchScope } from "../composables/useMultiPaneSearch.js";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
+import { terminalSearchMessages as copy } from "../i18n/terminal-dialog-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 // ---------------------------------------------------------------------------
 // Props + emits
@@ -180,6 +183,13 @@ const emit = defineEmits<{
 
 const inputRef = ref<HTMLInputElement | null>(null);
 const inputFocused = ref(false);
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
+const displayedMatch = computed(() => {
+	const match = props.matchCount > 0 ? props.currentMatch : 0;
+	return `${formatCount(language.formatLocale, match)}/${formatCount(language.formatLocale, props.matchCount)}`;
+});
 
 /** Show history dropdown when input is focused, empty, and history exists. */
 const showHistoryDropdown = computed(

@@ -6,7 +6,7 @@
 					v-model="searchQuery"
 					class="theme-picker-input"
 					type="text"
-					placeholder="Search themes..."
+					:placeholder="t(copy.search)"
 					autocomplete="off"
 					spellcheck="false"
 				/>
@@ -15,18 +15,18 @@
 				<button
 					class="theme-picker-btn"
 					type="button"
-					title="Create new theme"
+					:title="t(copy.create)"
 					@click="$emit('create-theme')"
 				>
-					+ New
+					{{ t(copy.new) }}
 				</button>
 				<button
 					class="theme-picker-btn"
 					type="button"
-					title="Import theme from JSON file"
+					:title="t(copy.importTitle)"
 					@click="triggerImport"
 				>
-					Import
+					{{ t(copy.import) }}
 				</button>
 			</div>
 		</div>
@@ -42,20 +42,20 @@
 
 		<!-- Import error -->
 		<div v-if="importError" class="theme-picker-import-error">
-			{{ importError }}
+			{{ errorText }}
 			<button
 				class="theme-picker-import-error-close"
 				type="button"
-				@click="importError = ''"
+				@click="importError = null"
 			>
 				&#10005;
 			</button>
 		</div>
 
 		<div class="theme-picker-sections">
-			<template v-for="section in sections" :key="section.label">
+			<template v-for="section in sections" :key="section.kind">
 				<div v-if="section.themes.length > 0" class="theme-picker-section">
-					<h3 class="theme-picker-section-label">{{ section.label }}</h3>
+					<h3 class="theme-picker-section-label">{{ t(copy[section.kind]) }}</h3>
 					<div class="theme-picker-grid">
 						<ThemeCard
 							v-for="theme in section.themes"
@@ -73,7 +73,7 @@
 			</template>
 
 			<div v-if="filteredThemes.length === 0" class="theme-picker-empty">
-				No themes match "{{ searchQuery }}"
+				{{ t(copy.noMatch, { query: searchQuery }) }}
 			</div>
 		</div>
 	</div>
@@ -83,10 +83,14 @@
 import { ref, computed, onMounted } from "vue";
 import type { LastermTheme } from "@lasterm/shared";
 import { BUNDLED_THEME_NAMES, validateTheme } from "@lasterm/shared";
+import { themePickerMessages as copy } from "../../i18n/appearance-messages.js";
+import { type LocalizedMessage, message } from "../../i18n/messages.js";
+import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
 import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
 import { useThemeStore } from "../../stores/theme.js";
 import { useAuthStore } from "../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import ThemeCard from "./ThemeCard.vue";
 
 const props = defineProps<{
@@ -101,12 +105,16 @@ defineEmits<{
 
 const themeStore = useThemeStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string | number>>) =>
+	message(language.locale, key, params);
 const searchQuery = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
-const importError = ref("");
+const importError = ref<(() => string) | null>(null);
+const errorText = computed(() => importError.value?.() ?? null);
 
 function triggerImport() {
-	importError.value = "";
+	importError.value = null;
 	fileInput.value?.click();
 }
 
@@ -121,7 +129,7 @@ async function handleImport(event: Event) {
 		const result = validateTheme(parsed);
 
 		if (!result.valid) {
-			importError.value = `Invalid theme: ${result.errors.join("; ")}`;
+			importError.value = () => t(copy.invalid, { detail: result.errors.join("; ") });
 			input.value = "";
 			return;
 		}
@@ -139,15 +147,19 @@ async function handleImport(event: Event) {
 			const body = (await response.json().catch(() => null)) as {
 				message?: string;
 			} | null;
-			importError.value = body?.message ?? `Import failed (${response.status})`;
+			const detail = body?.message;
+			importError.value = () => {
+				if (detail == null) return t(copy.failed, { status: response.status });
+				return language.locale === "en-US" ? detail : t(settingsRuntimeMessages.themeImport, { detail });
+			};
 			input.value = "";
 			return;
 		}
 
-		importError.value = "";
+		importError.value = null;
 		await themeStore.loadThemes();
 	} catch {
-		importError.value = "Failed to read or parse the JSON file";
+		importError.value = () => t(copy.parse);
 	}
 
 	input.value = "";
@@ -177,10 +189,10 @@ const sections = computed(() => {
 	}
 
 	return [
-		{ label: "Dark Themes", themes: dark },
-		{ label: "Light Themes", themes: light },
-		{ label: "Custom Themes", themes: custom },
-	];
+		{ kind: "dark", themes: dark },
+		{ kind: "light", themes: light },
+		{ kind: "custom", themes: custom },
+	] as const;
 });
 
 onMounted(() => {

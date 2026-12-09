@@ -19,6 +19,13 @@ import {
 	TRANSFER_PANEL_WIDTH_MIN,
 	type TransferOnConflict,
 } from "@lasterm/shared";
+import { filesMetadataMessages } from "../i18n/files-metadata-messages.js";
+import {
+	filesOptionsMessages,
+	transferConflictLabels,
+	transferConflictSummaries,
+} from "../i18n/files-options-messages.js";
+import { message } from "../i18n/messages.js";
 
 /** The panel's element id, which each pane's folder button controls (`aria-controls`). */
 export const FILES_PANEL_ID = "files-panel";
@@ -461,8 +468,10 @@ export function isFolderEntry(entry: FileEntryView): boolean {
 	return entry.kind === "directory" || (entry.kind === "symlink" && entry.linkKind === "directory");
 }
 
+const sizeFormatters = new Map<string, Intl.NumberFormat>();
+
 /** A size as the list shows it: "812 B", "4 KB", "2.1 MB"; "" when the host did not say. */
-export function formatSize(bytes: number | null): string {
+export function formatSize(bytes: number | null, formatLocale = "en-US"): string {
 	if (bytes === null) return "";
 	if (bytes < 1024) return `${bytes} B`;
 	const units = ["KB", "MB", "GB", "TB"];
@@ -472,19 +481,24 @@ export function formatSize(bytes: number | null): string {
 		value /= 1024;
 		unit++;
 	}
-	const shown = value >= 10 ? Math.round(value).toString() : value.toFixed(1).replace(/\.0$/, "");
+	let formatter = sizeFormatters.get(formatLocale);
+	if (!formatter) {
+		formatter = new Intl.NumberFormat(formatLocale, { maximumFractionDigits: 1 });
+		sizeFormatters.set(formatLocale, formatter);
+	}
+	const shown = formatter.format(value >= 10 ? Math.round(value) : value);
 	return `${shown} ${units[unit]}`;
 }
 
 /** When an entry was modified, as the list shows it: the time today, else the day, with the year when not this one. */
-export function formatModified(iso: string | null, now: Date): string {
+export function formatModified(iso: string | null, now: Date, formatLocale?: string): string {
 	if (iso === null) return "";
 	const at = new Date(iso);
 	if (Number.isNaN(at.getTime())) return "";
 	if (at.toDateString() === now.toDateString()) {
-		return at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+		return at.toLocaleTimeString(formatLocale, { hour: "2-digit", minute: "2-digit" });
 	}
-	return at.toLocaleDateString(undefined, {
+	return at.toLocaleDateString(formatLocale, {
 		month: "short",
 		day: "numeric",
 		...(at.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
@@ -495,7 +509,12 @@ export function formatModified(iso: string | null, now: Date): string {
  * What a screen reader says of a row: "folder src", "file notes.md, 4 KB, modified Oct 30,
  * permissions -rw-r--r--".
  */
-export function entryLabel(entry: FileEntryView, now: Date): string {
+export function entryLabel(
+	entry: FileEntryView,
+	now: Date,
+	display?: { locale: string; formatLocale: string },
+): string {
+	const locale = display?.locale ?? "en-US";
 	const what = isFolderEntry(entry)
 		? "folder"
 		: entry.kind === "symlink"
@@ -503,21 +522,27 @@ export function entryLabel(entry: FileEntryView, now: Date): string {
 			: entry.kind === "file"
 				? "file"
 				: "item";
-	const size = isFolderEntry(entry) ? "" : formatSize(entry.size);
-	const modified = formatModified(entry.mtime, now);
+	const size = isFolderEntry(entry) ? "" : formatSize(entry.size, display?.formatLocale);
+	const modified = formatModified(entry.mtime, now, display?.formatLocale);
 	const mode = formatMode(entry.mode);
 	const attributes = formatAttributes(entry.attributes);
 	return [
-		`${what} ${entry.name}`,
+		message(locale, filesMetadataMessages[what], { name: entry.name }),
 		...(size !== "" ? [size] : []),
-		...(modified !== "" ? [`modified ${modified}`] : []),
+		...(modified !== ""
+			? [message(locale, filesMetadataMessages.modified, { value: modified })]
+			: []),
 		...(mode !== ""
-			? [`permissions ${mode}`]
+			? [message(locale, filesMetadataMessages.permissions, { value: mode })]
 			: attributes !== ""
-				? [`attributes ${attributes}`]
+				? [message(locale, filesMetadataMessages.attributes, { value: attributes })]
 				: []),
-		...(entry.owner !== null ? [`owner ${entry.owner}`] : []),
-		...(entry.group !== null ? [`group ${entry.group}`] : []),
+		...(entry.owner !== null
+			? [message(locale, filesMetadataMessages.owner, { value: entry.owner })]
+			: []),
+		...(entry.group !== null
+			? [message(locale, filesMetadataMessages.group, { value: entry.group })]
+			: []),
 	].join(", ");
 }
 
@@ -776,21 +801,20 @@ export function sourceLabel(source: OptionSource, hostLabel: string): string {
 	return source === "terminal" ? "this terminal" : source === "host" ? hostLabel : "everywhere";
 }
 
-/** "When a file already exists", each answer as Options and Settings name it. */
-export const CONFLICT_LABELS: Readonly<Record<TransferOnConflict, string>> = {
-	ask: "Ask",
-	replace: "Replace",
-	keep_both: "Keep both",
-	skip: "Skip",
-};
-
-/** The same answer as the collapsed Options line says it. */
-const CONFLICT_SUMMARY: Readonly<Record<TransferOnConflict, string>> = {
-	ask: "Ask if a file exists",
-	replace: "Replace existing files",
-	keep_both: "Keep both",
-	skip: "Skip existing files",
-};
+/** A source caption in the active display language, with a host's name treated as data. */
+export function optionSourceDescription(
+	source: OptionSource,
+	host: string,
+	locale: string,
+): string {
+	const entry =
+		source === "terminal"
+			? filesOptionsMessages.fromTerminal
+			: source === "host"
+				? filesOptionsMessages.fromHost
+				: filesOptionsMessages.fromEverywhere;
+	return message(locale, entry, { host });
+}
 
 /** The effective values the collapsed line names. */
 export interface OptionsSummaryFacts {
@@ -805,21 +829,24 @@ export interface OptionsSummaryFacts {
  * Options collapsed: one line naming the effective values in words, "Options · Ask if a file
  * exists · Following · Verify", the last only on a host without SFTP.
  */
-export function optionsSummary(facts: OptionsSummaryFacts): string {
+export function optionsSummary(facts: OptionsSummaryFacts, locale = "en-US"): string {
 	return [
-		"Options",
-		CONFLICT_SUMMARY[facts.onConflict],
-		facts.followCwd ? "Following" : "Not following",
-		...(facts.verifyApplies && facts.verify ? ["Verify"] : []),
+		message(locale, filesOptionsMessages.options),
+		message(locale, transferConflictSummaries[facts.onConflict]),
+		message(
+			locale,
+			facts.followCwd ? filesOptionsMessages.following : filesOptionsMessages.notFollowing,
+		),
+		...(facts.verifyApplies && facts.verify ? [message(locale, filesOptionsMessages.verify)] : []),
 	].join(" · ");
 }
 
 /** A value of an option, in words: On, Off, or the answer's name. */
-export function optionValueText(value: unknown): string {
-	if (value === true) return "On";
-	if (value === false) return "Off";
-	if (typeof value === "string" && value in CONFLICT_LABELS) {
-		return CONFLICT_LABELS[value as TransferOnConflict];
+export function optionValueText(value: unknown, locale = "en-US"): string {
+	if (value === true) return message(locale, filesOptionsMessages.on);
+	if (value === false) return message(locale, filesOptionsMessages.off);
+	if (typeof value === "string" && Object.hasOwn(transferConflictLabels, value)) {
+		return message(locale, transferConflictLabels[value as TransferOnConflict]);
 	}
 	return String(value);
 }
@@ -837,14 +864,21 @@ function dropsText(
 	label: string,
 	dropped: readonly DroppedOverride[],
 	hostLabel: string,
+	locale: string,
 ): string | null {
 	if (dropped.length === 0) return null;
 	const parts = dropped.map((drop) =>
-		drop.scope === "host"
-			? `${hostLabel}'s own value (${optionValueText(drop.value)})`
-			: `this terminal's own value (${optionValueText(drop.value)})`,
+		message(
+			locale,
+			drop.scope === "host" ? filesOptionsMessages.hostOwn : filesOptionsMessages.terminalOwn,
+			{
+				host: hostLabel,
+				value: optionValueText(drop.value, locale),
+			},
+		),
 	);
-	return `${label} also drops ${parts.join(" and ")}.`;
+	const items = new Intl.ListFormat(locale).format(parts);
+	return message(locale, filesOptionsMessages.drops, { scope: label, items });
 }
 
 /**
@@ -857,15 +891,16 @@ export function scopeChoices(
 	target: { hostId: string | null; channelId: string | null },
 	layers: ProfileWriteLayers,
 	hostLabel: string,
+	locale = "en-US",
 ): ScopeChoice[] {
 	const choices: ScopeChoice[] = [];
 	for (const [scope, label] of [
 		["host", hostLabel],
-		["global", "Everywhere"],
+		["global", message(locale, filesOptionsMessages.everywhere)],
 	] as const) {
 		const plan = planProfileWrite(key, value, scope, target, layers);
 		if (plan === null) continue;
-		choices.push({ scope, label, drops: dropsText(label, plan.dropped, hostLabel) });
+		choices.push({ scope, label, drops: dropsText(label, plan.dropped, hostLabel, locale) });
 	}
 	return choices;
 }

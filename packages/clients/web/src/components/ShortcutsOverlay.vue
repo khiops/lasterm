@@ -10,11 +10,11 @@
 				@keydown="onKeydown"
 			>
 				<div class="shortcuts-header">
-					<h2 id="shortcuts-title" class="shortcuts-title">Keyboard shortcuts</h2>
+					<h2 id="shortcuts-title" class="shortcuts-title">{{ copy(shortcutMessages.title) }}</h2>
 					<button
 						type="button"
 						class="shortcuts-close"
-						aria-label="Close keyboard shortcuts"
+						:aria-label="copy(shortcutMessages.close)"
 						@click="overlay.close"
 					>
 						&#10005;
@@ -27,15 +27,15 @@
 						v-model="query"
 						type="search"
 						class="shortcuts-search-input"
-						placeholder="Search shortcuts"
-						aria-label="Search shortcuts"
+						:placeholder="copy(shortcutMessages.search)"
+						:aria-label="copy(shortcutMessages.search)"
 						autocomplete="off"
 						spellcheck="false"
 					/>
 				</div>
 
 				<!-- Focusable, so that the keyboard can scroll it. -->
-				<div class="shortcuts-list" tabindex="0" role="region" aria-label="Shortcuts">
+				<div class="shortcuts-list" tabindex="0" role="region" :aria-label="copy(shortcutMessages.list)">
 					<section v-for="group in shownGroups" :key="group.name" class="shortcuts-group">
 						<h3 class="shortcuts-group-title">{{ group.name }}</h3>
 						<dl class="shortcuts-rows">
@@ -51,16 +51,16 @@
 										<kbd v-for="cap in row.chord" :key="cap" class="shortcuts-cap">{{ cap }}</kbd>
 										<span v-if="row.outsideTerminal" class="shortcuts-alias">
 											(<kbd v-for="cap in row.outsideTerminal" :key="cap" class="shortcuts-cap">{{ cap }}</kbd>
-											outside a terminal)
+											{{ copy(shortcutMessages.outside) }})
 										</span>
 									</template>
-									<KeyHints v-else :hints="row.hints" class="shortcuts-hints" />
+									<KeyHints v-else :hints="row.hints" :locale="language.locale" class="shortcuts-hints" />
 								</dd>
 							</div>
 						</dl>
 					</section>
 					<p v-if="shownGroups.length === 0" class="shortcuts-empty">
-						No shortcut matches “{{ query }}”.
+						{{ message(language.locale, shortcutMessages.empty, { query }) }}
 					</p>
 				</div>
 			</div>
@@ -79,14 +79,19 @@
 import { computed, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { useShortcutsOverlay } from "../composables/useShortcutsOverlay.js";
+import { message, type LocalizedMessage } from "../i18n/messages.js";
+import { shortcutMessages } from "../i18n/shortcut-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import {
 	filterShortcutGroups,
+	localizedShortcutGroups,
 	offeredShortcutGroups,
-	SHORTCUT_GROUPS,
 } from "../utils/key-hints.js";
 import KeyHints from "./KeyHints.vue";
 
 const overlay = useShortcutsOverlay();
+const language = useDisplayLanguageStore();
+const copy = (key: LocalizedMessage) => message(language.locale, key);
 
 const dialogEl = ref<HTMLElement | null>(null);
 const searchEl = ref<HTMLInputElement | null>(null);
@@ -94,7 +99,7 @@ const query = ref("");
 
 // An action behind a switch that is off (the files panel's, #835) is not listed.
 const shownGroups = computed(() =>
-	filterShortcutGroups(offeredShortcutGroups(SHORTCUT_GROUPS), query.value),
+	filterShortcutGroups(offeredShortcutGroups(localizedShortcutGroups(language.locale)), query.value, language.locale),
 );
 
 // Each opening starts from the whole list.

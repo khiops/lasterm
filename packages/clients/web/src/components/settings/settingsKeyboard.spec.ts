@@ -20,9 +20,11 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, type Component, createApp, nextTick } from "vue";
 import { useAuthStore } from "../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
+import SchemaCategory from "./categories/SchemaCategory.vue";
 import WallpaperCategory from "./categories/WallpaperCategory.vue";
 import HostOverridesTable from "./HostOverridesTable.vue";
 import ThemeEditor from "./ThemeEditor.vue";
@@ -56,6 +58,8 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root?.remove();
+	document.documentElement.removeAttribute("lang");
+	localStorage.removeItem("lasterm:display-language");
 });
 
 async function settle(): Promise<void> {
@@ -91,6 +95,89 @@ function cascadeChoosing(wallpaper: string): CascadeResponse {
 }
 
 describe("Settings from the keyboard", () => {
+	it("translates inherited schema values and reset actions while keeping terminal-setting IDs", async () => {
+		const settings = useSettingsStore();
+		const cascade = cascadeChoosing("forest.png");
+		const host = {
+			cursorStyle: "underline",
+			fontFamily: "Custom{host}",
+			scrollback: 1200,
+			bellBadge: true,
+		} as const;
+		const channel = { bellBadge: false };
+		settings.cascade = {
+			...cascade,
+			terminal: {
+				...cascade.terminal,
+				host,
+				channel,
+				resolved: { ...cascade.terminal.resolved, ...host, ...channel },
+			},
+		};
+		const update = vi.spyOn(settings, "updateSetting").mockResolvedValue();
+		const reset = vi.spyOn(settings, "resetSetting").mockResolvedValue();
+		await mount(SchemaCategory, {
+			category: "terminal",
+			scope: "channel",
+			hostName: "Build{value}",
+		});
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+
+		const row = (label: string) =>
+			[...root.querySelectorAll(".setting-row")].find(
+				(item) => item.querySelector(".setting-label")?.textContent?.trim() === label,
+			);
+		const inherited = (label: string) =>
+			row(label)?.querySelector(".setting-inherited")?.textContent?.trim();
+		expect(inherited("Forme du curseur")).toBe("(hérité de l’hôte Build{value} : Soulignement)");
+		expect(inherited("Famille de police")).toBe("(hérité de l’hôte Build{value} : Custom{host})");
+		expect(inherited("Lignes d’historique")).toBe("(hérité de l’hôte Build{value} : 1\u202f200)");
+		expect(update).not.toHaveBeenCalled();
+		expect(reset).not.toHaveBeenCalled();
+
+		const cursor = row("Forme du curseur")?.querySelector("select");
+		expect(cursor?.value).toBe("underline");
+		if (!cursor) throw new Error("no cursor style select");
+		cursor.value = "bar";
+		cursor.dispatchEvent(new Event("change"));
+		expect(update).toHaveBeenCalledExactlyOnceWith("channel", "terminal", "cursorStyle", "bar");
+
+		const resetButton =
+			row("Badge de la cloche")?.querySelector<HTMLButtonElement>(".reset-button");
+		expect(resetButton?.textContent?.trim()).toBe("rétablir le réglage de l’hôte");
+		resetButton?.click();
+		expect(reset).toHaveBeenCalledExactlyOnceWith("channel", "terminal", "bellBadge");
+	});
+
+	it("names theme color codes and validation in the active language, keeping theme data verbatim", async () => {
+		const theme = BUNDLED_THEMES["one-half-dark"];
+		if (!theme) throw new Error("no one-half-dark theme");
+		useThemeStore().availableThemes = Object.values(BUNDLED_THEMES);
+		await mount(ThemeEditor, { theme });
+
+		const name = root.querySelector<HTMLInputElement>("#te-name");
+		if (!name) throw new Error("no theme name input");
+		name.value = "Invalid Name";
+		name.dispatchEvent(new Event("input"));
+		await useDisplayLanguageStore().choose("ja");
+		await nextTick();
+
+		expect(root.querySelector<HTMLInputElement>("#te-name")?.value).toBe("Invalid Name");
+		expect(
+			root
+				.querySelector<HTMLSelectElement>("#te-based-on")
+				?.selectedOptions[0]?.textContent?.trim(),
+		).toBe("one-half-dark");
+		expect(root.querySelector(".theme-editor-error")?.textContent?.trim()).toBe(
+			"英小文字、数字、ハイフンのみ使用できます（a-z、0-9、-）",
+		);
+		expect(root.querySelector('input[aria-label="前景の16進カラー値"]')).not.toBeNull();
+		expect(root.querySelector<HTMLButtonElement>(".theme-editor-btn--primary")?.disabled).toBe(
+			true,
+		);
+	});
+
 	it("says which wallpaper is chosen, and names each one's delete button", async () => {
 		const settingsStore = useSettingsStore();
 		settingsStore.cascade = cascadeChoosing("forest.png");

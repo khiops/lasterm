@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
 import type { IWsClient } from "../services/ws-client.js";
 import { useAgentVerifyStore } from "../stores/agent-verify.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import AgentBinaryVerify from "./AgentBinaryVerify.vue";
 
 let app: App | null = null;
@@ -12,6 +13,8 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	document.body.innerHTML = "";
+	document.documentElement.removeAttribute("lang");
+	window.localStorage.removeItem("lasterm:display-language");
 	vi.useRealTimers();
 });
 
@@ -40,10 +43,36 @@ async function mountPrompt(overrides: Partial<AgentBinaryVerifyMessage> = {}) {
 		...overrides,
 	});
 	await nextTick();
-	return { sent };
+	return { sent, language: useDisplayLanguageStore(pinia) };
 }
 
 describe("agent binary verification", () => {
+	it("updates a visible consent prompt while preserving the path as text and the action identity", async () => {
+		const hostname = "build.example";
+		const remotePath = "<b>{host}</b>";
+		const { sent, language } = await mountPrompt({ hostname, remotePath });
+		const dialog = document.querySelector(".abv-card");
+		expect(dialog?.querySelector(".abv-title")?.textContent?.trim()).toBe("Verify Remote Agent");
+
+		await language.choose("ja");
+		await nextTick();
+
+		expect(document.querySelector(".abv-card")).toBe(dialog);
+		expect(dialog?.querySelector(".abv-title")?.textContent?.trim()).toBe(
+			"リモートエージェントを確認",
+		);
+		expect(dialog?.querySelector(".abv-body")?.textContent?.trim()).toBe(
+			"build.example の <b>{host}</b> にエージェントのバイナリが見つかりましたが、その正当性を確認できません。",
+		);
+		expect(dialog?.querySelector(".abv-path > b")).toBeNull();
+		const trustOnce = dialog?.querySelector<HTMLButtonElement>(".abv-trust-once");
+		expect(trustOnce?.textContent).toBe("今回のみ信頼");
+		trustOnce?.click();
+		expect(sent).toEqual([
+			{ type: "AGENT_BINARY_VERIFY_RESPONSE", promptId: "prompt-1", action: "trust_once" },
+		]);
+	});
+
 	it("explains a change since the preceding approval and shows both digests", async () => {
 		const previousSha256 = "a".repeat(64);
 		const remoteSha256 = "b".repeat(64);

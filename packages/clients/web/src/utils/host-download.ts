@@ -1,5 +1,10 @@
 import { downloadRename } from "@lasterm/shared";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { downloadErrorMessages as copy } from "../i18n/download-error-messages.js";
+import { formatCount, message } from "../i18n/messages.js";
+import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import type { DesktopBridge } from "./desktop-uploads.js";
 import { hubUnreachable } from "./hub-answer.js";
@@ -39,6 +44,15 @@ export type DownloadStart =
 	| { readonly kind: "cancelled" }
 	| { readonly kind: "failed"; readonly message: string };
 
+function failure(text: () => string): Extract<DownloadStart, { kind: "failed" }> {
+	return {
+		kind: "failed",
+		get message() {
+			return text();
+		},
+	};
+}
+
 async function tauriBridge(): Promise<DesktopBridge> {
 	const [{ invoke }, { listen }] = await Promise.all([
 		import("@tauri-apps/api/core"),
@@ -55,11 +69,17 @@ function contentPath(channelId: string, query: string): string {
 }
 
 /** "1.2 MB", "340 KB": a size as the progress line says it. */
-function sizeText(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+function sizeText(bytes: number, locale: string): string {
+	if (bytes < 1024) return `${formatCount(locale, bytes)} B`;
+	if (bytes < 1024 * 1024) return `${formatCount(locale, Math.round(bytes / 1024))} KB`;
+	const fraction = new Intl.NumberFormat(locale, {
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1,
+	});
+	const megabytes = bytes / (1024 * 1024);
+	return megabytes < 1024
+		? `${fraction.format(megabytes)} MB`
+		: `${fraction.format(megabytes / 1024)} GB`;
 }
 
 /**
@@ -70,22 +90,25 @@ export function refusalText(
 	code: string | null | undefined,
 	name: string,
 	hubMessage?: string | null,
+	locale = "en-US",
 ): string {
 	switch (code) {
 		case "LINK_NOT_FOLLOWED":
-			return `${name} is a link; links are not followed`;
+			return message(locale, copy.link, { name });
 		case "NOT_FOUND":
-			return `${name} is no longer there, or its name cannot be read back`;
+			return message(locale, copy.missing, { name });
 		case "NOT_A_FILE":
-			return `${name} is not a file`;
+			return message(locale, copy.notFile, { name });
 		case "PERMISSION_DENIED":
-			return `${name} cannot be read: permission denied`;
+			return message(locale, copy.denied, { name });
 		case "HOST_NOT_CONNECTED":
-			return `${name} cannot be read: the host is not connected`;
-		default:
+			return message(locale, copy.offline, { name });
+		default: {
+			const summary = message(locale, copy.failed, { name });
 			return hubMessage
-				? `${name} could not be downloaded: ${hubMessage}`
-				: `${name} could not be downloaded`;
+				? message(locale, transferErrorMessages.remoteError, { summary, detail: hubMessage })
+				: summary;
+		}
 	}
 }
 
@@ -101,6 +124,7 @@ export async function downloadHostFile(
 
 async function downloadInBrowser(file: DownloadFile): Promise<DownloadStart> {
 	const auth = useAuthStore();
+	const language = useDisplayLanguageStore();
 	let ticket: string;
 	try {
 		const response = await hubFetch(
@@ -118,11 +142,12 @@ async function downloadInBrowser(file: DownloadFile): Promise<DownloadStart> {
 		if (!response.ok || typeof body.ticket !== "string") {
 			const code = typeof body.error?.code === "string" ? body.error.code : null;
 			const said = typeof body.error?.message === "string" ? body.error.message : null;
-			return { kind: "failed", message: refusalText(code, file.name, said) };
+			return failure(() => refusalText(code, file.name, said, language.locale));
 		}
 		ticket = body.ticket;
 	} catch (error) {
-		return { kind: "failed", message: hubUnreachable(error) };
+		const detail = error instanceof Error ? error.message : String(error);
+		return failure(() => hubUnreachable(detail, language.locale));
 	}
 	const anchor = document.createElement("a");
 	anchor.href = `${hubBaseUrl()}${contentPath(file.channelId, `ticket=${encodeURIComponent(ticket)}`)}`;
@@ -141,8 +166,9 @@ async function downloadOnDesktop(
 	file: DownloadFile,
 	bridgeOf: () => Promise<DesktopBridge>,
 ): Promise<DownloadStart> {
+	const language = useDisplayLanguageStore();
 	if (file.hostId === null) {
-		return { kind: "failed", message: refusalText("HOST_NOT_CONNECTED", file.name) };
+		return failure(() => refusalText("HOST_NOT_CONNECTED", file.name, null, language.locale));
 	}
 	const name = file.windows ? downloadRename(file.name) : file.name;
 	let bridge: DesktopBridge;
@@ -151,10 +177,8 @@ async function downloadOnDesktop(
 		bridge = await bridgeOf();
 		target = (await bridge.invoke(PICK_TARGET_COMMAND, { name })) as typeof target;
 	} catch (error) {
-		return {
-			kind: "failed",
-			message: `The save dialog could not be shown: ${error instanceof Error ? error.message : String(error)}`,
-		};
+		const detail = error instanceof Error ? error.message : String(error);
+		return failure(() => message(language.locale, copy.saveDialog, { detail }));
 	}
 	if (target.outcome !== "chosen") return { kind: "cancelled" };
 	const downloadId = `d${Date.now().toString(36)}${nextDownload++}`;
@@ -165,8 +189,9 @@ async function downloadOnDesktop(
 		cancelled = true;
 		void bridge.invoke(CANCEL_COMMAND, { downloadId, itemId }).catch(() => {});
 	};
-	const toast = toasts.show("info", `Downloading ${target.name}`, null, {
-		label: "Cancel",
+	const progressTitle = () => message(language.locale, copy.downloading, { name: target.name });
+	const toast = toasts.show("info", progressTitle, null, {
+		label: () => message(language.locale, dialogActions.cancel),
 		run: cancel,
 	});
 	const mine = (payload: unknown): payload is Record<string, unknown> =>
@@ -182,11 +207,10 @@ async function downloadOnDesktop(
 				if (!mine(payload)) return;
 				const written = Number(payload.written);
 				const total = typeof payload.total === "number" ? payload.total : null;
-				toasts.update(
-					toast,
+				toasts.update(toast, () =>
 					total !== null && total > 0
-						? `Downloading ${target.name} · ${Math.floor((written / total) * 100)} %`
-						: `Downloading ${target.name} · ${sizeText(written)}`,
+						? `${progressTitle()} · ${formatCount(language.formatLocale, Math.floor((written / total) * 100))} %`
+						: `${progressTitle()} · ${sizeText(written, language.formatLocale)}`,
 				);
 			}),
 		);
@@ -197,12 +221,16 @@ async function downloadOnDesktop(
 				toasts.dismiss(toast);
 				if (payload.outcome === "done") {
 					const saved = typeof payload.final_name === "string" ? payload.final_name : target.name;
-					const left =
-						typeof payload.kept_partial === "string"
-							? ` (its partial ${payload.kept_partial} could not be removed)`
-							: "";
-					toasts.show("info", `Saved ${saved}${left}`, 8000, {
-						label: "Show in folder",
+					const partial = payload.kept_partial;
+					const savedText = () =>
+						typeof partial === "string"
+							? message(language.locale, copy.savedWithPartial, {
+									name: saved,
+									partial,
+								})
+							: message(language.locale, copy.saved, { name: saved });
+					toasts.show("info", savedText, 8000, {
+						label: () => message(language.locale, copy.reveal),
 						run: () => {
 							void bridge
 								.invoke(REVEAL_COMMAND, { rootId: target.root_id, relPath: saved })
@@ -211,17 +239,18 @@ async function downloadOnDesktop(
 					});
 				} else if (payload.outcome === "failed") {
 					const code = typeof payload.code === "string" ? payload.code : null;
-					const message =
+					const text =
 						code !== null
 							? refusalText(
 									code,
 									target.name,
 									typeof payload.error === "string" ? payload.error : null,
+									language.locale,
 								)
 							: typeof payload.error === "string"
 								? payload.error
-								: refusalText(null, target.name);
-					toasts.show("error", message, 10000);
+								: refusalText(null, target.name, null, language.locale);
+					toasts.show("error", text, 10000);
 				}
 			}),
 		);
@@ -229,10 +258,8 @@ async function downloadOnDesktop(
 		// Without its events the download could not be followed: none is started.
 		stop();
 		toasts.dismiss(toast);
-		return {
-			kind: "failed",
-			message: `The download could not be started: ${error instanceof Error ? error.message : String(error)}`,
-		};
+		const detail = error instanceof Error ? error.message : String(error);
+		return failure(() => message(language.locale, copy.start, { detail }));
 	}
 	if (cancelled) {
 		stop();
@@ -255,7 +282,8 @@ async function downloadOnDesktop(
 	} catch (error) {
 		stop();
 		toasts.dismiss(toast);
-		return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+		const detail = error instanceof Error ? error.message : String(error);
+		return failure(() => message(language.locale, copy.start, { detail }));
 	}
 	// A Cancel before the shell held the job found nothing to stop: ask again now.
 	if (cancelled) cancel();

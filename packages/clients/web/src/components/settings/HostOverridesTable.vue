@@ -1,27 +1,29 @@
 <template>
 	<div class="host-overrides-table">
-		<h3 class="section-title">Per-Host Overrides</h3>
+		<h3 class="section-title">{{ t('title') }}</h3>
 		<p class="section-desc">
-			Pin, hide, or set this profile as the default for specific hosts: the profile a new terminal
-			starts there, as Edit Host's Default Shell sets it.
+			{{ t('description', {
+				editHost: message(language.locale, hostModalMessages.edit),
+				defaultShell: message(language.locale, hostModalMessages.defaultShell),
+			}) }}
 		</p>
 
 		<div v-if="hostsStore.hosts.length === 0" class="empty-hosts">
-			No hosts configured.
+			{{ t('empty') }}
 		</div>
 		<table v-else class="overrides-table">
 			<thead>
 				<tr>
-					<th class="col-host">Host</th>
-					<th class="col-status">Override</th>
-					<th class="col-action">Action</th>
+					<th class="col-host">{{ t('host') }}</th>
+					<th class="col-status">{{ t('override') }}</th>
+					<th class="col-action">{{ t('action') }}</th>
 				</tr>
 			</thead>
 			<tbody>
 				<tr v-for="host in hostsStore.hosts" :key="host.id" class="override-row">
 					<td class="col-host">
 						<span class="host-name">{{ host.label }}</span>
-						<span class="host-addr">{{ host.type === 'ssh' ? host.sshHost : 'local' }}</span>
+						<span class="host-addr">{{ host.type === 'ssh' ? host.sshHost : t('local') }}</span>
 					</td>
 					<td class="col-status">
 						<span v-if="getOverride(host.id)" class="override-badge" :class="`badge-${getOverride(host.id)}`">
@@ -30,24 +32,24 @@
 						<span
 							v-if="isAutomatic(host.id)"
 							class="override-automatic"
-							title="Set by Lasterm from the shells this host's agent reported: it follows the agent's default shell."
+							:title="t('automaticHelp')"
 						>
-							automatic
+							{{ ` ${t('automatic')}` }}
 						</span>
 						<span v-if="!getOverride(host.id)" class="no-override">—</span>
 					</td>
 					<td class="col-action">
 						<select
 							class="override-select"
-							:aria-label="`Override for ${host.label}`"
+							:aria-label="t('forHost', { host: host.label })"
 							:value="getOverride(host.id) ?? ''"
 							:disabled="saving.has(host.id)"
 							@change="handleOverrideChange(host.id, ($event.target as HTMLSelectElement).value)"
 						>
-							<option value="">No Override</option>
-							<option value="pin">Pin</option>
-							<option value="hide">Hide</option>
-							<option value="default">Set as Default</option>
+							<option value="">{{ t('noOverride') }}</option>
+							<option value="pin">{{ t('pin') }}</option>
+							<option value="hide">{{ t('hide') }}</option>
+							<option value="default">{{ t('setDefault') }}</option>
 						</select>
 					</td>
 				</tr>
@@ -59,10 +61,14 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import { toCamelCase } from "@lasterm/shared";
+import { hostModalMessages } from "../../i18n/host-modal-messages.js";
+import { message } from "../../i18n/messages.js";
+import { hostOverrideMessages } from "../../i18n/profile-navigation-messages.js";
 import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useAuthStore } from "../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 
 const props = defineProps<{
 	profileId: string;
@@ -70,6 +76,11 @@ const props = defineProps<{
 
 const hostsStore = useHostsStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof hostOverrideMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, hostOverrideMessages[key], parameters);
+}
 
 type OverrideType = "pin" | "hide" | "default";
 
@@ -98,11 +109,11 @@ function isAutomatic(hostId: string): boolean {
 function formatOverrideType(type: OverrideType): string {
 	switch (type) {
 		case "pin":
-			return "Pinned";
+			return t("pinned");
 		case "hide":
-			return "Hidden";
+			return t("hidden");
 		case "default":
-			return "Default";
+			return t("default");
 	}
 }
 

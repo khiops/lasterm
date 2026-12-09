@@ -174,7 +174,7 @@ describe("interrupted uploads", () => {
 	it("are listed with Resume all, Not now and Discard all, each with its host, destination and what was placed", () => {
 		const block = root.querySelector("[data-interrupted-uploads]") as HTMLElement;
 		expect(text(block.querySelector(".interrupted__title"))).toBe("Interrupted uploads");
-		expect(text(block.querySelector(".interrupted__until"))).toBe("kept until 12 Nov");
+		expect(text(block.querySelector(".interrupted__until"))).toBe("kept until Nov 12");
 		expect(buttons(block.querySelector(".interrupted__all") as HTMLElement)).toEqual([
 			"Resume all",
 			"Not now",
@@ -223,9 +223,9 @@ describe("interrupted uploads", () => {
 		expect(rows()).toHaveLength(0);
 		const line = root.querySelector(".interrupted__folded") as HTMLElement;
 		expect(text(line.querySelector("[data-interrupted-show]"))).toBe(
-			"3 interrupted uploads · kept until 12 Nov",
+			"3 interrupted uploads · kept until Nov 12",
 		);
-		expect(buttons(line)).toEqual(["3 interrupted uploads · kept until 12 Nov", "Resume"]);
+		expect(buttons(line)).toEqual(["3 interrupted uploads · kept until Nov 12", "Resume"]);
 		expect(useTransfersStore().interrupted).toHaveLength(3);
 		(line.querySelector("[data-interrupted-resume-all]") as HTMLButtonElement).click();
 		// Only this device's kept one, its access asked within the click.

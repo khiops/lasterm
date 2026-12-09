@@ -1,4 +1,6 @@
 import type { ChannelEndReason, PanesConfig, TerminalProfile } from "@lasterm/shared";
+import { message } from "../i18n/messages.js";
+import { terminalEndMessages as copy } from "../i18n/terminal-end-messages.js";
 import type { PaneCover } from "./pane-cover.js";
 
 /**
@@ -242,23 +244,8 @@ function stoppedElsewhere(whenEnded: WhenEnded): HeldBack {
 }
 
 /** The overlay's short explanation for why it shows. */
-export function heldBackMessage(reason: HeldBack): string {
-	switch (reason) {
-		case "just-started":
-			return "It ended right after starting, so it wasn't restarted automatically.";
-		case "just-attached":
-			return "It ended moments after this window connected to it, so it wasn't restarted automatically.";
-		case "runs-a-command":
-			return "It runs a command rather than a shell, so it isn't restarted automatically.";
-		case "not-writer":
-			return "This window doesn't hold its write lock, so it wasn't restarted from here.";
-		case "stopped-not-restarted":
-			return "It was stopped from elsewhere, so it wasn't restarted.";
-		case "stopped-not-closed":
-			return "It was stopped from elsewhere, so its pane wasn't closed.";
-		case "stopped":
-			return "It was stopped from elsewhere.";
-	}
+export function heldBackMessage(reason: HeldBack, locale = "en-US"): string {
+	return message(locale, copy[reason]);
 }
 
 // ─── The overlay's buttons ───────────────────────────────────────────────────
@@ -273,9 +260,9 @@ export type AlwaysScope = "host" | "global";
  * The choice beside "Always do this", in the order shown: this host first,
  * the narrower one, which is also what it starts on.
  */
-export const ALWAYS_SCOPES: readonly { value: AlwaysScope; label: string }[] = [
-	{ value: "host", label: "this host" },
-	{ value: "global", label: "everywhere" },
+export const ALWAYS_SCOPES: readonly { value: AlwaysScope }[] = [
+	{ value: "host" },
+	{ value: "global" },
 ];
 
 /** Where to remember the action, if anywhere: nowhere while the box is unchecked. */
@@ -533,8 +520,8 @@ export function afterRestartFailure(facts: RestartFailureFacts): AfterRestartFai
 }
 
 /** The quiet line of a pane waiting for its host to restart its terminal. */
-export function waitingForHostText(hostLabel: string | undefined): string {
-	return `Waiting for ${hostLabel ?? "its host"}…`;
+export function waitingForHostText(hostLabel: string | undefined, locale = "en-US"): string {
+	return message(locale, copy.waitForHost, { host: hostLabel ?? message(locale, copy.itsHost) });
 }
 
 // ─── What a pane shows over its ended terminal (#595) ────────────────────────
@@ -612,13 +599,17 @@ export interface EndedPane {
  *
  * While the pane opens, "Connecting…" is all it says.
  */
-export function endedPaneShows(pane: EndedPane): EndedView {
+export function endedPaneShows(pane: EndedPane, locale = "en-US"): EndedView {
 	if (pane.opening) return { kind: "none" };
 	if (pane.cover === "gone") return { kind: "card" };
 	if (pane.cover !== "exited") return { kind: "none" };
-	if (pane.restarting) return { kind: "quiet", text: "Restarting…" };
+	if (pane.restarting) return { kind: "quiet", text: message(locale, copy.restarting) };
 	if (pane.waitingForHost !== null) {
-		return { kind: "quiet", text: waitingForHostText(pane.waitingForHost.label), cancel: true };
+		return {
+			kind: "quiet",
+			text: waitingForHostText(pane.waitingForHost.label, locale),
+			cancel: true,
+		};
 	}
 	const found = pane.found;
 	if (found === null) return { kind: "card" };
@@ -627,7 +618,7 @@ export function endedPaneShows(pane: EndedPane): EndedView {
 		case "ask":
 			return { kind: "card" };
 		case "act":
-			return { kind: "quiet", text: closes ? "Closing…" : "Restarting…" };
+			return { kind: "quiet", text: message(locale, closes ? copy.closing : copy.restarting) };
 		case "wait":
 			if (!found.settingKnown) {
 				return pane.settingOverdue ? { kind: "card" } : { kind: "quiet", text: pane.exitMessage };
@@ -635,16 +626,12 @@ export function endedPaneShows(pane: EndedPane): EndedView {
 			if (!found.inView) {
 				return {
 					kind: "quiet",
-					text: closes
-						? "Closes when this terminal is shown."
-						: "Restarts when this terminal is shown.",
+					text: message(locale, closes ? copy.closeWhenShown : copy.restartWhenShown),
 				};
 			}
 			return {
 				kind: "quiet",
-				text: closes
-					? "Closes when this window has the focus."
-					: "Restarts when this window has the focus.",
+				text: message(locale, closes ? copy.closeWhenFocused : copy.restartWhenFocused),
 			};
 	}
 }

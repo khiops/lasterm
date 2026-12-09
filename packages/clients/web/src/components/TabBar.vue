@@ -3,7 +3,7 @@
 		ref="tabBarEl"
 		class="tab-bar"
 		role="tablist"
-		aria-label="Open terminals"
+		:aria-label="t('openTerminals')"
 		data-focus-zone="tabs"
 		@focusout="onTabsFocusOut"
 		@wheel.prevent="onWheel"
@@ -21,7 +21,7 @@
 				@click="revealHidden('left')"
 			>
 				<svg class="tab-bar__more-arrow" viewBox="0 0 8 12" aria-hidden="true"><path d="M6 1 1.5 6 6 11" /></svg>
-				<span>{{ hiddenLeft }}</span>
+				<span>{{ formatCount(language.formatLocale, hiddenLeft) }}</span>
 			</button>
 		</div>
 		<button
@@ -44,17 +44,17 @@
 			@dragstart="onTabDragStart(tab.id, $event)"
 			@dragend="onTabDragEnd"
 		>
-			<span v-if="isWelcomeTab(tab.id)" class="tab__welcome-star" title="Welcome Tab">&#x2605;</span>
+			<span v-if="isWelcomeTab(tab.id)" class="tab__welcome-star" :title="t('welcomeTab')">&#x2605;</span>
 			<span
 				v-if="hostMarkerStyle === 'dot' && hostMarkers.has(tab.id)"
 				class="tab__host-dot"
-				:aria-label="`On ${hostMarkers.get(tab.id)?.label}`"
+				:aria-label="hostMarkerLabel(tab.id)"
 			></span>
 			<span
 				v-else-if="hostMarkerStyle === 'initials' && hostMarkers.has(tab.id)"
 				class="tab__host-initials"
 				:style="{ color: hostMarkers.get(tab.id)?.foreground }"
-				:aria-label="`On ${hostMarkers.get(tab.id)?.label}`"
+				:aria-label="hostMarkerLabel(tab.id)"
 			>{{ hostMarkers.get(tab.id)?.initials }}</span>
 			<input
 				v-if="editingTabId === tab.id"
@@ -71,24 +71,24 @@
 				v-if="tabRecords(tab.id)"
 				class="tab__rec-dot"
 				role="img"
-				aria-label="Recording"
-				title="This terminal is being recorded"
+				:aria-label="t('recording')"
+				:title="t('recordingTerminal')"
 			></span>
 			<span
 				v-if="notificationStore.activityDots.get(getActiveChannelId(tab.id) ?? '') && idx !== activeTabIndex"
 				class="tab__activity-dot"
-				aria-label="New activity"
+				:aria-label="t('newActivity')"
 			></span>
 			<span
 				v-if="(notificationStore.bellCounts.get(getActiveChannelId(tab.id) ?? '') ?? 0) > 0"
 				class="tab__bell-badge"
-			>{{ notificationStore.bellCounts.get(getActiveChannelId(tab.id) ?? '') }}</span>
+			>{{ formatCount(language.formatLocale, notificationStore.bellCounts.get(getActiveChannelId(tab.id) ?? '') ?? 0) }}</span>
 			<span
 				v-show="showCloseButton"
 				class="tab__close"
 				role="button"
-				:aria-label="`Close ${getTabLabel(tab.id)}`"
-				title="Close tab"
+				:aria-label="t('closeByName', { label: getTabLabel(tab.id) })"
+				:title="t('closeTab')"
 				@click.stop="emit('close-tab', idx)"
 			>×</span>
 		</button>
@@ -97,15 +97,15 @@
 		<div class="tab-bar__add-group">
 			<button
 				class="tab-bar__add tab-bar__add--main"
-				aria-label="Open new terminal"
-				:title="NEW_TAB_TOOLTIP"
+				:aria-label="t('openNewTerminal')"
+				:title="t('newTerminalShortcut', { shortcut: shortcutLabel('tab.new') })"
 				@click="emit('add-tab')"
 			>+</button>
 			<button
 				ref="chevronBtnEl"
 				class="tab-bar__add tab-bar__add--chevron"
-				aria-label="Launch from profile"
-				title="Launch from profile"
+				:aria-label="t('launchProfile')"
+				:title="t('launchProfile')"
 				aria-haspopup="menu"
 				:aria-expanded="profileDropdownVisible"
 				@click.stop="toggleProfileDropdown"
@@ -120,7 +120,7 @@
 				:title="moreLabel(hiddenRight, 'right')"
 				@click="revealHidden('right')"
 			>
-				<span>{{ hiddenRight }}</span>
+				<span>{{ formatCount(language.formatLocale, hiddenRight) }}</span>
 				<svg class="tab-bar__more-arrow" viewBox="0 0 8 12" aria-hidden="true"><path d="M2 1 6.5 6 2 11" /></svg>
 			</button>
 		</div>
@@ -164,8 +164,11 @@ import { truncateTitle } from "@lasterm/shared";
 import type { Tab } from "../composables/useLayout.js";
 import { getColorFromLabel, getInitials } from "../composables/useHostIcon.js";
 import { useRename } from "../composables/useRename.js";
+import { formatCount, isSingular, message } from "../i18n/messages.js";
+import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { useRecordingsStore } from "../stores/recordings.js";
@@ -181,6 +184,11 @@ const configStore = useConfigStore();
 const hostsStore = useHostsStore();
 const notificationStore = useNotificationStore();
 const recordings = useRecordingsStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof terminalNavigationMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, terminalNavigationMessages[key], parameters);
+}
 
 // Profile dropdown state
 const profileDropdownVisible = ref(false);
@@ -311,8 +319,15 @@ const hostMarkers = computed(() => {
 // The tab's × keeps no chord: `pane.close`'s closes the focused pane, not the tab, and the
 // palette's Close Tab has none.
 
-const NEW_TAB_TOOLTIP = `New terminal (${shortcutLabel("tab.new")})`;
-const SWITCH_TOOLTIP = `${shortcutLabel("tab.next")} / ${shortcutLabel("tab.previous")}: next / previous tab`;
+const switchTooltip = computed(() => t("switchTabsShortcut", {
+	next: shortcutLabel("tab.next"),
+	previous: shortcutLabel("tab.previous"),
+}));
+
+function hostMarkerLabel(tabId: string): string | undefined {
+	const marker = hostMarkers.value.get(tabId);
+	return marker && t("onHost", { host: marker.label });
+}
 
 /**
  * The `tab.goToN` chord that reaches each tab, by tab id: the lowest N that lands on it, as the
@@ -334,9 +349,9 @@ const tabChords = computed(() => {
 function tabTooltip(tabId: string): string {
 	const host = hostMarkers.value.get(tabId);
 	const label = props.getTabLabel(tabId);
-	const name = host ? `${label} — on ${host.label}` : label;
+	const name = host ? t("tabOnHost", { label, host: host.label }) : label;
 	const chord = tabChords.value.get(tabId);
-	return [chord === undefined ? name : `${name} — ${chord}`, SWITCH_TOOLTIP].join("\n");
+	return [chord === undefined ? name : `${name} — ${chord}`, switchTooltip.value].join("\n");
 }
 
 /**
@@ -482,7 +497,11 @@ function updateHidden(): void {
 }
 
 function moreLabel(count: number, side: "left" | "right"): string {
-	return `${count} more ${count === 1 ? "tab" : "tabs"} to the ${side}`;
+	const one = isSingular(language.locale, count);
+	const key = side === "left"
+		? (one ? "moreLeftOne" : "moreLeftOther")
+		: (one ? "moreRightOne" : "moreRightOther");
+	return t(key, { count: formatCount(language.formatLocale, count) });
 }
 
 /** Scroll the nearest hidden tab on a side into view, and keep the keyboard where the counter was. */

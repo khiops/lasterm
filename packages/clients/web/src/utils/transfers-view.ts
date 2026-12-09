@@ -16,7 +16,24 @@ import {
 	type TransferNotResumedReason,
 	type TransferOutcome,
 } from "@lasterm/shared";
+import { interruptedUploadMessages as interruptedCopy } from "../i18n/interrupted-upload-messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { transferItemError } from "../i18n/transfer-error-messages.js";
+import { transferListMessages as listCopy } from "../i18n/transfer-list-messages.js";
+import { transferMessages } from "../i18n/transfer-messages.js";
+import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
 import { formatSize } from "./files-panel.js";
+
+interface DisplayFormat {
+	locale: string;
+	formatLocale: string;
+}
+
+const english: DisplayFormat = { locale: "en-US", formatLocale: "en-US" };
+
+function counted(key: LocalizedMessage, value: number, display: DisplayFormat): string {
+	return message(display.locale, key, { count: formatCount(display.formatLocale, value) });
+}
 
 // ─── An upload, as the window holds it ───────────────────────────────────────
 
@@ -190,32 +207,40 @@ export function percentOf(counts: Pick<UploadCounts, "bytes" | "acked">): number
  * An upload's state in words: "117 of 120 placed, 1 failed, 1 sending, 1 waiting"; after a
  * cancel, "64 of 120 placed, 56 cancelled".
  */
-export function stateText(counts: UploadCounts): string {
+export function stateText(counts: UploadCounts, display = english): string {
 	const s = counts.states;
-	const parts = [
-		`${count(s, "placed").toLocaleString("en-US")} of ${counts.files.toLocaleString("en-US")} placed`,
-	];
-	const named: [TransferItemState, string][] = [
-		["failed", "failed"],
-		["conflict", "to decide"],
-		["sending", "sending"],
-		["verifying", "verifying"],
-		["queued", "waiting"],
-		["interrupted", "interrupted"],
-		["skipped", "skipped"],
-		["cancelled", "cancelled"],
-	];
-	for (const [state, words] of named) {
+	const parts = [placedText(counts, display)];
+	const named = [
+		"failed",
+		"conflict",
+		"sending",
+		"verifying",
+		"queued",
+		"interrupted",
+		"skipped",
+		"cancelled",
+	] as const;
+	for (const state of named) {
 		const n = count(s, state);
-		if (n > 0) parts.push(`${n.toLocaleString("en-US")} ${words}`);
+		if (n > 0)
+			parts.push(
+				message(display.locale, transferMessages[state], {
+					count: formatCount(display.formatLocale, n),
+				}),
+			);
 	}
 	return parts.join(", ");
 }
 
 /** "412 MB of 1.2 GB · 4.1 MB/s" while it moves. */
-export function bytesText(counts: UploadCounts, rate: number): string {
-	const bytes = `${formatSize(counts.acked)} of ${formatSize(counts.bytes)}`;
-	return rate > 0 && isActive(counts) ? `${bytes} · ${formatSize(Math.round(rate))}/s` : bytes;
+export function bytesText(counts: UploadCounts, rate: number, display = english): string {
+	const bytes = message(display.locale, transferMessages.ratio, {
+		placed: formatSize(counts.acked, display.formatLocale),
+		total: formatSize(counts.bytes, display.formatLocale),
+	});
+	return rate > 0 && isActive(counts)
+		? `${bytes} · ${formatSize(Math.round(rate), display.formatLocale)}/s`
+		: bytes;
 }
 
 // ─── The tree of an upload ───────────────────────────────────────────────────
@@ -284,13 +309,28 @@ function orderNodes(nodes: TreeNode[]): TreeNode[] {
 }
 
 /** A folder's line: "60 of 62, 1 failed". */
-export function folderText(counts: UploadCounts): string {
+export function folderText(counts: UploadCounts, display = english): string {
 	const failed = count(counts.states, "failed");
 	const conflicts = count(counts.states, "conflict");
 	return [
-		`${count(counts.states, "placed").toLocaleString("en-US")} of ${counts.files.toLocaleString("en-US")}`,
-		...(failed > 0 ? [`${failed} failed`] : []),
-		...(conflicts > 0 ? [`${conflicts} to decide`] : []),
+		message(display.locale, transferMessages.ratio, {
+			placed: formatCount(display.formatLocale, count(counts.states, "placed")),
+			total: formatCount(display.formatLocale, counts.files),
+		}),
+		...(failed > 0
+			? [
+					message(display.locale, transferMessages.failed, {
+						count: formatCount(display.formatLocale, failed),
+					}),
+				]
+			: []),
+		...(conflicts > 0
+			? [
+					message(display.locale, transferMessages.conflict, {
+						count: formatCount(display.formatLocale, conflicts),
+					}),
+				]
+			: []),
 	].join(", ");
 }
 
@@ -320,34 +360,40 @@ export function cancellable(counts: UploadCounts): number {
 }
 
 /** A file's state in words: "waiting", "sending 40 %", "placed as a (1).txt", "failed: no space". */
-export function itemText(item: UploadItemView): string {
+export function itemText(item: UploadItemView, display = english): string {
+	const locale = display.locale;
 	switch (item.state) {
 		case "queued":
-			return "waiting";
+		case "verifying":
+		case "cancelled":
+			return message(locale, listCopy[item.state]);
 		case "sending":
 			return item.size > 0
-				? `sending ${percentOf({ bytes: item.size, acked: item.acked })} %`
-				: "sending";
-		case "verifying":
-			return "verifying";
+				? message(locale, listCopy.sendingPercent, {
+						percent: formatCount(
+							display.formatLocale,
+							percentOf({ bytes: item.size, acked: item.acked }),
+						),
+					})
+				: message(locale, listCopy.sending);
 		case "placed":
-			if (item.outcome === "replaced") return "replaced";
+			if (item.outcome === "replaced") return message(locale, listCopy.replaced);
 			if (item.outcome === "kept_both" && item.finalName !== undefined)
-				return `placed as ${item.finalName}`;
-			if (item.outcome === "merged") return "merged into the folder there";
-			return "placed";
+				return message(locale, listCopy.keptAs, { name: item.finalName });
+			return message(locale, item.outcome === "merged" ? listCopy.merged : listCopy.placed);
 		case "failed":
-			return item.reason !== undefined ? `failed: ${item.reason}` : "failed";
 		case "skipped":
-			return item.reason !== undefined ? `skipped: ${item.reason}` : "skipped";
+		case "interrupted": {
+			const state = message(locale, listCopy[item.state]);
+			return item.reason !== undefined
+				? message(locale, listCopy.itemReason, {
+						state,
+						reason: transferItemError(locale, item.code, item.reason),
+					})
+				: state;
+		}
 		case "conflict":
-			return item.typeClash === true
-				? "to decide: a folder and a file"
-				: "to decide: already there";
-		case "cancelled":
-			return "cancelled";
-		case "interrupted":
-			return item.reason !== undefined ? `interrupted: ${item.reason}` : "interrupted";
+			return message(locale, item.typeClash === true ? listCopy.typeClash : listCopy.alreadyThere);
 	}
 }
 
@@ -480,6 +526,7 @@ export function filterGroups(
 export function groupSummary(
 	hostLabel: string,
 	uploads: readonly UploadView[],
+	display = english,
 ): { text: string; warn: boolean } {
 	let running = 0;
 	let failed = 0;
@@ -500,10 +547,17 @@ export function groupSummary(
 		}
 	}
 	const parts = [
-		...(failed > 0 ? [`${failed} failed`] : []),
-		...(deciding > 0 ? [`${deciding} to decide`] : []),
-		...(running > 0 ? [`${running} running, ${percentOf({ bytes, acked })} %`] : []),
-		...(done > 0 ? [`${done} done`] : []),
+		...(failed > 0 ? [counted(transferMessages.failed, failed, display)] : []),
+		...(deciding > 0 ? [counted(transferMessages.conflict, deciding, display)] : []),
+		...(running > 0
+			? [
+					message(display.locale, listCopy.runningProgress, {
+						count: formatCount(display.formatLocale, running),
+						percent: formatCount(display.formatLocale, percentOf({ bytes, acked })),
+					}),
+				]
+			: []),
+		...(done > 0 ? [counted(listCopy.done, done, display)] : []),
 	];
 	return {
 		text: [hostLabel, ...(parts.length > 0 ? [parts.join(", ")] : [])].join(" · "),
@@ -512,7 +566,10 @@ export function groupSummary(
 }
 
 /** What the Transfers header counts: "2 running, 1 failed, 1 interrupted", or "none". */
-export function transfersCount(uploads: readonly UploadView[]): { text: string; warn: boolean } {
+export function transfersCount(
+	uploads: readonly UploadView[],
+	display = english,
+): { text: string; warn: boolean } {
 	let running = 0;
 	let failed = 0;
 	let deciding = 0;
@@ -528,12 +585,15 @@ export function transfersCount(uploads: readonly UploadView[]): { text: string; 
 		if (count(counts.states, "conflict") > 0) deciding++;
 	}
 	const parts = [
-		...(running > 0 ? [`${running} running`] : []),
-		...(failed > 0 ? [`${failed} failed`] : []),
-		...(deciding > 0 ? [`${deciding} to decide`] : []),
-		...(interrupted > 0 ? [`${interrupted} interrupted`] : []),
+		...(running > 0 ? [counted(listCopy.running, running, display)] : []),
+		...(failed > 0 ? [counted(transferMessages.failed, failed, display)] : []),
+		...(deciding > 0 ? [counted(transferMessages.conflict, deciding, display)] : []),
+		...(interrupted > 0 ? [counted(transferMessages.interrupted, interrupted, display)] : []),
 	];
-	return { text: parts.length > 0 ? parts.join(", ") : "none", warn: failed + deciding > 0 };
+	return {
+		text: parts.length > 0 ? parts.join(", ") : message(display.locale, listCopy.none),
+		warn: failed + deciding > 0,
+	};
 }
 
 /**
@@ -632,30 +692,28 @@ export function uploadsReportOf(uploads: readonly UploadView[]): UploadsReport {
 }
 
 /** The line Transfers shows while the desktop waits for these uploads to end before it quits. */
-export function quitPendingText(pending: "quit" | "restart" | null): string | null {
+export function quitPendingText(
+	pending: "quit" | "restart" | null,
+	locale = "en-US",
+): string | null {
 	if (pending === null) return null;
-	return `Lasterm will ${pending} when these uploads end`;
+	return message(locale, transferMessages[pending]);
 }
 
 // ─── Interrupted uploads (#837) ──────────────────────────────────────────────
 
 /** Why the last resume did not reach the upload's host: "Not resumed: AD needs its passphrase". */
-export function notResumedText(reason: TransferNotResumedReason, hostLabel: string): string {
-	switch (reason) {
-		case "needs_passphrase":
-			return `Not resumed: ${hostLabel} needs its passphrase`;
-		case "needs_password":
-			return `Not resumed: ${hostLabel} needs its password`;
-		case "host_key_not_accepted":
-			return `Not resumed: ${hostLabel}'s host key was not accepted`;
-		case "host_unreachable":
-			return `Not resumed: ${hostLabel} could not be reached`;
-	}
+export function notResumedText(
+	reason: TransferNotResumedReason,
+	hostLabel: string,
+	locale = "en-US",
+): string {
+	return message(locale, interruptedCopy[reason], { host: hostLabel });
 }
 
 /** A day as the panel says it: "12 Nov". */
-export function dayText(date: Date): string {
-	return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+export function dayText(date: Date, formatLocale = "en-GB"): string {
+	return date.toLocaleDateString(formatLocale, { day: "numeric", month: "short" });
 }
 
 /**
@@ -672,64 +730,90 @@ export function keptUntil(updatedAts: readonly (string | null | undefined)[]): D
 }
 
 /** The block folded by Not now, in one line: "4 interrupted uploads · kept until 12 Nov". */
-export function foldedText(count: number, until: Date | null): string {
-	const what = `${count.toLocaleString("en-US")} interrupted ${count === 1 ? "upload" : "uploads"}`;
-	return until === null ? what : `${what} · kept until ${dayText(until)}`;
+export function foldedText(count: number, until: Date | null, display?: DisplayFormat): string {
+	const { locale, formatLocale } = display ?? english;
+	const forms = isSingular(locale, count)
+		? transferMessages.oneUpload
+		: transferMessages.otherUploads;
+	const summary = message(locale, forms, { count: formatCount(formatLocale, count) });
+	return until === null
+		? summary
+		: message(locale, transferMessages.keptUntil, {
+				summary,
+				date: dayText(until, display?.formatLocale),
+			});
 }
 
 /** What was placed of an upload: "118 of 120 placed". */
-export function placedText(counts: UploadCounts): string {
-	return `${count(counts.states, "placed").toLocaleString("en-US")} of ${counts.files.toLocaleString("en-US")} placed`;
+export function placedText(counts: UploadCounts, display = english): string {
+	return message(display.locale, transferMessages.placed, {
+		placed: formatCount(display.formatLocale, count(counts.states, "placed")),
+		total: formatCount(display.formatLocale, counts.files),
+	});
 }
 
 /**
  * The device another device's upload can be resumed from, by the name the hub's credentials give
  * it: the desktop app holds the hub's own one ("Primary"), a pairing names its address.
  */
-export function deviceText(label: string | undefined): string {
-	if (label === undefined || label.trim() === "") return "another device";
-	if (label === "Primary") return "the desktop app";
+export function deviceText(label: string | undefined, locale = "en-US"): string {
+	if (label === undefined || label.trim() === "")
+		return message(locale, interruptedCopy.unnamedDevice);
+	if (label === "Primary") return message(locale, interruptedCopy.desktop);
 	const paired = /^Paired from (.+)$/.exec(label);
-	return paired !== null ? `the device paired from ${paired[1]}` : label;
+	return paired?.[1] === undefined
+		? label
+		: message(locale, interruptedCopy.pairedFrom, { address: paired[1] });
 }
 
 /** A resume under way, in words; null when it says nothing of its own. */
-export function resumeText(resume: ResumeState | null | undefined): string | null {
+export function resumeText(
+	resume: ResumeState | null | undefined,
+	locale = "en-US",
+): string | null {
 	switch (resume?.phase) {
 		case "asking":
-			return "Asking for access to its files…";
 		case "checking":
-			return "Checking its files…";
 		case "resuming":
-			return "Resuming…";
 		case "discarding":
-			return "Discarding…";
 		case "redrop":
-			return "Drop the files again to finish";
+			return message(locale, interruptedCopy[resume.phase]);
 		default:
 			return null;
 	}
 }
 
 /** What a resume left out, said on its row: "1 file no longer there, left out". */
-export function leftOutText(gone: number, unreadable: number): string | null {
+export function leftOutText(gone: number, unreadable: number, display = english): string | null {
 	const parts = [
 		...(gone > 0
-			? [`${gone.toLocaleString("en-US")} ${gone === 1 ? "file" : "files"} no longer there`]
+			? [
+					counted(
+						isSingular(display.locale, gone) ? listCopy.missingOne : listCopy.missingMany,
+						gone,
+						display,
+					),
+				]
 			: []),
 		...(unreadable > 0
 			? [
-					`${unreadable.toLocaleString("en-US")} ${unreadable === 1 ? "file" : "files"} could not be read`,
+					counted(
+						isSingular(display.locale, unreadable) ? listCopy.unreadOne : listCopy.unreadMany,
+						unreadable,
+						display,
+					),
 				]
 			: []),
 	];
-	return parts.length === 0 ? null : `${parts.join(", ")}: left out`;
+	return parts.length === 0
+		? null
+		: message(display.locale, listCopy.leftOut, { summary: parts.join(", ") });
 }
 
 /** A changed file's line: "notes.md · 4 KB, 3 Nov → 6 KB, 5 Nov". */
-export function changedText(file: ChangedFileView): string {
+export function changedText(file: ChangedFileView, formatLocale?: string): string {
 	const side = (it: { size: number; lastModified: number }) =>
-		`${formatSize(it.size)}, ${dayText(new Date(it.lastModified))}`;
+		`${formatSize(it.size, formatLocale)}, ${dayText(new Date(it.lastModified), formatLocale)}`;
 	return `${file.relPath} · ${side(file.was)} → ${side(file.now)}`;
 }
 
@@ -781,11 +865,27 @@ export function folderConflicts(upload: UploadView): FolderConflict[] {
  * A folder conflict's summary: "photos/ already exists in assets: 7 of 120 files would conflict.
  * The 113 others merge in." A folder is never replaced as a whole.
  */
-export function folderConflictText(conflict: FolderConflict, dir: string): string {
+export function folderConflictText(
+	conflict: FolderConflict,
+	dir: string,
+	display = english,
+): string {
 	const others = Math.max(0, conflict.total - conflict.conflicting);
 	const name = baseName(conflict.item.relPath);
-	const lead = `${name}/ already exists in ${baseName(dir)}: ${conflict.conflicting.toLocaleString("en-US")} of ${conflict.total.toLocaleString("en-US")} ${conflict.total === 1 ? "file" : "files"} would conflict.`;
-	return others > 0 ? `${lead} The ${others.toLocaleString("en-US")} others merge in.` : lead;
+	const total = counted(
+		isSingular(display.locale, conflict.total)
+			? uploadPreflightMessages.fileOne
+			: uploadPreflightMessages.fileOther,
+		conflict.total,
+		display,
+	);
+	const lead = message(display.locale, listCopy.folderConflict, {
+		folder: name,
+		dir: baseName(dir),
+		conflicts: formatCount(display.formatLocale, conflict.conflicting),
+		total,
+	});
+	return others > 0 ? `${lead} ${counted(listCopy.mergeOthers, others, display)}` : lead;
 }
 
 /** The files of an upload waiting for an answer that no folder conflict covers. */
@@ -798,30 +898,30 @@ export function fileConflicts(upload: UploadView): UploadItemView[] {
 }
 
 /** "Existing: 4 KB, 3 Nov · New: 6 KB, today" for one file. */
-export function conflictDetail(item: UploadItemView, now: Date): string {
+export function conflictDetail(item: UploadItemView, now: Date, display = english): string {
 	const existing = item.existing;
 	const when = (ms: number | null): string => {
 		if (ms === null || Number.isNaN(ms)) return "";
 		const at = new Date(ms);
 		return at.toDateString() === now.toDateString()
-			? at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-			: at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+			? at.toLocaleTimeString(display.formatLocale, { hour: "2-digit", minute: "2-digit" })
+			: at.toLocaleDateString(display.formatLocale, { month: "short", day: "numeric" });
 	};
 	const there =
 		existing === null || existing === undefined
-			? "something is there"
+			? message(display.locale, listCopy.unknownExisting)
 			: existing.kind === "directory"
-				? "a folder is there"
+				? message(display.locale, listCopy.existingFolder)
 				: [
-						formatSize(existing.size),
+						formatSize(existing.size, display.formatLocale),
 						when(existing.mtime === null ? null : Date.parse(existing.mtime)),
 					]
 						.filter((part) => part !== "")
 						.join(", ");
-	const incoming = [formatSize(item.size), when(item.mtime ?? null)]
+	const incoming = [formatSize(item.size, display.formatLocale), when(item.mtime ?? null)]
 		.filter((part) => part !== "")
 		.join(", ");
-	return `Existing: ${there} · New: ${incoming}`;
+	return message(display.locale, listCopy.conflictDetail, { existing: there, incoming });
 }
 
 /** Where "Always do this" saves the answer: not at all (this time only), the host, or everywhere. */

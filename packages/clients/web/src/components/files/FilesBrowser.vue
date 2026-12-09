@@ -10,8 +10,8 @@
 				type="button"
 				class="files-tool"
 				:disabled="parent === null"
-				aria-label="Up one folder"
-				title="Up (Backspace)"
+				:aria-label="t('up')"
+				:title="t('upShortcut')"
 				@click="goUp"
 			>
 				<FilesIcon name="up" />
@@ -22,14 +22,14 @@
 				v-model="pathText"
 				class="files-path-input"
 				type="text"
-				aria-label="Path"
+				:aria-label="t('path')"
 				spellcheck="false"
 				autocomplete="off"
 				@keydown.enter.prevent="submitPath"
 				@keydown.esc.prevent="stopEditing"
 				@blur="stopEditing"
 			/>
-			<nav v-else class="files-crumbs" aria-label="Path" @dblclick="startEditing">
+			<nav v-else class="files-crumbs" :aria-label="t('path')" @dblclick="startEditing">
 				<ol ref="crumbsList">
 					<li v-for="(crumb, i) in crumbs" :key="crumb.path">
 						<span v-if="i > 0" class="files-crumbs__sep" aria-hidden="true">›</span>
@@ -47,8 +47,8 @@
 			<button
 				type="button"
 				class="files-tool"
-				aria-label="Refresh"
-				title="Refresh"
+				:aria-label="t('refresh')"
+				:title="t('refresh')"
 				@click="reload"
 			>
 				<FilesIcon name="refresh" />
@@ -64,7 +64,7 @@
 				@click="toggleFollowing"
 			>
 				<FilesIcon name="follow" />
-				<span>{{ followShown ? "Following" : "Follow" }}</span>
+				<span>{{ t(followShown ? 'following' : 'follow') }}</span>
 			</button>
 			<span v-if="block !== null" :id="followHintId" hidden>{{ followTitle }}</span>
 		</div>
@@ -78,13 +78,14 @@
 			>
 				<span>{{ line.path === undefined ? line.text : `${line.text} ` }}</span>
 				<code v-if="line.path !== undefined" class="files-status__path">{{ line.path }}</code>
+				{{ line.goThere ? " " : "" }}
 				<button
 					v-if="line.goThere"
 					type="button"
 					class="files-link"
 					@click="goThere"
 				>
-					Go there
+					{{ t('goThere') }}
 				</button>
 			</p>
 		</div>
@@ -103,7 +104,7 @@
 		>
 			<div v-if="tint !== null" class="files-tint" :style="tint" aria-hidden="true" />
 			<p v-if="dropText !== null" class="files-drop-note" aria-hidden="true">{{ dropText }}</p>
-			<p v-if="loading && listing === null" class="files-note">Loading…</p>
+			<p v-if="loading && listing === null" class="files-note">{{ t('loading') }}</p>
 			<div v-else-if="failure !== null" class="files-card files-card--error" role="alert">
 				<p class="files-card__text">{{ failureText }}</p>
 				<div class="files-card__actions">
@@ -113,19 +114,19 @@
 						class="files-btn files-btn--primary"
 						@click="connect"
 					>
-						Connect
+						{{ t('connect') }}
 					</button>
-					<button type="button" class="files-btn" @click="reload">Retry</button>
+					<button type="button" class="files-btn" @click="reload">{{ t('retry') }}</button>
 				</div>
 			</div>
 			<p v-else-if="listing !== null && listing.entries.length === 0" class="files-note">
-				This folder is empty.{{ showHidden ? "" : " Hidden files are not shown." }}
+				{{ t(showHidden ? 'empty' : 'emptyHidden') }}
 			</p>
 				<div
 					v-else-if="listing !== null"
 					class="files-grid"
 					role="grid"
-					:aria-label="`Files in ${listing.path}`"
+					:aria-label="t('filesIn', { path: listing.path })"
 					:aria-rowcount="sorted.length + 1"
 					:style="gridStyle"
 				>
@@ -134,7 +135,7 @@
 						class="files-head"
 						role="row"
 						aria-rowindex="1"
-						title="Right-click to choose the columns"
+						:title="t('chooseColumns')"
 						:style="{ paddingRight: `${ROW_PADDING + scrollbarWidth}px` }"
 						@contextmenu="openColumnsMenu"
 					>
@@ -156,7 +157,7 @@
 								aria-orientation="vertical"
 								tabindex="0"
 								:data-resize="column"
-								:aria-label="`Resize ${FILES_COLUMN_LABELS[column]} column`"
+								:aria-label="message(language.locale, filesResizeMessages[column])"
 								:aria-valuemin="FILES_COLUMN_WIDTH_MIN"
 								:aria-valuemax="roomFor(column)"
 								:aria-valuenow="widths[column]"
@@ -170,7 +171,7 @@
 								:data-sort="column"
 								@click="sortBy(column)"
 							>
-								<span class="files-sort__label">{{ FILES_COLUMN_LABELS[column] }}</span>
+								<span class="files-sort__label">{{ message(language.locale, filesColumnMessages[column]) }}</span>
 								<span class="files-sort__arrow" aria-hidden="true">{{
 									sort.key !== column ? "" : sort.descending ? "▼" : "▲"
 								}}</span>
@@ -197,7 +198,7 @@
 								role="row"
 								:aria-selected="row.index === current"
 								:aria-rowindex="row.index + 2"
-								:aria-label="entryLabel(row.entry, now)"
+								:aria-label="entryLabel(row.entry, now, language)"
 								:title="rowTitle(row.entry)"
 								:tabindex="row.index === current ? 0 : -1"
 								:data-index="row.index"
@@ -211,14 +212,14 @@
 									:name="isFolderEntry(row.entry) ? 'folder' : row.entry.kind === 'symlink' ? 'link' : 'file'"
 								/>
 								<span class="files-row__name" role="gridcell">{{ row.entry.name }}</span>
-								<span v-show="isShown('size')" class="files-row__size" role="gridcell">{{ isFolderEntry(row.entry) ? "" : formatSize(row.entry.size) }}</span>
-								<span v-show="isShown('modified')" class="files-row__modified" role="gridcell">{{ formatModified(row.entry.mtime, now) }}</span>
+								<span v-show="isShown('size')" class="files-row__size" role="gridcell">{{ isFolderEntry(row.entry) ? "" : formatSize(row.entry.size, language.formatLocale) }}</span>
+								<span v-show="isShown('modified')" class="files-row__modified" role="gridcell">{{ formatModified(row.entry.mtime, now, language.formatLocale) }}</span>
 								<span v-show="isShown('mode')" class="files-row__mode" role="gridcell">{{ formatPermissions(row.entry) || "—" }}</span>
 								<span
 									v-show="isShown('owner')"
 									class="files-row__owner"
 									role="gridcell"
-									:title="row.entry.owner !== null ? `Owner ${row.entry.owner}` : undefined"
+									:title="row.entry.owner !== null ? t('owner', { value: row.entry.owner }) : undefined"
 									>{{ row.entry.owner ?? "—" }}</span
 								>
 							</div>
@@ -235,7 +236,7 @@
 				@close="closeColumnsMenu"
 			/>
 			<p v-if="listing !== null && listing.truncated > 0" class="files-note files-note--foot">
-				{{ listing.truncated }} more not shown.
+				{{ t('truncated', { count: numberFormat.format(listing.truncated) }) }}
 			</p>
 		</div>
 
@@ -250,17 +251,17 @@
 					v-model="newName"
 					class="files-path-input"
 					type="text"
-					aria-label="New folder name"
-					placeholder="Folder name"
+					:aria-label="t('newFolderName')"
+					:placeholder="t('folderName')"
 					spellcheck="false"
 					autocomplete="off"
 					@keydown.enter.prevent="createFolder"
 					@keydown.esc.prevent="stopNaming"
 				/>
 				<button type="button" class="files-btn files-btn--primary" :disabled="creating" @click="createFolder">
-					Create
+					{{ t('create') }}
 				</button>
-				<button type="button" class="files-btn" @click="stopNaming">Cancel</button>
+				<button type="button" class="files-btn" @click="stopNaming">{{ message(language.locale, dialogActions.cancel) }}</button>
 			</template>
 			<template v-else>
 				<button
@@ -271,7 +272,7 @@
 					@click="startNaming"
 				>
 					<FilesIcon name="folder-plus" />
-					New folder
+					{{ t('newFolder') }}
 				</button>
 				<button
 					type="button"
@@ -281,7 +282,7 @@
 					@click="pick('files')"
 				>
 					<FilesIcon name="upload" />
-					Upload files…
+					{{ t('uploadFiles') }}
 				</button>
 				<button
 					type="button"
@@ -291,7 +292,7 @@
 					@click="pick('folder')"
 				>
 					<FilesIcon name="folder" />
-					Upload folder…
+					{{ t('uploadFolder') }}
 				</button>
 				<!-- Reading is anyone's: a reader downloads too (#840). -->
 				<button
@@ -303,19 +304,19 @@
 					@click="download"
 				>
 					<FilesIcon name="download" />
-					Download…
+					{{ t('download') }}
 				</button>
 				<span :id="downloadNoteId" hidden>{{ downloadBlocked }}</span>
 			</template>
 			<p v-if="!writer" :id="readerNoteId" class="files-actions__note">
-				Only the writer can upload or create folders here.
-				<button type="button" class="files-link" @click="requestWrite">Request write</button>
+				{{ t('writerOnly') }}
+				<button type="button" class="files-link" @click="requestWrite">{{ t('requestWrite') }}</button>
 			</p>
 			<p v-if="createFailure !== null" class="files-actions__note files-actions__note--warn" role="alert">
-				{{ createFailure }}
+				{{ createFailure.message }}
 			</p>
 			<p v-if="downloadFailure !== null" class="files-actions__note files-actions__note--warn" role="alert">
-				{{ downloadFailure }}
+				{{ downloadFailure.message }}
 			</p>
 		</div>
 	</div>
@@ -335,8 +336,12 @@ import {
 	parseFilesColumns,
 } from "@lasterm/shared";
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { filesBrowserMessages, filesColumnMessages, filesResizeMessages } from "../../i18n/files-browser-messages.js";
+import { message } from "../../i18n/messages.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
@@ -352,7 +357,6 @@ import {
 	isFolderEntry,
 	joinPath,
 	columnRoom,
-	FILES_COLUMN_LABELS,
 	ROW_PADDING,
 	ROW_ICON,
 	ROW_GAP,
@@ -369,7 +373,7 @@ import {
 import { listMove } from "../../utils/focus-zones.js";
 import { useUploadDrop } from "../../composables/useUploadDrop.js";
 import { useTransfersStore } from "../../stores/transfers.js";
-import { downloadHostFile } from "../../utils/host-download.js";
+import { type DownloadStart, downloadHostFile } from "../../utils/host-download.js";
 import { createHostFolder, type FileListingView, listHostFiles } from "../../utils/host-files.js";
 import { hostConnectionFailure } from "../../utils/host-connection.js";
 import { overlayText, refusalText } from "../../utils/upload-drop.js";
@@ -411,6 +415,12 @@ const hostsStore = useHostsStore();
 const writeLockStore = useWriteLockStore();
 const configStore = useConfigStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+const numberFormat = computed(() => new Intl.NumberFormat(language.formatLocale));
+
+function t(key: keyof typeof filesBrowserMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, filesBrowserMessages[key], parameters);
+}
 
 /** The height of a row, in pixels: the list draws only the rows in view. */
 const ROW_HEIGHT = 24;
@@ -474,7 +484,7 @@ const followShown = computed(() => files.value.following && block.value === null
 const followHintId = `files-follow-hint-${props.channelId}`;
 const followTitle = computed(() =>
 	block.value === null
-		? "Follow the terminal's directory"
+		? t("followTitle")
 		: followBlockText(block.value, props.hostLabel),
 );
 
@@ -495,9 +505,9 @@ const lines = computed(() =>
 const failureText = computed(() => {
 	const failed = failure.value;
 	if (failed === null) return "";
-	if (failed.code === "HOST_NOT_CONNECTED") return `${props.hostLabel} is not connected.`;
+	if (failed.code === "HOST_NOT_CONNECTED") return t("hostOffline", { host: props.hostLabel });
 	if (failed.code === "NOT_FOUND" && files.value.following && live.value?.cwd != null) {
-		return "The terminal's directory no longer exists.";
+		return t("terminalFolderGone");
 	}
 	return failed.message;
 });
@@ -510,7 +520,7 @@ async function load(): Promise<void> {
 	loading.value = false;
 	now.value = new Date();
 	if (!answer.ok) {
-		failure.value = { code: answer.code, message: answer.message };
+		failure.value = answer;
 		listing.value = null;
 		if (answer.code === "NOT_FOUND" && aside.value !== undefined) {
 			filesPanel.resolveAside(props.channelId, true);
@@ -546,7 +556,7 @@ function reload(): void {
 /** Any move in the panel pauses following: the folder is remembered for the terminal. */
 function browseTo(path: string): void {
 	if (path === listing.value?.path && !followShown.value) return;
-	if (followShown.value) emit("announce", "Not following the terminal");
+	if (followShown.value) emit("announce", t("stoppedFollowing"));
 	// A program that cannot report a directory keeps the preference while disabled. A manual
 	// move during a session on another host pauses it, as any other manual move does.
 	filesPanel.browse(
@@ -573,7 +583,7 @@ function openRow(index: number): void {
 
 function goThere(): void {
 	filesPanel.follow(props.channelId);
-	emit("announce", "Following the terminal");
+	emit("announce", t("startedFollowing"));
 }
 
 function toggleFollowing(): void {
@@ -581,7 +591,7 @@ function toggleFollowing(): void {
 		const at = listing.value?.path;
 		if (at === undefined) filesPanel.browse(props.channelId, wanted.value ?? "");
 		else filesPanel.browse(props.channelId, at);
-		emit("announce", "Not following the terminal");
+		emit("announce", t("stoppedFollowing"));
 	} else {
 		goThere();
 	}
@@ -736,18 +746,18 @@ const gridStyle = computed(() => ({
 function rowTitle(entry: FileEntryView): string | undefined {
 	const lines: string[] = [];
 	if (!isShown("size") && !isFolderEntry(entry) && entry.size !== null) {
-		lines.push(`Size ${formatSize(entry.size)}`);
+		lines.push(t("size", { value: formatSize(entry.size, language.formatLocale) }));
 	}
 	if (!isShown("modified")) {
-		const modified = formatModified(entry.mtime, now.value);
-		if (modified !== "") lines.push(`Modified ${modified}`);
+		const modified = formatModified(entry.mtime, now.value, language.formatLocale);
+		if (modified !== "") lines.push(t("modified", { value: modified }));
 	}
 	if (!isShown("mode")) {
-		if (entry.mode !== null) lines.push(`Permissions ${formatMode(entry.mode)}`);
-		else if (entry.attributes !== null) lines.push(`Attributes ${formatAttributes(entry.attributes)}`);
+		if (entry.mode !== null) lines.push(t("permissions", { value: formatMode(entry.mode) }));
+		else if (entry.attributes !== null) lines.push(t("attributes", { value: formatAttributes(entry.attributes) }));
 	}
-	if (!isShown("owner") && entry.owner !== null) lines.push(`Owner ${entry.owner}`);
-	if (entry.group !== null) lines.push(`Group ${entry.group}`);
+	if (!isShown("owner") && entry.owner !== null) lines.push(t("owner", { value: entry.owner }));
+	if (entry.group !== null) lines.push(t("group", { value: entry.group }));
 	return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
@@ -1013,7 +1023,7 @@ onUnmounted(() => {
 const naming = ref(false);
 const newName = ref("");
 const creating = ref(false);
-const createFailure = ref<string | null>(null);
+const createFailure = ref<{ message: string } | null>(null);
 const nameInput = ref<HTMLInputElement | null>(null);
 const readerNoteId = useId();
 
@@ -1037,7 +1047,7 @@ async function createFolder(): Promise<void> {
 	const answer = await createHostFolder(props.channelId, joinPath(at, name, style.value));
 	creating.value = false;
 	if (!answer.ok) {
-		createFailure.value = answer.message;
+		createFailure.value = answer;
 		return;
 	}
 	naming.value = false;
@@ -1101,13 +1111,13 @@ const dropHere = computed<"list" | "row" | "refused" | null>(() => {
 const dropText = computed(() => {
 	const hover = transfers.dropHover;
 	if (dropHere.value === null || hover === null) return null;
-	if (hover.decision.kind === "refuse") return refusalText(hover.decision.reason, props.hostLabel);
+	if (hover.decision.kind === "refuse") return refusalText(hover.decision.reason, props.hostLabel, language.locale);
 	return overlayText({
 		count: hover.count,
 		hostLabel: props.hostLabel,
 		dir: hover.dir,
 		origin: hover.folder === null ? "panel" : "folder",
-	});
+	}, language);
 });
 
 /** "Upload files…", "Upload folder…": to the folder shown. */
@@ -1119,15 +1129,15 @@ function pick(kind: "files" | "folder"): void {
 
 const downloadNoteId = useId();
 const downloading = ref(false);
-const downloadFailure = ref<string | null>(null);
+const downloadFailure = ref<Extract<DownloadStart, { kind: "failed" }> | null>(null);
 
 /** Why "Download…" cannot act on the selected row, or null when it can (#840). */
 const downloadBlocked = computed<string | null>(() => {
 	const entry = sorted.value[current.value];
-	if (listing.value === null || entry === undefined) return "Select a file to download";
-	if (entry.kind === "symlink") return "Links are not followed — open the folder the link points to";
-	if (entry.kind === "directory") return "Downloading folders is not available yet";
-	if (entry.kind !== "file") return "Select a file to download";
+	if (listing.value === null || entry === undefined) return t("selectDownload");
+	if (entry.kind === "symlink") return t("downloadLink");
+	if (entry.kind === "directory") return t("noFolderDownload");
+	if (entry.kind !== "file") return t("selectDownload");
 	return null;
 });
 
@@ -1152,7 +1162,7 @@ async function download(): Promise<void> {
 			name: entry.name,
 			windows: onWindows(),
 		});
-		if (started.kind === "failed") downloadFailure.value = started.message;
+		if (started.kind === "failed") downloadFailure.value = started;
 	} finally {
 		downloading.value = false;
 	}

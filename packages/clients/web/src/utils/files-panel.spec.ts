@@ -275,6 +275,7 @@ describe("a listing's rows", () => {
 		expect(formatSize(812)).toBe("812 B");
 		expect(formatSize(4096)).toBe("4 KB");
 		expect(formatSize(2.1 * 1024 * 1024)).toBe("2.1 MB");
+		expect(formatSize(2.1 * 1024 * 1024, "fr-FR")).toBe("2,1 MB");
 		expect(formatSize(98 * 1024)).toBe("98 KB");
 		expect(formatSize(null)).toBe("");
 	});

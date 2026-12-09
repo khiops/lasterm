@@ -14,8 +14,10 @@
  */
 
 import type { BorderStyle, VisualPreset, VisualProfile } from "@lasterm/shared";
+import { createPinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { DEFAULT_VISUAL_PROFILE, resolvePreset } from "../utils/visual-presets.js";
 import VisualProfileSettings from "./VisualProfileSettings.vue";
 
@@ -399,10 +401,13 @@ describe("border colour: Use host color (#663)", () => {
 		app = null;
 		root?.remove();
 		root = null;
+		document.documentElement.removeAttribute("lang");
+		localStorage.removeItem("lasterm:display-language");
 	});
 
 	/** Mounted as HostModal mounts it: v-model on a profile, and the host's colour. */
 	function mountSettings(border: VisualProfile["border"]) {
+		const pinia = createPinia();
 		const model = ref<VisualProfile>(makeProfile({ border }));
 		const emitted: VisualProfile[] = [];
 		root = document.createElement("div");
@@ -418,11 +423,13 @@ describe("border colour: Use host color (#663)", () => {
 					},
 				}),
 		});
+		app.use(pinia);
 		app.mount(root);
 		const container = root;
 		return {
 			model,
 			emitted,
+			language: useDisplayLanguageStore(pinia),
 			inherit: () => container.querySelector<HTMLInputElement>("input.border-inherit"),
 			picker: () => container.querySelector<HTMLInputElement>("input.border-color"),
 			swatch: () => container.querySelector<HTMLElement>(".host-swatch"),
@@ -434,6 +441,26 @@ describe("border colour: Use host color (#663)", () => {
 		box.checked = checked;
 		box.dispatchEvent(new Event("change"));
 	}
+
+	it("translates inherited color, tokens and fractional opacity without changing the profile", async () => {
+		const { model, emitted, language, swatch } = mountSettings({ style: "subtle", color: "" });
+		model.value = {
+			...model.value,
+			banner: { ...model.value.banner, enabled: true },
+			tint: { ...model.value.tint, enabled: true, opacity: 12.5 },
+		};
+		await language.choose("fr");
+		await nextTick();
+
+		expect(swatch()?.getAttribute("aria-label")).toBe("Couleur de l’hôte #3fa9f5");
+		expect(root?.querySelector(".field-hint")?.textContent?.trim()).toBe(
+			"Variables : {host}, {ip}, {user}, {group}",
+		);
+		const opacity = root?.querySelector('input[type="range"]');
+		expect(opacity?.getAttribute("aria-label")).toBe("Opacité");
+		expect(opacity?.getAttribute("aria-valuetext")).toBe("12,5\u00a0%");
+		expect(emitted).toEqual([]);
+	});
 
 	it("is checked when no colour is stored, and shows the host's colour, not a picker", () => {
 		const { inherit, picker, swatch } = mountSettings({ style: "subtle", color: "" });

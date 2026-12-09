@@ -1,12 +1,11 @@
 <template>
 	<div class="keybindings-category">
 		<p class="keybindings-description">
-			Keyboard shortcuts available in lasterm. Editing is not supported in
-			this version.
+			{{ message(language.locale, keybindingCategoryMessages.intro) }}
 		</p>
 		<!-- The overlay lists these too, with the keys inside each area, and searches them (#639). -->
 		<button type="button" class="keybindings-overlay-link" @click="shortcutsOverlay.open()">
-			Search all keyboard shortcuts
+			{{ message(language.locale, keybindingCategoryMessages.searchAll) }}
 			<span class="keybinding-keys">
 				<kbd v-for="k in shortcutKeys('help.shortcuts')" :key="k">{{ k }}</kbd>
 			</span>
@@ -16,10 +15,10 @@
 			:key="group.name"
 			class="keybinding-group"
 		>
-			<h3 class="keybinding-group-title">{{ group.name }}</h3>
+			<h3 class="keybinding-group-title">{{ message(language.locale, groupTitles[group.name]) }}</h3>
 			<div
 				v-for="binding in group.bindings"
-				:key="binding.label"
+				:key="binding.id"
 				class="keybinding-row"
 			>
 				<span class="keybinding-label">{{ binding.label }}</span>
@@ -27,7 +26,7 @@
 					<kbd v-for="k in binding.keys" :key="k">{{ k }}</kbd>
 					<span v-if="binding.outsideTerminal" class="keybinding-alias">
 						(<kbd v-for="k in binding.outsideTerminal" :key="k">{{ k }}</kbd>
-						outside a terminal)
+						{{ ` ${message(language.locale, shortcutMessages.outside)})` }}
 					</span>
 				</span>
 			</div>
@@ -40,6 +39,12 @@
 // under the names it gives them (#639).
 import { computed } from "vue";
 import { useShortcutsOverlay } from "../../../composables/useShortcutsOverlay.js";
+import { type LocalizedMessage, message } from "../../../i18n/messages.js";
+import { keybindingCategoryMessages } from "../../../i18n/settings-category-messages.js";
+import { settingsCategoryMessages } from "../../../i18n/settings-navigation-messages.js";
+import { shortcutGroupMessages, shortcutMessages } from "../../../i18n/shortcut-messages.js";
+import { terminalSearchMessages } from "../../../i18n/terminal-dialog-messages.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import {
 	APP_SHORTCUT_NAMES,
 	type AppActionId,
@@ -48,10 +53,23 @@ import {
 	shortcutKeys,
 	TAB_NUMBERS,
 } from "../../../utils/app-shortcuts.js";
+import { localizedShortcutGroups } from "../../../utils/key-hints.js";
 
 const shortcutsOverlay = useShortcutsOverlay();
+const language = useDisplayLanguageStore();
+
+const groupTitles = {
+	General: shortcutGroupMessages.General,
+	Focus: keybindingCategoryMessages.focus,
+	Tabs: shortcutGroupMessages.Tabs,
+	Panes: shortcutGroupMessages.Panes,
+	Search: settingsCategoryMessages.search,
+	Terminal: settingsCategoryMessages.terminal,
+	Files: keybindingCategoryMessages.files,
+};
 
 interface Keybinding {
+	id: string;
 	label: string;
 	keys: string[];
 	/** The keys that do the same where the keyboard is not in a terminal (F6), if any. */
@@ -59,28 +77,32 @@ interface Keybinding {
 }
 
 interface KeybindingGroup {
-	name: string;
+	name: keyof typeof groupTitles;
 	bindings: Keybinding[];
 }
+
+const shortcutLabels = computed(() => new Map(
+	localizedShortcutGroups(language.locale).flatMap((group) =>
+		group.rows.map((row) => [row.key, row.name] as const),
+	),
+));
 
 /** An action of the table: its name and its keys, and those outside a terminal, if any. */
 function fromTable(id: AppActionId): Keybinding {
 	return {
-		label: APP_SHORTCUT_NAMES[id],
+		id,
+		label: shortcutLabels.value.get(id) ?? APP_SHORTCUT_NAMES[id],
 		keys: shortcutKeys(id),
 		outsideTerminal: outsideTerminalKeys(id),
 	};
 }
 
-// The files panel's chord waits behind file transfer's switch (#835, #836), as the panel does.
-const keybindingGroups = computed<KeybindingGroup[]>(() => [
-	...GROUPS,
-	...(isActionOffered("files.toggle")
-		? [{ name: "Files", bindings: [fromTable("files.toggle")] }]
-		: []),
-]);
+/** A shortcut for a control inside an area, named as that control is. */
+function inArea(id: string, label: LocalizedMessage, keys: string[], english = label[0]): Keybinding {
+	return { id, label: language.locale === "en-US" ? english : message(language.locale, label), keys };
+}
 
-const GROUPS: KeybindingGroup[] = [
+const keybindingGroups = computed<KeybindingGroup[]>(() => [
 	{
 		name: "General",
 		bindings: [fromTable("palette.open"), fromTable("settings.open"), fromTable("help.shortcuts")],
@@ -90,7 +112,7 @@ const GROUPS: KeybindingGroup[] = [
 		bindings: [
 			fromTable("zone.next"),
 			fromTable("zone.previous"),
-			{ label: "Back to the Pane", keys: ["Escape"] },
+			inArea("focus.backToPane", keybindingCategoryMessages.backToPane, ["Escape"]),
 		],
 	},
 	{
@@ -99,10 +121,7 @@ const GROUPS: KeybindingGroup[] = [
 			fromTable("tab.new"),
 			fromTable("tab.next"),
 			fromTable("tab.previous"),
-			...TAB_NUMBERS.map((n) => ({
-				label: APP_SHORTCUT_NAMES[`tab.goTo${n}`],
-				keys: shortcutKeys(`tab.goTo${n}`),
-			})),
+			...TAB_NUMBERS.map((n) => fromTable(`tab.goTo${n}`)),
 		],
 	},
 	{
@@ -124,19 +143,23 @@ const GROUPS: KeybindingGroup[] = [
 	{
 		name: "Search",
 		bindings: [
-			{ label: "Find in Terminal", keys: ["Ctrl", "Shift", "F"] },
-			{ label: "Toggle Case Sensitive", keys: ["Alt", "C"] },
-			{ label: "Toggle Regex", keys: ["Alt", "R"] },
-			{ label: "Toggle Whole Word", keys: ["Alt", "W"] },
+			inArea("search.find", terminalSearchMessages.input, ["Ctrl", "Shift", "F"], "Find in Terminal"),
+			inArea("search.case", terminalSearchMessages.case, ["Alt", "C"], "Toggle Case Sensitive"),
+			inArea("search.regex", terminalSearchMessages.regex, ["Alt", "R"], "Toggle Regex"),
+			inArea("search.word", terminalSearchMessages.word, ["Alt", "W"], "Toggle Whole Word"),
 		],
 	},
 	{
 		name: "Terminal",
 		bindings: [
-			{ label: "Close Settings / Overlay", keys: ["Escape"] },
+			inArea("overlay.close", keybindingCategoryMessages.closeOverlay, ["Escape"]),
 		],
 	},
-];
+	// The files panel's chord waits behind file transfer's switch (#835, #836), as the panel does.
+	...(isActionOffered("files.toggle")
+		? [{ name: "Files" as const, bindings: [fromTable("files.toggle")] }]
+		: []),
+]);
 </script>
 
 <style scoped>

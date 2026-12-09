@@ -221,6 +221,11 @@ jobs:
           check-latest: true
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
+      # This job runs against the same checkout on PRs and releases. An older
+      # release tag can predate the display language inventory.
+      - name: Validate web display language catalogues
+        if: ${{ !inputs.release || hashFiles('packages/shared/src/display-languages.json') != '' }}
+        run: node scripts/check-display-language-catalogues.ts
       - run: pnpm -F @lasterm/shared build
       # Build hashes come from the checkout, never from the event SHA, which is
       # wrong for a release built from a frozen commit (docs/decisions.md).
@@ -658,6 +663,10 @@ jobs:
         shell: pwsh
         working-directory: packages/clients/desktop/src-tauri
         run: cargo clippy --all-targets -- -D warnings
+      - name: Validate native and File Explorer display language catalogues
+        if: ${{ matrix.triple == 'x86_64-pc-windows-msvc' && hashFiles('packages/shared/src/display-languages.json') != '' }}
+        working-directory: packages/clients/desktop/src-tauri
+        run: cargo test --locked --lib native_messages::tests
       # The frozen matrix says whether this target ships installers. Its Store
       # package still needs the unbundled executable when no installer is declared.
       - name: Build desktop (pwsh)

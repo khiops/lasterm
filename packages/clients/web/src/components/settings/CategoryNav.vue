@@ -1,5 +1,5 @@
 <template>
-	<nav ref="navEl" class="category-nav" aria-label="Settings categories">
+	<nav ref="navEl" class="category-nav" :aria-label="message(language.locale, settingsNavigationMessages.categories)">
 		<button
 			v-for="cat in visibleCategories"
 			:key="cat.id"
@@ -11,13 +11,16 @@
 			@click="emit('update:modelValue', cat.id)"
 			@keydown="onKeydown($event, cat.id)"
 		>
-			{{ cat.label }}
+			{{ message(language.locale, settingsCategoryMessages[cat.id]) }}
 		</button>
 	</nav>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { message } from "../../i18n/messages.js";
+import { settingsCategoryMessages, settingsNavigationMessages } from "../../i18n/settings-navigation-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import type { Scope } from "../../stores/settings.js";
 import { listMove } from "../../utils/focus-zones.js";
 import { getVisibleSettingsCategories } from "./settingsCategories.js";
@@ -34,6 +37,7 @@ const emit = defineEmits<{
 	"enter-detail": [];
 }>();
 
+const language = useDisplayLanguageStore();
 const navEl = ref<HTMLElement | null>(null);
 
 const visibleCategories = computed(() =>
@@ -62,7 +66,7 @@ function focusCategory(id: string): void {
  * showing each one as they go; Home and End go to the first and the last. → or Enter goes into
  * the category's detail.
  */
-function onKeydown(event: KeyboardEvent, id: string): void {
+function onKeydown(event: KeyboardEvent, id: keyof typeof settingsCategoryMessages): void {
 	if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
 	if (event.key === "ArrowRight" || event.key === "Enter") {
 		event.preventDefault();

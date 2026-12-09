@@ -12,14 +12,14 @@
 				class="ctx-item"
 				:disabled="!tab"
 				@click="onRename"
-			>Rename</button>
+			>{{ t(copy.rename) }}</button>
 
 			<!-- Reset Title to Dynamic -->
 			<button
 				class="ctx-item"
 				:disabled="!tab || !isCustomTitle"
 				@click="onResetTitle"
-			>Reset Title to Dynamic</button>
+			>{{ t(copy.resetDynamic) }}</button>
 
 			<div class="ctx-sep" />
 
@@ -28,14 +28,14 @@
 				class="ctx-item"
 				:disabled="!tab"
 				@click="onConfigureCommand"
-			>Configure Command</button>
+			>{{ t(copy.configureCommand) }}</button>
 
 			<!-- Welcome tab toggle -->
 			<button
 				class="ctx-item"
 				:disabled="!tab"
 				@click="onSetWelcome"
-			>{{ isWelcome ? "Unset Welcome Tab" : "Set as Welcome Tab" }}</button>
+			>{{ t(isWelcome ? copy.unsetWelcome : copy.setWelcome) }}</button>
 
 			<div class="ctx-sep" />
 
@@ -44,13 +44,13 @@
 				class="ctx-item"
 				:disabled="!tab"
 				@click="onSplitRight"
-			>Split Right</button>
+			>{{ t(terminalMessages.splitRight) }}</button>
 
 			<button
 				class="ctx-item"
 				:disabled="!tab"
 				@click="onSplitDown"
-			>Split Down</button>
+			>{{ t(terminalMessages.splitDown) }}</button>
 
 			<div class="ctx-sep" />
 
@@ -59,24 +59,24 @@
 				class="ctx-item"
 				:disabled="!tab"
 				@click="onClose"
-			>Close</button>
+			>{{ t(appMessages.close) }}</button>
 
 			<button
 				class="ctx-item"
 				:disabled="tabCount <= 1"
 				@click="onCloseOthers"
-			>Close Others</button>
+			>{{ t(copy.closeOthers) }}</button>
 
 			<button
 				class="ctx-item"
 				:disabled="tabIndex >= tabCount - 1"
 				@click="onCloseToRight"
-			>Close to the Right</button>
+			>{{ t(copy.closeRight) }}</button>
 
 			<button
 				class="ctx-item"
 				@click="onCloseAll"
-			>Close All</button>
+			>{{ t(copy.closeAll) }}</button>
 		</div>
 	</Teleport>
 </template>
@@ -84,6 +84,14 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import type { Tab } from "../composables/useLayout.js";
+import { appMessages } from "../i18n/app-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { terminalMessages } from "../i18n/terminal-messages.js";
+import { terminalNavigationMessages as copy } from "../i18n/terminal-navigation-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
+
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage) => message(language.locale, key);
 
 const props = defineProps<{
 	visible: boolean;

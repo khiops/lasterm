@@ -16,9 +16,9 @@
 			<p class="upload-drop__title">{{ refusedText }}</p>
 			<div class="upload-drop__actions">
 				<button v-if="refused.reason === 'reader'" type="button" class="upload-drop__btn upload-drop__btn--primary" @click="requestWrite">
-					Request write
+					{{ t(filesBrowserMessages.requestWrite) }}
 				</button>
-				<button type="button" class="upload-drop__btn" @click="transfers.clearRefusal()">Dismiss</button>
+				<button type="button" class="upload-drop__btn" @click="transfers.clearRefusal()">{{ t(copy.dismiss) }}</button>
 			</div>
 		</div>
 	</div>
@@ -27,6 +27,10 @@
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
+import { filesBrowserMessages } from "../../i18n/files-browser-messages.js";
+import { type LocalizedMessage, message } from "../../i18n/messages.js";
+import { uploadPreflightMessages as copy } from "../../i18n/upload-preflight-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
@@ -45,6 +49,9 @@ const props = defineProps<{
 const transfers = useTransfersStore();
 const filesPanel = useFilesPanelStore();
 const writeLockStore = useWriteLockStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 
 const hover = computed(() => {
 	const h = transfers.dropHover;
@@ -60,11 +67,11 @@ const refused = computed(() => {
 const text = computed(() => {
 	const h = hover.value;
 	if (h === null) return "";
-	if (h.decision.kind === "refuse") return refusalText(h.decision.reason, props.hostLabel);
-	return overlayText({ count: h.count, hostLabel: props.hostLabel, dir: h.dir, origin: h.origin });
+	if (h.decision.kind === "refuse") return refusalText(h.decision.reason, props.hostLabel, language.locale);
+	return overlayText({ count: h.count, hostLabel: props.hostLabel, dir: h.dir, origin: h.origin }, language);
 });
 
-const refusedText = computed(() => (refused.value === null ? "" : refusalText(refused.value.reason, props.hostLabel)));
+const refusedText = computed(() => (refused.value === null ? "" : refusalText(refused.value.reason, props.hostLabel, language.locale)));
 
 /** A program in the foreground, or a terminal that shows another host (#834): said before the drop. */
 const warnings = computed(() => {
@@ -72,9 +79,9 @@ const warnings = computed(() => {
 	const live = filesPanel.liveCwdFor(props.channelId);
 	const out: string[] = [];
 	if (live?.otherHost !== undefined) {
-		out.push(`This terminal shows ${live.otherHost}: the files go to ${props.hostLabel}`);
+		out.push(t(copy.otherHost, { shown: live.otherHost, target: props.hostLabel }));
 	} else if (live?.atPrompt === false && live.foreground !== undefined) {
-		out.push(`${live.foreground} is running in this terminal: the files go to the shell's directory`);
+		out.push(t(copy.foreground, { program: live.foreground }));
 	}
 	return out;
 });

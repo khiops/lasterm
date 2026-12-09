@@ -7,6 +7,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useAgentManagerStore } from "../../../stores/agent-manager.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
+import { useToastStore } from "../../../stores/toast.js";
 import AgentManagerCategory from "./AgentManagerCategory.vue";
 
 // No hub: every request the category makes as it opens gets nothing.
@@ -17,6 +19,16 @@ vi.mock("../../../utils/hub-fetch.js", () => ({
 let app: App | null = null;
 let root: HTMLElement;
 
+function mount(desktopVersion?: string) {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	root = document.createElement("div");
+	document.body.appendChild(root);
+	app = createApp({ render: () => h(AgentManagerCategory, { desktopVersion }) });
+	app.use(pinia);
+	app.mount(root);
+}
+
 afterEach(() => {
 	app?.unmount();
 	app = null;
@@ -26,13 +38,7 @@ afterEach(() => {
 
 describe("Settings › Agents › Keep an agent running on remote hosts", () => {
 	it("says when the agent ends by itself, and that an update replaces it once it runs none of this Lasterm's terminals", async () => {
-		const pinia = createPinia();
-		setActivePinia(pinia);
-		root = document.createElement("div");
-		document.body.appendChild(root);
-		app = createApp(AgentManagerCategory);
-		app.use(pinia);
-		app.mount(root);
+		mount();
 		await nextTick();
 
 		const note = root.querySelector(".daemon-row .daemon-note")?.textContent?.replace(/\s+/g, " ");
@@ -44,13 +50,7 @@ describe("Settings › Agents › Keep an agent running on remote hosts", () => 
 
 describe("Settings › Agents › versions that do not match", () => {
 	it("links to the issue that tracks the update path", async () => {
-		const pinia = createPinia();
-		setActivePinia(pinia);
-		root = document.createElement("div");
-		document.body.appendChild(root);
-		app = createApp({ render: () => h(AgentManagerCategory, { desktopVersion: "0.16.0" }) });
-		app.use(pinia);
-		app.mount(root);
+		mount("0.16.0");
 		// Every request the category makes as it opens answered.
 		for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 		useAgentManagerStore().hubVersion = "0.15.1";
@@ -62,5 +62,86 @@ describe("Settings › Agents › versions that do not match", () => {
 		expect(links.map((a) => [a.textContent?.trim(), a.getAttribute("href")])).toEqual([
 			["#94", "https://github.com/khiops/lasterm/issues/94"],
 		]);
+	});
+});
+
+describe("Settings › Agents › Display language", () => {
+	it("asks to remove cached agents in French and cancellation does not prune them", async () => {
+		mount();
+		const language = useDisplayLanguageStore();
+		const previousConfirm = Object.getOwnPropertyDescriptor(window, "confirm");
+		const confirm = vi.fn(() => false);
+		Object.defineProperty(window, "confirm", { configurable: true, value: confirm });
+		const prune = vi.spyOn(useAgentManagerStore(), "pruneStale");
+		try {
+			await language.choose("fr");
+			await nextTick();
+			const button = [...root.querySelectorAll<HTMLButtonElement>(".agent-toolbar button")].find(
+				(control) => control.textContent?.trim() === "Supprimer les binaires obsolètes",
+			);
+			expect(button).toBeDefined();
+			button?.click();
+			expect(confirm).toHaveBeenCalledExactlyOnceWith(
+				"Supprimer les binaires d’agent obsolètes du cache ?",
+			);
+			expect(prune).not.toHaveBeenCalled();
+		} finally {
+			if (previousConfirm) Object.defineProperty(window, "confirm", previousConfirm);
+			else Reflect.deleteProperty(window, "confirm");
+			await language.choose("system");
+		}
+	});
+
+	it("translates the target status and verification failure while keeping metadata and raw details", async () => {
+		mount();
+		const store = useAgentManagerStore();
+		store.targets = [
+			{
+				os: "linux",
+				arch: "arm64",
+				triple: "aarch64-unknown-linux-musl",
+				status: "untrusted",
+				version: "0.24.0",
+				expectedVersion: "0.27.3",
+			},
+		];
+		store.jobsById = {
+			current: {
+				jobId: "current",
+				os: "linux",
+				arch: "arm64",
+				downloaded: 1536,
+				total: 2048,
+				phase: "verify",
+			},
+		};
+		store.targetJobIds = { "linux:arm64": "current" };
+		const language = useDisplayLanguageStore();
+		try {
+			await language.choose("de");
+			await nextTick();
+			expect(root.querySelector(".status-badge--untrusted")?.textContent?.trim()).toBe(
+				"nicht vertrauenswürdig",
+			);
+			expect(root.querySelector(".mono-cell")?.textContent?.trim()).toBe(
+				"aarch64-unknown-linux-musl",
+			);
+			expect(root.querySelector(".expected-version")?.textContent?.trim()).toBe("erwartet: 0.27.3");
+			expect(root.querySelector(".progress-meta")?.textContent).toContain("Überprüfung");
+			expect(root.querySelector(".progress-meta")?.textContent).toContain("1,5 KB / 2,0 KB");
+
+			store.handleAgentFetchError({
+				type: "AGENT_FETCH_ERROR",
+				jobId: "current",
+				code: "CHECKSUM_MISMATCH",
+				message: "<file> expected deadbeef, found {summary}",
+			});
+			await nextTick();
+			expect(useToastStore().messages.at(-1)?.text).toContain(
+				"Die Prüfsumme des Agenten konnte nicht verifiziert werden. Details (CHECKSUM_MISMATCH): <file> expected deadbeef, found {summary}",
+			);
+		} finally {
+			await language.choose("system");
+		}
 	});
 });

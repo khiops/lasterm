@@ -10,6 +10,9 @@ import {
 	WINDOWS_MAX_PATH_LENGTH,
 	windowsNameProblem,
 } from "@lasterm/shared";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { transferErrorMessages as errors } from "../i18n/transfer-error-messages.js";
+import { uploadPreflightMessages as copy } from "../i18n/upload-preflight-messages.js";
 import { formatSize } from "./files-panel.js";
 import type { WalkCounts, WalkedItem, WalkResult, WalkSkip } from "./upload-walk.js";
 
@@ -76,15 +79,8 @@ export function carriesFiles(types: readonly string[] | DOMStringList | undefine
 }
 
 /** What a refused drop's overlay says. */
-export function refusalText(reason: DropRefusal, hostLabel: string): string {
-	switch (reason) {
-		case "reader":
-			return "Another window writes in this terminal: request write to upload here";
-		case "ended":
-			return "This terminal has ended: nothing can be uploaded from it";
-		case "off":
-			return `Dropping files on a terminal is off for ${hostLabel}: use the files panel`;
-	}
+export function refusalText(reason: DropRefusal, hostLabel: string, locale = "en-US"): string {
+	return message(locale, copy[reason], { host: hostLabel });
 }
 
 // ─── The overlay, before any byte moves ──────────────────────────────────────
@@ -103,27 +99,43 @@ export interface OverlayFacts {
  * "Drop 3 items to upload to raspberrypi › /home/pi — this terminal's directory": the host first,
  * then the folder, then what that folder is.
  */
-export function overlayText(facts: OverlayFacts): string {
-	const what =
+export function overlayText(facts: OverlayFacts, display = english): string {
+	const target = facts.dir === null ? facts.hostLabel : `${facts.hostLabel} › ${facts.dir}`;
+	const label =
 		facts.count === null || facts.count === 0
-			? "Drop"
-			: `Drop ${facts.count} ${facts.count === 1 ? "item" : "items"}`;
-	const where = facts.dir === null ? facts.hostLabel : `${facts.hostLabel} › ${facts.dir}`;
-	const origin =
-		facts.origin === "terminal"
-			? " — this terminal's directory"
-			: facts.origin === "start"
-				? " — the folder for unknown directories"
-				: facts.origin === "folder"
-					? " — this folder"
-					: " — the folder shown";
-	return `${what} to upload to ${where}${facts.dir === null ? "" : origin}`;
+			? message(display.locale, copy.drop, { target })
+			: message(display.locale, copy.dropItems, {
+					target,
+					items: plural(facts.count, copy.itemOne, copy.itemOther, display),
+				});
+	if (facts.dir === null) return label;
+	const suffix = {
+		terminal: copy.suffixTerminal,
+		start: copy.suffixStart,
+		folder: copy.suffixFolder,
+		panel: copy.suffixPanel,
+	};
+	return label + message(display.locale, suffix[facts.origin]);
 }
 
 // ─── The confirmation's words ────────────────────────────────────────────────
 
-function plural(count: number, one: string, many = `${one}s`): string {
-	return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+interface DisplayFormat {
+	locale: string;
+	formatLocale: string;
+}
+
+const english: DisplayFormat = { locale: "en-US", formatLocale: "en-US" };
+
+function plural(
+	count: number,
+	one: LocalizedMessage,
+	many: LocalizedMessage,
+	display: DisplayFormat,
+): string {
+	return message(display.locale, isSingular(display.locale, count) ? one : many, {
+		count: formatCount(display.formatLocale, count),
+	});
 }
 
 /**
@@ -134,42 +146,52 @@ export function walkSummary(
 	rootNames: readonly { name: string; kind: "file" | "directory" }[],
 	counts: Readonly<WalkCounts>,
 	skipped: readonly WalkSkip[],
+	display = english,
 ): string {
+	const counted = (count: number, key: LocalizedMessage) =>
+		message(display.locale, key, { count: formatCount(display.formatLocale, count) });
 	const head =
 		rootNames.length === 1 && rootNames[0] !== undefined
 			? `${rootNames[0].name}${rootNames[0].kind === "directory" ? "/" : ""}`
-			: plural(rootNames.length, "item");
-	const files = `${plural(counts.files, "file")}${counts.hidden > 0 ? ` (${counts.hidden} hidden)` : ""}`;
+			: plural(rootNames.length, copy.itemOne, copy.itemOther, display);
+	const files = `${plural(counts.files, copy.fileOne, copy.fileOther, display)}${counts.hidden > 0 ? ` (${counted(counts.hidden, copy.hidden)})` : ""}`;
 	const folders =
 		counts.folders > 0
-			? `, ${plural(counts.folders, "folder")}${counts.emptyFolders > 0 ? ` (${counts.emptyFolders} empty)` : ""}`
+			? `, ${plural(counts.folders, copy.folderOne, copy.folderOther, display)}${counts.emptyFolders > 0 ? ` (${counted(counts.emptyFolders, copy.empty)})` : ""}`
 			: "";
 	const links = skipped.filter((skip) => skip.reason === "link").length;
 	const deep = skipped.filter((skip) => skip.reason === "too-deep").length;
 	const unreadable = skipped.filter((skip) => skip.reason === "unreadable").length;
 	const left = [
-		...(links > 0 ? [`${plural(links, "link")} skipped`] : []),
-		...(deep > 0 ? [`${plural(deep, "folder")} too deep skipped`] : []),
-		...(unreadable > 0 ? [`${unreadable.toLocaleString("en-US")} unreadable skipped`] : []),
+		...(links > 0 ? [plural(links, copy.linkSkippedOne, copy.linkSkippedOther, display)] : []),
+		...(deep > 0 ? [plural(deep, copy.depthOne, copy.depthOther, display)] : []),
+		...(unreadable > 0 ? [counted(unreadable, copy.unreadable)] : []),
 	];
-	return `${head}: ${files}${folders}, ${formatSize(counts.bytes)}${left.length > 0 ? `; ${left.join(", ")}` : ""}`;
+	return `${head}: ${files}${folders}, ${formatSize(counts.bytes, display.formatLocale)}${left.length > 0 ? `; ${left.join(", ")}` : ""}`;
 }
 
 /** "Counting… 12,300 files, 4.1 GB" while the walk goes. */
-export function countingText(counts: Readonly<WalkCounts>): string {
-	return `Counting… ${plural(counts.files, "file")}, ${formatSize(counts.bytes)}`;
+export function countingText(counts: Readonly<WalkCounts>, display = english): string {
+	return message(display.locale, copy.counting, {
+		files: plural(counts.files, copy.fileOne, copy.fileOther, display),
+		size: formatSize(counts.bytes, display.formatLocale),
+	});
 }
 
 /** Why a large drop is warned about, or refused. */
 export function limitText(
 	limits: { refuse: boolean; warn: boolean },
 	counts: WalkCounts,
+	display = english,
 ): string | null {
 	if (limits.refuse) {
-		return "An upload holds at most 100,000 files: send an archive of this folder instead.";
+		return message(display.locale, copy.refused);
 	}
 	if (limits.warn) {
-		return `This is a large upload (${plural(counts.files, "file")}, ${formatSize(counts.bytes)}): an archive may be faster.`;
+		return message(display.locale, copy.large, {
+			files: plural(counts.files, copy.fileOne, copy.fileOther, display),
+			size: formatSize(counts.bytes, display.formatLocale),
+		});
 	}
 	return null;
 }
@@ -186,7 +208,11 @@ export interface NameProblem {
  * it (PROTOCOL.md § 4.19): a name it cannot hold, two names that differ only by case, a full
  * path over 259 characters at the destination. A folder refused takes everything in it along.
  */
-export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): NameProblem[] {
+export function windowsNameProblems(
+	dir: string,
+	items: readonly WalkedItem[],
+	display = english,
+): NameProblem[] {
 	const problems: NameProblem[] = [];
 	const seen = new Map<string, string>();
 	const base = dir.endsWith("\\") ? dir : `${dir}\\`;
@@ -195,7 +221,17 @@ export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): 
 		const name = segments.at(-1) ?? "";
 		const reason = windowsNameProblem(name);
 		if (reason !== null) {
-			problems.push({ relPath: item.relPath, reason });
+			problems.push({
+				relPath: item.relPath,
+				get reason() {
+					return display.locale === "en-US"
+						? reason
+						: message(display.locale, errors.remoteError, {
+								summary: message(display.locale, errors.windowsName),
+								detail: reason,
+							});
+				},
+			});
 			continue;
 		}
 		const lower = item.relPath.toLowerCase();
@@ -203,7 +239,9 @@ export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): 
 		if (other !== undefined && other !== item.relPath) {
 			problems.push({
 				relPath: item.relPath,
-				reason: `differs from ${other} only by case, which Windows takes as the same name`,
+				get reason() {
+					return message(display.locale, errors.windowsCaseClash, { other });
+				},
 			});
 			continue;
 		}
@@ -212,7 +250,12 @@ export function windowsNameProblems(dir: string, items: readonly WalkedItem[]): 
 		if (full.length > WINDOWS_MAX_PATH_LENGTH) {
 			problems.push({
 				relPath: item.relPath,
-				reason: `the full path would be ${full.length} characters, over Windows' ${WINDOWS_MAX_PATH_LENGTH}`,
+				get reason() {
+					return message(display.locale, errors.windowsPathTooLong, {
+						length: full.length,
+						limit: WINDOWS_MAX_PATH_LENGTH,
+					});
+				},
 			});
 		}
 	}

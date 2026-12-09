@@ -8,8 +8,10 @@ import { BUNDLED_THEMES, type Channel, type ChannelGroup } from "@lasterm/shared
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
+import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
 import ChannelSidebar from "./ChannelSidebar.vue";
 
@@ -73,6 +75,7 @@ afterEach(() => {
 	root?.remove();
 	vi.restoreAllMocks();
 	document.documentElement.removeAttribute("style");
+	document.documentElement.removeAttribute("lang");
 });
 
 function item(id: string): HTMLElement {
@@ -184,5 +187,34 @@ describe("ChannelSidebar, the ungrouped group's name", () => {
 	it("reads General when the setting is unset", () => {
 		mountSidebar();
 		expect(headers()).toEqual(["ops", "General"]);
+	});
+
+	it("translates the local name and sends a null destination when removing a grouped terminal", async () => {
+		useAuthStore(pinia).setToken("test-token");
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(new Response(null, { status: 204 }));
+		mountSidebar();
+
+		await useDisplayLanguageStore(pinia).choose("fr");
+		await nextTick();
+		expect(headers()).toEqual(["ops", "Général"]);
+
+		useConfigStore(pinia).uiConfig = { channels: { defaultGroupName: "General" } } as never;
+		await nextTick();
+		expect(headers()).toEqual(["ops", "General"]);
+
+		item("o1").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await nextTick();
+		const action = [
+			...document.querySelectorAll<HTMLButtonElement>(".channel-context-menu__item"),
+		].find((button) => button.textContent?.trim() === "Retirer du groupe");
+		expect(action).toBeDefined();
+		action?.click();
+		await nextTick();
+		expect(fetch).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/\/api\/channels\/o1$/),
+			expect.objectContaining({ method: "PATCH", body: '{"group_id":null}' }),
+		);
 	});
 });

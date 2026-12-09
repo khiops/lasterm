@@ -11,7 +11,7 @@
 		</svg>
 		<span class="key-card-name">{{ entry.name }}</span>
 		<span v-if="entry.items !== undefined" class="key-card-badge key-card-badge--count">
-			{{ entry.items }}
+			{{ formatCount(language.formatLocale, entry.items) }}
 		</span>
 		<svg class="key-card-chevron" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
 			<path d="M5 3l4 4-4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
@@ -32,21 +32,21 @@
 			<span class="key-card-name key-card-name--mono">{{ entry.name }}</span>
 			<div class="key-card-badges">
 				<span v-if="entry.algorithm" :class="['key-card-badge', 'key-card-badge--algo', algoBadgeClass(entry.algorithm)]">{{ entry.algorithm }}</span>
-				<span v-if="entry.encrypted" class="key-card-badge key-card-badge--danger">encrypted</span>
+				<span v-if="entry.encrypted" class="key-card-badge key-card-badge--danger">{{ text(copy.encrypted) }}</span>
 			</div>
-			<button v-if="!confirmDelete" class="key-card-delete" title="Delete key" @click.stop="confirmDelete = true">
+			<button v-if="!confirmDelete" class="key-card-delete" :title="text(copy.deleteKey)" @click.stop="confirmDelete = true">
 				<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
 					<path d="M2 3h10M5 3V2h4v1M3 3l.8 9h6.4L11 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
 				</svg>
 			</button>
 			<div v-else class="key-card-confirm" @click.stop>
-				<span class="key-card-confirm-label">Delete?</span>
-				<button class="key-card-confirm-btn key-card-confirm-btn--danger" @click.stop="emit('delete')">Delete</button>
-				<button class="key-card-confirm-btn" @click.stop="confirmDelete = false">Cancel</button>
+				<span class="key-card-confirm-label">{{ text(copy.deleteQuestion) }}</span>
+				<button class="key-card-confirm-btn key-card-confirm-btn--danger" @click.stop="emit('delete')">{{ text(copy.delete) }}</button>
+				<button class="key-card-confirm-btn" @click.stop="confirmDelete = false">{{ text(copy.cancel) }}</button>
 			</div>
 		</div>
 		<div class="key-card-meta">
-			<span v-if="entry.bits" class="key-card-meta-item">{{ entry.bits }} bits</span>
+			<span v-if="entry.bits" class="key-card-meta-item">{{ text(copy.bits, { count: formatCount(language.formatLocale, entry.bits) }) }}</span>
 			<span v-if="entry.mtime" class="key-card-meta-item">{{ formatDate(entry.mtime) }}</span>
 			<span v-if="entry.fingerprint" class="key-card-meta-item key-card-fingerprint" :title="entry.fingerprint">{{ truncateFingerprint(entry.fingerprint) }}</span>
 		</div>
@@ -56,6 +56,9 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import type { SshKeyEntry } from "@lasterm/shared";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
+import { sshKeyPickerMessages as copy } from "../i18n/ssh-import-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const props = defineProps<{
 	entry: SshKeyEntry;
@@ -68,6 +71,11 @@ const emit = defineEmits<{
 }>();
 
 const confirmDelete = ref(false);
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
 
 /** The badge's colour, by algorithm: its rule names the theme's variable (#936). */
 function algoBadgeClass(algorithm: string): string {
@@ -89,7 +97,7 @@ function truncateFingerprint(fp: string): string {
 
 function formatDate(mtime: string): string {
 	try {
-		return new Date(mtime).toLocaleDateString(undefined, {
+		return new Date(mtime).toLocaleDateString(language.formatLocale, {
 			year: "numeric",
 			month: "short",
 			day: "numeric",

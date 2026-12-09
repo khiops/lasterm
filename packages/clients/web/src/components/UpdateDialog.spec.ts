@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useDesktopUpdatesStore } from "../stores/desktopUpdates.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useSettingsStore } from "../stores/settings.js";
 import { useToastStore } from "../stores/toast.js";
 import { connectUpdateState, type UpdateState } from "../utils/desktop-updates.js";
@@ -557,6 +558,36 @@ describe("a Later that cannot be saved (AC-4)", () => {
 });
 
 describe("notices and the state's order (AC-15)", () => {
+	it("translates an already shown offer and its actionable notice in place", async () => {
+		const notice = { id: 21, kind: "updated" as const, text: "Lasterm was updated to 0.24.0." };
+		await mountDialog(eligible({ notices: [notice] }));
+		const toasts = useToastStore();
+		const shown = toasts.messages[0];
+		expect(shown?.text).toBe("Lasterm was updated to 0.24.0.");
+		expect(shown?.action?.label).toBe("What's new");
+		expect(button("Update now")).toBeTruthy();
+
+		const language = useDisplayLanguageStore();
+		try {
+			await language.choose("de");
+			await settle();
+			expect(button("Jetzt aktualisieren")).toBeTruthy();
+			expect(toasts.messages).toHaveLength(1);
+			expect(toasts.messages[0]?.id).toBe(shown?.id);
+			expect(toasts.messages[0]?.text).toBe("Lasterm wurde auf Version 0.24.0 aktualisiert.");
+			expect(toasts.messages[0]?.action?.label).toBe("Neuigkeiten");
+			expect(invoked("acknowledge_notice")).toEqual([]);
+
+			// The same action keeps the notice ID that native code supplied.
+			toasts.act(shown?.id ?? -1);
+			await settle();
+			expect(invoked("open_store_page")).toEqual([undefined]);
+			expect(invoked("acknowledge_notice")).toEqual([{ noticeId: 21 }]);
+		} finally {
+			await language.choose("system");
+		}
+	});
+
 	it("subscribes before the snapshot, keeps a change in between, and ignores an older snapshot", async () => {
 		let handler = null as ((event: { payload: UpdateState }) => void) | null;
 		const order: string[] = [];

@@ -6,7 +6,7 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"scripts": {
-		"build": "vue-tsc -p tsconfig.json --noEmit && vite build",
+		"build": "node ../../../scripts/check-display-language-catalogues.ts && vue-tsc -p tsconfig.json --noEmit && vite build",
 		"dev": "vite",
 		"test": "pnpm -w exec vitest run --project web --project web-browser",
 		"typecheck": "vue-tsc -p tsconfig.json --noEmit && tsc -p tsconfig.typecheck.json"

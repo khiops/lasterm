@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
 import { useConfigStore } from "../../../stores/config.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import type { Scope } from "../../../stores/settings.js";
 import AppearanceCategory from "./AppearanceCategory.vue";
 
@@ -92,6 +93,29 @@ describe("Appearance › Host rail › Badge size", () => {
 		await nextTick();
 		expect(radio("Small").checked).toBe(true);
 		expect(radio("Small").closest("label")?.classList.contains("badge-size-option--on")).toBe(true);
+	});
+
+	it("updates the radio group's accessible label and option names without changing stored values", async () => {
+		const { save } = mount("global");
+		const language = useDisplayLanguageStore();
+		expect(badgeSizeGroup()).not.toBeNull();
+		try {
+			await language.choose("de");
+			await nextTick();
+			const group = root.querySelector('[role="radiogroup"][aria-label="Größe der Host-Symbole"]');
+			const radioOptions = [...(group?.querySelectorAll("label") ?? [])];
+			expect(radioOptions.map((option) => option.textContent?.trim())).toEqual([
+				"Klein",
+				"Mittel",
+				"Groß",
+			]);
+			expect(radioOptions[1]?.querySelector("input")?.checked).toBe(true);
+			expect(save).not.toHaveBeenCalled();
+			radioOptions[2]?.querySelector("input")?.click();
+			expect(save).toHaveBeenCalledExactlyOnceWith("layout", { hostRailBadgeSize: "large" });
+		} finally {
+			await language.choose("system");
+		}
 	});
 });
 

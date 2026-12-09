@@ -4,7 +4,7 @@
 			v-model="search"
 			type="text"
 			class="emoji-search"
-			placeholder="Search emojis..."
+			:placeholder="message(language.locale, hostPickerMessages.searchEmoji)"
 			autocomplete="off"
 		/>
 		<div class="emoji-grid">
@@ -19,7 +19,7 @@
 				{{ emoji }}
 			</button>
 			<span v-if="filteredEmojis.length === 0" class="emoji-empty">
-				No results
+				{{ message(language.locale, hostPickerMessages.noResults) }}
 			</span>
 		</div>
 	</div>
@@ -27,6 +27,9 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { hostPickerMessages } from "../i18n/host-picker-messages.js";
+import { message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { EMOJI_SHORTCODES } from "../utils/emoji-shortcodes.js";
 
 const props = defineProps<{
@@ -39,6 +42,7 @@ const emit = defineEmits<{
 }>();
 
 const search = ref("");
+const language = useDisplayLanguageStore();
 
 const filteredEmojis = computed(() => {
 	const q = search.value.trim().toLowerCase();

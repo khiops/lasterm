@@ -20,6 +20,7 @@ import {
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import FileTransferCategory from "./FileTransferCategory.vue";
 
@@ -31,6 +32,8 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	vi.restoreAllMocks();
+	document.documentElement.removeAttribute("lang");
+	localStorage.removeItem("lasterm:display-language");
 });
 
 /** A cascade where the host overrides one upload key, and the switch is as given. */
@@ -136,6 +139,35 @@ describe("Settings › File transfer, while the switch is off", () => {
 });
 
 describe("Settings › File transfer, once the switch is on", () => {
+	it("shows localized host settings and keeps the configured path and conflict value verbatim", async () => {
+		const { update } = mount("host", true);
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+
+		expect(headings()).toEqual(["Transfert de fichiers", "Envois"]);
+		const conflict = row("Lorsqu’un fichier existe déjà").querySelector("select");
+		expect(conflict?.selectedOptions[0]?.textContent?.trim()).toBe("Le remplacer");
+		expect(conflict?.value).toBe("replace");
+		const upload = row("Dossier d’envoi");
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: the literal shell expansion described by the UI
+		expect(upload.querySelector(".setting-description")?.textContent).toContain("${VAR}");
+		const path = upload.querySelector("input");
+		if (!path) throw new Error("no upload folder");
+		expect(path.placeholder).toBe("Dossier personnel");
+		expect(update).not.toHaveBeenCalled();
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: the user's upload path is transmitted verbatim
+		const rawPath = "/srv/${VAR}";
+		path.value = rawPath;
+		path.dispatchEvent(new Event("input"));
+		await nextTick();
+		expect(update).toHaveBeenCalledExactlyOnceWith(
+			"host",
+			"terminal",
+			"transferFallbackDir",
+			rawPath,
+		);
+	});
+
 	it("shows the upload keys and the panel's at global scope", () => {
 		mount("global", true);
 		expect(root.querySelector(".transfer-off")).toBeNull();

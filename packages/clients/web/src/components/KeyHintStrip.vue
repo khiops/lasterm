@@ -2,7 +2,7 @@
 	<!-- Hidden from screen readers, which name each control's role and state themselves (#639). -->
 	<div v-if="hints !== null && hints.length > 0" class="key-hint-strip" aria-hidden="true">
 		<div class="key-hint-strip__line">
-			<KeyHints :hints="hints" />
+			<KeyHints :hints="hints" :locale="language.locale" />
 		</div>
 	</div>
 </template>
@@ -17,6 +17,7 @@
 import { computed } from "vue";
 import { useKeyboardFocus } from "../composables/useKeyboardFocus.js";
 import { useConfigStore } from "../stores/config.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type KeyHint, keyHintsShown } from "../utils/key-hints.js";
 import KeyHints from "./KeyHints.vue";
 
@@ -25,6 +26,7 @@ const props = defineProps<{
 }>();
 
 const configStore = useConfigStore();
+const language = useDisplayLanguageStore();
 const keyboardFocus = useKeyboardFocus();
 
 const hints = computed(() => {

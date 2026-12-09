@@ -7,6 +7,7 @@ import type { LaunchProfile } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useProfilesStore } from "../../stores/profiles.js";
 import ProfilesSettings from "./ProfilesSettings.vue";
 
@@ -56,6 +57,8 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	vi.restoreAllMocks();
+	document.documentElement.removeAttribute("lang");
+	localStorage.removeItem("lasterm:display-language");
 });
 
 async function settle(): Promise<void> {
@@ -74,6 +77,28 @@ async function press(key: string, init: KeyboardEventInit = {}): Promise<Keyboar
 }
 
 describe("Deleting a profile", () => {
+	it("translates an open confirmation, preserves the profile name, and keeps Escape on cancel", async () => {
+		const { remove } = mountProfiles();
+		useProfilesStore().profiles = [profile("p1", "<b>{name}</b>", 0)];
+		await settle();
+		deleteButtons()[0]?.click();
+		await settle();
+		const dialog = root.querySelector('[role="alertdialog"]');
+
+		await useDisplayLanguageStore(pinia).choose("ja");
+		await settle();
+
+		expect(root.querySelector('[role="alertdialog"]')).toBe(dialog);
+		expect(dialog?.querySelector("h4")?.textContent?.trim()).toBe("プロファイルを削除");
+		expect(dialog?.querySelector("p")?.textContent?.trim()).toBe(
+			"<b>{name}</b> を削除しますか？この操作は取り消せません。このプロファイルを使用中の端末には影響しません。",
+		);
+		expect(dialog?.querySelector("strong")?.textContent).toBe("<b>{name}</b>");
+		expect(document.activeElement?.textContent?.trim()).toBe("キャンセル");
+		await press("Escape");
+		expect(remove).not.toHaveBeenCalled();
+	});
+
 	it("asks in a modal alertdialog, with the keyboard on Cancel", async () => {
 		mountProfiles();
 		await settle();

@@ -4,56 +4,56 @@
 			<section ref="root" class="ports-dialog" role="dialog" aria-modal="true"
 				aria-labelledby="ssh-ports-title" @keydown.stop="onKeydown">
 				<header class="ports-header">
-					<h2 id="ssh-ports-title">SSH Ports · {{ hostLabel }}</h2>
+					<h2 id="ssh-ports-title">{{ text(copyMessages.title, { host: hostLabel }) }}</h2>
 					<div class="ports-actions">
-						<button class="btn btn-primary" type="button" title="Add port" aria-label="Add port"
+						<button class="btn btn-primary" type="button" :title="text(copyMessages.add)" :aria-label="text(copyMessages.add)"
 							:disabled="busy || Boolean(draft)" @click="add">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
 						</button>
-						<button class="btn" type="button" title="Close" aria-label="Close" @click="emit('close')">
+						<button class="btn" type="button" :title="text(copyMessages.close)" :aria-label="text(copyMessages.close)" @click="emit('close')">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
 						</button>
 					</div>
 				</header>
 				<p class="ports-description">
-					Listening ports are available on the computer running this hub.
+					{{ text(copyMessages.description) }}
 				</p>
 				<p v-if="rules.some(rule => rule.status === 'reconnect_required')" class="ports-warning" role="status">
-					<span v-if="unusableJump">Choose a working SSH bastion for this host first. </span>
-					Use {{ connectionAction }} on this host to authorize forwarding on its saved SSH route.
+					<span v-if="unusableJump">{{ text(copyMessages.bastion) }} </span>
+					{{ text(copyMessages.authorize, { action: connectionLabel }) }}
 				</p>
-				<p v-if="error" class="ports-warning" role="alert">{{ error }}</p>
-				<p v-if="loading" role="status">Loading saved ports…</p>
-				<p v-else-if="rules.length === 0" class="ports-description">No saved SSH ports for this host.</p>
+				<p v-if="errorText" class="ports-warning" role="alert">{{ errorText }}</p>
+				<p v-if="loading" role="status">{{ text(copyMessages.loading) }}</p>
+				<p v-else-if="rules.length === 0" class="ports-description">{{ text(copyMessages.empty) }}</p>
 				<ul v-else class="ports-list">
 					<li v-for="rule in rules" :key="rule.id" class="ports-rule">
 						<div class="ports-rule-line">
 							<input class="ports-enable" type="checkbox" :checked="rule.enabled" :disabled="busy"
-								:title="`Enable local port ${rule.local_port}`" :aria-label="`Enable local port ${rule.local_port}`"
+								:title="text(copyMessages.enable, { port: rule.local_port })" :aria-label="text(copyMessages.enable, { port: rule.local_port })"
 								@change="toggle(rule, $event)" />
 							<div class="ports-endpoints">
 								<code>127.0.0.1:{{ rule.local_port }}</code>
-								<span class="ports-description">to</span>
+								<span class="ports-description">{{ text(copyMessages.to) }}</span>
 								<code>{{ endpoint(rule) }}</code>
 							</div>
-							<span class="ports-state" :data-status="rule.status">{{ statuses[rule.status] }}</span>
+							<span class="ports-state" :data-status="rule.status">{{ text(statuses[rule.status]) }}</span>
 							<div class="ports-actions ports-rule-actions">
-								<button type="button" class="btn" title="Copy local address" aria-label="Copy local address"
+								<button type="button" class="btn" :title="text(copyMessages.copyAddress)" :aria-label="text(copyMessages.copyAddress)"
 									:disabled="busy || rule.status !== 'listening'" @click="copy(rule)">
 									<svg viewBox="0 0 24 24" aria-hidden="true">
 										<rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 4H6a2 2 0 0 0-2 2v10" />
 									</svg>
 								</button>
-								<button type="button" class="btn" title="Test connection" aria-label="Test connection"
+								<button type="button" class="btn" :title="text(copyMessages.test)" :aria-label="text(copyMessages.test)"
 									:disabled="busy || rule.status === 'reconnect_required'" @click="test(rule)">
 									<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
 								</button>
-								<button type="button" class="btn" title="Edit" aria-label="Edit" :disabled="busy" @click="edit(rule)">
+								<button type="button" class="btn" :title="text(copyMessages.edit)" :aria-label="text(copyMessages.edit)" :disabled="busy" @click="edit(rule)">
 									<svg viewBox="0 0 24 24" aria-hidden="true">
 										<path d="m13.5 6.5 4 4M4 20l5-.9L20 8l-4-4L4.9 15Z" />
 									</svg>
 								</button>
-								<button type="button" class="btn btn-remove" title="Remove" aria-label="Remove" :disabled="busy"
+								<button type="button" class="btn btn-remove" :title="text(copyMessages.remove)" :aria-label="text(copyMessages.remove)" :disabled="busy"
 									@click="remove(rule)">
 									<svg viewBox="0 0 24 24" aria-hidden="true">
 										<path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6" />
@@ -66,23 +66,23 @@
 				</ul>
 				<form v-if="draft" class="ports-form" @submit.prevent="save">
 					<div class="ports-fields">
-						<label>Remote address
+						<label>{{ text(copyMessages.remoteAddress) }}
 							<input ref="remoteAddress" v-model="draft.remoteHost" required maxlength="254" />
 						</label>
-						<label>Remote port
+						<label>{{ text(copyMessages.remotePort) }}
 							<input v-model="draft.remotePort" required type="number" min="1" max="65535"
 								@input="remotePortChanged($event)" />
 						</label>
-						<label>Local port
+						<label>{{ text(copyMessages.localPort) }}
 							<input v-model="draft.localPort" required type="number" min="1" max="65535"
 								@input="draft.followsRemote = false" />
 						</label>
 					</div>
 					<div class="ports-actions">
-						<button class="btn btn-primary" type="submit" title="Save port" aria-label="Save port" :disabled="busy">
+						<button class="btn btn-primary" type="submit" :title="text(copyMessages.save)" :aria-label="text(copyMessages.save)" :disabled="busy">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
 						</button>
-						<button class="btn" type="button" title="Cancel" aria-label="Cancel" @click="draft = null">
+						<button class="btn" type="button" :title="text(copyMessages.cancel)" :aria-label="text(copyMessages.cancel)" @click="draft = null">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
 						</button>
 					</div>
@@ -94,12 +94,17 @@
 
 <script setup lang="ts">
 import type { SshPortInput, SshPortStatus, SshPortTestResult, SshPortView } from "@lasterm/shared";
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { hostContextMessages } from "../i18n/host-context-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { sshPortsMessages as copyMessages } from "../i18n/ssh-ports-messages.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { topModalDialog } from "../utils/focusable.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
+import { type RuntimeDiagnostic, runtimeDiagnostic, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
 
 const props = defineProps<{
 	hostId: string;
@@ -109,12 +114,29 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 const auth = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string | number>>): string {
+	return message(language.locale, value, parameters);
+}
+
+const connectionLabel = computed(() =>
+	text(props.connectionAction === "Connect" ? hostContextMessages.connect : hostContextMessages.reconnect),
+);
+
 const root = ref<HTMLElement | null>(null);
 const rules = ref<SshPortView[]>([]);
 const results = ref<Record<string, SshPortTestResult>>({});
 const loading = ref(true);
 const busy = ref(false);
-const error = ref("");
+const error = ref<{ key: "updateFailed" | "copyFailed"; diagnostic?: RuntimeDiagnostic } | null>(null);
+const errorText = computed(() => {
+	const failure = error.value;
+	if (!failure) return "";
+	return failure.diagnostic
+		? runtimeErrorText(language.locale, failure.diagnostic, copyMessages[failure.key])
+		: text(copyMessages[failure.key]);
+});
 const remoteAddress = ref<HTMLInputElement | null>(null);
 const draft = ref<{
 	id?: string;
@@ -137,14 +159,14 @@ const { onKeydown } = useModalFocus({
 	close: () => emit("close"),
 });
 
-const statuses: Record<SshPortStatus, string> = {
-	disabled: "Disabled",
-	waiting: "Waiting for SSH",
-	reconnect_required: "Reconnect required",
-	starting: "Starting…",
-	listening: "Listening",
-	port_in_use: "Local port already in use",
-	listen_failed: "Could not open the local port",
+const statuses: Record<SshPortStatus, LocalizedMessage> = {
+	disabled: copyMessages.disabled,
+	waiting: copyMessages.waiting,
+	reconnect_required: copyMessages.reconnect,
+	starting: copyMessages.starting,
+	listening: copyMessages.listening,
+	port_in_use: copyMessages.inUse,
+	listen_failed: copyMessages.listenFailed,
 };
 
 function request(suffix = "", method = "GET", data?: Partial<SshPortInput>): Promise<Response> {
@@ -158,8 +180,8 @@ function request(suffix = "", method = "GET", data?: Partial<SshPortInput>): Pro
 
 async function check(response: Response): Promise<Response> {
 	if (response.ok) return response;
-	const body: { error?: { message?: string } } = await response.json().catch(() => ({}));
-	throw new Error(body.error?.message ?? "Could not update SSH ports.");
+	const body: { error?: { code?: string; message?: string } } = await response.json().catch(() => ({}));
+	throw runtimeException(body.error?.code ?? "", body.error?.message ?? "");
 }
 
 async function refresh(): Promise<void> {
@@ -209,13 +231,13 @@ function endpoint(rule: SshPortView): string {
 }
 
 function showError(reason: unknown): void {
-	error.value = reason instanceof Error ? reason.message : "Could not update SSH ports.";
+	error.value = { key: "updateFailed", diagnostic: runtimeDiagnostic(reason) };
 }
 
 async function act(action: () => Promise<void>): Promise<void> {
 	if (busy.value) return;
 	busy.value = true;
-	error.value = "";
+	error.value = null;
 	revision++;
 	try {
 		await action();
@@ -293,26 +315,26 @@ function test(rule: SshPortView): void {
 }
 
 function resultLabel(result: SshPortTestResult): string {
-	const at = new Date(result.checked_at).toLocaleTimeString();
-	if (result.result === "connected") return `TCP connection succeeded at ${at}`;
-	if (result.result === "unavailable") return `SSH unavailable at ${at}`;
+	const time = new Date(result.checked_at).toLocaleTimeString(language.formatLocale);
+	if (result.result === "connected") return text(copyMessages.connected, { time });
+	if (result.result === "unavailable") return text(copyMessages.unavailable, { time });
 	const descriptions = {
-		forwarding_denied: "SSH server denied forwarding",
-		destination_failed: "Destination connection failed",
-		timeout: "Connection attempt timed out",
-		busy: "SSH is busy. Try again.",
-		other: "TCP connection failed",
-		stale: "Rule changed",
-		reconnect_required: "Reconnect required",
+		forwarding_denied: copyMessages.forwardingDenied,
+		destination_failed: copyMessages.destinationFailed,
+		timeout: copyMessages.timeout,
+		busy: copyMessages.busy,
+		other: copyMessages.tcpFailed,
+		stale: copyMessages.stale,
+		reconnect_required: copyMessages.reconnect,
 	};
-	return `${descriptions[result.diagnostic ?? "other"]} · ${at}`;
+	return text(copyMessages.timestampedDiagnostic, { detail: text(descriptions[result.diagnostic ?? "other"]), time });
 }
 
 async function copy(rule: SshPortView): Promise<void> {
 	try {
 		await navigator.clipboard.writeText(`127.0.0.1:${rule.local_port}`);
 	} catch {
-		error.value = "Could not copy the local address.";
+		error.value = { key: "copyFailed" };
 	}
 }
 </script>

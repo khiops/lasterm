@@ -183,6 +183,17 @@ describe("an upload's row", () => {
 		expect(stateText(countItems(cancelled))).toBe("64 of 120 placed, 56 cancelled");
 	});
 
+	it("labels a single German file in each active state", () => {
+		const items = [
+			file(1, "a.txt", "sending"),
+			file(2, "b.txt", "verifying"),
+			file(3, "c.txt", "queued"),
+		];
+		expect(stateText(countItems(items), { locale: "de", formatLocale: "de-DE" })).toBe(
+			"0 von 3 übertragen, Im Versand: 1, In Prüfung: 1, Wartend: 1",
+		);
+	});
+
 	it("builds its tree, a folder summing what it holds, failures first", () => {
 		const tree = buildTree([
 			dir(0, "photos", "placed"),
@@ -311,6 +322,9 @@ describe("the interrupted uploads (#837)", () => {
 		expect(until?.toISOString()).toBe("2026-11-12T09:00:00.000Z");
 		expect(foldedText(4, until)).toBe("4 interrupted uploads · kept until 12 Nov");
 		expect(foldedText(1, null)).toBe("1 interrupted upload");
+		const french = { locale: "fr", formatLocale: "fr-FR" };
+		expect(foldedText(1, null, french)).toBe("1 envoi interrompu");
+		expect(foldedText(4, until, french)).toBe("4 envois interrompus · conservés jusqu’au 12 nov.");
 		expect(keptUntil([null, undefined])).toBeNull();
 	});
 

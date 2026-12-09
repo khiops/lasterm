@@ -1,6 +1,7 @@
 import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
 import { computed, onScopeDispose, type Ref, ref, watch } from "vue";
-import { restartFailureOf, useChannelsStore } from "../stores/channels.js";
+import { type RestartFailure, restartFailureOf, useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { pickableChannels } from "./displayedChannels.js";
 import {
@@ -67,13 +68,14 @@ export interface PickerKey {
 export function useHostPicker(sources: HostPickerSources, actions: HostPickerActions) {
 	const hostsStore = useHostsStore();
 	const channelsStore = useChannelsStore();
+	const language = useDisplayLanguageStore();
 	const rows = useHostRows();
 
 	const query = ref("");
 	const highlighted = ref(0);
 	const opening = ref<PickerOpening | null>(null);
 	/** Why the last attempt from this pane failed, by host. */
-	const failures = ref<ReadonlyMap<string, string>>(new Map());
+	const failures = ref<ReadonlyMap<string, RestartFailure>>(new Map());
 
 	const currentHost = computed(() => {
 		const hostId = sources.hostId.value;
@@ -94,13 +96,16 @@ export function useHostPicker(sources: HostPickerSources, actions: HostPickerAct
 	);
 
 	const list = computed(() =>
-		buildPickerList({
-			query: query.value,
-			currentHost: currentHost.value,
-			detached: detached.value,
-			rail: rows.rail.value,
-			address: rows.address,
-		}),
+		buildPickerList(
+			{
+				query: query.value,
+				currentHost: currentHost.value,
+				detached: detached.value,
+				rail: rows.rail.value,
+				address: rows.address,
+			},
+			language.locale,
+		),
 	);
 
 	const activeOption = computed<PickerOption | null>(
@@ -121,10 +126,10 @@ export function useHostPicker(sources: HostPickerSources, actions: HostPickerAct
 	/** Each attempt's number: an answer to one that was cancelled is not acted on. */
 	let attempt = 0;
 
-	function setFailure(hostId: string, reason: string | null): void {
+	function setFailure(hostId: string, failure: RestartFailure | null): void {
 		const next = new Map(failures.value);
-		if (reason === null) next.delete(hostId);
-		else next.set(hostId, reason);
+		if (failure === null) next.delete(hostId);
+		else next.set(hostId, failure);
 		failures.value = next;
 	}
 
@@ -159,7 +164,7 @@ export function useHostPicker(sources: HostPickerSources, actions: HostPickerAct
 			channelId = await channelsStore.spawnChannel(hostId, { select: false });
 		} catch (err) {
 			if (mine !== attempt) return;
-			const failure = restartFailureOf(err, hostId);
+			const failure = restartFailureOf(err, hostId, () => language.locale);
 			// The password or passphrase asked for was cancelled: nothing failed,
 			// and the row stays as it was (#812).
 			if (failure === null) {
@@ -174,7 +179,7 @@ export function useHostPicker(sources: HostPickerSources, actions: HostPickerAct
 				return;
 			}
 			opening.value = null;
-			setFailure(hostId, failure.reason);
+			setFailure(hostId, failure);
 			return;
 		}
 		if (mine !== attempt) return;
@@ -248,14 +253,17 @@ export function useHostPicker(sources: HostPickerSources, actions: HostPickerAct
 	function hostView(option: Extract<PickerOption, { kind: "host" }>): HostRowView {
 		const hostId = option.host.id;
 		const status = rows.status(hostId);
-		return hostRowView({
-			label: option.host.label,
-			status,
-			current: option.current,
-			opening: opening.value?.hostId === hostId,
-			// A host connected since, from here or elsewhere, has nothing left to report.
-			failure: status === "live" ? null : (failures.value.get(hostId) ?? null),
-		});
+		return hostRowView(
+			{
+				label: option.host.label,
+				status,
+				current: option.current,
+				opening: opening.value?.hostId === hostId,
+				// A host connected since, from here or elsewhere, has nothing left to report.
+				failure: status === "live" ? null : (failures.value.get(hostId)?.reason ?? null),
+			},
+			language.locale,
+		);
 	}
 
 	// The pane is gone: whatever answers now has no pane to go to.

@@ -11,7 +11,7 @@
 			{ 'files-panel--follows': filesPanel.followsWriter, 'files-panel--maximized': maximized },
 		]"
 		:style="panelStyle"
-		:aria-label="hostLabel === '' ? 'Files' : `Files on ${hostLabel}`"
+		:aria-label="hostLabel === '' ? t(copy.files) : t(copy.hostFiles, { host: hostLabel })"
 		data-focus-zone="files"
 	>
 		<!-- Said once: a retarget to another host, following turned on or off. -->
@@ -23,24 +23,24 @@
 			:style="borderStyle"
 			data-files-part="files"
 			role="region"
-			aria-label="Files"
+			:aria-label="t(copy.files)"
 		>
 			<header class="files-header">
 				<HostBadge v-if="host" :host="host" :size="18" :status="hostStatus" />
 				<div class="files-header__names">
-					<span class="files-header__host">{{ hostLabel === "" ? "Files" : hostLabel }}</span>
+					<span class="files-header__host">{{ hostLabel === "" ? t(copy.files) : hostLabel }}</span>
 					<!-- A reader shows the writer's panel, floating, until it makes it its own (#838). -->
-					<span v-if="filesPanel.followsWriter" class="files-header__owner">Writer's panel</span>
+					<span v-if="filesPanel.followsWriter" class="files-header__owner">{{ t(copy.writerPanel) }}</span>
 					<span v-else-if="title !== ''" class="files-header__title">{{ title }}</span>
 				</div>
 				<button
 					v-if="filesPanel.followsWriter"
 					type="button"
 					class="files-link"
-					title="Keep it open beside the panes, whatever the writer does"
+					:title="t(copy.dockTitle)"
 					@click="filesPanel.dockHere()"
 				>
-					Dock here
+					{{ t(copy.dock) }}
 				</button>
 				<button
 					v-if="filesPanel.pinned && !attachedOnScreen"
@@ -48,7 +48,7 @@
 					class="files-link"
 					@click="emit('show-terminal')"
 				>
-					Show terminal
+					{{ t(copy.showTerminal) }}
 				</button>
 				<button
 					type="button"
@@ -56,8 +56,8 @@
 					:class="{ 'files-header__btn--on': filesPanel.pinned }"
 					:aria-pressed="filesPanel.pinned"
 					:disabled="channelId === null"
-					aria-label="Pin to this terminal"
-					:title="filesPanel.pinned ? 'Pinned: stays on this terminal' : 'Pin to this terminal'"
+					:aria-label="t(copy.pin)"
+					:title="t(filesPanel.pinned ? copy.pinned : copy.pin)"
 					@click="filesPanel.togglePin()"
 				>
 					<FilesIcon name="pin" />
@@ -67,8 +67,8 @@
 					v-if="form !== 'sheet' || maximized"
 					type="button"
 					class="files-header__btn"
-					:aria-label="maximized ? 'Restore the panes' : 'Maximize the files panel'"
-					:title="maximized ? 'Restore the panes (Esc)' : 'Fill the tab with the files panel'"
+					:aria-label="t(maximized ? copy.restore : copy.maximize)"
+					:title="t(maximized ? copy.restoreKey : copy.fillTab)"
 					@click="emit('toggle-maximize')"
 				>
 					<FilesIcon :name="maximized ? 'restore' : 'maximize'" />
@@ -76,8 +76,8 @@
 				<button
 					type="button"
 					class="files-header__btn"
-					aria-label="Close the files panel"
-					:title="`Close (${shortcutLabel('files.toggle')})`"
+					:aria-label="t(copy.close)"
+					:title="t(copy.closeKey, { shortcut: shortcutLabel('files.toggle') })"
 					@click="emit('close')"
 				>
 					<FilesIcon name="close" />
@@ -113,7 +113,7 @@
 					:verify-reason="verifyReason"
 				/>
 			</template>
-			<p v-else class="files-empty">No terminal. Select one to see its files.</p>
+			<p v-else class="files-empty">{{ t(copy.noTerminal) }}</p>
 		</section>
 
 		<!-- The split: Transfers takes at most 70 % of the panel. Arrows move it when focused,
@@ -123,12 +123,12 @@
 			class="files-split"
 			role="separator"
 			aria-orientation="horizontal"
-			aria-label="Resize Files and Transfers"
+			:aria-label="t(copy.resize)"
 			tabindex="0"
 			:aria-valuenow="Math.round(filesPanel.transfersShare * 100)"
 			:aria-valuemin="Math.round(TRANSFERS_SHARE_MIN * 100)"
 			:aria-valuemax="Math.round(TRANSFERS_SHARE_MAX * 100)"
-			:aria-valuetext="`Transfers: ${Math.round(filesPanel.transfersShare * 100)} % of the panel`"
+			:aria-valuetext="t(copy.share, { share: formattedShare })"
 			@pointerdown="onSplitDown"
 			@keydown="onSplitKey"
 			@dblclick="filesPanel.resetTransfersShare()"
@@ -139,7 +139,7 @@
 			:style="transfersStyle"
 			data-files-part="transfers"
 			role="region"
-			aria-label="Transfers, all hosts"
+			:aria-label="t(copy.transfers)"
 		>
 			<TransfersPart :focused-channel-id="filesPanel.focusedChannelId" />
 		</section>
@@ -151,8 +151,11 @@ import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useResolvedProfile } from "../../composables/useResolvedProfile.js";
 import { useVisualProfile } from "../../composables/useVisualProfile.js";
+import { filesPanelMessages as copy } from "../../i18n/files-panel-messages.js";
+import { type LocalizedMessage, message } from "../../i18n/messages.js";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
@@ -201,6 +204,11 @@ const channelsStore = useChannelsStore();
 const hostsStore = useHostsStore();
 const configStore = useConfigStore();
 const writeLockStore = useWriteLockStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
+const percentFormat = computed(() => new Intl.NumberFormat(language.formatLocale, { style: "percent" }));
+const formattedShare = computed(() => percentFormat.value.format(filesPanel.transfersShare));
 
 const channelId = computed(() => filesPanel.attachedChannelId);
 const hostId = computed(() =>
@@ -234,9 +242,7 @@ const agentUpdatable = computed(
 		hostsStore.getOutdatedAgent(hostId.value) !== null,
 );
 const verifyReason = computed(() =>
-	host.value?.type === "local"
-		? "only over SSH commands: this host's files are the hub's own"
-		: "only over SSH commands: this host has SFTP",
+	t(host.value?.type === "local" ? copy.verifyLocal : copy.verifySftp),
 );
 
 const { profile: resolvedProfile } = useResolvedProfile(hostId, channelId);
@@ -273,7 +279,7 @@ watch(hostId, (now, before) => {
 			highlight.value = false;
 		}, 600);
 	});
-	announce(`Files on ${hostLabel.value}`);
+	announce(t(copy.hostFiles, { host: hostLabel.value }));
 });
 
 onUnmounted(() => {

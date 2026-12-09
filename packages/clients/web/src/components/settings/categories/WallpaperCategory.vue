@@ -2,19 +2,19 @@
 	<div class="settings-category">
 		<!-- Scope override banner (host/channel only) -->
 		<div v-if="hasWallpaperOverride && scope !== 'global'" class="scope-override-banner">
-			<span>This scope has background overrides.</span>
+			<span>{{ t('overrides') }}</span>
 			<button class="scope-override-reset" type="button" @click="resetWallpaperOverride">
-				Reset to inherited
+				{{ t('reset') }}
 			</button>
 		</div>
 
 		<!-- Wallpaper picker section -->
 		<section class="settings-section">
-			<h3 class="section-title">Wallpaper</h3>
+			<h3 class="section-title">{{ message(language.locale, settingsCategoryMessages.wallpaper) }}</h3>
 
 			<SettingRow
-				label="Mode"
-				description="Choose whether this scope uses an image, a solid background, or desktop transparency."
+				:label="t('mode')"
+				:description="t('modeHelp')"
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'backgroundMode')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'backgroundMode')"
@@ -38,12 +38,12 @@
 			>
 				<!-- Drag overlay -->
 				<div v-if="isDragging" class="wallpaper-drop-overlay">
-					<div class="wallpaper-drop-hint">Drop image to add</div>
+					<div class="wallpaper-drop-hint">{{ t('drop') }}</div>
 				</div>
 
 				<!-- Empty state: the grid is also the drop zone, so it keeps a target to drop on -->
 				<div v-if="wallpapers.length === 0" class="wallpaper-empty">
-					No wallpapers yet. Drop an image here, or use Upload wallpaper.
+					{{ t('empty') }}
 				</div>
 
 				<!-- Wallpaper thumbnails -->
@@ -68,8 +68,8 @@
 					<button
 						class="wallpaper-delete"
 						type="button"
-						title="Delete wallpaper"
-						:aria-label="`Delete wallpaper ${wp}`"
+						:title="t('delete')"
+						:aria-label="t('deleteByName', { name: wp })"
 						@click="deleteWallpaper(wp)"
 					>
 						&times;
@@ -86,21 +86,21 @@
 				@change="handleUpload"
 			/>
 			<button class="wallpaper-upload-btn" type="button" @click="triggerUpload">
-				Upload wallpaper
+				{{ t('upload') }}
 			</button>
 			<div v-if="uploadError" class="wallpaper-upload-error">
-				{{ uploadError }}
-				<button type="button" @click="uploadError = ''">&times;</button>
+				{{ uploadErrorText }}
+				<button type="button" :aria-label="t('dismissError')" @click="uploadError = ''">&times;</button>
 			</div>
 		</section>
 
 		<!-- Blur / Dim sliders -->
 		<section class="settings-section">
-			<h3 class="section-title">Effects</h3>
+			<h3 class="section-title">{{ t('effects') }}</h3>
 
 			<SettingRow
 				v-if="showWindowEffectPicker"
-				label="Window effect"
+				:label="t('windowEffect')"
 				:description="windowEffectDescription"
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'windowEffect')"
@@ -116,7 +116,7 @@
 			</SettingRow>
 
 			<SettingRow
-				label="Blur"
+				:label="t('blur')"
 				:description="blurDescription"
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'wallpaperBlur')"
@@ -135,7 +135,7 @@
 			</SettingRow>
 
 			<SettingRow
-				label="Dim"
+				:label="t('dim')"
 				:description="dimDescription"
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'wallpaperDim')"
@@ -164,10 +164,14 @@ import {
 	isTauriRuntime,
 	usePlatformInfo,
 } from "../../../composables/useWindowEffects.js";
+import { message } from "../../../i18n/messages.js";
+import { wallpaperEffects, wallpaperMessages } from "../../../i18n/settings-category-messages.js";
+import { settingsCategoryMessages } from "../../../i18n/settings-navigation-messages.js";
 import { type AssetHandle, acquireAsset, assetVersion } from "../../../utils/asset-holder.js";
 import { assetAccessReady, hubBaseUrl } from "../../../utils/hub-url.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { useAuthStore } from "../../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useSettingsStore } from "../../../stores/settings.js";
 import type { Scope } from "../../../stores/settings.js";
 import SettingRow from "../SettingRow.vue";
@@ -182,7 +186,6 @@ import {
 	normalizeSettingsWindowEffect,
 	shouldShowWindowEffectPicker,
 	WALLPAPER_OVERRIDE_KEYS,
-	windowEffectDescription as getWindowEffectDescription,
 	windowEffectSettingsOptions,
 } from "./wallpaperSettings.js";
 
@@ -192,9 +195,23 @@ const props = defineProps<{
 
 const settingsStore = useSettingsStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof wallpaperMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, wallpaperMessages[key], parameters);
+}
 
 const wallpapers = ref<string[]>([]);
 const uploadError = ref("");
+const uploadErrorText = computed(() => {
+	const error = uploadError.value;
+	if (error === wallpaperMessages.tooLarge[0]) return t("tooLarge");
+	if (error === wallpaperMessages.uploadFailed[0]) return t("uploadFailed");
+	const prefix = wallpaperMessages.unsupportedFormat[0].replace("{extensions}", "");
+	if (error.startsWith(prefix)) return t("unsupportedFormat", { extensions: error.slice(prefix.length) });
+	const status = /^Upload failed \((\d{3})\)$/.exec(error)?.[1];
+	return status ? t("uploadFailedStatus", { status }) : error;
+});
 const fileInput = ref<HTMLInputElement | null>(null);
 const platformInfo = usePlatformInfo();
 const runsInTauri = computed(() => isTauriRuntime());
@@ -289,18 +306,18 @@ const dimApplies = computed(() => currentBackgroundMode.value !== "solid");
 
 const blurDescription = computed(() =>
 	blurApplies.value
-		? "Blurs the wallpaper image (0 = sharp)."
+		? t("blurImage")
 		: currentBackgroundMode.value === "transparent"
-			? "A page cannot blur what is behind the window. Use the Acrylic window effect for that."
-			: "Nothing to blur: a solid background has no image.",
+			? t("blurTransparent")
+			: t("blurSolid"),
 );
 
 const dimDescription = computed(() =>
 	currentBackgroundMode.value === "transparent"
-		? "Darkens what shows through the window."
+		? t("dimTransparent")
 		: dimApplies.value
-			? "Darkens the wallpaper image (0 = no dimming)."
-			: "Nothing to dim: a solid background has no image.",
+			? t("dimImage")
+			: t("dimSolid"),
 );
 
 const currentBackgroundMode = computed<BackgroundMode>(() => {
@@ -325,15 +342,25 @@ const currentWindowEffect = computed<WindowEffect>(() => {
 	return normalizeSettingsWindowEffect(value);
 });
 
-const backgroundModeOptions = computed(() => getBackgroundModeOptions(runsInTauri.value));
+const backgroundModeOptions = computed(() => getBackgroundModeOptions(runsInTauri.value).map((option) => ({
+	...option,
+	label: t(option.value === "transparent" && !runsInTauri.value ? "transparentBrowser" : option.value),
+})));
 
-const windowEffectOptions = computed(() => windowEffectSettingsOptions(platformInfo.value));
+const windowEffectOptions = computed(() => windowEffectSettingsOptions(platformInfo.value).map((option) => ({
+	...option,
+	label: message(language.locale, wallpaperEffects[option.value]),
+})));
 
 const showWindowEffectPicker = computed(
 	() => shouldShowWindowEffectPicker(runsInTauri.value, platformInfo.value),
 );
 
-const windowEffectDescription = computed(() => getWindowEffectDescription(platformInfo.value));
+const windowEffectDescription = computed(() => {
+	if (platformInfo.value?.os === "linux") return t("windowLinux");
+	if (platformInfo.value?.os === "windows") return t("windowWindows");
+	return t("windowMacos");
+});
 
 const hasWallpaperOverride = computed(() => {
 	if (props.scope === "global") return false;

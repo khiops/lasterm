@@ -6,8 +6,8 @@
 			<button
 				v-if="hasDeadChannels"
 				class="sidebar-header__clear-btn"
-				title="Delete all dead channels"
-				aria-label="Delete all dead channels"
+				:title="t('purgeAll')"
+				:aria-label="t('purgeAll')"
 				@click="emit('purge-dead')"
 			>
 				<span aria-hidden="true">&#x1F5D1;</span>
@@ -15,8 +15,8 @@
 			<button
 				class="sidebar-header__new-btn"
 				:disabled="activeHostId === null"
-				:title="activeHostId === null ? 'Select a host first' : 'New channel'"
-				aria-label="New channel"
+				:title="t(activeHostId === null ? 'selectHostFirst' : 'newChannel')"
+				:aria-label="t('newChannel')"
 				@click="onNewChannel"
 			>
 				<span class="sidebar-header__new-icon" aria-hidden="true">+</span>
@@ -31,7 +31,7 @@
 			@focusout="onListFocusOut"
 		>
 			<!-- Loading state -->
-			<div v-if="channelsStore.loading" class="sidebar-state">Loading…</div>
+			<div v-if="channelsStore.loading" class="sidebar-state">{{ t('loading') }}</div>
 
 			<!-- Error state -->
 			<div v-else-if="channelsStore.error" class="sidebar-state sidebar-state--error">
@@ -40,7 +40,7 @@
 
 			<!-- Empty state: no host selected -->
 			<div v-else-if="activeHostId === null" class="sidebar-state">
-				Select a host to view channels.
+				{{ t('selectHost') }}
 			</div>
 
 			<!-- Empty state: host has no channels yet -->
@@ -48,10 +48,10 @@
 				v-else-if="channelsStore.channels.length === 0"
 				class="sidebar-state"
 			>
-				<p class="sidebar-state-text">No terminals yet on this host.</p>
+				<p class="sidebar-state-text">{{ t('noTerminals') }}</p>
 				<!-- Selecting a host does not connect it: a first terminal does. -->
 				<button type="button" class="sidebar-state-action" @click="emit('new-channel')">
-					Open a terminal
+					{{ t('openTerminal') }}
 				</button>
 			</div>
 
@@ -149,10 +149,10 @@
 		<div v-if="activeHostId !== null" class="sidebar-footer">
 			<button
 				class="sidebar-footer__add-group"
-				title="Add channel group"
+				:title="t('addChannelGroup')"
 				@click="onAddGroup"
 			>
-				+ Add group
+				{{ t('addGroup') }}
 			</button>
 		</div>
 	</div>
@@ -161,7 +161,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
 import type { ChannelGroup } from "@lasterm/shared";
+import { message } from "../i18n/messages.js";
+import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useConfigStore } from "../stores/config.js";
 import { listMove } from "../utils/focus-zones.js";
@@ -187,12 +190,17 @@ const emit = defineEmits<{
 const channelsStore = useChannelsStore();
 const hostsStore = useHostsStore();
 const configStore = useConfigStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof terminalNavigationMessages): string {
+	return message(language.locale, terminalNavigationMessages[key]);
+}
 
 const activeHostId = computed(() => channelsStore.activeHostId);
 
 const hostLabel = computed(() => {
 	const id = activeHostId.value;
-	if (id === null) return "No host selected";
+	if (id === null) return t("noHost");
 	const host = hostsStore.hosts.find((h) => h.id === id);
 	return host?.label ?? id;
 });
@@ -211,7 +219,7 @@ const hasDeadChannels = computed(() =>
 const generalGroup = computed<ChannelGroup>(() => ({
 	id: "__general__",
 	hostId: activeHostId.value ?? "",
-	name: configStore.uiConfig?.channels?.defaultGroupName ?? "General",
+	name: configStore.uiConfig?.channels?.defaultGroupName ?? t("general"),
 	sortOrder: -1,
 	collapsed: generalCollapsed.value,
 	createdAt: "",

@@ -4,10 +4,10 @@
 		<section class="settings-section settings-section--first">
 			<h3 class="section-title">Linux</h3>
 			<SettingRow
-				label="Method"
+				:label="t(copy.method)"
 				:scope="scope"
 				:is-overridden="true"
-				description="Elevation method for Linux hosts"
+				:description="t(copy.description, { os: 'Linux' })"
 			>
 				<SettingControl
 					type="select"
@@ -17,7 +17,7 @@
 				/>
 			</SettingRow>
 			<SettingRow
-				label="Custom Command"
+				:label="t(copy.customCommand)"
 				:scope="scope"
 				:is-overridden="true"
 			>
@@ -25,7 +25,7 @@
 					type="text"
 					:model-value="customCommandLinux"
 					:disabled="methodLinux !== 'custom'"
-					:placeholder="methodLinux === 'custom' ? '/usr/local/bin/my-elevate' : `Select 'Custom' method to configure`"
+					:placeholder="methodLinux === 'custom' ? '/usr/local/bin/my-elevate' : t(copy.customPlaceholder)"
 					@update:model-value="(v) => onCustomChange('customCommandLinux', v)"
 				/>
 			</SettingRow>
@@ -35,10 +35,10 @@
 		<section class="settings-section">
 			<h3 class="section-title">macOS</h3>
 			<SettingRow
-				label="Method"
+				:label="t(copy.method)"
 				:scope="scope"
 				:is-overridden="true"
-				description="Elevation method for macOS hosts"
+				:description="t(copy.description, { os: 'macOS' })"
 			>
 				<SettingControl
 					type="select"
@@ -48,7 +48,7 @@
 				/>
 			</SettingRow>
 			<SettingRow
-				label="Custom Command"
+				:label="t(copy.customCommand)"
 				:scope="scope"
 				:is-overridden="true"
 			>
@@ -56,7 +56,7 @@
 					type="text"
 					:model-value="customCommandDarwin"
 					:disabled="methodDarwin !== 'custom'"
-					:placeholder="methodDarwin === 'custom' ? '/usr/local/bin/my-elevate' : `Select 'Custom' method to configure`"
+					:placeholder="methodDarwin === 'custom' ? '/usr/local/bin/my-elevate' : t(copy.customPlaceholder)"
 					@update:model-value="(v) => onCustomChange('customCommandDarwin', v)"
 				/>
 			</SettingRow>
@@ -66,10 +66,10 @@
 		<section class="settings-section">
 			<h3 class="section-title">Windows</h3>
 			<SettingRow
-				label="Method"
+				:label="t(copy.method)"
 				:scope="scope"
 				:is-overridden="true"
-				description="Elevation method for Windows hosts"
+				:description="t(copy.description, { os: 'Windows' })"
 			>
 				<SettingControl
 					type="select"
@@ -79,7 +79,7 @@
 				/>
 			</SettingRow>
 			<SettingRow
-				label="Custom Command"
+				:label="t(copy.customCommand)"
 				:scope="scope"
 				:is-overridden="true"
 			>
@@ -87,7 +87,7 @@
 					type="text"
 					:model-value="customCommandWindows"
 					:disabled="methodWindows !== 'custom'"
-					:placeholder="methodWindows === 'custom' ? 'C:\\tools\\my-elevate.exe' : `Select 'Custom' method to configure`"
+					:placeholder="methodWindows === 'custom' ? 'C:\\tools\\my-elevate.exe' : t(copy.customPlaceholder)"
 					@update:model-value="(v) => onCustomChange('customCommandWindows', v)"
 				/>
 			</SettingRow>
@@ -97,6 +97,9 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { elevationMessages as copy } from "../../../i18n/elevation-messages.js";
+import { type LocalizedMessage, message } from "../../../i18n/messages.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import SettingRow from "../SettingRow.vue";
 import SettingControl from "../SettingControl.vue";
 import { useSettingsStore } from "../../../stores/settings.js";
@@ -107,26 +110,19 @@ const props = defineProps<{
 }>();
 
 const settingsStore = useSettingsStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 
 // ── Options ────────────────────────────────────────────────────────────
 
-const linuxOptions = [
-	{ label: "sudo", value: "sudo" },
-	{ label: "doas", value: "doas" },
-	{ label: "pkexec", value: "pkexec" },
-	{ label: "Custom", value: "custom" },
+const options = (commands: readonly string[]) => [
+	...commands.map((command) => ({ label: command, value: command })),
+	{ label: t(copy.custom), value: "custom" },
 ];
-
-const darwinOptions = [
-	{ label: "sudo", value: "sudo" },
-	{ label: "doas", value: "doas" },
-	{ label: "Custom", value: "custom" },
-];
-
-const windowsOptions = [
-	{ label: "gsudo", value: "gsudo" },
-	{ label: "Custom", value: "custom" },
-];
+const linuxOptions = computed(() => options(["sudo", "doas", "pkexec"]));
+const darwinOptions = computed(() => options(["sudo", "doas"]));
+const windowsOptions = computed(() => options(["gsudo"]));
 
 // ── Reactive values ────────────────────────────────────────────────────
 

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -94,8 +95,11 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	document.body.replaceChildren();
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	document.documentElement.removeAttribute("style");
+	document.documentElement.lang = "en";
 });
 
 async function settle(): Promise<void> {
@@ -135,6 +139,78 @@ describe("Settings: opening and closing", () => {
 		await press("Escape");
 		expect(close).toHaveBeenCalledOnce();
 		expect(document.activeElement).toBe(opener);
+	});
+});
+
+describe("Settings: the display language", () => {
+	it("waits for the saved desktop language before mounting when the first reply is slow", async () => {
+		vi.useFakeTimers();
+		const saved = {
+			document: 2,
+			revision: 1,
+			preference: "fr",
+			locale: "fr",
+			formatLocale: "fr-FR",
+		};
+		const invoke = vi
+			.fn()
+			.mockImplementationOnce(
+				() => new Promise((resolve) => setTimeout(() => resolve(saved), 2501)),
+			);
+		vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+		let mountedLocale: string | null = null;
+		const startup = useDisplayLanguageStore(pinia)
+			.initialize()
+			.then(() => {
+				mountedLocale = document.documentElement.lang;
+				mountPanel({ category: "appearance" });
+			});
+		await vi.dynamicImportSettled();
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(mountedLocale).toBeNull();
+
+		await vi.advanceTimersByTimeAsync(1);
+		await startup;
+		expect(mountedLocale).toBe("fr");
+		await open();
+		const selector = el("#display-language") as HTMLSelectElement;
+		expect(selector.disabled).toBe(false);
+		expect(selector.value).toBe("fr");
+		expect(el(".settings-panel").getAttribute("aria-label")).toBe("Paramètres");
+		expect(document.documentElement.lang).toBe("fr");
+		expect(invoke.mock.calls.map(([command]) => command)).toEqual(["get_display_language"]);
+	});
+
+	it("changes the existing settings content while the local preference is available during hub loading", async () => {
+		const { settingsStore } = mountPanel({ category: "appearance" });
+		settingsStore.loading = true;
+		await open();
+		const selector = el("#display-language") as HTMLSelectElement;
+		const panel = el(".settings-panel");
+		expect([...selector.options].map((option) => option.value)).toEqual([
+			"system",
+			"en-US",
+			"fr",
+			"es",
+			"de",
+			"pt-BR",
+			"zh-Hans",
+			"ja",
+		]);
+		expect(selector.querySelector('option[value="ja"]')?.getAttribute("lang")).toBe("ja");
+		selector.value = "fr";
+		selector.dispatchEvent(new Event("change", { bubbles: true }));
+		await settle();
+		expect(el(".settings-panel")).toBe(panel);
+		expect(el("#display-language")).toBe(selector);
+		expect(panel.getAttribute("aria-label")).toBe("Paramètres");
+		expect(document.documentElement.lang).toBe("fr");
+		expect(selector.value).toBe("fr");
+
+		const reloaded = useDisplayLanguageStore(createPinia());
+		await reloaded.initialize();
+		expect(reloaded.preference).toBe("fr");
+		expect(reloaded.locale).toBe("fr");
 	});
 });
 

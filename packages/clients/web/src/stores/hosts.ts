@@ -9,16 +9,24 @@ import {
 } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
+import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import {
 	type HubAnswer,
 	type HubRefusal,
 	hubRefusal,
+	hubRefusalText,
 	hubUnreachable,
 	toastRefusal,
 } from "../utils/hub-answer.js";
 import { type HubFetchInit, hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
+import {
+	type RuntimeDiagnostic,
+	runtimeDiagnostic,
+	runtimeErrorText,
+} from "../utils/runtime-error.js";
 import { useAuthStore } from "./auth.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useSessionStore } from "./session.js";
 
 /**
@@ -135,13 +143,32 @@ function writeSelectedHost(hostId: string | null): void {
 
 export const useHostsStore = defineStore("hosts", () => {
 	const authStore = useAuthStore();
+	const language = useDisplayLanguageStore();
 
 	const hosts = ref<Host[]>([]);
 	const hostGroups = ref<HostGroup[]>([]);
 	const selectedHostId = ref<string | null>(null);
 	watch(selectedHostId, writeSelectedHost, { flush: "sync" });
 	const loading = ref(false);
-	const error = ref<string | null>(null);
+	const failure = ref<
+		| { kind: "network"; cause: unknown }
+		| { kind: "response"; refusal: HubRefusal }
+		| { kind: "other"; diagnostic: RuntimeDiagnostic }
+		| null
+	>(null);
+	const error = computed({
+		get(): string | null {
+			const current = failure.value;
+			if (!current) return null;
+			if (current.kind === "network") return hubUnreachable(current.cause, language.locale);
+			if (current.kind === "response")
+				return hubRefusalText(current.refusal, language.locale, runtimeErrorMessages.hostList);
+			return runtimeErrorText(language.locale, current.diagnostic, runtimeErrorMessages.hostList);
+		},
+		set(detail: string | null) {
+			failure.value = detail === null ? null : { kind: "other", diagnostic: { detail } };
+		},
+	});
 
 	/**
 	 * Per-host session statuses received via SESSION_STATE WebSocket messages.
@@ -224,11 +251,11 @@ export const useHostsStore = defineStore("hosts", () => {
 					headers: { Authorization: `Bearer ${authStore.token}` },
 				});
 			} catch (err) {
-				error.value = hubUnreachable(err);
+				failure.value = { kind: "network", cause: err };
 				return;
 			}
 			if (!res.ok) {
-				error.value = (await hubRefusal(res)).message;
+				failure.value = { kind: "response", refusal: await hubRefusal(res) };
 				return;
 			}
 			const data = toCamelCase(await res.json()) as Host[];
@@ -256,7 +283,7 @@ export const useHostsStore = defineStore("hosts", () => {
 				await toastRefusal(loadHostGroups(current));
 			}
 		} catch (err) {
-			error.value = err instanceof Error ? err.message : String(err);
+			failure.value = { kind: "other", diagnostic: runtimeDiagnostic(err) };
 		} finally {
 			loading.value = false;
 		}

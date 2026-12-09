@@ -2,9 +2,9 @@
 	<!-- The conflict step (#837): a card in the upload's group, not a modal dialog, so that it
 	     never takes the keyboard from the terminal when it arrives later. A folder that exists is
 	     summed up first; a folder is never replaced as a whole. -->
-	<div v-if="folders.length > 0 || files.length > 0" class="files-card transfer-conflicts" role="group" :aria-label="`Conflicts in ${upload.label}`">
+	<div v-if="folders.length > 0 || files.length > 0" class="files-card transfer-conflicts" role="group" :aria-label="t(copy.conflicts, { upload: upload.label })">
 		<div v-for="folder in folders" :key="folder.item.itemId" class="transfer-conflicts__block">
-			<p class="files-card__text">{{ folderConflictText(folder, upload.dir) }}</p>
+			<p class="files-card__text">{{ folderConflictText(folder, upload.dir, language) }}</p>
 			<div v-if="mayControl" class="files-card__actions">
 				<button
 					v-for="action in actionsFor(folder.waiting)"
@@ -14,16 +14,16 @@
 					:class="{ 'files-btn--primary': action === 'skip' }"
 					@click="answer(applyToAll ? 'upload' : folder.item.itemId, action)"
 				>
-					{{ ACTION_LABELS[action] }}{{ action === "replace" ? ` (those ${folder.waiting.length})` : "" }}
+					{{ action === "replace" ? t(copy.replaceThose, { count: number(folder.waiting.length) }) : t(ACTION_LABELS[action]) }}
 				</button>
 				<button type="button" class="files-link" :aria-expanded="shownFolder === folder.item.itemId" @click="toggleShow(folder.item.itemId)">
-					Show the {{ folder.waiting.length.toLocaleString("en-US") }}
+					{{ t(copy.showConflicts, { count: number(folder.waiting.length) }) }}
 				</button>
 			</div>
 			<ul v-if="shownFolder === folder.item.itemId" class="transfer-conflicts__files">
 				<li v-for="item in folder.waiting.slice(0, ROWS_SHOWN)" :key="item.itemId" class="transfer-conflicts__file">
 					<span class="transfer-conflicts__name">{{ item.relPath }}</span>
-					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now) }}</span>
+					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
 					<span v-if="mayControl" class="transfer-conflicts__file-actions">
 						<button
 							v-for="action in actionsFor([item])"
@@ -32,7 +32,7 @@
 							class="files-btn"
 							@click="answer(item.itemId, action)"
 						>
-							{{ ACTION_LABELS[action] }}
+							{{ t(ACTION_LABELS[action]) }}
 						</button>
 					</span>
 				</li>
@@ -40,12 +40,12 @@
 		</div>
 		<div v-if="files.length > 0" class="transfer-conflicts__block">
 			<p class="files-card__text">
-				{{ files.length === 1 ? "A file is already there:" : `${files.length.toLocaleString("en-US")} files are already there:` }}
+				{{ files.length === 1 ? t(copy.existsOne) : t(copy.existsMany, { count: number(files.length) }) }}
 			</p>
 			<ul class="transfer-conflicts__files">
 				<li v-for="item in files.slice(0, ROWS_SHOWN)" :key="item.itemId" class="transfer-conflicts__file">
 					<span class="transfer-conflicts__name">{{ item.relPath }}</span>
-					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now) }}</span>
+					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
 					<span v-if="mayControl" class="transfer-conflicts__file-actions">
 						<button
 							v-for="action in actionsFor([item])"
@@ -55,7 +55,7 @@
 							:class="{ 'files-btn--primary': action === 'skip' }"
 							@click="answer(applyToAll ? 'upload' : item.itemId, action)"
 						>
-							{{ ACTION_LABELS[action] }}
+							{{ t(ACTION_LABELS[action]) }}
 						</button>
 					</span>
 				</li>
@@ -64,17 +64,17 @@
 		<div v-if="mayControl" class="transfer-conflicts__options">
 			<label class="transfer-conflicts__option">
 				<input v-model="applyToAll" type="checkbox" />
-				{{ waitingTotal > 1 ? `Apply to all ${waitingTotal.toLocaleString("en-US")} in this upload` : "Apply to all in this upload" }}
+				{{ waitingTotal > 1 ? t(copy.applyCount, { count: number(waitingTotal) }) : t(copy.applyAll) }}
 			</label>
 			<label class="transfer-conflicts__option">
 				<input v-model="always" type="checkbox" />
-				Always do this
+				{{ t(copy.always) }}
 			</label>
 			<div
 				class="transfer-conflicts__scope"
 				:class="{ 'transfer-conflicts__scope--off': !always }"
 				role="radiogroup"
-				aria-label="Where to always do this"
+				:aria-label="t(copy.alwaysWhere)"
 			>
 				<label class="transfer-conflicts__option">
 					<input v-model="where" type="radio" value="host" :name="scopeName" @change="always = true" />
@@ -82,7 +82,7 @@
 				</label>
 				<label class="transfer-conflicts__option">
 					<input v-model="where" type="radio" value="global" :name="scopeName" @change="always = true" />
-					Everywhere
+					{{ t(pasteConfirmMessages.everywhere) }}
 				</label>
 			</div>
 		</div>
@@ -92,6 +92,12 @@
 <script setup lang="ts">
 import type { TransferConflictAction, TransferScope } from "@lasterm/shared";
 import { computed, ref, useId } from "vue";
+import { appMessages } from "../../i18n/app-messages.js";
+import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
+import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { pasteConfirmMessages } from "../../i18n/terminal-dialog-messages.js";
+import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
 	conflictActions,
@@ -110,15 +116,19 @@ const props = defineProps<{
 	mayControl: boolean;
 }>();
 
-const ACTION_LABELS: Readonly<Record<TransferConflictAction, string>> = {
-	skip: "Skip",
-	keep_both: "Keep both",
-	replace: "Replace",
+const ACTION_LABELS: Readonly<Record<TransferConflictAction, LocalizedMessage>> = {
+	skip: interruptedUploadMessages.skip,
+	keep_both: copy.keepBoth,
+	replace: appMessages.replace,
 };
 
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
+const number = (count: number) => formatCount(language.formatLocale, count);
 const scopeName = useId();
 const now = new Date();
 

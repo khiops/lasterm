@@ -1,4 +1,8 @@
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { runtimeErrorMessages as copy } from "../i18n/runtime-error-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
+import { runtimeDiagnostic, runtimeErrorText } from "./runtime-error.js";
 
 /**
  * Why the hub refused a request, as it said it (#703): its code when it gave
@@ -34,8 +38,24 @@ export async function hubRefusal(res: Response): Promise<HubRefusal> {
 }
 
 /** What to say when a request got no answer at all: the hub is gone, or the network. */
-export function hubUnreachable(error: unknown): string {
-	return `Could not reach the hub: ${error instanceof Error ? error.message : String(error)}`;
+export function hubUnreachable(error: unknown, locale = "en-US"): string {
+	return message(locale, copy.hubUnreachable, { detail: runtimeDiagnostic(error).detail ?? "" });
+}
+
+export function hubRefusalText(
+	refusal: HubRefusal,
+	locale = "en-US",
+	fallback?: LocalizedMessage,
+): string {
+	return runtimeErrorText(
+		locale,
+		{
+			code: refusal.code,
+			detail: refusal.message,
+			status: refusal.status,
+		},
+		fallback,
+	);
 }
 
 /**
@@ -43,12 +63,15 @@ export function hubUnreachable(error: unknown): string {
  * (#734): the hub's reason, or that it did not answer. Null when it went
  * through. For a dialog, which shows it beside its buttons and stays open.
  */
-export async function whyRefused(answer: Promise<HubAnswer>): Promise<string | null> {
+export async function whyRefused(
+	answer: Promise<HubAnswer>,
+	locale = "en-US",
+): Promise<string | null> {
 	try {
 		const settled = await answer;
-		return settled.ok ? null : settled.message;
+		return settled.ok ? null : hubRefusalText(settled, locale);
 	} catch (error) {
-		return hubUnreachable(error);
+		return hubUnreachable(error, locale);
 	}
 }
 
@@ -57,7 +80,7 @@ export async function whyRefused(answer: Promise<HubAnswer>): Promise<string | n
  * place of its own to say it: a toast says why (#734). True when it went through.
  */
 export async function toastRefusal(answer: Promise<HubAnswer>): Promise<boolean> {
-	const why = await whyRefused(answer);
+	const why = await whyRefused(answer, useDisplayLanguageStore().locale);
 	if (why !== null) useToastStore().show("error", why);
 	return why === null;
 }

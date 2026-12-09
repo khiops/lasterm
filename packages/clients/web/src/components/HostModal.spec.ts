@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { getColorFromLabel } from "../composables/useHostIcon.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import HostModal from "./HostModal.vue";
 
@@ -171,6 +172,7 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	vi.restoreAllMocks();
+	document.documentElement.removeAttribute("lang");
 });
 
 describe("HostModal for the local host (#656)", () => {
@@ -1234,6 +1236,23 @@ describe("HostModal reading the hub's SSH config (#734, #757)", () => {
 
 			expect(proxyInput().value).toBe(GW.id);
 			expect(hint()).toBe("Through gw-label, which brings its own key and sign-in.");
+		});
+
+		it("localizes an open host form while preserving its saved ProxyJump and example syntax", async () => {
+			await pickTarget("relay@gw:2200", [{ ...GW, label: "gw<{user}>" }]);
+			const modal = el('[role="dialog"]');
+			expect(modal?.getAttribute("aria-label")).toBe("Add Host");
+
+			await useDisplayLanguageStore().choose("ja");
+			await nextTick();
+
+			expect(el('[role="dialog"]')).toBe(modal);
+			expect(modal?.getAttribute("aria-label")).toBe("ホストを追加");
+			expect(proxyInput().value).toBe(GW.id);
+			expect(proxyInput().placeholder).toBe("直接接続、またはホストか user@bastion:port");
+			expect(hint()).toBe(
+				"relay として gw<{user}> のポート 2200 を経由し、その踏み台ホストの鍵と認証設定を使用します。",
+			);
 		});
 
 		it.each([

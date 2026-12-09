@@ -3,8 +3,11 @@
  * drawn with its own rules, over theme variables the test sets to colours of its
  * own, so the colour read back says which variable the badge took.
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { type App, createApp, h } from "vue";
+import type { SshKeyEntry } from "@lasterm/shared";
+import { createPinia } from "pinia";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type App, createApp, h, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import SshKeyCard from "./SshKeyCard.vue";
 
 const VARIABLES: Record<string, string> = {
@@ -34,6 +37,7 @@ function badgeColour(algorithm: string): string {
 		render: () =>
 			h(SshKeyCard, { entry: { name: "id_test", type: "key", algorithm }, selected: false }),
 	});
+	app.use(createPinia());
 	app.mount(root);
 	const badge = [...root.querySelectorAll(".key-card-badge")].find(
 		(el) => el.textContent === algorithm,
@@ -53,4 +57,46 @@ describe("SshKeyCard's algorithm badge", () => {
 	])("draws %s in its theme colour", (algorithm, colour) => {
 		expect(badgeColour(algorithm)).toBe(colour);
 	});
+});
+
+it("localizes encryption, key size, dates and delete confirmation with the key data intact", async () => {
+	const pinia = createPinia();
+	const root = document.createElement("div");
+	document.body.appendChild(root);
+	const deleted = vi.fn();
+	const entry: SshKeyEntry = {
+		name: "id_work",
+		type: "key",
+		algorithm: "RSA",
+		bits: 4096,
+		encrypted: true,
+		mtime: new Date(2025, 2, 4, 12).toISOString(),
+		fingerprint: "SHA256:ABCDEFGHIJKLMNOPQRST",
+	};
+	app = createApp({ render: () => h(SshKeyCard, { entry, selected: true, onDelete: deleted }) });
+	app.use(pinia);
+	app.mount(root);
+	root.querySelector<HTMLButtonElement>(".key-card-delete")?.click();
+	await nextTick();
+
+	const language = useDisplayLanguageStore(pinia);
+	try {
+		await language.choose("fr");
+		await nextTick();
+		expect(root.querySelector(".key-card-name")?.textContent).toBe("id_work");
+		expect(root.querySelector(".key-card-badge--algo")?.textContent).toBe("RSA");
+		expect(root.querySelector(".key-card-badge--danger")?.textContent).toBe("chiffrée");
+		expect(root.querySelector(".key-card-meta")?.textContent).toContain("4\u202f096 bits");
+		expect(root.querySelector(".key-card-meta")?.textContent).toContain("4 mars 2025");
+		expect(root.querySelector(".key-card-fingerprint")?.getAttribute("title")).toBe(
+			"SHA256:ABCDEFGHIJKLMNOPQRST",
+		);
+		expect(root.querySelector(".key-card-confirm-label")?.textContent).toBe("Supprimer ?");
+		root
+			.querySelector<HTMLButtonElement>(".key-card-confirm-btn:not(.key-card-confirm-btn--danger)")
+			?.click();
+		expect(deleted).not.toHaveBeenCalled();
+	} finally {
+		await language.choose("system");
+	}
 });

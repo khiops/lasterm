@@ -15,41 +15,35 @@
 				<div class="hkw-header">
 					<span class="hkw-icon" aria-hidden="true">&#9888;</span>
 					<h3 id="hkw-title" class="hkw-title">
-						{{ prompt.firstConnect ? 'First SSH Connection' : 'SSH Host Key Changed' }}
+						{{ t(prompt.firstConnect ? hostVerification.first : hostVerification.changed) }}
 					</h3>
 				</div>
 
 				<p class="hkw-hostname">{{ prompt.hostname }}</p>
 
 				<p class="hkw-warning">
-					<template v-if="prompt.firstConnect">
-						First connection to this host. Verify the fingerprint before trusting it.
-					</template>
-					<template v-else>
-						The SSH host key for this server has changed. This could indicate a
-						man-in-the-middle attack.
-					</template>
+					{{ t(prompt.firstConnect ? hostVerification.verifyFingerprint : hostVerification.changedWarning) }}
 				</p>
 
 				<template v-if="!prompt.firstConnect && prompt.oldFingerprint">
 					<div class="hkw-fingerprint-block">
-						<span class="hkw-fp-label">Previous key</span>
+						<span class="hkw-fp-label">{{ t(hostVerification.previousKey) }}</span>
 						<button
 							class="hkw-fp-value"
 							type="button"
-							:title="copiedOld ? 'Copied!' : 'Click to copy'"
+							:title="t(copiedOld ? dialogActions.copied : dialogActions.copy)"
 							@click="copyOld"
 						>{{ prompt.oldFingerprint }}</button>
 					</div>
 				</template>
 
 				<div class="hkw-fingerprint-block">
-					<span class="hkw-fp-label">{{ prompt.firstConnect ? 'Server fingerprint' : 'New key' }}</span>
+					<span class="hkw-fp-label">{{ t(prompt.firstConnect ? hostVerification.fingerprint : hostVerification.newKey) }}</span>
 					<button
 						class="hkw-fp-value"
 						:class="{ 'hkw-fp-new': !prompt.firstConnect }"
 						type="button"
-						:title="copiedNew ? 'Copied!' : 'Click to copy'"
+						:title="t(copiedNew ? dialogActions.copied : dialogActions.copy)"
 						@click="copyNew"
 					>{{ prompt.fingerprint }}</button>
 				</div>
@@ -59,8 +53,9 @@
 				     host's ~/.ssh/config alias rather than the address shown (#1217). -->
 				<template v-if="prompt.knownHosts?.verdict === 'trusted'">
 					<p class="hkw-known">
-						This exact key is already in
-						<code>{{ prompt.knownHosts.file }}:{{ prompt.knownHosts.line }}</code>.
+						<InlineMessage :value="hostVerification.exactKey">
+							<template #location><code>{{ prompt.knownHosts.file }}:{{ prompt.knownHosts.line }}</code></template>
+						</InlineMessage>
 					</p>
 					<!-- The setting applies to first connections only: offered on a
 					     changed key, it would promise a question it never skips. -->
@@ -73,18 +68,19 @@
 								@change="saveTrustKnownHosts"
 							/>
 							<span>
-								Take that as reason enough from now on — Lasterm will not ask about a first
-								connection to a host whose key is already in <code>known_hosts</code>.
+								<InlineMessage :value="hostVerification.trustKnown">
+									<template #knownHosts><code>known_hosts</code></template>
+								</InlineMessage>
 							</span>
 						</label>
-						<p v-if="preferenceError" class="hkw-known-error">{{ preferenceError }}</p>
+						<p v-if="preferenceError !== null" class="hkw-known-error">{{ message(language.locale, hostVerification.saveFailed, { detail: preferenceError }) }}</p>
 					</template>
 				</template>
 
 				<p v-else-if="prompt.knownHosts?.verdict === 'other-key'" class="hkw-known-warning">
-					⚠ A <strong>different</strong> key is listed for this host in
-					<code>{{ prompt.knownHosts.file }}:{{ prompt.knownHosts.line }}</code>. Do not trust
-					this one unless you know why they differ.
+					<InlineMessage :value="hostVerification.differentKey">
+						<template #location><code>{{ prompt.knownHosts.file }}:{{ prompt.knownHosts.line }}</code></template>
+					</InlineMessage>
 				</p>
 
 				<div class="hkw-actions">
@@ -92,18 +88,18 @@
 						class="hkw-btn hkw-reject"
 						:data-prompt-id="prompt.promptId"
 						@click="handleReject"
-					>Reject</button>
+					>{{ t(dialogActions.reject) }}</button>
 					<button
 						class="hkw-btn hkw-trust-once"
 						:data-prompt-id="prompt.promptId"
 						@click="handleTrustOnce"
-					>Trust Once</button>
+					>{{ t(dialogActions.trustOnce) }}</button>
 					<button
 						class="hkw-btn hkw-accept"
 						:data-prompt-id="prompt.promptId"
 						@click="handleAccept"
 					>
-						{{ prompt.firstConnect ? 'Trust Permanently' : 'Accept New Key' }}
+						{{ t(prompt.firstConnect ? dialogActions.trustPermanently : hostVerification.acceptNewKey) }}
 					</button>
 				</div>
 			</div>
@@ -113,17 +109,25 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { dialogActions, hostVerification } from "../i18n/dialog-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostVerifyStore } from "../stores/host-verify.js";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
+import InlineMessage from "./InlineMessage.vue";
 
 const props = defineProps<{
 	/** Where the keyboard goes on close when what had it before is gone. */
 	fallbackFocus?: () => HTMLElement | null;
 }>();
 const store = useHostVerifyStore();
+const language = useDisplayLanguageStore();
+function t(value: LocalizedMessage): string {
+	return message(language.locale, value);
+}
 const prompt = computed(() => store.currentPrompt);
 const dialogEl = ref<HTMLElement | null>(null);
 const { onKeydown } = useModalFocus({
@@ -152,12 +156,12 @@ const copiedNew = ref(false);
  */
 const trustKnownHosts = ref(false);
 const savingPreference = ref(false);
-const preferenceError = ref("");
+const preferenceError = ref<string | null>(null);
 
 async function saveTrustKnownHosts(event: Event): Promise<void> {
 	const wanted = (event.currentTarget as HTMLInputElement).checked;
 	savingPreference.value = true;
-	preferenceError.value = "";
+	preferenceError.value = null;
 	try {
 		const response = await hubFetch(`${hubBaseUrl()}/api/config/ssh`, {
 			method: "PUT",
@@ -171,7 +175,7 @@ async function saveTrustKnownHosts(event: Event): Promise<void> {
 	} catch (error) {
 		// Saying it did not take is the point: a checkbox that silently failed
 		// would be read as a decision made.
-		preferenceError.value = `Could not save that preference: ${error instanceof Error ? error.message : String(error)}`;
+		preferenceError.value = error instanceof Error ? error.message : String(error);
 		trustKnownHosts.value = !wanted;
 	} finally {
 		savingPreference.value = false;

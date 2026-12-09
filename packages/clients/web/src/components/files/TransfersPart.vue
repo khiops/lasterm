@@ -13,7 +13,7 @@
 				@click="filesPanel.setTransfersCollapsed(!collapsed)"
 			>
 				<FilesIcon :name="collapsed ? 'chevron-right' : 'chevron-down'" />
-				<span>Transfers · all hosts</span>
+				<span>{{ t(copy.heading) }}</span>
 				<span class="transfers__count" :class="{ 'transfers__count--warn': count.warn }">
 					· {{ count.text }}
 				</span>
@@ -24,7 +24,7 @@
 		<p v-if="quitLine !== null" class="transfers__quit" role="status">
 			<span>{{ quitLine }}</span>
 			<span aria-hidden="true">·</span>
-			<button type="button" class="transfers__link" @click="transfers.cancelQuitWhenFinished()">Cancel</button>
+			<button type="button" class="transfers__link" @click="transfers.cancelQuitWhenFinished()">{{ t(dialogActions.cancel) }}</button>
 		</p>
 		<div
 			v-if="!collapsed"
@@ -38,7 +38,7 @@
 		>
 			<InterruptedUploads :may-control="mayControl" />
 			<div v-if="uploads.length > 0" class="transfers__tools">
-				<div class="transfers__filter" role="radiogroup" aria-label="Show the uploads of">
+				<div class="transfers__filter" role="radiogroup" :aria-label="t(copy.filter)">
 					<button
 						v-for="option in FILTERS"
 						:key="option.value"
@@ -49,19 +49,15 @@
 						:aria-checked="transfers.filter === option.value"
 						@click="transfers.setFilter(option.value)"
 					>
-						{{ option.label }}
+						{{ t(copy[option.value]) }}
 					</button>
 				</div>
 				<button v-if="finished > 0" type="button" class="transfers__link" @click="transfers.dismissFinished()">
-					Clear finished
+					{{ t(copy.clear) }}
 				</button>
 			</div>
 			<p v-if="groups.length === 0 && (uploads.length > 0 || transfers.interrupted.length === 0)" class="transfers__empty">
-				{{
-					uploads.length === 0
-						? "No uploads. Drop files on a terminal or on the folder above, or use Upload files…"
-						: "No uploads from this terminal. Show All to see the others."
-				}}
+				{{ t(uploads.length === 0 ? copy.empty : copy.emptyTerminal) }}
 			</p>
 			<ul v-else class="transfers__groups">
 				<li v-for="group in groups" :key="group.hostId" class="transfers__group">
@@ -80,7 +76,7 @@
 						<span v-if="expanded(group) && group.terminals.length === 1" class="transfers__host-terminal">
 							{{ titleOf(group.terminals[0]!.channelId) }}
 						</span>
-						<span v-if="group.focused" class="transfers__this">this terminal</span>
+						<span v-if="group.focused" class="transfers__this">{{ t(copy.focused) }}</span>
 					</button>
 					<div v-if="expanded(group)" class="transfers__terminals">
 						<div v-for="terminal in group.terminals" :key="terminal.channelId" class="transfers__terminal">
@@ -90,7 +86,7 @@
 							>
 								<span v-if="group.terminals.length > 1">{{ titleOf(terminal.channelId) }}</span>
 								<span v-if="transfers.originOf(terminal) !== 'shown'" class="transfers__origin">
-									{{ transfers.originOf(terminal) }}
+									{{ t(transfers.originOf(terminal) === 'pane closed' ? copy.paneClosed : copy.terminalEnded) }}
 								</span>
 							</p>
 							<TransferUpload
@@ -113,8 +109,13 @@
 import type { Host } from "@lasterm/shared";
 import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
 import { computed, ref, shallowRef, useId, watch } from "vue";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
+import { type LocalizedMessage, message } from "../../i18n/messages.js";
+import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useChannelsStore } from "../../stores/channels.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
@@ -145,13 +146,12 @@ const props = defineProps<{
 	focusedChannelId: string | null;
 }>();
 
-const FILTERS: readonly { value: TransfersFilter; label: string }[] = [
-	{ value: "all", label: "All" },
-	{ value: "terminal", label: "This terminal" },
-];
+const FILTERS: readonly { value: TransfersFilter }[] = [{ value: "all" }, { value: "terminal" }];
 
 const filesPanel = useFilesPanelStore();
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage) => message(language.locale, key);
 const hostsStore = useHostsStore();
 const channelsStore = useChannelsStore();
 const writeLockStore = useWriteLockStore();
@@ -163,8 +163,8 @@ const collapsed = computed(() => filesPanel.transfersCollapsed);
 const uploads = computed(() => transfers.uploads.filter((upload) => upload.state !== "interrupted"));
 // Collapsed, the header still counts what runs, fails and waits for a resume; a failure turns it
 // to the warning style and does not expand it.
-const count = computed(() => transfersCount(transfers.uploads));
-const quitLine = computed(() => quitPendingText(transfers.quitPending));
+const count = computed(() => transfersCount(transfers.uploads, language));
+const quitLine = computed(() => quitPendingText(transfers.quitPending, language.locale));
 const finished = computed(() => uploads.value.filter((upload) => isOver(upload)).length);
 
 // ─── The focus, and rows that never move under the pointer or the keyboard ──
@@ -270,13 +270,14 @@ function hostOf(hostId: string): Host | undefined {
 }
 
 function hostLabel(hostId: string): string {
-	return hostOf(hostId)?.label ?? "Unknown host";
+	return hostOf(hostId)?.label ?? t(interruptedUploadMessages.unknownHost);
 }
 
 function summaryOf(group: HostGroup): { text: string; warn: boolean } {
 	return groupSummary(
 		hostLabel(group.hostId),
 		group.terminals.flatMap((terminal) => terminal.uploads),
+		language,
 	);
 }
 

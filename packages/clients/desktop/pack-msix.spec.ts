@@ -9,7 +9,7 @@
  * the script looks for one.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import { makeTempDir, removeTempDir } from "../../hub/src/temp-dir.fixture.js";
 
 const SCRIPT = fileURLToPath(new URL("msix/pack-msix.ps1", import.meta.url));
 const MARKER_CHECK = fileURLToPath(new URL("msix/assert-release-binary.ps1", import.meta.url));
+const LANGUAGE_CHECK = fileURLToPath(new URL("msix/assert-package-languages.ps1", import.meta.url));
 /** A guard against a hang, not a measure: PowerShell takes a second or two to start. */
 const TIMEOUT_MS = 60_000;
 
@@ -118,6 +119,59 @@ function stage(root: string, flags = ""): { status: number | null; output: strin
 	if (run.error) throw run.error;
 	return { status: run.status, output: `${run.stdout}${run.stderr}` };
 }
+
+describe.skipIf(process.platform !== "win32")("packaged MSIX languages", () => {
+	it(
+		"checks the manifest inside the package and rejects a missing locale",
+		() => {
+			const root = realpathSync.native(makeTempDir("lasterm-msix-languages-"));
+			tempDirs.push(root);
+			const source = join(root, "AppxManifest.xml");
+			const zip = join(root, "fixture.zip");
+			const packagePath = join(root, "fixture.msix");
+			const psString = (value: string) => `'${value.replace(/'/g, "''")}'`;
+			const languages = ["ja", "zh-Hans", "pt-BR", "fr", "es", "en-us", "de"];
+			const check = (entries: readonly string[]) => {
+				const resources = entries.map((locale) => `<Resource Language="${locale}" />`).join("");
+				writeFileSync(
+					source,
+					`<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Resources>${resources}</Resources></Package>`,
+				);
+				const packed = spawnSync(
+					pwsh(),
+					[
+						"-NoProfile",
+						"-NonInteractive",
+						"-Command",
+						`Compress-Archive -LiteralPath ${psString(source)} -DestinationPath ${psString(zip)}`,
+					],
+					{ encoding: "utf8", timeout: TIMEOUT_MS },
+				);
+				if (packed.error) throw packed.error;
+				expect(packed.status, packed.stderr).toBe(0);
+				renameSync(zip, packagePath);
+				return [pwsh(), "powershell.exe"].map((shell) => {
+					const result = spawnSync(
+						shell,
+						["-NoProfile", "-NonInteractive", "-File", LANGUAGE_CHECK, "-Path", packagePath],
+						{ encoding: "utf8", timeout: TIMEOUT_MS },
+					);
+					if (result.error) throw result.error;
+					return { shell, status: result.status, output: result.stdout + result.stderr };
+				});
+			};
+
+			for (const { shell, status, output } of check(languages)) {
+				expect(status, `${shell}: ${output}`).toBe(0);
+			}
+			for (const { shell, status, output } of check(languages.slice(1))) {
+				expect(status, `${shell}: ${output}`).toBe(1);
+				expect(output).toContain("Packaged MSIX languages do not match");
+			}
+		},
+		TIMEOUT_MS,
+	);
+});
 
 describe.skipIf(process.platform !== "win32")("pack-msix.ps1 -StageOnly", () => {
 	it(

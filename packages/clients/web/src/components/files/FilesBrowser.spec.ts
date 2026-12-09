@@ -11,6 +11,7 @@ import { type App, createApp, h, nextTick } from "vue";
 import type { IWsClient } from "../../services/ws-client.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useToastStore } from "../../stores/toast.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
@@ -873,9 +874,15 @@ describe("Download… (#840)", () => {
 		expect(alert?.textContent?.trim()).toBe(
 			"report.txt could not be downloaded: File transfer is off: [experimental] file_transfer",
 		);
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(alert?.textContent?.trim()).toBe(
+			"Impossible de télécharger report.txt : File transfer is off: [experimental] file_transfer",
+		);
+		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
 	});
 
-	it("download a file as a reader: on the desktop, events of another item are not this one's", async () => {
+	it("keeps the active download and its action when the display language changes", async () => {
 		mocks.tauri = true;
 		showEntries([file("report.txt")]);
 		const handlers = new Map<string, (event: { payload: unknown }) => void>();
@@ -885,11 +892,32 @@ describe("Download… (#840)", () => {
 				return () => {};
 			},
 		);
-		mocks.invoke.mockImplementation(async (command: string) =>
-			command === "pick_download_target"
-				? { outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "report.txt" }
-				: null,
-		);
+		mocks.invoke.mockImplementation(async (command: string) => {
+			if (command === "pick_download_target")
+				return { outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "report.txt" };
+			if (command === "get_display_language")
+				return {
+					document: 1,
+					revision: 0,
+					preference: "en-US",
+					locale: "en-US",
+					formatLocale: "en-US",
+				};
+			if (command === "save_display_language")
+				return {
+					status: "saved",
+					state: {
+						document: 1,
+						revision: 1,
+						preference: "fr",
+						locale: "fr",
+						formatLocale: "fr-FR",
+					},
+				};
+			return null;
+		});
+		const language = useDisplayLanguageStore();
+		await language.initialize();
 		mountBrowser({ writer: false });
 		await settle();
 		downloadButton().click();
@@ -912,12 +940,26 @@ describe("Download… (#840)", () => {
 		await settle();
 		expect(toasts.messages.some((m) => m.text.startsWith("Downloading report.txt"))).toBe(true);
 		expect(toasts.messages.some((m) => m.text.startsWith("Saved"))).toBe(false);
+		const progress = toasts.messages.find((m) => m.text.startsWith("Downloading report.txt"));
+		expect(progress?.action?.label).toBe("Cancel");
+		await language.choose("fr");
+		expect(toasts.messages.find((m) => m.id === progress?.id)?.action?.label).toBe("Annuler");
+		expect(toasts.messages.find((m) => m.id === progress?.id)?.text).toBe(
+			"Téléchargement de report.txt",
+		);
 		ended?.({
 			payload: { download_id: id, item_id: "1", outcome: "done", final_name: "report.txt" },
 		});
 		await settle();
-		expect(toasts.messages.some((m) => m.text === "Saved report.txt")).toBe(true);
-		expect(toasts.messages.some((m) => m.text.startsWith("Downloading"))).toBe(false);
+		const saved = toasts.messages.find((m) => m.action?.label === "Afficher dans le dossier");
+		expect(saved?.text).toBe("report.txt a été enregistré");
+		expect(toasts.messages.some((m) => m.id === progress?.id)).toBe(false);
+		expect(saved).toBeDefined();
+		toasts.act(saved!.id);
+		expect(mocks.invoke).toHaveBeenCalledWith("reveal_downloaded", {
+			rootId: "R",
+			relPath: "report.txt",
+		});
 	});
 
 	it("download a file as a reader: on the desktop, events that cannot be heard start nothing", async () => {

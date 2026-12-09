@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, shallowRef } from "vue";
 
 /** A button in a toast: "Show", which opens what the toast is about (#837). */
 export interface ToastAction {
@@ -18,6 +18,17 @@ export interface ToastMessage {
 	onUserDismiss?: () => void;
 }
 
+type ToastText = string | (() => string);
+type QueuedAction = Omit<ToastAction, "label"> & { label: ToastText };
+type QueuedToast = Omit<ToastMessage, "text" | "action"> & {
+	text: ToastText;
+	action?: QueuedAction;
+};
+
+function render(text: ToastText): string {
+	return typeof text === "function" ? text() : text;
+}
+
 let nextId = 1;
 
 /**
@@ -25,7 +36,14 @@ let nextId = 1;
  * Components can subscribe to `messages` and render them in a toast container.
  */
 export const useToastStore = defineStore("toast", () => {
-	const messages = ref<ToastMessage[]>([]);
+	const queue = shallowRef<QueuedToast[]>([]);
+	const messages = computed<ToastMessage[]>(() =>
+		queue.value.map(({ text, action, ...entry }) => ({
+			...entry,
+			text: render(text),
+			...(action && { action: { ...action, label: render(action.label) } }),
+		})),
+	);
 
 	/**
 	 * Show a toast, and return its id. It goes after `durationMs`; with `null`
@@ -33,14 +51,14 @@ export const useToastStore = defineStore("toast", () => {
 	 */
 	function show(
 		level: ToastMessage["level"],
-		text: string,
+		text: ToastText,
 		durationMs: number | null = 5000,
-		action?: ToastAction,
+		action?: QueuedAction,
 		onUserDismiss?: () => void,
 	): number {
 		const id = nextId++;
-		messages.value = [
-			...messages.value,
+		queue.value = [
+			...queue.value,
 			{
 				id,
 				level,
@@ -54,24 +72,24 @@ export const useToastStore = defineStore("toast", () => {
 	}
 
 	/** Change a shown toast's text; a toast already gone stays gone (#1014). */
-	function update(id: number, text: string): void {
-		messages.value = messages.value.map((m) => (m.id === id ? { ...m, text } : m));
+	function update(id: number, text: ToastText): void {
+		queue.value = queue.value.map((m) => (m.id === id ? { ...m, text } : m));
 	}
 
 	function dismiss(id: number): void {
-		messages.value = messages.value.filter((m) => m.id !== id);
+		queue.value = queue.value.filter((m) => m.id !== id);
 	}
 
 	/** Its close button: the toast goes, and its owner hears the user closed it. */
 	function close(id: number): void {
-		const message = messages.value.find((m) => m.id === id);
+		const message = queue.value.find((m) => m.id === id);
 		dismiss(id);
 		message?.onUserDismiss?.();
 	}
 
 	/** Its button: what it does, and the toast goes, unless its action keeps it open. */
 	function act(id: number): void {
-		const message = messages.value.find((m) => m.id === id);
+		const message = queue.value.find((m) => m.id === id);
 		if (!message?.action?.keepOpen) dismiss(id);
 		message?.action?.run();
 	}

@@ -650,6 +650,7 @@ export class SshAgent extends AgentConnection {
 		assertCurrent: () => void,
 	): Promise<Duplex> {
 		let directory: string | undefined;
+		let attached = false;
 		try {
 			let path: string;
 			try {
@@ -672,9 +673,20 @@ export class SshAgent extends AgentConnection {
 				throw error;
 			}
 			this.assertStagedRelayCurrent = assertCurrent;
+			attached = true;
 			return stream;
 		} finally {
-			if (directory !== undefined) void releaseRelayDirectory(client, directory).catch(() => {});
+			if (directory !== undefined) {
+				// A failed attempt can return while its cleanup opens a new SSH channel.
+				// Keep that connection alive only for the bounded cleanup.
+				const closeAfterCleanup = !attached && this.client === client;
+				if (closeAfterCleanup) this.client = null;
+				void releaseRelayDirectory(client, directory)
+					.finally(() => {
+						if (closeAfterCleanup) client.end();
+					})
+					.catch(() => {});
+			}
 		}
 	}
 

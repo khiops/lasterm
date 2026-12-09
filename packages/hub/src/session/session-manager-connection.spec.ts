@@ -184,7 +184,8 @@ interface MockHost {
 		releaseFinalHash?: () => void;
 		holdRelayHello?: boolean;
 		releaseRelayHello?: () => void;
-		holdCleanup?: boolean;
+		interruptUpload?: boolean;
+		cleanup?: "pending" | "refused";
 	};
 	/** Every command run over SSH, in order, before anything answers it (#701). */
 	execs: string[];
@@ -686,11 +687,15 @@ function mockHost(
 					const stream = acceptExec() as Stream;
 					const posix = fixturePosixCommand(info.command);
 					result.execs.push(posix ?? info.command);
-					if (
-						result.relayStage?.holdCleanup &&
-						info.command.startsWith("rm -f -- /tmp/lasterm-relay.")
-					)
-						return;
+					if (info.command.startsWith("rm -f -- /tmp/lasterm-relay.")) {
+						const cleanup = result.relayStage?.cleanup;
+						if (cleanup === "pending") return;
+						if (cleanup === "refused") {
+							stream.exit?.(1);
+							stream.end();
+							return;
+						}
+					}
 					// What a connection test reads of the system once connected (#1228).
 					if (posix === "uname -sm") {
 						if (!windowsHost) stream.write(fixturePosixReply("Linux x86_64\n", "loading fzf "));
@@ -728,6 +733,14 @@ function mockHost(
 						const relay = result.relayStage;
 						const staged = "/tmp/lasterm-relay.AbC123/lasterm-agent";
 						if (relay && posix.startsWith(`umask 077; cat > ${staged} `)) {
+							if (relay.interruptUpload) {
+								stream.once("data", (data: Buffer) => {
+									relay.bytes = data.subarray(0, 3);
+									stream.exit?.(1);
+									stream.end();
+								});
+								return;
+							}
 							const chunks: Buffer[] = [];
 							stream.on("data", (data: Buffer) => chunks.push(data));
 							stream.once("end", () => {
@@ -3090,8 +3103,10 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 	const savedTail = "saved tail";
 	const recordedOutput = "recorded before the outage";
 	const hubRelayBytes = "the current hub's verified Linux relay";
+	const cleanStagedRelay =
+		"rm -f -- /tmp/lasterm-relay.AbC123/lasterm-agent && rmdir -- /tmp/lasterm-relay.AbC123";
 
-	async function relayUpgradeHost(): Promise<{
+	async function relayUpgradeHost(devAfterUpgrade = false): Promise<{
 		h: Harness;
 		channelId: string;
 		recordingId: string;
@@ -3112,6 +3127,12 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		h.remote.relayStage = {};
 		h.metaDal.updateHostOsArch(h.host.id, "linux", "x64");
 		h.metaDal.updateHostAgentSha256(h.host.id, h.remote.installedAgentSha);
+		if (devAfterUpgrade) {
+			vi.stubEnv("LASTERM_CHANNEL", "dev");
+			cleanups.push(() => {
+				vi.unstubAllEnvs();
+			});
+		}
 		mkdirSync(getBinaryCacheDir(), { recursive: true });
 		const path = join(getBinaryCacheDir(), `lasterm-agent-linux-x64-${HUB_VERSION}`);
 		writeFileSync(path, hubRelayBytes);
@@ -3123,7 +3144,10 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		"reattaches a held terminal through the hub relay after upgrade from %s",
 		async (action) => {
 			const { h, channelId, recordingId } = await relayUpgradeHost();
-			if (action === "banner" && h.remote.relayStage) h.remote.relayStage.holdCleanup = true;
+			const relay = h.remote.relayStage;
+			if (relay === undefined) throw new Error("no relay upload fixture");
+			if (action === "banner") relay.cleanup = "pending";
+			if (action === "reconnect") relay.cleanup = "refused";
 			h.sm.disconnectHost(h.host.id, { force: true });
 			const api = Fastify({ logger: false });
 			cleanups.push(() => api.close());
@@ -3152,27 +3176,34 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(h.remote.stops).toEqual([]);
 			expect(h.remote.daemonLaunches).toBe(0);
 			await until("the exact staged file and its directory are cleaned up", () =>
-				h.remote.execs.includes(
-					"rm -f -- /tmp/lasterm-relay.AbC123/lasterm-agent && rmdir -- /tmp/lasterm-relay.AbC123",
-				),
+				h.remote.execs.includes(cleanStagedRelay),
 			);
 		},
 	);
 
 	it.each([
 		"success",
+		"after hub restart",
 		"banner only",
 		"changed port route",
+		"incomplete inventory",
 		"corrupt upload",
 		"unrelated refusal",
 		"disconnect",
 	] as const)("shares the verified relay retry among explicit reconnects (%s)", async (variant) => {
-		const { h, channelId, recordingId } = await relayUpgradeHost();
+		const { h, channelId, recordingId } = await relayUpgradeHost(variant === "after hub restart");
 		const relay = h.remote.relayStage;
 		if (relay === undefined) throw new Error("no relay upload fixture");
 		h.sm.disconnectHost(h.host.id, { force: true });
+		if (variant === "after hub restart") {
+			await h.sm.startup();
+			expect(sessionOf(h)?.sshTerminalsKept).toBeUndefined();
+			expect(h.metaDal.getChannel(channelId)?.status).toBe("orphan");
+		}
+		const beforeRetry = h.heard.length;
 		relay.holdInstalledHash = true;
 		relay.corrupt = variant === "corrupt upload";
+		h.remote.holdsList = variant === "incomplete inventory";
 		h.remote.installedHashUnreadable = variant === "unrelated refusal";
 		const port = await unusedLoopbackPort();
 		const { api, host: url, url: ports } = sshPortsApi(h);
@@ -3221,18 +3252,30 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			command.includes("mktemp -d -- /tmp/lasterm-relay."),
 		);
 		const attached = h.remote.execs.filter((command) => command.includes("--attach"));
-		const succeeded = variant === "success" || variant === "banner only";
+		const succeeded =
+			variant === "success" ||
+			variant === "after hub restart" ||
+			variant === "banner only" ||
+			variant === "incomplete inventory";
 		const attempted = succeeded || variant === "corrupt upload";
 		expect(reserved).toHaveLength(attempted ? 1 : 0);
 		expect(attached).toHaveLength(succeeded ? 1 : 0);
 		expect(h.remote.daemonLaunches).toBe(0);
 		if (succeeded) {
 			expect(agentOf(h)?.reachedThrough).toBe("relay");
-			h.sm.handleInput(h.window.id, channelId, Buffer.from("echo shared relay\r"));
-			await until(
-				"the original shell responds to input",
-				() => h.sm.recorder.exportPart(recordingId)?.body.includes("echo shared relay") === true,
-			);
+			if (variant === "incomplete inventory") {
+				expect(h.remote.listStream).not.toBeNull();
+				expect(h.heard.slice(beforeRetry)).not.toContainEqual(
+					expect.objectContaining({ type: "ATTACH_OK", channelId, cached: false }),
+				);
+				expectSavedOutput(h, channelId, recordingId);
+			} else {
+				h.sm.handleInput(h.window.id, channelId, Buffer.from("echo shared relay\r"));
+				await until(
+					"the original shell responds to input",
+					() => h.sm.recorder.exportPart(recordingId)?.body.includes("echo shared relay") === true,
+				);
+			}
 		} else {
 			expect(agentOf(h)).toBeUndefined();
 			expectSavedOutput(h, channelId, recordingId);
@@ -3240,6 +3283,8 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		if (variant === "corrupt upload") {
 			expect(relay.digestReads).toBe(2);
 			expect(relay.bytes?.toString()).not.toBe(hubRelayBytes);
+		}
+		if (variant === "corrupt upload" || variant === "after hub restart") {
 			expect(errorsHeard(h)).toContainEqual(
 				expect.objectContaining({
 					requestId: spawnId,
@@ -3250,7 +3295,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		await vi.waitFor(async () => {
 			const status = await api.inject({ method: "GET", url: ports });
 			expect(status.json()[0]).toMatchObject({
-				status: variant === "success" ? "listening" : "reconnect_required",
+				status: succeeded && variant !== "banner only" ? "listening" : "reconnect_required",
 			});
 		});
 		for (const window of [first, second]) {
@@ -3271,15 +3316,17 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		"incompatible protocol",
 		"complete absence",
 		"incomplete absence",
+		"interrupted upload",
 		"unprotected location",
 	] as const)("preserves the held terminal when a staged relay encounters %s", async (variant) => {
 		const { h, channelId, recordingId } = await relayUpgradeHost();
 		const auth = h.remote.authRequests;
 		h.sm.disconnectHost(h.host.id, { force: true });
 		if (variant === "incompatible protocol") h.remote.protocolVersion = PROTOCOL_VERSION + 1;
-		else if (variant === "unprotected location") {
+		else if (variant === "unprotected location" || variant === "interrupted upload") {
 			if (h.remote.relayStage === undefined) throw new Error("no relay upload fixture");
-			h.remote.relayStage.refuseAllocation = true;
+			h.remote.relayStage.refuseAllocation = variant === "unprotected location";
+			h.remote.relayStage.interruptUpload = variant === "interrupted upload";
 		} else {
 			h.remote.daemonSocket = "unknown";
 			h.remote.recoveryRelayExit = variant === "complete absence" ? 3 : 1;
@@ -3291,6 +3338,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			"incompatible protocol": "Protocol version mismatch",
 			"complete absence": "No Lasterm agent is running",
 			"incomplete absence": "the relay did not confirm the daemon's absence",
+			"interrupted upload": "temporary relay could not be prepared",
 			"unprotected location": "could not reserve a private Lasterm relay directory",
 		}[variant];
 		expect(errorsHeard(h)).toContainEqual(
@@ -3304,6 +3352,15 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 			expect(
 				h.remote.execs.filter((command) => command.includes("/tmp/lasterm-relay.AbC123")),
 			).toEqual([]);
+		} else if (variant === "interrupted upload") {
+			expect(h.remote.relayStage?.bytes?.toString()).toBe("the");
+			await until("the exact partial allocation is cleaned up over SSH", () =>
+				h.remote.execs.includes(cleanStagedRelay),
+			);
+			expect(
+				h.remote.execs.filter((command) => command.startsWith("rm -f -- /tmp/lasterm-relay.")),
+			).toEqual([cleanStagedRelay]);
+			expect(h.remote.execs.filter((command) => command.includes("--attach"))).toEqual([]);
 		} else {
 			expect(h.remote.execs.filter((command) => command.includes("--attach"))).toHaveLength(1);
 		}

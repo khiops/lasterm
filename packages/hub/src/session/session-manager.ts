@@ -1806,6 +1806,7 @@ export class SessionManager {
 					// P1: acquire() sets ctx.acquisitions[hostId] = acq SYNCHRONOUSLY, before any
 					// await — this is the critical section that prevents double-session creation.
 					const acquired = Acq.acquire(this.ctx, hostId, clientId);
+					this.implicitRelayOpens.add(acquired.acq);
 					acq = acquired.acq;
 					lease = acquired.lease;
 
@@ -5431,13 +5432,13 @@ export class SessionManager {
 				throw err instanceof Error ? err : new Error("SSH connect aborted");
 			}
 			if (
-				mode === "held-terminal-open" &&
+				(mode === "held-terminal-open" || mode === "new-terminal") &&
 				relayBinding !== undefined &&
 				err instanceof DaemonUnreachable &&
 				err.cause instanceof InstalledRelayMismatch
 			) {
 				this.relayRetryBindings.set(err, relayBinding);
-				throw err;
+				if (mode === "held-terminal-open") throw err;
 			}
 
 			if (

@@ -228,6 +228,7 @@ interface MockHost {
 	attaches: string[];
 	echoHeldInput: boolean;
 	answerHeldAttach: boolean;
+	holdAttachReply?: (release: () => void) => void;
 	attachReplyDelayMs?: number;
 	holdsSpawn: boolean;
 	rejectsSpawn?: boolean;
@@ -413,7 +414,8 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 								}),
 							),
 						);
-					if (remote.attachReplyDelayMs) setTimeout(answer, remote.attachReplyDelayMs).unref();
+					if (remote.holdAttachReply) remote.holdAttachReply(answer);
+					else if (remote.attachReplyDelayMs) setTimeout(answer, remote.attachReplyDelayMs).unref();
 					else answer();
 				}
 				continue;
@@ -3288,10 +3290,34 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					expect.objectContaining({ type: "ATTACH_OK", channelId, cached: false }),
 				);
 				expectSavedOutput(h, channelId, recordingId);
-				const beforeAttach = h.heard.length;
-				h.remote.answerHeldAttach = true;
-				await expect(h.sm.handleAttach(h.window.id, channelId)).resolves.toBe(true);
+				const beforeUnanswered = h.heard.length;
+				await expect(
+					h.sm.handleAttach(h.window.id, channelId, performance.now() + 1_000),
+				).resolves.toBe(true);
 				expect(h.remote.attaches).toEqual([channelId]);
+				expect(h.heard.slice(beforeUnanswered)).toContainEqual(
+					expect.objectContaining({
+						type: "ATTACH_OK",
+						channelId,
+						cached: true,
+						snapshot: savedScreen,
+					}),
+				);
+				const beforeAttach = h.heard.length;
+				let releaseReply: (() => void) | undefined;
+				h.remote.answerHeldAttach = true;
+				h.remote.holdAttachReply = (answer) => {
+					releaseReply = answer;
+				};
+				const attach = h.sm.handleAttach(h.window.id, channelId);
+				await until("the daemon receives the individual Attach", () => releaseReply !== undefined);
+				expect(h.remote.attaches).toEqual([channelId, channelId]);
+				expect(h.heard.slice(beforeAttach)).not.toContainEqual(
+					expect.objectContaining({ type: "ATTACH_OK", channelId }),
+				);
+				expectSavedOutput(h, channelId, recordingId);
+				releaseReply?.();
+				await expect(attach).resolves.toBe(true);
 				expect(h.heard.slice(beforeAttach)).toContainEqual(
 					expect.objectContaining({ type: "ATTACH_OK", channelId, cached: false }),
 				);

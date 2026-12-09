@@ -111,7 +111,7 @@ function isAbsent(error: unknown): boolean {
  * quotes the lines around the error, which can hold a secret (an env token),
  * so only its position is kept. A file system error says nothing of the content.
  */
-function describe(error: unknown): string {
+export function describeConfigError(error: unknown): string {
 	const toml = error as { fromTOML?: unknown; line?: unknown; col?: unknown };
 	if (toml?.fromTOML === true && typeof toml.line === "number" && typeof toml.col === "number") {
 		return `TOML syntax error at line ${toml.line + 1}, column ${toml.col + 1}`;
@@ -120,15 +120,16 @@ function describe(error: unknown): string {
 }
 
 /** S as the dev channel reads it: its table, or `{}` when it contributes nothing. */
-function readShared(context: ConfigSourceContext): TOML.JsonMap {
+function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap {
 	for (const candidate of sharedConfigCandidates(context)) {
 		try {
 			statSync(candidate);
 		} catch (error) {
 			if (isAbsent(error)) continue;
+			if (strict) throw new Error(`Shared config cannot be read: ${describeConfigError(error)}`);
 			warnOnce(
 				"shared",
-				`the shared config ${candidate} cannot be read, ignored: ${describe(error)}`,
+				`the shared config ${candidate} cannot be read, ignored: ${describeConfigError(error)}`,
 			);
 			return {};
 		}
@@ -138,11 +139,20 @@ function readShared(context: ConfigSourceContext): TOML.JsonMap {
 			const parsed = TOML.parse(readFileSync(candidate, "utf8"));
 			return withoutSharedSocketPath(parsed);
 		} catch (error) {
-			warnOnce("shared", `the shared config ${candidate} is not used: ${describe(error)}`);
+			if (strict) throw new Error(`Shared config is unavailable: ${describeConfigError(error)}`);
+			warnOnce(
+				"shared",
+				`the shared config ${candidate} is not used: ${describeConfigError(error)}`,
+			);
 			return {};
 		}
 	}
 	return {};
+}
+
+export function readSharedConfigForShortcuts(): TOML.JsonMap {
+	const context = currentContext();
+	return context.channel === "dev" ? readShared(context, true) : {};
 }
 
 /** S without `[agent] socket_path`, which would name the Store's agent. */
@@ -167,12 +177,18 @@ export function readOverlay(overlayPath: string): OverlayRead {
 		content = readFileSync(overlayPath, "utf8");
 	} catch (error) {
 		if (isAbsent(error)) return { ok: true, value: {} };
-		return { ok: false, error: `the dev config ${overlayPath} cannot be read: ${describe(error)}` };
+		return {
+			ok: false,
+			error: `the dev config ${overlayPath} cannot be read: ${describeConfigError(error)}`,
+		};
 	}
 	try {
 		return { ok: true, value: TOML.parse(content) };
 	} catch (error) {
-		return { ok: false, error: `the dev config ${overlayPath} does not parse: ${describe(error)}` };
+		return {
+			ok: false,
+			error: `the dev config ${overlayPath} does not parse: ${describeConfigError(error)}`,
+		};
 	}
 }
 

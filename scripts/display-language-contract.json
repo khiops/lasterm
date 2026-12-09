@@ -848,6 +848,24 @@
 		"interruptedUploadMessages.unnamedDevice": "",
 		"interruptedUploadMessages.until": "{date}"
 	},
+	"keybinding-edit-messages.ts": {
+		"keybindingEditMessages.capture": "",
+		"keybindingEditMessages.change": "",
+		"keybindingEditMessages.conflict": "{action}",
+		"keybindingEditMessages.disable": "",
+		"keybindingEditMessages.disabled": "",
+		"keybindingEditMessages.intro": "",
+		"keybindingEditMessages.invalid": "",
+		"keybindingEditMessages.loading": "",
+		"keybindingEditMessages.refused": "",
+		"keybindingEditMessages.reserved": "",
+		"keybindingEditMessages.reset": "",
+		"keybindingEditMessages.saved": "",
+		"keybindingEditMessages.saving": "",
+		"keybindingEditMessages.unavailable": "",
+		"keybindingEditMessages.unknown": "",
+		"keybindingEditMessages.unsupported": ""
+	},
 	"pairing-messages.ts": {
 		"pairingMessages.alreadyUsed": "",
 		"pairingMessages.authenticated": "",
@@ -1086,7 +1104,6 @@
 		"keybindingCategoryMessages.closeOverlay": "",
 		"keybindingCategoryMessages.files": "",
 		"keybindingCategoryMessages.focus": "",
-		"keybindingCategoryMessages.intro": "",
 		"keybindingCategoryMessages.searchAll": "",
 		"wallpaperEffects.acrylic": "",
 		"wallpaperEffects.mica": "",

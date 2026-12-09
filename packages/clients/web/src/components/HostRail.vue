@@ -194,7 +194,7 @@
 					<button
 						v-if="action === 'palette'"
 						class="rail-icon-btn"
-						:title="t('palette', { shortcut: shortcutLabel('palette.open') })"
+						:title="shortcutLabel('palette.open') ? t('palette', { shortcut: shortcutLabel('palette.open') }) : t('openPalette')"
 						:aria-label="t('openPalette')"
 						@click="$emit('toggle-palette')"
 					>
@@ -239,7 +239,7 @@
 					<button
 						v-else-if="action === 'settings'"
 						class="rail-icon-btn"
-						:title="t('settings', { shortcut: shortcutLabel('settings.open') })"
+						:title="shortcutLabel('settings.open') ? t('settings', { shortcut: shortcutLabel('settings.open') }) : t('openSettings')"
 						:aria-label="t('openSettings')"
 						@click="$emit('toggle-settings')"
 					>

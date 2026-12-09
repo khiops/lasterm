@@ -107,8 +107,8 @@ type RelayFrame = {
 	payload: ArrayBuffer;
 };
 
-/** The subset of fetch options the desktop relay implements in both runtimes. */
-export type HubFetchInit = Pick<RequestInit, "method" | "headers" | "body">;
+/** Browser requests may supply a signal. The native relay enforces its own deadline. */
+export type HubFetchInit = Pick<RequestInit, "method" | "headers" | "body" | "signal">;
 
 /** A failed pinned-shell request, never an HTTP response with a synthetic status. */
 export class HubRelayTransportError extends Error {

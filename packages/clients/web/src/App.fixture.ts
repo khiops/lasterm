@@ -180,13 +180,20 @@ export async function unmountWindow(): Promise<void> {
 	}
 }
 
-/** Press a key where the keyboard is (or on `target`), as a keydown the page can stop. */
+/** Send a phase of a key where the keyboard is (or on `target`), as an event the page can stop. */
 export async function press(
 	key: string,
-	mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; code?: string; repeat?: boolean } = {},
+	mods: {
+		ctrl?: boolean;
+		alt?: boolean;
+		shift?: boolean;
+		code?: string;
+		repeat?: boolean;
+		phase?: "keydown" | "keypress" | "keyup";
+	} = {},
 	target: Element | null = document.activeElement,
 ): Promise<KeyboardEvent> {
-	const event = new KeyboardEvent("keydown", {
+	const event = new KeyboardEvent(mods.phase ?? "keydown", {
 		key,
 		code: mods.code ?? "",
 		ctrlKey: mods.ctrl === true,

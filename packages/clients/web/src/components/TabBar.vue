@@ -98,7 +98,7 @@
 			<button
 				class="tab-bar__add tab-bar__add--main"
 				:aria-label="t('openNewTerminal')"
-				:title="t('newTerminalShortcut', { shortcut: shortcutLabel('tab.new') })"
+				:title="shortcutLabel('tab.new') ? t('newTerminalShortcut', { shortcut: shortcutLabel('tab.new') }) : t('openNewTerminal')"
 				@click="emit('add-tab')"
 			>+</button>
 			<button
@@ -174,6 +174,7 @@ import { useNotificationStore } from "../stores/notifications.js";
 import { useRecordingsStore } from "../stores/recordings.js";
 import { readableForeground } from "../stores/theme.js";
 import { shortcutLabel, TAB_NUMBERS } from "../utils/app-shortcuts.js";
+import { shortcutRowMessages } from "../i18n/shortcut-messages.js";
 import { listMove } from "../utils/focus-zones.js";
 import { tabToSwitchTo } from "../utils/tab-switch.js";
 import ProfileDropdown from "./ProfileDropdown.vue";
@@ -319,10 +320,15 @@ const hostMarkers = computed(() => {
 // The tab's × keeps no chord: `pane.close`'s closes the focused pane, not the tab, and the
 // palette's Close Tab has none.
 
-const switchTooltip = computed(() => t("switchTabsShortcut", {
-	next: shortcutLabel("tab.next"),
-	previous: shortcutLabel("tab.previous"),
-}));
+const switchTooltip = computed(() => {
+	const ids = ["tab.next", "tab.previous"] as const;
+	const next = shortcutLabel("tab.next");
+	const previous = shortcutLabel("tab.previous");
+	return next && previous ? t("switchTabsShortcut", { next, previous }) : ids.flatMap((id) => {
+		const key = shortcutLabel(id);
+		return key ? [`${message(language.locale, shortcutRowMessages[id])} — ${key}`] : [];
+	}).join("\n");
+});
 
 function hostMarkerLabel(tabId: string): string | undefined {
 	const marker = hostMarkers.value.get(tabId);
@@ -340,7 +346,8 @@ const tabChords = computed(() => {
 	for (const n of TAB_NUMBERS) {
 		const index = tabToSwitchTo({ goTo: n }, ids, props.activeTabIndex, props.visibleTabIds ?? null);
 		const id = index === null ? undefined : ids[index];
-		if (id !== undefined && !chords.has(id)) chords.set(id, shortcutLabel(`tab.goTo${n}`));
+		const label = shortcutLabel(`tab.goTo${n}`);
+		if (id !== undefined && label && !chords.has(id)) chords.set(id, label);
 	}
 	return chords;
 });
@@ -351,7 +358,7 @@ function tabTooltip(tabId: string): string {
 	const label = props.getTabLabel(tabId);
 	const name = host ? t("tabOnHost", { label, host: host.label }) : label;
 	const chord = tabChords.value.get(tabId);
-	return [chord === undefined ? name : `${name} — ${chord}`, switchTooltip.value].join("\n");
+	return [chord === undefined ? name : `${name} — ${chord}`, switchTooltip.value].filter(Boolean).join("\n");
 }
 
 /**

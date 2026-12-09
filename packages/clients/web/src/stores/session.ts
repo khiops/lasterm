@@ -23,6 +23,7 @@ import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { useHostVerifyStore } from "./host-verify.js";
 import { useHostsStore } from "./hosts.js";
+import { useKeybindingsStore } from "./keybindings.js";
 import { useNotificationStore } from "./notifications.js";
 import { useRecordingsStore } from "./recordings.js";
 import { useThemeStore } from "./theme.js";
@@ -114,6 +115,7 @@ export const useSessionStore = defineStore("session", () => {
 		_unsubs.disconnect = wsClient.onDisconnect(() => {
 			connected.value = false;
 			authenticated.value = false;
+			useKeybindingsStore().disconnected();
 			// Binary decisions belong to the socket that received them.
 			useAgentVerifyStore().clearPrompts();
 			// The next AUTH_OK reads the recordings again (#80).
@@ -125,6 +127,7 @@ export const useSessionStore = defineStore("session", () => {
 			try {
 				connected.value = true;
 				authenticated.value = false;
+				useKeybindingsStore().disconnected();
 				await _authenticate();
 				// What this window was sending, the hub interrupted when the socket went: the same
 				// trees again join those uploads (#837).
@@ -234,6 +237,7 @@ export const useSessionStore = defineStore("session", () => {
 					hubEchoesSpawnRequestId.value = msg.echoesSpawnRequestId === true;
 					authenticated.value = true;
 					authFailed.value = false;
+					useKeybindingsStore().connected();
 					// A start or end missed while the socket was down, on any host (#80).
 					void useRecordingsStore().refresh();
 					resolve();
@@ -247,6 +251,7 @@ export const useSessionStore = defineStore("session", () => {
 					unsubFail();
 					authenticated.value = false;
 					authFailed.value = true;
+					useKeybindingsStore().disconnected();
 					reject(new Error(`AUTH_FAIL: ${msg.message}`));
 				}
 			});
@@ -347,7 +352,8 @@ export const useSessionStore = defineStore("session", () => {
 		wsClient.on("CONFIG_CHANGED", (msg) => {
 			if (msg.type !== "CONFIG_CHANGED") return;
 			if (msg.scope === "ui") {
-				void configStore.loadUiConfig();
+				if (msg.uiSection === "keybindings") void useKeybindingsStore().refresh();
+				else void configStore.loadUiConfig();
 				return;
 			}
 			if (msg.scope === "appearance") {
@@ -739,6 +745,7 @@ export const useSessionStore = defineStore("session", () => {
 
 	function disconnect(): void {
 		useRecordingsStore().stopRetrying();
+		useKeybindingsStore().disconnected();
 		_unsubs.disconnect?.();
 		_unsubs.disconnect = null;
 		_unsubs.reconnect?.();

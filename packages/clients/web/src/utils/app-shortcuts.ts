@@ -9,125 +9,34 @@
  * (delete a word), Ctrl+K, Ctrl+-, Ctrl+\ and Ctrl+←/→ (a word back and forth). A chord for
  * outside a terminal (F6) holds everywhere but in one, where the key stays the program's.
  *
- * These are the defaults. Making them configurable means overriding a chord by its id, which the
- * shape of the table leaves room for. Each action's name, which Settings › Keybindings and the
- * keyboard shortcuts overlay show, is kept here too (`APP_SHORTCUT_NAMES`).
+ * The hub and browser share compiled defaults. Each window reads its confirmed overrides.
  */
 
-import type { ExperimentalConfig } from "@lasterm/shared";
+import {
+	APP_SHORTCUTS,
+	type AppActionId,
+	type Chord,
+	type ExperimentalConfig,
+	effectiveShortcut,
+	type ShortcutOverrides,
+	shortcutValue,
+	TAB_NUMBERS,
+	type TabNumber,
+} from "@lasterm/shared";
 
-/**
- * A chord, as data. Each modifier is either held or not held: no other modifier may be. Only a
- * chord matched on its character may leave Shift to what typing it takes (`shiftAsTyped`).
- */
-export interface Chord {
-	/** Ctrl, or Cmd, which stands in for it as it always has for the palette. */
-	readonly ctrl: boolean;
-	readonly alt: boolean;
-	readonly shift: boolean;
-	/** The key as it is shown, and as `ev.key` names it, in either case, unless `code` is set. */
-	readonly key: string;
-	/**
-	 * The physical key (`ev.code`), for a key whose character depends on the layout or on Shift,
-	 * or whose name is not what its cap shows (an arrow). When set, it alone decides the match:
-	 * `key` is only how the chord is shown.
-	 */
-	readonly code?: string;
-	/**
-	 * For a chord matched on its character: Shift is whatever typing that character takes, and is
-	 * not looked at. `/` is Shift+: on AZERTY and Shift+7 on QWERTZ; on US it is unshifted, and
-	 * Shift makes it `?`, another character, so no other chord can match instead. `shift` stays
-	 * false: the chord is shown without it.
-	 */
-	readonly shiftAsTyped?: true;
-}
-
-/** The tabs Ctrl+Alt+digit goes to: the ninth is the last one, however many there are. */
-export const TAB_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
-export type TabNumber = (typeof TAB_NUMBERS)[number];
-
-/** A side of the focused pane, for moving the focus and the dividers. */
+export { APP_SHORTCUTS, type AppActionId, type Chord, TAB_NUMBERS, type TabNumber };
 export type PaneDirection = "left" | "right" | "up" | "down";
 
-/** The actions a shortcut runs. An id names the action, never the keys, and does not change. */
-export type AppActionId =
-	| "palette.open"
-	| "settings.open"
-	| "help.shortcuts"
-	| "tab.new"
-	| "tab.next"
-	| "tab.previous"
-	| `tab.goTo${TabNumber}`
-	| "pane.splitRight"
-	| "pane.splitDown"
-	| "pane.close"
-	| "pane.focusLeft"
-	| "pane.focusRight"
-	| "pane.focusUp"
-	| "pane.focusDown"
-	| "pane.resizeLeft"
-	| "pane.resizeRight"
-	| "pane.resizeUp"
-	| "pane.resizeDown"
-	| "zone.next"
-	| "zone.previous"
-	| "files.toggle";
+let readOverrides: () => ShortcutOverrides | null = () => ({});
 
-const CTRL_ALT = { ctrl: true, alt: true, shift: false } as const;
-const ALT = { ctrl: false, alt: true, shift: false } as const;
-const ALT_SHIFT = { ctrl: false, alt: true, shift: true } as const;
+export function readShortcutsFrom(read: () => ShortcutOverrides | null): void {
+	readOverrides = read;
+}
 
-/** Each action's chord. */
-export const APP_SHORTCUTS: Readonly<Record<AppActionId, Chord>> = {
-	"palette.open": { ctrl: true, alt: false, shift: true, key: "P" },
-	// Opens and closes Settings, as in Windows Terminal and VS Code. Matched on the character:
-	// the comma is unshifted on US, AZERTY and QWERTZ alike, on whichever key it sits.
-	"settings.open": { ctrl: true, alt: false, shift: false, key: "," },
-	// The keyboard shortcuts overlay (#639), matched on the character as the comma is, with the
-	// Shift that typing it takes: / is Shift+: on AZERTY, so Ctrl+Shift+: there, and Shift+7 on
-	// QWERTZ; the numeric keypad's / on every layout. Taken from the shell, whose Ctrl+/ is
-	// readline's undo, as Ctrl+- still is.
-	"help.shortcuts": { ctrl: true, alt: false, shift: false, key: "/", shiftAsTyped: true },
-	"tab.new": { ctrl: true, alt: false, shift: true, key: "T" },
-	// A browser tab keeps these two for itself; the desktop app gets them.
-	"tab.next": { ctrl: true, alt: false, shift: false, key: "Tab" },
-	"tab.previous": { ctrl: true, alt: false, shift: true, key: "Tab" },
-	// The digit row, whatever the layout prints on it: on AZERTY the 1 key types &.
-	"tab.goTo1": { ...CTRL_ALT, key: "1", code: "Digit1" },
-	"tab.goTo2": { ...CTRL_ALT, key: "2", code: "Digit2" },
-	"tab.goTo3": { ...CTRL_ALT, key: "3", code: "Digit3" },
-	"tab.goTo4": { ...CTRL_ALT, key: "4", code: "Digit4" },
-	"tab.goTo5": { ...CTRL_ALT, key: "5", code: "Digit5" },
-	"tab.goTo6": { ...CTRL_ALT, key: "6", code: "Digit6" },
-	"tab.goTo7": { ...CTRL_ALT, key: "7", code: "Digit7" },
-	"tab.goTo8": { ...CTRL_ALT, key: "8", code: "Digit8" },
-	"tab.goTo9": { ...CTRL_ALT, key: "9", code: "Digit9" },
-	// Matched on the physical key, not on `ev.key`: with Shift held, a US layout reports "+" and
-	// "_", and AZERTY or QWERTZ put = and - on other keys, or behind Shift. The chords are the two
-	// keys right of 0, where a US keyboard has - and =, whatever the layout prints on them: on
-	// AZERTY, split down is Alt+Shift+).
-	"pane.splitRight": { ...ALT_SHIFT, key: "=", code: "Equal" },
-	"pane.splitDown": { ...ALT_SHIFT, key: "-", code: "Minus" },
-	// The focused pane; a tab closes with its last one.
-	"pane.close": { ctrl: true, alt: false, shift: true, key: "W" },
-	// The arrow keys themselves: the numeric keypad's, with Num Lock off, are left alone.
-	"pane.focusLeft": { ...ALT, key: "←", code: "ArrowLeft" },
-	"pane.focusRight": { ...ALT, key: "→", code: "ArrowRight" },
-	"pane.focusUp": { ...ALT, key: "↑", code: "ArrowUp" },
-	"pane.focusDown": { ...ALT, key: "↓", code: "ArrowDown" },
-	"pane.resizeLeft": { ...ALT_SHIFT, key: "←", code: "ArrowLeft" },
-	"pane.resizeRight": { ...ALT_SHIFT, key: "→", code: "ArrowRight" },
-	"pane.resizeUp": { ...ALT_SHIFT, key: "↑", code: "ArrowUp" },
-	"pane.resizeDown": { ...ALT_SHIFT, key: "↓", code: "ArrowDown" },
-	// Between the host rail, the terminal list, the tab bar and the pane, from anywhere; F6 alone
-	// does it only outside a terminal (OUTSIDE_TERMINAL_SHORTCUTS).
-	"zone.next": { ctrl: true, alt: false, shift: false, key: "F6" },
-	"zone.previous": { ctrl: true, alt: false, shift: true, key: "F6" },
-	// The files panel beside the panes (#836), the chord of an editor's file explorer. It opens
-	// the panel with the keyboard in it, and closes it back to the pane. Windows Terminal leaves
-	// it free, and a shell loses nothing Ctrl+E (end of line) does not give it.
-	"files.toggle": { ctrl: true, alt: false, shift: true, key: "E" },
-};
+export function activeShortcut(id: AppActionId): Chord | null {
+	const map = readOverrides();
+	return map === null ? null : effectiveShortcut(map, id);
+}
 
 /** An experimental switch, by its key in `[experimental]` (#835). */
 export type ExperimentalSwitch = keyof ExperimentalConfig;
@@ -189,14 +98,44 @@ export function keyboardPlaceOf(target: EventTarget | null): KeyboardPlace {
  * Windows reports it with `ctrlKey` and `altKey` both set, which would be Ctrl+Alt+3.
  */
 export function matchesChord(ev: KeyboardEvent, chord: Chord): boolean {
-	if (ev.getModifierState?.("AltGraph") === true) return false;
+	if (ev.isComposing || ev.getModifierState?.("AltGraph") === true) return false;
 	if ((ev.ctrlKey || ev.metaKey) !== chord.ctrl) return false;
 	if (ev.altKey !== chord.alt) return false;
 	if (chord.shiftAsTyped !== true && ev.shiftKey !== chord.shift) return false;
+	if (ev.key === "Dead" && !["Equal", "Minus", "Backslash"].includes(chord.code ?? ""))
+		return false;
 	if (chord.code !== undefined) return ev.code === chord.code;
 	// Shift makes `key` "P", or "p" under Caps Lock. A synthetic keydown, such as one from a
 	// browser's autofill, can carry no `key` at all.
-	return typeof ev.key === "string" && ev.key.toLowerCase() === chord.key.toLowerCase();
+	return (
+		typeof ev.key === "string" &&
+		(ev.key === " " ? "space" : ev.key.toLowerCase()) === chord.key.toLowerCase()
+	);
+}
+
+export interface MatchedShortcut {
+	id: AppActionId;
+	chord: Chord;
+}
+
+export function matchingShortcuts(
+	ev: KeyboardEvent,
+	place: KeyboardPlace,
+	overrides?: ShortcutOverrides,
+): MatchedShortcut[] {
+	const candidates: MatchedShortcut[] = [];
+	for (const id of Object.keys(APP_SHORTCUTS) as AppActionId[]) {
+		if (!isActionOffered(id)) continue;
+		const chord = overrides === undefined ? activeShortcut(id) : effectiveShortcut(overrides, id);
+		if (chord && matchesChord(ev, chord)) candidates.push({ id, chord });
+		const alias = place === "elsewhere" ? OUTSIDE_TERMINAL_SHORTCUTS[id] : undefined;
+		if (alias && matchesChord(ev, alias)) candidates.push({ id, chord: alias });
+	}
+	return candidates;
+}
+
+export function isDefaultShortcut(match: MatchedShortcut): boolean {
+	return shortcutValue(match.chord) === shortcutValue(APP_SHORTCUTS[match.id]);
 }
 
 /**
@@ -208,18 +147,8 @@ export function appShortcutOf(
 	ev: KeyboardEvent,
 	place: KeyboardPlace = "terminal",
 ): AppActionId | null {
-	for (const [id, chord] of Object.entries(APP_SHORTCUTS) as [AppActionId, Chord][]) {
-		if (matchesChord(ev, chord) && isActionOffered(id)) return id;
-	}
-	if (place === "elsewhere") {
-		for (const [id, chord] of Object.entries(OUTSIDE_TERMINAL_SHORTCUTS) as [
-			AppActionId,
-			Chord,
-		][]) {
-			if (matchesChord(ev, chord)) return id;
-		}
-	}
-	return null;
+	const candidates = matchingShortcuts(ev, place);
+	return candidates.length === 1 ? (candidates[0]?.id ?? null) : null;
 }
 
 /** The action a key typed anywhere in the window is the shortcut of: the window's listener asks. */
@@ -255,7 +184,7 @@ export function runsInModalDialog(id: AppActionId, own: string | null): boolean 
 	return id === own || id === "help.shortcuts";
 }
 
-function capsOf(chord: Chord): string[] {
+export function capsOf(chord: Chord): string[] {
 	return [
 		...(chord.ctrl ? ["Ctrl"] : []),
 		...(chord.alt ? ["Alt"] : []),
@@ -266,7 +195,8 @@ function capsOf(chord: Chord): string[] {
 
 /** An action's chord as Settings › Keybindings shows it, one key a cap: ["Ctrl", "Shift", "T"]. */
 export function shortcutKeys(id: AppActionId): string[] {
-	return capsOf(APP_SHORTCUTS[id]);
+	const chord = activeShortcut(id);
+	return chord ? capsOf(chord) : [];
 }
 
 /** An action's chord for outside a terminal, one key a cap, or null when it has none. */

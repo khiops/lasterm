@@ -524,6 +524,7 @@ import { useConfigStore } from './stores/config.js';
 import { useDisplayLanguageStore } from './stores/display-language.js';
 import { useFilesPanelStore } from './stores/files-panel.js';
 import { useHostVerifyStore } from './stores/host-verify.js';
+import { useKeybindingsStore } from './stores/keybindings.js';
 import { useHostsStore } from './stores/hosts.js';
 import { useProfilesStore } from './stores/profiles.js';
 import { useSessionStore } from './stores/session.js';
@@ -556,13 +557,21 @@ import { hubFetch } from './utils/hub-fetch.js';
 import { type ReplaceAgentResponse, replaceAgentQuestion, replaceAgentWithConsent } from './utils/replace-agent.js';
 import {
 	type AppActionId,
+	isDefaultShortcut,
+	keyboardPlaceOf,
+	matchingShortcuts,
 	type PaneDirection,
 	paneMoveOf,
+	readShortcutsFrom,
 	readSwitchesFrom,
 	runsInModalDialog,
 	tabNumberOf,
-	windowShortcutOf,
 } from './utils/app-shortcuts.js';
+import {
+	recordShortcutKey,
+	routeSettingsShortcut,
+	ShortcutPresses,
+} from './utils/shortcut-presses.js';
 import { filesPanelForm, filesPanelMaxWidth } from './utils/files-panel.js';
 import {
 	type FilesPart,
@@ -580,6 +589,9 @@ import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
 const authStore = useAuthStore();
 const sessionStore = useSessionStore();
 const configStore = useConfigStore();
+const keybindingsStore = useKeybindingsStore();
+const shortcutPresses = new ShortcutPresses();
+readShortcutsFrom(() => keybindingsStore.snapshot?.overrides ?? null);
 const toastStore = useToastStore();
 const language = useDisplayLanguageStore();
 const copy = (key: LocalizedMessage, parameters?: Readonly<Record<string, string | number>>) =>
@@ -1547,7 +1559,11 @@ watch(
 onMounted(async () => {
 	// Capture phase: the palette's shortcut is seen before any element's handler.
 	window.addEventListener('keydown', onGlobalKeydown, { capture: true });
-	window.addEventListener('keyup', onGlobalKeyup, { capture: true });
+	window.addEventListener('keypress', onShortcutPhase, { capture: true });
+	window.addEventListener('keyup', onShortcutPhase, { capture: true });
+	window.addEventListener('focusin', onShortcutContextChange, { capture: true });
+	window.addEventListener('blur', onShortcutContextChange);
+	window.addEventListener('compositionstart', onShortcutContextChange, { capture: true });
 	window.addEventListener('resize', onWindowResize);
 	window.addEventListener('dragenter', onWindowDragEnter, { capture: true });
 	// While this window sends uploads, a browser asks before leaving, and the desktop shell is
@@ -1651,7 +1667,13 @@ onMounted(async () => {
 
 onUnmounted(() => {
 	window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
-	window.removeEventListener('keyup', onGlobalKeyup, { capture: true });
+	window.removeEventListener('keypress', onShortcutPhase, { capture: true });
+	window.removeEventListener('keyup', onShortcutPhase, { capture: true });
+	window.removeEventListener('focusin', onShortcutContextChange, { capture: true });
+	window.removeEventListener('blur', onShortcutContextChange);
+	window.removeEventListener('compositionstart', onShortcutContextChange, { capture: true });
+	shortcutPresses.clear();
+	readShortcutsFrom(() => ({}));
 	window.removeEventListener('resize', onWindowResize);
 	window.removeEventListener(WINDOW_BACKGROUND_RESTART_EVENT, onWindowBackgroundNeedsRestart);
 	desktopCloseUnlisten?.();
@@ -1921,15 +1943,50 @@ function isPtyFocused(): boolean {
  * Intercepts Ctrl+Shift+1..9 to spawn profile N (INV-13: only when PTY is NOT focused).
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
-	const shortcut = windowShortcutOf(event);
+	const dialog = topModalDialog();
+	const settingsOwnKeyboard = dialog?.classList.contains('settings-panel') === true;
+	const own = dialog?.getAttribute('data-own-shortcut') ?? null;
+	const inside = event.target instanceof Node && dialog?.contains(event.target);
+	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
+	const candidates = matchingShortcuts(event, keyboardPlaceOf(event.target)).filter((match) =>
+		isDefaultShortcut(match) || !filesSeparatorOwns(event));
+	const allowed = candidates.filter(({ id }) =>
+		sshPortsHost.value === undefined && (dialog === null || runsInModalDialog(id, own) ||
+			(settingsOwnKeyboard && inside && (id === 'zone.next' || id === 'zone.previous'))));
+	const shortcut = allowed.length === 1 ? allowed[0] ?? null : null;
+	const blocked = allowed.length === 0 && candidates.length > 0;
+	const context = [dialog, event.target, layout.activeTab.value?.id, focusedPane()?.leaf.id];
+	if (event.repeat) {
+		const press = shortcutPresses.repeat(event, context, shortcut);
+		if (press?.owned) {
+			event.preventDefault();
+			if (press.invalidated || shortcut === null) event.stopPropagation();
+			else runShortcut(event, shortcut.id, settingsOwnKeyboard);
+			return;
+		}
+		// A repeat of an ordinary press must never acquire a newly assigned action.
+	} else {
+		const captured = recordShortcutKey(event);
+		shortcutPresses.start(event, context, captured || shortcut !== null || blocked,
+			captured ? null : shortcut);
+		if (captured) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (shortcut !== null) {
+			event.preventDefault();
+			runShortcut(event, shortcut.id, settingsOwnKeyboard);
+			return;
+		}
+	}
+
 	const modalActionKey = event.key === 'Enter' || event.key === 'Escape';
 	const profile = event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
 		? parseInt(event.key, 10)
 		: 0;
 	const profileChord = profile >= 1 && profile <= 9;
 
-	const dialog = topModalDialog();
-	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
 	if (modalActionKey) {
 		// A held key can outlive the dialog or menu that accepted it.
 		const terminalMenu = event.target instanceof Element &&
@@ -1944,18 +2001,10 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 			return;
 		}
 	}
-	if (shortcut !== null) {
+	if (blocked) {
 		event.preventDefault();
-		// Global shortcuts wait until SSH Ports closes, including under another dialog.
-		if (sshPortsHost.value !== undefined || (dialog !== null &&
-			!runsInModalDialog(shortcut, dialog.getAttribute('data-own-shortcut')))) {
-			// A key inside the visible dialog can still belong to its own keyboard navigation.
-			if (portsOwnKeyboard || !(event.target instanceof Element) ||
-				event.target.closest('[aria-modal="true"]') !== dialog)
-				event.stopPropagation();
-			return;
-		}
-		runAppAction(shortcut);
+		// The focused dialog can still use its own navigation.
+		if (portsOwnKeyboard || !inside) event.stopPropagation();
 		return;
 	}
 	if (dialog !== null && !(event.target instanceof Node && dialog.contains(event.target))) {
@@ -2031,9 +2080,41 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 
 const heldActionKeys = new Set<string>();
 
-function onGlobalKeyup(event: KeyboardEvent): void {
-	heldActionKeys.delete(event.key);
+function runShortcut(event: KeyboardEvent, id: AppActionId, settingsOwnKeyboard: boolean): void {
+	if (settingsOwnKeyboard && (id === 'zone.next' || id === 'zone.previous')) {
+		routeSettingsShortcut(event, id);
+		return;
+	}
+	event.stopPropagation();
+	runAppAction(id);
 }
+
+function filesSeparatorOwns(event: KeyboardEvent): boolean {
+	if (!(event.target instanceof Element)) return false;
+	if (event.target.closest('.files-resize-handle')) {
+		return event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+	}
+	if (event.target.closest('.files-split')) {
+		return ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key);
+	}
+	return !!event.target.closest('.files-resize') && !event.ctrlKey && !event.altKey && !event.metaKey &&
+		['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key);
+}
+
+function onShortcutPhase(event: KeyboardEvent): void {
+	if (event.type === 'keyup') heldActionKeys.delete(event.key);
+	if (!shortcutPresses.phase(event)) return;
+	event.preventDefault();
+	event.stopPropagation();
+}
+
+function onShortcutContextChange(): void {
+	shortcutPresses.contextChanged();
+}
+
+watch(() => keybindingsStore.snapshot, () => shortcutPresses.bindingsChanged(), { flush: 'sync' });
+watch([showSettings, commandPalette.isOpen, shortcutsOverlay.isOpen, sshPortsHost],
+	onShortcutContextChange, { flush: 'sync' });
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,
 // that was nowhere any more, and the keyboard goes to the pane (#637). The panel stays in the page

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TRANSFER_PROFILE_KEYS, UI_SECTION_KEYS } from "@lasterm/shared";
 import type { FastifyInstance } from "fastify";
@@ -50,7 +50,7 @@ let server: FastifyInstance;
 let configDir: string;
 
 /** A whole hub server, for the describes that test a route through one. */
-function useHubServer(): void {
+function useHubServer(authToken?: string): void {
 	beforeEach(async () => {
 		configDir = makeTempDir("lasterm-config-spec-");
 		dbs = openTestDatabases();
@@ -60,6 +60,7 @@ function useHubServer(): void {
 			dbManager: dbs,
 			skipShellDiscovery: true,
 			configDir,
+			...(authToken ? { authToken } : {}),
 		});
 	});
 
@@ -571,6 +572,102 @@ describe("profile PATCH: the merged profile is checked before it is stored", () 
 				profile: { fontSize: 13 },
 			});
 		}
+	});
+});
+
+describe("configurable application shortcuts", () => {
+	useHubServer();
+
+	it("keeps staged edits inactive until a valid shortcut transaction and preserves comments on reset", async () => {
+		const read = async () => (await server.inject({ url: "/api/config/ui" })).json().keybindings;
+		const save = (id: string, value: string | null) =>
+			server.inject({ method: "PUT", url: "/api/config/keybindings", payload: { id, value } });
+		expect((await save("palette.open", "CTRL+SHIFT+Y")).statusCode).toBe(200);
+		expect((await read()).overrides).toEqual({ "palette.open": "ctrl+shift+y" });
+		writeFileSync(
+			join(configDir, "config.toml"),
+			'[keybindings]\n# Keep this note.\n"palette.open" = "ctrl+shift+j"\n"tab.next" = "none"\n',
+		);
+		expect(
+			(
+				await server.inject({
+					method: "PUT",
+					url: "/api/config/ui",
+					payload: { keyboard: { keyHints: false } },
+				})
+			).statusCode,
+		).toBe(200);
+		expect((await save("tab.new", "ctrl+shift+j")).statusCode).toBe(409);
+		expect((await read()).overrides).toEqual({ "palette.open": "ctrl+shift+y" });
+		expect((await save("palette.open", null)).statusCode).toBe(200);
+		expect((await read()).overrides).toEqual({ "tab.next": "none" });
+		expect(readConfigToml()).toContain("# Keep this note.");
+		expect(readConfigToml()).not.toContain('"palette.open"');
+	});
+
+	it("serializes shortcut contenders and leaves a warm published map alone if the file no longer parses", async () => {
+		const read = async () => (await server.inject({ url: "/api/config/ui" })).json().keybindings;
+		const save = (id: string, value: string) =>
+			server.inject({ method: "PUT", url: "/api/config/keybindings", payload: { id, value } });
+		const results = await Promise.all([
+			save("palette.open", "ctrl+alt+left"),
+			save("pane.focusLeft", "ctrl+alt+left"),
+		]);
+		expect(results.map((result) => result.statusCode).sort()).toEqual([200, 409]);
+		const refusal = results.find((result) => result.statusCode === 409)?.json().error.message;
+		expect(refusal).toContain("palette.open");
+		expect(refusal).toContain("pane.focusLeft");
+		const winner = results[0]?.statusCode === 200 ? "palette.open" : "pane.focusLeft";
+		await Promise.all([save("tab.new", "ctrl+shift+y"), save("tab.next", "none")]).then(
+			(responses) => expect(responses.map((response) => response.statusCode)).toEqual([200, 200]),
+		);
+		const active = {
+			overrides: { [winner]: "ctrl+alt+left", "tab.new": "ctrl+shift+y", "tab.next": "none" },
+			diagnostic: null,
+		};
+		expect(await read()).toEqual(active);
+		const broken = "[keybindings\n# test-only secret";
+		writeFileSync(join(configDir, "config.toml"), broken);
+		const refused = await save("tab.next", "ctrl+alt+right");
+		expect(refused.statusCode).toBe(409);
+		expect(refused.json().error.message).toContain("TOML syntax error at line");
+		expect(refused.body).not.toContain("test-only secret");
+		expect(await read()).toEqual(active);
+		expect(readConfigToml()).toBe(broken);
+	});
+});
+
+describe("authenticated shortcut writes", () => {
+	const token = "a".repeat(64);
+	useHubServer(token);
+
+	it("admits only an authenticated, valid shortcut and reserves fixed and gated descriptors", async () => {
+		const save = (id: string, value: string | null, authorization?: string) =>
+			server.inject({
+				method: "PUT",
+				url: "/api/config/keybindings",
+				payload: { id, value },
+				headers: authorization ? { authorization } : {},
+			});
+		const bearer = `Bearer ${token}`;
+		expect((await save("pane.close", "ctrl+shift+y")).statusCode).toBe(401);
+		expect(readConfigToml()).toBe("");
+		for (const [id, chord] of [
+			["pane.Close", "ctrl+shift+y"],
+			["pane.close", "ctrl+ctrl+y"],
+			["pane.close", "ctrl+c"],
+			["pane.close", "ctrl+l"],
+			["pane.close", "ctrl+a"],
+			["pane.close", "ctrl+alt+shift+v"],
+			["pane.close", "ctrl+alt+shift+f"],
+			["pane.close", "ctrl+shift+7"],
+		] as const) {
+			expect((await save(id, chord, bearer)).statusCode, chord).toBe(400);
+		}
+		expect((await save("pane.close", "ctrl+shift+e", bearer)).statusCode).toBe(409);
+		expect(readConfigToml()).toBe("");
+		expect((await save("pane.close", "ctrl+shift+y", bearer)).statusCode).toBe(200);
+		expect(readConfigToml()).toContain('"pane.close" = "ctrl+shift+y"');
 	});
 });
 

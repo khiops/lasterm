@@ -159,6 +159,15 @@ function typed(hub: FakeHub, channelId: string): string[] {
 		.map((frame) => new TextDecoder().decode(frame.data as Uint8Array));
 }
 
+/** A promise the test releases. */
+function held(): { promise: Promise<void>; release: () => void } {
+	let release = () => {};
+	const promise = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	return { promise, release };
+}
+
 /** Whether the sidebar lists a terminal. */
 function listed(channelId: string): boolean {
 	return document.querySelector(`.channel-sidebar [data-channel-id="${channelId}"]`) !== null;
@@ -1576,6 +1585,127 @@ describe("the window's shortcuts", () => {
 		expect(event.defaultPrevented).toBe(false);
 		expect(dialogs()).toEqual([]);
 		expect(typed(hub, "T1")).toEqual(["\u000b"]);
+	});
+
+	it("keeps a resized pane and its input stable until the arrow is freshly pressed", async () => {
+		const { hub } = await threeTabs();
+		focusPane("P1");
+		const right = { code: "ArrowRight" };
+		await press("ArrowRight", { ...right, alt: true, shift: true });
+		expect(shareOf("P1")).toBeCloseTo(55);
+		await press("ArrowRight", { ...right, alt: true, shift: true, repeat: true });
+		expect(shareOf("P1")).toBeCloseTo(60);
+		await press("Shift", { alt: true, code: "ShiftLeft", phase: "keyup" });
+		await press("ArrowRight", { ...right, alt: true, repeat: true });
+		expect(paneWithKeyboard()).toBe("P1");
+		await press("Shift", { alt: true, shift: true, code: "ShiftLeft" });
+		await press("ArrowRight", { ...right, alt: true, shift: true, repeat: true });
+		expect(shareOf("P1")).toBeCloseTo(60);
+		await press("Shift", { alt: true, code: "ShiftLeft", phase: "keyup" });
+		await press("Alt", { code: "AltLeft", phase: "keyup" });
+		await press("ArrowRight", { ...right, repeat: true });
+		expect(typed(hub, "T1")).toEqual([]);
+		expect((await press("ArrowRight", { ...right, phase: "keyup" })).defaultPrevented).toBe(true);
+		await press("ArrowRight", right);
+		expect(typed(hub, "T1")).toEqual(["\u001b[C"]);
+	});
+
+	it("loads a saved chord and gives the former chord back to the current terminal", async () => {
+		const { hub } = await threeTabs({
+			ui: { keybindings: { overrides: { "pane.focusLeft": "ctrl+alt+left" }, diagnostic: null } },
+		});
+		focusPane("P2");
+		const before = hub.frames("ATTACH").length;
+		await press("ArrowLeft", { alt: true, code: "ArrowLeft" });
+		expect(paneWithKeyboard()).toBe("P2");
+		expect(typed(hub, "T2")).toEqual(["\u001b[1;3D"]);
+		await press("ArrowLeft", { code: "ArrowLeft", phase: "keyup" });
+		await press("ArrowLeft", { ctrl: true, alt: true, code: "ArrowLeft" });
+		expect(paneWithKeyboard()).toBe("P1");
+		expect(typed(hub, "T2")).toEqual(["\u001b[1;3D"]);
+		expect(hub.frames("ATTACH")).toHaveLength(before);
+	});
+
+	it("shows confirmed live chords before a delayed Settings save receipt", async () => {
+		const { hub } = await oneTerminal({ ui: { keybindings: { overrides: {}, diagnostic: null } } });
+		const receipt = held();
+		onTestFinished(() => receipt.release());
+		hub.answers.set("PUT /api/config/keybindings", async () => {
+			await receipt.promise;
+			return json({ ok: true });
+		});
+		const publish = (binding: string) => {
+			hub.ui.keybindings = { overrides: { "palette.open": binding }, diagnostic: null };
+			hub.hear({ type: "CONFIG_CHANGED", scope: "ui", uiSection: "keybindings" });
+		};
+		focusPane("P1");
+		await press(",", { ctrl: true });
+		await click("Keybindings");
+		const label = (name: string) => button(`${name} shortcut: Command Palette`);
+		const caps = () =>
+			[...(label("Change")?.closest(".keybinding-row")?.querySelectorAll("kbd") ?? [])].map(
+				(cap) => cap.textContent,
+			);
+		label("Change")?.focus();
+		label("Change")?.click();
+		await settle();
+		await press("Y", { ctrl: true, shift: true, code: "KeyY" });
+		expect(caps()).toEqual(["Ctrl", "Shift", "P"]);
+		expect(
+			hub.rest.some((call) => call.method === "PUT" && call.path === "/api/config/keybindings"),
+		).toBe(false);
+		await click("Save", document.querySelector(".keybinding-recorder") ?? document);
+		expect(hub.rest.find((call) => call.path === "/api/config/keybindings")?.body).toEqual({
+			id: "palette.open",
+			value: "ctrl+shift+y",
+		});
+		expect(caps()).toEqual(["Ctrl", "Shift", "P"]);
+		publish("ctrl+shift+y");
+		await vi.waitFor(() => expect(caps()).toEqual(["Ctrl", "Shift", "Y"]));
+		expect(document.querySelector(".keybinding-recorder")?.textContent).toContain(
+			"Saving shortcut",
+		);
+		publish("ctrl+shift+j");
+		await vi.waitFor(() => expect(caps()).toEqual(["Ctrl", "Shift", "J"]));
+		receipt.release();
+		await vi.waitFor(() => expect(document.querySelector(".keybinding-recorder")).toBeNull());
+		expect(caps()).toEqual(["Ctrl", "Shift", "J"]);
+		await press(",", { ctrl: true });
+		focusPane("P1");
+		await press("J", { ctrl: true, shift: true, code: "KeyJ" });
+		expect(dialogs()).toContain("Command Palette");
+	});
+
+	it("records QWERTZ slash and dead Equal and keeps a preview when a keypad arrow is pressed", async () => {
+		const { hub } = await oneTerminal({ ui: { keybindings: { overrides: {}, diagnostic: null } } });
+		const values: unknown[] = [];
+		hub.answers.set("PUT /api/config/keybindings", () => {
+			values.push(hub.rest.at(-1)?.body);
+			return json({ ok: true });
+		});
+		const recorder = () => document.querySelector<HTMLElement>(".keybinding-recorder");
+		const expectPreview = (caps: string[]) =>
+			expect(
+				[...(recorder()?.querySelectorAll(".keybinding-preview kbd") ?? [])].map(
+					(cap) => cap.textContent,
+				),
+			).toEqual(caps);
+		await press(",", { ctrl: true });
+		await click("Keybindings");
+		await click("Change shortcut: Command Palette");
+		await press("/", { alt: true, shift: true, code: "Digit7" });
+		expectPreview(["Alt", "/"]);
+		await press("ArrowLeft", { ctrl: true, alt: true, code: "Numpad4" });
+		expectPreview(["Alt", "/"]);
+		await click("Save", recorder() ?? document);
+		await click("Change shortcut: Split Right");
+		await press("Dead", { alt: true, shift: true, code: "Equal" });
+		expectPreview(["Alt", "Shift", "="]);
+		await click("Save", recorder() ?? document);
+		expect(values).toEqual([
+			{ id: "palette.open", value: "alt+/" },
+			{ id: "pane.splitRight", value: "alt+shift+=" },
+		]);
 	});
 
 	// What a terminal's key handler lets through, xterm sends its program; the chords of the table
@@ -4589,15 +4719,6 @@ describe("folders from File Explorer", () => {
 
 	const selectedTab = () => tabs().find((t) => t.selected)?.label;
 
-	/** A promise the test releases. */
-	function held(): { promise: Promise<void>; release: () => void } {
-		let release = () => {};
-		const promise = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		return { promise, release };
-	}
-
 	it("opens a folder the desktop was started with in a local tab, instead of the default one", async () => {
 		reset();
 		desktopFolders.queue = [D];
@@ -5001,7 +5122,10 @@ describe("folders from File Explorer", () => {
 			},
 		});
 		const prefsAsked = () =>
-			hub.rest.filter((call) => call.method === "GET" && call.path === "/api/config/ui").length;
+			hub.rest.filter(
+				(call) =>
+					call.method === "GET" && call.path === "/api/config/ui" && !call.query.has("keybindings"),
+			).length;
 		await settle();
 		expect(prefsAsked()).toBe(1);
 		expect(desktopFolders.takes).toEqual([]);
@@ -5071,7 +5195,10 @@ describe("folders from File Explorer", () => {
 		const toasts = () => useToastStore().messages.map((m) => m.text);
 		const waitText = "Lasterm is waiting for its hub to open a folder from File Explorer.";
 		const prefsAsked = () =>
-			hub.rest.filter((call) => call.method === "GET" && call.path === "/api/config/ui").length;
+			hub.rest.filter(
+				(call) =>
+					call.method === "GET" && call.path === "/api/config/ui" && !call.query.has("keybindings"),
+			).length;
 		await settle();
 		expect(logged).toHaveBeenCalledWith("[App] startup connect failed:", expect.anything());
 		expect(prefsAsked()).toBe(0);

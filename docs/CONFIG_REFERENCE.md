@@ -192,7 +192,24 @@ One switch per feature that ships unfinished, off by default. A switch goes when
 |-----|------|---------|-------------|
 | key_hints | boolean | `true` | A line naming the keys that work where the keyboard is: at the bottom of Settings, and under the host rail and the terminal list while the keyboard is in the rail, the list or the tab bar. It shows for the keyboard only, never for a click. Set in *Settings › Appearance › Keyboard › Show key hints*, global only |
 
-The chords themselves are not configurable yet (#632); Ctrl+/ lists them all.
+The shortcuts overlay opens with Ctrl+/ by default and lists the active chords.
+
+### `[keybindings]`
+
+In **Settings → Global → Keybindings**, record a new chord, disable it, or reset it to its default. Saved changes reach updated windows on the same hub immediately, including when a terminal is open. An older client picks up the changes after its normal update and reload. The operating system or browser may intercept some combinations before Lasterm receives them.
+
+To edit `config.toml` directly, use quoted, case-sensitive action IDs. Missing IDs use their defaults. Set an action to `"none"` to release its chord to the focused control or terminal.
+
+```toml
+[keybindings]
+"palette.open" = "ctrl+shift+y"
+"pane.splitRight" = "alt+shift+="
+"tab.next" = "none"
+```
+
+Use `ctrl` (Ctrl or Cmd) or `alt`, optionally with `shift`. Letters, comma and slash are matched by the character typed, and slash uses the Shift needed to type it. The digit row, arrows (`left`, `right`, `up`, `down`) and `=`, `-`, `\\` use physical keys. Function keys use `f1` through `f12`, and the other supported names are `tab` and `space`. Escape a backslash in a TOML double-quoted string. Fixed terminal, clipboard and navigation shortcuts remain reserved where they apply.
+
+Manual edits take effect when the hub restarts or after the next successful shortcut save. Finish editing the file before saving from Settings. Reset removes the owned override. In Dev, Reset writes the compiled default into the Dev file when a shared Store value would otherwise change or disable that default. The Store file stays untouched.
 
 ---
 

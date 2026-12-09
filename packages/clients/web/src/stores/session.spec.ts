@@ -572,7 +572,13 @@ describe("useSessionStore — HOSTS_CHANGED", () => {
 			reads.push(path);
 			const groups = [{ id: "g1", name: "lab", sort_order: 0, created_at: "", updated_at: "" }];
 			const body =
-				path === "/api/host-groups" ? groups : path === "/api/hosts" ? hostRows : undefined;
+				path === "/api/host-groups"
+					? groups
+					: path === "/api/hosts"
+						? hostRows
+						: path === "/api/config/ui"
+							? { onChannelDead: "readonly" }
+							: undefined;
 			return new Response(body === undefined ? null : JSON.stringify(body), {
 				status: body === undefined ? 404 : 200,
 				headers: { "Content-Type": "application/json" },

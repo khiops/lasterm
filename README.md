@@ -13,7 +13,7 @@
 - **Keep sessions running.** Close the interface and reattach with your terminal output restored. Local terminals also survive hub restarts. On SSH hosts that let Lasterm keep an agent running, shells can survive a dropped connection.
 - **Organize your workspace.** Put local and remote terminals in tabs and split panes. Group saved hosts and use launch profiles for your shells, working directories and environment.
 - **Connect using your SSH setup.** Import hosts from `~/.ssh/config`, reach them through a jump host with ProxyJump, and save local port forwards per host. [SSH port forwarding](docs/SSH_SERVER.md#ssh-ports)
-- **Work from the keyboard.** Use `Ctrl+Shift+P` to find hosts, terminals and actions. Set themes and terminal appearance per host or terminal.
+- **Work from the keyboard.** Use the command palette to find hosts, terminals and actions (`Ctrl+Shift+P` by default), and customize application shortcuts in Settings. Set themes and terminal appearance per host or terminal.
 - **Use the desktop app or a browser.** Both can attach to the same hub on your computer. Hosts, terminal history and settings stay with your hub.
 
 | Add an SSH host | Find a shortcut |

@@ -2332,30 +2332,31 @@ describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () 
 		"lasterm-agent.exe",
 	);
 
-	it.runIf(process.platform === "win32")(
-		"builds the profile environment from the selected parent",
-		() => {
-			const profile = "C:\\fixture\\profile";
-			expect(
-				windowsProfileEnv(profile, {
-					SYSTEMROOT: "D:\\Windows",
-					Path: "C:\\ignored",
-					UserProfile: "C:\\ignored",
-					Processor_Architecture: "ARM64",
-					LASTERM_FIXTURE_SENTINEL: "retained",
-				}),
-			).toEqual({
-				SYSTEMROOT: "D:\\Windows",
+	it.runIf(process.platform === "win32").each([
+		{ rootKey: "SYSTEMROOT", pathKey: "PATH" },
+		{ rootKey: "SystemRoot", pathKey: "Path" },
+		{ rootKey: "sYsTeMrOoT", pathKey: "pAtH" },
+	])("builds the profile environment with parent $rootKey and $pathKey", ({ rootKey, pathKey }) => {
+		const profile = "C:\\fixture\\profile";
+		expect(
+			windowsProfileEnv(profile, {
+				[rootKey]: "D:\\Windows",
+				[pathKey]: "C:\\ignored",
+				UserProfile: "C:\\ignored",
+				Processor_Architecture: "ARM64",
 				LASTERM_FIXTURE_SENTINEL: "retained",
-				Path: "D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\WindowsPowerShell\\v1.0",
-				USERPROFILE: profile,
-				PROCESSOR_ARCHITECTURE: "AMD64",
-			});
-			expect(windowsProfileEnv(profile, {}).Path).toBe(
-				"C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
-			);
-		},
-	);
+			}),
+		).toEqual({
+			[rootKey]: "D:\\Windows",
+			LASTERM_FIXTURE_SENTINEL: "retained",
+			Path: "D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+			USERPROFILE: profile,
+			PROCESSOR_ARCHITECTURE: "AMD64",
+		});
+		expect(windowsProfileEnv(profile, {}).Path).toBe(
+			"C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+		);
+	});
 
 	it
 		.runIf(process.platform === "win32")

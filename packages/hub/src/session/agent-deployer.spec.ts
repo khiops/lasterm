@@ -2218,23 +2218,26 @@ function builtWindowsAgent(): string | null {
 }
 
 /**
- * This environment, with `profile` as USERPROFILE, which LocalAppData follows,
- * and a PATH of Windows' own folders, where no lasterm-agent is.
- * The simulated host is x64 to match the cached Windows agent in these tests.
+ * Simulate a Windows host with its own profile and a Windows-only PATH.
+ * AMD64 selects the x64 test-cache entry used by the deployment scenarios.
  */
-function windowsProfileEnv(profile: string): NodeJS.ProcessEnv {
+function windowsProfileEnv(
+	profile: string,
+	parentEnv: NodeJS.ProcessEnv = process.env,
+	architecture: "AMD64" | "ARM64" = "AMD64",
+): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
-	for (const [name, value] of Object.entries(process.env)) {
+	for (const [name, value] of Object.entries(parentEnv)) {
 		if (!/^(path|userprofile|processor_architecture)$/i.test(name)) env[name] = value;
 	}
-	const root = process.env.SystemRoot ?? "C:\\Windows";
+	const root = parentEnv.SystemRoot ?? "C:\\Windows";
 	env.Path = [
 		join(root, "System32"),
 		root,
 		join(root, "System32", "WindowsPowerShell", "v1.0"),
 	].join(";");
 	env.USERPROFILE = profile;
-	env.PROCESSOR_ARCHITECTURE = "AMD64";
+	env.PROCESSOR_ARCHITECTURE = architecture;
 	return env;
 }
 
@@ -2315,21 +2318,37 @@ function awkwardHeartbeat(payloadLength?: number): { ts: string; frame: Buffer }
 
 describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () => {
 	const shells = ["cmd.exe", "powershell.exe"] as const;
+	const architectures = [
+		{ architecture: "AMD64", arch: "x64", inherited: undefined },
+		{ architecture: "AMD64", arch: "x64", inherited: "ARM64" },
+		{ architecture: "ARM64", arch: "arm64", inherited: "AMD64" },
+	] as const;
 	const programFilesAgent = join(
 		process.env.ProgramFiles ?? "C:\\Program Files",
 		"lasterm",
 		"lasterm-agent.exe",
 	);
 
-	it.runIf(process.platform === "win32").each(shells)(
-		"detects the system through %s",
+	it
+		.runIf(process.platform === "win32")
+		.each(shells.flatMap((shell) => architectures.map((fixture) => ({ shell, ...fixture }))))(
+		"detects Windows $architecture through $shell with inherited architecture $inherited",
 		{ timeout: 60_000 },
-		async (shell) => {
-			const client = localWindowsClient(shell, windowsProfileEnv(cacheDir));
+		async ({ shell, architecture, arch, inherited }) => {
+			const parentEnv = Object.fromEntries(
+				Object.entries(process.env).filter(
+					([name]) => name.toLowerCase() !== "processor_architecture",
+				),
+			);
+			if (inherited !== undefined) parentEnv.PROCESSOR_ARCHITECTURE = inherited;
+			const client = localWindowsClient(
+				shell,
+				windowsProfileEnv(cacheDir, parentEnv, architecture),
+			);
 
 			const read = await readRemoteSystem(client);
 
-			expect(read).toEqual({ system: "Windows AMD64", parsed: { os: "windows", arch: "x64" } });
+			expect(read).toEqual({ system: `Windows ${architecture}`, parsed: { os: "windows", arch } });
 		},
 	);
 
@@ -2339,7 +2358,7 @@ describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () 
 	// an agent is installed in Program Files: the known-folder search would find
 	// it, and the deploy replace it.
 	it.runIf(process.platform === "win32" && !existsSync(programFilesAgent)).each(shells)(
-		"deploys the agent into a profile named like variables through %s, finds it there, and starts it",
+		"deploys the agent into a profile named like variables through %s and finds it there",
 		{ timeout: 120_000 },
 		async (shell) => {
 			const agentBinary = builtWindowsAgent();
@@ -2474,7 +2493,7 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 		["cmd.exe", "exec"],
 		["powershell.exe -NoProfile", "exec"],
 	] as const)(
-		"detects, deploys, finds, hashes and starts the agent through %s over %s",
+		"detects, deploys, finds and hashes the agent through %s over %s",
 		{ timeout: 180_000 },
 		async (shell, transport) => {
 			const agentBinary = builtWindowsAgent();

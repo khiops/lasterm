@@ -20,6 +20,7 @@ import { quotePosix } from "./remote-daemon.js";
 import {
 	onShellStartMeasured,
 	SHELL_START_CEILING_MS,
+	SshCommandOutputLimitError,
 	shellStartAllowance,
 	sshExec,
 } from "./ssh-exec.js";
@@ -198,7 +199,7 @@ export function windowsKnownFolderCommand(folder: KnownFolder): string {
 	);
 }
 
-/** Ask the Windows host where a known folder is. Never throws. */
+/** Ask the Windows host where a known folder is, or report why it could not be read. */
 async function resolveKnownFolder(client: SshClient, folder: KnownFolder): Promise<FolderResult> {
 	try {
 		const { stdout, stderr, exitCode } = await sshExec(client, windowsKnownFolderCommand(folder));
@@ -214,6 +215,7 @@ async function resolveKnownFolder(client: SshClient, folder: KnownFolder): Promi
 		}
 		return { path: path.replace(/\\+$/, "") + (/^[A-Za-z]:\\+$/.test(path) ? "\\" : "") };
 	} catch (error) {
+		if (error instanceof SshCommandOutputLimitError) throw error;
 		return { reason: error instanceof Error ? error.message : String(error) };
 	}
 }
@@ -318,7 +320,8 @@ export async function checkRemoteAgent(client: SshClient, os: HostOs): Promise<s
 				const path = decodeBase64Path(line);
 				if (path !== null && isWindowsPath(path)) return path;
 			}
-		} catch {
+		} catch (error) {
+			if (error instanceof SshCommandOutputLimitError) throw error;
 			// Not found, as far as anyone can tell.
 		}
 		return null;
@@ -329,7 +332,10 @@ export async function checkRemoteAgent(client: SshClient, os: HostOs): Promise<s
 		...COMMON_AGENT_PATHS_UNIX.map((path) => `test -x "${path}" && echo "${path}"`),
 	];
 	for (const command of commands) {
-		const result = await sshExec(client, posixReplyCommand(command)).catch(() => null);
+		const result = await sshExec(client, posixReplyCommand(command)).catch((error: unknown) => {
+			if (error instanceof SshCommandOutputLimitError) throw error;
+			return null;
+		});
 		if (result?.exitCode !== 0) continue;
 		const found = posixReply(result.stdout)?.trim();
 		if (!found) throw new Error("The SSH host did not return the path of its existing agent.");
@@ -380,7 +386,8 @@ export async function readRemoteSystem(
 			const parsed = parseUnameOutput(unix);
 			if (parsed) return { system: unix, parsed };
 		}
-	} catch {
+	} catch (error) {
+		if (error instanceof SshCommandOutputLimitError) throw error;
 		// ignore — Windows does not have uname
 	}
 
@@ -390,7 +397,8 @@ export async function readRemoteSystem(
 			const arch = windowsReply(stdout);
 			const parsed = exitCode === 0 && arch !== null ? parseWindowsArchOutput(arch) : null;
 			if (parsed) return { system: `Windows ${arch}`, parsed };
-		} catch {
+		} catch (error) {
+			if (error instanceof SshCommandOutputLimitError) throw error;
 			// ignore
 		}
 	}
@@ -1322,7 +1330,8 @@ export function getBinaryCacheDir(): string {
 /**
  * Compute the SHA256 hash of a remote file by running sha256sum (Linux/macOS)
  * or .NET's SHA256 under PowerShell (Windows) over SSH.
- * Returns the lowercase hex digest, or null on failure.
+ * Returns the lowercase hex digest, or null when the host cannot supply it.
+ * Rejects if the captured reply exceeds the command output limit.
  *
  * Not Get-FileHash: Windows PowerShell autoloads it from the first
  * Microsoft.PowerShell.Utility on PSModulePath, and with PowerShell 7's first,
@@ -1380,6 +1389,7 @@ async function hashRemoteFile(
 		const sha256 = trimmed.match(/^([a-f0-9]{64})/i)?.[1]?.toLowerCase();
 		return sha256 !== undefined ? { sha256 } : { reason: "it printed no SHA-256" };
 	} catch (error) {
+		if (error instanceof SshCommandOutputLimitError) throw error;
 		return { reason: describeError(error) };
 	}
 }

@@ -46,6 +46,62 @@ describe("sshExec", () => {
 		vi.useRealTimers();
 	});
 
+	it("keeps a combined 16 MiB reply and counts UTF-8 bytes before decoding", async () => {
+		const stream = new MockSshStream();
+		const client = makeMockClient(stream);
+		const reading = sshExec(client, "read metadata");
+		const text = "é".repeat(4_194_304);
+		const bytes = Buffer.from(text);
+		stream.emit("data", bytes.subarray(0, 3));
+		stream.emit("data", bytes.subarray(3));
+		stream.stderr.emit("data", bytes);
+		stream.emit("close", 7);
+		await expect(reading).resolves.toEqual({ stdout: text, stderr: text, exitCode: 7 });
+		expect(stream.close).not.toHaveBeenCalled();
+	});
+
+	it.each(["stdout", "stderr"] as const)(
+		"refuses an extra byte on %s and keeps the connection usable",
+		async (lane) => {
+			const stream = new MockSshStream();
+			const next = new MockSshStream();
+			const replies = [stream, next];
+			const end = vi.fn();
+			const client = {
+				exec: (_command: string, callback: (err: undefined, channel: MockSshStream) => void) =>
+					callback(undefined, replies.shift()!),
+				end,
+			} as unknown as SshClient;
+			if (lane === "stderr") {
+				stream.close.mockImplementationOnce(() => {
+					throw new Error("Unable to close channel");
+				});
+			}
+			const result = sshExec(client, "read metadata").catch((error: unknown) => error);
+			const bytes = Buffer.alloc(8_388_608);
+			stream.emit("data", bytes);
+			stream.stderr.emit("data", bytes);
+			const emitter = lane === "stdout" ? stream : stream.stderr;
+			emitter.emit("data", Buffer.from("x"));
+			expect(stream.close).toHaveBeenCalledOnce();
+			expect(vi.getTimerCount()).toBe(0);
+			expect(shellStartAllowance(client)).toBeNull();
+			expect(end).not.toHaveBeenCalled();
+			stream.emit("data", Buffer.from("late stdout"));
+			stream.stderr.emit("data", Buffer.from("late stderr"));
+			stream.simulateError(new Error("late stream error"));
+			stream.emit("close", 0);
+			await expect(result).resolves.toMatchObject({
+				name: "SshCommandOutputLimitError",
+				message: "SSH command output exceeded 16 MiB",
+			});
+			expect(stream.close).toHaveBeenCalledOnce();
+			const stillConnected = sshExec(client, "read another reply");
+			next.simulateOutput("ready", "", 0);
+			await expect(stillConnected).resolves.toEqual({ stdout: "ready", stderr: "", exitCode: 0 });
+		},
+	);
+
 	it("resolves with stdout, stderr, and exitCode=0 on success", async () => {
 		const stream = new MockSshStream();
 		const client = makeMockClient(stream);

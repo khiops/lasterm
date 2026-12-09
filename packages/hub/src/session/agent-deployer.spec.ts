@@ -2753,6 +2753,40 @@ describe("probeSftp", () => {
 describe("deployAgentIfNeeded — agent already present", () => {
 	const existingPath = "/usr/local/bin/lasterm-agent";
 
+	it.each([
+		{ probe: "uname -sm", os: null, arch: null, expectedCalls: 1 },
+		{ probe: ECHO_ARCH, os: null, arch: null, expectedCalls: 2 },
+		{ probe: "which lasterm-agent", os: "linux", arch: "x64", expectedCalls: 1 },
+		{ probe: findAgentCommand(), os: "windows", arch: "x64", expectedCalls: 1 },
+		{ probe: `sha256sum '${existingPath}'`, os: "linux", arch: "x64", expectedCalls: 2 },
+		{
+			probe: windowsKnownFolderCommand("LocalApplicationData"),
+			os: "windows",
+			arch: "x64",
+			expectedCalls: 2,
+		},
+	] as const)("stops deploy after an oversized reply to probe $#", async (test) => {
+		writeCachedAgentBinary(test.os ?? "linux", "x64", "local-binary");
+		const client = makeMockClient({
+			"which lasterm-agent": { stdout: `${existingPath}\n`, stderr: "", exitCode: 0 },
+			[test.probe]: { stdout: "", stderr: "d".repeat(16_777_217), exitCode: 0 },
+		});
+		const onAgentUpdated = vi.fn();
+		await expect(
+			deployAgentIfNeeded(
+				client,
+				{ os: test.os, arch: test.arch },
+				makeOptions({ onAgentUpdated }),
+			),
+		).rejects.toMatchObject({
+			name: "SshCommandOutputLimitError",
+			message: "SSH command output exceeded 16 MiB",
+		});
+		expect(client.exec).toHaveBeenCalledTimes(test.expectedCalls);
+		expect(client.sftp).not.toHaveBeenCalled();
+		expect(onAgentUpdated).not.toHaveBeenCalled();
+	});
+
 	it("1. SHA256 match (local cache) → deployed: false, no upload", async () => {
 		// Write a local binary and compute its real SHA256
 		const binaryContent = Buffer.from("fake-binary-content");

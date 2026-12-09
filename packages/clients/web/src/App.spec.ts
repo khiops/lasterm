@@ -1604,11 +1604,85 @@ describe("the window's shortcuts", () => {
 		await press("Shift", { alt: true, code: "ShiftLeft", phase: "keyup" });
 		await press("Alt", { code: "AltLeft", phase: "keyup" });
 		await press("ArrowRight", { ...right, repeat: true });
+		expect(shareOf("P1")).toBeCloseTo(60);
 		expect(typed(hub, "T1")).toEqual([]);
 		expect((await press("ArrowRight", { ...right, phase: "keyup" })).defaultPrevented).toBe(true);
 		await press("ArrowRight", right);
 		expect(typed(hub, "T1")).toEqual(["\u001b[C"]);
 	});
+
+	it("keeps a remapped editing key available inside the foreground dialog", async () => {
+		await oneTerminal({
+			ui: { keybindings: { overrides: { "palette.open": "ctrl+left" }, diagnostic: null } },
+		});
+		await press(",", { ctrl: true });
+		await press("/", { ctrl: true });
+		const input = document.querySelector<HTMLElement>(".shortcuts-search-input");
+		expect(input).not.toBeNull();
+		input?.focus();
+		expect((await press("ArrowLeft", { ctrl: true, code: "ArrowLeft" })).defaultPrevented).toBe(
+			false,
+		);
+		expect(document.activeElement).toBe(input);
+		expect(dialogs()).not.toContain("Command Palette");
+	});
+
+	it("opens the palette when an overlapping shortcut has no pane to close", async () => {
+		const { hub } = await oneTerminal({
+			ui: { keybindings: { overrides: {}, diagnostic: null } },
+		});
+		await runPaletteRow("Close Tab");
+		expect(tabs()).toHaveLength(0);
+		hub.ui.keybindings = {
+			overrides: { "palette.open": "alt+/", "pane.close": "alt+shift+7" },
+			diagnostic: null,
+		};
+		hub.hear({ type: "CONFIG_CHANGED", scope: "ui", uiSection: "keybindings" });
+		await settle();
+		await press("/", { alt: true, shift: true, code: "Digit7" });
+		expect(dialogs()).toContain("Command Palette");
+	});
+
+	it.each([
+		{
+			binding: "alt+/",
+			key: "/",
+			code: "Digit7",
+			mods: { alt: true, shift: true },
+			transition: "Shift",
+		},
+		{
+			binding: "ctrl+right",
+			key: "ArrowRight",
+			code: "ArrowRight",
+			mods: { ctrl: true },
+			transition: "AltGraph",
+		},
+	])(
+		"requires a fresh resize press after $transition even when modifiers return before a repeat",
+		async ({ binding, key, code, mods, transition }) => {
+			const { hub } = await threeTabs({
+				ui: { keybindings: { overrides: { "pane.resizeRight": binding }, diagnostic: null } },
+			});
+			focusPane("P1");
+			await press(key, { ...mods, code });
+			await press(key, { ...mods, code, repeat: true });
+			expect(shareOf("P1")).toBeCloseTo(60);
+			if (transition === "Shift") {
+				await press("Shift", { alt: true, code: "ShiftLeft", phase: "keyup" });
+				await press("Shift", { ...mods, code: "ShiftLeft" });
+			} else {
+				await press("AltGraph", { ctrl: true, alt: true, altGraph: true, code: "AltRight" });
+				await press("AltGraph", { ctrl: true, code: "AltRight", phase: "keyup" });
+			}
+			expect((await press(key, { ...mods, code, repeat: true })).defaultPrevented).toBe(true);
+			expect(shareOf("P1")).toBeCloseTo(60);
+			expect(typed(hub, "T1")).toEqual([]);
+			await press(key, { code, phase: "keyup" });
+			await press(key, { ...mods, code });
+			expect(shareOf("P1")).toBeCloseTo(65);
+		},
+	);
 
 	it("loads a saved chord and gives the former chord back to the current terminal", async () => {
 		const { hub } = await threeTabs({
@@ -1626,7 +1700,7 @@ describe("the window's shortcuts", () => {
 		expect(hub.frames("ATTACH")).toHaveLength(before);
 	});
 
-	it("shows confirmed live chords before a delayed Settings save receipt", async () => {
+	it("keeps the later live chord when an earlier save receipt arrives after reconnect", async () => {
 		const { hub } = await oneTerminal({ ui: { keybindings: { overrides: {}, diagnostic: null } } });
 		const receipt = held();
 		onTestFinished(() => receipt.release());
@@ -1667,6 +1741,9 @@ describe("the window's shortcuts", () => {
 		);
 		publish("ctrl+shift+j");
 		await vi.waitFor(() => expect(caps()).toEqual(["Ctrl", "Shift", "J"]));
+		hub.drop();
+		await hub.reconnect();
+		await vi.waitFor(() => expect(caps()).toEqual(["Ctrl", "Shift", "J"]));
 		receipt.release();
 		await vi.waitFor(() => expect(document.querySelector(".keybinding-recorder")).toBeNull());
 		expect(caps()).toEqual(["Ctrl", "Shift", "J"]);
@@ -1700,6 +1777,13 @@ describe("the window's shortcuts", () => {
 		await press("1", { alt: true, code: "Numpad1" });
 		expectPreview(["Alt", "/"]);
 		expect((await press("Escape", { composing: true })).defaultPrevented).toBe(false);
+		expectPreview(["Alt", "/"]);
+		const saveButton = button("Save", recorder() ?? document);
+		expect(saveButton).not.toBeNull();
+		saveButton?.focus();
+		expect((await press("Enter", { shift: true, code: "Enter" })).defaultPrevented).toBe(true);
+		expect((await press(" ", { shift: true, code: "Space" })).defaultPrevented).toBe(true);
+		expect(values).toEqual([]);
 		expectPreview(["Alt", "/"]);
 		await click("Save", recorder() ?? document);
 		await click("Change shortcut: Split Right");
@@ -2377,6 +2461,22 @@ describe("the files panel in the window", () => {
 
 		expect(event.defaultPrevented).toBe(false);
 		expect(panel()).toBeNull();
+	});
+
+	it("refreshes Files availability and its assigned chord after missing both changes", async () => {
+		const { hub } = await oneTerminal({ ui: { keybindings: { overrides: {}, diagnostic: null } } });
+		focusPane("P1");
+		expect((await press("E", { ctrl: true, shift: true })).defaultPrevented).toBe(false);
+		hub.drop();
+		hub.ui.experimental = { fileTransfer: true };
+		hub.ui.keybindings = { overrides: { "files.toggle": "alt+j" }, diagnostic: null };
+		await hub.reconnect();
+		await settle();
+		focusPane("P1");
+		expect((await press("E", { ctrl: true, shift: true })).defaultPrevented).toBe(false);
+		expect(panel()).toBeNull();
+		expect((await press("J", { alt: true, code: "KeyJ" })).defaultPrevented).toBe(true);
+		expect(panel()).not.toBeNull();
 	});
 
 	// The panes and the panel share the row under the tab bar; the panes keep their zone.

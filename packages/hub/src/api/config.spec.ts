@@ -579,6 +579,55 @@ describe("profile PATCH: the merged profile is checked before it is stored", () 
 describe("configurable application shortcuts", () => {
 	useHubServer();
 
+	it.each([
+		{
+			key: String.raw`"palette\u002eopen"`,
+			header: "[keybindings]\n",
+			tail: '\n[ui]\r\non_channel_dead = "readonly"',
+			eol: "\n",
+		},
+		{
+			key: '"keybindings"."palette.open"',
+			header: "",
+			tail: '[ui]\r\non_channel_dead = "readonly"\r\n',
+			eol: "\r\n",
+		},
+	])(
+		"keeps the neighboring comment and line endings when changing and resetting $key",
+		async ({ key, header, tail, eol }) => {
+			const file = join(configDir, "config.toml");
+			const note = `# Keep this note.${eol}`;
+			const save = (value: string | null) =>
+				server.inject({
+					method: "PUT",
+					url: "/api/config/keybindings",
+					payload: { id: "palette.open", value },
+				});
+			writeFileSync(file, `${header}${note}${key} = "ctrl+shift+j"${eol}${tail}`);
+			expect((await save("CTRL+SHIFT+Y")).statusCode).toBe(200);
+			expect(readConfigToml()).toBe(`${header}${note}${key} = "ctrl+shift+y"${eol}${tail}`);
+			expect((await save(null)).statusCode).toBe(200);
+			expect(readConfigToml()).toBe(`${header}${note}${tail}`);
+			expect((await server.inject({ url: "/api/config/ui" })).json().keybindings).toEqual({
+				overrides: {},
+				diagnostic: null,
+			});
+		},
+	);
+
+	it("resets the last shortcut in an inline table without removing its comments", async () => {
+		const before =
+			'# Keep these settings.\r\nkeybindings = { "palette.open" = "alt+j" } # Shortcut note\r\n';
+		writeFileSync(join(configDir, "config.toml"), before);
+		const response = await server.inject({
+			method: "PUT",
+			url: "/api/config/keybindings",
+			payload: { id: "palette.open", value: null },
+		});
+		expect(response.statusCode).toBe(200);
+		expect(readConfigToml()).toBe("# Keep these settings.\r\nkeybindings = {} # Shortcut note\r\n");
+	});
+
 	it("keeps staged edits inactive until a valid shortcut transaction and preserves comments on reset", async () => {
 		const read = async () => (await server.inject({ url: "/api/config/ui" })).json().keybindings;
 		const save = (id: string, value: string | null) =>
@@ -629,6 +678,8 @@ describe("configurable application shortcuts", () => {
 			diagnostic: null,
 		};
 		expect(await read()).toEqual(active);
+		expect(readConfigToml()).toContain('"tab.new" = "ctrl+shift+y"');
+		expect(readConfigToml()).toContain('"tab.next" = "none"');
 		const broken = "[keybindings\n# test-only secret";
 		writeFileSync(join(configDir, "config.toml"), broken);
 		const refused = await save("tab.next", "ctrl+alt+right");

@@ -171,7 +171,8 @@ function recordKey(event: KeyboardEvent): boolean {
 		closeRecorder();
 		return true;
 	}
-	if (noChord && ["Tab", "Enter", " "].includes(event.key)) return false;
+	if (noChord && event.key === "Tab") return false;
+	if (noChord && (event.key === "Enter" || event.key === " ")) return event.shiftKey;
 	const parsed = captureShortcut(event);
 	if (parsed === null) return false;
 	if (store.operations[current.id]?.kind === "pending") return true;

@@ -1944,20 +1944,22 @@ function isPtyFocused(): boolean {
  * Intercepts Ctrl+Shift+1..9 to spawn profile N (INV-13: only when PTY is NOT focused).
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
+	shortcutPresses.observeModifiers(event);
 	const dialog = topModalDialog();
 	const settingsOwnKeyboard = dialog?.classList.contains('settings-panel') === true;
 	const own = dialog?.getAttribute('data-own-shortcut') ?? null;
 	const inside = event.target instanceof Node && dialog?.contains(event.target);
 	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
-	const pane = focusedPane()?.leaf;
-	const candidates = matchingShortcuts(event, keyboardPlaceOf(event.target)).filter((match) =>
-		((match.id !== 'pane.splitRight' && match.id !== 'pane.splitDown') || pane?.node.type === 'terminal') &&
-		(isDefaultShortcut(match) || !filesSeparatorOwns(event)));
+	const matches = matchingShortcuts(event, keyboardPlaceOf(event.target));
+	const pane = matches.length > 0 ? focusedPane()?.leaf : undefined;
+	const candidates = matches.filter((match) =>
+		shortcutHasTarget(match.id, pane) && (isDefaultShortcut(match) || !filesSeparatorOwns(event)));
 	const allowed = candidates.filter(({ id }) =>
 		sshPortsHost.value === undefined && (dialog === null || runsInModalDialog(id, own) ||
 			(settingsOwnKeyboard && inside && (id === 'zone.next' || id === 'zone.previous'))));
 	const shortcut = allowed.length === 1 ? allowed[0] ?? null : null;
-	const blocked = allowed.length === 0 && candidates.length > 0;
+	const blocked = allowed.length === 0 && candidates.some((match) =>
+		portsOwnKeyboard || !inside || isDefaultShortcut(match));
 	const context = [dialog, event.target, layout.activeTab.value?.id, pane?.id];
 	if (event.repeat) {
 		const press = shortcutPresses.repeat(event, context, shortcut);
@@ -2150,9 +2152,9 @@ watch(shortcutsOverlay.isOpen, (open) => {
  * with them (#637).
  */
 function runAppAction(action: AppActionId): void {
-	const tabNumber = tabNumberOf(action);
-	if (tabNumber !== null) {
-		switchTab({ goTo: tabNumber });
+	const tabSwitch = shortcutTabSwitch(action);
+	if (tabSwitch !== null) {
+		switchTab(tabSwitch);
 		return;
 	}
 	const paneMove = paneMoveOf(action);
@@ -2175,12 +2177,6 @@ function runAppAction(action: AppActionId): void {
 			break;
 		case 'tab.new':
 			onNewTab();
-			break;
-		case 'tab.next':
-			switchTab('next');
-			break;
-		case 'tab.previous':
-			switchTab('previous');
 			break;
 		case 'pane.splitRight':
 			if (terminal !== null) onSplit(terminal, 'vertical');
@@ -2346,14 +2342,34 @@ function cycleFocusZone(step: 1 | -1): void {
 	if (next !== null) zoneEntry(next, step)?.focus();
 }
 
-/** Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+Alt+digit, among the tabs the bar shows. */
-function switchTab(target: TabSwitch): void {
-	const index = tabToSwitchTo(
+function shortcutTabSwitch(action: AppActionId): TabSwitch | null {
+	if (action === 'tab.next') return 'next';
+	if (action === 'tab.previous') return 'previous';
+	const tabNumber = tabNumberOf(action);
+	return tabNumber === null ? null : { goTo: tabNumber };
+}
+
+function shortcutHasTarget(action: AppActionId, pane: PaneLeaf | undefined): boolean {
+	if (action === 'pane.splitRight' || action === 'pane.splitDown') {
+		return pane?.node.type === 'terminal';
+	}
+	if (action === 'pane.close' || paneMoveOf(action) !== null) return pane !== undefined;
+	const tabSwitch = shortcutTabSwitch(action);
+	return tabSwitch === null || tabSwitchIndex(tabSwitch) !== null;
+}
+
+function tabSwitchIndex(target: TabSwitch): number | null {
+	return tabToSwitchTo(
 		target,
 		layout.tabs.value.map((tab) => tab.id),
 		layout.activeTabIndex.value,
 		layout.tabsInView(),
 	);
+}
+
+/** Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+Alt+digit, among the tabs the bar shows. */
+function switchTab(target: TabSwitch): void {
+	const index = tabSwitchIndex(target);
 	if (index === null) return;
 	layout.setActiveTab(index);
 	void nextTick(focusActivePane);

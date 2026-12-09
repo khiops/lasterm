@@ -10,6 +10,7 @@ interface Press {
 	invalidated: boolean;
 	context: readonly unknown[];
 	action: MatchedShortcut | null;
+	shiftForTypedKey: boolean;
 }
 
 const disposition = new WeakMap<KeyboardEvent, boolean>();
@@ -52,7 +53,8 @@ export class ShortcutPresses {
 		owned: boolean,
 		action: MatchedShortcut | null,
 	): void {
-		this.held.set(keyOf(event), { owned, context, action, invalidated: false });
+		const shiftForTypedKey = action?.chord.shiftAsTyped === true && event.shiftKey;
+		this.held.set(keyOf(event), { owned, context, action, shiftForTypedKey, invalidated: false });
 		disposition.set(event, owned);
 	}
 
@@ -78,6 +80,7 @@ export class ShortcutPresses {
 	}
 
 	phase(event: KeyboardEvent): boolean {
+		this.observeModifiers(event);
 		const key = keyOf(event);
 		const press = this.held.get(key);
 		const owned = press?.owned === true;
@@ -89,7 +92,7 @@ export class ShortcutPresses {
 					const chord = entry.action?.chord;
 					if (
 						chord &&
-						((chord.shift && !event.shiftKey) ||
+						(((chord.shift || entry.shiftForTypedKey) && !event.shiftKey) ||
 							(chord.alt && !event.altKey) ||
 							(chord.ctrl && !event.ctrlKey && !event.metaKey))
 					)
@@ -98,6 +101,12 @@ export class ShortcutPresses {
 			}
 		}
 		return owned;
+	}
+
+	observeModifiers(event: KeyboardEvent): void {
+		if (event.key === "AltGraph" || event.getModifierState?.("AltGraph") === true) {
+			this.contextChanged();
+		}
 	}
 
 	bindingsChanged(): void {

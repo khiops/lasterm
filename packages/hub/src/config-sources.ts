@@ -139,7 +139,7 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 			const text = strict
 				? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(candidate))
 				: readFileSync(candidate, "utf8");
-			const parsed = TOML.parse(text);
+			const parsed = TOML.parse(strict ? normalizeShortcutToml(text) : text);
 			return withoutSharedSocketPath(parsed);
 		} catch (error) {
 			if (strict) throw new Error(`Shared config is unavailable: ${describeConfigError(error)}`);
@@ -151,6 +151,11 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 		}
 	}
 	return {};
+}
+
+/** Present logical newlines to the TOML reader; the writer retains the original text. */
+export function normalizeShortcutToml(text: string): string {
+	return text.replace(/\r\n/g, "\n");
 }
 
 export function readSharedConfigForShortcuts(): TOML.JsonMap {

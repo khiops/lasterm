@@ -207,7 +207,7 @@ To edit `config.toml` directly, use quoted, case-sensitive action IDs. Missing I
 "tab.next" = "none"
 ```
 
-Use `ctrl` (Ctrl or Cmd) or `alt`, optionally with `shift`. Letters, comma and slash are matched by the character typed, and slash uses the Shift needed to type it. The digit row, arrows (`left`, `right`, `up`, `down`) and `=`, `-`, `\\` use physical keys. Function keys use `f1` through `f12`, and the other supported names are `tab` and `space`. Escape a backslash in a TOML double-quoted string. Fixed terminal, clipboard and navigation shortcuts remain reserved where they apply.
+Use `ctrl` (Ctrl or Cmd) or `alt`, optionally with `shift`. Letters, comma and slash are matched by the character typed, and slash uses the Shift needed to type it. The digit row, arrows (`left`, `right`, `up`, `down`) and `=`, `-`, `\` use physical keys. Function keys use `f1` through `f12`, and the other supported names are `tab` and `space`. In a double-quoted TOML value, write the one backslash as `\\`. Fixed terminal, clipboard and navigation shortcuts remain reserved where they apply.
 
 Manual edits take effect when the hub restarts or after the next successful shortcut save. Finish editing the file before saving from Settings. Reset removes the owned override. In Dev, Reset writes the compiled default into the Dev file when a shared Store value would otherwise change or disable that default. The Store file stays untouched.
 
@@ -394,7 +394,7 @@ dead_retention_hours = 48
 
 ## Notes
 
-- All keys use `snake_case` in TOML. TypeScript interfaces use `camelCase`. Conversion between the two happens automatically at codec boundaries.
+- Configuration keys use `snake_case` in TOML and `camelCase` in TypeScript. The codecs convert these names automatically. Entries inside `[keybindings]` use the exact quoted action IDs.
 - Layers 3–4 (host/channel profiles) only support `[terminal]` keys. UI sections such as `[tabs]`, `[search]`, `[appearance]`, and `[gc]` are global-only.
 - Setting a key to `null` in a profile JSON removes that key, causing resolution to fall back to the previous layer. Inside `env` it goes further: `null` on a variable removes the variable from the terminal's environment, whether an outer layer set it or the agent would have passed it on (`false` in `config.toml`).
 - The `[terminal].wallpaper` value is a filename, not a path. Files must be placed in `$XDG_CONFIG_HOME/lasterm/` (or the platform equivalent) and served by the hub.

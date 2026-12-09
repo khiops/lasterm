@@ -129,6 +129,7 @@ export const useSessionStore = defineStore("session", () => {
 				authenticated.value = false;
 				useKeybindingsStore().disconnected();
 				await _authenticate();
+				void useConfigStore().loadUiConfig();
 				// What this window was sending, the hub interrupted when the socket went: the same
 				// trees again join those uploads (#837).
 				useTransfersStore().rejoin();

@@ -144,13 +144,8 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 		} catch {
 			result = { kind: "unknown" };
 		}
-		if (generation !== connection) {
-			result = { kind: "unknown" };
-			operations.value[id] = result;
-			return result;
-		}
 		operations.value[id] = result;
-		if (result.kind === "unknown") {
+		if (result.kind === "unknown" && generation === connection) {
 			minimumRead = sequence + 1;
 			status.value = "unavailable";
 			void refresh();

@@ -186,6 +186,7 @@ export async function press(
 	mods: {
 		ctrl?: boolean;
 		alt?: boolean;
+		altGraph?: boolean;
 		shift?: boolean;
 		code?: string;
 		repeat?: boolean;
@@ -208,7 +209,12 @@ export async function press(
 	// happy-dom reports AltGr for any Alt; a browser reports it only for AltGr itself.
 	Object.defineProperty(event, "getModifierState", {
 		value: (name: string) =>
-			({ Alt: event.altKey, Control: event.ctrlKey, Shift: event.shiftKey })[name] ?? false,
+			({
+				Alt: event.altKey,
+				AltGraph: mods.altGraph === true,
+				Control: event.ctrlKey,
+				Shift: event.shiftKey,
+			})[name] ?? false,
 	});
 	(target ?? document.body).dispatchEvent(event);
 	await settle(4);

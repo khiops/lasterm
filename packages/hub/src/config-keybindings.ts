@@ -18,6 +18,7 @@ import { createOwnerOnlyDirectory } from "./auth.js";
 import {
 	configFilePath,
 	describeConfigError,
+	normalizeShortcutToml,
 	readSharedConfigForShortcuts,
 	readsSharedConfig,
 } from "./config-sources.js";
@@ -78,7 +79,7 @@ function readOwned(file: string): { text: string; mode: number | undefined } {
 
 function parseOwned(text: string): TOML.JsonMap {
 	try {
-		return TOML.parse(text);
+		return TOML.parse(normalizeShortcutToml(text));
 	} catch (error) {
 		throw new KeybindingError(409, `The hub config does not parse: ${describeConfigError(error)}.`);
 	}
@@ -134,23 +135,75 @@ export function loadKeybindings(configDir: string, previous: ShortcutSnapshot): 
 	}
 }
 
+/** The TOML editor uses LF. Keep the original bytes of lines outside its edit. */
+function restoreLineEndings(original: string, updated: string): string {
+	if (original === "" || (original.endsWith("\n") && !original.includes("\r\n"))) {
+		return updated;
+	}
+	const before = original.split(/(?<=\n)/);
+	const normalized = before.map(normalizeShortcutToml);
+	const after = updated.split(/(?<=\n)/);
+	// The editor may add a final newline to an otherwise untouched last line.
+	const last = after.length - 1;
+	if (
+		!original.endsWith("\n") &&
+		(after[last]?.replace(/\n$/, "") === normalized.at(-1) || before.length === after.length)
+	) {
+		after[last] = after[last]?.replace(/\n$/, "") ?? "";
+	}
+	let start = 0;
+	while (start < before.length && start < after.length && normalized[start] === after[start]) {
+		start++;
+	}
+	let oldEnd = before.length;
+	let newEnd = after.length;
+	while (oldEnd > start && newEnd > start && normalized[oldEnd - 1] === after[newEnd - 1]) {
+		oldEnd--;
+		newEnd--;
+	}
+	const nearbyEnding =
+		/\r?\n/.exec(before[start] ?? before[start - 1] ?? "")?.[0] ??
+		/\r?\n/.exec(original)?.[0] ??
+		"\n";
+	const changed = after.slice(start, newEnd).map((line, index) => {
+		const priorEnding =
+			start + index < oldEnd ? /\r?\n/.exec(before[start + index] ?? "")?.[0] : undefined;
+		return line.replace(/\n$/, priorEnding ?? nearbyEnding);
+	});
+	return [...before.slice(0, start), ...changed, ...before.slice(oldEnd)].join("");
+}
+
+// The editor resolves TOML keys, including escapes. The marker identifies the
+// selected value, so this expression only needs to recognize an assignment's extent.
+const TOML_KEY_PART = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
+const TOML_ASSIGNMENT = new RegExp(
+	String.raw`^([ \t]*)${TOML_KEY_PART}(?:[ \t]*\.[ \t]*${TOML_KEY_PART})*[ \t]*=[ \t]*"[^"]+"[ \t]*(#.*?)?(\n)?$`,
+);
+
 function setOwnedShortcut(text: string, id: AppActionId, value: string | null): string {
 	const path = `keybindings."${id}"`;
-	if (value !== null) return edit(text, path, value);
+	const normalized = normalizeShortcutToml(text);
+	if (value !== null) return restoreLineEndings(text, edit(normalized, path, value));
 
-	// The editor assigns leading standalone comments to the entry. Replace its
-	// value first to locate its line, then remove the assignment without its comments.
+	// Removing a standalone entry through the editor also removes its leading comment.
 	const marker = randomUUID();
-	const marked = edit(text, path, marker);
+	const marked = edit(normalized, path, marker);
 	const lines = marked.split(/(?<=\n)/);
 	const index = lines.findIndex((line) => line.includes(`"${marker}"`));
 	const line = lines[index];
-	const assignment =
-		/^([ \t]*(?:keybindings\s*\.\s*)?["'][\w.]+["']\s*=\s*)"[^"]+"[ \t]*(#.*?)?(\r?\n)?$/;
-	const single = line === undefined ? null : assignment.exec(line);
-	if (!single) return edit(text, path, undefined);
-	lines[index] = single[2] ? `${single[2]}${single[3] ?? ""}` : "";
-	return lines.join("");
+	const assignment = line === undefined ? null : TOML_ASSIGNMENT.exec(line);
+	if (assignment) {
+		lines[index] = assignment[2] ? `${assignment[1]}${assignment[2]}${assignment[3] ?? ""}` : "";
+		return restoreLineEndings(text, lines.join(""));
+	}
+	// Inline tables can only have a comment on the enclosing assignment.
+	if (line?.slice(0, line.indexOf(marker)).includes("{") && line.includes("}")) {
+		return restoreLineEndings(text, edit(normalized, path, undefined));
+	}
+	throw new KeybindingError(
+		409,
+		"Could not locate the shortcut entry without changing neighboring text.",
+	);
 }
 
 export function writeKeybinding(

@@ -3295,14 +3295,16 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 					h.sm.handleAttach(h.window.id, channelId, performance.now() + 1_000),
 				).resolves.toBe(true);
 				expect(h.remote.attaches).toEqual([channelId]);
-				expect(h.heard.slice(beforeUnanswered)).toContainEqual(
+				const unanswered = h.heard
+					.slice(beforeUnanswered)
+					.filter((message) => message.type === "ATTACH_OK" && message.channelId === channelId);
+				expect(unanswered).toEqual([
 					expect.objectContaining({
-						type: "ATTACH_OK",
-						channelId,
 						cached: true,
 						snapshot: savedScreen,
+						tail: [Uint8Array.from(Buffer.from(savedTail))],
 					}),
-				);
+				]);
 				const beforeAttach = h.heard.length;
 				let releaseReply: (() => void) | undefined;
 				h.remote.answerHeldAttach = true;

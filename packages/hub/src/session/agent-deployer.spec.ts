@@ -2220,11 +2220,12 @@ function builtWindowsAgent(): string | null {
 /**
  * This environment, with `profile` as USERPROFILE, which LocalAppData follows,
  * and a PATH of Windows' own folders, where no lasterm-agent is.
+ * The simulated host is x64 to match the cached Windows agent in these tests.
  */
 function windowsProfileEnv(profile: string): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
 	for (const [name, value] of Object.entries(process.env)) {
-		if (!/^(path|userprofile)$/i.test(name)) env[name] = value;
+		if (!/^(path|userprofile|processor_architecture)$/i.test(name)) env[name] = value;
 	}
 	const root = process.env.SystemRoot ?? "C:\\Windows";
 	env.Path = [
@@ -2233,6 +2234,7 @@ function windowsProfileEnv(profile: string): NodeJS.ProcessEnv {
 		join(root, "System32", "WindowsPowerShell", "v1.0"),
 	].join(";");
 	env.USERPROFILE = profile;
+	env.PROCESSOR_ARCHITECTURE = "AMD64";
 	return env;
 }
 
@@ -2327,9 +2329,7 @@ describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () 
 
 			const read = await readRemoteSystem(client);
 
-			expect(read?.parsed?.os).toBe("windows");
-			expect(["x64", "arm64"]).toContain(read?.parsed?.arch);
-			expect(read?.system).toMatch(/^Windows (AMD64|ARM64)$/);
+			expect(read).toEqual({ system: "Windows AMD64", parsed: { os: "windows", arch: "x64" } });
 		},
 	);
 
@@ -2565,12 +2565,9 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 		"detects Windows architecture through a real %s with startup output",
 		{ timeout: 120_000 },
 		async (shell) => {
-			const client = localWindowsClient(
-				shell,
-				{ ...windowsProfileEnv(cacheDir), PROCESSOR_ARCHITECTURE: "AMD64" },
-				undefined,
-				{ sleepMs: 0 },
-			);
+			const client = localWindowsClient(shell, windowsProfileEnv(cacheDir), undefined, {
+				sleepMs: 0,
+			});
 			expect(await readRemoteSystem(client)).toEqual({
 				system: "Windows AMD64",
 				parsed: { os: "windows", arch: "x64" },
@@ -2591,8 +2588,7 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 
 			const read = await readRemoteSystem(client, 4_000);
 
-			expect(read?.parsed?.os).toBe("windows");
-			expect(read?.system).toMatch(/^Windows (AMD64|ARM64)$/);
+			expect(read).toEqual({ system: "Windows AMD64", parsed: { os: "windows", arch: "x64" } });
 			expect(shellStartAllowance(client)).toBeGreaterThanOrEqual(5_000);
 		},
 	);

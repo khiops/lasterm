@@ -5,8 +5,10 @@
  * shows whenever the keyboard is on either.
  */
 import { BUNDLED_THEMES } from "@lasterm/shared";
+import { createPinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type App, createApp, h } from "vue";
+import { type App, createApp, h, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import ThemeCard from "./ThemeCard.vue";
 
 const THEME = Object.values(BUNDLED_THEMES)[0]!;
@@ -27,11 +29,13 @@ function mountCard(props: { isActive: boolean; isCustom?: boolean }) {
 		onSelect: vi.fn(),
 		onEdit: vi.fn(),
 	};
+	const pinia = createPinia();
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp({ render: () => h(ThemeCard, { theme: THEME, ...props, ...handlers }) });
+	app.use(pinia);
 	app.mount(root);
-	return handlers;
+	return { ...handlers, language: useDisplayLanguageStore(pinia) };
 }
 
 const card = (): HTMLButtonElement => root.querySelector(".theme-card") as HTMLButtonElement;
@@ -43,6 +47,23 @@ describe("ThemeCard", () => {
 		expect(card().querySelector("button")).toBeNull();
 		expect(edit()?.parentElement).toBe(card().parentElement);
 		expect(edit()?.getAttribute("aria-label")).toBe(`Edit ${THEME.name}`);
+	});
+
+	it("localizes the edit control while keeping the theme name and its selection", async () => {
+		const { language, onEdit, onSelect } = mountCard({ isActive: true, isCustom: true });
+		try {
+			await language.choose("fr");
+			await nextTick();
+			expect(card().title).toBe(THEME.name);
+			expect(card().getAttribute("aria-pressed")).toBe("true");
+			expect(edit()?.title).toBe("Modifier le thème");
+			expect(edit()?.getAttribute("aria-label")).toBe(`Modifier ${THEME.name}`);
+			edit()?.click();
+			expect(onEdit).toHaveBeenCalledExactlyOnceWith(THEME);
+			expect(onSelect).not.toHaveBeenCalled();
+		} finally {
+			await language.choose("system");
+		}
 	});
 
 	it("says whether it is the theme in use", () => {

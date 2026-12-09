@@ -4,6 +4,7 @@
  * (SshKeyCard.spec.ts checks its text). The card is drawn with its own rules,
  * over theme variables set to colours of the test's own.
  */
+import { createPinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp, h } from "vue";
 import SshKeyCard from "./SshKeyCard.vue";
@@ -35,6 +36,7 @@ function badge(algorithm: string): CSSStyleDeclaration {
 		render: () =>
 			h(SshKeyCard, { entry: { name: "id_test", type: "key", algorithm }, selected: false }),
 	});
+	app.use(createPinia());
 	app.mount(root);
 	const found = [...root.querySelectorAll(".key-card-badge")].find(
 		(el) => el.textContent === algorithm,

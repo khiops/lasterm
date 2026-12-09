@@ -25,23 +25,21 @@
 						</svg>
 					</span>
 					<h3 id="abv-title" class="abv-title" :class="{ 'abv-title--mismatch': changed }">
-						{{ changed ? 'Remote Agent Changed' : 'Verify Remote Agent' }}
+						{{ t(changed ? agentVerification.changed : agentVerification.verify) }}
 					</h3>
 				</div>
 
 				<p class="abv-hostname">{{ prompt.hostname }}</p>
 
 				<p class="abv-body">
-					<template v-if="prompt.previousSha256">
-						The agent binary on <strong>{{ prompt.hostname }}</strong> has changed since the preceding approval.
-					</template>
-					<template v-else-if="!prompt.mismatch">
-						An agent binary was found on <strong>{{ prompt.hostname }}</strong> at
-						<code class="abv-path">{{ prompt.remotePath }}</code>, but its identity cannot be verified.
-					</template>
-					<template v-else>
-						The agent binary on <strong>{{ prompt.hostname }}</strong> has changed since it was last verified.
-					</template>
+					<InlineMessage :value="prompt.previousSha256
+						? agentVerification.changedSinceApproval
+						: prompt.mismatch
+							? agentVerification.changedSinceVerification
+							: agentVerification.unverified">
+						<template #host><strong>{{ prompt.hostname }}</strong></template>
+						<template #path><code class="abv-path">{{ prompt.remotePath }}</code></template>
+					</InlineMessage>
 				</p>
 
 				<div class="abv-badge-row">
@@ -50,23 +48,23 @@
 
 				<template v-if="prompt.previousSha256 || (prompt.mismatch && prompt.pinnedSha256)">
 					<div class="abv-hash-block">
-						<span class="abv-hash-label">{{ prompt.previousSha256 ? 'Previous approval' : 'Previous' }}</span>
+						<span class="abv-hash-label">{{ t(prompt.previousSha256 ? agentVerification.previousApproval : agentVerification.previous) }}</span>
 						<button
 							class="abv-hash-value abv-hash-old"
 							type="button"
-							:title="copiedOld ? 'Copied!' : 'Click to copy'"
+							:title="t(copiedOld ? dialogActions.copied : dialogActions.copy)"
 							@click="copyOld"
 						>{{ prompt.previousSha256 ?? prompt.pinnedSha256 }}</button>
 					</div>
 				</template>
 
 				<div class="abv-hash-block">
-					<span class="abv-hash-label">{{ changed ? 'Current' : 'SHA256' }}</span>
+					<span class="abv-hash-label">{{ changed ? t(agentVerification.current) : 'SHA256' }}</span>
 					<button
 						class="abv-hash-value"
 						:class="{ 'abv-hash-new': changed }"
 						type="button"
-						:title="copiedNew ? 'Copied!' : 'Click to copy'"
+						:title="t(copiedNew ? dialogActions.copied : dialogActions.copy)"
 						@click="copyNew"
 					>{{ prompt.remoteSha256 }}</button>
 				</div>
@@ -76,17 +74,17 @@
 						class="abv-btn abv-reject"
 						:data-prompt-id="prompt.promptId"
 						@click="handleReject"
-					>Reject</button>
+					>{{ t(dialogActions.reject) }}</button>
 					<button
 						class="abv-btn abv-trust-once"
 						:data-prompt-id="prompt.promptId"
 						@click="handleTrustOnce"
-					>Trust Once</button>
+					>{{ t(dialogActions.trustOnce) }}</button>
 					<button
 						class="abv-btn abv-accept"
 						:data-prompt-id="prompt.promptId"
 						@click="handleAccept"
-					>Trust Permanently</button>
+					>{{ t(dialogActions.trustPermanently) }}</button>
 				</div>
 			</div>
 		</div>
@@ -95,14 +93,22 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { agentVerification, dialogActions } from "../i18n/dialog-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useAgentVerifyStore } from "../stores/agent-verify.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import InlineMessage from "./InlineMessage.vue";
 
 const props = defineProps<{
 	/** Where the keyboard goes on close when what had it before is gone. */
 	fallbackFocus?: () => HTMLElement | null;
 }>();
 const store = useAgentVerifyStore();
+const language = useDisplayLanguageStore();
+function t(value: LocalizedMessage): string {
+	return message(language.locale, value);
+}
 const prompt = computed(() => store.currentPrompt);
 const changed = computed(() => prompt.value?.mismatch === true || prompt.value?.previousSha256 !== undefined);
 const dialogEl = ref<HTMLElement | null>(null);

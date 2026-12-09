@@ -14,7 +14,7 @@
 				@keydown.stop="onKeydown"
 			>
 				<h3 id="apd-title" class="apd-title">{{ dialogTitle }}</h3>
-				<p class="apd-message">{{ prompt.message }}</p>
+				<p class="apd-message">{{ promptMessage }}</p>
 
 				<input
 					ref="inputRef"
@@ -36,7 +36,7 @@
 						type="checkbox"
 						class="apd-remember-checkbox"
 					/>
-					<span>Remember for this session</span>
+					<span>{{ t(authDialogMessages.remember) }}</span>
 				</label>
 
 				<div class="apd-actions">
@@ -44,12 +44,12 @@
 						class="apd-btn apd-cancel"
 						:data-prompt-id="prompt.promptId"
 						@click="handleCancel"
-					>Cancel</button>
+					>{{ t(dialogActions.cancel) }}</button>
 					<button
 						class="apd-btn apd-submit"
 						:data-prompt-id="prompt.promptId"
 						@click="handleSubmit"
-					>Submit</button>
+					>{{ t(dialogActions.submit) }}</button>
 				</div>
 			</div>
 		</div>
@@ -59,12 +59,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
-import { useAuthPromptStore } from "../stores/auth-prompt.js";
+import { authDialogMessages, dialogActions } from "../i18n/dialog-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { type AuthPromptRequest, useAuthPromptStore } from "../stores/auth-prompt.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { topModalDialog } from "../utils/focusable.js";
 
 const props = defineProps<{ fallbackFocus?: () => HTMLElement | null }>();
 const authPromptStore = useAuthPromptStore();
+const language = useDisplayLanguageStore();
 const prompt = computed(() => authPromptStore.currentPrompt);
+
+function t(value: LocalizedMessage): string {
+	return message(language.locale, value);
+}
 
 const inputValue = ref("");
 const root = ref<HTMLElement | null>(null);
@@ -73,23 +81,43 @@ const inputRef = ref<HTMLInputElement | null>(null);
 const dialogTitle = computed(() => {
 	switch (prompt.value?.promptType) {
 		case "passphrase":
-			return "SSH Key Passphrase";
+			return t(authDialogMessages.passphraseTitle);
 		case "elevation":
-			return "Elevation Required";
+			return t(authDialogMessages.elevationTitle);
 		default:
-			return "SSH Password";
+			return t(authDialogMessages.passwordTitle);
 	}
 });
 
 const inputPlaceholder = computed(() => {
 	switch (prompt.value?.promptType) {
 		case "passphrase":
-			return "Enter key passphrase…";
+			return t(authDialogMessages.passphrasePlaceholder);
 		case "elevation":
-			return "Enter your password…";
+			return t(authDialogMessages.elevationPlaceholder);
 		default:
-			return "Enter SSH password…";
+			return t(authDialogMessages.passwordPlaceholder);
 	}
+});
+
+// Current hubs send an application message and its target in a single string.
+// Only known messages for the given prompt type are translated.
+const promptTemplates = {
+	passphrase: [authDialogMessages.passphraseFor, authDialogMessages.wrongPassphrase],
+	password: [authDialogMessages.passwordFor, authDialogMessages.wrongPassword],
+	elevation: [authDialogMessages.elevationFor],
+} satisfies Record<AuthPromptRequest["promptType"], readonly LocalizedMessage[]>;
+
+const promptMessage = computed(() => {
+	const current = prompt.value;
+	if (!current) return "";
+	for (const template of promptTemplates[current.promptType]) {
+		const [prefix = "", suffix = ""] = template[0].split("{target}");
+		if (!current.message.startsWith(prefix) || !current.message.endsWith(suffix)) continue;
+		const target = current.message.slice(prefix.length, current.message.length - suffix.length);
+		if (target) return message(language.locale, template, { target });
+	}
+	return current.message;
 });
 
 watch(prompt, () => {

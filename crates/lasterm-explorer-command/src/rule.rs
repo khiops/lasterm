@@ -8,9 +8,6 @@
 /// shell there, so a longer folder could never open.
 pub const MAX_FOLDER_UNITS: usize = 258;
 
-/// `LANG_FRENCH`, the primary language of every French LANGID.
-const LANG_FRENCH: u16 = 0x0C;
-
 /// `SFGAO_FILESYSTEM`: the item is part of the file system.
 pub const SFGAO_FILESYSTEM: u32 = 0x4000_0000;
 /// `SFGAO_FOLDER`: the item can hold items.
@@ -42,10 +39,34 @@ pub fn lexically_acceptable(path: &str) -> bool {
 
 /// The entry's label for a Windows display language (a LANGID).
 pub fn title_for_language(langid: u16) -> &'static str {
-    if langid & 0x3ff == LANG_FRENCH {
-        "Ouvrir dans lasterm"
-    } else {
-        "Open in lasterm"
+    // See MS-LCID Appendix A for the language and sublanguage identifiers.
+    // Chinese needs its regional or script identifier; matching its primary
+    // language alone would return Simplified Chinese for Traditional Chinese.
+    let locale = match langid {
+        0x0004 | 0x0804 | 0x1004 | 0x7804 => "zh-Hans",
+        _ => match langid & 0x03ff {
+            0x07 => "de",
+            0x0a => "es",
+            0x0c => "fr",
+            0x11 => "ja",
+            0x16 => "pt-BR",
+            _ => "en-US",
+        },
+    };
+    title_for_locale(locale).unwrap_or("Open in lasterm")
+}
+
+/// The entry's translated label for a locale in the shared product inventory.
+pub fn title_for_locale(locale: &str) -> Option<&'static str> {
+    match locale {
+        "en-US" => Some("Open in lasterm"),
+        "fr" => Some("Ouvrir dans lasterm"),
+        "es" => Some("Abrir en lasterm"),
+        "de" => Some("In lasterm öffnen"),
+        "pt-BR" => Some("Abrir no lasterm"),
+        "ja" => Some("lasterm で開く"),
+        "zh-Hans" => Some("在 lasterm 中打开"),
+        _ => None,
     }
 }
 
@@ -113,7 +134,20 @@ mod tests {
         assert_eq!(title_for_language(0x040C), "Ouvrir dans lasterm");
         assert_eq!(title_for_language(0x0C0C), "Ouvrir dans lasterm");
         assert_eq!(title_for_language(0x0409), "Open in lasterm");
-        assert_eq!(title_for_language(0x0407), "Open in lasterm");
+        assert_eq!(title_for_language(0x0407), "In lasterm öffnen");
+        assert_eq!(title_for_language(0x0807), "In lasterm öffnen");
+        assert_eq!(title_for_language(0x0c0a), "Abrir en lasterm");
+        assert_eq!(title_for_language(0x0416), "Abrir no lasterm");
+        assert_eq!(title_for_language(0x0816), "Abrir no lasterm");
+        assert_eq!(title_for_language(0x0411), "lasterm で開く");
+        assert_eq!(title_for_language(0x0004), "在 lasterm 中打开");
+        assert_eq!(title_for_language(0x0804), "在 lasterm 中打开");
+        assert_eq!(title_for_language(0x1004), "在 lasterm 中打开");
+        assert_eq!(title_for_language(0x7804), "在 lasterm 中打开");
+        assert_eq!(title_for_language(0x0404), "Open in lasterm");
+        assert_eq!(title_for_language(0x0c04), "Open in lasterm");
+        assert_eq!(title_for_language(0x7c04), "Open in lasterm");
+        assert_eq!(title_for_language(0x0410), "Open in lasterm");
     }
 
     #[test]

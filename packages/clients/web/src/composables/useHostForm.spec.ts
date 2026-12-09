@@ -1,4 +1,5 @@
 import type { Host } from "@lasterm/shared";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { iconFields, proxyFields, useHostForm } from "./useHostForm.js";
@@ -36,6 +37,13 @@ vi.mock("../stores/auth.js", () => ({
 vi.mock("../stores/session.js", () => ({
 	useSessionStore: () => ({ wsClient: testWsClient }),
 }));
+
+beforeEach(() => {
+	setActivePinia(createPinia());
+});
+afterEach(() => {
+	setActivePinia(undefined);
+});
 
 describe("useHostForm", () => {
 	beforeEach(() => {

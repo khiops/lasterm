@@ -206,6 +206,8 @@ The chords themselves are not configurable yet (#632); Ctrl+/ lists them all.
 
 ### [appearance] — Theme and Visual
 
+**Display language** is under **Settings › Global › Appearance**. **System** follows the Windows display languages in the desktop app and the browser's preferred languages in a browser tab. Selecting a language applies it in the current window without reloading. The desktop saves its choice in its local profile. A browser saves its choice for that browser profile and Lasterm address, and other open tabs pick it up when they reload. Output from terminals and names supplied by the hub or the user stay in their original form.
+
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | theme | string | `"catppuccin-mocha"` | UI theme name |

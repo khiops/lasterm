@@ -3,20 +3,23 @@
 	<span class="key-hints">
 		<span v-for="hint in hints" :key="keyHintText([hint])" class="key-hint">
 			<template v-for="(cap, index) in hint.keys" :key="cap">
-				<template v-if="index > 0"> or </template>
+				<template v-if="index > 0">{{ ` ${message(locale, shortcutMessages.or)} ` }}</template>
 				<kbd>{{ cap }}</kbd>
 			</template>
-			{{ hint.does }}
+			{{ localizedHintDescription(locale, hint.does) }}
 		</span>
 	</span>
 </template>
 
 <script setup lang="ts">
-import { type KeyHint, keyHintText } from "../utils/key-hints.js";
+import { message } from "../i18n/messages.js";
+import { shortcutMessages } from "../i18n/shortcut-messages.js";
+import { type KeyHint, keyHintText, localizedHintDescription } from "../utils/key-hints.js";
 
-defineProps<{
+withDefaults(defineProps<{
 	hints: readonly KeyHint[];
-}>();
+	locale?: string;
+}>(), { locale: "en-US" });
 </script>
 
 <style scoped>

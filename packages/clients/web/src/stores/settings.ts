@@ -1,10 +1,13 @@
 import type { CascadeResponse, ElevationConfig } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { message } from "../i18n/messages.js";
+import { settingsRuntimeMessages } from "../i18n/settings-runtime-messages.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { useAuthStore } from "./auth.js";
 import { useConfigStore } from "./config.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useToastStore } from "./toast.js";
 
 export type Scope = "global" | "host" | "channel";
@@ -378,10 +381,16 @@ export const useSettingsStore = defineStore("settings", () => {
 					// Keep optimistic value — mark as dirty instead of rolling back
 					console.error("Failed to save setting:", err);
 					dirty.value = new Set([...dirty.value, debounceKey]);
-					const message = err instanceof Error ? err.message : "Failed to save setting";
-					lastError.value = message;
+					const detail = err instanceof Error ? err.message : null;
+					lastError.value = detail ?? "Failed to save setting";
 					const toastStore = useToastStore();
-					toastStore.show("error", `Setting save failed: ${message}`);
+					const locale = useDisplayLanguageStore().locale;
+					toastStore.show(
+						"error",
+						detail === null
+							? message(locale, settingsRuntimeMessages.settingSaveUnknown)
+							: message(locale, settingsRuntimeMessages.settingSave, { detail }),
+					);
 				}
 			}, 500),
 		);

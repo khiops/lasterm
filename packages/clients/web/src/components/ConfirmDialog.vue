@@ -16,20 +16,20 @@
 				<div v-if="showRemember" class="confirm-remember">
 					<label class="confirm-remember-label">
 						<input type="checkbox" v-model="rememberHost" />
-						Remember for this host
+						{{ t(copy.rememberHost) }}
 					</label>
 					<label class="confirm-remember-label">
 						<input type="checkbox" v-model="rememberGlobal" />
-						Remember globally
+						{{ t(copy.rememberGlobal) }}
 					</label>
 				</div>
 
 				<div class="confirm-actions">
 					<button class="btn btn-secondary confirm-cancel" type="button" @click="$emit('cancel')">
-						{{ cancelLabel }}
+						{{ cancelLabel ?? t(dialogActions.cancel) }}
 					</button>
 				<button class="btn" :class="primary ? 'btn-primary' : 'btn-danger'" type="button" @click="onConfirm">
-						{{ confirmLabel }}
+						{{ confirmLabel ?? t(copy.confirm) }}
 					</button>
 				</div>
 			</div>
@@ -40,6 +40,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { confirmationMessages as copy } from "../i18n/confirmation-messages.js";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { type LocalizedMessage, message as localize } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const props = withDefaults(
 	defineProps<{
@@ -54,8 +58,6 @@ const props = withDefaults(
 		fallbackFocus?: () => HTMLElement | null;
 	}>(),
 	{
-		confirmLabel: "Confirm",
-		cancelLabel: "Cancel",
 		showRemember: false,
 	},
 );
@@ -64,6 +66,9 @@ const emit = defineEmits<{
 	confirm: [remember: { host: boolean; global: boolean }];
 	cancel: [];
 }>();
+
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage) => localize(language.locale, key);
 
 // A modal alertdialog (#1189): the keyboard goes onto Cancel, the harmless answer; Esc cancels;
 // Tab stays inside; and the keyboard goes back to where it was, or to `fallbackFocus` when that is

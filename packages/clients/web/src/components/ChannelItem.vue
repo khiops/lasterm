@@ -23,17 +23,17 @@
 			@blur="commitRename"
 		/>
 		<span v-else class="channel-item__label" @dblclick="startRename">{{ displayLabel }}</span>
-		<span v-if="channel.isWelcome" class="channel-item__welcome-star" title="Welcome Tab">&#x2605;</span>
+		<span v-if="channel.isWelcome" class="channel-item__welcome-star" :title="t('welcomeTab')">&#x2605;</span>
 		<span
 			v-if="hasActivity && !isSelected"
 			class="channel-item__activity-dot"
-			aria-label="New activity"
+			:aria-label="t('newActivity')"
 		></span>
 		<span
 			v-if="bellCount > 0"
 			class="channel-item__bell-badge"
-		>{{ bellCount }}</span>
-		<span v-if="isUnread" class="channel-item__unread" aria-label="Unread output"></span>
+		>{{ formatCount(language.formatLocale, bellCount) }}</span>
+		<span v-if="isUnread" class="channel-item__unread" :aria-label="t('unread')"></span>
 	</div>
 
 	<!-- Context menu -->
@@ -45,15 +45,15 @@
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
 			@click.stop
 		>
-			<button class="channel-context-menu__item" @click="onAction('openNewTab')">Open in New Tab</button>
-			<button class="channel-context-menu__item" @click="onAction('openCurrentTab')">Open in Current Tab</button>
+			<button class="channel-context-menu__item" @click="onAction('openNewTab')">{{ t('openNewTab') }}</button>
+			<button class="channel-context-menu__item" @click="onAction('openCurrentTab')">{{ t('openCurrentTab') }}</button>
 
 			<div class="channel-context-menu__sep"></div>
 
-			<button class="channel-context-menu__item" @click="onAction('rename')">Rename</button>
-			<button v-if="!isSavedOutput" class="channel-context-menu__item" @click="onAction('configureCommand')">Configure Command</button>
+			<button class="channel-context-menu__item" @click="onAction('rename')">{{ t('rename') }}</button>
+			<button v-if="!isSavedOutput" class="channel-context-menu__item" @click="onAction('configureCommand')">{{ t('configureCommand') }}</button>
 			<button class="channel-context-menu__item" @click="onAction('setWelcome')">
-				{{ channel.isWelcome ? "Unset Welcome Tab" : "Set as Welcome Tab" }}
+				{{ t(channel.isWelcome ? 'unsetWelcome' : 'setWelcome') }}
 			</button>
 
 			<div v-if="channel.status === 'dead' && !isSavedOutput" class="channel-context-menu__sep"></div>
@@ -61,11 +61,11 @@
 				v-if="channel.status === 'dead' && !isSavedOutput"
 				class="channel-context-menu__item"
 				@click="onAction('restart')"
-			>Restart</button>
+			>{{ t('restart') }}</button>
 
 			<div v-if="availableGroups.length > 0 || channel.groupId != null" class="channel-context-menu__sep"></div>
 			<button v-if="channel.groupId != null" class="channel-context-menu__item" @click="onMoveToGroup(null)">
-				Move to General
+				{{ t('removeFromGroup') }}
 			</button>
 			<button
 				v-for="group in availableGroups"
@@ -73,7 +73,7 @@
 				class="channel-context-menu__item"
 				@click="onMoveToGroup(group.id)"
 			>
-				Move to {{ group.name }}
+				{{ t('moveToGroup', { name: group.name }) }}
 			</button>
 
 			<div class="channel-context-menu__sep"></div>
@@ -81,21 +81,23 @@
 				v-if="channel.status !== 'dead'"
 				class="channel-context-menu__item channel-context-menu__item--danger"
 				@click="onAction('destroy')"
-			>Kill Terminal</button>
+			>{{ t('killTerminal') }}</button>
 			<button
 				v-if="channel.status === 'dead'"
 				class="channel-context-menu__item channel-context-menu__item--danger"
 				@click="onAction('delete')"
-			>Delete</button>
+			>{{ t('deleteTerminal') }}</button>
 		</div>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
 import type { Channel, ChannelGroup } from "@lasterm/shared";
 import { useRename } from "../composables/useRename.js";
+import { formatCount, message } from "../i18n/messages.js";
+import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useNotificationStore } from "../stores/notifications.js";
 
 const props = defineProps<{
@@ -124,13 +126,18 @@ const emit = defineEmits<{
 }>();
 
 const notificationStore = useNotificationStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof terminalNavigationMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, terminalNavigationMessages[key], parameters);
+}
 
 const isSavedOutput = computed(() => props.channel.endReason === "ssh_daemon_detached");
 const bellCount = computed(() => notificationStore.bellCounts.get(props.channel.id) ?? 0);
 const hasActivity = computed(() => notificationStore.activityDots.get(props.channel.id) ?? false);
 
 const displayLabel = computed(
-	() => props.channel.displayTitle ?? DEFAULT_CHANNEL_NAME,
+	() => props.channel.displayTitle ?? t("terminal"),
 );
 
 // -------------------------------------------------------------------------

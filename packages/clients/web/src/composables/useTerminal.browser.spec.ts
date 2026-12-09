@@ -548,6 +548,7 @@ describe("a paste of several lines asks first (#1015)", () => {
 			send: () => {},
 			connected: () => true,
 			canSend: () => true,
+			display: () => ({ locale: "en-US", formatLocale: "en-US" }),
 			toast: { show: () => 0, update: () => {}, dismiss: () => {} },
 			sendInput: () => {},
 		});

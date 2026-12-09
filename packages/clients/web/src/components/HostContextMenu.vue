@@ -9,13 +9,13 @@
 		>
 			<template v-if="host?.type === 'local'">
 				<button class="ctx-item" @click="onEdit">
-					Edit Name / Icon
+					{{ copyLanguage(hostContextMessages.editIdentity) }}
 				</button>
 			</template>
 
 			<template v-else-if="host">
 				<button v-if="canStopAgent" class="ctx-item" data-action="stop-agent" @click="onStopAgent">
-					Stop keeping an agent here
+					{{ copyLanguage(hostContextMessages.stopDaemon) }}
 				</button>
 				<!-- What can be done with its connection, as it stands (#648). -->
 				<button
@@ -24,7 +24,7 @@
 					data-action="connect"
 					@click="onConnect"
 				>
-					Connect
+					{{ copyLanguage(hostContextMessages.connect) }}
 				</button>
 				<button
 					v-if="canReconnect"
@@ -32,7 +32,7 @@
 					data-action="reconnect"
 					@click="onReconnect"
 				>
-					Reconnect
+					{{ copyLanguage(hostContextMessages.reconnect) }}
 				</button>
 				<button
 					v-if="status === 'live'"
@@ -40,7 +40,7 @@
 					data-action="disconnect"
 					@click="onDisconnect"
 				>
-					Disconnect
+					{{ copyLanguage(hostContextMessages.disconnect) }}
 				</button>
 				<!-- An agent a hub left there, reached and kept without starting one (#701). -->
 				<button
@@ -49,7 +49,7 @@
 					data-action="keep-agent"
 					@click="onKeepAgent"
 				>
-					Keep the agent left here and connect
+					{{ copyLanguage(hostContextMessages.keepDaemon) }}
 				</button>
 				<!-- An agent from before an update, kept because it holds terminals (#1185). -->
 				<button
@@ -58,15 +58,15 @@
 					data-action="replace-agent"
 					@click="onReplaceAgent"
 				>
-					Update agent…
+					{{ copyLanguage(hostContextMessages.updateAgent) }}
 				</button>
 
 				<div class="ctx-sep" />
 
-				<button class="ctx-item" @click="onEdit">Edit Host</button>
-				<button class="ctx-item" data-ssh-ports @click="onSshPorts">SSH Ports…</button>
+				<button class="ctx-item" @click="onEdit">{{ copyLanguage(hostContextMessages.editHost) }}</button>
+				<button class="ctx-item" data-ssh-ports @click="onSshPorts">{{ copyLanguage(hostContextMessages.ports) }}</button>
 				<button class="ctx-item" @click="onDuplicate">
-					Duplicate
+					{{ copyLanguage(hostContextMessages.duplicate) }}
 				</button>
 
 				<div class="ctx-sep" />
@@ -76,7 +76,7 @@
 					@mouseenter="showGroupSubmenu = true"
 					@mouseleave="showGroupSubmenu = false"
 				>
-					Move to Group
+					{{ copyLanguage(hostContextMessages.moveToGroup) }}
 					<span class="submenu-arrow">&#x25B8;</span>
 					<div
 						v-if="showGroupSubmenu"
@@ -88,7 +88,7 @@
 							:class="{ active: !host.hostGroupId }"
 							@click="moveToGroup(null)"
 						>
-							Ungrouped
+							{{ copyLanguage(hostContextMessages.ungrouped) }}
 						</button>
 						<button
 							v-for="g in groups"
@@ -101,7 +101,7 @@
 						</button>
 						<div class="ctx-sep" />
 						<button class="ctx-item" @click="onNewGroup">
-							+ New group
+							{{ copyLanguage(hostContextMessages.newGroup) }}
 						</button>
 					</div>
 				</div>
@@ -109,7 +109,7 @@
 				<div class="ctx-sep" />
 
 				<button class="ctx-item ctx-item--danger" @click="onDelete">
-					Delete
+					{{ copyLanguage(hostContextMessages.delete) }}
 				</button>
 			</template>
 		</div>
@@ -117,10 +117,16 @@
 </template>
 
 <script setup lang="ts">
+import { message, type LocalizedMessage } from "../i18n/messages.js";
+import { hostContextMessages } from "../i18n/host-context-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useMenuPlacement } from "../composables/useMenuPlacement.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { toastRefusal } from "../utils/hub-answer.js";
+
+const language = useDisplayLanguageStore();
+const copyLanguage = (key: LocalizedMessage) => message(language.locale, key);
 
 const props = defineProps<{
 	visible: boolean;

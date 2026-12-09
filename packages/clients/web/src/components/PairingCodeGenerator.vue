@@ -2,24 +2,24 @@
 	<div class="generator">
 		<button class="gen-btn" :disabled="loading || !!activeCode" @click="generate">
 			<span v-if="loading" class="spinner" aria-hidden="true" />
-			{{ loading ? "Generating…" : "Generate Pairing Code" }}
+			{{ text(loading ? copy.generating : copy.generate) }}
 		</button>
 
 		<div v-if="activeCode" class="code-display">
 			<div class="code-row">
 				<span class="code-value">{{ activeCode }}</span>
-				<button class="copy-btn" :class="{ copied }" @click="copyCode" :aria-label="copied ? 'Copied' : 'Copy code'">
-					{{ copied ? "Copied!" : "Copy" }}
+				<button class="copy-btn" :class="{ copied }" @click="copyCode" :aria-label="text(copied ? copy.copiedCode : copy.copyCode)">
+					{{ text(copied ? copy.copied : copy.copy) }}
 				</button>
 			</div>
-			<div class="countdown-bar-wrap" :title="`Expires in ${secondsLeft}s`">
+			<div class="countdown-bar-wrap" :title="countdownLabel">
 				<div
 					class="countdown-bar"
 					:style="{ width: `${totalSeconds > 0 ? (secondsLeft / totalSeconds) * 100 : 0}%` }"
 					:class="{ urgent: secondsLeft <= 10 }"
 				/>
 			</div>
-			<p class="countdown-label">Expires in {{ secondsLeft }}s</p>
+			<p class="countdown-label">{{ countdownLabel }}</p>
 		</div>
 
 		<p v-if="errorMsg" class="gen-error" role="alert">{{ errorMsg }}</p>
@@ -27,19 +27,31 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onUnmounted } from "vue";
+import { computed, ref, onUnmounted } from "vue";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
+import { type PairingFailure, pairingFailureText, pairingMessages as copy, readPairingFailure } from "../i18n/pairing-messages.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage): string {
+	return message(language.locale, value);
+}
 
 const loading = ref(false);
 const activeCode = ref<string | null>(null);
 const secondsLeft = ref(60);
 const totalSeconds = ref(60);
 const copied = ref(false);
-const errorMsg = ref<string | null>(null);
+const failure = ref<PairingFailure | null>(null);
+const errorMsg = computed(() => failure.value && pairingFailureText(language.locale, "generate", failure.value));
+const countdownLabel = computed(() => message(language.locale, copy.expires, {
+	count: formatCount(language.formatLocale, secondsLeft.value),
+}));
 
 let countdown: ReturnType<typeof setInterval> | null = null;
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -58,7 +70,7 @@ onUnmounted(() => {
 
 async function generate(): Promise<void> {
 	loading.value = true;
-	errorMsg.value = null;
+	failure.value = null;
 	activeCode.value = null;
 	secondsLeft.value = 60;
 	totalSeconds.value = 60;
@@ -73,10 +85,8 @@ async function generate(): Promise<void> {
 		});
 
 		if (!res.ok) {
-			const body = (await res.json().catch(() => ({ message: "Request failed" }))) as {
-				message?: string;
-			};
-			throw new Error(body.message ?? `HTTP ${res.status}`);
+			failure.value = await readPairingFailure(res);
+			return;
 		}
 
 		const data = (await res.json()) as { code: string; expires_at?: string };
@@ -98,7 +108,7 @@ async function generate(): Promise<void> {
 			}
 		}, 1_000);
 	} catch (err) {
-		errorMsg.value = err instanceof Error ? err.message : String(err);
+		failure.value = { kind: "exception", detail: err instanceof Error ? err.message : String(err) };
 	} finally {
 		loading.value = false;
 	}

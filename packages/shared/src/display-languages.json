@@ -1,0 +1,9 @@
+[
+	{ "locale": "en-US", "name": "English", "formatLocale": "en-US" },
+	{ "locale": "fr", "name": "Français", "formatLocale": "fr-FR" },
+	{ "locale": "es", "name": "Español", "formatLocale": "es-ES" },
+	{ "locale": "de", "name": "Deutsch", "formatLocale": "de-DE" },
+	{ "locale": "pt-BR", "name": "Português (Brasil)", "formatLocale": "pt-BR" },
+	{ "locale": "zh-Hans", "name": "简体中文", "formatLocale": "zh-Hans-CN" },
+	{ "locale": "ja", "name": "日本語", "formatLocale": "ja-JP" }
+]

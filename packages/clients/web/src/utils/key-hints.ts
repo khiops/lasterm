@@ -10,6 +10,13 @@
  * gives them.
  */
 import type { KeyboardConfig } from "@lasterm/shared";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import {
+	hintMessages,
+	shortcutGroupMessages,
+	shortcutMessages,
+	shortcutRowMessages,
+} from "../i18n/shortcut-messages.js";
 import {
 	APP_SHORTCUT_NAMES,
 	APP_SHORTCUTS,
@@ -28,8 +35,9 @@ export interface KeyHint {
 }
 
 /** A hint line as it reads: "↑↓ categories · → or Enter open · Esc close". */
-export function keyHintText(hints: readonly KeyHint[]): string {
-	return hints.map((hint) => `${hint.keys.join(" or ")} ${hint.does}`).join(" · ");
+export function keyHintText(hints: readonly KeyHint[], locale = "en-US"): string {
+	const separator = ` ${message(locale, shortcutMessages.or)} `;
+	return hints.map((hint) => `${hint.keys.join(separator)} ${hint.does}`).join(" · ");
 }
 
 /** Whether the strip shows at all: `[keyboard] key_hints`, on unless turned off. */
@@ -225,7 +233,7 @@ export type ShortcutRow =
 	  };
 
 export interface ShortcutGroup {
-	readonly name: ShortcutGroupName;
+	readonly name: string;
 	readonly rows: readonly ShortcutRow[];
 }
 
@@ -278,12 +286,45 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = SHORTCUT_GROUP_NAMES.ma
 	],
 }));
 
+export function localizedHintDescription(locale: string, description: string): string {
+	const entry = (hintMessages as Readonly<Record<string, LocalizedMessage>>)[description];
+	return entry ? message(locale, entry) : description;
+}
+
+export function localizedShortcutGroups(locale: string): readonly ShortcutGroup[] {
+	if (locale === "en-US") return SHORTCUT_GROUPS;
+	return SHORTCUT_GROUPS.map((group) => ({
+		name: message(locale, shortcutGroupMessages[group.name as ShortcutGroupName]),
+		rows: group.rows.map((row): ShortcutRow => {
+			const entry = (shortcutRowMessages as Readonly<Record<string, LocalizedMessage>>)[row.key];
+			const tab = /^tab\.goTo([1-8])$/.exec(row.key)?.[1];
+			const name = entry
+				? message(locale, entry)
+				: tab
+					? message(locale, shortcutMessages.toTab, { number: tab })
+					: row.name;
+			return row.kind === "chord"
+				? { ...row, name }
+				: {
+						...row,
+						name,
+						hints: row.hints.map((hint) => ({
+							...hint,
+							does: localizedHintDescription(locale, hint.does),
+						})),
+					};
+		}),
+	}));
+}
+
 /** What a row is found by: its group, its name, and its keys as they read. */
-function searchTextOf(group: ShortcutGroup, row: ShortcutRow): string {
+function searchTextOf(group: ShortcutGroup, row: ShortcutRow, locale: string): string {
 	const keys =
 		row.kind === "chord"
-			? [row.chord.join("+"), row.outsideTerminal?.join("+") ?? ""].join(" ")
-			: keyHintText(row.hints);
+			? row.outsideTerminal === null
+				? row.chord.join("+")
+				: `${row.chord.join("+")} ${row.outsideTerminal.join("+")} ${message(locale, shortcutMessages.outside)}`
+			: keyHintText(row.hints, locale);
 	return `${group.name} ${row.name} ${keys}`.toLowerCase();
 }
 
@@ -305,6 +346,7 @@ export function offeredShortcutGroups(groups: readonly ShortcutGroup[]): readonl
 export function filterShortcutGroups(
 	groups: readonly ShortcutGroup[],
 	query: string,
+	locale = "en-US",
 ): readonly ShortcutGroup[] {
 	const words = query
 		.toLowerCase()
@@ -315,7 +357,7 @@ export function filterShortcutGroups(
 		.map((group) => ({
 			name: group.name,
 			rows: group.rows.filter((row) => {
-				const text = searchTextOf(group, row);
+				const text = searchTextOf(group, row, locale);
 				return words.every((word) => text.includes(word));
 			}),
 		}))

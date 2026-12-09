@@ -6,14 +6,14 @@
 				class="dialog-content host-modal"
 				role="dialog"
 				aria-modal="true"
-				:aria-label="editHost ? 'Edit Host' : 'Add Host'"
+				:aria-label="t(editHost ? 'edit' : 'add')"
 				@keydown="onKeydown"
 			>
 				<div class="dialog-header">
 					<h3 class="dialog-title">
-						{{ editHost ? "Edit Host" : "Add Host" }}
+						{{ t(editHost ? 'edit' : 'add') }}
 					</h3>
-					<button class="dialog-close" @click="$emit('close')">
+					<button class="dialog-close" :aria-label="t('close')" @click="$emit('close')">
 						&times;
 					</button>
 				</div>
@@ -42,13 +42,13 @@
 				<div class="dialog-body">
 					<!-- Source selector (only for add) -->
 					<div v-if="!editHost" class="field">
-						<label class="field-label">Source</label>
+						<label class="field-label">{{ t('source') }}</label>
 						<div class="source-tabs">
 							<button
 								:class="['source-tab', { active: source === 'manual' }]"
 								@click="source = 'manual'"
 							>
-								Manual
+								{{ t('manual') }}
 							</button>
 							<button
 								:class="[
@@ -57,17 +57,16 @@
 								]"
 								@click="onSelectSshConfig"
 							>
-								From SSH config
+								{{ t('fromSsh') }}
 							</button>
 						</div>
 					</div>
 
 					<!-- SSH config dropdown (when source = ssh-config) -->
 					<div v-if="source === 'ssh-config'" class="field">
-						<label class="field-label">SSH Host</label>
+						<label class="field-label">{{ t('sshHost') }}</label>
 						<div v-if="sshConfigHasInclude" class="warning-banner">
-							Include directives detected — included hosts may be
-							missing
+							{{ t('sshInclude') }}
 						</div>
 						<select
 							v-if="!loadingSshConfig"
@@ -75,36 +74,36 @@
 							class="field-select"
 							@change="applySshConfigEntry(selectedSshConfigHost)"
 						>
-							<option value="">Select a host...</option>
+							<option value="">{{ t('selectHost') }}</option>
 							<option
 								v-for="entry in serverHosts"
 								:key="entry.name"
 								:value="entry.name"
 							>
 								{{ entry.name }} ({{
-									entry.hostname ?? "no hostname"
+									entry.hostname ?? t('noHostname')
 								}})
 							</option>
 						</select>
 						<span v-else class="field-hint">
-							Loading SSH config...
+							{{ t('loadingSsh') }}
 						</span>
 						<!-- Why the hub could not read it (#734); choosing this source again retries. -->
 						<span v-if="sshConfigError" class="field-error ssh-config-error" role="alert">
-							{{ sshConfigError }}
+							{{ errorText(sshConfigError) }}
 						</span>
 						<button
 							v-if="!loadingSshConfig"
 							class="btn-link batch-import-link"
 							@click="$emit('batch-import')"
 						>
-							Import multiple hosts at once...
+							{{ t('batchImport') }}
 						</button>
 					</div>
 
 					<!-- Name -->
 					<div class="field">
-						<label class="field-label">Name</label>
+						<label class="field-label">{{ t('name') }}</label>
 						<input
 							v-model="form.label"
 							type="text"
@@ -113,20 +112,20 @@
 							maxlength="64"
 						/>
 						<span v-if="labelError" class="field-error">
-							{{ labelError }}
+							{{ errorText(labelError) }}
 						</span>
 					</div>
 
 					<!-- Group selector -->
 					<div class="field">
-						<label class="field-label">Group</label>
+						<label class="field-label">{{ t('group') }}</label>
 						<div class="group-selector">
 							<select
 								v-if="!showNewGroup"
 								v-model="form.hostGroup"
 								class="field-select"
 							>
-								<option value="">Ungrouped</option>
+								<option value="">{{ t('ungrouped') }}</option>
 								<option
 									v-for="g in groups"
 									:key="g.id"
@@ -140,14 +139,14 @@
 								class="btn-link"
 								@click="showNewGroup = true"
 							>
-								+ New group
+								{{ t('newGroup') }}
 							</button>
 							<input
 								v-if="showNewGroup"
 								v-model="newGroupName"
 								type="text"
 								class="field-input"
-								placeholder="Group name"
+								:placeholder="t('groupName')"
 								maxlength="32"
 							/>
 							<button
@@ -155,7 +154,7 @@
 								class="btn-link"
 								@click="showNewGroup = false"
 							>
-								Cancel
+								{{ message(language.locale, dialogActions.cancel) }}
 							</button>
 						</div>
 					</div>
@@ -173,7 +172,7 @@
 								:class="['tab-header', { active: activeTab === 'connection' }]"
 								@click="activeTab = 'connection'"
 							>
-								Connection
+								{{ t('connection') }}
 								<span v-if="connectionTabHasError" class="tab-error-dot" />
 							</button>
 							<button
@@ -184,7 +183,7 @@
 								:class="['tab-header', { active: activeTab === 'terminal' }]"
 								@click="activeTab = 'terminal'"
 							>
-								Terminal
+								{{ t('terminal') }}
 							</button>
 							<button
 								id="tab-appearance"
@@ -194,7 +193,7 @@
 								:class="['tab-header', { active: activeTab === 'appearance' }]"
 								@click="activeTab = 'appearance'"
 							>
-								Appearance
+								{{ t('appearance') }}
 							</button>
 						</div>
 
@@ -210,29 +209,29 @@
 						>
 							<!-- Quick connect (A1) — only in manual mode -->
 							<div v-if="source === 'manual'" class="field">
-								<label class="field-label">Quick Connect</label>
+								<label class="field-label">{{ t('quickConnect') }}</label>
 								<input
 									v-model="quickConnect"
 									type="text"
 									class="field-input"
 									placeholder="user@hostname:port"
 								/>
-								<span class="field-hint">Paste a connection string to auto-fill fields below</span>
+								<span class="field-hint">{{ t('quickConnectHint') }}</span>
 							</div>
 
 							<div class="form-row">
 								<div class="field flex-2">
-									<label class="field-label">Hostname</label>
+									<label class="field-label">{{ t('hostname') }}</label>
 									<input
 										v-model="form.sshHost"
 										type="text"
 										class="field-input"
 										placeholder="192.168.1.100"
 									/>
-									<span v-if="!form.sshHost && connectionTabHasError" class="field-error">Hostname is required</span>
+									<span v-if="!form.sshHost && connectionTabHasError" class="field-error">{{ t('hostnameRequired') }}</span>
 								</div>
 								<div class="field flex-1">
-									<label class="field-label">Port</label>
+									<label class="field-label">{{ t('port') }}</label>
 									<!-- Text, not a number field: its value is what was typed, where
 									     a number field gives "" for both empty and "1e" (#901). -->
 									<input
@@ -244,12 +243,12 @@
 										:aria-invalid="portError !== null"
 										@input="onPortInput($event)"
 									/>
-									<span v-if="portError" class="field-error">{{ portError }}</span>
+									<span v-if="portError" class="field-error">{{ t('portInvalid') }}</span>
 								</div>
 							</div>
 
 							<div class="field">
-								<label class="field-label">Username</label>
+								<label class="field-label">{{ t('username') }}</label>
 								<input
 									v-model="form.sshUser"
 									type="text"
@@ -259,13 +258,13 @@
 							</div>
 
 							<div class="field">
-								<label class="field-label">Reached through (ProxyJump)</label>
+								<label class="field-label">{{ t('proxy') }}</label>
 								<input
 									v-model="form.sshProxy"
 									list="host-proxy-options"
 									class="field-input"
 									type="text"
-									placeholder="Directly — or a host, or user@bastion:port"
+									:placeholder="t('proxyPlaceholder')"
 									spellcheck="false"
 									autocapitalize="off"
 								/>
@@ -282,7 +281,7 @@
 							</div>
 
 							<div class="field">
-								<label class="field-label" for="host-connect-timeout">Connection timeout (seconds)</label>
+								<label class="field-label" for="host-connect-timeout">{{ t('timeout') }}</label>
 								<!-- Text, as the port: digits only, 20 to 120 (#1034). -->
 								<input
 									id="host-connect-timeout"
@@ -290,81 +289,70 @@
 									type="text"
 									inputmode="numeric"
 									class="field-input"
-									placeholder="Default"
+									:placeholder="t('default')"
 									:aria-invalid="connectTimeoutError !== null"
 								/>
-								<span v-if="connectTimeoutError" class="field-error">{{ connectTimeoutError }}</span>
+								<span v-if="connectTimeoutError" class="field-error">{{ t('timeoutInvalid') }}</span>
 								<p class="field-hint auth-note">
-									Each step of connecting to this host — reaching its SSH server, starting
-									the agent, its first answer — may take this long. Empty: ConnectTimeout
-									from ~/.ssh/config when it is 20 s or more, otherwise Lasterm's defaults.
+									{{ t('timeoutHint') }}
 								</p>
 							</div>
 
 							<div class="field">
-								<label class="field-label">Keep an agent running there</label>
+								<label class="field-label">{{ t('keepAgent') }}</label>
 								<select v-model="form.sshRemoteDaemon" class="field-select" :disabled="connectedThroughRemoteDaemon">
-									<option value="">Follow the global setting</option>
-									<option value="yes">Yes — terminals survive the connection</option>
-									<option value="no">No — leave nothing behind</option>
+									<option value="">{{ t('global') }}</option>
+									<option value="yes">{{ t('keepYes') }}</option>
+									<option value="no">{{ t('keepNo') }}</option>
 								</select>
 								<p class="field-hint auth-note">
-									Lasterm keeps a small agent running on this host, so its terminals
-									survive a dropped connection. It stops by itself after 30 minutes with
-									no terminal and no hub connected.<template v-if="form.os !== 'windows'">
-										On a systemd host without lingering, logging out may end it.</template>
-									Choose No to end the shells with the connection.
+									{{ keepAgentHint }}
 								</p>
 								<p v-if="form.os !== 'windows'" class="field-hint auth-note">
-									If logging out of that machine ends your processes, run
-									<code>loginctl enable-linger</code> there so the agent survives logout.
+									<InlineMessage :value="hostModalMessages.enableLinger">
+										<template #command><code>loginctl enable-linger</code></template>
+									</InlineMessage>
 								</p>
 								<p v-if="connectedThroughRemoteDaemon" class="field-hint auth-note">
-									To stop it, use Stop keeping an agent here in the host menu.
+									{{ t('stopAgent', { action: message(language.locale, hostContextMessages.stopDaemon) }) }}
 								</p>
 								<p v-if="otherOwnerChannels" class="field-hint auth-note">
-									Other Lasterm hubs also use this host's agent, and hold
-									{{ otherOwnerChannels }} terminal{{ otherOwnerChannels === 1 ? "" : "s" }}
-									there. This one leaves them alone.
+									{{ t(isSingular(language.locale, otherOwnerChannels) ? 'otherOwnersOne' : 'otherOwnersOther',
+										{ count: formatCount(language.formatLocale, otherOwnerChannels) }) }}
 								</p>
 								<p v-if="sftpUnavailable" class="field-hint auth-note">
-									This server does not offer SFTP; Lasterm sends its agent over the SSH
-									command channel.
+									{{ t('noSftp') }}
 								</p>
 								<p v-if="socketForwardingRefused" class="field-hint auth-note">
-									This host's SSH server refuses socket forwarding
-									(<code>AllowStreamLocalForwarding</code> or <code>DisableForwarding</code>
-									in its <code>sshd_config</code>). Lasterm reaches the agent through a relay
-									over the SSH command channel instead: one more process on the host while
-									connected. Its terminals still outlive the connection. See
-									<a
-										:href="EXTERNAL_LINKS.keepingTheAgentRunning"
-										target="_blank"
-										rel="noopener noreferrer"
-									>Configuring an SSH server for Lasterm</a>.
+									<InlineMessage :value="hostModalMessages.noForward">
+										<template #allow><code>AllowStreamLocalForwarding</code></template>
+										<template #disable><code>DisableForwarding</code></template>
+										<template #config><code>sshd_config</code></template>
+										<template #guide>
+											<a :href="EXTERNAL_LINKS.keepingTheAgentRunning" target="_blank" rel="noopener noreferrer">{{ t('sshGuide') }}</a>
+										</template>
+									</InlineMessage>
 								</p>
 								<p v-if="remoteDaemonUnavailable" class="field-hint auth-note">
-									This host does not let Lasterm keep its agent running
-									({{ remoteDaemonUnavailable }}); its terminals run over the connection
-									and end with it.
+									{{ message(language.locale, hostRailMessages.daemonUnavailable, { reason: remoteDaemonUnavailable }) }}
 								</p>
 							</div>
 
 							<div class="field">
-								<label class="field-label">Auth Method</label>
+								<label class="field-label">{{ t('auth') }}</label>
 								<select v-model="form.sshAuth" class="field-select">
-									<option value="key">SSH Key</option>
-									<option value="agent">SSH Agent</option>
+									<option value="key">{{ t('key') }}</option>
+									<option value="agent">{{ t('agent') }}</option>
 									<option value="password">
-										Password (prompted)
+										{{ t('password') }}
 									</option>
 								</select>
-								<p v-if="form.sshAuth === 'agent'" class="field-hint auth-note">SSH agent will be used</p>
-								<p v-if="form.sshAuth === 'password'" class="field-hint auth-note">Password prompted at connect</p>
+								<p v-if="form.sshAuth === 'agent'" class="field-hint auth-note">{{ t('agentHint') }}</p>
+								<p v-if="form.sshAuth === 'password'" class="field-hint auth-note">{{ t('passwordHint') }}</p>
 							</div>
 
 							<div v-if="form.sshAuth === 'key'" class="field">
-								<label class="field-label">Key Path</label>
+								<label class="field-label">{{ t('keyPath') }}</label>
 								<div style="display: flex; gap: 6px;">
 									<input
 										v-model="form.sshKeyPath"
@@ -374,7 +362,7 @@
 										style="flex: 1;"
 									/>
 									<button class="browse-btn" type="button" @click="showKeyPicker = true">
-										Browse
+										{{ t('browse') }}
 									</button>
 								</div>
 								<SshKeyPicker
@@ -388,18 +376,18 @@
 							<!-- System (OS + Architecture) -->
 							<div class="form-row">
 								<div class="field flex-1">
-									<label class="field-label">Operating System</label>
+									<label class="field-label">{{ t('os') }}</label>
 									<select v-model="form.os" class="field-select">
-										<option :value="null">Auto-detect</option>
+										<option :value="null">{{ t('autoDetect') }}</option>
 										<option value="linux">Linux</option>
 										<option value="darwin">macOS</option>
 										<option value="windows">Windows</option>
 									</select>
 								</div>
 								<div class="field flex-1">
-									<label class="field-label">Architecture</label>
+									<label class="field-label">{{ t('architecture') }}</label>
 									<select v-model="form.arch" class="field-select">
-										<option :value="null">Auto-detect</option>
+										<option :value="null">{{ t('autoDetect') }}</option>
 										<option value="x64">x64 (AMD64)</option>
 										<option value="arm64">ARM64</option>
 									</select>
@@ -413,7 +401,7 @@
 									:disabled="!form.sshHost || testing || portError !== null || connectTimeoutError !== null"
 									@click="testConnectionInline"
 								>
-									{{ testing ? "Testing..." : "Test Connection" }}
+									{{ t(testing ? 'testing' : 'test') }}
 								</button>
 								<span
 									v-if="testResult"
@@ -423,8 +411,8 @@
 								>
 									{{
 										testResult.ok
-											? "Connected"
-											: testResult.message
+											? t('connected')
+											: errorText(testResult.message, testResult.code)
 									}}
 								</span>
 								<span
@@ -447,7 +435,7 @@
 							class="tab-panel"
 						>
 							<div class="field">
-								<label class="field-label" for="host-default-shell">Default Shell</label>
+								<label class="field-label" for="host-default-shell">{{ t('defaultShell') }}</label>
 								<select
 									id="host-default-shell"
 									v-model="defaultProfileId"
@@ -463,40 +451,40 @@
 										{{ profile.name }}
 									</option>
 								</select>
-								<span v-if="hostProfilesError" class="field-error">{{ hostProfilesError }}</span>
+								<span v-if="hostProfilesError" class="field-error">{{ errorText(hostProfilesError) }}</span>
 								<p v-else class="field-hint auth-note">{{ defaultShellHint }}</p>
 							</div>
 							<div class="field">
-								<label class="field-label">Elevation Method</label>
+								<label class="field-label">{{ t('elevation') }}</label>
 								<select v-model="form.elevationMethod" class="field-select">
-									<option value="">Default (global setting)</option>
+									<option value="">{{ t('globalDefault') }}</option>
 									<option value="sudo">sudo</option>
 									<option value="doas">doas</option>
 									<option value="pkexec">pkexec</option>
 									<option value="gsudo">gsudo</option>
-									<option value="custom">Custom</option>
+									<option value="custom">{{ t('custom') }}</option>
 								</select>
 							</div>
 							<div v-if="form.elevationMethod === 'custom'" class="field">
-								<label class="field-label">Custom Elevation Command</label>
+								<label class="field-label">{{ t('elevationCommand') }}</label>
 								<input
 									v-model="form.customCommand"
 									type="text"
 									class="field-input"
-									placeholder="e.g., /usr/local/bin/my-elevate"
+									:placeholder="t('commandExample')"
 								/>
 							</div>
 							<!-- Whether to trust what a remote machine's agent imposes: the
 							     local host is not one. -->
 							<div v-if="form.type === 'ssh'" class="field">
-								<label class="field-label">Remote Hints</label>
+								<label class="field-label">{{ t('remoteHints') }}</label>
 								<select
 									v-model="form.trustRemoteHints"
 									class="field-select"
 								>
-									<option value="apply">Apply</option>
-									<option value="ask">Ask</option>
-									<option value="ignore">Ignore</option>
+									<option value="apply">{{ t('apply') }}</option>
+									<option value="ask">{{ t('ask') }}</option>
+									<option value="ignore">{{ t('ignore') }}</option>
 								</select>
 							</div>
 						</div>
@@ -512,9 +500,9 @@
 						>
 							<!-- Host Identity -->
 							<div class="field-group">
-								<div class="field-group-label">Host Identity</div>
+								<div class="field-group-label">{{ t('identity') }}</div>
 								<div v-if="form.iconType !== 'image'" class="field">
-									<label class="field-label">Color</label>
+									<label class="field-label">{{ t('color') }}</label>
 									<div class="identity-color-row">
 										<input
 											type="color"
@@ -527,29 +515,29 @@
 											type="button"
 											class="btn btn-secondary btn-sm"
 											@click="form.color = ''"
-										>Reset</button>
+										>{{ t('reset') }}</button>
 									</div>
 								</div>
 								<div class="field">
-									<label class="field-label">Icon type</label>
+									<label class="field-label">{{ t('iconType') }}</label>
 									<div class="identity-icon-type-row">
 										<label class="radio-label">
 											<input type="radio" v-model="form.iconType" value="auto" />
-											Auto (initials)
+											{{ t('initials') }}
 										</label>
 										<label class="radio-label">
 											<input type="radio" v-model="form.iconType" value="emoji" />
-											Emoji
+											{{ t('emoji') }}
 										</label>
 										<label class="radio-label">
 											<input type="radio" v-model="form.iconType" value="image" />
-											Image
+											{{ t('image') }}
 										</label>
 									</div>
 								</div>
 								<div v-if="form.iconType !== 'auto'" class="field">
 								<label class="field-label" for="icon-value">
-									{{ form.iconType === 'emoji' ? 'Emoji' : 'Image' }}
+									{{ t(form.iconType === 'emoji' ? 'emoji' : 'image') }}
 								</label>
 								<div
 									v-if="form.iconType === 'emoji'"
@@ -561,7 +549,7 @@
 										v-model="form.iconValue"
 										type="text"
 										class="field-input"
-										placeholder="e.g. 🚀 or :rocket:"
+										:placeholder="t('emojiExample')"
 										@blur="onEmojiBlur()"
 										@focus="showEmojiPicker = true"
 									/>
@@ -569,7 +557,7 @@
 										type="button"
 										class="emoji-toggle"
 										:aria-expanded="showEmojiPicker"
-										aria-label="Open emoji picker"
+										:aria-label="t('emojiPicker')"
 										@click="showEmojiPicker = !showEmojiPicker"
 									>
 										&#x1F600;
@@ -592,21 +580,21 @@
 										@change="onIconFilePicked"
 									/>
 									<button type="button" class="btn btn-secondary btn-sm" @click="iconFileInput?.click()">
-										Choose image…
+										{{ t('chooseImage') }}
 									</button>
 									<button
 										v-if="form.iconValue"
 										type="button"
 										class="btn btn-secondary btn-sm"
 										@click="form.iconValue = ''"
-									>Remove</button>
+									>{{ t('remove') }}</button>
 								</div>
-								<span v-if="form.iconType === 'emoji'" class="field-hint">Type an emoji or shortcode like :rocket:</span>
+								<span v-if="form.iconType === 'emoji'" class="field-hint">{{ t('emojiHint') }}</span>
 								<span
 									v-if="form.iconType === 'image' && form.iconValue && !isDisplayableIconImage(form.iconValue)"
 									class="field-error"
-								>This icon is a web address, which Lasterm cannot load. Choose an image file instead.</span>
-								<span v-if="form.iconType === 'image' && iconError" class="field-error">{{ iconError }}</span>
+								>{{ t('iconWebAddress') }}</span>
+								<span v-if="form.iconType === 'image' && iconError !== null" class="field-error">{{ t('imageFailed', { detail: iconError }) }}</span>
 							</div>
 							</div>
 							<VisualProfileSettings v-model="visualProfile" :host-color="hostColor" />
@@ -615,22 +603,16 @@
 				</div>
 
 				<div class="dialog-actions">
-					<span v-if="saveError" class="save-error" role="alert">{{ saveError }}</span>
+					<span v-if="saveError" class="save-error" role="alert">{{ errorText(saveError) }}</span>
 					<button class="btn btn-secondary" @click="$emit('close')">
-						Cancel
+						{{ message(language.locale, dialogActions.cancel) }}
 					</button>
 					<button
 						class="btn btn-primary"
 						:disabled="!canSave || saving"
 						@click="onSave"
 					>
-						{{
-							saving
-								? "Saving..."
-								: editHost
-									? "Save"
-									: "Add Host"
-						}}
+						{{ t(saving ? 'saving' : editHost ? 'save' : 'add') }}
 					</button>
 				</div>
 			</div>
@@ -640,19 +622,27 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, type PropType } from "vue";
-import { type Host, isPlainObject, parseJumpSpec, type VisualProfile } from "@lasterm/shared";
-import { useHostForm } from "../composables/useHostForm.js";
+import { type Host, isPlainObject, parseJumpSpec, type TestConnectPlatform, type VisualProfile } from "@lasterm/shared";
+import { CONNECT_TIMEOUT_ERROR, PORT_ERROR, useHostForm } from "../composables/useHostForm.js";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { getHostColor } from "../composables/useHostIcon.js";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { hostContextMessages } from "../i18n/host-context-messages.js";
+import { hostModalMessages } from "../i18n/host-modal-messages.js";
+import { hostRailMessages } from "../i18n/host-rail-messages.js";
+import { formatCount, isSingular, message } from "../i18n/messages.js";
+import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { readableForeground } from "../stores/theme.js";
 import { DEFAULT_VISUAL_PROFILE } from "../utils/visual-presets.js";
 import { EXTERNAL_LINKS } from "../utils/external-links.js";
 import { resolveEmojiShortcode } from "../utils/emoji-shortcodes.js";
 import { iconImageFromFile, isDisplayableIconImage } from "../utils/host-icon.js";
-import { describeTestPlatform } from "../utils/test-connect-platform.js";
+import { runtimeErrorText } from "../utils/runtime-error.js";
 import VisualProfileSettings from "./VisualProfileSettings.vue";
 import EmojiPicker from "./EmojiPicker.vue";
+import InlineMessage from "./InlineMessage.vue";
 import SshKeyPicker from "./SshKeyPicker.vue";
 
 const props = defineProps({
@@ -675,6 +665,27 @@ const { onKeydown } = useModalFocus({
 });
 
 const hostsStore = useHostsStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof hostModalMessages, parameters?: Readonly<Record<string, string | number>>): string {
+	return message(language.locale, hostModalMessages[key], parameters);
+}
+
+function errorText(error?: string, code?: string): string {
+	if (code) return runtimeErrorText(language.locale, { code, detail: error }, runtimeErrorMessages.sshFailed);
+	if (!error) return "";
+	if (error === PORT_ERROR) return t("portInvalid");
+	if (error === CONNECT_TIMEOUT_ERROR) return t("timeoutInvalid");
+	for (const key of ["labelRequired", "labelLength", "fieldEmptied", "connectionTestFailed"] as const) {
+		if (error === hostModalMessages[key][0]) return t(key);
+	}
+	for (const key of ["profilesFailed", "hubUnreachable"] as const) {
+		const prefix = hostModalMessages[key][0].replace("{detail}", "");
+		if (error.startsWith(prefix)) return t(key, { detail: error.slice(prefix.length) });
+	}
+	const status = /^The hub answered (\d{3})\.$/.exec(error)?.[1];
+	return status ? t("hubStatus", { status }) : error;
+}
 
 /**
  * How many terminals other Lasterm hubs hold on the agent serving this host,
@@ -718,18 +729,19 @@ const proxyCandidates = computed(() =>
  */
 const proxyHint = computed(() => {
 	const value = form.value.sshProxy.trim();
-	if (value === '') return 'Connected to directly.';
+	if (value === '') return t("direct");
 	if (proxyIsHostId.value) {
 		const known = hostsStore.hosts.find((candidate) => candidate.id === value);
 		if (known) {
 			// The user and port the jump's own ProxyJump wrote, over the host's (#1047).
-			const as = [
-				form.value.sshProxyUser !== '' ? ` as ${form.value.sshProxyUser}` : '',
-				form.value.sshProxyPort !== null ? ` on port ${form.value.sshProxyPort}` : '',
-			].join('');
-			return `Through ${known.label}${as}, which brings its own key and sign-in.`;
+			const { sshProxyUser: user, sshProxyPort: port } = form.value;
+			const host = known.label;
+			if (user && port !== null) return t("jumpHostUserPort", { host, user, port });
+			if (user) return t("jumpHostUser", { host, user });
+			if (port !== null) return t("jumpHostPort", { host, port });
+			return t("jumpHost", { host });
 		}
-		return 'The host chosen as the jump is no longer saved.';
+		return t("jumpHostMissing");
 	}
 	// A spec naming a saved host's alias was kept as written (#1040): the agent
 	// signs in, not that host.
@@ -740,9 +752,9 @@ const proxyHint = computed(() => {
 			(candidate) => candidate.type === 'ssh' && candidate.sshConfigHost === parsed.spec.host,
 		)
 	) {
-		return `Through ${value}, using your SSH agent, not a saved host's sign-in.`;
+		return t("jumpSpecSavedAlias", { target: value });
 	}
-	return `Through ${value}, using your SSH agent. Add it as a host to give it a key of its own.`;
+	return t("jumpSpec", { target: value });
 });
 const {
 	form,
@@ -779,10 +791,30 @@ const {
 	loadHostProfiles,
 } = useHostForm(props.editHost ?? undefined);
 
+const keepAgentHint = computed(() => [
+	t("keepHint"),
+	...(form.value.os === "windows" ? [] : [t("lingerWarning")]),
+	t("endShells"),
+].join(" "));
+
 // What the first session on this host will need, from the connection test.
-const testPlatform = computed(() =>
-	testResult.value?.platform ? describeTestPlatform(testResult.value.platform) : null,
-);
+const platformMessages = {
+	ready: "agentReady",
+	download: "agentDownload",
+	unsupported: "agentUnsupported",
+	unknown: "agentUnknown",
+} as const satisfies Record<TestConnectPlatform["agent"], keyof typeof hostModalMessages>;
+const testPlatform = computed(() => {
+	const platform = testResult.value?.platform;
+	if (!platform) return null;
+	return {
+		text: t(platformMessages[platform.agent] ?? "agentUnknown", {
+			system: platform.system,
+			version: platform.agentVersion,
+		}),
+		warning: platform.agent === "unsupported",
+	};
+});
 
 /**
  * The Default Shell is the host's default launch profile (#802): one of its
@@ -793,17 +825,17 @@ const defaultShellChoices = computed(() => hostProfiles.value ?? []);
 /** Automatic, with the shell the host's agent reported, as the hub last said it. */
 const automaticLabel = computed(() => {
 	const detected = storedHost.value?.discoveredDefaultShell;
-	return detected ? `Automatic (${detected})` : "Automatic";
+	return detected ? t("automaticDetected", { shell: detected }) : t("automatic");
 });
 /** What the choice does, or why there is none to make. */
 const defaultShellHint = computed(() => {
 	if (!storedHost.value?.discoveredShells?.length && defaultShellChoices.value.length === 0) {
-		return "Its launch profiles show here once it has connected.";
+		return t("shellAfterConnect");
 	}
 	if (defaultShellChoices.value.length === 0 && hostProfiles.value !== null) {
-		return "It has no launch profile to choose.";
+		return t("noShell");
 	}
-	return "The launch profile a new terminal starts, ✓ in the profile menu. Automatic follows the default shell of its agent.";
+	return t("shellHint");
 });
 
 /**
@@ -863,7 +895,7 @@ async function onIconFilePicked(event: Event): Promise<void> {
 	try {
 		form.value.iconValue = await iconImageFromFile(file);
 	} catch (error) {
-		iconError.value = `Could not use that image: ${error instanceof Error ? error.message : String(error)}`;
+		iconError.value = error instanceof Error ? error.message : String(error);
 	}
 }
 const showKeyPicker = ref(false);

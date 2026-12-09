@@ -107,7 +107,7 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 		store.state = eligible({ lastCheckedAt: "2026-11-26T10:00:00Z" });
 		await settle();
 		expect(document.querySelector(".update-status")?.textContent).toBe(
-			`The Microsoft Store reports no update (${new Date("2026-11-26T10:00:00Z").toLocaleString()})`,
+			`The Microsoft Store reports no update (${new Date("2026-11-26T10:00:00Z").toLocaleString("en-US")})`,
 		);
 		// A first attempt that failed: still no answer.
 		store.state = eligible({
@@ -126,7 +126,7 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 		});
 		await settle();
 		expect(document.querySelector(".update-check .update-error")?.textContent?.trim()).toBe(
-			`The last check failed: The Microsoft Store is not available on this computer right now (${new Date(at).toLocaleString()})`,
+			`The last check failed: The Microsoft Store is not available on this computer right now (${new Date(at).toLocaleString("en-US")})`,
 		);
 	});
 
@@ -179,9 +179,9 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 			}),
 		);
 		expect(text()).toContain(
-			`The last check failed: The Microsoft Store could not answer (0x80072EE7) (${new Date(seen).toLocaleString()})`,
+			`The last check failed: The Microsoft Store could not answer (0x80072EE7) (${new Date(seen).toLocaleString("en-US")})`,
 		);
-		expect(text()).not.toContain(new Date(next).toLocaleString());
+		expect(text()).not.toContain(new Date(next).toLocaleString("en-US"));
 
 		const absent = "The Microsoft Store is not available on this computer right now";
 		store.state = eligible({ storeError: absent, checkError: absent, checkFailedAt: seen });

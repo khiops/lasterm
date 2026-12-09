@@ -7,6 +7,8 @@ import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { useAgentManagerStore } from "../../stores/agent-manager.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useThemeStore } from "../../stores/theme.js";
 import AgentImportModal from "./AgentImportModal.vue";
 
@@ -42,9 +44,10 @@ function mountDialog() {
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp({ render: () => h(AgentImportModal, { show: show.value, onClose: close }) });
-	app.use(createPinia());
+	const pinia = createPinia();
+	app.use(pinia);
 	app.mount(root);
-	return { close };
+	return { close, agents: useAgentManagerStore(pinia), language: useDisplayLanguageStore(pinia) };
 }
 
 describe("AgentImportModal", () => {
@@ -96,6 +99,72 @@ describe("AgentImportModal", () => {
 				expect(event.defaultPrevented, key).toBe(true);
 			}
 			expect(opened).toHaveBeenCalledTimes(2);
+		}
+	});
+
+	it("localizes consent and rejection without changing the selected agent, files, or diagnostic", async () => {
+		const { agents, language } = mountDialog();
+		agents.targets = [
+			{
+				os: "linux",
+				arch: "arm64",
+				triple: "aarch64-unknown-linux-musl",
+				status: "missing",
+				expectedVersion: "0.27.3",
+			},
+		];
+		const importAgent = vi.spyOn(agents, "importAgent").mockResolvedValue({
+			code: "CHECKSUM_MISMATCH",
+			message: "<file> expected deadbeef, found {status}",
+			verified: false,
+		});
+		show.value = true;
+		await settle();
+		try {
+			await language.choose("fr");
+			await settle();
+			const dialog = document.querySelector(".agent-import-dialog") as HTMLElement;
+			expect(dialog.getAttribute("aria-label")).toBe("Importer un agent");
+			expect(dialog.querySelector(".attestation")?.textContent).toContain(
+				"Elle ne prouve pas l’authenticité du binaire.",
+			);
+			expect(dialog.querySelectorAll(".drop-filename")[1]?.textContent?.trim()).toBe(
+				"Choisir ou déposer SHA256SUMS-0.27.3.txt",
+			);
+			const binary = new File(["binary"], "lasterm-agent-linux-arm64");
+			const manifest = new File(["hash"], "SHA256SUMS-0.27.3.txt");
+			const pickers = [...dialog.querySelectorAll<HTMLInputElement>('input[type="file"]')];
+			for (const [index, file] of [binary, manifest].entries()) {
+				const input = pickers[index]!;
+				Object.defineProperty(input, "files", { configurable: true, value: [file] });
+				input.dispatchEvent(new Event("change"));
+			}
+			await settle();
+			const submit = dialog.querySelector<HTMLButtonElement>(
+				".dialog-footer .modal-button:not(.modal-button--secondary)",
+			)!;
+			expect(submit.disabled).toBe(true);
+			dialog.querySelector<HTMLInputElement>(".attestation input")?.click();
+			await settle();
+			submit.click();
+			await settle();
+			expect(importAgent).toHaveBeenCalledExactlyOnceWith({
+				binary,
+				manifest,
+				os: "linux",
+				arch: "arm64",
+				version: "0.27.3",
+				attested: true,
+			});
+			const result = dialog.querySelector(".import-result");
+			expect(result?.querySelector("strong")?.textContent?.trim()).toBe(
+				"Échec de la vérification de la somme de contrôle (CHECKSUM_MISMATCH)",
+			);
+			expect(result?.querySelector("span")?.textContent?.trim()).toBe(
+				"<file> expected deadbeef, found {status}",
+			);
+		} finally {
+			await language.choose("system");
 		}
 	});
 

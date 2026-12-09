@@ -10,47 +10,47 @@
 				@keydown="onKeydown"
 			>
 				<div class="rec-head">
-					<h3 id="rec-title" class="rec-title">Recordings</h3>
+					<h3 id="rec-title" class="rec-title">{{ copyLanguage(recordingsMessages.title) }}</h3>
 					<span class="rec-usage" :class="{ 'rec-usage--full': full }">
-						{{ full ? "Full: " : "" }}{{ size(recordings.usedBytes) }} of {{ size(recordings.capBytes) }}
+						{{ usageText }}
 					</span>
 				</div>
 				<p class="rec-note">
-					A recording holds everything the terminal printed, secrets included. It stays on this computer.
+					{{ copyLanguage(recordingsMessages.privacy) }}
 				</p>
 
 				<ul v-if="recordings.rows.length > 0" class="rec-list">
 					<li v-for="row in recordings.rows" :key="row.id" class="rec-row">
 						<div class="rec-row__main">
 							<span class="rec-row__title">
-								<span v-if="row.ended_at === null" class="rec-row__live" aria-label="Recording now" />
-								{{ row.title || "Terminal" }}
+								<span v-if="row.ended_at === null" class="rec-row__live" :aria-label="copyLanguage(recordingsMessages.live)" />
+								{{ row.title || copyLanguage(recordingsMessages.terminal) }}
 							</span>
 							<span class="rec-row__meta">
 								{{ row.host_label }} · {{ started(row.started_at) }} · {{ duration(row.duration_ms) }} · {{ size(row.bytes) }}
 							</span>
 						</div>
-						<div v-if="discarding === row.id" class="rec-row__actions rec-row__confirm" role="group" :aria-label="`Discard ${row.title || 'Terminal'}?`">
-							<span class="rec-row__ask">Delete it from this computer? This cannot be undone.</span>
-							<button ref="confirmButton" class="btn btn-danger" @click="confirmDiscard(row)">Discard</button>
-							<button class="btn btn-secondary" @click="discarding = null">Keep</button>
+						<div v-if="discarding === row.id" class="rec-row__actions rec-row__confirm" role="group" :aria-label="message(language.locale, recordingsMessages.discardTitle, { name: row.title || copyLanguage(recordingsMessages.terminal) })">
+							<span class="rec-row__ask">{{ copyLanguage(recordingsMessages.discardWarning) }}</span>
+							<button ref="confirmButton" class="btn btn-danger" @click="confirmDiscard(row)">{{ copyLanguage(recordingsMessages.discard) }}</button>
+							<button class="btn btn-secondary" @click="discarding = null">{{ copyLanguage(recordingsMessages.keep) }}</button>
 						</div>
 						<div v-else class="rec-row__actions">
-							<button class="btn btn-secondary" @click="replay(row)">Replay</button>
-							<button class="btn btn-primary" @click="save(row)">Save…</button>
-							<button class="btn btn-secondary" @click="askDiscard(row)">Discard</button>
+							<button class="btn btn-secondary" @click="replay(row)">{{ copyLanguage(recordingsMessages.replay) }}</button>
+							<button class="btn btn-primary" @click="save(row)">{{ copyLanguage(recordingsMessages.save) }}</button>
+							<button class="btn btn-secondary" @click="askDiscard(row)">{{ copyLanguage(recordingsMessages.discard) }}</button>
 						</div>
 					</li>
 				</ul>
 				<p v-else class="rec-empty">
-					No recording is waiting. Start one from a terminal's menu, or open a .cast file.
+					{{ copyLanguage(recordingsMessages.empty) }}
 				</p>
 
 				<footer class="rec-foot">
-					<button class="btn btn-secondary" @click="fileInput?.click()">Open a .cast file…</button>
+					<button class="btn btn-secondary" @click="fileInput?.click()">{{ copyLanguage(recordingsMessages.open) }}</button>
 					<input ref="fileInput" type="file" accept=".cast" class="rec-file" @change="onFile" />
 					<span v-if="fileError" class="rec-file-error" role="alert">{{ fileError }}</span>
-					<button class="btn btn-secondary rec-close" @click="emit('close')">Close</button>
+					<button class="btn btn-secondary rec-close" @click="emit('close')">{{ copyLanguage(recordingsMessages.close) }}</button>
 				</footer>
 			</div>
 		</div>
@@ -60,6 +60,9 @@
 </template>
 
 <script setup lang="ts">
+import { formatCount, message, type LocalizedMessage } from "../i18n/messages.js";
+import { recordingsMessages } from "../i18n/recordings-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { CAST_FILE_MAX_BYTES } from "@lasterm/shared";
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
@@ -67,6 +70,22 @@ import { type RecordingRow, useRecordingsStore } from "../stores/recordings.js";
 import { useToastStore } from "../stores/toast.js";
 import { fileChunks } from "../utils/cast-parse.js";
 import CastPlayer from "./CastPlayer.vue";
+
+const usageText = computed(() => {
+	const usage = message(language.locale, recordingsMessages.usage, { used: size(recordings.usedBytes), total: size(recordings.capBytes) });
+	return full.value ? message(language.locale, recordingsMessages.full, { usage }) : usage;
+});
+
+const language = useDisplayLanguageStore();
+const copyLanguage = (key: LocalizedMessage) => message(language.locale, key);
+const decimalFormat = computed(() => new Intl.NumberFormat(language.formatLocale, {
+	minimumFractionDigits: 1,
+	maximumFractionDigits: 1,
+}));
+const dateFormat = computed(() => new Intl.DateTimeFormat(language.formatLocale, {
+	dateStyle: "medium",
+	timeStyle: "short",
+}));
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -102,26 +121,28 @@ onUnmounted(() => {
 });
 
 function size(bytes: number): string {
-	if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-	if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-	if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${bytes} B`;
+	if (bytes >= 1024 ** 3) return `${decimalFormat.value.format(bytes / 1024 ** 3)} GB`;
+	if (bytes >= 1024 ** 2) return `${decimalFormat.value.format(bytes / 1024 ** 2)} MB`;
+	if (bytes >= 1024) return `${formatCount(language.formatLocale, Math.round(bytes / 1024))} KB`;
+	return `${formatCount(language.formatLocale, bytes)} B`;
 }
 
 function duration(ms: number): string {
 	const s = Math.round(ms / 1000);
-	if (s < 60) return `${s} s`;
+	const count = (value: number) => formatCount(language.formatLocale, value);
+	if (s < 60) return `${count(s)} s`;
 	const m = Math.floor(s / 60);
-	return m < 60 ? `${m} min ${s % 60} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+	return m < 60 ? `${count(m)} min ${count(s % 60)} s` : `${count(Math.floor(m / 60))} h ${count(m % 60)} min`;
 }
 
 function started(iso: string): string {
-	return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime()) ? "" : dateFormat.value.format(date);
 }
 
 /** The player reads the export part by part, with GETs only: replaying never stops a recording. */
 function replay(row: RecordingRow): void {
-	playing.value = { chunks: () => recordings.castParts(row.id), title: row.title || "Terminal" };
+	playing.value = { chunks: () => recordings.castParts(row.id), title: row.title || copyLanguage(recordingsMessages.terminal) };
 }
 
 /** The save dialog opens in this click, before any request. */
@@ -140,7 +161,7 @@ function askDiscard(row: RecordingRow): void {
 async function confirmDiscard(row: RecordingRow): Promise<void> {
 	discarding.value = null;
 	if (!(await recordings.discard(row.id))) {
-		useToastStore().show("error", "The recording could not be discarded.");
+		useToastStore().show("error", copyLanguage(recordingsMessages.discardFailed));
 	}
 }
 
@@ -151,7 +172,7 @@ async function onFile(event: Event): Promise<void> {
 	fileError.value = null;
 	if (!file) return;
 	if (file.size > CAST_FILE_MAX_BYTES) {
-		fileError.value = "This file is larger than 1 GiB";
+		fileError.value = copyLanguage(recordingsMessages.tooLarge);
 		return;
 	}
 	playing.value = { chunks: () => fileChunks(file), title: file.name };

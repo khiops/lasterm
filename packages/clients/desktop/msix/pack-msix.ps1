@@ -487,4 +487,5 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $resolvedOutput = Resolve-PathStrict $Output
+& (Join-Path $scriptDir "assert-package-languages.ps1") -Path $resolvedOutput
 Write-Host "MSIX written to $resolvedOutput"

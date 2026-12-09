@@ -10,6 +10,7 @@ vi.mock("../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import { setHubPortForTests } from "../utils/hub-url.js";
 import { useAuthStore } from "./auth.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { type RecordingRow, useRecordingsStore } from "./recordings.js";
 import { useToastStore } from "./toast.js";
 
@@ -129,12 +130,25 @@ describe("recordings store", () => {
 
 	afterEach(() => {
 		delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+		window.localStorage.removeItem("lasterm:display-language");
 	});
 
 	const settle = () => new Promise((r) => setTimeout(r, 0));
 
 	describe("save", () => {
 		const rec = { id: ID, title: "build", startedAt: "2026-11-22T10:00:00.000Z" };
+
+		it("explains a failed save in French and keeps the recording", async () => {
+			await useDisplayLanguageStore().choose("fr");
+			const requests = hub();
+			const state = picker({ writeFails: true });
+			await useRecordingsStore().save(rec, true);
+			expect(useToastStore().messages.at(-1)?.text).toBe(
+				"Impossible de sauvegarder l’enregistrement. Le fichier choisi peut être vide. L’enregistrement est toujours dans la liste.",
+			);
+			expect(state.writable?.aborted).toBe(true);
+			expect(requests).not.toContain(`DELETE /api/recordings/${ID}`);
+		});
 
 		// (a) Mutations caught: the picker after the fetch; DELETE before close.
 		it("opens the dialog first, stops, writes every part, closes, then deletes", async () => {
@@ -650,6 +664,24 @@ describe("recordings store", () => {
 			expect(useToastStore().messages.at(-1)?.text).toBe(
 				"The recording could not start: the hub did not answer.",
 			);
+		});
+
+		it("explains a known start refusal in French and preserves different diagnostic details", async () => {
+			await useDisplayLanguageStore().choose("fr");
+			const reasons = ["The recording could not be stored", "disk full in {path}"];
+			for (const reason of reasons) {
+				mocks.hubFetch.mockResolvedValueOnce(
+					Response.json(
+						{ error: { code: "RECORDING_STORAGE_ERROR", message: reason } },
+						{ status: 500 },
+					),
+				);
+				await useRecordingsStore().start("ch-1");
+			}
+			expect(useToastStore().messages.map((notice) => notice.text)).toEqual([
+				"Impossible de stocker l’enregistrement.",
+				"Impossible de stocker l’enregistrement. — disk full in {path}",
+			]);
 		});
 	});
 });

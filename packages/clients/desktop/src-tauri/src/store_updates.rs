@@ -11,6 +11,7 @@
 //! real backend, on Windows, is `WindowsStore`; a development build can use a
 //! scripted one instead (`LASTERM_DEV_STORE_UPDATE`).
 
+use crate::native_messages as messages;
 use serde::Serialize;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -39,11 +40,6 @@ const WEEK: u64 = 604_800;
 const NOT_STORE_BUILD: &str = "not_store_build";
 const STALE_OFFER: &str = "stale_offer";
 const UNKNOWN_MODE: &str = "unknown_mode";
-const LOAD_ERROR: &str = "The update preference could not be loaded";
-const UNLOADED_CHOICE: &str =
-    "The update preference could not be loaded. Choose a mode under Settings › Desktop › Updates.";
-const NO_ANSWER: &str = "The Microsoft Store did not answer";
-const STORE_UNAVAILABLE: &str = "The Microsoft Store is not available on this computer right now";
 
 // ── Versions ─────────────────────────────────────────────────────────────────
 
@@ -642,6 +638,24 @@ pub(crate) type Emit = Box<dyn Fn(&UpdateState) + Send>;
 pub(crate) type Log = Box<dyn Fn(&str) + Send>;
 
 /// The decisions of D2–D11 for an eligible build.
+enum CheckFailure {
+    Unanswered,
+    Unavailable,
+    Rejected(String),
+}
+
+impl CheckFailure {
+    fn text(&self, locale: &str) -> String {
+        match self {
+            Self::Unanswered => messages::STORE_NO_ANSWER.text(locale).to_owned(),
+            Self::Unavailable => messages::STORE_UNAVAILABLE.text(locale).to_owned(),
+            Self::Rejected(code) => messages::STORE_CHECK_FAILED.with(locale, code),
+        }
+    }
+}
+
+type Locale = Box<dyn Fn() -> &'static str + Send + Sync>;
+
 pub(crate) struct Core {
     this: Weak<Mutex<Core>>,
     running: Version4,
@@ -656,9 +670,9 @@ pub(crate) struct Core {
     offer: Option<Offer>,
     last_checked_at: Option<u64>,
     last_attempt_at: Option<u64>,
-    check_error: Option<String>,
+    check_error: Option<CheckFailure>,
     check_failed_at: Option<u64>,
-    store_error: Option<String>,
+    store_unavailable: bool,
     query: Option<Running>,
     next_query_id: u64,
     /// A check due at a monotonic instant: 60 s after the window shows, or
@@ -675,6 +689,7 @@ pub(crate) struct Core {
     last_emitted: Option<UpdateState>,
     emit: Emit,
     log: Log,
+    locale: Locale,
 }
 
 pub(crate) struct CoreParts {
@@ -685,6 +700,7 @@ pub(crate) struct CoreParts {
     pub(crate) path: PathBuf,
     pub(crate) emit: Emit,
     pub(crate) log: Log,
+    pub(crate) locale: Locale,
 }
 
 impl Core {
@@ -711,7 +727,7 @@ impl Core {
             last_attempt_at: None,
             check_error: None,
             check_failed_at: None,
-            store_error: None,
+            store_unavailable: false,
             query: None,
             next_query_id: 1,
             short_due: None,
@@ -724,6 +740,7 @@ impl Core {
             last_emitted: None,
             emit: parts.emit,
             log: parts.log,
+            locale: parts.locale,
         }));
         {
             let mut guard = core.lock().expect("store update core lock poisoned");
@@ -821,16 +838,19 @@ impl Core {
     /// The state as of now; the `seq` is the last one published.
     pub(crate) fn state(&self) -> UpdateState {
         let civil = self.clock.civil();
+        let locale = (self.locale)();
         UpdateState {
             seq: self.seq,
             eligible: true,
             mode: self.records.mode,
             running_version: self.running.four(),
-            store_error: self.store_error.clone(),
+            store_error: self
+                .store_unavailable
+                .then(|| messages::STORE_UNAVAILABLE.text(locale).to_owned()),
             checking: self.checking(),
             last_checked_at: self.last_checked_at.map(iso),
             last_attempt_at: self.last_attempt_at.map(iso),
-            check_error: self.check_error.clone(),
+            check_error: self.check_error.as_ref().map(|error| error.text(locale)),
             check_failed_at: self.check_failed_at.map(iso),
             offer: self.offer.as_ref().map(|offer| OfferView {
                 occurrence: offer.occurrence,
@@ -839,7 +859,8 @@ impl Core {
                 signal: offer.signal,
             }),
             wants_dialog: self.wants_dialog(civil),
-            load_error: (self.health == FileHealth::Invalid).then(|| LOAD_ERROR.to_string()),
+            load_error: (self.health == FileHealth::Invalid)
+                .then(|| messages::STORE_LOAD_ERROR.text(locale).to_owned()),
             save_error: self.save_error.clone(),
             notices: self
                 .notices
@@ -948,7 +969,7 @@ impl Core {
         true
     }
 
-    fn fail_check(&mut self, line: &str, error: String) {
+    fn fail_check(&mut self, line: &str, error: CheckFailure) {
         (self.log)(&format!("update check: failed {line}"));
         self.check_error = Some(error);
         self.check_failed_at = Some(self.clock.civil());
@@ -963,7 +984,7 @@ impl Core {
             if running.started.is_none() {
                 running.started = Some(at);
                 self.last_attempt_at = Some(self.clock.civil());
-                self.store_error = None;
+                self.store_unavailable = false;
             }
         }
     }
@@ -989,7 +1010,7 @@ impl Core {
                     // Past the bound before the poller saw it: no answer,
                     // reported, then asked to stop (D2).
                     running.timed_out = true;
-                    self.fail_check("no answer", NO_ANSWER.to_string());
+                    self.fail_check("no answer", CheckFailure::Unanswered);
                     self.publish();
                     if let Some(Err(error)) =
                         self.query.as_ref().map(|running| running.handle.cancel())
@@ -1023,12 +1044,12 @@ impl Core {
         }
         match outcome {
             QueryOutcome::ContextFailed(reason) => {
-                self.store_error = Some(STORE_UNAVAILABLE.to_string());
-                self.fail_check(&format!("context {reason}"), STORE_UNAVAILABLE.to_string());
+                self.store_unavailable = true;
+                self.fail_check(&format!("context {reason}"), CheckFailure::Unavailable);
                 self.context_retry = true;
             }
             QueryOutcome::Failed(code) => {
-                let error = format!("The Microsoft Store could not answer ({code})");
+                let error = CheckFailure::Rejected(code.clone());
                 self.fail_check(&code, error);
             }
             QueryOutcome::Answer { entries, signal } => {
@@ -1113,7 +1134,7 @@ impl Core {
                 running.timed_out = true;
             }
             // Reported first, then asked to stop (D2).
-            self.fail_check("no answer", NO_ANSWER.to_string());
+            self.fail_check("no answer", CheckFailure::Unanswered);
             self.publish();
             if let Some(Err(error)) = self.query.as_ref().map(|running| running.handle.cancel()) {
                 (self.log)(&format!("store result: Cancel failed {error}"));
@@ -1217,7 +1238,7 @@ impl Core {
     /// alone (D3), so it refuses then.
     pub(crate) fn choose_always_update(&mut self, key: String) -> Result<(), String> {
         if self.health == FileHealth::Invalid {
-            return Err(UNLOADED_CHOICE.to_string());
+            return Err(messages::STORE_CHOOSE_MODE.text((self.locale)()).to_owned());
         }
         self.change_mode(Mode::Auto, Some(key))
     }
@@ -1274,10 +1295,9 @@ fn open_link(
         Ok(()) => format!("store link: {which} accepted"),
         Err(error) => format!("store link: {which} refused {error}"),
     };
-    core.lock()
-        .expect("store update core lock poisoned")
-        .log_line(&line);
-    result.map_err(|_| "The Microsoft Store could not be opened.".to_string())
+    let core = lock(core);
+    core.log_line(&line);
+    result.map_err(|_| messages::STORE_OPEN_FAILED.text((core.locale)()).to_owned())
 }
 
 /// See what's new, and the `updated` notice's action (D9).
@@ -1352,6 +1372,13 @@ impl UpdateService {
             UpdateService::Ineligible(_) => Err(NOT_STORE_BUILD.to_string()),
             UpdateService::Eligible(core) => Ok(core),
         }
+    }
+}
+
+/// Refreshes the published copy after a display-language save.
+pub(crate) fn sync_locale<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(UpdateService::Eligible(core)) = app.try_state::<UpdateService>().as_deref() {
+        lock(core).publish();
     }
 }
 
@@ -1517,6 +1544,7 @@ pub(crate) struct Wiring {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) emit: Emit,
     pub(crate) log: Log,
+    pub(crate) locale: Locale,
     /// Starts what calls `poll` every second.
     pub(crate) poller: Box<dyn FnOnce(Weak<Mutex<Core>>)>,
 }
@@ -1536,6 +1564,7 @@ pub(crate) fn service(chosen: Option<Chosen>, wiring: Wiring) -> UpdateService {
         path: chosen.path,
         emit: wiring.emit,
         log: wiring.log,
+        locale: wiring.locale,
     });
     lock(&core).window_shown();
     (wiring.poller)(Arc::downgrade(&core));
@@ -1556,6 +1585,7 @@ pub(crate) fn install<R: Runtime>(app: &tauri::AppHandle<R>, log: crate::hub_log
     let native_app = app.clone();
     let backend_log = say.clone();
     let emitter = app.clone();
+    let locale_app = app.clone();
     let core_log = say.clone();
     app.manage(service(
         chosen,
@@ -1574,6 +1604,7 @@ pub(crate) fn install<R: Runtime>(app: &tauri::AppHandle<R>, log: crate::hub_log
                 let _ = emitter.emit_to("main", "update-state", state);
             }),
             log: Box::new(move |line| core_log(line)),
+            locale: Box::new(move || crate::native_locale(&locale_app)),
             poller: Box::new(|core| {
                 std::thread::spawn(move || loop {
                     std::thread::sleep(POLL);
@@ -2411,6 +2442,7 @@ mod tests {
                 path: self.path.clone(),
                 emit: Box::new(move |state| emitted.lock().unwrap().push(state.clone())),
                 log: Box::new(move |line| logged.lock().unwrap().push(line.to_string())),
+                locale: Box::new(|| messages::ENGLISH),
             }
         }
 
@@ -2513,7 +2545,7 @@ mod tests {
             assert_eq!(state(&core).mode, Mode::Ask, "{invalid}");
             assert_eq!(
                 state(&core).load_error.as_deref(),
-                Some(LOAD_ERROR),
+                Some("The update preference could not be loaded"),
                 "{invalid}"
             );
         }
@@ -2563,7 +2595,7 @@ mod tests {
         // Always update leaves it to the Updates setting.
         assert_eq!(
             lock(&core).choose_always_update(KEY_25.into()),
-            Err(UNLOADED_CHOICE.into())
+            Err("The update preference could not be loaded. Choose a mode under Settings › Desktop › Updates.".into())
         );
         assert_eq!(fixture.read(), "\u{0}\u{1}garbage");
         assert_eq!(state(&core).mode, Mode::Ask);
@@ -2774,7 +2806,10 @@ mod tests {
         poll_for(&fixture, &core, 1);
         let timed_out = state(&core);
         assert_eq!(timed_out.checking, Checking::Waiting);
-        assert_eq!(timed_out.check_error.as_deref(), Some(NO_ANSWER));
+        assert_eq!(
+            timed_out.check_error.as_deref(),
+            Some("The Microsoft Store did not answer")
+        );
         assert_eq!(fixture.store.cancels.load(Ordering::SeqCst), 1);
         // Reported first, then cancelled.
         assert_eq!(
@@ -3503,7 +3538,10 @@ mod tests {
             QueryOutcome::ContextFailed("GetDefault 0x80004005".into()),
         );
         let failed = state(&core);
-        assert_eq!(failed.store_error.as_deref(), Some(STORE_UNAVAILABLE));
+        assert_eq!(
+            failed.store_error.as_deref(),
+            Some("The Microsoft Store is not available on this computer right now")
+        );
         assert!(failed.eligible);
         // Links still work.
         assert_eq!(open_page(&core), Ok(()));
@@ -3514,6 +3552,67 @@ mod tests {
         assert_eq!(fixture.store.queries(), 2);
         fixture.store.answer(answer(vec![], Signal::True));
         assert_eq!(state(&core).store_error, None);
+    }
+
+    #[test]
+    fn localized_native_store_failures_follow_the_display_language() {
+        use crate::display_language::{save_display_language, DisplayLanguage};
+
+        let fixture = Fixture::with(
+            RecordingStore::default(),
+            RecordingOpener {
+                refuse: true,
+                ..RecordingOpener::default()
+            },
+        );
+        let preference = fixture.path.with_file_name("display-language.json");
+        let app = tauri::test::mock_builder()
+            .manage(DisplayLanguage::load(Some(preference)))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let save_language = |revision, preference| {
+            let selection = serde_json::from_value(serde_json::json!({
+                "document": 0, "revision": revision, "preference": preference,
+            }))
+            .unwrap();
+            let reply =
+                save_display_language(app.state(), app.handle().clone(), selection).unwrap();
+            assert_eq!(serde_json::to_value(reply).unwrap()["status"], "saved");
+        };
+        save_language(0, "en-US");
+
+        let locale_app = app.handle().clone();
+        let mut parts = fixture.parts();
+        parts.locale = Box::new(move || crate::native_locale(&locale_app));
+        let core = Core::create(parts);
+        app.manage(UpdateService::Eligible(core.clone()));
+        check(&fixture, &core, QueryOutcome::Failed("0x80004005".into()));
+        let original = fixture.last_state();
+        assert_eq!(
+            original.check_error.as_deref(),
+            Some("The Microsoft Store could not answer (0x80004005)")
+        );
+
+        save_language(1, "fr");
+        assert_eq!(
+            fixture.last_state(),
+            UpdateState {
+                seq: original.seq + 1,
+                check_error: Some("Le Microsoft Store n’a pas pu répondre (0x80004005)".into()),
+                ..original
+            }
+        );
+        assert_eq!(fixture.store.queries(), 1);
+        assert_eq!(
+            open_page(&core),
+            Err("Impossible d’ouvrir le Microsoft Store.".into())
+        );
+        assert!(fixture
+            .logged
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line == "store link: page refused ShellExecuteW 2"));
     }
 
     // ── R-3 ──
@@ -3817,7 +3916,10 @@ mod tests {
         let late = state(&core);
         assert!(late.offer.is_none());
         assert_eq!(late.last_checked_at, None);
-        assert_eq!(late.check_error.as_deref(), Some(NO_ANSWER));
+        assert_eq!(
+            late.check_error.as_deref(),
+            Some("The Microsoft Store did not answer")
+        );
         assert_eq!(late.checking, Checking::Idle);
         // Reported failed, then asked to stop, as at a timeout (D2).
         assert_eq!(fixture.store.cancels.load(Ordering::SeqCst), 1);
@@ -3853,7 +3955,10 @@ mod tests {
             .answer(QueryOutcome::ContextFailed("GetDefault 0x80004005".into()));
         let failed = state(&core);
         assert_eq!(failed.last_attempt_at, None, "no native query started");
-        assert_eq!(failed.store_error.as_deref(), Some(STORE_UNAVAILABLE));
+        assert_eq!(
+            failed.store_error.as_deref(),
+            Some("The Microsoft Store is not available on this computer right now")
+        );
         // The next tick is 15 minutes after start, not after the failure.
         poll_for(&fixture, &core, TICK.as_secs() - 61);
         assert_eq!(fixture.store.queries(), 1);
@@ -3969,6 +4074,7 @@ mod tests {
             clock: TestClock::new(),
             emit: Box::new(|_| {}),
             log: Box::new(|_| {}),
+            locale: Box::new(|| messages::ENGLISH),
             poller: Box::new(move |_core| {
                 poller_started.fetch_add(1, Ordering::SeqCst);
             }),

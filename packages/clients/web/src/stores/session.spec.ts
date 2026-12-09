@@ -6,6 +6,7 @@ import { factsFromAttachOk, factsFromRefusal, paneCover } from "../utils/pane-co
 import { windowId } from "../utils/window-id.js";
 import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
+import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { HOSTS_CHANGED_READ_DELAY_MS, useHostsStore } from "./hosts.js";
 import { useRecordingsStore } from "./recordings.js";
@@ -955,6 +956,24 @@ describe("useSessionStore — a host coming back (#605)", () => {
 		expect(toastStore.messages[0]).toMatchObject({
 			level: "error",
 			text: "connect ECONNREFUSED 192.0.2.7:22",
+		});
+
+		await useDisplayLanguageStore().choose("fr");
+		ws?.emit({
+			type: "ERROR",
+			code: "SSH_CONNECT_FAILED",
+			message: "connect ECONNREFUSED 192.0.2.7:22",
+		});
+		ws?.emit({
+			type: "ERROR",
+			code: "AUTH_CANCELLED",
+			message: "Authentication cancelled by user",
+		});
+		await useDisplayLanguageStore().choose("en-US");
+		expect(toastStore.messages).toHaveLength(2);
+		expect(toastStore.messages[1]).toMatchObject({
+			level: "error",
+			text: "La connexion SSH a échoué. Détails : connect ECONNREFUSED 192.0.2.7:22",
 		});
 	});
 });

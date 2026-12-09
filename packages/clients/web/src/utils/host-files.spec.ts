@@ -4,6 +4,7 @@
  */
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const mocks = vi.hoisted(() => ({
 	hubFetch: vi.fn<(input: string | URL, init?: RequestInit) => Promise<Response>>(),
@@ -31,6 +32,18 @@ beforeEach(() => {
 });
 
 describe("listHostFiles", () => {
+	it("translates an unavailable listing with no hub diagnostic", async () => {
+		mocks.hubFetch.mockResolvedValue(new Response("Bad gateway", { status: 502 }));
+		const answer = await listHostFiles(CHANNEL, "/home/pi", false);
+		expect(answer).toEqual({ ok: false, code: "HTTP_502", message: "The hub answered 502" });
+		await useDisplayLanguageStore().choose("fr");
+		expect(answer).toEqual({
+			ok: false,
+			code: "HTTP_502",
+			message: "Le hub a répondu avec le statut 502",
+		});
+	});
+
 	it("reads each entry's mode, null when the hub sends none", async () => {
 		answers({
 			path: "/home/pi",

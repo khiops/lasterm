@@ -9,9 +9,9 @@
 		>
 			<span class="pane-title">{{ paneTitle }}</span>
 			<!-- Its terminal is being recorded (#80): visible as long as it lasts. -->
-			<span v-if="openRecording" class="pane-rec" role="status" title="This terminal is being recorded">
+			<span v-if="openRecording" class="pane-rec" role="status" :title="copyLanguage(terminalMessages.recording)">
 				<span class="pane-rec__dot" aria-hidden="true" />
-				<span>REC</span>
+				<span>{{ copyLanguage(terminalMessages.recordingIndicator) }}</span>
 			</span>
 			<!-- Its terminal's uploads (#837), then its files (#836), left of the lock; only while
 			     file transfer is on. -->
@@ -30,15 +30,15 @@
 
 		<div v-if="error" class="terminal-error">
 			<div class="terminal-error__box">
-				<span>{{ error }}</span>
+				<span>{{ errorText }}</span>
 				<!-- A spawn the page before this one sent: its terminal may be running,
 				     listed under its host, which the sidebar may not be showing (#992). -->
 				<span v-if="interrupted === 'unconfirmed'">
-					If it started, it is listed under {{ paneHost?.label ?? 'this host' }}.
+					{{ message(language.locale, terminalMessages.startedUnder, { host: paneHost?.label ?? copyLanguage(terminalMessages.thisHost) }) }}
 				</span>
 				<div class="terminal-error__actions">
-					<button class="exit-btn" @click="onRetry">{{ interrupted === 'never-sent' ? 'Start' : 'Retry' }}</button>
-					<button class="exit-btn" @click="onClosePaneFromOverlay">Close</button>
+					<button class="exit-btn" @click="onRetry">{{ copyLanguage(interrupted === 'never-sent' ? terminalMessages.start : terminalMessages.retry) }}</button>
+					<button class="exit-btn" @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</button>
 				</div>
 			</div>
 		</div>
@@ -46,15 +46,15 @@
 		     started and nothing failed (#875). Connect spawns again, which asks again. -->
 		<div v-else-if="notConnected" class="terminal-error terminal-error--not-connected">
 			<div class="terminal-error__box">
-				<span>{{ notConnected }}</span>
+				<span>{{ notGivenMessage(notConnected, language.locale) }}</span>
 				<div class="terminal-error__actions">
-					<button class="exit-btn exit-btn--primary" @click="onRetry">Connect</button>
-					<button class="exit-btn" @click="onClosePaneFromOverlay">Close</button>
+					<button class="exit-btn exit-btn--primary" @click="onRetry">{{ copyLanguage(terminalMessages.connect) }}</button>
+					<button class="exit-btn" @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</button>
 				</div>
 			</div>
 		</div>
 		<div v-else-if="!ready" class="terminal-loading">
-			<span>Connecting…</span>
+			<span>{{ copyLanguage(terminalMessages.connecting) }}</span>
 		</div>
 		<div ref="terminalContainer" class="terminal-container" />
 
@@ -100,7 +100,7 @@
 				</p>
 				<p v-if="heldBack !== null && !isGone" class="exit-reason">{{ heldBackText }}</p>
 				<p v-if="restartFailure && !isGone" class="exit-reason">
-					Could not restart it: {{ restartFailure }}
+					{{ message(language.locale, terminalMessages.restartFailed, { detail: restartFailure }) }}
 				</p>
 				<div class="exit-actions">
 					<!-- A restart under way shows "Restarting…" in place of the card. -->
@@ -108,29 +108,29 @@
 						v-if="!isGone && !isDetachedHistory"
 						class="exit-btn exit-btn--primary"
 						@click="onOverlayAction('restart')"
-					>Restart</button>
+					>{{ copyLanguage(terminalMessages.restart) }}</button>
 					<button
 						v-if="isDirectProcess && !isGone && !isDetachedHistory"
 						class="exit-btn"
 						@click="onConfigure"
-					>Configure</button>
+					>{{ copyLanguage(terminalMessages.configure) }}</button>
 					<button
 						v-if="isGone"
 						class="exit-btn"
 						@click="onClosePaneFromOverlay"
-					>Close</button>
-					<button v-else class="exit-btn" @click="onOverlayAction('close')">Close</button>
+					>{{ copyLanguage(terminalMessages.close) }}</button>
+					<button v-else class="exit-btn" @click="onOverlayAction('close')">{{ copyLanguage(terminalMessages.close) }}</button>
 				</div>
 			<div v-if="!isGone && !isDetachedHistory" class="exit-options">
 					<label class="exit-option" :for="`${exitId}-always`">
 						<input :id="`${exitId}-always`" v-model="alwaysOn" type="checkbox" />
-						Always do this
+						{{ copyLanguage(terminalMessages.always) }}
 					</label>
 					<div
 						class="exit-scope"
 						:class="{ 'exit-scope--off': !alwaysOn }"
 						role="radiogroup"
-						aria-label="Where to always do this"
+						:aria-label="copyLanguage(terminalMessages.alwaysScope)"
 					>
 						<label
 							v-for="where in ALWAYS_SCOPES"
@@ -145,7 +145,7 @@
 								:value="where.value"
 								@change="alwaysOn = true"
 							/>
-							{{ where.label }}
+							{{ copyLanguage(terminalEndMessages[where.value]) }}
 						</label>
 					</div>
 				</div>
@@ -165,18 +165,18 @@
 				v-if="endedView.kind === 'quiet' && endedView.cancel"
 				class="exit-btn exit-status__cancel"
 				@click="onCancelWaiting"
-			>Cancel</button>
+			>{{ copyLanguage(terminalMessages.cancel) }}</button>
 		</div>
 
 		<!-- Not connected: what is shown is remembered, not live -->
 		<div v-if="cover === 'not-connected'" class="detached-banner">
-			<span class="detached-text">Not connected. This is what this terminal last showed; typing here goes nowhere.</span>
-			<button class="detached-btn" @click="onReconnectClicked">Reconnect</button>
+			<span class="detached-text">{{ copyLanguage(terminalMessages.disconnected) }}</span>
+			<button class="detached-btn" @click="onReconnectClicked">{{ copyLanguage(terminalMessages.reconnect) }}</button>
 		</div>
 
 		<!-- Reconnecting overlay — shown when WS drops after terminal was initialized -->
 		<div v-if="ready && !sessionStore.connected" class="reconnecting-overlay">
-			<span class="reconnecting-text">Reconnecting<span class="reconnecting-dots" /></span>
+			<span class="reconnecting-text">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
 		</div>
 
 		<!-- Unread lines bar -->
@@ -217,7 +217,7 @@
 			class="context-menu"
 			:data-terminal-context-menu="windowsDesktop ? '' : undefined"
 			role="group"
-			aria-label="Terminal actions"
+			:aria-label="copyLanguage(terminalMessages.actions)"
 			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
 			@mouseleave="closePointerContextMenu"
 			@focusout="onContextMenuFocusOut"
@@ -225,49 +225,54 @@
 			@keydown.esc.stop.prevent="closeContextMenu(true)"
 		>
 			<template v-if="windowsDesktop">
-				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">Copy</button>
+				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">{{ copyLanguage(terminalMessages.copy) }}</button>
 				<button
 					class="context-menu__item"
 					:disabled="!menuPasteAvailable"
 					@click="pasteFromMenu"
-				>Paste</button>
+				>{{ copyLanguage(terminalMessages.paste) }}</button>
 				<hr class="context-menu__divider" />
 			</template>
-			<button class="context-menu__item" @click="onSplitRight">Split Right</button>
-			<button class="context-menu__item" @click="onSplitDown">Split Down</button>
+			<button class="context-menu__item" @click="onSplitRight">{{ copyLanguage(terminalMessages.splitRight) }}</button>
+			<button class="context-menu__item" @click="onSplitDown">{{ copyLanguage(terminalMessages.splitDown) }}</button>
 			<template v-if="openRecording || mayStartRecording">
 				<hr class="context-menu__divider" />
 				<button
 					v-if="openRecording"
 					class="context-menu__item"
 					:disabled="openRecording.detailsPending === true"
-					:title="openRecording.detailsPending ? 'Reading the recording’s details…' : undefined"
+					:title="openRecording.detailsPending ? copyLanguage(terminalMessages.readingRecording) : undefined"
 					@click="onStopRecording"
 				>
-					Stop recording and save…
+					{{ copyLanguage(terminalMessages.stopRecording) }}
 				</button>
-				<button v-else class="context-menu__item" @click="onStartRecording">Start recording</button>
+				<button v-else class="context-menu__item" @click="onStartRecording">{{ copyLanguage(terminalMessages.startRecording) }}</button>
 			</template>
 			<template v-if="configStore.fileTransferEnabled">
 				<hr class="context-menu__divider" />
 				<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
-					<span>Files</span>
+					<span>{{ copyLanguage(terminalMessages.files) }}</span>
 					<span class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
 				</button>
 				<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
-					Upload files here…
+					{{ copyLanguage(terminalMessages.uploadHere) }}
 				</button>
 			</template>
 			<hr class="context-menu__divider" />
-			<button class="context-menu__item" @click="onDetachPane">Detach</button>
+			<button class="context-menu__item" @click="onDetachPane">{{ copyLanguage(terminalMessages.detach) }}</button>
 			<button class="context-menu__item context-menu__item--danger" @click="onClosePane">
-				Close Pane
+				{{ copyLanguage(terminalMessages.closePane) }}
 			</button>
 		</div>
 	</div>
 </template>
 
 <script setup lang="ts">
+import { message, type LocalizedMessage } from "../i18n/messages.js";
+import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
+import { terminalEndMessages } from "../i18n/terminal-end-messages.js";
+import { terminalMessages } from "../i18n/terminal-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type ChannelEndReason, DEFAULT_CHANNEL_NAME } from '@lasterm/shared';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, toRef, useId, watch } from 'vue';
 import { useActivityTracker } from '../composables/useActivityTracker.js';
@@ -323,7 +328,9 @@ import {
 	notGivenMessage,
 	paneCover,
 	secretNotGiven,
+	type SecretNotGiven,
 } from '../utils/pane-cover.js';
+import { type RuntimeDiagnostic, runtimeDiagnostic, runtimeErrorText } from '../utils/runtime-error.js';
 import { shortcutLabel } from '../utils/app-shortcuts.js';
 import { terminalKeyHandler } from '../utils/terminal-keys.js';
 import { isWindowsDesktop } from '../utils/tauri-runtime.js';
@@ -340,6 +347,9 @@ import WriteLockIndicator from './WriteLockIndicator.vue';
 // ---------------------------------------------------------------------------
 // Props + emits
 // ---------------------------------------------------------------------------
+
+const language = useDisplayLanguageStore();
+const copyLanguage = (key: LocalizedMessage) => message(language.locale, key);
 
 const props = withDefaults(
 	defineProps<{
@@ -412,19 +422,26 @@ const filesPanel = useFilesPanelStore();
 const notificationStore = useNotificationStore();
 const terminalContainer = ref<HTMLElement | null>(null);
 const ready = ref(false);
-const error = ref<string | null>(null);
+const error = ref<RuntimeDiagnostic | null>(null);
 /**
  * The error shown is a spawn the page before this one owed (#992): one whose
  * SPAWN never went out, so nothing started, or one whose start was never
  * confirmed. Null for any other error.
  */
 const interrupted = ref<'never-sent' | 'unconfirmed' | null>(null);
+const errorText = computed(() => {
+	if (!error.value) return '';
+	if (interrupted.value && language.locale !== 'en-US') {
+		return copyLanguage(interrupted.value === 'never-sent' ? runtimeErrorMessages.neverStarted : runtimeErrorMessages.startUnconfirmed);
+	}
+	return runtimeErrorText(language.locale, error.value, runtimeErrorMessages.openTerminal);
+});
 /**
  * Why the terminal this pane was to start is not there: its host asked for a
  * password or passphrase and none was given (#875). No shell started, so it is
  * neither an end nor a failure; Connect asks again.
  */
-const notConnected = ref<string | null>(null);
+const notConnected = ref<SecretNotGiven | null>(null);
 /**
  * Host of a spawn this pane owes, kept until the channel exists: the one App.vue
  * registered for this pane, kept so a retry can spawn it.
@@ -531,7 +548,7 @@ function onPasteConfirmed(dontAskAgain: 'host' | 'global' | null): void {
 			channelId: effectiveChannelId.value,
 		})
 		.then((saved) => {
-			if (!saved) useToastStore().show('error', 'Could not save "Don\'t ask again".');
+			if (!saved) useToastStore().show('error', copyLanguage(runtimeErrorMessages.neverAskFailed));
 		});
 }
 
@@ -759,7 +776,7 @@ watch(
 
 /** Why the setting's restart did not happen, shown on the overlay. */
 const heldBack = ref<HeldBack | null>(null);
-const heldBackText = computed(() => (heldBack.value === null ? '' : heldBackMessage(heldBack.value)));
+const heldBackText = computed(() => (heldBack.value === null ? '' : heldBackMessage(heldBack.value, language.locale)));
 
 /**
  * What about the end shown keeps this overlay asking, whatever "Always do
@@ -958,7 +975,7 @@ async function onReconnectClicked(): Promise<void> {
 		try {
 			const answer = await hostsStore.connectHost(hostId, { resumeTerminal: true });
 			if (!answer.ok) {
-				useToastStore().show('error', hostConnectionFailure(answer));
+				useToastStore().show('error', hostConnectionFailure(answer, language.locale));
 				return;
 			}
 		} catch {
@@ -1264,7 +1281,7 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 				askAgainOnNewSocket = false;
 				endSeenLiveOf = null;
 				void attachAndCover(now).catch((err) => {
-					error.value = err instanceof Error ? err.message : String(err);
+					error.value = runtimeDiagnostic(err);
 				});
 			} else if (askAgainOnNewSocket) {
 				askAgainOnNewSocket = false;
@@ -1326,7 +1343,7 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 		// only a click starts it.
 		if (code === SPAWN_INTERRUPTED) {
 			interrupted.value = (err as InterruptedSpawnError).neverSent ? 'never-sent' : 'unconfirmed';
-			error.value = msg;
+			error.value = runtimeDiagnostic(err);
 			return;
 		}
 		// The channel died between page load and ATTACH: the pane shows it dead,
@@ -1348,7 +1365,7 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 		// is not connected, and its spawn stays owed, for Connect (#875).
 		const notGiven = secretNotGiven(err);
 		if (notGiven !== null) {
-			notConnected.value = notGivenMessage(notGiven);
+			notConnected.value = notGiven;
 			return;
 		}
 		// AGENT_NOT_AVAILABLE is explained by the AgentDeployFailed modal, so the
@@ -1356,10 +1373,10 @@ async function openChannel(cols: number, rows: number): Promise<void> {
 		// returning here left a pane waiting for ever on something that had
 		// already failed, with nothing on it to click and no keystroke accepted.
 		if (msg.startsWith('AGENT_NOT_AVAILABLE:')) {
-			error.value = 'This host could not be reached.';
+			error.value = { code: 'HOST_UNREACHABLE', detail: runtimeErrorMessages.hostUnreachable[0] };
 			return;
 		}
-		error.value = msg;
+		error.value = runtimeDiagnostic(err);
 		console.error('[TerminalPane] Initialization failed:', err);
 		// An attach lost with its socket is worth sending again by itself. A
 		// spawn is not: the hub may have created the channel and only the answer
@@ -1415,7 +1432,7 @@ watch(
 				error.value = null;
 				await attachAndCover(newId);
 			} catch (err) {
-				error.value = err instanceof Error ? err.message : String(err);
+				error.value = runtimeDiagnostic(err);
 			}
 		}
 	},
@@ -1456,7 +1473,7 @@ watch(
 				// keeps: it stays as it is if the hub says it still ended (#927).
 				await attachAndCover(chId, endSeenLiveOf === chId ? { keepScreenIfEnded: true } : undefined);
 			} catch (err) {
-				error.value = err instanceof Error ? err.message : String(err);
+				error.value = runtimeDiagnostic(err);
 			}
 		}
 	},
@@ -1549,7 +1566,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 	} catch (err) {
 		// No answer about the terminal: said as every other attach failure is,
 		// with Retry (#942). Every caller starts this without waiting for it.
-		error.value = err instanceof Error ? err.message : String(err);
+		error.value = runtimeDiagnostic(err);
 		return;
 	} finally {
 		reattaching.value = false;
@@ -1616,7 +1633,7 @@ function onOverlayAction(action: OverlayAction): void {
 				channelId: effectiveChannelId.value,
 			})
 			.then((saved) => {
-				if (!saved) useToastStore().show('error', 'Could not save "Always do this".');
+				if (!saved) useToastStore().show('error', copyLanguage(runtimeErrorMessages.alwaysFailed));
 			});
 	}
 	if (act.kind === 'restart') void onRestart();
@@ -1744,7 +1761,7 @@ const endedView = computed(() =>
 		found: waitingAnswer.found.value,
 		settingOverdue: waitingAnswer.settingOverdue.value,
 		exitMessage: exitMessage.value,
-	}),
+	}, language.locale),
 );
 
 // Each time the card comes up, "Always do this" starts unchecked, on this
@@ -1836,7 +1853,7 @@ async function copyFromMenu(): Promise<void> {
 	try {
 		await navigator.clipboard.writeText(text);
 	} catch {
-		useToastStore().show('error', 'Could not copy the terminal selection.');
+		useToastStore().show('error', copyLanguage(runtimeErrorMessages.copyFailed));
 	}
 }
 

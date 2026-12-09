@@ -1,15 +1,18 @@
 <template>
 	<div v-if="show" class="unread-lines-bar">
-		<span class="unread-lines-text">{{ displayCount }} new lines</span>
-		<button class="unread-lines-btn" @click="emit('mark-read')">Mark as read</button>
-		<button class="unread-lines-btn unread-lines-btn--jump" @click="emit('jump-to-bottom')">
-			Jump &#x2193;
+		<span class="unread-lines-text">{{ displayCount }}</span>
+		<button class="unread-lines-btn" @click="emit('mark-read')">{{ message(language.locale, copy.markRead) }}</button>
+		<button class="unread-lines-btn unread-lines-btn--jump" :aria-label="message(language.locale, copy.jumpToBottom)" @click="emit('jump-to-bottom')">
+			{{ message(language.locale, copy.jump) }}
 		</button>
 	</div>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { bannerMessages as copy } from "../i18n/banner-messages.js";
+import { formatCount, isSingular, message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const props = defineProps<{
 	lineCount: number;
@@ -21,9 +24,12 @@ const emit = defineEmits<{
 	"jump-to-bottom": [];
 }>();
 
+const language = useDisplayLanguageStore();
 const displayCount = computed(() => {
-	if (props.lineCount > 999) return "999+";
-	return String(props.lineCount);
+	const overLimit = props.lineCount > 999;
+	const amount = formatCount(language.formatLocale, overLimit ? 999 : props.lineCount);
+	const label = !overLimit && isSingular(language.locale, props.lineCount) ? copy.newLine : copy.newLines;
+	return message(language.locale, label, { count: overLimit ? `${amount}+` : amount });
 });
 </script>
 

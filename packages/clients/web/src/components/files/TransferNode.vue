@@ -12,7 +12,7 @@
 				v-if="isFolder && !placedFolder"
 				type="button"
 				class="node__expand"
-				:aria-label="open ? `Collapse ${node.name}` : `Expand ${node.name}`"
+				:aria-label="t(open ? copy.collapseFolder : copy.expandFolder, { name: node.name })"
 				@click="open = !open"
 			>
 				<FilesIcon :name="open ? 'chevron-down' : 'chevron-right'" />
@@ -23,10 +23,10 @@
 			<span class="node__state">{{ text }}</span>
 			<template v-if="mayControl">
 				<button v-if="retryCount > 0" type="button" class="node__btn" @click="transfers.retry(transferId, node.item.itemId)">
-					{{ isFolder ? `Retry ${retryCount} failed` : "Retry" }}
+					{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
 				</button>
 				<button v-if="cancelCount > 0" type="button" class="node__btn" @click="transfers.cancel(transferId, node.item.itemId)">
-					Cancel
+					{{ t(dialogActions.cancel) }}
 				</button>
 			</template>
 		</div>
@@ -43,7 +43,7 @@
 				:depth="depth + 1"
 			/>
 			<li v-if="node.children.length > shownChildren.length" class="node__more">
-				{{ (node.children.length - shownChildren.length).toLocaleString("en-US") }} more
+				{{ t(uploadPreflightMessages.more, { count: number(node.children.length - shownChildren.length) }) }}
 			</li>
 		</ul>
 	</li>
@@ -51,6 +51,12 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { filesBrowserMessages } from "../../i18n/files-browser-messages.js";
+import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
+import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
 	cancellable,
@@ -74,6 +80,10 @@ const props = defineProps<{
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
+const number = (count: number) => formatCount(language.formatLocale, count);
 const open = ref(false);
 
 const isFolder = computed(() => props.node.item.kind === "dir");
@@ -81,9 +91,9 @@ const placedFolder = computed(() => isFolder.value && isFullyPlaced(props.node.c
 const text = computed(() =>
 	isFolder.value
 		? props.node.counts.files === 0
-			? itemText(props.node.item)
-			: folderText(props.node.counts)
-		: itemText(props.node.item),
+			? itemText(props.node.item, language)
+			: folderText(props.node.counts, language)
+		: itemText(props.node.item, language),
 );
 const warn = computed(() => {
 	const states = props.node.counts.states;

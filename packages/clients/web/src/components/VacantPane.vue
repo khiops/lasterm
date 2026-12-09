@@ -2,9 +2,9 @@
 	<div class="vacant-pane">
 		<div class="picker">
 			<div class="picker-head">
-				<span>Open in this pane</span>
+				<span>{{ t(copy.openHere) }}</span>
 				<button type="button" class="picker-close" @click="emit('rearrange', vacantId)">
-					Close pane
+					{{ t(copy.closePane) }}
 				</button>
 			</div>
 
@@ -22,7 +22,7 @@
 					<circle cx="11" cy="11" r="8" />
 					<line x1="21" y1="21" x2="16.65" y2="16.65" />
 				</svg>
-				<label :for="inputId" class="visually-hidden">Search hosts and terminals</label>
+				<label :for="inputId" class="visually-hidden">{{ t(copy.search) }}</label>
 				<input
 					:id="inputId"
 					ref="inputRef"
@@ -34,7 +34,7 @@
 					aria-expanded="true"
 					:aria-controls="listId"
 					:aria-activedescendant="activeDomId"
-					placeholder="Search hosts and terminals"
+					:placeholder="t(copy.search)"
 					autocomplete="off"
 					spellcheck="false"
 					@keydown="picker.onKeydown"
@@ -42,7 +42,7 @@
 			</div>
 
 			<p v-if="list.noMatch" class="picker-empty" role="status">
-				No host or terminal matches "{{ picker.query.value.trim() }}".
+				{{ t(copy.noMatch, { query: picker.query.value.trim() }) }}
 			</p>
 
 			<div
@@ -50,7 +50,7 @@
 				class="picker-list"
 				:class="{ 'picker-list--whole': list.noRemoteHost }"
 				role="listbox"
-				aria-label="Hosts and terminals"
+				:aria-label="t(copy.hostsAndTerminals)"
 			>
 				<div
 					v-for="section in list.sections"
@@ -110,9 +110,9 @@
 							</span>
 							<span class="picker-terminal-names">
 								<span class="picker-terminal-title">{{ option.title }}</span>
-								<span class="picker-terminal-sub">{{ option.hostLabel }} · detached</span>
+								<span class="picker-terminal-sub">{{ t(copy.detached, { host: option.hostLabel }) }}</span>
 							</span>
-							<span class="picker-row-action">Reattach</span>
+							<span class="picker-row-action">{{ t(copy.reattach) }}</span>
 						</button>
 					</template>
 				</div>
@@ -129,24 +129,24 @@
 					@click="picker.choose(list.add)"
 				>
 					<span class="picker-add-icon" aria-hidden="true">+</span>
-					<span class="picker-add-text">{{ addHostText(list.add.name) }}</span>
+					<span class="picker-add-text">{{ addHostText(list.add.name, language.locale) }}</span>
 				</button>
 			</div>
 
 			<div v-if="list.noRemoteHost" class="picker-invite">
-				<span class="picker-invite-title">Reach another machine</span>
+				<span class="picker-invite-title">{{ t(copy.otherMachine) }}</span>
 				<span class="picker-invite-text">
-					Hosts you add over SSH appear here and in the rail, with their status.
+					{{ t(copy.invite) }}
 				</span>
 				<button type="button" class="picker-invite-button" @click="emit('add-host')">
-					Add a host
+					{{ t(copy.addHost) }}
 				</button>
 			</div>
 
 			<div class="picker-keys" aria-hidden="true">
-				<span><kbd>↑ ↓</kbd> move</span>
-				<span><kbd>Enter</kbd> open</span>
-				<span><kbd>Esc</kbd> clear</span>
+				<span><kbd>↑ ↓</kbd> {{ t(copy.move) }}</span>
+				<span><kbd>Enter</kbd> {{ t(copy.open) }}</span>
+				<span><kbd>Esc</kbd> {{ t(copy.clear) }}</span>
 			</div>
 		</div>
 	</div>
@@ -157,7 +157,14 @@ import { computed, inject, nextTick, onMounted, ref, toRef, watch } from "vue";
 import { DISPLAYED_CHANNELS_KEY } from "../composables/displayedChannels.js";
 import { addHostText } from "../composables/hostPicker.js";
 import { useHostPicker } from "../composables/useHostPicker.js";
+import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import HostPickRow from "./HostPickRow.vue";
+
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 
 /**
  * An empty pane: a picker for what goes in it (#625). This tab's host and

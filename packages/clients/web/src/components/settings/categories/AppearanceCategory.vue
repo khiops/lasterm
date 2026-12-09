@@ -11,14 +11,14 @@
 			<!-- Scope override banner (host/channel only) -->
 			<div v-if="hasScopeOverride" class="scope-override-banner">
 				<span class="scope-override-text">
-					Theme overridden at {{ scope }} level
+					{{ text(scope === 'host' ? copy.hostOverride : copy.channelOverride) }}
 				</span>
 				<button
 					class="scope-override-reset"
 					type="button"
 					@click="resetThemeOverride"
 				>
-					Reset to inherited
+					{{ text(copy.reset) }}
 				</button>
 			</div>
 
@@ -31,9 +31,9 @@
 
 			<!-- Auto-Switch (global scope only) -->
 			<section v-if="scope === 'global'" class="settings-section">
-				<h3 class="section-title">Auto-Switch</h3>
+				<h3 class="section-title">{{ text(copy.autoSwitch) }}</h3>
 				<SettingRow
-					label="Follow OS dark mode"
+					:label="text(copy.followDarkMode)"
 					:scope="scope"
 					:is-overridden="true"
 				>
@@ -45,7 +45,7 @@
 				</SettingRow>
 				<template v-if="autoSwitch.enabled.value">
 					<SettingRow
-						label="Dark theme"
+						:label="text(copy.darkTheme)"
 						:scope="scope"
 						:is-overridden="true"
 					>
@@ -57,7 +57,7 @@
 						/>
 					</SettingRow>
 					<SettingRow
-						label="Light theme"
+						:label="text(copy.lightTheme)"
 						:scope="scope"
 						:is-overridden="true"
 					>
@@ -73,11 +73,11 @@
 
 			<!-- Opacity (global scope only) -->
 			<section v-if="scope === 'global'" class="settings-section">
-				<h3 class="section-title">Opacity</h3>
+				<h3 class="section-title">{{ text(copy.opacity) }}</h3>
 				<SettingRow
 					v-for="(label, key) in opacityLabels"
 					:key="key"
-					:label="label"
+					:label="text(label)"
 					:scope="scope"
 					:is-overridden="true"
 				>
@@ -94,9 +94,9 @@
 
 			<!-- Scrollbar (global scope only) -->
 			<section v-if="scope === 'global'" class="settings-section">
-				<h3 class="section-title">Scrollbar</h3>
+				<h3 class="section-title">{{ text(copy.scrollbar) }}</h3>
 				<SettingRow
-					label="Style"
+					:label="text(copy.style)"
 					:scope="scope"
 					:is-overridden="true"
 				>
@@ -111,17 +111,17 @@
 
 			<!-- Host rail (global scope only: one rail for every host, #623) -->
 			<section v-if="scope === 'global'" class="settings-section">
-				<h3 class="section-title">Host rail</h3>
+				<h3 class="section-title">{{ text(copy.hostRail) }}</h3>
 				<SettingRow
-					label="Badge size"
-					description="How big each host badge is in the rail. The rail keeps its columns, and its width follows."
+					:label="text(copy.badgeSize)"
+					:description="text(copy.badgeDescription)"
 					:scope="scope"
 					:is-overridden="true"
 				>
 					<div
 						class="badge-size"
 						role="radiogroup"
-						aria-label="Badge size"
+						:aria-label="text(copy.badgeSize)"
 					>
 						<label
 							v-for="option in BADGE_SIZE_OPTIONS"
@@ -136,7 +136,7 @@
 								:checked="badgeSize === option.value"
 								@change="onBadgeSizeChange(option.value)"
 							/>
-							{{ option.label }}
+							{{ text(option.label) }}
 						</label>
 					</div>
 				</SettingRow>
@@ -144,10 +144,10 @@
 
 			<!-- Key hints (global scope only: one window's keys, #639) -->
 			<section v-if="scope === 'global'" class="settings-section">
-				<h3 class="section-title">Keyboard</h3>
+				<h3 class="section-title">{{ text(copy.keyboard) }}</h3>
 				<SettingRow
-					label="Show key hints"
-					description="A line naming the keys that work where the keyboard is: at the bottom of Settings, and under the rail and the list while the keyboard is in the rail, the list or the tab bar."
+					:label="text(copy.keyHints)"
+					:description="text(copy.keyHintsDescription)"
 					:scope="scope"
 					:is-overridden="true"
 				>
@@ -176,7 +176,10 @@ import ThemeEditor from "../ThemeEditor.vue";
 import SettingRow from "../SettingRow.vue";
 import SettingControl from "../SettingControl.vue";
 import { useAutoSwitch } from "../../../composables/useAutoSwitch.js";
+import { appearanceMessages as copy } from "../../../i18n/appearance-messages.js";
+import { type LocalizedMessage, message } from "../../../i18n/messages.js";
 import { useConfigStore } from "../../../stores/config.js";
+import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useThemeStore } from "../../../stores/theme.js";
 import { useSettingsStore } from "../../../stores/settings.js";
 import type { Scope } from "../../../stores/settings.js";
@@ -190,6 +193,11 @@ const themeStore = useThemeStore();
 const settingsStore = useSettingsStore();
 const configStore = useConfigStore();
 const autoSwitch = useAutoSwitch();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage): string {
+	return message(language.locale, value);
+}
 
 // ── Editor state ──────────────────────────────────────────────────────
 
@@ -354,11 +362,11 @@ function onAutoSwitchLightChange(value: unknown) {
 
 // ── Opacity ───────────────────────────────────────────────────────────
 
-const opacityLabels: Record<keyof AppearanceConfig["opacity"], string> = {
-	terminal: "Terminal",
-	sidebar: "Sidebar",
-	hostRail: "Host rail",
-	tabBar: "Tab bar",
+const opacityLabels: Record<keyof AppearanceConfig["opacity"], LocalizedMessage> = {
+	terminal: copy.terminal,
+	sidebar: copy.sidebar,
+	hostRail: copy.hostRail,
+	tabBar: copy.tabBar,
 };
 
 const opacity = reactive({
@@ -406,11 +414,11 @@ function onOpacityInput(
 
 // ── Scrollbar ─────────────────────────────────────────────────────────
 
-const scrollbarOptions = [
-	{ label: "Thin (6px)", value: "thin" },
-	{ label: "Wide (14px)", value: "wide" },
-	{ label: "Hidden", value: "hidden" },
-];
+const scrollbarOptions = computed(() => [
+	{ label: text(copy.thin), value: "thin" },
+	{ label: text(copy.wide), value: "wide" },
+	{ label: text(copy.hidden), value: "hidden" },
+]);
 
 const scrollbarStyle = ref<AppearanceConfig["scrollbar"]["style"]>("thin");
 
@@ -435,10 +443,10 @@ function onScrollbarChange(value: unknown) {
 
 // ── Host rail ─────────────────────────────────────────────────────────
 
-const BADGE_SIZE_OPTIONS: { label: string; value: HostRailBadgeSize }[] = [
-	{ label: "Small", value: "small" },
-	{ label: "Medium", value: "medium" },
-	{ label: "Large", value: "large" },
+const BADGE_SIZE_OPTIONS: { label: LocalizedMessage; value: HostRailBadgeSize }[] = [
+	{ label: copy.small, value: "small" },
+	{ label: copy.medium, value: "medium" },
+	{ label: copy.large, value: "large" },
 ];
 
 /** `[layout] host_rail_badge_size`: a UI setting, so global only. */

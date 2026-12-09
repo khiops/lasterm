@@ -60,10 +60,10 @@
 		<ConfirmDialog
 			:key="confirmDialog.visible ? 'confirm-action' : agentVerifyStore.pendingMigration?.promptId ?? 'confirm-action'"
 			:visible="confirmDialog.visible || agentVerifyStore.pendingMigration !== null"
-			:title="confirmDialog.visible ? confirmDialog.title : 'Start a new Lasterm agent?'"
+			:title="confirmDialog.visible ? confirmDialog.title : copy(appMessages.startAgentQuestion)"
 			:message="confirmDialog.visible ? confirmDialog.message
-				: `Lasterm could not reach the previous agent on ${agentVerifyStore.pendingMigration?.destination ?? ''}. Your old terminal output stays available. New terminals will use the new agent.`"
-			:confirm-label="confirmDialog.visible ? confirmDialog.confirmLabel : 'Start new agent'"
+				: copy(appMessages.previousAgentUnavailable, { host: agentVerifyStore.pendingMigration?.destination ?? '' })"
+			:confirm-label="confirmDialog.visible ? confirmDialog.confirmLabel : copy(appMessages.startAgent)"
 			:show-remember="confirmDialog.visible && confirmDialog.showRemember"
 			:primary="!confirmDialog.visible"
 			:fallback-focus="activePaneTarget"
@@ -138,12 +138,12 @@
 		<GroupActionDialog
 			v-if="renameGroupId !== null"
 			:visible="true"
-			title="Rename Group"
-			:message="`Rename group '${renameGroupCurrentName}'.`"
-			confirm-label="Rename"
-			input-label="NEW NAME"
+			:title="copy(appMessages.renameGroup)"
+			:message="copy(appMessages.renameGroupPrompt, { name: renameGroupCurrentName })"
+			:confirm-label="copy(appMessages.rename)"
+			:input-label="copy(appMessages.newName)"
 			:input-value="renameGroupCurrentName"
-			input-placeholder="Group name"
+			:input-placeholder="copy(appMessages.groupName)"
 			:error="hostGroupDialogError"
 			@close="renameGroupId = null"
 			@confirm="onRenameGroupConfirmed"
@@ -153,9 +153,9 @@
 		<GroupActionDialog
 			v-if="deleteGroupId !== null"
 			:visible="true"
-			title="Delete Group"
-			:message="`Delete group '${deleteGroupCurrentName}'? Hosts will move to Ungrouped.`"
-			confirm-label="Delete"
+			:title="copy(appMessages.deleteGroup)"
+			:message="copy(appMessages.deleteGroupPrompt, { name: deleteGroupCurrentName })"
+			:confirm-label="copy(appMessages.delete)"
 			:confirm-danger="true"
 			:error="hostGroupDialogError"
 			@close="deleteGroupId = null"
@@ -165,11 +165,11 @@
 		<!-- Create host-group dialog (triggered from rail context menu) -->
 		<GroupActionDialog
 			:visible="createGroupDialogVisible"
-			title="Create Group"
-			message="Create a new host group."
-			confirm-label="Create"
-			input-label="GROUP NAME"
-			input-placeholder="Enter group name"
+			:title="copy(appMessages.createGroup)"
+			:message="copy(appMessages.createHostGroupPrompt)"
+			:confirm-label="copy(appMessages.create)"
+			:input-label="copy(appMessages.groupNameLabel)"
+			:input-placeholder="copy(appMessages.enterGroupName)"
 			:error="hostGroupDialogError"
 			@close="createGroupDialogVisible = false"
 			@confirm="onCreateGroupConfirmed"
@@ -187,11 +187,11 @@
 		<!-- Create channel-group dialog -->
 		<GroupActionDialog
 			:visible="createChannelGroupDialogVisible"
-			title="Create Group"
-			message="Create a new channel group."
-			confirm-label="Create"
-			input-label="GROUP NAME"
-			input-placeholder="Enter group name"
+			:title="copy(appMessages.createGroup)"
+			:message="copy(appMessages.createChannelGroupPrompt)"
+			:confirm-label="copy(appMessages.create)"
+			:input-label="copy(appMessages.groupNameLabel)"
+			:input-placeholder="copy(appMessages.enterGroupName)"
 			@close="createChannelGroupDialogVisible = false"
 			@confirm="onCreateChannelGroupConfirmed"
 		/>
@@ -215,12 +215,11 @@
 			<div v-if="showPairingGenerator" class="pairing-gen-overlay" @click.self="showPairingGenerator = false">
 				<div class="pairing-gen-card">
 					<div class="pairing-gen-header">
-						<h3 class="pairing-gen-title">Pair Another Device</h3>
-						<button class="pairing-gen-close" @click="showPairingGenerator = false" aria-label="Close">&times;</button>
+						<h3 class="pairing-gen-title">{{ copy(appMessages.pairDevice) }}</h3>
+						<button class="pairing-gen-close" @click="showPairingGenerator = false" :aria-label="copy(appMessages.close)">&times;</button>
 					</div>
 					<p class="pairing-gen-desc">
-						Generate a one-time code to authenticate another browser or device.
-						Your current session will not be affected.
+						{{ copy(appMessages.pairDevicePrompt) }}
 					</p>
 					<PairingCodeGenerator />
 				</div>
@@ -281,7 +280,7 @@
 				class="resize-handle"
 				role="separator"
 				aria-orientation="vertical"
-				aria-label="Resize the host rail"
+				:aria-label="copy(appMessages.resizeHostRail)"
 				:style="{ left: railResize.width.value + 'px' }"
 				@mousedown="railResize.onMouseDown"
 				@dblclick="railResize.reset"
@@ -373,11 +372,11 @@
 						<!-- Selecting a host does not connect it: its first terminal does. -->
 						<template v-if="activeHostLabel !== null">
 							<button type="button" class="pane-empty-action" @click="onAddTab">
-								Open a terminal on {{ activeHostLabel }}
+								{{ copy(appMessages.openTerminalOn, { host: activeHostLabel }) }}
 							</button>
-							<span class="pane-empty-hint">or select one of its channels</span>
+							<span class="pane-empty-hint">{{ copy(appMessages.selectHostChannel) }}</span>
 						</template>
-						<template v-else>Select a channel or click + to open a terminal.</template>
+						<template v-else>{{ copy(appMessages.selectChannelOrOpen) }}</template>
 					</div>
 				</div>
 				<template v-if="filesPanelShown">
@@ -393,7 +392,7 @@
 						class="files-resize-handle"
 						role="separator"
 						aria-orientation="vertical"
-						aria-label="Resize the files panel"
+						:aria-label="copy(appMessages.resizeFilesPanel)"
 						tabindex="0"
 						:aria-valuenow="filesPanelWidth"
 						:aria-valuemin="TRANSFER_PANEL_WIDTH_MIN"
@@ -512,12 +511,17 @@ import {
 	type WindowBackgroundRestartDetail,
 } from './composables/useWindowEffects.js';
 import { useWindowTitle } from './composables/useWindowTitle.js';
+import { appMessages } from './i18n/app-messages.js';
+import { message, type LocalizedMessage } from './i18n/messages.js';
+import { runtimeErrorMessages } from './i18n/runtime-error-messages.js';
+import { terminalMessages } from './i18n/terminal-messages.js';
 import { useServiceWorker } from './pwa/service-worker.js';
 import { useAgentVerifyStore } from './stores/agent-verify.js';
 import { useAuthPromptStore } from './stores/auth-prompt.js';
 import { useAuthStore } from './stores/auth.js';
 import { useChannelsStore } from './stores/channels.js';
 import { useConfigStore } from './stores/config.js';
+import { useDisplayLanguageStore } from './stores/display-language.js';
 import { useFilesPanelStore } from './stores/files-panel.js';
 import { useHostVerifyStore } from './stores/host-verify.js';
 import { useHostsStore } from './stores/hosts.js';
@@ -538,6 +542,7 @@ import {
 	hostConnectionFailure,
 } from './utils/host-connection.js';
 import { hubUnreachable, whyRefused } from './utils/hub-answer.js';
+import { runtimeErrorText } from './utils/runtime-error.js';
 import {
 	createFolderOpener,
 	folderRequestsAvailable,
@@ -576,6 +581,9 @@ const authStore = useAuthStore();
 const sessionStore = useSessionStore();
 const configStore = useConfigStore();
 const toastStore = useToastStore();
+const language = useDisplayLanguageStore();
+const copy = (key: LocalizedMessage, parameters?: Readonly<Record<string, string | number>>) =>
+	message(language.locale, key, parameters);
 
 // A browser tab that outlived a hub upgrade finds out on its next connection (#560).
 const hubUpdate = useHubUpdate();
@@ -1276,7 +1284,7 @@ const confirmDialog = ref({
 	visible: false,
 	title: '',
 	message: '',
-	confirmLabel: 'Close',
+	confirmLabel: '',
 	action: null as (() => void) | null,
 	actionKey: '' as string,
 	// Offered once, for one choice: there is nothing to remember about it.
@@ -1310,10 +1318,9 @@ function onWindowBackgroundNeedsRestart(event: Event): void {
 	if (!detail) return;
 	confirmDialog.value = {
 		visible: true,
-		title: `Restart to show ${detail.name}?`,
-		message:
-			'A window wears this background from the moment it is created, so Lasterm has to start again to show it. Your terminals keep running and are re-attached.',
-		confirmLabel: 'Restart now',
+		title: copy(appMessages.restartBackground, { name: detail.name }),
+		message: copy(appMessages.restartBackgroundPrompt),
+		confirmLabel: copy(appMessages.restartNow),
 		action: () => {
 			void (async () => {
 				try {
@@ -1321,7 +1328,7 @@ function onWindowBackgroundNeedsRestart(event: Event): void {
 					await invoke('restart_desktop');
 				} catch (error) {
 					console.error('[App] restart failed:', error);
-					toastStore.show('error', 'Lasterm could not restart; quit and start it again.');
+					toastStore.show('error', copy(appMessages.restartFailed));
 				}
 			})();
 		},
@@ -1428,7 +1435,7 @@ const folderOpener = createFolderOpener({
 		for (const folder of folders) {
 			const local = hostsStore.sortedHosts.find((h) => h.type === 'local');
 			if (local === undefined) {
-				toastStore.show('warning', `Lasterm has no local host to open ${folder} on.`);
+				toastStore.show('warning', copy(appMessages.noLocalHost, { folder }));
 				if (folderStartup === 'pending') folderStartup = 'none';
 				continue;
 			}
@@ -1462,7 +1469,7 @@ const folderOpener = createFolderOpener({
 	showWaitNotice: (onUserDismiss) => {
 		folderWaitToast = toastStore.show(
 			'info',
-			'Lasterm is waiting for its hub to open a folder from File Explorer.',
+			copy(appMessages.folderWaitingForHub),
 			null,
 			undefined,
 			() => {
@@ -1669,7 +1676,7 @@ async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember:
 	} catch (error) {
 		console.error('[desktop] failed to answer close choice:', error);
 		const message = error instanceof Error ? error.message : String(error);
-		toastStore.show('error', `Close choice failed: ${message}`, 10_000);
+	toastStore.show('error', copy(appMessages.closeFailed, { error: message }), 10_000);
 	}
 }
 
@@ -2378,7 +2385,7 @@ function onAddGroupFromRail(): void {
 
 async function onCreateGroupConfirmed(name?: string): Promise<void> {
 	if (!name?.trim()) return;
-	hostGroupDialogError.value = await whyRefused(hostsStore.createHostGroup(name.trim()));
+	hostGroupDialogError.value = await whyRefused(hostsStore.createHostGroup(name.trim()), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	createGroupDialogVisible.value = false;
 	await hostsStore.fetchHosts();
@@ -2403,9 +2410,9 @@ function onDeleteHost(hostId: string): void {
 async function onConnectHost(hostId: string): Promise<void> {
 	try {
 		const answer = await hostsStore.connectHost(hostId);
-		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer));
+		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer, language.locale));
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2416,9 +2423,9 @@ async function onConnectHost(hostId: string): Promise<void> {
 async function onKeepAgent(hostId: string): Promise<void> {
 	try {
 		const answer = await hostsStore.connectHost(hostId, { daemonOnly: true });
-		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer));
+		if (!answer.ok) toastStore.show('error', hostConnectionFailure(answer, language.locale));
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2427,21 +2434,21 @@ function onReconnectHost(hostId: string): Promise<void> {
 }
 
 async function onStopAgent(hostId: string): Promise<void> {
-	const label = hostsStore.hosts.find((h) => h.id === hostId)?.label ?? 'this host';
+	const label = hostsStore.hosts.find((h) => h.id === hostId)?.label ?? copy(terminalMessages.thisHost);
 	try {
 		const result = await stopAgentWithConsent(label, {
 			post: (body) => hostsStore.stopKeepingAgent(hostId, body),
 			confirm: askToConfirm,
-		});
+		}, language);
 		if (result.kind === 'failed') toastStore.show('error', result.message);
 		if (result.kind === 'done') {
 			hostsStore.replaceCachedHost(result.outcome.host);
 			if (result.outcome.outcome === 'disabled_not_stopped' && result.outcome.message) {
-				toastStore.show('error', result.outcome.message);
+				toastStore.show('error', runtimeErrorText(language.locale, { detail: result.outcome.message }, runtimeErrorMessages.agentStillRunning));
 			}
 		}
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2454,7 +2461,7 @@ async function onReplaceAgent(hostId: string): Promise<void> {
 	const outdated = hostsStore.getOutdatedAgent(hostId);
 	if (!host || outdated === null) return;
 	try {
-		if (!(await askToConfirm(replaceAgentQuestion(host.label, outdated)))) return;
+		if (!(await askToConfirm(replaceAgentQuestion(host.label, outdated, language.locale)))) return;
 		let refused = false;
 		let declined = false;
 		const message = await replaceAgentWithConsent({
@@ -2476,18 +2483,18 @@ async function onReplaceAgent(hostId: string): Promise<void> {
 			},
 			confirm: async (question) => {
 				const yes = await askToConfirm({
-					title: `Update the agent on ${host.label}?`,
+					title: copy(appMessages.replaceAgent, { host: host.label }),
 					message: question,
-					confirmLabel: 'Replace',
+					confirmLabel: copy(appMessages.replace),
 				});
 				declined = !yes;
 				return yes;
 			},
-		});
+		}, language.locale, language.formatLocale);
 		// A refusal of the hub is an error; a no to its question is only said.
 		toastStore.show(refused && !declined ? 'error' : 'info', message);
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2509,10 +2516,10 @@ async function closeHostConnection(hostId: string, action: HostConnectionAction)
 					? hostsStore.reconnectHost(hostId, force)
 					: hostsStore.disconnectHost(hostId, force),
 			confirm: askToConfirm,
-		});
+		}, language);
 		if (result.kind === 'failed') toastStore.show('error', result.message);
 	} catch (err) {
-		toastStore.show('error', hubUnreachable(err));
+		toastStore.show('error', hubUnreachable(err, language.locale));
 	}
 }
 
@@ -2532,7 +2539,7 @@ function onRenameGroup(groupId: string): void {
 async function onRenameGroupConfirmed(newName?: string): Promise<void> {
 	const id = renameGroupId.value;
 	if (!id || !newName?.trim()) return;
-	hostGroupDialogError.value = await whyRefused(hostsStore.renameHostGroup(id, newName.trim()));
+	hostGroupDialogError.value = await whyRefused(hostsStore.renameHostGroup(id, newName.trim()), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	renameGroupId.value = null;
 }
@@ -2548,7 +2555,7 @@ function onDeleteGroup(groupId: string): void {
 async function onDeleteGroupConfirmed(): Promise<void> {
 	const id = deleteGroupId.value;
 	if (!id) return;
-	hostGroupDialogError.value = await whyRefused(hostsStore.deleteHostGroup(id));
+	hostGroupDialogError.value = await whyRefused(hostsStore.deleteHostGroup(id), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	deleteGroupId.value = null;
 	await hostsStore.fetchHosts();
@@ -2623,10 +2630,9 @@ function onKillChannel(channelId: string): void {
 	}
 	confirmDialog.value = {
 		visible: true,
-		title: `Kill "${channel.displayTitle ?? DEFAULT_CHANNEL_NAME}"?`,
-		message:
-			'Its shell and every process started in it will be terminated. The terminal stays listed as dead until you delete it.',
-		confirmLabel: 'Kill',
+		title: copy(appMessages.killTerminal, { name: channel.displayTitle ?? DEFAULT_CHANNEL_NAME }),
+		message: copy(appMessages.killTerminalPrompt),
+		confirmLabel: copy(appMessages.kill),
 		action: kill,
 		actionKey: 'ConfirmKill',
 		showRemember: true,
@@ -2735,9 +2741,9 @@ function onCloseAll(): void {
 	) {
 		confirmDialog.value = {
 			visible: true,
-			title: `Close ${closingCount} terminal${closingCount > 1 ? 's' : ''}?`,
-			message: 'Terminals will be detached but continue running.',
-			confirmLabel: 'Close',
+			title: copy(closingCount === 1 ? appMessages.closeOneTerminal : appMessages.closeTerminals, { count: closingCount }),
+			message: copy(appMessages.detachedTerminals),
+			confirmLabel: copy(appMessages.close),
 			action: () => layout.closeAll(welcomeId),
 			actionKey: 'ConfirmCloseAll',
 			showRemember: true,
@@ -2761,9 +2767,9 @@ function onCloseOthers(keepIndex: number): void {
 	) {
 		confirmDialog.value = {
 			visible: true,
-			title: `Close ${closingCount} other terminal${closingCount > 1 ? 's' : ''}?`,
-			message: 'Terminals will be detached but continue running.',
-			confirmLabel: 'Close',
+			title: copy(closingCount === 1 ? appMessages.closeOneOtherTerminal : appMessages.closeOtherTerminals, { count: closingCount }),
+			message: copy(appMessages.detachedTerminals),
+			confirmLabel: copy(appMessages.close),
 			action: () => layout.closeOthers(keepIndex),
 			actionKey: 'ConfirmCloseOthers',
 			showRemember: true,
@@ -2800,7 +2806,7 @@ function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'
 	if (layout.splitPane(existingChannelId, direction, limit) === 'at-limit') {
 		toastStore.show(
 			'info',
-			`A tab holds at most ${limit} ${limit === 1 ? 'pane' : 'panes'}. Close one, or raise Max Panes in Settings › Panes.`,
+			copy(limit === 1 ? appMessages.paneLimitOne : appMessages.paneLimit, { count: limit }),
 		);
 	}
 }

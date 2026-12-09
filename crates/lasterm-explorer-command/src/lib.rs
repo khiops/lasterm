@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn the_package_manifest_registers_this_class_for_folders() {
+    fn the_package_manifest_declares_languages_and_the_folder_command() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../packages/clients/desktop/msix/Package.appxmanifest"
@@ -70,6 +70,20 @@ mod tests {
         let document = roxmltree::Document::parse(&text).expect("parse the package manifest");
         let package = document.root_element();
         assert!(package.has_tag_name((FOUNDATION, "Package")));
+
+        let mut languages: Vec<_> = children(
+            only(package, FOUNDATION, "Resources"),
+            FOUNDATION,
+            "Resource",
+        )
+        .filter_map(|resource| resource.attribute("Language"))
+        .map(str::to_ascii_lowercase)
+        .collect();
+        languages.sort_unstable();
+        assert_eq!(
+            languages,
+            ["de", "en-us", "es", "fr", "ja", "pt-br", "zh-hans"]
+        );
 
         let mut ignorable: Vec<&str> = package
             .attribute("IgnorableNamespaces")

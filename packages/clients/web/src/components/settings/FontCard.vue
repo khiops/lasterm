@@ -18,8 +18,8 @@
 				v-if="!confirmDelete"
 				type="button"
 				class="font-card-delete"
-				title="Delete font"
-				:aria-label="`Delete ${family.family}`"
+				:title="text(copy.deleteFont)"
+				:aria-label="text(copy.deleteFamily, { name: family.family })"
 				@click.stop="confirmDelete = true"
 			>
 				<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
@@ -27,9 +27,9 @@
 				</svg>
 			</button>
 			<div v-else class="font-card-confirm">
-				<span class="font-card-confirm-label">Delete?</span>
-				<button class="font-card-confirm-btn font-card-confirm-btn--danger" @click.stop="emit('delete')">Delete</button>
-				<button class="font-card-confirm-btn" @click.stop="confirmDelete = false">Cancel</button>
+				<span class="font-card-confirm-label">{{ text(copy.deleteQuestion) }}</span>
+				<button class="font-card-confirm-btn font-card-confirm-btn--danger" @click.stop="emit('delete')">{{ text(copy.delete) }}</button>
+				<button class="font-card-confirm-btn" @click.stop="confirmDelete = false">{{ text(copy.cancel) }}</button>
 			</div>
 		</div>
 		<div class="font-card-preview" :style="{ fontFamily: `'${family.family}'` }">
@@ -41,6 +41,9 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import type { FontFamily } from "@lasterm/shared";
+import { fontPickerMessages as copy } from "../../i18n/font-picker-messages.js";
+import { type LocalizedMessage, message } from "../../i18n/messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 
 const DEFAULT_PREVIEW = "$ ls -la ~/.config 0123456789";
 
@@ -56,6 +59,11 @@ const emit = defineEmits<{
 }>();
 
 const confirmDelete = ref(false);
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
 </script>
 
 <style scoped>

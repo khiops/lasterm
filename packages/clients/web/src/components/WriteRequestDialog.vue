@@ -2,24 +2,27 @@
 	<Teleport to="body">
 		<div v-if="request" class="wrd-backdrop" role="dialog" aria-modal="true" aria-labelledby="wrd-title">
 			<div class="wrd-card">
-				<h3 id="wrd-title" class="wrd-title">Write Access Request</h3>
+				<h3 id="wrd-title" class="wrd-title">{{ text(copy.dialogTitle) }}</h3>
 				<p class="wrd-body">
-					Client <code class="wrd-client-id">{{ request.fromClientId }}</code> is requesting
-					write access to channel <code class="wrd-channel-id">{{ channelLabel }}</code>.
+					<template v-for="(part, index) in requestParts" :key="index">
+						<code v-if="part === '{client}'" class="wrd-client-id">{{ request.fromClientId }}</code>
+						<code v-else-if="part === '{channel}'" class="wrd-channel-id">{{ channelLabel }}</code>
+						<template v-else>{{ part }}</template>
+					</template>
 				</p>
 
-				<div class="wrd-countdown-wrap" :title="`Auto-deny in ${secondsLeft}s`">
+				<div class="wrd-countdown-wrap" :title="countdownLabel">
 					<div
 						class="wrd-countdown-bar"
 						:style="{ width: `${(secondsLeft / AUTO_DENY_SECS) * 100}%` }"
 						:class="{ urgent: secondsLeft <= 5 }"
 					/>
 				</div>
-				<p class="wrd-countdown-label">Auto-deny in {{ secondsLeft }}s</p>
+				<p class="wrd-countdown-label">{{ countdownLabel }}</p>
 
 				<div class="wrd-actions">
-					<button class="wrd-btn wrd-deny" @click="handleDeny">Deny</button>
-					<button class="wrd-btn wrd-allow" @click="handleAllow">Allow</button>
+					<button class="wrd-btn wrd-deny" @click="handleDeny">{{ text(copy.deny) }}</button>
+					<button class="wrd-btn wrd-allow" @click="handleAllow">{{ text(copy.allow) }}</button>
 				</div>
 			</div>
 		</div>
@@ -28,17 +31,30 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from "vue";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
+import { writeLockMessages as copy } from "../i18n/write-lock-messages.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const AUTO_DENY_SECS = 30;
 
 const writeLockStore = useWriteLockStore();
 const channelsStore = useChannelsStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage): string {
+	return message(language.locale, value);
+}
+
+const requestParts = computed(() => text(copy.dialogBody).split(/(\{client\}|\{channel\})/));
 
 const request = computed(() => writeLockStore.incomingRequest);
 
 const secondsLeft = ref(AUTO_DENY_SECS);
+const countdownLabel = computed(() => message(language.locale, copy.autoDeny, {
+	count: formatCount(language.formatLocale, secondsLeft.value),
+}));
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 
 const channelLabel = computed(() => {

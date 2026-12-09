@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useThemeStore } from "../../stores/theme.js";
 import { assetVersion, resetAssetHolderForTests } from "../../utils/asset-holder.js";
 import FontPicker from "./FontPicker.vue";
@@ -232,5 +233,24 @@ describe("deleting an imported font (#194)", () => {
 
 		expect(assetVersion("fonts", "Hack-Regular.ttf")).toBe(0);
 		expect(assetVersion("fonts", "Hack Bold.ttf")).toBe(0);
+	});
+
+	it("translates a visible deletion error without rewriting the font name or diagnostic", async () => {
+		await deleteHack(new Response("<file> {name}", { status: 500 }));
+		expect(el(".font-picker-error").textContent?.trim()).toBe(
+			'Failed to delete "Hack": <file> {name}',
+		);
+		const language = useDisplayLanguageStore(pinia);
+		try {
+			await language.choose("fr");
+			await settle();
+			expect(el(".font-picker-dialog").getAttribute("aria-label")).toBe("Sélecteur de police");
+			expect(el(".font-picker-error").textContent?.trim()).toBe(
+				"Impossible de supprimer « Hack » : <file> {name}",
+			);
+			expect(el(".font-picker-error").querySelector("file")).toBeNull();
+		} finally {
+			await language.choose("system");
+		}
 	});
 });

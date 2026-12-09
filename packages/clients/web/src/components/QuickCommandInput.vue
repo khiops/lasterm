@@ -5,7 +5,7 @@
 			v-model="commandText"
 			class="quick-command__input"
 			type="text"
-			placeholder="Type command..."
+			:placeholder="message(language.locale, hostPickerMessages.typeCommand)"
 			autocomplete="off"
 			spellcheck="false"
 			@keydown.enter.prevent="submit"
@@ -16,9 +16,13 @@
 
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from "vue";
+import { hostPickerMessages } from "../i18n/host-picker-messages.js";
+import { message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useProfilesStore } from "../stores/profiles.js";
 
 const profilesStore = useProfilesStore();
+const language = useDisplayLanguageStore();
 
 const inputRef = ref<HTMLInputElement | null>(null);
 const commandText = ref("");

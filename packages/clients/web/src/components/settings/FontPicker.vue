@@ -9,7 +9,7 @@
 				class="font-picker-dialog"
 				role="dialog"
 				aria-modal="true"
-				aria-label="Font picker"
+				:aria-label="text(copy.dialog)"
 				@keydown="onDialogKeydown"
 				@dragenter="onDragEnter"
 				@dragover="onDragOver"
@@ -18,17 +18,17 @@
 			>
 				<!-- Drag overlay -->
 				<div v-if="isDragging" class="font-picker-drop-overlay">
-					<div class="font-picker-drop-hint">Drop font files to upload</div>
+					<div class="font-picker-drop-hint">{{ text(copy.drop) }}</div>
 				</div>
 
 				<!-- Header -->
 				<div class="dialog-header">
-					<span class="dialog-title">Font Picker</span>
+					<span class="dialog-title">{{ text(copy.title) }}</span>
 					<button
 						type="button"
 						class="dialog-close"
-						title="Close"
-						aria-label="Close font picker"
+						:title="text(copy.close)"
+						:aria-label="text(copy.closePicker)"
 						@click="emit('close')"
 					>
 						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -38,13 +38,15 @@
 				</div>
 
 				<!-- Error banner -->
-				<div v-if="error" class="font-picker-error">{{ error }}</div>
+				<div v-if="error" class="font-picker-error">
+					{{ text(copy[error.key], { name: error.name, detail: error.detail }) }}
+				</div>
 
 				<div
 					ref="tablistEl"
 					class="font-picker-tabs"
 					role="tablist"
-					aria-label="Where the fonts come from"
+					:aria-label="text(copy.source)"
 					@keydown="onTabsKeydown"
 				>
 					<button
@@ -57,7 +59,7 @@
 						:tabindex="tab === 'system' ? 0 : -1"
 						@click="tab = 'system'"
 					>
-						System
+						{{ text(copy.system) }}
 					</button>
 					<button
 						type="button"
@@ -69,7 +71,7 @@
 						:tabindex="tab === 'imported' ? 0 : -1"
 						@click="tab = 'imported'"
 					>
-						Imported
+						{{ text(copy.imported) }}
 					</button>
 				</div>
 
@@ -80,25 +82,25 @@
 							v-model="query"
 							type="search"
 							class="system-font-search"
-							placeholder="Search installed fonts"
-							aria-label="Search installed fonts"
+							:placeholder="text(copy.search)"
+							:aria-label="text(copy.search)"
 							@keydown.down.prevent="onSearchArrowDown"
 						/>
 						<label class="system-font-mono">
 							<input v-model="monospaceOnly" type="checkbox" />
-							Monospace only
+							{{ text(copy.monospace) }}
 						</label>
 					</div>
-					<div v-if="systemError" class="font-picker-empty">{{ systemError }}</div>
-					<div v-else-if="systemFonts === null" class="font-picker-empty">Looking for installed fonts…</div>
+					<div v-if="systemError" class="font-picker-empty">{{ text(copy.listFailed, systemError) }}</div>
+					<div v-else-if="systemFonts === null" class="font-picker-empty">{{ text(copy.searching) }}</div>
 					<div v-else-if="shownSystemFonts.length === 0" class="font-picker-empty">
-						No installed font matches.
+						{{ text(copy.noMatch) }}
 					</div>
 					<ul
 						v-else
 						class="system-font-list"
 						role="listbox"
-						aria-label="Installed fonts"
+						:aria-label="text(copy.installed)"
 						@keydown="onFontListKeydown"
 					>
 						<li v-for="font in shownSystemFonts" :key="font.family" role="none">
@@ -123,13 +125,13 @@
 							</button>
 						</li>
 					</ul>
-					<p class="system-font-note">Installed on the machine where the hub runs. Nothing is uploaded.</p>
+					<p class="system-font-note">{{ text(copy.systemNote) }}</p>
 				</div>
 
 				<!-- Font list -->
 				<div v-else class="font-picker-body">
 					<div v-if="fonts.length === 0" class="font-picker-empty">
-						No imported fonts. Drop font files here or click "+ Add font" below.
+						{{ text(copy.noImports, { add: text(copy.add) }) }}
 					</div>
 					<div v-else class="font-picker-list">
 						<FontCard
@@ -146,7 +148,7 @@
 				<!-- Footer -->
 				<div v-if="tab === 'imported'" class="font-picker-footer">
 					<button class="font-picker-add-btn" :disabled="uploading" @click="fileInput?.click()">
-						{{ uploading ? "Uploading…" : "+ Add font" }}
+						{{ text(uploading ? copy.uploading : copy.add) }}
 					</button>
 					<input
 						ref="fileInput"
@@ -168,10 +170,13 @@ import { storeToRefs } from "pinia";
 import FontCard from "./FontCard.vue";
 import { useFileDrop } from "../../composables/useFileDrop.js";
 import { useModalFocus } from "../../composables/useModalFocus.js";
+import { fontPickerMessages as copy } from "../../i18n/font-picker-messages.js";
+import { type LocalizedMessage, message } from "../../i18n/messages.js";
 import { listMove } from "../../utils/focus-zones.js";
 import { useConfigStore } from "../../stores/config.js";
 import { invalidateAsset, parseAssetPath } from "../../utils/asset-holder.js";
 import { useAuthStore } from "../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
 import { cssString, filterSystemFonts } from "../../utils/system-fonts.js";
@@ -189,18 +194,23 @@ const emit = defineEmits<{
 
 const configStore = useConfigStore();
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
 // storeToRefs keeps `fonts` reactive — plain destructuring would snapshot the
 // value and the list would never update after an upload/delete refresh.
 const { fonts, systemFonts } = storeToRefs(configStore);
 
 const uploading = ref(false);
-const error = ref<string | null>(null);
+const error = ref<{ key: "uploadFailed" | "deleteFailed"; name: string; detail: string } | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 
 const tab = ref<"system" | "imported">("system");
 const query = ref("");
 const monospaceOnly = ref(true);
-const systemError = ref<string | null>(null);
+const systemError = ref<{ detail: string } | null>(null);
 const shownSystemFonts = computed(() =>
 	filterSystemFonts(systemFonts.value ?? [], query.value, monospaceOnly.value),
 );
@@ -215,7 +225,7 @@ watch(
 		tab.value = fonts.value.some((font) => font.family === props.modelValue) ? "imported" : "system";
 		systemError.value = null;
 		configStore.loadSystemFonts().catch((e: unknown) => {
-			systemError.value = `Could not list the installed fonts: ${e instanceof Error ? e.message : String(e)}`;
+			systemError.value = { detail: e instanceof Error ? e.message : String(e) };
 		});
 	},
 	{ immediate: true },
@@ -314,11 +324,11 @@ async function uploadFiles(files: File[]): Promise<void> {
 			});
 			if (!resp.ok) {
 				const msg = await resp.text().catch(() => resp.statusText);
-				error.value = `Failed to upload "${file.name}": ${msg}`;
+				error.value = { key: "uploadFailed", name: file.name, detail: msg };
 				break;
 			}
 		} catch (e) {
-			error.value = `Failed to upload "${file.name}": ${e instanceof Error ? e.message : String(e)}`;
+			error.value = { key: "uploadFailed", name: file.name, detail: e instanceof Error ? e.message : String(e) };
 			break;
 		}
 	}
@@ -344,11 +354,11 @@ async function onDelete(family: string): Promise<void> {
 		});
 		if (!resp.ok) {
 			const msg = await resp.text().catch(() => resp.statusText);
-			error.value = `Failed to delete "${family}": ${msg}`;
+			error.value = { key: "deleteFailed", name: family, detail: msg };
 			return;
 		}
 	} catch (e) {
-		error.value = `Failed to delete "${family}": ${e instanceof Error ? e.message : String(e)}`;
+		error.value = { key: "deleteFailed", name: family, detail: e instanceof Error ? e.message : String(e) };
 		return;
 	}
 

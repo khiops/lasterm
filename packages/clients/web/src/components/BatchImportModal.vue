@@ -3,8 +3,8 @@
 		<div v-if="show" class="dialog-overlay" @click.self="close">
 			<div class="dialog-content batch-import-modal">
 				<div class="dialog-header">
-					<h3 class="dialog-title">Import from SSH Config</h3>
-					<button class="dialog-close" @click="close">
+					<h3 class="dialog-title">{{ text(copy.title) }}</h3>
+					<button class="dialog-close" :aria-label="text(copy.close)" @click="close">
 						&times;
 					</button>
 				</div>
@@ -12,12 +12,12 @@
 				<div class="dialog-body">
 					<!-- Loading state -->
 					<div v-if="loading" class="loading-text">
-						Loading SSH config...
+						{{ text(copy.loading) }}
 					</div>
 
 					<!-- Error state -->
 					<div v-else-if="fetchError" class="error-banner">
-						{{ fetchError }}
+						{{ errorText(fetchError) }}
 					</div>
 
 					<!-- Empty state -->
@@ -25,7 +25,7 @@
 						v-else-if="entries.length === 0"
 						class="empty-text"
 					>
-						No hosts found in SSH config.
+						{{ text(copy.empty) }}
 					</div>
 
 					<!-- Entry list -->
@@ -35,8 +35,7 @@
 							v-if="hasIncludeDirective"
 							class="info-banner"
 						>
-							Include directives detected — included hosts
-							may be missing
+								{{ text(copy.include, { directive: "Include" }) }}
 						</div>
 
 						<!-- Conflict error -->
@@ -44,12 +43,12 @@
 							v-if="conflictError"
 							class="error-banner"
 						>
-							{{ conflictError }}
+								{{ errorText(conflictError) }}
 						</div>
 
 						<!-- Success message -->
-						<div v-if="successMessage" class="success-banner">
-							{{ successMessage }}
+							<div v-if="importedCount !== null" class="success-banner">
+								{{ countText(importedCount, copy.importedOne, copy.importedMany) }}
 						</div>
 
 						<!-- Select all / none -->
@@ -58,23 +57,20 @@
 								class="btn-link"
 								@click="selectAllServers"
 							>
-								Select all servers
+									{{ text(copy.selectAll) }}
 							</button>
 							<span class="select-sep">|</span>
 							<button class="btn-link" @click="selectNone">
-								Select none
+									{{ text(copy.selectNone) }}
 							</button>
 						</div>
 
 						<label class="field-hint auth-note remote-daemon-option">
 							<input v-model="keepRemoteDaemon" type="checkbox" :disabled="importing" />
-							Keep an agent running on imported hosts
+								{{ text(copy.keepAgent) }}
 						</label>
 						<p class="field-hint auth-note">
-							Lasterm keeps a small agent running on each host, so its terminals survive
-							a dropped connection. It stops by itself after 30 minutes with no terminal
-							and no hub connected. On a systemd host without lingering, logging out may
-							end it. Untick this to end the shells with the connection.
+								{{ text(copy.agentNote) }}
 						</p>
 
 						<!-- Host entries -->
@@ -113,14 +109,14 @@
 									v-if="entry.isGitHost"
 									class="entry-hint"
 								>
-									(git host — not a server)
+									{{ text(copy.gitHost) }}
 								</span>
 								<!-- ProxyJump dependency warning -->
 								<span
 									v-if="proxyWarnings.has(entry.name)"
 									class="entry-proxy-warn"
 								>
-									{{ proxyWarnings.get(entry.name) }}
+									{{ text(copy.proxyRequired, { host: proxyWarnings.get(entry.name) ?? "", directive: "ProxyJump" }) }}
 								</span>
 							</label>
 						</div>
@@ -132,7 +128,7 @@
 					class="dialog-actions"
 				>
 					<button class="btn btn-secondary" @click="close">
-						Cancel
+							{{ text(copy.cancel) }}
 					</button>
 					<button
 						class="btn btn-primary"
@@ -141,8 +137,8 @@
 					>
 						{{
 							importing
-								? "Importing..."
-								: `Import ${checkedCount} host${checkedCount !== 1 ? "s" : ""}`
+									? text(copy.importing)
+									: countText(checkedCount, copy.importOne, copy.importMany)
 						}}
 					</button>
 				</div>
@@ -154,9 +150,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import type { SshConfigEntry } from "@lasterm/shared";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { batchImportMessages as copy } from "../i18n/ssh-import-messages.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { useAuthStore } from "../stores/auth.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type SshConfigWireAnswer, sshConfigEntryFromWire } from "../utils/ssh-config.js";
 
 const props = defineProps<{
@@ -169,15 +168,39 @@ const emit = defineEmits<{
 }>();
 
 const authStore = useAuthStore();
+const language = useDisplayLanguageStore();
+
+type MessageParameters = Readonly<Record<string, string | number>>;
+type Notice = { key: LocalizedMessage; parameters?: MessageParameters } | {
+	context: LocalizedMessage;
+	status: number;
+} | { context: LocalizedMessage; detail: string };
+
+function text(value: LocalizedMessage, parameters?: MessageParameters): string {
+	return message(language.locale, value, parameters);
+}
+
+function countText(count: number, one: LocalizedMessage, many: LocalizedMessage): string {
+	return text(isSingular(language.locale, count) ? one : many, {
+		count: formatCount(language.formatLocale, count),
+	});
+}
+
+function errorText(error: Notice): string {
+	if ("key" in error) return text(error.key, error.parameters);
+	const context = text(error.context);
+	if ("detail" in error) return text(copy.withDetail, { message: context, detail: error.detail });
+	return text(copy.withStatus, { message: context, status: error.status });
+}
 
 const loading = ref(false);
-const fetchError = ref<string | null>(null);
+const fetchError = ref<Notice | null>(null);
 const entries = ref<SshConfigEntry[]>([]);
 const hasIncludeDirective = ref(false);
 const checked = ref<string[]>([]);
 const importing = ref(false);
-const conflictError = ref<string | null>(null);
-const successMessage = ref<string | null>(null);
+const conflictError = ref<Notice | null>(null);
+const importedCount = ref<number | null>(null);
 const keepRemoteDaemon = ref(true);
 
 /** Count of checked entries. */
@@ -202,10 +225,7 @@ const proxyWarnings = computed(() => {
 			const jumpHost = jump.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
 			const jumpEntry = entries.value.find((e) => e.name === jumpHost);
 			if (jumpEntry && !checkedSet.has(jumpHost)) {
-				warnings.set(
-					jumpHost,
-					`required by ${entry.name} (ProxyJump)`,
-				);
+				warnings.set(jumpHost, entry.name);
 			}
 		}
 	}
@@ -237,7 +257,7 @@ async function fetchSshConfig(): Promise<void> {
 	loading.value = true;
 	fetchError.value = null;
 	conflictError.value = null;
-	successMessage.value = null;
+	importedCount.value = null;
 	try {
 		const res = await hubFetch(`${hubBaseUrl()}/api/ssh-config`, {
 			headers: { Authorization: `Bearer ${authStore.token}` },
@@ -245,11 +265,11 @@ async function fetchSshConfig(): Promise<void> {
 		if (!res.ok) {
 			if (res.status === 404) {
 				entries.value = [];
-				fetchError.value =
-					"No SSH config file found at ~/.ssh/config";
+				fetchError.value = { key: copy.missingFile, parameters: { path: "~/.ssh/config" } };
 				return;
 			}
-			throw new Error(`Failed to load SSH config (${res.status})`);
+			fetchError.value = { context: copy.loadFailed, status: res.status };
+			return;
 		}
 		const data = (await res.json()) as SshConfigWireAnswer;
 		entries.value = data.entries.map(sshConfigEntryFromWire);
@@ -260,8 +280,9 @@ async function fetchSshConfig(): Promise<void> {
 			.filter((e) => !e.isGitHost)
 			.map((e) => e.name);
 	} catch (err) {
-		fetchError.value =
-			err instanceof Error ? err.message : "Failed to load SSH config";
+		fetchError.value = err instanceof Error
+			? { context: copy.loadFailed, detail: err.message }
+			: { key: copy.loadFailed };
 	} finally {
 		loading.value = false;
 	}
@@ -281,7 +302,7 @@ async function onImport(): Promise<void> {
 	if (checkedCount.value === 0) return;
 	importing.value = true;
 	conflictError.value = null;
-	successMessage.value = null;
+	importedCount.value = null;
 
 	const importEntries = checked.value.map((name) => ({
 		name,
@@ -308,8 +329,8 @@ async function onImport(): Promise<void> {
 			};
 			const labels = data.error.conflicting_labels ?? [];
 			conflictError.value = labels.length > 0
-				? `These host names already exist: ${labels.join(", ")}`
-				: data.error.message;
+				? { key: copy.conflicts, parameters: { labels: labels.join(", ") } }
+				: { context: copy.importFailed, detail: data.error.message };
 			return;
 		}
 
@@ -317,13 +338,14 @@ async function onImport(): Promise<void> {
 			const data = (await res.json()) as {
 				error: { message: string };
 			};
-			conflictError.value =
-				data.error?.message ?? `Import failed (${res.status})`;
+			conflictError.value = data.error?.message == null
+				? { context: copy.importFailed, status: res.status }
+				: { context: copy.importFailed, detail: data.error.message };
 			return;
 		}
 
 		const imported = (await res.json()) as unknown[];
-		successMessage.value = `Successfully imported ${imported.length} host${imported.length !== 1 ? "s" : ""}.`;
+		importedCount.value = imported.length;
 
 		// Brief delay so user sees the success message, then close
 		setTimeout(() => {
@@ -331,8 +353,9 @@ async function onImport(): Promise<void> {
 			close();
 		}, 1200);
 	} catch (err) {
-		conflictError.value =
-			err instanceof Error ? err.message : "Import failed";
+		conflictError.value = err instanceof Error
+			? { context: copy.importFailed, detail: err.message }
+			: { key: copy.importFailed };
 	} finally {
 		importing.value = false;
 	}
@@ -351,7 +374,7 @@ watch(
 			keepRemoteDaemon.value = true;
 			fetchError.value = null;
 			conflictError.value = null;
-			successMessage.value = null;
+			importedCount.value = null;
 		}
 	},
 );

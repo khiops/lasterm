@@ -11,19 +11,19 @@
 		<!-- ── List view ──────────────────────────────────────────────────── -->
 		<template v-else>
 			<div class="profiles-header">
-				<h3 class="profiles-title">Launch Profiles</h3>
+				<h3 class="profiles-title">{{ t('title') }}</h3>
 				<button type="button" class="btn btn-primary" @click="openCreate">
-					+ Add Profile
+					{{ t('add') }}
 				</button>
 			</div>
 
 			<div v-if="profilesStore.loading" class="profiles-loading">
-				Loading profiles…
+				{{ t('loading') }}
 			</div>
 
 			<div v-else-if="profilesStore.profiles.length === 0" class="profiles-empty">
-				<p class="empty-message">No profiles configured.</p>
-				<p class="empty-sub">Create one to get started.</p>
+				<p class="empty-message">{{ t('empty') }}</p>
+				<p class="empty-sub">{{ t('start') }}</p>
 			</div>
 
 			<ul v-else class="profile-list" role="list">
@@ -33,13 +33,13 @@
 					class="profile-card"
 				>
 					<!-- Reorder controls -->
-					<div class="reorder-col" aria-label="Reorder">
+					<div class="reorder-col" :aria-label="t('reorder')">
 						<button
 							type="button"
 							class="reorder-btn"
 							:disabled="index === 0"
-							title="Move up"
-							aria-label="Move profile up"
+							:title="t('moveUp')"
+							:aria-label="t('moveProfileUp')"
 							@click="moveUp(index)"
 						>
 							▲
@@ -48,8 +48,8 @@
 							type="button"
 							class="reorder-btn"
 							:disabled="index === profilesStore.profiles.length - 1"
-							title="Move down"
-							aria-label="Move profile down"
+							:title="t('moveDown')"
+							:aria-label="t('moveProfileDown')"
 							@click="moveDown(index)"
 						>
 							▼
@@ -65,7 +65,7 @@
 					<div class="profile-info">
 						<div class="profile-name-row">
 							<span class="profile-name">{{ profile.name }}</span>
-							<span v-if="profile.elevated" class="elevated-badge" title="Elevated">🔒</span>
+							<span v-if="profile.elevated" class="elevated-badge" :title="t('elevated')">🔒</span>
 						</div>
 						<span class="profile-shell">{{ profile.shell }}</span>
 						<div class="profile-badges">
@@ -73,7 +73,7 @@
 								{{ osBadgeLabel(profile.supportedOs) }}
 							</span>
 							<span class="badge badge-mode">
-								{{ profile.mode === 'shell' ? 'Shell' : 'Process' }}
+								{{ t(profile.mode === 'shell' ? 'shell' : 'process') }}
 							</span>
 						</div>
 					</div>
@@ -83,18 +83,18 @@
 						<button
 							type="button"
 							class="action-btn"
-							aria-label="Edit profile"
+							:aria-label="t('editProfile')"
 							@click="openEdit(profile)"
 						>
-							Edit
+							{{ t('edit') }}
 						</button>
 						<button
 							type="button"
 							class="action-btn action-btn-danger"
-							aria-label="Delete profile"
+							:aria-label="t('deleteProfile')"
 							@click="confirmDelete(profile)"
 						>
-							Delete
+							{{ t('delete') }}
 						</button>
 					</div>
 				</li>
@@ -114,24 +114,25 @@
 				aria-describedby="delete-profile-message"
 				@keydown="onConfirmKeydown"
 			>
-				<h4 id="delete-profile-title" class="delete-confirm-title">Delete Profile</h4>
+				<h4 id="delete-profile-title" class="delete-confirm-title">{{ t('deleteTitle') }}</h4>
 				<p id="delete-profile-message" class="delete-confirm-msg">
-					Delete <strong>{{ deletingProfile.name }}</strong>? This cannot be undone.
-					Terminals using this profile will not be affected.
+					<InlineMessage :value="profilesSettingsMessages.deleteConfirm">
+						<template #name><strong>{{ deletingProfile.name }}</strong></template>
+					</InlineMessage>
 				</p>
 				<div class="delete-confirm-actions">
 					<button
 						type="button"
 						class="btn btn-ghost delete-confirm-cancel"
 						@click="deletingProfile = null"
-					>Cancel</button>
+					>{{ message(language.locale, dialogActions.cancel) }}</button>
 					<button
 						type="button"
 						class="btn btn-danger"
 						:disabled="deleteInProgress"
 						@click="doDelete"
 					>
-						{{ deleteInProgress ? 'Deleting…' : 'Delete' }}
+						{{ t(deleteInProgress ? 'deleting' : 'delete') }}
 					</button>
 				</div>
 			</div>
@@ -142,12 +143,22 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import type { LaunchProfile, SupportedOs } from "@lasterm/shared";
+import InlineMessage from "../InlineMessage.vue";
 import ProfileForm from "./ProfileForm.vue";
 import { useModalFocus } from "../../composables/useModalFocus.js";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { message } from "../../i18n/messages.js";
+import { profilesSettingsMessages } from "../../i18n/profile-navigation-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useProfilesStore } from "../../stores/profiles.js";
 import { firstTabbable } from "../../utils/focusable.js";
 
 const profilesStore = useProfilesStore();
+const language = useDisplayLanguageStore();
+
+function t(key: keyof typeof profilesSettingsMessages): string {
+	return message(language.locale, profilesSettingsMessages[key]);
+}
 
 // ── View mode ────────────────────────────────────────────────────────────────
 
@@ -259,7 +270,7 @@ function osBadgeLabel(os: SupportedOs): string {
 		case "windows":
 			return "Windows";
 		case "any":
-			return "Any OS";
+			return t("anyOs");
 	}
 }
 

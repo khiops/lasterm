@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import FilesOptions from "./FilesOptions.vue";
@@ -79,6 +80,8 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root?.remove();
+	document.documentElement.removeAttribute("lang");
+	localStorage.removeItem("lasterm:display-language");
 });
 
 /** Every request answered and every render done: a response's body is read in a later task. */
@@ -129,6 +132,42 @@ function flip(input: HTMLInputElement): void {
 }
 
 describe("Options collapsed and expanded", () => {
+	it("translates a pending scope choice without changing its host or terminal writes", async () => {
+		layers.channel = { transferFollowCwd: true };
+		await mountOptions({ hostLabel: "nas{host}" });
+		flip(switchOf("Follow the terminal's directory"));
+		await settle();
+		const openQuestion = question();
+		expect(writes).toEqual([]);
+
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+
+		expect(question()).toBe(openQuestion);
+		expect(question()?.getAttribute("aria-label")).toBe(
+			"Conserver Suivre le dossier du terminal : Désactivé, pour",
+		);
+		expect(choiceButtons()).toEqual(["nas{host}", "Partout", "Annuler"]);
+		expect(question()?.textContent).toContain(
+			"Le choix « Partout » supprime aussi le réglage de nas{host} (Activé) et le réglage de ce terminal (Activé).",
+		);
+		expect(writes).toEqual([]);
+		question()?.querySelector<HTMLButtonElement>("button")?.click();
+		await settle();
+		expect(writes).toEqual([
+			{
+				method: "PATCH",
+				path: `/api/hosts/${HOST}/profile`,
+				body: { profile: { transferFollowCwd: false } },
+			},
+			{
+				method: "PATCH",
+				path: `/api/channels/${CHANNEL}/profile`,
+				body: { profile: { transferFollowCwd: null } },
+			},
+		]);
+	});
+
 	it("names the effective values in one line when collapsed, and opens on its button", async () => {
 		useFilesPanelStore().setOptionsExpanded(false);
 		await mountOptions();

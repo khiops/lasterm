@@ -2,8 +2,8 @@
 	<div class="visual-profile-settings">
 		<!-- Preset selector -->
 		<div class="field">
-			<label class="field-label">Visual Preset</label>
-			<div class="preset-group">
+			<label class="field-label">{{ t('preset') }}</label>
+			<div class="preset-group" role="radiogroup" :aria-label="t('preset')">
 				<label v-for="p in presetOptions" :key="p" class="preset-radio">
 					<input
 						type="radio"
@@ -12,14 +12,14 @@
 						name="visual-preset"
 						@change="onPresetChange(p)"
 					/>
-					<span class="preset-label">{{ presetLabel(p) }}</span>
+					<span class="preset-label">{{ message(language.locale, visualPresetMessages[p]) }}</span>
 				</label>
 			</div>
 		</div>
 
 		<!-- Banner config -->
 		<fieldset class="settings-group">
-			<legend>Banner</legend>
+			<legend>{{ t('banner') }}</legend>
 			<div class="field">
 				<label class="field-label">
 					<input
@@ -27,36 +27,39 @@
 						:checked="modelValue.banner.enabled"
 						@change="onBannerField('enabled', ($event.target as HTMLInputElement).checked)"
 					/>
-					Show environment banner
+					{{ t('showBanner') }}
 				</label>
 			</div>
 			<template v-if="modelValue.banner.enabled">
 				<div class="field">
-					<label class="field-label">Text</label>
+					<label class="field-label">{{ t('text') }}</label>
 					<input
 						type="text"
 						class="field-input"
 						:value="modelValue.banner.text"
 						placeholder="PRODUCTION - {host}"
+						:aria-label="t('text')"
 						maxlength="120"
 						@input="onBannerField('text', ($event.target as HTMLInputElement).value)"
 					/>
-					<span class="field-hint">Tokens: {host}, {ip}, {user}, {group}</span>
+					<span class="field-hint">{{ t('tokens', { tokens: '{host}, {ip}, {user}, {group}' }) }}</span>
 					<span v-if="bannerTextError" class="field-error">{{ bannerTextError }}</span>
 				</div>
 				<div class="form-row">
 					<div class="field flex-1">
-						<label class="field-label">Background</label>
+						<label class="field-label">{{ t('background') }}</label>
 						<input
 							type="color"
+							:aria-label="t('background')"
 							:value="modelValue.banner.bgColor"
 							@input="onBannerField('bgColor', ($event.target as HTMLInputElement).value)"
 						/>
 					</div>
 					<div class="field flex-1">
-						<label class="field-label">Text Color</label>
+						<label class="field-label">{{ t('textColor') }}</label>
 						<input
 							type="color"
+							:aria-label="t('textColor')"
 							:value="modelValue.banner.textColor"
 							@input="onBannerField('textColor', ($event.target as HTMLInputElement).value)"
 						/>
@@ -67,10 +70,10 @@
 
 		<!-- Border config -->
 		<fieldset class="settings-group">
-			<legend>Border</legend>
+			<legend>{{ t('border') }}</legend>
 			<div class="field">
-				<label class="field-label">Style</label>
-				<div class="preset-group">
+				<label class="field-label">{{ t('style') }}</label>
+				<div class="preset-group" role="radiogroup" :aria-label="t('style')">
 					<label v-for="s in borderOptions" :key="s" class="preset-radio">
 						<input
 							type="radio"
@@ -79,12 +82,12 @@
 							name="border-style"
 							@change="onBorderField('style', s)"
 						/>
-						<span class="preset-label">{{ s === 'none' ? 'None' : s === 'subtle' ? 'Subtle (2px left)' : 'Strong (3px L/R/B)' }}</span>
+						<span class="preset-label">{{ message(language.locale, borderStyleMessages[s]) }}</span>
 					</label>
 				</div>
 			</div>
 			<div v-if="modelValue.border.style !== 'none'" class="field">
-				<span class="field-label">Color</span>
+				<span class="field-label">{{ t('color') }}</span>
 				<div class="inherit-row">
 					<label class="inherit-toggle">
 						<input
@@ -93,13 +96,13 @@
 							:checked="borderInherits"
 							@change="onBorderInherit(($event.target as HTMLInputElement).checked)"
 						/>
-						Use host color
+						{{ t('useHostColor') }}
 					</label>
 					<span
 						v-if="borderInherits"
 						class="host-swatch"
 						role="img"
-						:aria-label="`Host color ${hostColor}`"
+						:aria-label="t('hostColor', { color: hostColor })"
 						:title="hostColor"
 						:style="{ backgroundColor: hostColor }"
 					/>
@@ -107,7 +110,7 @@
 						v-else
 						type="color"
 						class="border-color"
-						aria-label="Border color"
+						:aria-label="t('borderColor')"
 						:value="modelValue.border.color"
 						@input="onBorderField('color', ($event.target as HTMLInputElement).value)"
 					/>
@@ -117,7 +120,7 @@
 
 		<!-- Tint config -->
 		<fieldset class="settings-group">
-			<legend>Background Tint</legend>
+			<legend>{{ t('tint') }}</legend>
 			<div class="field">
 				<label class="field-label">
 					<input
@@ -125,22 +128,25 @@
 						:checked="modelValue.tint.enabled"
 						@change="onTintField('enabled', ($event.target as HTMLInputElement).checked)"
 					/>
-					Enable background tint
+					{{ t('enableTint') }}
 				</label>
 			</div>
 			<template v-if="modelValue.tint.enabled">
 				<div class="field">
-					<label class="field-label">Tint Color</label>
+					<label class="field-label">{{ t('tintColor') }}</label>
 					<input
 						type="color"
+						:aria-label="t('tintColor')"
 						:value="modelValue.tint.color"
 						@input="onTintField('color', ($event.target as HTMLInputElement).value)"
 					/>
 				</div>
 				<div class="field">
-					<label class="field-label">Opacity: {{ modelValue.tint.opacity }}%</label>
+					<label class="field-label">{{ t('opacity', { value: formatOpacity(modelValue.tint.opacity) }) }}</label>
 					<input
 						type="range"
+						:aria-label="t('opacityControl')"
+						:aria-valuetext="formatOpacity(modelValue.tint.opacity)"
 						min="0"
 						max="15"
 						step="1"
@@ -158,6 +164,9 @@
 <script setup lang="ts">
 import type { BorderStyle, VisualPreset, VisualProfile } from "@lasterm/shared";
 import { computed } from "vue";
+import { message } from "../i18n/messages.js";
+import { borderStyleMessages, visualPresetMessages, visualProfileMessages } from "../i18n/visual-profile-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { resolvePreset } from "../utils/visual-presets.js";
 import TintPreview from "./TintPreview.vue";
 
@@ -176,21 +185,30 @@ const emit = defineEmits<{
 
 const presetOptions: VisualPreset[] = ["none", "caution", "danger", "custom"];
 const borderOptions: BorderStyle[] = ["none", "subtle", "strong"];
+const language = useDisplayLanguageStore();
+const opacityFormatter = computed(() => new Intl.NumberFormat(language.formatLocale, {
+	style: "percent",
+	maximumFractionDigits: 3,
+}));
 
-function presetLabel(p: VisualPreset): string {
-	return p.charAt(0).toUpperCase() + p.slice(1);
+function t(key: keyof typeof visualProfileMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, visualProfileMessages[key], parameters);
+}
+
+function formatOpacity(opacity: number): string {
+	return opacityFormatter.value.format(opacity / 100);
 }
 
 const bannerTextError = computed(() => {
 	if (props.modelValue.banner.enabled && !props.modelValue.banner.text.trim()) {
-		return "Banner text is required when enabled";
+		return t("bannerText");
 	}
 	return null;
 });
 
 const opacityWarning = computed(() => {
 	if (props.modelValue.tint.opacity > 15) {
-		return "Maximum opacity is 15%";
+		return t("maximumOpacity", { limit: formatOpacity(15) });
 	}
 	return null;
 });

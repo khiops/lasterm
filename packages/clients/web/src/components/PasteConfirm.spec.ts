@@ -1,6 +1,7 @@
 // The card a paste of several lines waits on (#1015), mounted alone: what it
 // says and how it answers keys. When it shows and what Paste sends are the
 // pane's (TerminalPane.spec.ts) and the composable's (useTerminal.browser.spec.ts).
+import { createPinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import type { PendingPaste } from "../composables/useTerminal.js";
@@ -23,6 +24,7 @@ async function mountCard(pending: Partial<PendingPaste>): Promise<HTMLElement> {
 				onCancel: () => answers.push(["cancel"]),
 			}),
 	});
+	app.use(createPinia());
 	app.mount(host);
 	await nextTick();
 	await nextTick();

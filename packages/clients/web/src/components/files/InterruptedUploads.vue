@@ -2,7 +2,7 @@
 	<!-- Interrupted uploads (#837): what a crash, a restart or a window that left stopped, offered
 	     at the next start for a resume with one click, and kept until the hub's 7-day expiry.
 	     Nothing resumes by itself: Resume is the click that lets this window read the files again. -->
-	<section v-if="uploads.length > 0" class="interrupted" aria-label="Interrupted uploads" data-interrupted-uploads>
+	<section v-if="uploads.length > 0" class="interrupted" :aria-label="t(copy.title)" data-interrupted-uploads>
 		<p v-if="transfers.interruptedFolded" class="interrupted__folded">
 			<button
 				type="button"
@@ -15,13 +15,13 @@
 			</button>
 			<template v-if="resumable.length > 0">
 				<span aria-hidden="true">·</span>
-				<button type="button" class="interrupted__link" data-interrupted-resume-all @click="resumeAll">Resume</button>
+				<button type="button" class="interrupted__link" data-interrupted-resume-all @click="resumeAll">{{ t(copy.resume) }}</button>
 			</template>
 		</p>
 		<template v-else>
 			<div class="interrupted__head">
-				<h4 class="interrupted__title">Interrupted uploads</h4>
-				<span v-if="until !== null" class="interrupted__until">kept until {{ until }}</span>
+				<h4 class="interrupted__title">{{ t(copy.title) }}</h4>
+				<span v-if="until !== null" class="interrupted__until">{{ t(copy.until, { date: until }) }}</span>
 			</div>
 			<div v-if="controllable.length > 0" class="interrupted__all">
 				<button
@@ -31,9 +31,9 @@
 					data-interrupted-resume-all
 					@click="resumeAll"
 				>
-					Resume all
+					{{ t(copy.resumeAll) }}
 				</button>
-				<button type="button" class="files-btn" data-interrupted-not-now @click="transfers.notNow()">Not now</button>
+				<button type="button" class="files-btn" data-interrupted-not-now @click="transfers.notNow()">{{ t(copy.notNow) }}</button>
 				<button
 					v-if="discardable.length > 0"
 					type="button"
@@ -41,7 +41,7 @@
 					data-interrupted-discard-all
 					@click="transfers.discardUploads(discardable.map((upload) => upload.id))"
 				>
-					Discard all
+					{{ t(copy.discardAll) }}
 				</button>
 			</div>
 			<ul class="interrupted__list">
@@ -53,7 +53,7 @@
 						</span>
 						<span class="interrupted__dest" :title="upload.dir">→ {{ hostLabel(upload.hostId) }} › {{ upload.dir }}</span>
 					</div>
-					<p class="interrupted__placed">{{ placedText(upload.totals) }}</p>
+					<p class="interrupted__placed">{{ placedText(upload.totals, language) }}</p>
 					<p
 						v-if="noteOf(upload) !== null"
 						class="interrupted__note"
@@ -67,42 +67,38 @@
 						v-if="upload.resume?.phase === 'changed' && mayControl(upload)"
 						class="files-card interrupted__changed"
 						role="group"
-						:aria-label="`Files of ${upload.label} that changed since they were sent`"
+						:aria-label="t(copy.changedLabel, { upload: upload.label })"
 						data-interrupted-changed
 					>
 						<p class="files-card__text">
-							{{
-								upload.resume.files.length === 1
-									? "Changed since it was sent: send it again from the start, or skip it"
-									: `${upload.resume.files.length.toLocaleString("en-US")} files changed since they were sent: send each again from the start, or skip it`
-							}}
+							{{ upload.resume.files.length === 1 ? t(copy.changedOne) : t(copy.changedOther, { count: formatCount(language.formatLocale, upload.resume.files.length) }) }}
 						</p>
 						<ul class="interrupted__files">
 							<li v-for="file in upload.resume.files.slice(0, ROWS_SHOWN)" :key="file.itemId" class="interrupted__file">
-								<span class="interrupted__file-name">{{ changedText(file) }}</span>
+								<span class="interrupted__file-name">{{ changedText(file, language.formatLocale) }}</span>
 								<span v-if="file.answer === null" class="interrupted__file-actions">
 									<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, file.itemId, 'restart')">
-										Send again from the start
+										{{ t(copy.resend) }}
 									</button>
 									<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, file.itemId, 'skip')">
-										Skip
+										{{ t(copy.skip) }}
 									</button>
 								</span>
 								<span v-else class="interrupted__file-answer">
-									{{ file.answer === "restart" ? "sent again from the start" : "skipped" }}
+									{{ t(file.answer === "restart" ? copy.resent : copy.skipped) }}
 								</span>
 							</li>
 						</ul>
 						<div class="files-card__actions interrupted__changed-all">
 							<template v-if="upload.resume.files.filter((file) => file.answer === null).length > 1">
 								<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, 'all', 'restart')">
-									Send all again from the start
+									{{ t(copy.resendAll) }}
 								</button>
 								<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, 'all', 'skip')">
-									Skip all
+									{{ t(copy.skipAll) }}
 								</button>
 							</template>
-							<button type="button" class="files-link" @click="transfers.cancelResume(upload.id)">Cancel</button>
+							<button type="button" class="files-link" @click="transfers.cancelResume(upload.id)">{{ t(dialogActions.cancel) }}</button>
 						</div>
 					</div>
 					<div v-if="mayControl(upload) && (canResume(upload) || canDiscard(upload))" class="interrupted__actions">
@@ -114,7 +110,7 @@
 							data-interrupted-resume
 							@click="transfers.resumeUploads([upload.id])"
 						>
-							Resume
+							{{ t(copy.resume) }}
 						</button>
 						<button
 							v-if="canDiscard(upload)"
@@ -123,7 +119,7 @@
 							data-interrupted-discard
 							@click="transfers.discardUploads([upload.id])"
 						>
-							Discard
+							{{ t(copy.discard) }}
 						</button>
 					</div>
 				</li>
@@ -135,6 +131,10 @@
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
+import { dialogActions } from "../../i18n/dialog-messages.js";
+import { interruptedUploadMessages as copy } from "../../i18n/interrupted-upload-messages.js";
+import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
@@ -159,12 +159,15 @@ const props = defineProps<{
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
 const hostsStore = useHostsStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 
 const uploads = computed(() => transfers.interrupted);
 const untilDate = computed(() => keptUntil(uploads.value.map((upload) => upload.updatedAt)));
-const until = computed(() => (untilDate.value === null ? null : dayText(untilDate.value)));
-const foldedLine = computed(() => foldedText(uploads.value.length, untilDate.value));
+const until = computed(() => (untilDate.value === null ? null : dayText(untilDate.value, language.formatLocale)));
+const foldedLine = computed(() => foldedText(uploads.value.length, untilDate.value, language));
 
 const controllable = computed(() => uploads.value.filter((upload) => props.mayControl(upload)));
 const resumable = computed(() =>
@@ -177,7 +180,7 @@ function hostOf(hostId: string): Host | undefined {
 }
 
 function hostLabel(hostId: string): string {
-	return hostOf(hostId)?.label ?? "Unknown host";
+	return hostOf(hostId)?.label ?? t(copy.unknownHost);
 }
 
 /**
@@ -203,13 +206,13 @@ function busy(upload: UploadView): boolean {
 
 /** What the row says under its count: where its resume is, why it did not resume, or why it cannot. */
 function noteOf(upload: UploadView): string | null {
-	const phase = resumeText(upload.resume);
+	const phase = resumeText(upload.resume, language.locale);
 	if (phase !== null) return phase;
 	if (upload.fromThisDevice !== true) {
-		return `Interrupted · resumable from ${deviceText(upload.deviceLabel)}`;
+		return t(copy.otherDevice, { device: deviceText(upload.deviceLabel, language.locale) });
 	}
-	if (upload.reason !== undefined) return notResumedText(upload.reason, hostLabel(upload.hostId));
-	if (upload.kept === "none") return "Can't be resumed after a restart: drop it again";
+	if (upload.reason !== undefined) return notResumedText(upload.reason, hostLabel(upload.hostId), language.locale);
+	if (upload.kept === "none") return t(copy.noResume);
 	return null;
 }
 

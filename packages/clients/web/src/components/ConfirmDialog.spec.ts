@@ -2,6 +2,7 @@
  * The question's keyboard (#1189): it goes onto Cancel when the dialog opens, Esc cancels, Tab
  * stays inside, and the keyboard goes back to where it was when the dialog closes.
  */
+import { createPinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
@@ -38,6 +39,7 @@ async function mountAsking(showRemember = false, fallbackFocus?: () => HTMLEleme
 				onConfirm: () => events.push("confirm"),
 			}),
 	});
+	app.use(createPinia());
 	app.mount(root);
 	await nextTick();
 	return { visible, events, opener };

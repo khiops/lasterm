@@ -18,6 +18,7 @@
 import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
 import { type RowAction, terminalCountText } from "../composables/hostPicker.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import type { HostStatus } from "../stores/hosts.js";
 import HostBadge from "./HostBadge.vue";
 
@@ -42,7 +43,8 @@ const props = withDefaults(
 	{ count: 0, note: null, hint: null },
 );
 
-const countText = computed(() => terminalCountText(props.count));
+const language = useDisplayLanguageStore();
+const countText = computed(() => terminalCountText(props.count, language.locale, language.formatLocale));
 </script>
 
 <style scoped>

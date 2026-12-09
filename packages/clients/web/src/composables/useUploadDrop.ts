@@ -1,6 +1,9 @@
+import { message } from "../i18n/messages.js";
+import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import { type UploadTarget, useTransfersStore } from "../stores/transfers.js";
 import { useWriteLockStore } from "../stores/writelock.js";
@@ -216,7 +219,7 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 			if (found === null || found === undefined || hostId === undefined) {
 				useToastStore().show(
 					"error",
-					"Nothing was uploaded: the folder to upload to could not be read on this terminal's host",
+					message(useDisplayLanguageStore().locale, transferErrorMessages.uploadFolderUnreadable),
 					8_000,
 				);
 				return;

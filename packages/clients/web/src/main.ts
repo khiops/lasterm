@@ -3,6 +3,7 @@ import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
 import "@xterm/xterm/css/xterm.css";
+import { useDisplayLanguageStore } from "./stores/display-language.js";
 import { useThemeStore } from "./stores/theme.js";
 import { installFileDropGuard } from "./utils/file-drop-guard.js";
 import { isWindowsDesktop, keepNativeEditorMenu } from "./utils/tauri-runtime.js";
@@ -21,4 +22,6 @@ app.use(pinia);
 const themeStore = useThemeStore(pinia);
 themeStore.initialize();
 
-app.mount("#app");
+void useDisplayLanguageStore(pinia)
+	.initialize()
+	.then(() => app.mount("#app"));

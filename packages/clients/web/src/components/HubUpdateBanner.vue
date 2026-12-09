@@ -2,9 +2,9 @@
 	<Teleport to="body">
 		<Transition name="hub-update">
 			<div v-if="hubUpdate.bannerVisible.value" class="hub-update-banner" role="status">
-				<span class="hub-update-text">Lasterm was updated on the hub.</span>
+				<span class="hub-update-text">{{ message(language.locale, copy.hubUpdated) }}</span>
 				<button class="hub-update-reload" type="button" @click="hubUpdate.applyUpdate()">
-					Reload
+					{{ message(language.locale, copy.reload) }}
 				</button>
 			</div>
 		</Transition>
@@ -13,9 +13,13 @@
 
 <script setup lang="ts">
 import { useHubUpdate } from '../composables/useHubUpdate.js';
+import { bannerMessages as copy } from "../i18n/banner-messages.js";
+import { message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 /** Offered, never forced: a visible tab reloads when its user says so (#560). */
 const hubUpdate = useHubUpdate();
+const language = useDisplayLanguageStore();
 </script>
 
 <style scoped>

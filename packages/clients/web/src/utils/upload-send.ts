@@ -13,6 +13,8 @@
  *   hub, so that it holds no place, and a Retry sends it again.
  */
 import { TRANSFER_CHUNK_BYTES } from "@lasterm/shared";
+import { message } from "../i18n/messages.js";
+import { transferErrorMessages as copy } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { hubUnreachable } from "./hub-answer.js";
 import { hubFetch } from "./hub-fetch.js";
@@ -157,7 +159,11 @@ export async function sendFileBytes(options: SendOptions): Promise<SendOutcome> 
 }
 
 /** Read a refusal's code, message and details from its body. */
-async function refusalOf(response: Response): Promise<Exclude<ChunkAnswer, { ok: true }>> {
+async function refusalOf(
+	response: Response,
+	locale: string,
+): Promise<Exclude<ChunkAnswer, { ok: true }>> {
+	const fallback = message(locale, copy.httpStatus, { status: response.status });
 	try {
 		const body = (await response.json()) as {
 			error?: { code?: unknown; message?: unknown; acked?: unknown; state?: unknown };
@@ -167,8 +173,7 @@ async function refusalOf(response: Response): Promise<Exclude<ChunkAnswer, { ok:
 			ok: false,
 			status: response.status,
 			code: typeof error.code === "string" ? error.code : `HTTP_${response.status}`,
-			message:
-				typeof error.message === "string" ? error.message : `The hub answered ${response.status}`,
+			message: typeof error.message === "string" ? error.message : fallback,
 			...(typeof error.acked === "number" ? { acked: error.acked } : {}),
 			...(typeof error.state === "string" ? { state: error.state } : {}),
 		};
@@ -177,7 +182,7 @@ async function refusalOf(response: Response): Promise<Exclude<ChunkAnswer, { ok:
 			ok: false,
 			status: response.status,
 			code: `HTTP_${response.status}`,
-			message: `The hub answered ${response.status}`,
+			message: fallback,
 		};
 	}
 }
@@ -191,6 +196,7 @@ export async function putChunk(
 	itemId: number,
 	offset: number,
 	chunk: Blob,
+	language = { locale: "en-US" },
 ): Promise<ChunkAnswer> {
 	const auth = useAuthStore();
 	const url = `${hubBaseUrl()}/api/transfers/${encodeURIComponent(transferId)}/items/${itemId}?offset=${offset}`;
@@ -213,9 +219,15 @@ export async function putChunk(
 		) {
 			throw error;
 		}
-		return { ok: false, status: 0, code: "HUB_UNREACHABLE", message: hubUnreachable(error) };
+		const detail = error instanceof Error ? error.message : String(error);
+		return {
+			ok: false,
+			status: 0,
+			code: "HUB_UNREACHABLE",
+			message: hubUnreachable(detail, language.locale),
+		};
 	}
-	if (!response.ok) return refusalOf(response);
+	if (!response.ok) return refusalOf(response, language.locale);
 	try {
 		const body = (await response.json()) as { acked?: unknown };
 		if (typeof body.acked === "number") return { ok: true, acked: body.acked };

@@ -8,15 +8,15 @@
 			@click.stop
 		>
 			<button v-if="!isGeneral" class="ctx-item" @click="onRename">
-				Rename Group
+				{{ t(appMessages.renameGroup) }}
 			</button>
 			<button v-if="hasDeadChannels" class="ctx-item" @click="onPurgeDead">
-				Clean Up Dead Terminals
+				{{ t(terminalNavigationMessages.purgeGroup) }}
 			</button>
 			<template v-if="!isGeneral">
 				<div class="ctx-sep" />
 				<button class="ctx-item ctx-item--danger" @click="onDelete">
-					Delete Group
+					{{ t(appMessages.deleteGroup) }}
 				</button>
 			</template>
 		</div>
@@ -25,6 +25,13 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import { appMessages } from "../i18n/app-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
+
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage) => message(language.locale, key);
 
 const props = defineProps<{
 	visible: boolean;

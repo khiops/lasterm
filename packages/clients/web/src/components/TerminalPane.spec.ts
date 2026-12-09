@@ -21,6 +21,7 @@ import { defineComponent, h, type Ref, ref } from "vue";
 import "../styles/base.css";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { useRecordingsStore } from "../stores/recordings.js";
@@ -584,6 +585,12 @@ describe("TerminalPane that failed to open, given another terminal (#971)", () =
 		await vi.waitFor(() => expect(spawns()).toHaveLength(1));
 		spawnRefused("SPAWN_FAILED", "the shell could not start");
 		await vi.waitFor(() => expect(errorBox()).not.toBeNull());
+
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+		expect(errorBox()?.textContent).toContain(
+			"Impossible de démarrer le terminal. Détails : SPAWN_FAILED: the shell could not start",
+		);
 
 		channel.value = U;
 		await settle();
@@ -5344,6 +5351,13 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 		expect(useToastStore().messages[0]?.action?.label).toBe("Cancel");
 		for (let seq = 0; seq < 16; seq++) ack(seq);
 		expect(toasts()).toEqual(["Pasting 512 KB of 1 MB (50 %)"]);
+		const progress = useToastStore().messages[0]!;
+		await useDisplayLanguageStore().choose("fr");
+		expect(toasts()).toEqual(["Collage de 512 KB sur 1 MB (50 %)"]);
+		expect(useToastStore().messages[0]).toMatchObject({
+			id: progress.id,
+			action: { label: "Annuler", run: progress.action?.run },
+		});
 
 		vi.advanceTimersByTime(10_000);
 		expect(toasts()).toHaveLength(1);

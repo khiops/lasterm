@@ -8,6 +8,7 @@ import type { LaunchProfile } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import ProfileForm from "./ProfileForm.vue";
 
 const STAMP = "2026-09-29T00:00:00.000Z";
@@ -83,6 +84,7 @@ afterEach(() => {
 	root = null;
 	vi.restoreAllMocks();
 	localStorage.clear();
+	document.documentElement.removeAttribute("lang");
 });
 
 /** The form as ProfilesSettings mounts it: on a profile to edit, or on none for a new one. */
@@ -174,6 +176,30 @@ describe("ProfileForm colour: No color (#665)", () => {
 		const { body } = await save();
 		expect(body).toHaveProperty("color", null);
 	});
+});
+
+it("translates visible validation and accessible action names while keeping the open draft", async () => {
+	mountForm({ ...FULL, args: ["--option={argument}"], env: { TEST_TOKEN: "example" } });
+	type("#pf-name", "");
+	el<HTMLButtonElement>(".form-header-actions .btn-primary")?.click();
+	await nextTick();
+	expect(el('[role="alert"]')?.textContent?.trim()).toBe("Name is required.");
+
+	await useDisplayLanguageStore().choose("fr");
+	await nextTick();
+
+	expect(el('[role="alert"]')?.textContent?.trim()).toBe("Le nom est obligatoire.");
+	expect(el(".arg-remove")?.getAttribute("aria-label")).toBe(
+		"Retirer l’argument --option={argument}",
+	);
+	expect(el<HTMLSelectElement>("#pf-mode")?.value).toBe("shell");
+	expect(el<HTMLInputElement>("#pf-name")?.value).toBe("");
+	expect(el<HTMLInputElement>(".env-key")?.value).toBe("TEST_TOKEN");
+	expect(el<HTMLInputElement>(".env-value")?.type).toBe("password");
+	expect(el(".env-reveal")?.getAttribute("aria-label")).toBe("Afficher");
+	expect(
+		fetchSpy.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
+	).toBe(false);
 });
 
 describe("ProfileForm save (#665)", () => {

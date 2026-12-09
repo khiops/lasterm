@@ -8,16 +8,16 @@
 				class="agent-import-dialog"
 				role="dialog"
 				aria-modal="true"
-				aria-label="Import agent"
+				:aria-label="text(copy.dialog)"
 				@keydown="onDialogKeydown"
 			>
 				<div class="dialog-header">
-					<span class="dialog-title">Import Agent</span>
+					<span class="dialog-title">{{ text(copy.title) }}</span>
 					<button
 						class="dialog-close"
 						type="button"
-						title="Close"
-						aria-label="Close agent import"
+						:title="text(copy.close)"
+						:aria-label="text(copy.closeImport)"
 						@click="emit('close')"
 					>
 						&#10005;
@@ -26,12 +26,12 @@
 
 				<div class="dialog-body">
 					<div v-if="importableTargets.length === 0" class="modal-empty">
-						No built remote targets are available.
+						{{ text(copy.noTargets) }}
 					</div>
 
 					<div class="selector-grid">
 						<label class="field-label">
-							<span>OS</span>
+							<span>{{ text(copy.os) }}</span>
 							<select v-model="selectedOs" :disabled="importableTargets.length === 0">
 								<option v-for="os in osOptions" :key="os" :value="os">
 									{{ formatOs(os) }}
@@ -39,7 +39,7 @@
 							</select>
 						</label>
 						<label class="field-label">
-							<span>Arch</span>
+							<span>{{ text(copy.arch) }}</span>
 							<select v-model="selectedArch" :disabled="archOptions.length === 0">
 								<option v-for="arch in archOptions" :key="arch" :value="arch">
 									{{ arch }}
@@ -47,7 +47,7 @@
 							</select>
 						</label>
 						<label class="field-label">
-							<span>Version</span>
+							<span>{{ text(copy.version) }}</span>
 							<select v-model="selectedVersion" :disabled="versionOptions.length === 0">
 								<option v-for="version in versionOptions" :key="version" :value="version">
 									{{ version }}
@@ -72,8 +72,8 @@
 							@dragleave="onBinaryDragLeave"
 							@drop="onBinaryDrop"
 						>
-							<span class="drop-title">Agent binary</span>
-							<span class="drop-filename">{{ binary?.name ?? "Choose or drop binary" }}</span>
+							<span class="drop-title">{{ text(copy.binary) }}</span>
+							<span class="drop-filename">{{ binary?.name ?? text(copy.chooseBinary) }}</span>
 							<input
 								ref="binaryInput"
 								type="file"
@@ -95,9 +95,9 @@
 							@dragleave="onManifestDragLeave"
 							@drop="onManifestDrop"
 						>
-							<span class="drop-title">SHA256SUMS manifest</span>
+							<span class="drop-title">{{ text(copy.manifest) }}</span>
 							<span class="drop-filename">
-								{{ manifest?.name ?? `Choose or drop SHA256SUMS-${selectedVersion || "version"}.txt` }}
+								{{ manifest?.name ?? text(copy.chooseManifest, { filename: manifestNameHint }) }}
 							</span>
 							<input
 								ref="manifestInput"
@@ -116,17 +116,13 @@
 							:disabled="pickingNativeFiles"
 							@click="pickNativeFiles"
 						>
-							{{ pickingNativeFiles ? "Opening..." : "Choose with native picker..." }}
+							{{ text(pickingNativeFiles ? copy.opening : copy.openPicker) }}
 						</button>
 					</div>
 
 					<label class="attestation">
 						<input v-model="attested" type="checkbox" />
-						<span>
-							This verifies the file's integrity against the checksum you provide — it does NOT
-							prove the binary's authenticity. Only import a binary (and SHA256SUMS) you
-							obtained from a trusted source.
-						</span>
+						<span>{{ text(copy.attestation) }}</span>
 					</label>
 
 					<div
@@ -134,13 +130,13 @@
 						class="import-result"
 						:class="importResult.verified ? 'import-result--success' : 'import-result--error'"
 					>
-						<strong>{{ importResult.verified ? "Verified" : (importResult.code ?? "Rejected") }}</strong>
+						<strong>{{ importStatus(importResult) }}</strong>
 						<span>
 							{{
 								importResult.message ??
 								(importResult.verified
-									? `Imported ${importResult.version ?? selectedVersion}.`
-									: "The hub rejected this import.")
+									? text(copy.imported, { version: importResult.version ?? selectedVersion })
+									: text(copy.hubRejected))
 							}}
 						</span>
 					</div>
@@ -148,10 +144,10 @@
 
 				<div class="dialog-footer">
 					<button class="modal-button modal-button--secondary" type="button" @click="emit('close')">
-						Close
+						{{ text(copy.close) }}
 					</button>
 					<button class="modal-button" type="button" :disabled="submitDisabled" @click="submit">
-						{{ submitting ? "Importing..." : "Import" }}
+						{{ text(submitting ? copy.importing : copy.import) }}
 					</button>
 				</div>
 			</div>
@@ -164,7 +160,10 @@ import type { HostArch, HostOs } from "@lasterm/shared";
 import { computed, ref, watch } from "vue";
 import { useFileDrop } from "../../composables/useFileDrop.js";
 import { useModalFocus } from "../../composables/useModalFocus.js";
+import { agentImportMessages as copy } from "../../i18n/agent-import-messages.js";
+import { type LocalizedMessage, message } from "../../i18n/messages.js";
 import { type AgentImportResult, useAgentManagerStore } from "../../stores/agent-manager.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { pickDesktopAgentImportFiles } from "../../utils/desktop-agent-picker.js";
 import { isTauriRuntime } from "../../utils/hub-url.js";
 
@@ -186,10 +185,40 @@ const { onKeydown: onDialogKeydown } = useModalFocus({
 });
 
 const store = useAgentManagerStore();
+const language = useDisplayLanguageStore();
+
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
+}
+
+const errorLabels: Readonly<Record<string, LocalizedMessage>> = {
+	ALREADY_CURRENT: copy.alreadyCurrent,
+	ATTESTATION_REQUIRED: copy.attestationRequired,
+	BAD_MULTIPART: copy.invalidInput,
+	BAD_VERSION: copy.badVersion,
+	BUNDLED_TARGET: copy.badTarget,
+	CHECKSUM_MISMATCH: copy.checksumFailed,
+	CHECKSUM_MISSING: copy.checksumFailed,
+	DISK: copy.importFailed,
+	IMPORT_FAILED: copy.importFailed,
+	INSECURE_CACHE_DIR: copy.insecureCache,
+	PICK_FAILED: copy.pickFailed,
+	TOO_LARGE: copy.tooLarge,
+	UNSUPPORTED_TARGET: copy.badTarget,
+};
+
+function importStatus(result: AgentImportResult): string {
+	if (result.verified) return text(copy.verified);
+	const code = result.code;
+	if (code === undefined) return text(copy.rejected);
+	const label = Object.hasOwn(errorLabels, code) ? errorLabels[code] : undefined;
+	return text(copy.statusWithCode, { status: text(label ?? copy.rejected), code });
+}
 
 const selectedOs = ref<HostOs | "">("");
 const selectedArch = ref<HostArch | "">("");
 const selectedVersion = ref("");
+const manifestNameHint = computed(() => `SHA256SUMS-${selectedVersion.value || "version"}.txt`);
 const binary = ref<File | null>(null);
 const manifest = ref<File | null>(null);
 const attested = ref(false);

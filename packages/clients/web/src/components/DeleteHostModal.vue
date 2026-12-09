@@ -6,24 +6,22 @@
 				class="dialog-content delete-host-modal"
 				role="alertdialog"
 				aria-modal="true"
-				aria-label="Delete Host"
+				:aria-label="t(copy.deleteHost)"
 				@keydown="onKeydown"
 			>
 				<div class="dialog-header">
-					<h3 class="dialog-title">Delete Host</h3>
-					<button class="dialog-close" @click="$emit('close')">
+					<h3 class="dialog-title">{{ t(copy.deleteHost) }}</h3>
+					<button class="dialog-close" :aria-label="t(appMessages.close)" @click="$emit('close')">
 						&times;
 					</button>
 				</div>
 
 				<div class="dialog-body">
 					<p class="confirm-text">
-						Are you sure you want to delete
-						<strong>{{ hostLabel }}</strong
-						>?
+						{{ deleteQuestion[0] }}<strong>{{ hostLabel }}</strong>{{ deleteQuestion[1] }}
 					</p>
 					<p v-if="consent" class="warning-text">{{ warningText }}</p>
-					<p v-if="consent">Type <strong>{{ hostLabel }}</strong> to confirm:</p>
+					<p v-if="consent">{{ confirmPrompt[0] }}<strong>{{ hostLabel }}</strong>{{ confirmPrompt[1] }}</p>
 					<input
 						v-if="consent"
 						v-model="confirmText"
@@ -36,7 +34,7 @@
 				<div class="dialog-actions">
 					<span v-if="deleteError" class="action-error" role="alert">{{ deleteError }}</span>
 					<button ref="cancelEl" class="btn btn-secondary" @click="$emit('close')">
-						Cancel
+						{{ t(dialogActions.cancel) }}
 					</button>
 					<button
 						class="btn btn-danger"
@@ -45,7 +43,7 @@
 						"
 						@click="onDelete"
 					>
-						Delete
+						{{ t(copy.delete) }}
 					</button>
 				</div>
 			</div>
@@ -56,6 +54,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { appMessages } from "../i18n/app-messages.js";
+import { confirmationMessages as copy } from "../i18n/confirmation-messages.js";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type HostDeleteAnswer, useHostsStore } from "../stores/hosts.js";
 import { whyRefused } from "../utils/hub-answer.js";
 
@@ -80,6 +83,9 @@ const { onKeydown } = useModalFocus({
 });
 
 const hostsStore = useHostsStore();
+const language = useDisplayLanguageStore();
+const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
+	message(language.locale, key, params);
 const confirmText = ref("");
 const consent = ref<{ terminals: number; unreachable: number } | null>(null);
 const submitting = ref(false);
@@ -94,16 +100,23 @@ const host = computed(() =>
 // An older opening's successful delete can remove the cached row while this one is open.
 const openingLabel = ref(host.value?.label ?? "");
 const hostLabel = computed(() => host.value?.label ?? openingLabel.value);
+const deleteQuestion = computed(() => t(copy.deleteAsk).split("{host}"));
+const confirmPrompt = computed(() => t(copy.typeToConfirm).split("{host}"));
 
 const warningText = computed(() => {
 	if (!consent.value) return "";
 	const { terminals, unreachable } = consent.value;
-	const one = terminals === 1;
-	const text = `${terminals} ${one ? "terminal" : "terminals"} on ${hostLabel.value} ${one ? "has" : "have"} not ended`;
+	const one = isSingular(language.locale, terminals);
+	const active = t(one ? copy.activeOne : copy.activeMany, {
+		count: formatCount(language.formatLocale, terminals),
+		host: hostLabel.value,
+	});
 	if (unreachable > 0) {
-		return `${text}, and Lasterm is not connected to ${one ? "its" : "their"} agent: nothing can be sent to ${one ? "it" : "them"}, and ${one ? "it" : "they"} may keep running.${host.value?.type === "ssh" ? ` Connecting ${hostLabel.value} first may let Lasterm reach ${one ? "it" : "them"}.` : ""}`;
+		const warning = t(one ? copy.unreachableOne : copy.unreachableMany, { active });
+		const connect = t(one ? copy.connectOne : copy.connectMany, { host: hostLabel.value });
+		return host.value?.type === "ssh" ? `${warning} ${connect}` : warning;
 	}
-	return `${text}. Lasterm will ask ${one ? "its" : "their"} agent to end ${one ? "it" : "them"}, without waiting for it to confirm.`;
+	return t(copy.endWarning, { active, action: t(one ? copy.askEndOne : copy.askEndMany) });
 });
 
 // Reset confirm text and the last refusal when modal opens/closes or host changes
@@ -132,6 +145,7 @@ async function onDelete(): Promise<void> {
 			answer = value;
 			return value;
 		}),
+		language.locale,
 	);
 	if (hostId !== props.hostId || sentFrom !== opening || !props.visible) return;
 	submitting.value = false;

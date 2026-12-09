@@ -16,6 +16,7 @@
 //! Everything here is plain state, so that the rules are testable without a
 //! window; `lib.rs` carries the answers out.
 
+use crate::native_messages::{self, Message};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
@@ -26,8 +27,7 @@ pub fn tray_text_idle() -> &'static str {
 }
 
 /// The longest tooltip a Windows notification-area icon shows: 128 UTF-16
-/// units, its terminating null included. [`tray_text`] stays within it.
-#[cfg(test)]
+/// units, its terminating null included. Tray text stays within it.
 pub const TRAY_TOOLTIP_MAX_UTF16: usize = 127;
 
 /// The tray's text changes at most this often, so a fast upload does not
@@ -244,51 +244,74 @@ impl QuitGate {
     }
 }
 
-fn plural(count: u32, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+fn plural(count: u32, one: Message, many: Message, locale: &str) -> String {
+    let message = if count == 1 { one } else { many };
+    message.with(locale, count)
 }
 
-/// The tray's tooltip, and its menu's first line: "Lasterm — 2 uploads · 64 %
-/// · 1 failed", "Lasterm — 1 waiting for an answer", "Lasterm — quits when 2
-/// uploads finish · 64 %", or "Lasterm" when none runs.
-pub fn tray_text(uploads: &UploadsReport, pending: Option<Ending>) -> String {
-    tray_text_for(tray_text_idle(), uploads, pending)
+/// Keep the throttled and queued tray values independent of the language in
+/// effect when the report arrived.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TrayTransferStatus {
+    uploads: UploadsReport,
+    pending: Option<Ending>,
 }
 
-/// [`tray_text`] for the product name `name`.
+impl TrayTransferStatus {
+    pub(super) fn new(uploads: UploadsReport, pending: Option<Ending>) -> Self {
+        Self { uploads, pending }
+    }
+
+    pub(super) fn text(self, locale: &str) -> String {
+        localized_tray_text(tray_text_idle(), &self.uploads, self.pending, locale)
+    }
+}
+
+#[cfg(test)]
 fn tray_text_for(name: &str, uploads: &UploadsReport, pending: Option<Ending>) -> String {
+    localized_tray_text(name, uploads, pending, native_messages::ENGLISH)
+}
+
+fn localized_tray_text(
+    name: &str,
+    uploads: &UploadsReport,
+    pending: Option<Ending>,
+    locale: &str,
+) -> String {
+    use native_messages::*;
+
     if uploads.in_progress == 0 {
         return name.to_string();
     }
     let mut parts = Vec::with_capacity(4);
+    let count = uploads.in_progress;
     let all_waiting = uploads.moving() == 0;
+    let waiting = || plural(uploads.waiting, TRAY_WAITING_ONE, TRAY_WAITING_MANY, locale);
     parts.push(match pending {
-        Some(ending) => format!(
-            "{} when {} {}",
-            match ending {
-                Ending::Quit => "quits",
-                Ending::Restart => "restarts",
-            },
-            plural(uploads.in_progress, "upload", "uploads"),
-            if uploads.in_progress == 1 {
-                "finishes"
-            } else {
-                "finish"
-            },
-        ),
-        None if all_waiting => format!("{} waiting for an answer", uploads.waiting),
-        None => plural(uploads.in_progress, "upload", "uploads"),
+        Some(Ending::Quit) => plural(count, TRAY_QUIT_ONE, TRAY_QUIT_MANY, locale),
+        Some(Ending::Restart) => plural(count, TRAY_RESTART_ONE, TRAY_RESTART_MANY, locale),
+        None if all_waiting => waiting(),
+        None => plural(count, UPLOAD_COUNT_ONE, UPLOAD_COUNT_MANY, locale),
     });
     if let Some(percent) = uploads.percent.filter(|_| !all_waiting) {
-        parts.push(format!("{percent} %"));
+        parts.push(TRAY_PERCENT.with(locale, percent));
     }
     if uploads.waiting > 0 && !(all_waiting && pending.is_none()) {
-        parts.push(format!("{} waiting for an answer", uploads.waiting));
+        parts.push(waiting());
     }
     if uploads.failed > 0 {
-        parts.push(format!("{} failed", uploads.failed));
+        parts.push(TRAY_FAILED.with(locale, uploads.failed));
     }
-    format!("{name} — {}", parts.join(" · "))
+    let mut text = format!("{name} — {}", parts.join(" · "));
+    // Drop trailing detail whole so the Windows tooltip still has complete
+    // words and no split surrogate pairs.
+    while text.encode_utf16().count() > TRAY_TOOLTIP_MAX_UTF16 {
+        let Some(separator) = text.rfind(" · ") else {
+            return name.to_owned();
+        };
+        text.truncate(separator);
+    }
+    text
 }
 
 /// What to do with a new tray text.
@@ -306,27 +329,16 @@ pub enum TrayTextStep {
 /// Keeps the tray's text changing at most once a second, and only when it
 /// differs. The latest text wins: one offered while a change waits for its
 /// slot replaces the one that waited.
-#[derive(Debug)]
-pub struct TrayTextThrottle {
-    shown: String,
+#[derive(Debug, Default)]
+pub struct TrayTextThrottle<T> {
+    shown: T,
     shown_at: Option<Instant>,
-    queued: Option<String>,
+    queued: Option<T>,
     timer_set: bool,
 }
 
-impl Default for TrayTextThrottle {
-    fn default() -> Self {
-        Self {
-            shown: tray_text_idle().to_string(),
-            shown_at: None,
-            queued: None,
-            timer_set: false,
-        }
-    }
-}
-
-impl TrayTextThrottle {
-    pub fn offer(&mut self, text: String, now: Instant) -> TrayTextStep {
+impl<T: Eq> TrayTextThrottle<T> {
+    pub fn offer(&mut self, text: T, now: Instant) -> TrayTextStep {
         if text == self.shown {
             // Back to what is shown: whatever waited is no longer news.
             self.queued = None;
@@ -358,7 +370,7 @@ impl TrayTextThrottle {
         }
     }
 
-    pub fn shown(&self) -> &str {
+    pub fn shown(&self) -> &T {
         &self.shown
     }
 }
@@ -387,11 +399,12 @@ impl TrayMenuTop {
 }
 
 /// The words of the tray menu's line that cancels a waiting quit.
-pub fn cancel_pending_label(ending: Ending) -> &'static str {
-    match ending {
-        Ending::Quit => "Cancel quit when finished",
-        Ending::Restart => "Cancel restart when finished",
-    }
+pub fn cancel_pending_label(ending: Ending, locale: &str) -> &'static str {
+    let message = match ending {
+        Ending::Quit => native_messages::CANCEL_PENDING_QUIT,
+        Ending::Restart => native_messages::CANCEL_PENDING_RESTART,
+    };
+    message.text(locale)
 }
 
 /// The words of the question, and of its three buttons.
@@ -404,42 +417,47 @@ pub struct Question {
     pub cancel: &'static str,
 }
 
-pub fn question(ending: Ending, in_progress: u32) -> Question {
-    let uploads = plural(in_progress, "upload", "uploads");
-    // One upload is resumed as "it", and ends; several as "them", and end.
-    let (them, they_end) = if in_progress == 1 {
-        ("it", "it ends")
-    } else {
-        ("them", "they end")
+pub fn question(ending: Ending, in_progress: u32, locale: &str) -> Question {
+    use native_messages::*;
+
+    let (title, one, many, resume, finish) = match ending {
+        Ending::Quit => (
+            QUIT_TITLE,
+            QUIT_UPLOAD_ONE,
+            QUIT_UPLOAD_MANY,
+            QUIT_RESUME_LATER,
+            QUIT_WHEN_FINISHED,
+        ),
+        Ending::Restart => (
+            RESTART_TITLE,
+            RESTART_UPLOAD_ONE,
+            RESTART_UPLOAD_MANY,
+            RESTART_RESUME_LATER,
+            RESTART_WHEN_FINISHED,
+        ),
     };
-    match ending {
-        Ending::Quit => Question {
-            title: "Quit Lasterm",
-            message: format!(
-                "{uploads} in progress.\n\nQuit now and resume {them} at the next start, or keep \
-                 Lasterm running hidden and quit once {they_end}."
-            ),
-            resume_later: "Quit and resume later",
-            when_finished: "Quit when finished",
-            cancel: "Cancel",
-        },
-        Ending::Restart => Question {
-            title: "Restart Lasterm",
-            message: format!(
-                "{uploads} in progress.\n\nRestart now and resume {them} after the restart, or \
-                 restart once {they_end}."
-            ),
-            resume_later: "Restart and resume later",
-            when_finished: "Restart when finished",
-            cancel: "Cancel",
-        },
+    let [resume_later, when_finished, cancel] = consent_labels(locale, [resume, finish, CANCEL]);
+    Question {
+        title: title.text(locale),
+        message: plural(in_progress, one, many, locale),
+        resume_later,
+        when_finished,
+        cancel,
+    }
+}
+
+impl Question {
+    pub(super) fn has_distinct_actions(&self) -> bool {
+        native_messages::distinct(&[self.resume_later, self.when_finished, self.cancel])
     }
 }
 
 /// The answer a pressed button's label gives. Anything else, the dialog closed
 /// by Esc or its close box included, is Cancel.
 pub fn answer_for_label(question: &Question, label: &str) -> Answer {
-    if label == question.resume_later {
+    if !question.has_distinct_actions() || label == question.cancel {
+        Answer::Cancel
+    } else if label == question.resume_later {
         Answer::ResumeLater
     } else if label == question.when_finished {
         Answer::WhenFinished
@@ -450,22 +468,18 @@ pub fn answer_for_label(question: &Question, label: &str) -> Answer {
 
 /// The words of the notice that asks for an answer a waiting quit needs. Other
 /// uploads may run beside the ones waiting, or none: "any other uploads".
-pub fn waiting_notice(waiting: u32) -> String {
+pub fn waiting_notice(waiting: u32, locale: &str) -> String {
     if waiting == 1 {
-        "An upload is waiting for your answer. Lasterm will quit once it is answered and any \
-         other uploads end."
-            .to_string()
+        native_messages::WAITING_NOTICE_ONE.text(locale).to_owned()
     } else {
-        format!(
-            "{waiting} uploads are waiting for your answer. Lasterm will quit once they are \
-             answered and any other uploads end."
-        )
+        native_messages::WAITING_NOTICE_MANY.with(locale, waiting)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use native_messages::ENGLISH;
 
     fn running(in_progress: u32) -> UploadsReport {
         UploadsReport {
@@ -821,7 +835,10 @@ mod tests {
     #[test]
     fn the_tray_text_changes_at_once_then_at_most_once_a_second() {
         let start = Instant::now();
-        let mut throttle = TrayTextThrottle::default();
+        let mut throttle = TrayTextThrottle {
+            shown: tray_text_idle().to_owned(),
+            ..TrayTextThrottle::default()
+        };
         assert_eq!(throttle.shown(), tray_text_idle());
 
         // The first change shows at once.
@@ -852,7 +869,10 @@ mod tests {
     #[test]
     fn the_tray_text_is_set_only_when_it_changes() {
         let start = Instant::now();
-        let mut throttle = TrayTextThrottle::default();
+        let mut throttle = TrayTextThrottle {
+            shown: tray_text_idle().to_owned(),
+            ..TrayTextThrottle::default()
+        };
         // "Lasterm" again, as every report says while none runs: nothing to set.
         assert_eq!(
             throttle.offer(tray_text_idle().into(), start),
@@ -881,7 +901,7 @@ mod tests {
     #[test]
     fn a_timer_that_fires_early_waits_again() {
         let start = Instant::now();
-        let mut throttle = TrayTextThrottle::default();
+        let mut throttle = TrayTextThrottle::<String>::default();
         throttle.offer("A".into(), start);
         throttle.offer("B".into(), start + Duration::from_millis(200));
         assert_eq!(
@@ -913,7 +933,7 @@ mod tests {
     #[test]
     fn each_button_gives_its_answer_and_anything_else_cancels() {
         for ending in [Ending::Quit, Ending::Restart] {
-            let question = question(ending, 2);
+            let question = question(ending, 2, ENGLISH);
             assert!(question.message.starts_with("2 uploads in progress."));
             assert_eq!(
                 answer_for_label(&question, question.resume_later),
@@ -926,7 +946,7 @@ mod tests {
             assert_eq!(answer_for_label(&question, question.cancel), Answer::Cancel);
             assert_eq!(answer_for_label(&question, ""), Answer::Cancel);
         }
-        assert!(question(Ending::Quit, 1)
+        assert!(question(Ending::Quit, 1, ENGLISH)
             .message
             .starts_with("1 upload in progress."));
     }
@@ -935,22 +955,22 @@ mod tests {
     #[test]
     fn the_question_says_it_of_one_upload_and_them_of_several() {
         assert_eq!(
-            question(Ending::Quit, 1).message,
+            question(Ending::Quit, 1, ENGLISH).message,
             "1 upload in progress.\n\nQuit now and resume it at the next start, or keep Lasterm \
              running hidden and quit once it ends."
         );
         assert_eq!(
-            question(Ending::Quit, 2).message,
+            question(Ending::Quit, 2, ENGLISH).message,
             "2 uploads in progress.\n\nQuit now and resume them at the next start, or keep \
              Lasterm running hidden and quit once they end."
         );
         assert_eq!(
-            question(Ending::Restart, 1).message,
+            question(Ending::Restart, 1, ENGLISH).message,
             "1 upload in progress.\n\nRestart now and resume it after the restart, or restart \
              once it ends."
         );
         assert_eq!(
-            question(Ending::Restart, 2).message,
+            question(Ending::Restart, 2, ENGLISH).message,
             "2 uploads in progress.\n\nRestart now and resume them after the restart, or \
              restart once they end."
         );
@@ -981,12 +1001,12 @@ mod tests {
     #[test]
     fn the_waiting_notice_counts_one_upload_and_several() {
         assert_eq!(
-            waiting_notice(1),
+            waiting_notice(1, ENGLISH),
             "An upload is waiting for your answer. Lasterm will quit once it is answered and any \
              other uploads end."
         );
         assert_eq!(
-            waiting_notice(2),
+            waiting_notice(2, ENGLISH),
             "2 uploads are waiting for your answer. Lasterm will quit once they are answered and \
              any other uploads end."
         );
@@ -1003,8 +1023,51 @@ mod tests {
         };
         assert_eq!(tray_text_idle(), name);
         assert_eq!(
-            tray_text(&report(1, 0, 0, None), None),
+            TrayTransferStatus::new(report(1, 0, 0, None), None).text(ENGLISH),
             format!("{name} — 1 upload")
         );
+    }
+
+    #[test]
+    fn a_transfer_tray_report_and_its_queued_update_are_rendered_in_the_current_locale() {
+        let start = Instant::now();
+        let mut throttle = TrayTextThrottle::default();
+        let status = TrayTransferStatus::new(report(2, 1, 0, Some(40)), Some(Ending::Quit));
+        let updated = TrayTransferStatus::new(report(2, 1, 1, Some(50)), Some(Ending::Quit));
+        assert_eq!(throttle.offer(status, start), TrayTextStep::Show);
+        assert_eq!(
+            throttle.offer(updated, start + Duration::from_millis(100)),
+            TrayTextStep::Later(Duration::from_millis(900)),
+        );
+        let product = tray_text_idle();
+        assert_eq!(
+            throttle.shown().text("de"),
+            format!("{product} — beendet nach 2 Uploads · 40 % · 1 wartet auf Antwort"),
+        );
+        assert_eq!(
+            cancel_pending_label(Ending::Quit, "de"),
+            "Geplantes Beenden abbrechen",
+        );
+        assert_eq!(
+            throttle.timer_fired(start + TRAY_TEXT_MIN_INTERVAL),
+            TrayTextStep::Show,
+        );
+        assert_eq!(
+            throttle.shown().text("de"),
+            format!("{product} — beendet nach 2 Uploads · 50 % · 1 wartet auf Antwort · 1 fehlgeschlagen"),
+        );
+    }
+
+    #[test]
+    fn the_longest_transfer_counts_fit_the_tooltip_in_every_locale() {
+        let uploads = report(u32::MAX, u32::MAX - 1, u32::MAX, Some(100));
+        for locale in [ENGLISH, "fr", "es", "de", "pt-BR", "ja", "zh-Hans"] {
+            let text = localized_tray_text("Lasterm Dev", &uploads, Some(Ending::Restart), locale);
+            assert!(
+                text.encode_utf16().count() <= TRAY_TOOLTIP_MAX_UTF16,
+                "{text}"
+            );
+            assert!(text.contains("4294967295"), "{text}");
+        }
     }
 }

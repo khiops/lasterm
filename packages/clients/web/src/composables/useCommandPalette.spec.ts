@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { type HostVisibleProfile, useProfilesStore } from "../stores/profiles.js";
 import { type AppActionId, readSwitchesFrom, shortcutLabel } from "../utils/app-shortcuts.js";
@@ -831,6 +832,30 @@ describe("useCommandPalette", () => {
 			expect(indices).toEqual([0, 1, 2, 3]);
 		});
 
+		it("keeps a named group separate from the translated ungrouped heading", async () => {
+			railHosts();
+			useHostsStore().hostGroups[1]!.name = "Sans groupe";
+			await useDisplayLanguageStore().choose("fr");
+			const palette = useCommandPalette();
+			palette.search("@");
+
+			expect(
+				paletteRows(palette.results.value, 0, "fr").map((row) =>
+					row.kind === "heading" ? row.label : row.item.payload,
+				),
+			).toEqual([
+				"Hôtes",
+				"Local",
+				"local",
+				"Home",
+				"gamma",
+				"Sans groupe",
+				"alpha",
+				"Sans groupe",
+				"beta",
+			]);
+		});
+
 		it("opens a new terminal on a host with Enter", () => {
 			railHosts();
 			const hostsStore = useHostsStore();
@@ -886,13 +911,13 @@ describe("useCommandPalette", () => {
 				type: "host",
 				icon: "",
 				payload: "alpha",
-				section: "Prod",
+				section: { id: "group:prod", name: "Prod" },
 			};
 			const other: PaletteItem = {
 				...recent,
 				id: "host:beta",
 				payload: "beta",
-				section: "Ungrouped",
+				section: { id: "ungrouped", name: "Ungrouped" },
 			};
 			const rows = paletteRows([recent, other], 1);
 			expect(rows.map((r) => (r.kind === "heading" ? `# ${r.label}` : r.key))).toEqual([

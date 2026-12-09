@@ -1,0 +1,58 @@
+import type { LocalizedMessage } from "./messages.js";
+
+export const transferToastMessages = {
+	uploadedOne: [
+		"Uploaded {count} file to {host} › {directory}",
+		"{count} fichier envoyé vers {host} › {directory}",
+		"Se subió {count} archivo a {host} › {directory}",
+		"{count} Datei nach {host} › {directory} hochgeladen",
+		"{count} arquivo enviado para {host} › {directory}",
+		"已将 {count} 个文件上传到 {host} › {directory}",
+		"{host} › {directory} に {count} 件のファイルをアップロードしました",
+	],
+	uploadedMany: [
+		"Uploaded {count} files to {host} › {directory}",
+		"{count} fichiers envoyés vers {host} › {directory}",
+		"Se subieron {count} archivos a {host} › {directory}",
+		"{count} Dateien nach {host} › {directory} hochgeladen",
+		"{count} arquivos enviados para {host} › {directory}",
+		"已将 {count} 个文件上传到 {host} › {directory}",
+		"{host} › {directory} に {count} 件のファイルをアップロードしました",
+	],
+	interruptedOne: [
+		"{count} upload was interrupted: resume it in Transfers",
+		"{count} envoi interrompu. Reprenez-le dans Transferts.",
+		"Se interrumpió {count} carga. Reanúdala en Transferencias.",
+		"{count} Upload wurde unterbrochen. Setzen Sie ihn unter Übertragungen fort.",
+		"{count} envio interrompido. Retome-o em Transferências.",
+		"{count} 个上传已中断，可在“传输”中继续。",
+		"{count} 件のアップロードが中断されました。「転送」から再開できます。",
+	],
+	interruptedMany: [
+		"{count} uploads were interrupted: resume them in Transfers",
+		"{count} envois interrompus. Reprenez-les dans Transferts.",
+		"Se interrumpieron {count} cargas. Reanúdalas en Transferencias.",
+		"{count} Uploads wurden unterbrochen. Setzen Sie sie unter Übertragungen fort.",
+		"{count} envios interrompidos. Retome-os em Transferências.",
+		"{count} 个上传已中断，可在“传输”中继续。",
+		"{count} 件のアップロードが中断されました。「転送」から再開できます。",
+	],
+	continuesOne: [
+		"{count} upload continues in Transfers",
+		"{count} envoi se poursuit dans Transferts",
+		"{count} carga continúa en Transferencias",
+		"{count} Upload läuft unter Übertragungen weiter",
+		"{count} envio continua em Transferências",
+		"{count} 个上传将在“传输”中继续",
+		"{count} 件のアップロードは「転送」で続行中です",
+	],
+	continuesMany: [
+		"{count} uploads continue in Transfers",
+		"{count} envois se poursuivent dans Transferts",
+		"{count} cargas continúan en Transferencias",
+		"{count} Uploads laufen unter Übertragungen weiter",
+		"{count} envios continuam em Transferências",
+		"{count} 个上传将在“传输”中继续",
+		"{count} 件のアップロードは「転送」で続行中です",
+	],
+} satisfies Record<string, LocalizedMessage>;

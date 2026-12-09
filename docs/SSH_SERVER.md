@@ -17,8 +17,8 @@ the agent is in [`SPEC.md` §3.5](SPEC.md).
   channels. The account needs a shell that runs them (not `nologin`), and no `ForceCommand`: an
   account restricted to `internal-sftp` cannot run the agent.
 - **Command replies.** The hub accepts up to 16 MiB of combined stdout and stderr for a one-shot
-  SSH command. If the limit is exceeded, the hub rejects the reply and closes the command channel.
-  Keep shell startup output small. Terminal output and file contents stream separately.
+  SSH command. If the limit is exceeded, the hub rejects the reply and requests channel closure.
+  The remote command may already have run. Terminal output and file contents stream separately.
 - **Sessions.** The hub keeps one connection per host and holds up to three session channels on it
   at once: the agent's, a command beside it, and, where SFTP is refused, the refused SFTP request,
   which stays open. `MaxSessions` must be 3 or more; the default is 10.

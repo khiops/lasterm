@@ -78,7 +78,7 @@ describe("sshExec", () => {
 				});
 			}
 			const result = sshExec(client, "read metadata").catch((error: unknown) => error);
-			const bytes = Buffer.alloc(8_388_608);
+			const bytes = Buffer.from("é".repeat(4_194_304));
 			stream.emit("data", bytes);
 			stream.stderr.emit("data", bytes);
 			const emitter = lane === "stdout" ? stream : stream.stderr;
@@ -87,18 +87,20 @@ describe("sshExec", () => {
 			expect(vi.getTimerCount()).toBe(0);
 			expect(shellStartAllowance(client)).toBeNull();
 			expect(end).not.toHaveBeenCalled();
-			stream.emit("data", Buffer.from("late stdout"));
-			stream.stderr.emit("data", Buffer.from("late stderr"));
-			stream.simulateError(new Error("late stream error"));
-			stream.emit("close", 0);
 			await expect(result).resolves.toMatchObject({
 				name: "SshCommandOutputLimitError",
 				message: "SSH command output exceeded 16 MiB",
 			});
-			expect(stream.close).toHaveBeenCalledOnce();
 			const stillConnected = sshExec(client, "read another reply");
+			await vi.advanceTimersByTimeAsync(37);
 			next.simulateOutput("ready", "", 0);
 			await expect(stillConnected).resolves.toEqual({ stdout: "ready", stderr: "", exitCode: 0 });
+			expect(shellStartAllowance(client)).toBe(37);
+			stream.emit("data", Buffer.from("late stdout"));
+			stream.stderr.emit("data", Buffer.from("late stderr"));
+			stream.simulateError(new Error("late stream error"));
+			stream.emit("close", 0);
+			expect(stream.close).toHaveBeenCalledOnce();
 		},
 	);
 

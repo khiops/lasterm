@@ -1,6 +1,42 @@
 import type { ClientChannel, Client as SshClient } from "ssh2";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const OUTPUT_LIMIT_MIB = 16;
+const OUTPUT_LIMIT_BYTES = OUTPUT_LIMIT_MIB * 1024 * 1024;
+
+export class SshCommandOutputLimitError extends Error {
+	constructor() {
+		super(`SSH command output exceeded ${OUTPUT_LIMIT_MIB} MiB`);
+		this.name = "SshCommandOutputLimitError";
+	}
+}
+
+/** Consolidate small network chunks so a byte budget also bounds retained allocations. */
+class CapturedOutput {
+	private buffer = Buffer.alloc(0);
+	length = 0;
+
+	append(chunk: Buffer): void {
+		const length = this.length + chunk.length;
+		if (length > this.buffer.length) {
+			const capacity = Math.min(OUTPUT_LIMIT_BYTES, Math.max(length, 4096, this.buffer.length * 2));
+			const grown = Buffer.allocUnsafe(capacity);
+			this.buffer.copy(grown, 0, 0, this.length);
+			this.buffer = grown;
+		}
+		chunk.copy(this.buffer, this.length);
+		this.length = length;
+	}
+
+	text(): string {
+		return this.buffer.toString("utf8", 0, this.length);
+	}
+
+	clear(): void {
+		this.buffer = Buffer.alloc(0);
+		this.length = 0;
+	}
+}
 
 /**
  * The most the remote shell's start-up may add to a command's bound (#749).
@@ -51,12 +87,13 @@ export function onShellStartMeasured(
 
 /**
  * Execute a command over SSH and return { stdout, stderr, exitCode }.
- * Resolves when the command exits. Rejects on SSH-level errors or timeout.
+ * Resolves when the command exits. Rejects on SSH-level errors, timeout or a
+ * reply exceeding the combined stdout and stderr byte budget.
  *
  * The bound is `timeoutMs` plus the shell's start-up on this connection
- * (#749): the first command of a connection may take `SHELL_START_CEILING_MS`
- * more, and what it took, the shell's start-up and its own work, up to that
- * ceiling, is what every later command gets on top of its own bound. A host
+ * (#749): without a measurement a command may take `SHELL_START_CEILING_MS`
+ * more. After a response or timeout records a measurement, later commands get
+ * that time, up to that ceiling, on top of their own bound. A host
  * whose shell starts at once keeps its bounds as they were; one with a slow
  * profile gets the time it needs, measured rather than assumed, since nothing
  * says which shell the server runs.
@@ -66,8 +103,8 @@ export function onShellStartMeasured(
  * output, and a command still reading or writing them ends. A channel the
  * server opens only after the timeout is closed as soon as it opens.
  *
- * Uses ssh2 Client.exec() (not child_process.exec) - no shell injection risk.
- * Commands are sent verbatim over the SSH channel to the remote host.
+ * Commands reach the remote shell verbatim over SSH. Callers must quote any
+ * values they embed for that shell.
  */
 export function sshExec(
 	client: SshClient,
@@ -88,11 +125,18 @@ export function sshExec(
 	return new Promise((resolve, reject) => {
 		let settled = false;
 		let channel: ClientChannel | null = null;
+		const stdout = new CapturedOutput();
+		const stderr = new CapturedOutput();
+		const clearOutput = (): void => {
+			stdout.clear();
+			stderr.clear();
+		};
 
 		const timer = setTimeout(() => {
 			if (settled) return;
 			settled = true;
 			measure();
+			clearOutput();
 			if (channel !== null) closeChannel(channel);
 			reject(new Error(`SSH exec timed out after ${boundMs}ms: ${command}`));
 		}, boundMs);
@@ -113,16 +157,21 @@ export function sshExec(
 			}
 			channel = stream;
 
-			const stdoutChunks: Buffer[] = [];
-			const stderrChunks: Buffer[] = [];
+			const capture = (output: CapturedOutput, chunk: Buffer): void => {
+				if (settled) return;
+				if (stdout.length + stderr.length + chunk.length > OUTPUT_LIMIT_BYTES) {
+					settled = true;
+					clearTimeout(timer);
+					clearOutput();
+					closeChannel(stream);
+					reject(new SshCommandOutputLimitError());
+					return;
+				}
+				output.append(chunk);
+			};
 
-			stream.on("data", (chunk: Buffer) => {
-				stdoutChunks.push(chunk);
-			});
-
-			stream.stderr.on("data", (chunk: Buffer) => {
-				stderrChunks.push(chunk);
-			});
+			stream.on("data", (chunk: Buffer) => capture(stdout, chunk));
+			stream.stderr.on("data", (chunk: Buffer) => capture(stderr, chunk));
 
 			stream.on("close", (code: number | null) => {
 				if (settled) return;
@@ -130,16 +179,18 @@ export function sshExec(
 				clearTimeout(timer);
 				measure();
 				resolve({
-					stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-					stderr: Buffer.concat(stderrChunks).toString("utf8"),
+					stdout: stdout.text(),
+					stderr: stderr.text(),
 					exitCode: code ?? 1,
 				});
+				clearOutput();
 			});
 
 			stream.on("error", (streamErr: Error) => {
 				if (settled) return;
 				settled = true;
 				clearTimeout(timer);
+				clearOutput();
 				reject(streamErr);
 			});
 		});

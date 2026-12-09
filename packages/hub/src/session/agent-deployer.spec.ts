@@ -67,6 +67,7 @@ interface ExecResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+	channelError?: string;
 	/** Override whether the mock shell includes the closing delimiter. */
 	frame?: "incomplete" | "complete";
 }
@@ -97,6 +98,10 @@ function makeMockClient(
 			}
 		}
 		const stream = new MockSshStream();
+		if (result.channelError !== undefined) {
+			cb(new Error(result.channelError), stream);
+			return;
+		}
 		cb(undefined, stream);
 		setImmediate(() => {
 			const stdout = posix === null ? result.stdout : posixFixtureOutput(result, prelude);
@@ -2218,21 +2223,28 @@ function builtWindowsAgent(): string | null {
 }
 
 /**
- * This environment, with `profile` as USERPROFILE, which LocalAppData follows,
- * and a PATH of Windows' own folders, where no lasterm-agent is.
+ * Simulate a Windows host with its own profile and a Windows-only PATH.
+ * AMD64 selects the x64 test-cache entry used by the deployment scenarios.
  */
-function windowsProfileEnv(profile: string): NodeJS.ProcessEnv {
+function windowsProfileEnv(
+	profile: string,
+	parentEnv: NodeJS.ProcessEnv = process.env,
+	architecture: "AMD64" | "ARM64" = "AMD64",
+): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
-	for (const [name, value] of Object.entries(process.env)) {
-		if (!/^(path|userprofile)$/i.test(name)) env[name] = value;
+	for (const [name, value] of Object.entries(parentEnv)) {
+		if (!/^(path|userprofile|processor_architecture)$/i.test(name)) env[name] = value;
 	}
-	const root = process.env.SystemRoot ?? "C:\\Windows";
+	const root =
+		Object.entries(parentEnv).find(([name]) => name.toLowerCase() === "systemroot")?.[1] ??
+		"C:\\Windows";
 	env.Path = [
 		join(root, "System32"),
 		root,
 		join(root, "System32", "WindowsPowerShell", "v1.0"),
 	].join(";");
 	env.USERPROFILE = profile;
+	env.PROCESSOR_ARCHITECTURE = architecture;
 	return env;
 }
 
@@ -2313,33 +2325,72 @@ function awkwardHeartbeat(payloadLength?: number): { ts: string; frame: Buffer }
 
 describe("Windows hosts under cmd.exe and a PowerShell DefaultShell (#714)", () => {
 	const shells = ["cmd.exe", "powershell.exe"] as const;
+	const architectures = [
+		{ architecture: "AMD64", arch: "x64", inherited: undefined },
+		{ architecture: "AMD64", arch: "x64", inherited: "ARM64" },
+		{ architecture: "ARM64", arch: "arm64", inherited: undefined },
+		{ architecture: "ARM64", arch: "arm64", inherited: "AMD64" },
+	] as const;
 	const programFilesAgent = join(
 		process.env.ProgramFiles ?? "C:\\Program Files",
 		"lasterm",
 		"lasterm-agent.exe",
 	);
 
-	it.runIf(process.platform === "win32").each(shells)(
-		"detects the system through %s",
+	it.runIf(process.platform === "win32").each([
+		{ rootKey: "SYSTEMROOT", pathKey: "PATH" },
+		{ rootKey: "SystemRoot", pathKey: "Path" },
+		{ rootKey: "sYsTeMrOoT", pathKey: "pAtH" },
+	])("builds the profile environment with parent $rootKey and $pathKey", ({ rootKey, pathKey }) => {
+		const profile = "C:\\fixture\\profile";
+		expect(
+			windowsProfileEnv(profile, {
+				[rootKey]: "D:\\Windows",
+				[pathKey]: "C:\\ignored",
+				UserProfile: "C:\\ignored",
+				Processor_Architecture: "ARM64",
+				LASTERM_FIXTURE_SENTINEL: "retained",
+			}),
+		).toEqual({
+			[rootKey]: "D:\\Windows",
+			LASTERM_FIXTURE_SENTINEL: "retained",
+			Path: "D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+			USERPROFILE: profile,
+			PROCESSOR_ARCHITECTURE: "AMD64",
+		});
+		expect(windowsProfileEnv(profile, {}).Path).toBe(
+			"C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+		);
+	});
+
+	it
+		.runIf(process.platform === "win32")
+		.each(shells.flatMap((shell) => architectures.map((fixture) => ({ shell, ...fixture }))))(
+		"detects Windows $architecture through $shell with inherited architecture $inherited",
 		{ timeout: 60_000 },
-		async (shell) => {
-			const client = localWindowsClient(shell, windowsProfileEnv(cacheDir));
+		async ({ shell, architecture, arch, inherited }) => {
+			const parentEnv = Object.fromEntries(
+				Object.entries(process.env).filter(
+					([name]) => name.toLowerCase() !== "processor_architecture",
+				),
+			);
+			if (inherited !== undefined) parentEnv.PROCESSOR_ARCHITECTURE = inherited;
+			const requested = architecture === "ARM64" ? architecture : undefined;
+			const client = localWindowsClient(shell, windowsProfileEnv(cacheDir, parentEnv, requested));
 
 			const read = await readRemoteSystem(client);
 
-			expect(read?.parsed?.os).toBe("windows");
-			expect(["x64", "arm64"]).toContain(read?.parsed?.arch);
-			expect(read?.system).toMatch(/^Windows (AMD64|ARM64)$/);
+			expect(read).toEqual({ system: `Windows ${architecture}`, parsed: { os: "windows", arch } });
 		},
 	);
 
-	// The reopen condition of #714, on this machine: the platform detected, the
-	// agent deployed, found again, and started, with a profile whose name holds
+	// #714 uses a known x64 target: deploy the agent, find it again, and start it
+	// when a built binary is available. The profile's name holds
 	// what cmd.exe and PowerShell would expand, through either shell. Not where
 	// an agent is installed in Program Files: the known-folder search would find
 	// it, and the deploy replace it.
 	it.runIf(process.platform === "win32" && !existsSync(programFilesAgent)).each(shells)(
-		"deploys the agent into a profile named like variables through %s, finds it there, and starts it",
+		"deploys the agent into a profile named like variables through %s and finds it there",
 		{ timeout: 120_000 },
 		async (shell) => {
 			const agentBinary = builtWindowsAgent();
@@ -2474,7 +2525,7 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 		["cmd.exe", "exec"],
 		["powershell.exe -NoProfile", "exec"],
 	] as const)(
-		"detects, deploys, finds, hashes and starts the agent through %s over %s",
+		"detects, deploys, finds and hashes the agent through %s over %s",
 		{ timeout: 180_000 },
 		async (shell, transport) => {
 			const agentBinary = builtWindowsAgent();
@@ -2565,12 +2616,9 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 		"detects Windows architecture through a real %s with startup output",
 		{ timeout: 120_000 },
 		async (shell) => {
-			const client = localWindowsClient(
-				shell,
-				{ ...windowsProfileEnv(cacheDir), PROCESSOR_ARCHITECTURE: "AMD64" },
-				undefined,
-				{ sleepMs: 0 },
-			);
+			const client = localWindowsClient(shell, windowsProfileEnv(cacheDir), undefined, {
+				sleepMs: 0,
+			});
 			expect(await readRemoteSystem(client)).toEqual({
 				system: "Windows AMD64",
 				parsed: { os: "windows", arch: "x64" },
@@ -2591,8 +2639,7 @@ describe("Windows hosts whose shell prints and takes its time before every comma
 
 			const read = await readRemoteSystem(client, 4_000);
 
-			expect(read?.parsed?.os).toBe("windows");
-			expect(read?.system).toMatch(/^Windows (AMD64|ARM64)$/);
+			expect(read).toEqual({ system: "Windows AMD64", parsed: { os: "windows", arch: "x64" } });
 			expect(shellStartAllowance(client)).toBeGreaterThanOrEqual(5_000);
 		},
 	);
@@ -2710,6 +2757,90 @@ describe("probeSftp", () => {
 
 describe("deployAgentIfNeeded — agent already present", () => {
 	const existingPath = "/usr/local/bin/lasterm-agent";
+	const fallbackPath =
+		'test -x "$HOME/.local/bin/lasterm-agent" && echo "$HOME/.local/bin/lasterm-agent"';
+
+	it.each([
+		{ name: "uname", probe: "uname -sm", os: null, arch: null, expectedCalls: 1 },
+		{ name: "cmd architecture", probe: ECHO_ARCH, os: null, arch: null, expectedCalls: 2 },
+		{
+			name: "PowerShell architecture",
+			probe: POWERSHELL_ARCH,
+			os: null,
+			arch: null,
+			expectedCalls: 3,
+		},
+		{ name: "which", probe: "which lasterm-agent", os: "linux", arch: "x64", expectedCalls: 1 },
+		{
+			name: "POSIX fallback path",
+			probe: fallbackPath,
+			os: "linux",
+			arch: "x64",
+			expectedCalls: 2,
+		},
+		{
+			name: "Windows lookup",
+			probe: findAgentCommand(),
+			os: "windows",
+			arch: "x64",
+			expectedCalls: 1,
+		},
+		{
+			name: "checksum",
+			probe: `sha256sum '${existingPath}'`,
+			os: "linux",
+			arch: "x64",
+			expectedCalls: 2,
+		},
+		{
+			name: "Windows install location",
+			probe: windowsKnownFolderCommand("LocalApplicationData"),
+			os: "windows",
+			arch: "x64",
+			expectedCalls: 2,
+		},
+	] as const)("stops deploy after an oversized reply to $name", async (test) => {
+		writeCachedAgentBinary(test.os ?? "linux", "x64", "local-binary");
+		const client = makeMockClient({
+			"which lasterm-agent":
+				test.probe === fallbackPath
+					? { stdout: "", stderr: "", exitCode: 1 }
+					: { stdout: `${existingPath}\n`, stderr: "", exitCode: 0 },
+			...(test.probe === POWERSHELL_ARCH && {
+				[ECHO_ARCH]: { stdout: "%PROCESSOR_ARCHITECTURE%\n", stderr: "", exitCode: 0 },
+			}),
+			[test.probe]: { stdout: "", stderr: "d".repeat(16_777_217), exitCode: 0 },
+		});
+		const onAgentUpdated = vi.fn();
+		await expect(
+			deployAgentIfNeeded(
+				client,
+				{ os: test.os, arch: test.arch },
+				makeOptions({ onAgentUpdated }),
+			),
+		).rejects.toMatchObject({
+			name: "SshCommandOutputLimitError",
+			message: "SSH command output exceeded 16 MiB",
+		});
+		expect(client.exec).toHaveBeenCalledTimes(test.expectedCalls);
+		expect(client.sftp).not.toHaveBeenCalled();
+		expect(onAgentUpdated).not.toHaveBeenCalled();
+	});
+
+	it("still checks a fallback path after a channel refusal from which", async () => {
+		const agent = "/home/user/.local/bin/lasterm-agent";
+		const client = makeMockClient({
+			"which lasterm-agent": {
+				stdout: "",
+				stderr: "",
+				exitCode: 1,
+				channelError: "Channel refused",
+			},
+			[fallbackPath]: { stdout: `${agent}\n`, stderr: "", exitCode: 0 },
+		});
+		await expect(checkRemoteAgent(client, "linux")).resolves.toBe(agent);
+		expect(client.exec).toHaveBeenCalledTimes(2);
+	});
 
 	it("1. SHA256 match (local cache) → deployed: false, no upload", async () => {
 		// Write a local binary and compute its real SHA256
@@ -3994,7 +4125,7 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 	});
 
 	it("with a local copy, refuses a file matching only the pin: Connect would replace it", async () => {
-		localSha();
+		const path = writeCachedAgentBinary("linux", "x64", "this-hubs-agent");
 		const result = await verifiedRelayAgent(
 			remoteWith(onPath, REMOTE_SHA_DIFFERENT, true),
 			{ os: "linux", arch: "x64" },
@@ -4003,6 +4134,10 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 		expect(result).toEqual({
 			kind: "refused",
 			reason: "the agent on this host is not one this hub can vouch for (a different version)",
+			linuxReference: {
+				path,
+				sha256: "3999e37ef2e406e0cdb1e874106fb6b53b4fa6a2d304152401e3f06d40b076dd",
+			},
 		});
 	});
 

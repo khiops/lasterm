@@ -1762,6 +1762,29 @@ describe("POST /api/hosts/:id/agent/replace, when no end is reported (#599)", ()
 });
 
 describe("POST /api/hosts/:id/agent/replace, refused by its daemon's own list (#701)", () => {
+	it("directs a Dev update of a connected release agent to the Store without stopping its terminal", async () => {
+		const agent = connectedAgent();
+		Object.defineProperty(agent, "sharesLegacyDaemon", { value: true });
+		const { channelId, heard } = liveTerminalOn(agent);
+
+		const response = await replace({ force: true, stop_transfers: true });
+
+		expect(response.statusCode).toBe(409);
+		expect(response.json()).toEqual({
+			error: {
+				code: "AGENT_UPDATE_STORE_ONLY",
+				message:
+					"The agent is connected. Only the Microsoft Store version of Lasterm can update it. Updating ends all terminals held by this agent.",
+			},
+		});
+		expect(agent.sent.filter((msg) => msg.type === "STOP")).toEqual([]);
+		expect(agent.execOnHost).not.toHaveBeenCalled();
+		expect(agent.connected).toBe(true);
+		expect(endsOf(heard, channelId)).toEqual([]);
+		expect(sm.channels.get(channelId)?.status).toBe("live");
+		expect(new MetaDAL(dbs.meta).getChannel(channelId)?.status).toBe("live");
+	});
+
 	it.each(["AGENT_INVENTORY_UNKNOWN", "OTHER_HOST_TERMINALS", "TERMINALS_SHOWN_ENDED"])(
 		"answers %s with its own code, and sends no STOP",
 		async (code) => {

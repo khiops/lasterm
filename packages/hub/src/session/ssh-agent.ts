@@ -36,6 +36,8 @@ import {
 	type RelayAgent,
 	type SftpSupport,
 	stageRecoveryAgent,
+	stageTrustedRelay,
+	type TrustedRelayReference,
 	verifiedRelayAgent,
 	windowsLaunchCommand,
 } from "./agent-deployer.js";
@@ -57,6 +59,7 @@ import {
 	attachRemoteDaemon,
 	DaemonUnreachable,
 	describeRemoteDaemonPlacement,
+	InstalledRelayMismatch,
 	NoRunningDaemon,
 	NothingListens,
 	openRelay,
@@ -65,8 +68,10 @@ import {
 	type RemoteDaemonPaths,
 	RemoteDaemonUnavailable,
 	relayCommand,
+	releaseRelayDirectory,
 	releaseUnusedRecovery,
 	reserveRecoveryPaths,
+	reserveRelayDirectory,
 	SOCKET_FORWARDING_REFUSED_MESSAGE,
 } from "./remote-daemon.js";
 import { SendQueue } from "./send-queue.js";
@@ -434,6 +439,8 @@ export interface SshDaemonSelection {
 	binarySha256?: string;
 	migrationState?: "pending" | "completed" | null;
 	resumeMigration?: boolean;
+	/** Authorize the recorded peer and socket only while this explicit attempt owns them. */
+	assertRelayCurrent?: (peer: SshDaemonPeer, socket: string) => void;
 	confirmMigration?: (destination: string, signal: AbortSignal) => Promise<boolean>;
 	/** Recheck the acquisition and write the pending endpoint before remote launch. */
 	beginRecovery?: (
@@ -449,6 +456,11 @@ export class SshAgent extends AgentConnection {
 	remoteDaemonChannel: BuildChannel = buildChannel();
 	recoveringRemoteDaemon = false;
 	migratingRemoteDaemon = false;
+	private stagedRelayGuard: (() => void) | undefined;
+
+	assertStagedRelayCurrent(): void {
+		this.stagedRelayGuard?.();
+	}
 
 	get selectedDaemonRoute(): string | undefined {
 		return this.daemonSelection?.route;
@@ -580,10 +592,8 @@ export class SshAgent extends AgentConnection {
 	}
 
 	/**
-	 * The relay a connection that deploys nothing runs (#701, #755): only an
-	 * agent `verifiedRelayAgent` accepts, never the bare `lasterm-agent` of
-	 * PATH, which nothing verified (#43). Checked once per connection, when a
-	 * relay is first needed.
+	 * Verify the installed relay when first needed. An explicit recovery may
+	 * instead stage the hub's reference in a temporary private directory.
 	 */
 	private daemonOnlyRelay(
 		hostname: string,
@@ -606,7 +616,18 @@ export class SshAgent extends AgentConnection {
 					`the agent on this host could not be checked: ${err instanceof Error ? err.message : String(err)}`,
 				);
 			}
-			if (agent.kind === "refused") throw new RelayFailed(agent.reason);
+			if (agent.kind === "refused") {
+				if (agent.linuxReference === undefined) throw new RelayFailed(agent.reason);
+				const assertCurrent = this.daemonSelection?.assertRelayCurrent;
+				const peer = this.authenticatedPeer;
+				if (assertCurrent === undefined || peer === undefined || endpoint === null) {
+					throw new InstalledRelayMismatch(agent.reason);
+				}
+				return this.openStagedRelay(client, agent.linuxReference, endpoint, waitMs, () => {
+					if (this.client !== client) throw new Error("SSH connect aborted");
+					assertCurrent(peer, endpoint);
+				});
+			}
 			try {
 				return await openRelay(
 					client,
@@ -622,6 +643,42 @@ export class SshAgent extends AgentConnection {
 				throw err;
 			}
 		};
+	}
+
+	private async openStagedRelay(
+		client: Client,
+		reference: TrustedRelayReference,
+		endpoint: string,
+		waitMs: number,
+		assertCurrent: () => void,
+	): Promise<Duplex> {
+		let directory: string | undefined;
+		try {
+			let path: string;
+			try {
+				assertCurrent();
+				directory = await reserveRelayDirectory(client);
+				assertCurrent();
+				path = `${directory}/lasterm-agent`;
+				await stageTrustedRelay(client, reference, path, this.sftpSupport, assertCurrent);
+				assertCurrent();
+			} catch (error) {
+				throw new RelayFailed(
+					`its temporary relay could not be prepared (${error instanceof Error ? error.message : String(error)})`,
+				);
+			}
+			const stream = await openRelay(client, relayCommand(path, endpoint, "linux", waitMs), true);
+			try {
+				assertCurrent();
+			} catch (error) {
+				stream.destroy();
+				throw error;
+			}
+			this.stagedRelayGuard = assertCurrent;
+			return stream;
+		} finally {
+			if (directory !== undefined) void releaseRelayDirectory(client, directory).catch(() => {});
+		}
 	}
 
 	private async checkDaemonBinary(
@@ -1331,6 +1388,10 @@ export class SshAgent extends AgentConnection {
 								startHelloClock();
 								this.channel = stream;
 								this.channelOpen = true;
+								const rejectStagedRelayHandshake = (error: Error) => rejectOnce(error);
+								if (this.stagedRelayGuard !== undefined) {
+									this.once("error", rejectStagedRelayHandshake);
+								}
 
 								// Set once the shell printed too much: nothing after it is read.
 								let givenUp = false;
@@ -1371,6 +1432,7 @@ export class SshAgent extends AgentConnection {
 								stream.resume();
 
 								stream.on("close", () => {
+									this.off("error", rejectStagedRelayHandshake);
 									clearTimeout(helloTimeout);
 									this.sendQueue.clear();
 									this.channel = null;
@@ -1391,6 +1453,7 @@ export class SshAgent extends AgentConnection {
 
 								// Wait for HELLO — emitted by AgentConnection.handleData once HELLO decoded
 								this.once("ready", (msg: HelloMessage) => {
+									this.off("error", rejectStagedRelayHandshake);
 									console.error("[lasterm-ssh] agent HELLO received");
 									clearTimeout(helloTimeout);
 									resolveOnce(msg);

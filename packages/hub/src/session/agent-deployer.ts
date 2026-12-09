@@ -999,7 +999,12 @@ export async function selectRemoteAgentPath(
 /** An agent a relay may run without deploying, or why there is none (#755). */
 export type RelayAgent =
 	| { kind: "verified"; path: string; localCopy: boolean }
-	| { kind: "refused"; reason: string };
+	| { kind: "refused"; reason: string; linuxReference?: TrustedRelayReference };
+
+export interface TrustedRelayReference {
+	readonly path: string;
+	readonly sha256: string;
+}
 
 /** Without a local reference, only the digest just approved or existing trust can vouch for a binary. */
 function remoteAgentDecision(
@@ -1085,20 +1090,51 @@ export async function verifiedRelayAgent(
 	} catch {
 		return unavailable;
 	}
-	const localSha = localBinary === null ? null : getLocalSha256(localBinary);
-	if (localBinary !== null && localSha === null) return unavailable;
-	if (localSha !== null) {
+	if (localBinary !== null) {
+		const localSha = getLocalSha256(localBinary);
+		if (localSha === null) return unavailable;
 		return remoteSha === localSha
 			? { kind: "verified", path, localCopy: true }
 			: {
 					kind: "refused",
 					reason: "the agent on this host is not one this hub can vouch for (a different version)",
+					...(os === "linux" && { linuxReference: { path: localBinary, sha256: localSha } }),
 				};
 	}
 	const decision = remoteAgentDecision(path, remoteSha, os, arch, options);
 	if (decision === null) return { kind: "verified", path, localCopy: false };
 	if (askAboutBinary) throw decision;
 	return unavailable;
+}
+
+/** Upload directly to the one file in a newly reserved private relay directory. */
+export async function stageTrustedRelay(
+	client: SshClient,
+	reference: TrustedRelayReference,
+	remotePath: string,
+	sftp: SftpSupport | null,
+	assertCurrent: () => void,
+): Promise<void> {
+	const session = sftp?.offered === false ? null : await openSftp(client).catch(() => null);
+	try {
+		assertCurrent();
+		if (session !== null) {
+			await sftpFastPut(session, reference.path, remotePath);
+		} else {
+			const file = quotePosix(remotePath);
+			const command = posixReplyCommand(`umask 077; cat > ${file} && wc -c < ${file}`);
+			await writeOverExec(client, reference.path, command, remotePath, "linux");
+		}
+	} finally {
+		session?.channel.end();
+	}
+	assertCurrent();
+	if ((await getRemoteSha256(client, remotePath, "linux")) !== reference.sha256) {
+		throw new Error("Lasterm could not verify the uploaded relay.");
+	}
+	assertCurrent();
+	const { exitCode } = await sshExec(client, `chmod 700 -- ${quotePosix(remotePath)}`);
+	if (exitCode !== 0) throw new Error("Lasterm could not make the verified relay executable.");
 }
 
 /** Put a trusted Linux agent in an exclusively reserved recovery directory. */

@@ -2654,6 +2654,13 @@ and PUT carrying `ssh_remote_daemon` or `os` with the same error; a label-only P
 `requestDaemonStop` treats DISPLACED, a hub-issued close, and a close while quitting as
 unconfirmed, so none of those closes lets Replace end channels as `stopped`.
 
+If explicit Connect or Reconnect requests are waiting for an implicit terminal opening that
+fails on an installed-relay digest mismatch, eligible requests share one verified retry to
+the recorded direct Linux SSH endpoint. Each request receives its usual HTTP acknowledgement.
+If the retry fails, each participating connected window receives one failure notification.
+The original terminal-open answer remains tied to its request. A connected host does not
+confirm recovery of an individual terminal until the inventory identifies it (#1297).
+
 #### SSH Config Import
 
 | Method | Path | Auth | Body / Notes |

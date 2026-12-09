@@ -40,6 +40,7 @@ import { type BuildChannel, DEFAULT_AGENT_LOG_FILES_KEPT, type Host } from "@las
 import type { Client } from "ssh2";
 import { windowsLaunchCommand } from "./agent-deployer.js";
 import { HelloSeeker } from "./hello-seeker.js";
+import { sshExec } from "./ssh-exec.js";
 import { posixAbsolutePath, posixReplyCommand } from "./ssh-file-transport.js";
 
 /**
@@ -211,6 +212,30 @@ export async function releaseUnusedRecovery(conn: Client, paths: RemoteDaemonPat
 	await exec(
 		conn,
 		`rm -f -- ${quotePosix(`${paths.dir}/lasterm-agent`)} && rmdir -- ${quotePosix(paths.dir)}`,
+	);
+}
+
+/** The root-owned sticky parent protects the directory name from other SSH accounts. */
+export async function reserveRelayDirectory(conn: Client): Promise<string> {
+	const reply = await sshExec(
+		conn,
+		posixReplyCommand(
+			`case "$(stat -c '%u:%a' -- /)" in 0:[0-7][0145][0145]) ;; *) exit 1 ;; esac; ` +
+				`test ! -L /tmp && test "$(stat -c '%u:%a' -- /tmp)" = '0:1777' && ` +
+				`(umask 077; allocated=$(mktemp -d -- /tmp/lasterm-relay.XXXXXX) && printf %s "$allocated")`,
+		),
+	);
+	const directory = reply.exitCode === 0 ? posixAbsolutePath(reply.stdout) : null;
+	if (directory === null || !/^\/tmp\/lasterm-relay\.[a-zA-Z0-9]{6}$/.test(directory)) {
+		throw new Error("The remote host could not reserve a private Lasterm relay directory.");
+	}
+	return directory;
+}
+
+export async function releaseRelayDirectory(conn: Client, directory: string): Promise<void> {
+	await sshExec(
+		conn,
+		`rm -f -- ${quotePosix(`${directory}/lasterm-agent`)} && rmdir -- ${quotePosix(directory)}`,
 	);
 }
 
@@ -589,6 +614,9 @@ export class RelayFailed extends Error {
 	}
 }
 
+/** The installed relay differs from a trusted local Linux reference. */
+export class InstalledRelayMismatch extends RelayFailed {}
+
 /**
  * The command that relays the exec channel to the daemon's endpoint, waiting
  * up to `waitMs` for a daemon still starting. A Windows host passes no
@@ -939,11 +967,13 @@ export class DaemonUnreachable extends Error {
 	constructor(
 		readonly paths: RemoteDaemonPaths | null,
 		reason?: string,
+		options?: ErrorOptions,
 	) {
 		super(
 			reason === undefined
 				? "Lasterm could not reach an agent on this host, and cannot tell whether one is running."
 				: `Lasterm could not reach an agent on this host: ${reason}.`,
+			options,
 		);
 		this.name = "DaemonUnreachable";
 	}
@@ -1054,7 +1084,7 @@ export async function attachRemoteDaemon(
 			return attachment;
 		} catch (err) {
 			if (err instanceof RelayFailed && daemonOnly) {
-				throw new DaemonUnreachable(paths, `its relay failed: ${err.reason}`);
+				throw new DaemonUnreachable(paths, `its relay failed: ${err.reason}`, { cause: err });
 			}
 			throw err;
 		}

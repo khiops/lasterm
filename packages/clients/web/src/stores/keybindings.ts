@@ -9,6 +9,7 @@ import { onScopeDispose, ref } from "vue";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { useAuthStore } from "./auth.js";
+import { useConfigStore } from "./config.js";
 
 type BindingStatus = "loading" | "ready" | "unavailable" | "unsupported";
 export type BindingWrite =
@@ -50,6 +51,7 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 		const currentRead = ++sequence;
 		const token = useAuthStore().token;
 		if (!token) return;
+		const applyUi = useConfigStore().beginUiConfigRead();
 		try {
 			const response = await hubFetch(`${hubBaseUrl()}/api/config/ui?keybindings=1`, {
 				headers: { Authorization: `Bearer ${token}` },
@@ -65,12 +67,13 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 			) {
 				throw new Error("Invalid UI configuration response");
 			}
+			const { keybindings: state, onChannelDead, ...ui } = data;
+			applyUi({ ...ui, onChannelDead });
 			if (!Object.hasOwn(data, "keybindings")) {
 				snapshot.value = { overrides: {}, diagnostic: null };
 				status.value = "unsupported";
 				return;
 			}
-			const state = data.keybindings;
 			if (
 				!isPlainObject(state) ||
 				(state.diagnostic !== null && typeof state.diagnostic !== "string")
@@ -113,14 +116,21 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 		return read;
 	}
 
+	function reconcileUnknownSave(): void {
+		if (status.value === "unsupported") return;
+		minimumRead = sequence + 1;
+		status.value = "unavailable";
+		void refresh();
+	}
+
 	async function save(id: AppActionId, value: string | null): Promise<BindingWrite> {
 		if (!authenticated || status.value !== "ready") return { kind: "refused", detail: null };
 		operations.value[id] = { kind: "pending" };
-		const generation = connection;
+		const hub = hubBaseUrl();
 		const auth = useAuthStore();
 		let result: BindingWrite;
 		try {
-			const response = await hubFetch(`${hubBaseUrl()}/api/config/keybindings`, {
+			const response = await hubFetch(`${hub}/api/config/keybindings`, {
 				method: "PUT",
 				headers: { Authorization: `Bearer ${auth.token}`, "Content-Type": "application/json" },
 				body: JSON.stringify({ id, value }),
@@ -145,11 +155,9 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 			result = { kind: "unknown" };
 		}
 		operations.value[id] = result;
-		if (result.kind === "unknown" && generation === connection) {
-			minimumRead = sequence + 1;
-			status.value = "unavailable";
-			void refresh();
-		} else if (result.kind === "confirmed") void refresh();
+		if (hub !== hubBaseUrl()) return result;
+		if (result.kind === "unknown") reconcileUnknownSave();
+		else if (result.kind === "confirmed") void refresh();
 		return result;
 	}
 

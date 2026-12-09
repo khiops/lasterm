@@ -161,6 +161,18 @@ export const useConfigStore = defineStore("config", () => {
 	 * say nothing of `tabs.scope` (#1236).
 	 */
 	const uiConfigLoaded = ref(false);
+	let uiReadSequence = 0;
+	let uiAppliedSequence = 0;
+
+	function beginUiConfigRead(): (settings: UiConfig) => void {
+		const sequence = ++uiReadSequence;
+		return (settings) => {
+			if (sequence < uiAppliedSequence) return;
+			uiAppliedSequence = sequence;
+			uiConfig.value = settings;
+			uiConfigLoaded.value = true;
+		};
+	}
 
 	/**
 	 * File transfer is on (`[experimental] file_transfer`, #835): what the drop
@@ -272,14 +284,12 @@ export const useConfigStore = defineStore("config", () => {
 		const authStore = useAuthStore();
 		// Not paired yet: there is nothing to authenticate with, and a request would be refused.
 		if (authStore.token === null) return;
+		const apply = beginUiConfigRead();
 		try {
 			const resp = await hubFetch(`${hubBaseUrl()}/api/config/ui`, {
 				headers: { Authorization: `Bearer ${authStore.token}` },
 			});
-			if (resp.ok) {
-				uiConfig.value = await resp.json();
-				uiConfigLoaded.value = true;
-			}
+			if (resp.ok) apply(await resp.json());
 		} catch (err) {
 			console.warn("[config] failed to load UI config:", err);
 		}
@@ -489,6 +499,7 @@ export const useConfigStore = defineStore("config", () => {
 		loadSystemFonts,
 		loadProfile,
 		loadUiConfig,
+		beginUiConfigRead,
 		saveUiSettings,
 		readProfileLayers,
 		readCascade,

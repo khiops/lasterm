@@ -180,9 +180,45 @@ const TOML_ASSIGNMENT = new RegExp(
 	String.raw`^([ \t]*)${TOML_KEY_PART}(?:[ \t]*\.[ \t]*${TOML_KEY_PART})*[ \t]*=[ \t]*"[^"]+"[ \t]*(#.*?)?(\n)?$`,
 );
 
-function setOwnedShortcut(text: string, id: AppActionId, value: string | null): string {
+/** Restore standalone comments that the editor removed with a structured value. */
+function restoreShortcutComments(original: string, edited: string): string {
+	const before = original.split("\n");
+	const kept = [];
+	const added = [];
+	let cursor = 0;
+	for (const line of edited.split("\n")) {
+		const match = before.indexOf(line, cursor);
+		if (match < 0) {
+			added.push(line);
+			continue;
+		}
+		kept.push(
+			...before.slice(cursor, match).filter((line) => /^[ \t]*#/.test(line)),
+			...added,
+			line,
+		);
+		added.length = 0;
+		cursor = match + 1;
+	}
+	kept.push(...before.slice(cursor).filter((line) => /^[ \t]*#/.test(line)), ...added);
+	return kept.join("\n");
+}
+
+function setOwnedShortcut(
+	text: string,
+	id: AppActionId,
+	value: string | null,
+	previous: unknown,
+): string {
 	const path = `keybindings."${id}"`;
 	const normalized = normalizeShortcutToml(text);
+	if (previous !== null && typeof previous === "object") {
+		// Editing a TOML table as a scalar can produce invalid syntax. Remove
+		// the table first and let the editor insert the replacement separately.
+		const removed = edit(normalized, path, undefined);
+		const updated = value === null ? removed : edit(removed, path, value);
+		return restoreLineEndings(text, restoreShortcutComments(normalized, updated));
+	}
 	if (value !== null) return restoreLineEndings(text, edit(normalized, path, value));
 
 	// Removing a standalone entry through the editor also removes its leading comment.
@@ -258,7 +294,7 @@ export function writeKeybinding(
 		const updated =
 			value === null && !Object.hasOwn(own, id)
 				? owned.text
-				: setOwnedShortcut(owned.text, id, value);
+				: setOwnedShortcut(owned.text, id, value, own[id]);
 		const { keybindings: _own, ...before } = config;
 		const updatedConfig = parseOwned(updated);
 		const { keybindings: _updated, ...after } = updatedConfig;

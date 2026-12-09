@@ -1627,21 +1627,28 @@ describe("the window's shortcuts", () => {
 		expect(dialogs()).not.toContain("Command Palette");
 	});
 
-	it("opens the palette when an overlapping shortcut has no pane to close", async () => {
-		const { hub } = await oneTerminal({
-			ui: { keybindings: { overrides: {}, diagnostic: null } },
-		});
-		await runPaletteRow("Close Tab");
-		expect(tabs()).toHaveLength(0);
-		hub.ui.keybindings = {
-			overrides: { "palette.open": "alt+/", "pane.close": "alt+shift+7" },
-			diagnostic: null,
-		};
-		hub.hear({ type: "CONFIG_CHANGED", scope: "ui", uiSection: "keybindings" });
-		await settle();
-		await press("/", { alt: true, shift: true, code: "Digit7" });
-		expect(dialogs()).toContain("Command Palette");
-	});
+	it.each(["pane.close", "pane.focusLeft", "pane.resizeLeft"] as const)(
+		"opens the palette when the overlapping %s shortcut has no target",
+		async (overlap) => {
+			const { hub } = await oneTerminal({
+				ui: { keybindings: { overrides: {}, diagnostic: null } },
+			});
+			if (overlap === "pane.close") {
+				await runPaletteRow("Close Tab");
+				expect(tabs()).toHaveLength(0);
+			} else {
+				expect(panesShown()).toEqual(["P1"]);
+			}
+			hub.ui.keybindings = {
+				overrides: { "palette.open": "alt+/", [overlap]: "alt+shift+7" },
+				diagnostic: null,
+			};
+			hub.hear({ type: "CONFIG_CHANGED", scope: "ui", uiSection: "keybindings" });
+			await settle();
+			await press("/", { alt: true, shift: true, code: "Digit7" });
+			expect(dialogs()).toContain("Command Palette");
+		},
+	);
 
 	it.each([
 		{
@@ -1794,6 +1801,53 @@ describe("the window's shortcuts", () => {
 			{ id: "palette.open", value: "alt+/" },
 			{ id: "pane.splitRight", value: "alt+shift+=" },
 		]);
+	});
+
+	it("restores Change focus and reconciles a lost save after socket reconnect", async () => {
+		const { hub } = await oneTerminal({ ui: { keybindings: { overrides: {}, diagnostic: null } } });
+		const receipt = held();
+		const reconciled = held();
+		onTestFinished(() => {
+			receipt.release();
+			reconciled.release();
+		});
+		hub.answers.set("PUT /api/config/keybindings", async () => {
+			await receipt.promise;
+			throw new Error("Shortcut receipt was lost");
+		});
+		await press(",", { ctrl: true });
+		await click("Keybindings");
+		const change = button("Change shortcut: Command Palette");
+		expect(change).not.toBeNull();
+		change?.focus();
+		change?.click();
+		await settle();
+		await press("J", { alt: true, code: "KeyJ" });
+		await click("Save", document.querySelector(".keybinding-recorder") ?? document);
+		expect(hub.calls("PUT", "/api/config/keybindings")).toHaveLength(1);
+		expect(change?.getAttribute("aria-disabled")).toBe("true");
+		await press("Escape", { code: "Escape" });
+		expect(document.activeElement).toBe(change);
+		hub.drop();
+		await hub.reconnect();
+		await settle();
+		let reread = false;
+		hub.answers.set("GET /api/config/ui?keybindings=1", async () => {
+			reread = true;
+			await reconciled.promise;
+			return json({
+				onChannelDead: "readonly",
+				keybindings: { overrides: { "palette.open": "alt+j" }, diagnostic: null },
+			});
+		});
+		receipt.release();
+		await vi.waitFor(() => expect(reread).toBe(true));
+		expect(change?.getAttribute("aria-disabled")).toBe("true");
+		expect(document.querySelector(".keybinding-recorder")).toBeNull();
+		reconciled.release();
+		await vi.waitFor(() => expect(change?.getAttribute("aria-disabled")).toBeNull());
+		expect(change?.closest(".keybinding-row")?.textContent).toContain("unknown");
+		expect(hub.calls("PUT", "/api/config/keybindings")).toHaveLength(1);
 	});
 
 	// What a terminal's key handler lets through, xterm sends its program; the chords of the table
@@ -2468,6 +2522,8 @@ describe("the files panel in the window", () => {
 		focusPane("P1");
 		expect((await press("E", { ctrl: true, shift: true })).defaultPrevented).toBe(false);
 		hub.drop();
+		hub.answers.set("GET /api/config/ui", () => json({}, 503));
+		hub.answers.set("GET /api/config/ui?keybindings=1", () => json(hub.ui));
 		hub.ui.experimental = { fileTransfer: true };
 		hub.ui.keybindings = { overrides: { "files.toggle": "alt+j" }, diagnostic: null };
 		await hub.reconnect();

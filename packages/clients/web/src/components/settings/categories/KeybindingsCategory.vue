@@ -38,7 +38,8 @@
 				<div v-if="binding.action" class="keybinding-actions">
 					<button v-for="control in controls" :key="control.kind" type="button" class="keybinding-action"
 						:aria-label="`${t(editCopy[control.kind])}: ${binding.label}`" :title="t(editCopy[control.kind])"
-						:disabled="!canEdit(binding.action) || (control.kind === 'disable' && !binding.keys.length)"
+						:disabled="(!canEdit(binding.action) && !keepsReturnFocus(binding.action, control.kind)) || (control.kind === 'disable' && !binding.keys.length)"
+						:aria-disabled="keepsReturnFocus(binding.action, control.kind) && !canEdit(binding.action) ? true : undefined"
 						@click="operate(binding.action, control.kind, $event)">
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path :d="control.path" /></svg>
 					</button>
@@ -117,6 +118,7 @@ const draft = ref<{ id: AppActionId; value: string | null; label: string[]; prob
 const recorderRoot = ref<HTMLElement | null>(null);
 let returnTo: HTMLElement | null = null;
 let returnCategory: HTMLElement | null = null;
+const returnAction = ref<AppActionId | null>(null);
 
 function closeRecorder(): void {
 	draft.value = null;
@@ -138,6 +140,10 @@ function canEdit(id: AppActionId): boolean {
 	return store.status === "ready" && store.operations[id]?.kind !== "pending";
 }
 
+function keepsReturnFocus(id: AppActionId, kind: (typeof controls)[number]["kind"]): boolean {
+	return kind === "change" && returnAction.value === id;
+}
+
 function operate(id: AppActionId, kind: (typeof controls)[number]["kind"], event: MouseEvent): void {
 	if (!canEdit(id)) return;
 	if (kind !== "change") {
@@ -145,6 +151,7 @@ function operate(id: AppActionId, kind: (typeof controls)[number]["kind"], event
 		return;
 	}
 	returnTo = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+	returnAction.value = id;
 	const panel = returnTo?.closest(".settings-panel");
 	returnCategory = panel?.querySelector<HTMLElement>('[aria-current="page"]') ?? null;
 	delete store.operations[id];
@@ -422,13 +429,13 @@ const keybindingGroups = computed<KeybindingGroup[]>(() => [
 	cursor: pointer;
 }
 
-.keybinding-action:hover:not(:disabled) {
+.keybinding-action:hover:not(:disabled, [aria-disabled="true"]) {
 	border-color: var(--nt-border);
 	color: var(--nt-fg);
 	background: var(--nt-hover);
 }
 
-.keybinding-action:disabled {
+.keybinding-action:disabled, .keybinding-action[aria-disabled="true"] {
 	opacity: .45;
 	cursor: default;
 }

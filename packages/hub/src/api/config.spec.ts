@@ -628,6 +628,30 @@ describe("configurable application shortcuts", () => {
 		expect(readConfigToml()).toBe("# Keep these settings.\r\nkeybindings = {} # Shortcut note\r\n");
 	});
 
+	it.each([
+		{
+			bad: '[keybindings."palette.open"]\r\nwrong = true',
+			value: "alt+j",
+			saved: '"palette.open" = "alt+j"\r\n',
+		},
+		{ bad: '[[keybindings."palette.open"]]\r\nwrong = true', value: null, saved: "" },
+		{ bad: '"palette.open".wrong = true', value: "none", saved: '"palette.open" = "none"\r\n' },
+	])(
+		"repairs a structured shortcut without removing the table note: $bad",
+		async ({ bad, value, saved }) => {
+			const header = "[keybindings]\r\n# Keep the shortcut section note.\r\n";
+			const tail = '[ui]\r\non_channel_dead = "readonly"\r\n';
+			writeFileSync(join(configDir, "config.toml"), `${header}${bad}\r\n${tail}`);
+			const response = await server.inject({
+				method: "PUT",
+				url: "/api/config/keybindings",
+				payload: { id: "palette.open", value },
+			});
+			expect(response.statusCode).toBe(200);
+			expect(readConfigToml()).toBe(`${header}${saved}${tail}`);
+		},
+	);
+
 	it("keeps staged edits inactive until a valid shortcut transaction and preserves comments on reset", async () => {
 		const read = async () => (await server.inject({ url: "/api/config/ui" })).json().keybindings;
 		const save = (id: string, value: string | null) =>

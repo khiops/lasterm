@@ -1951,16 +1951,23 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const inside = event.target instanceof Node && dialog?.contains(event.target);
 	const portsOwnKeyboard = dialog?.classList.contains('ports-dialog') === true;
 	const matches = matchingShortcuts(event, keyboardPlaceOf(event.target));
-	const pane = matches.length > 0 ? focusedPane()?.leaf : undefined;
+	const pane = matches.length > 0 ? focusedPane() : null;
 	const candidates = matches.filter((match) =>
-		shortcutHasTarget(match.id, pane) && (isDefaultShortcut(match) || !filesSeparatorOwns(event)));
-	const allowed = candidates.filter(({ id }) =>
+		isDefaultShortcut(match) || !filesSeparatorOwns(event));
+	const allowedInDialog = candidates.filter(({ id }) =>
 		sshPortsHost.value === undefined && (dialog === null || runsInModalDialog(id, own) ||
 			(settingsOwnKeyboard && inside && (id === 'zone.next' || id === 'zone.previous'))));
+	const allowed = allowedInDialog.filter(({ id }) => shortcutHasTarget(id, pane));
+	const loneMatch = allowedInDialog.length === 1 ? allowedInDialog[0] : undefined;
 	const shortcut = allowed.length === 1 ? allowed[0] ?? null : null;
-	const blocked = allowed.length === 0 && candidates.some((match) =>
-		portsOwnKeyboard || !inside || isDefaultShortcut(match));
-	const context = [dialog, event.target, layout.activeTab.value?.id, pane?.id];
+	// A lone built-in arrow still stays out of the shell at the pane edge.
+	const builtInPaneKey = allowed.length === 0 && loneMatch !== undefined &&
+		paneMoveOf(loneMatch.id) !== null && isDefaultShortcut(loneMatch);
+	// Preserve the existing modal fence for built-in chords. A remapped editing
+	// key stays with the focused control when its app action cannot run there.
+	const blocked = builtInPaneKey || (allowedInDialog.length === 0 && candidates.some((match) =>
+		portsOwnKeyboard || !inside || isDefaultShortcut(match)));
+	const context = [dialog, event.target, layout.activeTab.value?.id, pane?.leaf.id];
 	if (event.repeat) {
 		const press = shortcutPresses.repeat(event, context, shortcut);
 		if (press?.owned) {
@@ -2349,11 +2356,19 @@ function shortcutTabSwitch(action: AppActionId): TabSwitch | null {
 	return tabNumber === null ? null : { goTo: tabNumber };
 }
 
-function shortcutHasTarget(action: AppActionId, pane: PaneLeaf | undefined): boolean {
+function shortcutHasTarget(action: AppActionId, pane: ReturnType<typeof focusedPane>): boolean {
 	if (action === 'pane.splitRight' || action === 'pane.splitDown') {
-		return pane?.node.type === 'terminal';
+		return pane?.leaf.node.type === 'terminal';
 	}
-	if (action === 'pane.close' || paneMoveOf(action) !== null) return pane !== undefined;
+	if (action === 'pane.close') return pane !== null;
+	const paneMove = paneMoveOf(action);
+	if (paneMove !== null) {
+		if (pane === null) return false;
+		const { root, leaf } = pane;
+		return paneMove.move === 'focus'
+			? paneInDirection(root, leaf.id, paneMove.direction) !== null
+			: resizeTowards(root, leaf.id, paneMove.direction) !== null;
+	}
 	const tabSwitch = shortcutTabSwitch(action);
 	return tabSwitch === null || tabSwitchIndex(tabSwitch) !== null;
 }

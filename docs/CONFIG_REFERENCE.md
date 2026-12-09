@@ -198,7 +198,7 @@ The shortcuts overlay opens with Ctrl+/ by default and lists the active chords.
 
 In **Settings → Global → Keybindings**, record a new chord, disable it, or reset it to its default. Saved changes reach updated windows on the same hub immediately, including when a terminal is open. An older client picks up the changes after its normal update and reload. The operating system or browser may intercept some combinations before Lasterm receives them.
 
-To edit `config.toml` directly, use quoted, case-sensitive action IDs. Missing IDs use their defaults. Set an action to `"none"` to release its chord to the focused control or terminal.
+To edit `config.toml` directly, use quoted, case-sensitive action IDs. Dev inherits IDs omitted from its overlay from the shared Store config. An ID absent from the effective configuration uses its default. Set an action to `"none"` to release its chord to the focused control or terminal.
 
 ```toml
 [keybindings]
@@ -209,7 +209,7 @@ To edit `config.toml` directly, use quoted, case-sensitive action IDs. Missing I
 
 Use `ctrl` (Ctrl or Cmd) or `alt`, optionally with `shift`. Letters, comma and slash are matched by the character typed, and slash uses the Shift needed to type it. The digit row, arrows (`left`, `right`, `up`, `down`) and `=`, `-`, `\` use physical keys. Function keys use `f1` through `f12`, and the other supported names are `tab` and `space`. In a double-quoted TOML value, write the one backslash as `\\`. Fixed terminal, clipboard and navigation shortcuts remain reserved where they apply.
 
-Manual edits take effect when the hub restarts or after the next successful shortcut save. Finish editing the file before saving from Settings. Reset removes the owned override. In Dev, Reset writes the compiled default into the Dev file when a shared Store value would otherwise change or disable that default. The Store file stays untouched.
+Manual edits take effect when the hub restarts or after the next successful shortcut save. Finish editing the file before saving from Settings. Reset removes the owned override in Store. In Dev, it removes the overlay entry when Store omits the ID or supplies the same default. When Store supplies a different chord, disables the shortcut, or contains an invalid value for that ID, Reset writes the default to the overlay. That entry also masks later Store changes until it is removed from the Dev file. The Store file stays untouched.
 
 ---
 

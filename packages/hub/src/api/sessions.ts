@@ -124,6 +124,7 @@ export function registerSessionRoutes(
 					outcome.code === ErrorCode.OTHER_HOST_TERMINALS ||
 					outcome.code === ErrorCode.AGENT_INVENTORY_UNKNOWN ||
 					outcome.code === ErrorCode.NO_DAEMON_CONNECTION ||
+					outcome.code === ErrorCode.AGENT_UPDATE_STORE_ONLY ||
 					outcome.code === ErrorCode.TERMINALS_SHOWN_ENDED
 				) {
 					return reply.code(409).send({

@@ -119,13 +119,4 @@ export const agentDeployMessages = {
 		"远程主机",
 		"リモートホスト",
 	],
-	unknown: [
-		"(unknown)",
-		"(inconnu)",
-		"(desconocido)",
-		"(unbekannt)",
-		"(desconhecido)",
-		"（未知）",
-		"（不明）",
-	],
 } satisfies Record<string, LocalizedMessage>;

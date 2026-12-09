@@ -20,6 +20,7 @@ import { quotePosix } from "./remote-daemon.js";
 import {
 	onShellStartMeasured,
 	SHELL_START_CEILING_MS,
+	SshCommandOutputLimitError,
 	shellStartAllowance,
 	sshExec,
 } from "./ssh-exec.js";
@@ -198,7 +199,7 @@ export function windowsKnownFolderCommand(folder: KnownFolder): string {
 	);
 }
 
-/** Ask the Windows host where a known folder is. Never throws. */
+/** Ask the Windows host where a known folder is, or report why it could not be read. */
 async function resolveKnownFolder(client: SshClient, folder: KnownFolder): Promise<FolderResult> {
 	try {
 		const { stdout, stderr, exitCode } = await sshExec(client, windowsKnownFolderCommand(folder));
@@ -214,6 +215,7 @@ async function resolveKnownFolder(client: SshClient, folder: KnownFolder): Promi
 		}
 		return { path: path.replace(/\\+$/, "") + (/^[A-Za-z]:\\+$/.test(path) ? "\\" : "") };
 	} catch (error) {
+		if (error instanceof SshCommandOutputLimitError) throw error;
 		return { reason: error instanceof Error ? error.message : String(error) };
 	}
 }
@@ -318,7 +320,8 @@ export async function checkRemoteAgent(client: SshClient, os: HostOs): Promise<s
 				const path = decodeBase64Path(line);
 				if (path !== null && isWindowsPath(path)) return path;
 			}
-		} catch {
+		} catch (error) {
+			if (error instanceof SshCommandOutputLimitError) throw error;
 			// Not found, as far as anyone can tell.
 		}
 		return null;
@@ -329,7 +332,10 @@ export async function checkRemoteAgent(client: SshClient, os: HostOs): Promise<s
 		...COMMON_AGENT_PATHS_UNIX.map((path) => `test -x "${path}" && echo "${path}"`),
 	];
 	for (const command of commands) {
-		const result = await sshExec(client, posixReplyCommand(command)).catch(() => null);
+		const result = await sshExec(client, posixReplyCommand(command)).catch((error: unknown) => {
+			if (error instanceof SshCommandOutputLimitError) throw error;
+			return null;
+		});
 		if (result?.exitCode !== 0) continue;
 		const found = posixReply(result.stdout)?.trim();
 		if (!found) throw new Error("The SSH host did not return the path of its existing agent.");
@@ -380,7 +386,8 @@ export async function readRemoteSystem(
 			const parsed = parseUnameOutput(unix);
 			if (parsed) return { system: unix, parsed };
 		}
-	} catch {
+	} catch (error) {
+		if (error instanceof SshCommandOutputLimitError) throw error;
 		// ignore — Windows does not have uname
 	}
 
@@ -390,7 +397,8 @@ export async function readRemoteSystem(
 			const arch = windowsReply(stdout);
 			const parsed = exitCode === 0 && arch !== null ? parseWindowsArchOutput(arch) : null;
 			if (parsed) return { system: `Windows ${arch}`, parsed };
-		} catch {
+		} catch (error) {
+			if (error instanceof SshCommandOutputLimitError) throw error;
 			// ignore
 		}
 	}
@@ -901,15 +909,22 @@ async function writeOverExec(
 	command: string,
 	remotePath: string,
 	os: HostOs,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const size = statSync(localPath).size;
-	const { stdout, stderr, exitCode } = await execWithFileOnStdin(client, command, localPath);
+	const { stdout, stderr, exitCode } = await execWithFileOnStdin(
+		client,
+		command,
+		localPath,
+		signal,
+	);
 	if (exitCode !== 0) throw exitFailure(exitCode, stderr);
 	const counted = /^\s*(\d+)\s*$/.exec(
 		(os === "windows" ? windowsReply(stdout) : posixReply(stdout)) ?? "",
 	)?.[1];
 	if (counted === undefined) throw new Error("the remote did not say how many bytes it wrote");
 	if (Number(counted) !== size) throw new Error(`${counted} of ${size} bytes arrived`);
+	signal?.throwIfAborted();
 	const localSha = getLocalSha256(localPath);
 	const hashed = await hashRemoteFile(client, remotePath, os);
 	if (!("sha256" in hashed)) {
@@ -999,7 +1014,12 @@ export async function selectRemoteAgentPath(
 /** An agent a relay may run without deploying, or why there is none (#755). */
 export type RelayAgent =
 	| { kind: "verified"; path: string; localCopy: boolean }
-	| { kind: "refused"; reason: string };
+	| { kind: "refused"; reason: string; linuxReference?: TrustedRelayReference };
+
+export interface TrustedRelayReference {
+	readonly path: string;
+	readonly sha256: string;
+}
 
 /** Without a local reference, only the digest just approved or existing trust can vouch for a binary. */
 function remoteAgentDecision(
@@ -1085,20 +1105,58 @@ export async function verifiedRelayAgent(
 	} catch {
 		return unavailable;
 	}
-	const localSha = localBinary === null ? null : getLocalSha256(localBinary);
-	if (localBinary !== null && localSha === null) return unavailable;
-	if (localSha !== null) {
+	if (localBinary !== null) {
+		const localSha = getLocalSha256(localBinary);
+		if (localSha === null) return unavailable;
 		return remoteSha === localSha
 			? { kind: "verified", path, localCopy: true }
 			: {
 					kind: "refused",
 					reason: "the agent on this host is not one this hub can vouch for (a different version)",
+					...(os === "linux" && { linuxReference: { path: localBinary, sha256: localSha } }),
 				};
 	}
 	const decision = remoteAgentDecision(path, remoteSha, os, arch, options);
 	if (decision === null) return { kind: "verified", path, localCopy: false };
 	if (askAboutBinary) throw decision;
 	return unavailable;
+}
+
+/** Upload directly to the one file in a newly reserved private relay directory. */
+export async function stageTrustedRelay(
+	client: SshClient,
+	reference: TrustedRelayReference,
+	remotePath: string,
+	sftp: SftpSupport | null,
+	assertCurrent: () => void,
+	signal: AbortSignal,
+): Promise<void> {
+	const session = sftp?.offered === false ? null : await openSftp(client).catch(() => null);
+	const cancelSftp = () => session?.channel.end();
+	try {
+		assertCurrent();
+		signal.throwIfAborted();
+		if (session !== null) {
+			signal.addEventListener("abort", cancelSftp, { once: true });
+			await sftpFastPut(session, reference.path, remotePath);
+		} else {
+			const file = quotePosix(remotePath);
+			const command = posixReplyCommand(`umask 077; cat > ${file} && wc -c < ${file}`);
+			await writeOverExec(client, reference.path, command, remotePath, "linux", signal);
+		}
+	} finally {
+		signal.removeEventListener("abort", cancelSftp);
+		cancelSftp();
+	}
+	assertCurrent();
+	signal.throwIfAborted();
+	if ((await getRemoteSha256(client, remotePath, "linux")) !== reference.sha256) {
+		throw new Error("Lasterm could not verify the uploaded relay.");
+	}
+	assertCurrent();
+	signal.throwIfAborted();
+	const { exitCode } = await sshExec(client, `chmod 700 -- ${quotePosix(remotePath)}`);
+	if (exitCode !== 0) throw new Error("Lasterm could not make the verified relay executable.");
 }
 
 /** Put a trusted Linux agent in an exclusively reserved recovery directory. */
@@ -1272,7 +1330,8 @@ export function getBinaryCacheDir(): string {
 /**
  * Compute the SHA256 hash of a remote file by running sha256sum (Linux/macOS)
  * or .NET's SHA256 under PowerShell (Windows) over SSH.
- * Returns the lowercase hex digest, or null on failure.
+ * Returns the lowercase hex digest, or null when the host cannot supply it.
+ * Rejects if the captured reply exceeds the command output limit.
  *
  * Not Get-FileHash: Windows PowerShell autoloads it from the first
  * Microsoft.PowerShell.Utility on PSModulePath, and with PowerShell 7's first,
@@ -1330,6 +1389,7 @@ async function hashRemoteFile(
 		const sha256 = trimmed.match(/^([a-f0-9]{64})/i)?.[1]?.toLowerCase();
 		return sha256 !== undefined ? { sha256 } : { reason: "it printed no SHA-256" };
 	} catch (error) {
+		if (error instanceof SshCommandOutputLimitError) throw error;
 		return { reason: describeError(error) };
 	}
 }

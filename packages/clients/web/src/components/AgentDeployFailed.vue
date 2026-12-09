@@ -28,7 +28,10 @@
 				</p>
 
 				<div class="adf-info-box">
-					<table class="adf-detail-table">
+					<table
+						v-if="details"
+						class="adf-detail-table"
+					>
 						<tbody>
 							<tr>
 								<td class="adf-detail-label">{{ text(copy.expectedFile) }}</td>
@@ -40,6 +43,12 @@
 							</tr>
 						</tbody>
 					</table>
+					<p
+						v-else
+						class="adf-diagnostic"
+					>
+						<code class="adf-code">{{ error?.message }}</code>
+					</p>
 				</div>
 
 				<div class="adf-info-box">
@@ -79,6 +88,7 @@ import { useAgentVerifyStore } from '../stores/agent-verify.js';
 import { useChannelsStore } from '../stores/channels.js';
 import { useDisplayLanguageStore } from '../stores/display-language.js';
 import { EXTERNAL_LINKS } from '../utils/external-links.js';
+import { parseAgentDeployDetails } from '../utils/agent-deploy-details.js';
 
 const store = useAgentVerifyStore();
 const channelsStore = useChannelsStore();
@@ -105,24 +115,14 @@ const { onKeydown } = useModalFocus({
 });
 
 /**
- * Parse the cache directory and expected binary name from the deployer error message.
- * Message format: "Agent binary not found in cache: /path/to/cache/lasterm-agent-<os>-<arch>[.exe]. ..."
+ * Cache directory and binary name parsed from the deployer error message.
+ * When the message carries no usable path (older or differently worded
+ * responses), `details` is null and the card shows the raw diagnostic.
  */
-const parsedDetails = computed(() => {
-	const msg = error.value?.message ?? '';
-	const match = msg.match(/Agent binary not found in cache:\s*(.+?)(?:\s*\.|$)/);
-	if (!match) {
-		return { expectedBinary: 'lasterm-agent-<os>-<arch>', cacheDir: text(copy.unknown) };
-	}
-	const fullPath = (match[1] ?? '').trim();
-	const lastSlash = Math.max(fullPath.lastIndexOf('/'), fullPath.lastIndexOf('\\'));
-	const binaryName = lastSlash >= 0 ? fullPath.slice(lastSlash + 1) : fullPath;
-	const dir = lastSlash >= 0 ? fullPath.slice(0, lastSlash) : '.';
-	return { expectedBinary: binaryName, cacheDir: dir };
-});
+const details = computed(() => parseAgentDeployDetails(error.value?.message ?? ''));
 
-const expectedBinary = computed(() => parsedDetails.value.expectedBinary);
-const cacheDir = computed(() => parsedDetails.value.cacheDir);
+const expectedBinary = computed(() => details.value?.expectedBinary ?? 'lasterm-agent-<os>-<arch>');
+const cacheDir = computed(() => details.value?.cacheDir ?? '');
 
 /**
  * Use hostId as display name — the full sshHost label is not available in the error payload.
@@ -251,6 +251,14 @@ async function handleRetry(): Promise<void> {
 	font-size: 11px;
 	color: var(--nt-fg);
 	word-break: break-all;
+}
+
+.adf-diagnostic {
+	margin: 0;
+}
+
+.adf-diagnostic .adf-code {
+	white-space: pre-wrap;
 }
 
 .adf-detail-table {

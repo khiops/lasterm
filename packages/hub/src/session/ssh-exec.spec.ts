@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Client as SshClient } from "ssh2";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ExecFileBackend } from "../files/exec-files.js";
 import { SHELL_START_CEILING_MS, shellStartAllowance, sshExec } from "./ssh-exec.js";
 
 // ─── Mock SSH stream ──────────────────────────────────────────────────────────
@@ -44,6 +45,92 @@ describe("sshExec", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	it.each([
+		{ stdoutCharacters: 6_291_456, stderrCharacters: 2_097_152 },
+		{ stdoutCharacters: 2_097_152, stderrCharacters: 6_291_456 },
+	])("keeps a combined 16 MiB reply with $stdoutCharacters stdout characters", async (sizes) => {
+		const stream = new MockSshStream();
+		const client = makeMockClient(stream);
+		const reading = sshExec(client, "read metadata");
+		const stdout = "é".repeat(sizes.stdoutCharacters);
+		const stderr = "ø".repeat(sizes.stderrCharacters);
+		const outBytes = Buffer.from(stdout);
+		const errBytes = Buffer.from(stderr);
+		stream.emit("data", outBytes.subarray(0, 3));
+		stream.emit("data", outBytes.subarray(3));
+		stream.stderr.emit("data", errBytes.subarray(0, 3));
+		stream.stderr.emit("data", errBytes.subarray(3));
+		stream.emit("close", 7);
+		await expect(reading).resolves.toEqual({ stdout, stderr, exitCode: 7 });
+		expect(stream.close).not.toHaveBeenCalled();
+	});
+
+	it.each(["stdout", "stderr"] as const)(
+		"refuses an extra byte on %s and keeps the connection usable",
+		async (lane) => {
+			const stream = new MockSshStream();
+			const next = new MockSshStream();
+			const replies = [stream, next];
+			const end = vi.fn();
+			const client = {
+				exec: (_command: string, callback: (err: undefined, channel: MockSshStream) => void) =>
+					callback(undefined, replies.shift()!),
+				end,
+			} as unknown as SshClient;
+			if (lane === "stderr") {
+				stream.close.mockImplementationOnce(() => {
+					throw new Error("Unable to close channel");
+				});
+			}
+			const refusal = expect(sshExec(client, "read metadata")).rejects.toMatchObject({
+				name: "SshCommandOutputLimitError",
+				message: "SSH command output exceeded 16 MiB",
+			});
+			const bytes = Buffer.from("é".repeat(4_194_304));
+			stream.emit("data", bytes);
+			stream.stderr.emit("data", bytes);
+			const emitter = lane === "stdout" ? stream : stream.stderr;
+			emitter.emit("data", Buffer.from("x"));
+			expect(stream.close).toHaveBeenCalledOnce();
+			expect(vi.getTimerCount()).toBe(0);
+			expect(shellStartAllowance(client)).toBeNull();
+			expect(end).not.toHaveBeenCalled();
+			await refusal;
+			const stillConnected = sshExec(client, "read another reply");
+			expect(replies).toHaveLength(0);
+			const lateStdout = bytes.subarray();
+			const lateStderr = bytes.subarray();
+			const lateStdoutCopy = vi.spyOn(lateStdout, "copy");
+			const lateStderrCopy = vi.spyOn(lateStderr, "copy");
+			stream.emit("data", lateStdout);
+			stream.stderr.emit("data", lateStderr);
+			emitter.emit("data", Buffer.from("x"));
+			stream.simulateError(new Error("late stream error"));
+			stream.emit("close", 0);
+			expect(stream.close).toHaveBeenCalledOnce();
+			expect(shellStartAllowance(client)).toBeNull();
+			expect(lateStdoutCopy).not.toHaveBeenCalled();
+			expect(lateStderrCopy).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(37);
+			next.simulateOutput("ready", "", 0);
+			await expect(stillConnected).resolves.toEqual({ stdout: "ready", stderr: "", exitCode: 0 });
+			expect(shellStartAllowance(client)).toBe(37);
+			expect(end).not.toHaveBeenCalled();
+		},
+	);
+
+	it("reports an oversized one-shot Windows directory listing as a file error", async () => {
+		const stream = new MockSshStream();
+		const files = new ExecFileBackend(makeMockClient(stream), "windows", () => false);
+		const refused = expect(files.list("C:\\Users", true)).rejects.toMatchObject({
+			code: "FILE_ACCESS_FAILED",
+			message: "The folder could not be listed: SSH command output exceeded 16 MiB",
+		});
+		stream.emit("data", Buffer.alloc(16_777_217, 0x61));
+		await refused;
+		expect(stream.close).toHaveBeenCalledOnce();
 	});
 
 	it("resolves with stdout, stderr, and exitCode=0 on success", async () => {

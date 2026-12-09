@@ -27,8 +27,7 @@
 		"agentDeployMessages.retry": "",
 		"agentDeployMessages.retrying": "",
 		"agentDeployMessages.save": "",
-		"agentDeployMessages.title": "",
-		"agentDeployMessages.unknown": ""
+		"agentDeployMessages.title": ""
 	},
 	"agent-import-messages.ts": {
 		"agentImportMessages.alreadyCurrent": "",

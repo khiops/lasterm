@@ -3188,6 +3188,7 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		"changed port route",
 		"incomplete inventory",
 		"corrupt upload",
+		"revoked key",
 		"unrelated refusal",
 		"disconnect",
 	] as const)("shares the verified relay retry among explicit reconnects (%s)", async (variant) => {
@@ -3243,6 +3244,22 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 		expect(h.ctx.acquisitions.get(h.host.id)?.leases.size).toBe(3);
 		if (variant === "changed port route") {
 			h.metaDal.updateHost(h.host.id, { sshUser: "changed-account" });
+		}
+		if (variant === "revoked key") {
+			const home = makeTempDir("lasterm-revoked-relay-");
+			cleanups.push(() => {
+				vi.unstubAllEnvs();
+				removeTempDir(home);
+			});
+			mkdirSync(join(home, ".ssh"));
+			const key = ssh2.utils.parseKey(HOST_KEY);
+			if (key instanceof Error || Array.isArray(key)) throw new Error("invalid mock key");
+			writeFileSync(
+				join(home, ".ssh", "known_hosts"),
+				`@revoked [127.0.0.1]:${h.remote.port} ${key.type} ${key.getPublicSSH().toString("base64")}\n`,
+			);
+			vi.stubEnv("HOME", home);
+			vi.stubEnv("USERPROFILE", home);
 		}
 		if (variant === "disconnect") h.sm.disconnectHost(h.host.id, { force: true });
 		else relay.releaseInstalledHash?.();
@@ -3308,6 +3325,9 @@ describe("a host its user did not disconnect", { timeout: 20_000 }, () => {
 						message: expect.stringContaining("temporary relay could not be prepared"),
 					}),
 				]);
+			} else if (variant === "revoked key") {
+				await until("the window receives the host-key refusal", () => failures().length > 0);
+				expect(failures()).toEqual([expect.objectContaining({ code: "SSH_HOST_KEY_REVOKED" })]);
 			} else expect(failures()).toEqual([]);
 		}
 	});

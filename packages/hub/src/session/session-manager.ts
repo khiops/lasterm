@@ -238,7 +238,12 @@ interface ReachHostOptions {
 }
 
 interface SharedRelayRetry {
-	readonly result: Promise<{ connected: boolean; agent: SshAgent | null; error: unknown }>;
+	readonly result: Promise<{
+		connected: boolean;
+		agent: SshAgent | null;
+		error: unknown;
+		notification: ErrorMessage | undefined;
+	}>;
 	readonly notified: Set<string>;
 }
 /** Both phases fit before the pane's twelve-second reply deadline. */
@@ -4588,11 +4593,15 @@ export class SessionManager {
 		let retry = this.relayRetries.get(previous);
 		if (retry === undefined) {
 			let error: unknown;
+			let notification: ErrorMessage | undefined;
 			const notified = new Set<string>();
 			const reportingClient: WsClient = {
 				...client,
 				send: (frame) => {
-					if (frame.type === "ERROR") notified.add(client.id);
+					if (frame.type === "ERROR") {
+						notified.add(client.id);
+						notification = frame;
+					}
 					client.send(frame);
 				},
 			};
@@ -4604,11 +4613,16 @@ export class SessionManager {
 				onFailure: (failure) => {
 					error = failure;
 				},
-			}).then((connected) => ({ connected, agent: this.connectedSshAgent(host.id), error }));
+			}).then((connected) => ({
+				connected,
+				agent: this.connectedSshAgent(host.id),
+				error,
+				notification,
+			}));
 			retry = { result, notified };
 			this.relayRetries.set(previous, retry);
 		}
-		const { connected, agent, error } = await retry.result;
+		const { connected, agent, error, notification } = await retry.result;
 		if (connected) {
 			if (agent !== null && portsRoute !== null) this.acceptSshPorts(host.id, agent, portsRoute);
 		} else if (error !== undefined) {
@@ -4624,12 +4638,14 @@ export class SessionManager {
 				retry.notified.add(client.id);
 				if (error instanceof PublishedDaemonInventoryLost) error.notify(client, host.id, true);
 				else
-					client.send({
-						type: "ERROR",
-						code: sshConnectErrorCode(error),
-						hostId: host.id,
-						message: error instanceof Error ? error.message : "SSH connection failed",
-					});
+					client.send(
+						notification ?? {
+							type: "ERROR",
+							code: sshConnectErrorCode(error),
+							hostId: host.id,
+							message: error instanceof Error ? error.message : "SSH connection failed",
+						},
+					);
 			}
 		}
 		return connected;

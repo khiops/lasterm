@@ -70,6 +70,7 @@ import {
 import type { DatabaseManager } from "../storage/db.js";
 import { MetaDAL } from "../storage/meta.js";
 import { RecordingsDAL } from "../storage/recordings.js";
+import type { SshDaemonEndpoint } from "../storage/sessions-dal.js";
 import { SpoolDAL } from "../storage/spool.js";
 import type { TransferConnectOutcome } from "../transfers/transfer-service.js";
 import { type AgentConnection, AgentRefusedHub } from "./agent-connection.js";
@@ -117,7 +118,9 @@ import {
 } from "./quit-fence.js";
 import { SessionRecorder } from "./recorder.js";
 import {
+	DaemonUnreachable,
 	hostKeepsDaemon,
+	InstalledRelayMismatch,
 	NoRunningDaemon,
 	REMOTE_STATE_DIR_COMMAND,
 	rememberSocketForwardingRefused,
@@ -231,6 +234,17 @@ interface ReachHostOptions {
 	readonly recoverDaemon?: boolean;
 	readonly migrationClientId?: string | undefined;
 	readonly notifyJoinedInventoryLoss?: boolean;
+	readonly implicitTerminalOpen?: boolean;
+}
+
+interface SharedRelayRetry {
+	readonly result: Promise<{
+		connected: boolean;
+		agent: SshAgent | null;
+		error: unknown;
+		notification: ErrorMessage | undefined;
+	}>;
+	readonly notified: Set<string>;
 }
 /** Both phases fit before the pane's twelve-second reply deadline. */
 const ATTACH_RESPONSE_BUDGET_MS = ATTACH_RECONNECT_BUDGET_MS + ATTACH_TIMEOUT_MS;
@@ -404,6 +418,9 @@ export class SessionManager {
 	 * other Connect joins it, since none asked for that.
 	 */
 	private readonly daemonOnlyReaches = new Set<string>();
+	private readonly relayRetryBindings = new WeakMap<Error, SshDaemonEndpoint>();
+	private readonly relayRetries = new WeakMap<SessionAcquisition, SharedRelayRetry>();
+	private readonly implicitRelayOpens = new WeakSet<SessionAcquisition>();
 
 	// ─── Spool GC (owned by coordinator) ─────────────────────────────────────
 	private readonly gc: SpoolGarbageCollector;
@@ -1650,9 +1667,14 @@ export class SessionManager {
 				client.send(frame);
 			},
 		};
-		const recovery = this.reachHeldDaemonForTerminal(host, recoveryClient, (error) => {
-			recoveryFailure = error;
-		});
+		const recovery = this.reachHeldDaemonForTerminal(
+			host,
+			recoveryClient,
+			(error) => {
+				recoveryFailure = error;
+			},
+			true,
+		);
 		if (recovery !== undefined) {
 			client.send({ type: "HOST_CONNECTING", hostId } satisfies HostConnectingMessage);
 			if (!(await recovery)) {
@@ -1789,6 +1811,7 @@ export class SessionManager {
 					// P1: acquire() sets ctx.acquisitions[hostId] = acq SYNCHRONOUSLY, before any
 					// await — this is the critical section that prevents double-session creation.
 					const acquired = Acq.acquire(this.ctx, hostId, clientId);
+					this.implicitRelayOpens.add(acquired.acq);
 					acq = acquired.acq;
 					lease = acquired.lease;
 
@@ -4369,6 +4392,7 @@ export class SessionManager {
 		host: Host,
 		requester?: string | WsClient,
 		onFailure?: (error: unknown) => void,
+		implicitTerminalOpen = false,
 	): Promise<boolean> | undefined {
 		if (
 			host.type !== "ssh" ||
@@ -4377,13 +4401,14 @@ export class SessionManager {
 		) {
 			return undefined;
 		}
-		return this.reachHostOnRequest(host.id, host, requester, { onFailure }).then(
-			async (reached) => {
-				// A completed list can arrange for an outdated daemon to be replaced.
-				if (reached && this.retirement.isUnderWay(host.id)) await this.retirement.settled(host.id);
-				return reached;
-			},
-		);
+		return this.reachHostOnRequest(host.id, host, requester, {
+			onFailure,
+			implicitTerminalOpen,
+		}).then(async (reached) => {
+			// A completed list can arrange for an outdated daemon to be replaced.
+			if (reached && this.retirement.isUnderWay(host.id)) await this.retirement.settled(host.id);
+			return reached;
+		});
 	}
 
 	/** Once no terminal needs its daemon, the next start uses the saved transport. */
@@ -4520,6 +4545,112 @@ export class SessionManager {
 		return first ?? { id: `rest-${generateId()}`, send: () => {}, attachedChannels: new Set() };
 	}
 
+	private recordedRelayBinding(host: Host): SshDaemonEndpoint | undefined {
+		const endpoint = this.ctx.metaDal.sessions.sshDaemonEndpoint(host.id);
+		if (
+			endpoint?.recovering !== 0 ||
+			endpoint.binarySha256 != null ||
+			endpoint.migrationState != null ||
+			!endpoint.dir.startsWith("/") ||
+			endpoint.route !== sshDaemonRoute(this.ctx.metaDal, host) ||
+			this.ctx.sessions.get(host.id)?.id !== endpoint.sessionId
+		)
+			return undefined;
+		for (const channel of this.ctx.channels.values()) {
+			if (
+				channel.hostId === host.id &&
+				channel.sessionId === endpoint.sessionId &&
+				channel.status !== "dead"
+			) {
+				return endpoint;
+			}
+		}
+		return undefined;
+	}
+
+	private relayBindingStillCurrent(host: Host, expected: SshDaemonEndpoint): boolean {
+		const currentHost = this.ctx.metaDal.getHost(host.id);
+		if (currentHost === undefined || !sameSshTarget(host, currentHost)) return false;
+		const current = this.recordedRelayBinding(currentHost);
+		return (
+			current !== undefined &&
+			current.sessionId === expected.sessionId &&
+			current.route === expected.route &&
+			current.dir === expected.dir &&
+			current.channel === expected.channel &&
+			current.username === expected.username &&
+			current.fingerprint === expected.fingerprint
+		);
+	}
+
+	private async shareRelayRetry(
+		previous: SessionAcquisition,
+		host: Host,
+		client: WsClient,
+		options: Pick<ReachHostOptions, "resumeTerminal" | "recoverDaemon" | "onFailure">,
+		portsRoute: string | null,
+	): Promise<boolean> {
+		let retry = this.relayRetries.get(previous);
+		if (retry === undefined) {
+			let error: unknown;
+			let notification: ErrorMessage | undefined;
+			const notified = new Set<string>();
+			const reportingClient: WsClient = {
+				...client,
+				send: (frame) => {
+					if (frame.type === "ERROR") {
+						notified.add(client.id);
+						notification = frame;
+					}
+					client.send(frame);
+				},
+			};
+			// The successor acquires the host synchronously. All waiters on the same
+			// failed opening then use its result, even if it has already settled.
+			const result = this.reachHostOnRequest(host.id, host, reportingClient, {
+				resumeTerminal: options.resumeTerminal,
+				...(options.recoverDaemon && { recoverDaemon: true }),
+				onFailure: (failure) => {
+					error = failure;
+				},
+			}).then((connected) => ({
+				connected,
+				agent: this.connectedSshAgent(host.id),
+				error,
+				notification,
+			}));
+			retry = { result, notified };
+			this.relayRetries.set(previous, retry);
+		}
+		const { connected, agent, error, notification } = await retry.result;
+		if (connected) {
+			if (agent !== null && portsRoute !== null) this.acceptSshPorts(host.id, agent, portsRoute);
+		} else if (error !== undefined) {
+			options.onFailure?.(error);
+			if (
+				!retry.notified.has(client.id) &&
+				this.ctx.clients.get(client.id) === client &&
+				!this.ctx.userDisconnectedHosts.has(host.id) &&
+				!(error instanceof AgentRefusedHub) &&
+				!(error instanceof HubQuittingError) &&
+				!(error instanceof Error && error.name === "AbortError")
+			) {
+				retry.notified.add(client.id);
+				if (error instanceof PublishedDaemonInventoryLost) error.notify(client, host.id, true);
+				else
+					client.send(
+						notification ?? {
+							type: "ERROR",
+							code: sshConnectErrorCode(error),
+							hostId: host.id,
+							message: error instanceof Error ? error.message : "SSH connection failed",
+						},
+					);
+			}
+		}
+		return connected;
+	}
+
 	/**
 	 * Reach an SSH host for someone, and settle true once its agent is ready.
 	 *
@@ -4542,6 +4673,7 @@ export class SessionManager {
 			recoverDaemon = false,
 			migrationClientId,
 			notifyJoinedInventoryLoss = false,
+			implicitTerminalOpen = false,
 		}: ReachHostOptions = {},
 	): Promise<boolean> {
 		let fence: QuitFence;
@@ -4566,10 +4698,36 @@ export class SessionManager {
 		} else if (inFlight !== undefined) {
 			const joined = Acq.join(inFlight, client.id);
 			if (joined !== null) {
+				const joinedPortsRoute =
+					authorizeSshPorts && this.implicitRelayOpens.has(inFlight)
+						? this.sshPorts.routeForAuthorization(host)
+						: null;
 				try {
 					await inFlight.connectPromise;
 					return this.ctx.agents.get(hostId)?.connected === true;
 				} catch (err) {
+					const relayBinding = err instanceof Error ? this.relayRetryBindings.get(err) : undefined;
+					if (
+						(recoverDaemon || resumeTerminal) &&
+						relayBinding !== undefined &&
+						inFlight.state === "FAILED" &&
+						!inFlight.controller.signal.aborted &&
+						!this.ctx.userDisconnectedHosts.has(hostId) &&
+						this.relayBindingStillCurrent(host, relayBinding) &&
+						(this.relayRetries.has(inFlight) || !this.ctx.acquisitions.has(hostId))
+					) {
+						return await this.shareRelayRetry(
+							inFlight,
+							host,
+							client,
+							{
+								resumeTerminal,
+								recoverDaemon,
+								onFailure,
+							},
+							joinedPortsRoute,
+						);
+					}
 					const resumeAfterAbsence =
 						(recoverDaemon || resumeTerminal) &&
 						err instanceof NoRunningDaemon &&
@@ -4602,12 +4760,11 @@ export class SessionManager {
 			}
 		}
 
-		// A deployment retry can resolve the bastion again. This gesture authorizes
-		// only the effective route saved when it started its own acquisition.
 		const requestedPortsRoute = authorizeSshPorts
 			? this.sshPorts.routeForAuthorization(host)
 			: null;
 		const { acq, lease } = Acq.acquire(this.ctx, hostId, client.id);
+		if (implicitTerminalOpen) this.implicitRelayOpens.add(acq);
 		if (migrationClientId === client.id && this.ctx.clients.get(client.id) === client) {
 			acq.migrationClient = client;
 		}
@@ -4643,12 +4800,15 @@ export class SessionManager {
 						? "resume-terminal"
 						: recoverDaemon
 							? "connect"
-							: "default",
+							: implicitTerminalOpen
+								? "held-terminal-open"
+								: "default",
 			);
 			reached = agent;
 			if (!ownsSession(session)) {
 				throw new Error("SSH connect aborted");
 			}
+			if (agent instanceof SshAgent) agent.assertStagedRelayCurrent?.();
 			if (
 				session.sshTerminalsKept === true &&
 				!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))
@@ -5007,7 +5167,13 @@ export class SessionManager {
 		 * no launch, no stdio, and the host is not announced active here: the
 		 * caller does it once the daemon is the host's.
 		 */
-		mode: "default" | "daemon-only" | "resume-terminal" | "connect" | "new-terminal" = "default",
+		mode:
+			| "default"
+			| "daemon-only"
+			| "resume-terminal"
+			| "connect"
+			| "new-terminal"
+			| "held-terminal-open" = "default",
 	): Promise<import("./agent-connection.js").AgentConnection> {
 		const daemonOnly = mode === "daemon-only";
 		const promptAuth = this.sshMgr.buildPromptAuth(client, signal, ownerAcqId);
@@ -5134,6 +5300,28 @@ export class SessionManager {
 		}
 		const reachExistingDaemon = daemonOnly || reachOnly;
 		const askAboutRelayBinary = resumeHeld && explicitlyConnecting;
+		const relayBinding =
+			route.kind === "direct" && resumeHeld && !daemonOnly && !changed
+				? this.recordedRelayBinding(host)
+				: undefined;
+		if (explicitlyConnecting && relayBinding !== undefined) {
+			selection.assertRelayCurrent = (peer, socket) => {
+				signal?.throwIfAborted();
+				const acquisition = this.ctx.acquisitions.get(hostId);
+				if (
+					acquisition === undefined ||
+					acquisition.id !== ownerAcqId ||
+					acquisition.state !== "CONNECTING" ||
+					acquisition.controller.signal.aborted ||
+					this.hostIsBeingStopped(hostId) ||
+					peer.username !== relayBinding.username ||
+					peer.fingerprint !== relayBinding.fingerprint ||
+					socket !== selection.paths?.socket ||
+					!this.relayBindingStillCurrent(host, relayBinding)
+				)
+					throw new SshTargetChangedError();
+			};
+		}
 		const migrationClient = this.ctx.acquisitions.get(hostId)?.migrationClient;
 		const migrate =
 			migrationClient !== undefined &&
@@ -5258,6 +5446,15 @@ export class SessionManager {
 			// sending an error to the client — the session is intentionally gone.
 			if (signal?.aborted) {
 				throw err instanceof Error ? err : new Error("SSH connect aborted");
+			}
+			if (
+				(mode === "held-terminal-open" || mode === "new-terminal") &&
+				relayBinding !== undefined &&
+				err instanceof DaemonUnreachable &&
+				err.cause instanceof InstalledRelayMismatch
+			) {
+				this.relayRetryBindings.set(err, relayBinding);
+				if (mode === "held-terminal-open") throw err;
 			}
 
 			if (

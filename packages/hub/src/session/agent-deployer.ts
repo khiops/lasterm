@@ -901,15 +901,22 @@ async function writeOverExec(
 	command: string,
 	remotePath: string,
 	os: HostOs,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const size = statSync(localPath).size;
-	const { stdout, stderr, exitCode } = await execWithFileOnStdin(client, command, localPath);
+	const { stdout, stderr, exitCode } = await execWithFileOnStdin(
+		client,
+		command,
+		localPath,
+		signal,
+	);
 	if (exitCode !== 0) throw exitFailure(exitCode, stderr);
 	const counted = /^\s*(\d+)\s*$/.exec(
 		(os === "windows" ? windowsReply(stdout) : posixReply(stdout)) ?? "",
 	)?.[1];
 	if (counted === undefined) throw new Error("the remote did not say how many bytes it wrote");
 	if (Number(counted) !== size) throw new Error(`${counted} of ${size} bytes arrived`);
+	signal?.throwIfAborted();
 	const localSha = getLocalSha256(localPath);
 	const hashed = await hashRemoteFile(client, remotePath, os);
 	if (!("sha256" in hashed)) {
@@ -999,7 +1006,12 @@ export async function selectRemoteAgentPath(
 /** An agent a relay may run without deploying, or why there is none (#755). */
 export type RelayAgent =
 	| { kind: "verified"; path: string; localCopy: boolean }
-	| { kind: "refused"; reason: string };
+	| { kind: "refused"; reason: string; linuxReference?: TrustedRelayReference };
+
+export interface TrustedRelayReference {
+	readonly path: string;
+	readonly sha256: string;
+}
 
 /** Without a local reference, only the digest just approved or existing trust can vouch for a binary. */
 function remoteAgentDecision(
@@ -1085,20 +1097,58 @@ export async function verifiedRelayAgent(
 	} catch {
 		return unavailable;
 	}
-	const localSha = localBinary === null ? null : getLocalSha256(localBinary);
-	if (localBinary !== null && localSha === null) return unavailable;
-	if (localSha !== null) {
+	if (localBinary !== null) {
+		const localSha = getLocalSha256(localBinary);
+		if (localSha === null) return unavailable;
 		return remoteSha === localSha
 			? { kind: "verified", path, localCopy: true }
 			: {
 					kind: "refused",
 					reason: "the agent on this host is not one this hub can vouch for (a different version)",
+					...(os === "linux" && { linuxReference: { path: localBinary, sha256: localSha } }),
 				};
 	}
 	const decision = remoteAgentDecision(path, remoteSha, os, arch, options);
 	if (decision === null) return { kind: "verified", path, localCopy: false };
 	if (askAboutBinary) throw decision;
 	return unavailable;
+}
+
+/** Upload directly to the one file in a newly reserved private relay directory. */
+export async function stageTrustedRelay(
+	client: SshClient,
+	reference: TrustedRelayReference,
+	remotePath: string,
+	sftp: SftpSupport | null,
+	assertCurrent: () => void,
+	signal: AbortSignal,
+): Promise<void> {
+	const session = sftp?.offered === false ? null : await openSftp(client).catch(() => null);
+	const cancelSftp = () => session?.channel.end();
+	try {
+		assertCurrent();
+		signal.throwIfAborted();
+		if (session !== null) {
+			signal.addEventListener("abort", cancelSftp, { once: true });
+			await sftpFastPut(session, reference.path, remotePath);
+		} else {
+			const file = quotePosix(remotePath);
+			const command = posixReplyCommand(`umask 077; cat > ${file} && wc -c < ${file}`);
+			await writeOverExec(client, reference.path, command, remotePath, "linux", signal);
+		}
+	} finally {
+		signal.removeEventListener("abort", cancelSftp);
+		cancelSftp();
+	}
+	assertCurrent();
+	signal.throwIfAborted();
+	if ((await getRemoteSha256(client, remotePath, "linux")) !== reference.sha256) {
+		throw new Error("Lasterm could not verify the uploaded relay.");
+	}
+	assertCurrent();
+	signal.throwIfAborted();
+	const { exitCode } = await sshExec(client, `chmod 700 -- ${quotePosix(remotePath)}`);
+	if (exitCode !== 0) throw new Error("Lasterm could not make the verified relay executable.");
 }
 
 /** Put a trusted Linux agent in an exclusively reserved recovery directory. */

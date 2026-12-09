@@ -4036,7 +4036,7 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 	});
 
 	it("with a local copy, refuses a file matching only the pin: Connect would replace it", async () => {
-		localSha();
+		const path = writeCachedAgentBinary("linux", "x64", "this-hubs-agent");
 		const result = await verifiedRelayAgent(
 			remoteWith(onPath, REMOTE_SHA_DIFFERENT, true),
 			{ os: "linux", arch: "x64" },
@@ -4045,6 +4045,10 @@ describe("verifiedRelayAgent: the agent a daemon-only connection may relay throu
 		expect(result).toEqual({
 			kind: "refused",
 			reason: "the agent on this host is not one this hub can vouch for (a different version)",
+			linuxReference: {
+				path,
+				sha256: "3999e37ef2e406e0cdb1e874106fb6b53b4fa6a2d304152401e3f06d40b076dd",
+			},
 		});
 	});
 

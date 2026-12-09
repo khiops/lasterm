@@ -47,12 +47,15 @@ describe("sshExec", () => {
 		vi.useRealTimers();
 	});
 
-	it("keeps a combined 16 MiB reply and counts UTF-8 bytes before decoding", async () => {
+	it.each([
+		{ stdoutCharacters: 6_291_456, stderrCharacters: 2_097_152 },
+		{ stdoutCharacters: 2_097_152, stderrCharacters: 6_291_456 },
+	])("keeps a combined 16 MiB reply with $stdoutCharacters stdout characters", async (sizes) => {
 		const stream = new MockSshStream();
 		const client = makeMockClient(stream);
 		const reading = sshExec(client, "read metadata");
-		const stdout = "é".repeat(4_194_304);
-		const stderr = "ø".repeat(4_194_304);
+		const stdout = "é".repeat(sizes.stdoutCharacters);
+		const stderr = "ø".repeat(sizes.stderrCharacters);
 		const outBytes = Buffer.from(stdout);
 		const errBytes = Buffer.from(stderr);
 		stream.emit("data", outBytes.subarray(0, 3));
@@ -97,17 +100,24 @@ describe("sshExec", () => {
 			await refusal;
 			const stillConnected = sshExec(client, "read another reply");
 			expect(replies).toHaveLength(0);
-			stream.emit("data", bytes);
-			stream.stderr.emit("data", bytes);
+			const lateStdout = bytes.subarray();
+			const lateStderr = bytes.subarray();
+			const lateStdoutCopy = vi.spyOn(lateStdout, "copy");
+			const lateStderrCopy = vi.spyOn(lateStderr, "copy");
+			stream.emit("data", lateStdout);
+			stream.stderr.emit("data", lateStderr);
 			emitter.emit("data", Buffer.from("x"));
 			stream.simulateError(new Error("late stream error"));
 			stream.emit("close", 0);
 			expect(stream.close).toHaveBeenCalledOnce();
 			expect(shellStartAllowance(client)).toBeNull();
+			expect(lateStdoutCopy).not.toHaveBeenCalled();
+			expect(lateStderrCopy).not.toHaveBeenCalled();
 			await vi.advanceTimersByTimeAsync(37);
 			next.simulateOutput("ready", "", 0);
 			await expect(stillConnected).resolves.toEqual({ stdout: "ready", stderr: "", exitCode: 0 });
 			expect(shellStartAllowance(client)).toBe(37);
+			expect(end).not.toHaveBeenCalled();
 		},
 	);
 

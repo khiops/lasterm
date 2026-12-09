@@ -456,7 +456,7 @@ export class AgentConnectionManager {
 		const previousTransport = session?.sshTerminalsKept;
 		const previousPeer = session?.sshDaemonPeer;
 		try {
-			agent.assertStagedRelayCurrent();
+			agent.assertStagedRelayCurrent?.();
 			if (session?.sshTerminalsKept === true) {
 				const currentHost = this.ctx.metaDal.getHost(hostId);
 				if (currentHost === undefined || !sameSshTarget(host, currentHost)) {

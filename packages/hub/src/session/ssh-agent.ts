@@ -456,11 +456,8 @@ export class SshAgent extends AgentConnection {
 	remoteDaemonChannel: BuildChannel = buildChannel();
 	recoveringRemoteDaemon = false;
 	migratingRemoteDaemon = false;
-	private stagedRelayGuard: (() => void) | undefined;
-
-	assertStagedRelayCurrent(): void {
-		this.stagedRelayGuard?.();
-	}
+	/** Present only on a connection through a temporary relay for a held daemon. */
+	assertStagedRelayCurrent?: () => void;
 
 	get selectedDaemonRoute(): string | undefined {
 		return this.daemonSelection?.route;
@@ -674,7 +671,7 @@ export class SshAgent extends AgentConnection {
 				stream.destroy();
 				throw error;
 			}
-			this.stagedRelayGuard = assertCurrent;
+			this.assertStagedRelayCurrent = assertCurrent;
 			return stream;
 		} finally {
 			if (directory !== undefined) void releaseRelayDirectory(client, directory).catch(() => {});
@@ -1389,7 +1386,7 @@ export class SshAgent extends AgentConnection {
 								this.channel = stream;
 								this.channelOpen = true;
 								const rejectStagedRelayHandshake = (error: Error) => rejectOnce(error);
-								if (this.stagedRelayGuard !== undefined) {
+								if (this.assertStagedRelayCurrent !== undefined) {
 									this.once("error", rejectStagedRelayHandshake);
 								}
 

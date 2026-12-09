@@ -4791,7 +4791,7 @@ export class SessionManager {
 			if (!ownsSession(session)) {
 				throw new Error("SSH connect aborted");
 			}
-			if (agent instanceof SshAgent) agent.assertStagedRelayCurrent();
+			if (agent instanceof SshAgent) agent.assertStagedRelayCurrent?.();
 			if (
 				session.sshTerminalsKept === true &&
 				!sameSshTarget(host, this.ctx.metaDal.getHost(hostId))

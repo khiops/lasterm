@@ -5,7 +5,8 @@ use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::Mutex;
 
 use windows::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_NOTIMPL, E_POINTER, HMODULE,
@@ -102,7 +103,8 @@ fn desktop_command(
 #[implement(IExplorerCommand, IObjectWithSite)]
 struct OpenInLasterm {
     drive: bool,
-    site: Arc<Mutex<Option<windows_core::IUnknown>>>,
+    // Explorer calls this class in its registered single-threaded apartment.
+    site: Rc<Mutex<Option<windows_core::IUnknown>>>,
     profile: Option<ExplorerProfile>,
     snapshot: Mutex<Option<Vec<ExplorerProfile>>>,
 }
@@ -316,7 +318,7 @@ impl IObjectWithSite_Impl for OpenInLasterm_Impl {
 
 #[implement(IEnumExplorerCommand)]
 struct CommandList {
-    commands: Arc<[IExplorerCommand]>,
+    commands: Rc<[IExplorerCommand]>,
     position: Mutex<usize>,
 }
 
@@ -411,7 +413,7 @@ impl IClassFactory_Impl for Factory_Impl {
         }
         let command: IExplorerCommand = OpenInLasterm {
             drive: self.drive,
-            site: Arc::new(Mutex::new(None)),
+            site: Rc::new(Mutex::new(None)),
             profile: None,
             snapshot: Mutex::new(None),
         }

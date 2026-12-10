@@ -2044,13 +2044,7 @@ describe("SessionManager", () => {
 			const update = dbManager.meta.prepare(
 				"UPDATE launch_profiles SET args_json = ?, env_json = ? WHERE id = ?",
 			);
-			for (const [args, env] of [
-				["[", null],
-				["[1]", null],
-				[null, "{"],
-				[null, '{"N":1}'],
-			]) {
-				update.run(args, env, id);
+			async function expectRefused() {
 				received.length = 0;
 				expect(
 					await sm.handleSpawn("c-explorer-damaged", {
@@ -2067,9 +2061,31 @@ describe("SessionManager", () => {
 					requestId,
 				});
 			}
+			for (const [args, env] of [
+				["[", null],
+				["[1]", null],
+				[null, "{"],
+				[null, '{"N":1}'],
+			]) {
+				update.run(args, env, id);
+				await expectRefused();
+			}
+			for (const [name, value] of [
+				["EXPLORER_TEST=pasted", "value"],
+				["", "value"],
+				["EXPLORER\0TEST", "value"],
+				["EXPLORER_TEST", "val\0ue"],
+			] as const) {
+				const env = { [name]: value };
+				expect(dal.updateLaunchProfile(id, { env })?.env).toEqual(env);
+				await expectRefused();
+			}
 			expect(writes?.mock.calls.length).toBe(sends);
-			update.run(null, null, id);
-			expect((await started(hostId, request)).launchProfileId).toBe(id);
+			const env = { EXPLORER_TEST: "value=allowed" };
+			dal.updateLaunchProfile(id, { env });
+			const recovered = await started(hostId, request);
+			expect(recovered.launchProfileId).toBe(id);
+			expect(recovered.spawn?.env).toMatchObject(env);
 		});
 
 		it("refuses a stale Explorer profile removed while the agent connection is pending", async () => {

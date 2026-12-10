@@ -105,7 +105,19 @@ function rowToLaunchProfile(row: LaunchProfileRow, strict = false): LaunchProfil
 	if (row.env_json != null) {
 		try {
 			const parsed = JSON.parse(row.env_json) as Record<string, string>;
-			if (strict && (parsed === null || !isValidEnv(parsed))) return undefined;
+			// A named launch must keep the entire selected environment. The
+			// agent otherwise discards names or values it cannot represent.
+			if (
+				strict &&
+				(parsed === null ||
+					!isValidEnv(parsed) ||
+					Object.entries(parsed).some(
+						([name, value]) =>
+							name === "" || name.includes("=") || name.includes("\0") || value.includes("\0"),
+					))
+			) {
+				return undefined;
+			}
 			profile.env = parsed;
 		} catch {
 			if (strict) return undefined;

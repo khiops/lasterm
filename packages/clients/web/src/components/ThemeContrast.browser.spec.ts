@@ -40,7 +40,7 @@ vi.mock("../utils/asset-holder.js", async (importOriginal) => ({
 }));
 
 import { type App, createApp, h, nextTick, ref } from "vue";
-import { mountWindow, unmountWindow } from "../App.fixture.js";
+import { click, mountWindow, press, unmountWindow } from "../App.fixture.js";
 import { getColorFromLabel } from "../composables/useHostIcon.js";
 import "../styles/base.css";
 import { useAgentVerifyStore } from "../stores/agent-verify.js";
@@ -226,6 +226,30 @@ async function expectFilledButton(selector: string, what: string, text: string):
 }
 
 describe("filled controls' contrast (#1173)", () => {
+	it("uses the dialog button styles throughout shortcut capture", async () => {
+		windowMounted = true;
+		await mountWindow({
+			ui: { keybindings: { overrides: {}, diagnostic: null } },
+		});
+		await press(",", { ctrl: true });
+		await click("Keybindings");
+		await click("Change shortcut: Command Palette");
+
+		const recorder = document.querySelector(".keybinding-recorder");
+		const cancel = recorder?.querySelector<HTMLButtonElement>(".btn-secondary");
+		const save = recorder?.querySelector<HTMLButtonElement>(".btn-primary");
+		if (!cancel || !save) throw new Error("Missing shortcut recorder actions");
+		expect([cancel.textContent?.trim(), save.textContent?.trim()]).toEqual(["Cancel", "Save"]);
+		expect([cancel.offsetHeight, save.offsetHeight]).toEqual([28, 28]);
+		expect(save.disabled).toBe(true);
+		expect(getComputedStyle(save).opacity).toBe("0.5");
+
+		await press("Y", { ctrl: true, shift: true, code: "KeyY" });
+		expect(save.disabled).toBe(false);
+		await expectFilledButton(".keybinding-recorder .btn-primary", "shortcut save", "Save");
+		expect(textOnFill(cancel, "shortcut cancel")).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+	});
+
 	for (const [name, theme] of Object.entries(BUNDLED_THEMES)) {
 		it(`reads the dialog buttons in ${name}`, async () => {
 			mount(HubExitedModal, { code: 1 });
@@ -329,6 +353,7 @@ describe("filled controls' contrast (#1173)", () => {
 			});
 			useThemeStore().applyTheme(theme);
 			await nextTick();
+			await expectFilledButton(".hkw-trust-once", "host key trust once", "Trust Once");
 			const button = document.querySelector(".hkw-accept");
 			if (button === null) throw new Error("no host-key accept button");
 			expect(button.textContent?.trim()).toBe("Accept New Key");
@@ -592,6 +617,7 @@ describe("filled controls' contrast (#1173)", () => {
 				});
 			});
 			await apply();
+			await expectFilledButton(".abv-trust-once", "agent trust once", "Trust Once");
 			await expectFilledButton(".abv-accept", "AgentBinaryVerify accept", "Trust Permanently");
 
 			mount(AgentDeployFailed, undefined, () => {

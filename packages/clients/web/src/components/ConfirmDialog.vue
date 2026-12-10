@@ -24,7 +24,7 @@
 					</label>
 				</div>
 
-				<div class="confirm-actions">
+				<div class="confirm-actions dialog-button-row">
 					<button class="btn btn-secondary confirm-cancel" type="button" @click="$emit('cancel')">
 						{{ cancelLabel ?? t(dialogActions.cancel) }}
 					</button>
@@ -154,36 +154,5 @@ watch(
 	font-size: 12px;
 	color: var(--nt-fg);
 	cursor: pointer;
-}
-
-.confirm-actions {
-	display: flex;
-	gap: 8px;
-	justify-content: flex-end;
-}
-
-.btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: box-shadow 0.12s;
-}
-
-.btn:hover {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
-
-.btn-secondary {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.btn-danger {
-	background: var(--nt-danger);
-	color: var(--nt-danger-fg);
 }
 </style>

@@ -125,7 +125,7 @@
 
 				<div
 					v-if="!loading && !fetchError && entries.length > 0"
-					class="dialog-actions"
+					class="dialog-actions dialog-button-row"
 				>
 					<button class="btn btn-secondary" @click="close">
 							{{ text(copy.cancel) }}
@@ -440,9 +440,6 @@ watch(
 }
 
 .dialog-actions {
-	display: flex;
-	gap: 8px;
-	justify-content: flex-end;
 	padding: 12px 20px 16px;
 	border-top: 1px solid var(--nt-border);
 }
@@ -574,35 +571,5 @@ watch(
 	font-size: 10px;
 	white-space: nowrap;
 	margin-left: auto;
-}
-
-.btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: box-shadow 0.12s;
-}
-
-.btn:hover {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
-
-.btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.btn-secondary {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
 }
 </style>

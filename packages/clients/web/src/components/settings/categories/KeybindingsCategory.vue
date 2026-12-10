@@ -63,7 +63,7 @@
 				</div>
 				<p v-if="draft.problem" class="keybinding-status" role="status">{{ draft.problem }}</p>
 				<p v-if="store.operations[draft.id] && !draft.problem" class="keybinding-status" role="status">{{ resultText(draft.id) }}</p>
-				<div class="keybinding-recorder-actions">
+				<div class="dialog-button-row">
 					<button type="button" class="btn btn-secondary" @click="closeRecorder">{{ t(dialogActions.cancel) }}</button>
 					<button type="button" class="btn btn-primary" :disabled="!draft.value || !!draft.problem || !canEdit(draft.id)"
 						@click="saveDraft">{{ t(profileFormMessages.save) }}</button>
@@ -409,7 +409,6 @@ const keybindingGroups = computed<KeybindingGroup[]>(() => [
 }
 
 .keybinding-actions,
-.keybinding-recorder-actions,
 .keybinding-preview {
 	display: flex;
 	align-items: center;
@@ -494,16 +493,6 @@ const keybindingGroups = computed<KeybindingGroup[]>(() => [
 .keybinding-preview {
 	min-height: 22px;
 	margin-bottom: 12px;
-}
-
-.keybinding-recorder-actions {
-	justify-content: flex-end;
-	gap: 8px;
-}
-
-.keybinding-recorder button:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
 }
 
 @media (max-width: 560px) {

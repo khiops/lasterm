@@ -36,7 +36,7 @@
 					<span>{{ t(closeDialogMessages.remember) }}</span>
 				</label>
 
-				<div class="close-actions">
+				<div class="close-actions dialog-button-row">
 					<button ref="cancelButton" class="btn btn-secondary" type="button" :disabled="busy" @click="onCancel">
 						{{ t(dialogActions.cancel) }}
 					</button>
@@ -171,38 +171,7 @@ function onCancel(): void {
 }
 
 .close-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
 	padding: 16px 20px;
 	border-top: 1px solid var(--nt-border);
-}
-
-.btn {
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	cursor: pointer;
-	transition:
-		background 0.12s,
-		opacity 0.12s;
-}
-
-.btn:disabled {
-	cursor: default;
-	opacity: 0.65;
-}
-
-.btn-secondary {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.btn-danger {
-	background: var(--nt-danger);
-	color: var(--nt-danger-fg);
 }
 </style>

@@ -83,19 +83,19 @@
 					</InlineMessage>
 				</p>
 
-				<div class="hkw-actions">
+				<div class="hkw-actions dialog-button-row">
 					<button
-						class="hkw-btn hkw-reject"
+						class="hkw-btn hkw-reject btn btn-secondary"
 						:data-prompt-id="prompt.promptId"
 						@click="handleReject"
 					>{{ t(dialogActions.reject) }}</button>
 					<button
-						class="hkw-btn hkw-trust-once"
+						class="hkw-btn hkw-trust-once btn btn-secondary btn-secondary-outline"
 						:data-prompt-id="prompt.promptId"
 						@click="handleTrustOnce"
 					>{{ t(dialogActions.trustOnce) }}</button>
 					<button
-						class="hkw-btn hkw-accept"
+						class="hkw-btn hkw-accept btn"
 						:data-prompt-id="prompt.promptId"
 						@click="handleAccept"
 					>
@@ -354,52 +354,12 @@ function handleReject(event: MouseEvent): void {
 }
 
 .hkw-actions {
-	display: flex;
-	gap: 8px;
-	justify-content: flex-end;
 	margin-top: 4px;
 }
 
-.hkw-btn {
-	height: 32px;
-	padding: 0 14px;
-	border-radius: 6px;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
-	border: 1px solid transparent;
-	transition: background 0.12s, opacity 0.12s;
-}
-
-.hkw-reject {
-	background: var(--nt-border);
-	border-color: var(--nt-tab-hover);
-	color: var(--nt-text-muted);
-}
-
-.hkw-reject:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.hkw-trust-once {
-	background: var(--nt-border);
-	border-color: var(--nt-tab-hover);
-	color: var(--nt-accent);
-}
-
-.hkw-trust-once:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-accent);
-	opacity: 0.9;
-}
-
 .hkw-accept {
-	background: #e5534b;
-	color: #000;
+	--dialog-button-bg: #e5534b;
+	--dialog-button-fg: #000;
 }
 
-.hkw-accept:hover {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
 </style>

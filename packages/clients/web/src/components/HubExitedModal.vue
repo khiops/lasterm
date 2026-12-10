@@ -6,7 +6,7 @@
 				<h3 class="hub-exit-title">{{ t(copy.title) }}</h3>
 				<p class="hub-exit-message">{{ hubExitMessage(code, language.locale) }}</p>
 				<p v-if="error" class="hub-exit-error">{{ t(copy[error.key], { detail: error.detail }) }}</p>
-				<div class="hub-exit-actions">
+				<div class="hub-exit-actions dialog-button-row">
 					<button class="btn btn-secondary" type="button" :disabled="busy" @click="quit">{{ t(copy.quit) }}</button>
 					<button class="btn btn-primary" type="button" :disabled="busy" @click="restart">
 						{{ t(restarting ? copy.restarting : copy.restart) }}
@@ -112,37 +112,5 @@ async function quit(): Promise<void> {
 
 .hub-exit-error {
 	color: var(--nt-red, #e06c75);
-}
-
-.hub-exit-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-}
-
-.btn {
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	cursor: pointer;
-}
-
-.btn:disabled {
-	cursor: default;
-	opacity: 0.65;
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.btn-secondary {
-	background: var(--nt-bg-surface);
-	border: 1px solid var(--nt-border);
-	color: var(--nt-fg);
 }
 </style>

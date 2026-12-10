@@ -69,19 +69,19 @@
 					>{{ prompt.remoteSha256 }}</button>
 				</div>
 
-				<div class="abv-actions">
+				<div class="abv-actions dialog-button-row">
 					<button
-						class="abv-btn abv-reject"
+						class="abv-btn abv-reject btn btn-secondary"
 						:data-prompt-id="prompt.promptId"
 						@click="handleReject"
 					>{{ t(dialogActions.reject) }}</button>
 					<button
-						class="abv-btn abv-trust-once"
+						class="abv-btn abv-trust-once btn btn-secondary btn-secondary-outline"
 						:data-prompt-id="prompt.promptId"
 						@click="handleTrustOnce"
 					>{{ t(dialogActions.trustOnce) }}</button>
 					<button
-						class="abv-btn abv-accept"
+						class="abv-btn abv-accept btn btn-primary"
 						:data-prompt-id="prompt.promptId"
 						@click="handleAccept"
 					>{{ t(dialogActions.trustPermanently) }}</button>
@@ -310,53 +310,6 @@ function handleReject(event: MouseEvent): void {
 }
 
 .abv-actions {
-	display: flex;
-	gap: 8px;
-	align-items: center;
-	justify-content: flex-end;
 	margin-top: 4px;
-}
-
-.abv-btn {
-	height: 32px;
-	padding: 0 14px;
-	border-radius: 6px;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
-	border: 1px solid transparent;
-	transition: background 0.12s, opacity 0.12s;
-}
-
-.abv-reject {
-	background: var(--nt-border);
-	border-color: var(--nt-tab-hover);
-	color: var(--nt-text-muted);
-}
-
-.abv-reject:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.abv-trust-once {
-	background: var(--nt-border);
-	border-color: var(--nt-tab-hover);
-	color: var(--nt-accent);
-}
-
-.abv-trust-once:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-accent);
-	opacity: 0.9;
-}
-
-.abv-accept {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.abv-accept:hover {
-	box-shadow: inset 0 0 0 1px currentColor;
 }
 </style>

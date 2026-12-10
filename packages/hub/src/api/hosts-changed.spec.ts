@@ -450,6 +450,25 @@ describe("HOSTS_CHANGED reaches every connected client", () => {
 	const hostsChanged = (received: ProtocolMessage[]) =>
 		received.filter((message) => message.type === "HOSTS_CHANGED");
 
+	it("tells both windows when the launch profile projection has changed", async () => {
+		const windows = [await connect(), await connect()];
+		try {
+			const res = await server.inject({
+				method: "POST",
+				url: "/api/launch-profiles",
+				payload: { name: "Explorer witness", shell: "/bin/sh" },
+			});
+			expect(res.statusCode, res.body).toBe(201);
+			for (const { received } of windows) {
+				await vi.waitFor(() =>
+					expect(received).toContainEqual({ type: "LAUNCH_PROFILES_CHANGED" }),
+				);
+			}
+		} finally {
+			for (const { ws } of windows) ws.terminate();
+		}
+	});
+
 	it("sends a burst of hosts added through the API as one message, to each window", async () => {
 		const windows = [await connect(), await connect()];
 

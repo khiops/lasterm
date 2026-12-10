@@ -2013,6 +2013,127 @@ describe("SessionManager", () => {
 			expect(sshSpawn?.cwd).toBe("/home/pi");
 		});
 
+		it("refuses a stale Explorer profile removed while the agent connection is pending", async () => {
+			const hostId = await localHost();
+			const defaultId = profileOf(hostId, PWSH);
+			chooseDefault(hostId, defaultId);
+			const removed = profileOf(hostId, CMD);
+			const cwd = "C:\\Users\\me\\checked";
+
+			const launch = vi.mocked(_connectOrLaunchForMock);
+			const connect = launch.getMockImplementation()!;
+			let allowConnection!: () => void;
+			const waiting = new Promise<void>((resolve) => {
+				allowConnection = resolve;
+			});
+			launch.mockImplementationOnce(async (...args) => {
+				await waiting;
+				return connect(...args);
+			});
+
+			const received: ProtocolMessage[] = [];
+			sm.addClient(makeClient("c-explorer-profile", received));
+			const request = {
+				type: "SPAWN" as const,
+				hostId,
+				cwd,
+				requestId: "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+				localOnly: true,
+				explorerProfile: true,
+				launchProfileId: removed,
+			};
+			const start = sm.handleSpawn("c-explorer-profile", request);
+			try {
+				await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+				expect(dal.deleteLaunchProfile(removed)).toBe(true);
+			} finally {
+				allowConnection();
+			}
+			expect(await start).toBeNull();
+			expect(
+				mockLocalAgents.at(-1)?.send.mock.calls.filter(([msg]) => msg.type === "SPAWN"),
+			).toEqual([]);
+			expect(received).toContainEqual({
+				type: "ERROR",
+				code: "INVALID_INPUT",
+				message: "The selected launch profile is no longer available on the local host.",
+				requestId: request.requestId,
+			});
+			const legacy = await started(hostId, { cwd, localOnly: true, launchProfileId: removed });
+			expect(legacy.spawn?.shell).toBe(PWSH);
+			expect(legacy.launchProfileId).toBe(defaultId);
+		});
+
+		it("uses an eligible named Explorer profile with the clicked directory and rejects overrides", async () => {
+			const hostId = await localHost();
+			const selected = dal.createLaunchProfile({
+				name: "Explorer profile",
+				shell: "cmd.exe",
+				args: ["/D"],
+				cwd: "C:\\profile-directory",
+				mode: "shell",
+				elevated: false,
+				supportedOs: "any",
+				iconType: "auto",
+				sortOrder: 20,
+			});
+			const cwd = "C:\\chosen directory";
+			const request = {
+				type: "SPAWN" as const,
+				hostId,
+				cwd,
+				localOnly: true,
+				explorerProfile: true,
+				launchProfileId: selected.id,
+			};
+			const { spawn, launchProfileId } = await started(hostId, request);
+			expect(launchProfileId).toBe(selected.id);
+			expect(spawn).toMatchObject({ shell: "cmd.exe", args: ["/D"], cwd });
+
+			const received: ProtocolMessage[] = [];
+			sm.addClient(makeClient("c-explorer-admission", received));
+			const requestId = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+			const sends = mockLocalAgents.at(-1)?.send.mock.calls.length;
+			for (const override of [
+				{ launchProfileId: undefined },
+				{ cwd: undefined },
+				{ cwd: "C:/chosen" },
+				{ cwd: "C:\\bad\u007f" },
+				{ localOnly: undefined },
+				{ localOnly: false },
+				{ shell: "pwsh.exe" },
+				{ args: [] },
+				{ env: {} },
+				{ directProcess: false },
+				{ elevated: false },
+				{ reuseChannelId: requestId },
+			]) {
+				received.length = 0;
+				const message = { ...request, ...override, requestId } as UiSpawnMessage;
+				expect(await sm.handleSpawn("c-explorer-admission", message)).toBeNull();
+				expect(received).toEqual([
+					expect.objectContaining({ type: "ERROR", code: "INVALID_INPUT", requestId }),
+				]);
+			}
+			expect(mockLocalAgents.at(-1)?.send.mock.calls.length).toBe(sends);
+			dal.upsertHostProfileOverride(hostId, selected.id, "hide");
+			expect(await sm.handleSpawn("c-explorer-admission", { ...request, requestId })).toBeNull();
+			expect(mockLocalAgents.at(-1)?.send.mock.calls.length).toBe(sends);
+			dal.deleteHostProfileOverride(hostId, selected.id);
+			const hostOS = resolveHostOs(dal.getHost(hostId)!);
+			dal.updateLaunchProfile(selected.id, {
+				supportedOs: hostOS === "linux" ? "darwin" : "linux",
+			});
+			expect(await sm.handleSpawn("c-explorer-admission", { ...request, requestId })).toBeNull();
+			expect(mockLocalAgents.at(-1)?.send.mock.calls.length).toBe(sends);
+			for (const override of ["pin", "default"] as const) {
+				dal.upsertHostProfileOverride(hostId, selected.id, override);
+				const result = await started(hostId, request);
+				expect(result.launchProfileId).toBe(selected.id);
+				expect(result.spawn).toMatchObject({ shell: "cmd.exe", cwd });
+			}
+		});
+
 		/** The first profile of the host's menu: the ✓ one, what Ctrl+Shift+1 starts. */
 		function firstOfMenu(hostId: string) {
 			const host = dal.getHost(hostId);

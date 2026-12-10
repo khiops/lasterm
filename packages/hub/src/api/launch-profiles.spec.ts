@@ -951,6 +951,40 @@ describe("GET /api/hosts/:id/profiles", () => {
 	});
 });
 
+describe("the local Explorer profile projection", () => {
+	useHubServer();
+
+	it("publishes only the bounded ordered local names and refuses the same host after an SSH edit", async () => {
+		const dal = new MetaDAL(dbs.meta);
+		const host = dal.listLocalHosts()[0];
+		if (!host) throw new Error("local host not found");
+		const profiles = await Promise.all(
+			Array.from({ length: 13 }, (_, index) =>
+				createProfile({
+					name: `Profile ${index}`,
+					sort_order: index,
+					supported_os: "any",
+					env: { EXPLORER_TEST: "launch-only value" },
+				}),
+			),
+		);
+		const last = profiles[12];
+		if (!last) throw new Error("default profile not found");
+		dal.upsertHostProfileOverride(host.id, last.id, "default");
+
+		const url = `/api/hosts/${host.id}/explorer-profiles`;
+		const response = await server.inject({ method: "GET", url });
+		expect(response.statusCode).toBe(200);
+		expect(response.json()).toEqual(
+			[last, ...profiles.slice(0, 11)].map(({ id, name }) => ({ id, name })),
+		);
+
+		dal.updateHost(host.id, { type: "ssh", sshHost: "example.test" });
+		const ssh = await server.inject({ method: "GET", url });
+		expect(ssh.statusCode).toBe(404);
+	});
+});
+
 // ─── PUT/DELETE /api/hosts/:id/profiles/:profileId ────────────────────────────
 
 describe("PUT /api/hosts/:id/profiles/:profileId", () => {

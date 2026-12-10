@@ -631,6 +631,8 @@ export interface UiSpawnMessage {
 	 * false.
 	 */
 	localOnly?: boolean;
+	/** A named choice from Explorer. Require the exact local profile and directory. */
+	explorerProfile?: boolean;
 }
 
 /** Hub → UI: channel spawned successfully */
@@ -1184,6 +1186,11 @@ export interface HostsChangedMessage {
 	scope: "hosts" | "groups" | "both";
 }
 
+/** A confirmed write changed data used by the local Explorer profile menu. */
+export interface LaunchProfilesChangedMessage {
+	type: "LAUNCH_PROFILES_CHANGED";
+}
+
 /** Hub → UI: request a secret from the user during SSH connection */
 export interface AuthPromptMessage {
 	type: "AUTH_PROMPT";
@@ -1420,6 +1427,7 @@ export type HubToUiMessage =
 	| AgentSyncedMessage
 	| ConfigChangedMessage
 	| HostsChangedMessage
+	| LaunchProfilesChangedMessage
 	| TransferAcceptedMessage
 	| TransferProgressMessage
 	| TransferConflictMessage
@@ -1511,6 +1519,7 @@ export type ProtocolMessage =
 	| AgentSyncedMessage
 	| ConfigChangedMessage
 	| HostsChangedMessage
+	| LaunchProfilesChangedMessage
 	| TransferStartMessage
 	| TransferResolveMessage
 	| TransferRetryMessage

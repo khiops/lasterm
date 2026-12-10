@@ -1,6 +1,24 @@
 import type { LocalizedMessage } from "./messages.js";
 
 export const desktopSettingsMessages = {
+	explorerMenu: [
+		"Show ‘Open in lasterm’ in File Explorer",
+		"Afficher « Ouvrir dans lasterm » dans l’Explorateur de fichiers",
+		"Mostrar «Abrir en lasterm» en el Explorador de archivos",
+		"„In lasterm öffnen“ im Datei-Explorer anzeigen",
+		"Mostrar “Abrir no lasterm” no Explorador de Arquivos",
+		"在文件资源管理器中显示“在 lasterm 中打开”",
+		"エクスプローラーに「lasterm で開く」を表示",
+	],
+	explorerSaveFailed: [
+		"Could not save the File Explorer setting: {detail}",
+		"Impossible d’enregistrer le réglage de l’Explorateur de fichiers : {detail}",
+		"No se pudo guardar el ajuste del Explorador de archivos: {detail}",
+		"Die Einstellung für den Datei-Explorer konnte nicht gespeichert werden: {detail}",
+		"Não foi possível salvar a configuração do Explorador de Arquivos: {detail}",
+		"无法保存文件资源管理器设置：{detail}",
+		"エクスプローラーの設定を保存できませんでした：{detail}",
+	],
 	closeBehavior: [
 		"Window Close Behavior",
 		"Fermeture de la fenêtre",

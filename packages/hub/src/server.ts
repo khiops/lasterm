@@ -497,6 +497,17 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			activeSessionManager.setHubKey(options.hubKey);
 		}
 		const metaDal = new MetaDAL(options.dbManager.meta);
+		let profileNoticeQueued = false;
+		const announceProfiles = (): void => {
+			if (profileNoticeQueued) return;
+			profileNoticeQueued = true;
+			queueMicrotask(() => {
+				profileNoticeQueued = false;
+				activeSessionManager.broadcastToAllClients({ type: "LAUNCH_PROFILES_CHANGED" });
+			});
+		};
+		metaDal.launchProfiles.onChanged(announceProfiles);
+		activeSessionManager.onLaunchProfilesChanged(announceProfiles);
 
 		// First-run: ensure the built-in local host exists. It is known by its
 		// type: the user may have renamed it (#658).

@@ -37,6 +37,18 @@ pub fn lexically_acceptable(path: &str) -> bool {
     !(path.contains("${") || path.contains("\\\\"))
 }
 
+pub fn drive_root(path: &str) -> bool {
+    path.len() == 3 && lexically_acceptable(path)
+}
+
+/// Launch profile IDs are Crockford-base32 ULIDs, independent of display names.
+pub fn valid_profile_id(id: &str) -> bool {
+    id.len() == 26
+        && id
+            .bytes()
+            .all(|byte| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&byte.to_ascii_uppercase()))
+}
+
 /// The entry's label for a Windows display language (a LANGID).
 pub fn title_for_language(langid: u16) -> &'static str {
     // See MS-LCID Appendix A for the language and sublanguage identifiers.

@@ -8,6 +8,7 @@ import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import * as tauriCore from "@tauri-apps/api/core";
 import * as tauriEvent from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ExplorerFolder } from "./utils/desktop-open-folder.js";
 import * as tauriRuntime from "./utils/tauri-runtime.js";
 
 vi.mock("./services/ws-client.js", () =>
@@ -33,8 +34,8 @@ vi.mock("@tauri-apps/api/event", { spy: true });
  */
 const desktopFolders = vi.hoisted(() => ({
 	available: false,
-	queue: [] as string[],
-	last: null as { token: string; batch: string[] } | null,
+	queue: [] as ExplorerFolder[],
+	last: null as { token: string; batch: ExplorerFolder[] } | null,
 	takes: [] as string[],
 	hasRejectsOnce: false,
 	takeRejectsOnce: false,
@@ -59,7 +60,7 @@ vi.mock("./utils/desktop-open-folder.js", async (importOriginal) => {
 		takeOpenFolderRequests: async (token: string) => {
 			desktopFolders.takes.push(token);
 			if (desktopFolders.hold !== null) await desktopFolders.hold;
-			let batch: string[];
+			let batch: ExplorerFolder[];
 			if (desktopFolders.last?.token === token) {
 				batch = desktopFolders.last.batch;
 			} else {
@@ -4893,6 +4894,56 @@ describe("folders from File Explorer", () => {
 
 	const selectedTab = () => tabs().find((t) => t.selected)?.label;
 
+	it("publishes hub-confirmed Explorer profiles and reconciles missed changes on reconnect", async () => {
+		const windows = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const invoke = vi.spyOn(tauriCore, "invoke").mockImplementation(async (command: string) => {
+			if (command === "get_explorer_profile_publisher") return 1 as never;
+			if (command === "begin_explorer_profile_refresh") return true as never;
+			return undefined as never;
+		});
+		const slow = held();
+		onTestFinished(() => {
+			slow.release();
+			windows.mockRestore();
+			invoke.mockRestore();
+		});
+		const id = "01ARZ3NDEKTSV4RRFFQ69G5FPA";
+		const path = `GET /api/hosts/${HOST_A}/explorer-profiles`;
+		const publications = () =>
+			invoke.mock.calls
+				.filter(([command]) => command === "publish_explorer_profiles")
+				.map(([, args]) => (args as { profiles: unknown }).profiles);
+		const { hub } = await mountWindow({
+			answers: { [path]: () => Response.json([]) },
+		});
+		await vi.waitFor(() => expect(publications()).toEqual([[]]));
+		hub.answers.set(path, () => Response.json([{ id, name: "Discovered" }]));
+		hub.hear({ type: "LAUNCH_PROFILES_CHANGED" });
+		await vi.waitFor(() => expect(publications()).toEqual([[], [{ id, name: "Discovered" }]]));
+
+		let requested = false;
+		hub.answers.set(path, async () => {
+			requested = true;
+			await slow.promise;
+			return Response.json([{ id, name: "Obsolete" }]);
+		});
+		hub.hear({ type: "LAUNCH_PROFILES_CHANGED" });
+		await vi.waitFor(() => expect(requested).toBe(true));
+		hub.answers.set(path, () => new Response(null, { status: 503 }));
+		hub.hear({ type: "LAUNCH_PROFILES_CHANGED" });
+		await vi.waitFor(() => expect(hub.calls("GET", path.slice(4))).toHaveLength(4));
+		slow.release();
+		await settle();
+		expect(publications()).toEqual([[], [{ id, name: "Discovered" }]]);
+
+		hub.drop();
+		hub.answers.set(path, () => Response.json([{ id, name: "Renamed during disconnect" }]));
+		await hub.reconnect();
+		await vi.waitFor(() =>
+			expect(publications().at(-1)).toEqual([{ id, name: "Renamed during disconnect" }]),
+		);
+	});
+
 	it("opens a folder the desktop was started with in a local tab, instead of the default one", async () => {
 		reset();
 		desktopFolders.queue = [D];
@@ -5579,14 +5630,32 @@ describe("folders from File Explorer", () => {
 		expect(tabs().map((t) => t.label)).not.toContain("T1");
 	});
 
-	it("keeps a folder's directory across a reload, for Retry", async () => {
+	it("keeps Explorer profile and directory pairs across a reload, for Retry", async () => {
 		reset();
 		const { hub } = await mountWindow({ hosts: HOSTS });
 		await settle();
 		hub.answersSpawns = false;
-		desktopFolders.queue = [D];
+		const first = "01ARZ3NDEKTSV4RRFFQ69G5FPA";
+		const second = "01ARZ3NDEKTSV4RRFFQ69G5FPB";
+		const secondDirectory = "C:\\Another folder";
+		desktopFolders.queue = [
+			{ path: D, profileId: first },
+			{ path: secondDirectory, profileId: second },
+		];
 		desktopFolders.listener?.();
-		await vi.waitFor(() => expect(spawns(hub).filter((s) => s.cwd === D)).toHaveLength(1));
+		const expected = [D, secondDirectory].map((cwd, index) => ({
+			type: "SPAWN",
+			hostId: HOST_A,
+			cwd,
+			localOnly: true,
+			explorerProfile: true,
+			launchProfileId: index === 0 ? first : second,
+		}));
+		await vi.waitFor(() =>
+			expect(
+				spawns(hub).filter((spawn) => spawn.cwd === D || spawn.cwd === secondDirectory),
+			).toEqual(expect.arrayContaining(expected)),
+		);
 		await settle();
 		const storage: Record<string, string> = {};
 		for (const key of ["lasterm:layout", PENDING_KEY]) {
@@ -5608,7 +5677,7 @@ describe("folders from File Explorer", () => {
 		});
 		retry.click();
 		await vi.waitFor(() => expect(spawns(next.hub)).toHaveLength(1));
-		expect(spawns(next.hub)[0]).toEqual({ type: "SPAWN", hostId: HOST_A, cwd: D, localOnly: true });
+		expect(expected).toContainEqual(spawns(next.hub)[0]);
 	});
 
 	it("a folder's pending tab does not send its folder to a host that is no longer local", async () => {

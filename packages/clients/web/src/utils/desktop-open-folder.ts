@@ -49,8 +49,10 @@ export function hasOpenFolderRequests(): Promise<boolean> {
 }
 
 /** The folders waiting, removed; the previous call's batch again for its token. */
-export function takeOpenFolderRequests(token: string): Promise<string[]> {
-	return invoke<string[]>("take_open_folder_requests", { token });
+export type ExplorerFolder = string | { path: string; profileId: string };
+
+export function takeOpenFolderRequests(token: string): Promise<ExplorerFolder[]> {
+	return invoke<ExplorerFolder[]>("take_open_folder_requests", { token });
 }
 
 /** Calls `onRequest` each time the desktop says folders wait; resolves to the unsubscribe. */
@@ -91,9 +93,9 @@ export interface FolderOpenerDeps {
 	ready: () => boolean;
 	/** Whether folders wait in the desktop's queue. */
 	waiting: () => Promise<boolean>;
-	take: (token: string) => Promise<string[]>;
+	take: (token: string) => Promise<ExplorerFolder[]>;
 	/** Opens one terminal per folder, or says why not. Synchronous: no reload can come between. */
-	process: (folders: string[]) => void;
+	process: (folders: ExplorerFolder[]) => void;
 	/** Called once, after the first batch is processed, saying whether it held folders. */
 	firstBatch: (nonEmpty: boolean) => void;
 	/** Asks again for what `ready` lacks: the hosts store's protected re-read, the preferences. */
@@ -191,7 +193,7 @@ export function createFolderOpener(deps: FolderOpenerDeps): FolderOpener {
 			token = newToken();
 			storeToken(token);
 		}
-		let folders: string[];
+		let folders: ExplorerFolder[];
 		try {
 			folders = await deps.take(token);
 		} catch (error) {

@@ -6,6 +6,7 @@ mod build_channel;
 mod channel;
 mod display_language;
 mod downloads;
+mod explorer_menu;
 pub mod hub_log;
 mod native_messages;
 mod open_folder;
@@ -163,7 +164,7 @@ fn quit_after_hub_exit(app: tauri::AppHandle) -> Result<(), String> {
 fn take_open_folder_requests(
     token: String,
     queue: tauri::State<'_, open_folder::OpenFolderQueue>,
-) -> Vec<String> {
+) -> Vec<open_folder::FolderRequest> {
     queue.take(&token)
 }
 
@@ -1025,7 +1026,9 @@ fn validate_runtime_dir(path: &Path, metadata: &std::fs::Metadata) -> Result<(),
     Ok(())
 }
 
-fn acquire_desktop_instance(folder: Option<&str>) -> Result<DesktopInstanceStartup, String> {
+fn acquire_desktop_instance(
+    folder: Option<&open_folder::FolderRequest>,
+) -> Result<DesktopInstanceStartup, String> {
     let lock_path = desktop_instance_lock_path()?;
     let endpoint = desktop_raise_endpoint(&lock_path)?;
     if started_by_restart() {
@@ -1039,7 +1042,7 @@ fn acquire_desktop_instance(folder: Option<&str>) -> Result<DesktopInstanceStart
 fn acquire_desktop_instance_with(
     lock_path: &Path,
     endpoint: &DesktopRaiseEndpoint,
-    folder: Option<&str>,
+    folder: Option<&open_folder::FolderRequest>,
 ) -> Result<DesktopInstanceStartup, String> {
     match folder {
         None => acquire_desktop_instance_at(lock_path, endpoint),
@@ -1052,7 +1055,7 @@ fn acquire_desktop_instance_with(
 fn acquire_desktop_instance_for_folder(
     lock_path: &Path,
     endpoint: &DesktopRaiseEndpoint,
-    folder: &str,
+    folder: &open_folder::FolderRequest,
 ) -> Result<DesktopInstanceStartup, String> {
     let try_lock = || {
         ProcessLock::try_acquire(lock_path).map_err(|error| {
@@ -1791,7 +1794,7 @@ fn raise_main_window(app: tauri::AppHandle) -> Result<(), String> {
 
 /// One `\n`-terminated message of at most `limit` bytes; `None` when the
 /// stream ends first or the limit is reached without `\n`. No byte past the
-/// limit is read: the listener reads a request with `INSTANCE_OPEN_MAX_BYTES`,
+/// limit is read: the listener reads a request with `INSTANCE_REQUEST_MAX_BYTES`,
 /// a second start a reply with `INSTANCE_RAISE_MAX_BYTES`.
 fn read_delimited_raise_message<S: Read>(
     stream: &mut S,
@@ -1823,7 +1826,7 @@ where
     Act: FnOnce(open_folder::InstanceRequest) -> bool,
 {
     let Ok(Some(message)) =
-        read_delimited_raise_message(stream, open_folder::INSTANCE_OPEN_MAX_BYTES)
+        read_delimited_raise_message(stream, open_folder::INSTANCE_REQUEST_MAX_BYTES)
     else {
         return;
     };
@@ -1855,7 +1858,7 @@ fn respond_to_instance_request(
         open_folder::InstanceRequest::Open(folder) => {
             let queue = app.state::<open_folder::OpenFolderQueue>();
             open_folder::answer_open(
-                folder.as_deref(),
+                folder,
                 &queue,
                 folder_admission_open,
                 || raise_main_window_on_screen(app.clone()),
@@ -2091,8 +2094,8 @@ fn create_desktop_raise_pipe(name: &str) -> std::io::Result<std::fs::File> {
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
             PIPE_UNLIMITED_INSTANCES,
             // Room for a whole `open-v1` request (#1236).
-            open_folder::INSTANCE_OPEN_MAX_BYTES as u32,
-            open_folder::INSTANCE_OPEN_MAX_BYTES as u32,
+            open_folder::INSTANCE_REQUEST_MAX_BYTES as u32,
+            open_folder::INSTANCE_REQUEST_MAX_BYTES as u32,
             0,
             &attributes,
         )
@@ -7044,12 +7047,12 @@ fn launch_hub(app: &tauri::AppHandle) -> Result<u16, String> {
 /// In dev builds, the hub is already running externally — just show the window.
 fn setup_app(
     app: &mut tauri::App,
-    folder: Option<String>,
+    folder: Option<open_folder::FolderRequest>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // This is deliberately first: no second desktop may spawn a sidecar, initialise
     // a tray, or show a window. The managed guard keeps its non-inheritable handle
     // alive until this desktop process exits.
-    let mut instance = match acquire_desktop_instance(folder.as_deref()) {
+    let mut instance = match acquire_desktop_instance(folder.as_ref()) {
         Ok(DesktopInstanceStartup::Primary(instance)) => instance,
         Ok(DesktopInstanceStartup::Secondary) => {
             // The primary acknowledged after `show()` and `set_focus()` completed.
@@ -7301,8 +7304,14 @@ pub fn run() {
         open_folder::StartupDecision::Normal => None,
         open_folder::StartupDecision::Open(folder) => Some(folder),
         open_folder::StartupDecision::Exit(code) => std::process::exit(code),
+        open_folder::StartupDecision::RefusedExplorerLocation => {
+            #[cfg(windows)]
+            open_folder::show_unavailable_location();
+            std::process::exit(2);
+        }
     };
     tauri::Builder::default()
+        .manage(explorer_menu::ExplorerMenu::default())
         .manage(display_language::DisplayLanguage::load(
             lasterm_config_dir()
                 .ok()
@@ -7340,6 +7349,9 @@ pub fn run() {
             if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
                 webview
                     .state::<display_language::DisplayLanguage>()
+                    .document_started();
+                webview
+                    .state::<explorer_menu::ExplorerMenu>()
                     .document_started();
                 update_uploads(webview.app_handle(), |gate| gate.page_started());
             }
@@ -7386,7 +7398,12 @@ pub fn run() {
                 cancel_hub_download,
                 reveal_downloaded,
                 take_open_folder_requests,
-                has_open_folder_requests
+                has_open_folder_requests,
+                explorer_menu::get_explorer_menu_visible,
+                explorer_menu::set_explorer_menu_visible,
+                explorer_menu::get_explorer_profile_publisher,
+                explorer_menu::begin_explorer_profile_refresh,
+                explorer_menu::publish_explorer_profiles
             ],
         ))
         .on_window_event(|window, event| {
@@ -9891,7 +9908,7 @@ mod tests {
     #[test]
     fn unknown_or_oversized_raise_request_is_rejected_without_action() {
         let mut over_long = open_folder::OPEN_REQUEST_PREFIX.to_vec();
-        over_long.resize(open_folder::INSTANCE_OPEN_MAX_BYTES + 32, b'a');
+        over_long.resize(open_folder::INSTANCE_REQUEST_MAX_BYTES + 32, b'a');
         let mut complete_over_long = open_folder::OPEN_REQUEST_PREFIX.to_vec();
         complete_over_long.resize(open_folder::INSTANCE_OPEN_MAX_BYTES, b'a');
         complete_over_long.push(b'\n');
@@ -9904,7 +9921,7 @@ mod tests {
             let mut stream = BudgetedStream {
                 input: request.clone(),
                 position: 0,
-                budget: open_folder::INSTANCE_OPEN_MAX_BYTES,
+                budget: open_folder::INSTANCE_REQUEST_MAX_BYTES,
                 written: Vec::new(),
             };
             let invoked = Arc::new(AtomicBool::new(false));
@@ -9915,7 +9932,7 @@ mod tests {
             });
             assert!(!invoked.load(Ordering::Relaxed));
             assert!(stream.written.is_empty(), "no reply");
-            assert!(stream.position <= open_folder::INSTANCE_OPEN_MAX_BYTES);
+            assert!(stream.position <= open_folder::INSTANCE_REQUEST_MAX_BYTES);
         }
         // A reply read stops at its own, smaller cap.
         let mut long_reply = BudgetedStream {
@@ -9955,7 +9972,7 @@ mod tests {
         assert_eq!(
             respond(&frame, true),
             (
-                Some(open_folder::InstanceRequest::Open(Some(folder))),
+                Some(open_folder::InstanceRequest::Open(Some(folder.into()))),
                 INSTANCE_RAISE_SUCCESS.to_vec()
             )
         );
@@ -9985,7 +10002,9 @@ mod tests {
         assert_eq!(
             respond(&frame, true),
             (
-                Some(open_folder::InstanceRequest::Open(Some(longest.clone()))),
+                Some(open_folder::InstanceRequest::Open(Some(
+                    longest.clone().into()
+                ))),
                 INSTANCE_RAISE_SUCCESS.to_vec()
             )
         );
@@ -9994,6 +10013,32 @@ mod tests {
         over.push(b'\n');
         assert_eq!(over.len(), 784);
         assert_eq!(respond(&over, true), (None, Vec::new()));
+
+        let path = format!("C:\\{}", "漢".repeat(255));
+        assert_eq!(path.encode_utf16().count(), 258);
+        assert!(lasterm_explorer_command::rule::lexically_acceptable(&path));
+        let profile_id = "01ARZ3NDEKTSV4RRFFQ69G5FPA";
+        let named = format!("open-profile-v1 {profile_id} {path}\n");
+        assert!(named.len() > open_folder::INSTANCE_OPEN_MAX_BYTES);
+        assert_eq!(
+            respond(named.as_bytes(), true),
+            (
+                Some(open_folder::InstanceRequest::Open(Some(
+                    open_folder::FolderRequest::Profile {
+                        path: path.clone(),
+                        profile_id: profile_id.to_string(),
+                    }
+                ))),
+                INSTANCE_RAISE_SUCCESS.to_vec(),
+            )
+        );
+        assert_eq!(
+            respond(format!("open-v1 {path}\n").as_bytes(), true),
+            (
+                Some(open_folder::InstanceRequest::Open(Some(path.into()))),
+                INSTANCE_RAISE_SUCCESS.to_vec(),
+            )
+        );
     }
 
     #[test]
@@ -10110,7 +10155,8 @@ mod tests {
             });
             let folder = dir.display().to_string();
 
-            let result = acquire_desktop_instance_with(&lock_path, &endpoint, Some(&folder));
+            let result =
+                acquire_desktop_instance_with(&lock_path, &endpoint, Some(&folder.clone().into()));
 
             match expected {
                 None => assert!(matches!(result, Ok(DesktopInstanceStartup::Secondary))),
@@ -10118,7 +10164,7 @@ mod tests {
             }
             assert_eq!(
                 *seen.lock().unwrap(),
-                [open_folder::InstanceRequest::Open(Some(folder))]
+                [open_folder::InstanceRequest::Open(Some(folder.into()))]
             );
         }
 

@@ -5,6 +5,17 @@ import { restoreAgentDefaultProfile } from "../session/shell-profile-seed.js";
 import type { MetaDAL } from "../storage/meta.js";
 
 export function registerHostProfileRoutes(server: FastifyInstance, metaDal: MetaDAL): void {
+	server.get<{ Params: { id: string } }>("/api/hosts/:id/explorer-profiles", (request, reply) => {
+		reply.header("Cache-Control", "no-store");
+		const host = metaDal.getHost(request.params.id);
+		if (host?.type !== "local") {
+			return reply
+				.code(404)
+				.send({ error: { code: "NOT_FOUND", message: "Local host not found" } });
+		}
+		return metaDal.launchProfiles.listExplorerProfiles(host.id, resolveHostOs(host));
+	});
+
 	// GET /api/hosts/:id/profiles — filtered launch profiles for this host
 	server.get<{ Params: { id: string }; Querystring: { os?: string } }>(
 		"/api/hosts/:id/profiles",

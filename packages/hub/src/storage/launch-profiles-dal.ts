@@ -50,6 +50,19 @@ interface HostLaunchProfileRow {
 	set_by_user: number;
 }
 
+// Shared by the host menu and the indexed admission of a named Explorer choice.
+const HOST_PROFILE_SELECTION = `FROM launch_profiles p
+	LEFT JOIN host_launch_profiles hlp ON p.id = hlp.profile_id AND hlp.host_id = ?
+	WHERE (
+		hlp.override_type IN ('pin', 'default')
+		OR (p.supported_os IN ('any', ?) AND (hlp.override_type IS NULL OR hlp.override_type != 'hide'))
+	)`;
+
+const HOST_PROFILE_ORDER = `ORDER BY
+	CASE WHEN hlp.override_type = 'default' THEN 0 ELSE 1 END,
+	COALESCE(hlp.sort_order, p.sort_order),
+	p.name`;
+
 // ─── Row mapper ──────────────────────────────────────────────────────────────
 
 function rowToLaunchProfile(row: LaunchProfileRow): LaunchProfile {
@@ -122,6 +135,12 @@ export type HostMenuProfile = LaunchProfile & {
 // ─── LaunchProfilesDAL ───────────────────────────────────────────────────────
 
 export class LaunchProfilesDAL {
+	private changed?: () => void;
+
+	onChanged(listener: () => void): void {
+		this.changed = listener;
+	}
+
 	constructor(private db: Database) {}
 
 	// ─── Launch Profiles ─────────────────────────────────────────────────────
@@ -158,7 +177,9 @@ export class LaunchProfilesDAL {
 				input.reportDirectory ? 1 : 0,
 			);
 
-		return this.getLaunchProfile(id) as LaunchProfile;
+		const profile = this.getLaunchProfile(id) as LaunchProfile;
+		this.changed?.();
+		return profile;
 	}
 
 	getLaunchProfile(id: string): LaunchProfile | undefined {
@@ -246,11 +267,13 @@ export class LaunchProfilesDAL {
 			.prepare(`UPDATE launch_profiles SET ${setClauses.join(", ")} WHERE id = ?`)
 			.run(...values);
 
+		if ("name" in updates || "supportedOs" in updates || "sortOrder" in updates) this.changed?.();
 		return this.getLaunchProfile(id);
 	}
 
 	deleteLaunchProfile(id: string): boolean {
 		const result = this.db.prepare("DELETE FROM launch_profiles WHERE id = ?").run(id);
+		if (result.changes > 0) this.changed?.();
 		return result.changes > 0;
 	}
 
@@ -264,6 +287,7 @@ export class LaunchProfilesDAL {
 			}
 		});
 		txn();
+		if (ids.length > 0) this.changed?.();
 	}
 
 	/**
@@ -275,20 +299,7 @@ export class LaunchProfilesDAL {
 			.prepare(
 				`SELECT p.*, hlp.override_type, hlp.set_by_user,
 				        COALESCE(hlp.sort_order, p.sort_order) AS effective_sort
-				 FROM launch_profiles p
-				 LEFT JOIN host_launch_profiles hlp
-				     ON p.id = hlp.profile_id AND hlp.host_id = ?
-				 WHERE
-				     hlp.override_type = 'pin'
-				     OR hlp.override_type = 'default'
-				     OR (
-				         p.supported_os IN ('any', ?)
-				         AND (hlp.override_type IS NULL OR hlp.override_type != 'hide')
-				     )
-				 ORDER BY
-				     CASE WHEN hlp.override_type = 'default' THEN 0 ELSE 1 END,
-				     effective_sort,
-				     p.name`,
+				 ${HOST_PROFILE_SELECTION} ${HOST_PROFILE_ORDER}`,
 			)
 			.all(hostId, hostOs) as Array<
 			LaunchProfileRow & {
@@ -310,6 +321,19 @@ export class LaunchProfilesDAL {
 			}
 			return result;
 		});
+	}
+
+	findHostMenuProfile(hostId: string, hostOs: string, id: string): LaunchProfile | undefined {
+		const row = this.db
+			.prepare(`SELECT p.* ${HOST_PROFILE_SELECTION} AND p.id = ?`)
+			.get(hostId, hostOs, id) as LaunchProfileRow | undefined;
+		return row === undefined ? undefined : rowToLaunchProfile(row);
+	}
+
+	listExplorerProfiles(hostId: string, hostOs: string): Pick<LaunchProfile, "id" | "name">[] {
+		return this.db
+			.prepare(`SELECT p.id, p.name ${HOST_PROFILE_SELECTION} ${HOST_PROFILE_ORDER} LIMIT 12`)
+			.all(hostId, hostOs) as Pick<LaunchProfile, "id" | "name">[];
 	}
 
 	/**
@@ -347,12 +371,14 @@ export class LaunchProfilesDAL {
 				.run(hostId, profileId, overrideType, sortOrder ?? null, setByUser ? 1 : 0);
 		});
 		txn();
+		this.changed?.();
 	}
 
 	deleteHostProfileOverride(hostId: string, profileId: string): boolean {
 		const result = this.db
 			.prepare("DELETE FROM host_launch_profiles WHERE host_id = ? AND profile_id = ?")
 			.run(hostId, profileId);
+		if (result.changes > 0) this.changed?.();
 		return result.changes > 0;
 	}
 

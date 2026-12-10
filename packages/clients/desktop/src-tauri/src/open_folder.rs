@@ -18,11 +18,17 @@ use std::time::{Duration, Instant};
 
 /// The request a second start sends for a folder.
 pub(crate) const OPEN_REQUEST_PREFIX: &[u8] = b"open-v1 ";
+const PROFILE_REQUEST_PREFIX: &[u8] = b"open-profile-v1 ";
 
 /// The longest `open-v1` request: the prefix, a folder of at most
 /// `MAX_FOLDER_UNITS` UTF-16 units (3 UTF-8 bytes each at most) and `\n`.
 pub(crate) const INSTANCE_OPEN_MAX_BYTES: usize =
     OPEN_REQUEST_PREFIX.len() + 3 * lasterm_explorer_command::rule::MAX_FOLDER_UNITS + 1;
+pub(crate) const INSTANCE_REQUEST_MAX_BYTES: usize = PROFILE_REQUEST_PREFIX.len()
+    + 26
+    + 1
+    + 3 * lasterm_explorer_command::rule::MAX_FOLDER_UNITS
+    + 1;
 
 /// How long a second start with a folder keeps trying to deliver it: the
 /// hub's 15 s to start (a primary publishes its endpoint once it is up) and a
@@ -86,17 +92,41 @@ pub(crate) fn open_folder_argument(args: &[OsString]) -> FolderArgument {
 pub(crate) enum StartupDecision {
     Normal,
     /// A valid folder: open it, here or in the running instance.
-    Open(String),
+    Open(FolderRequest),
     /// A refused `--open-folder`: leave with this code before anything starts.
     Exit(i32),
+    RefusedExplorerLocation,
+}
+
+#[cfg(windows)]
+pub(crate) fn show_unavailable_location() {
+    lasterm_explorer_command::menu::show_unavailable_location();
 }
 
 pub(crate) fn startup_decision(args: &[OsString]) -> StartupDecision {
+    let flag = args.get(1).and_then(|value| value.to_str());
+    if matches!(flag, Some("--open-drive" | "--open-folder-profile")) {
+        let drive = flag == Some("--open-drive");
+        let request = match args {
+            [_, _, path] if drive => validate_open_folder(path)
+                .filter(|path| lasterm_explorer_command::rule::drive_root(path))
+                .map(FolderRequest::Default),
+            [_, _, path, id] => validate_open_folder(path)
+                .filter(|path| !drive || lasterm_explorer_command::rule::drive_root(path))
+                .zip(id.to_str())
+                .and_then(|(path, profile_id)| FolderRequest::named(path, profile_id)),
+            _ => None,
+        };
+        return request.map_or(
+            StartupDecision::RefusedExplorerLocation,
+            StartupDecision::Open,
+        );
+    }
     match open_folder_argument(args) {
         FolderArgument::None => StartupDecision::Normal,
         FolderArgument::Invalid => StartupDecision::Exit(2),
         FolderArgument::Open(path) => match validate_open_folder(&path) {
-            Some(path) => StartupDecision::Open(path),
+            Some(path) => StartupDecision::Open(FolderRequest::Default(path)),
             None => StartupDecision::Exit(2),
         },
     }
@@ -123,12 +153,51 @@ pub(crate) fn validate_open_folder(value: &OsStr) -> Option<String> {
     metadata.is_dir().then(|| path.to_string())
 }
 
+/// Keep the legacy string payload for callers that ask for the default profile.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum FolderRequest {
+    Default(String),
+    Profile {
+        path: String,
+        #[serde(rename = "profileId")]
+        profile_id: String,
+    },
+}
+
+impl FolderRequest {
+    fn named(path: String, profile_id: &str) -> Option<Self> {
+        lasterm_explorer_command::rule::valid_profile_id(profile_id).then(|| Self::Profile {
+            path,
+            profile_id: profile_id.to_string(),
+        })
+    }
+
+    fn path(&self) -> &str {
+        match self {
+            Self::Default(path) | Self::Profile { path, .. } => path,
+        }
+    }
+}
+
+impl From<String> for FolderRequest {
+    fn from(path: String) -> Self {
+        Self::Default(path)
+    }
+}
+
+impl From<&str> for FolderRequest {
+    fn from(path: &str) -> Self {
+        Self::Default(path.to_string())
+    }
+}
+
 /// A request read from the raise endpoint.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InstanceRequest {
     Raise,
-    /// `open-v1 <path>`; `None` when the body is not UTF-8.
-    Open(Option<String>),
+    /// `None` when the recognised folder frame has an invalid body.
+    Open(Option<FolderRequest>),
 }
 
 /// The request in `message` (with its `\n`), or `None` for anything else,
@@ -137,10 +206,26 @@ pub(crate) fn parse_instance_request(message: &[u8], raise: &[u8]) -> Option<Ins
     if message == raise {
         return Some(InstanceRequest::Raise);
     }
+    if let Some(body) = message.strip_prefix(OPEN_REQUEST_PREFIX) {
+        if message.len() > INSTANCE_OPEN_MAX_BYTES {
+            return None;
+        }
+        let body = body.strip_suffix(b"\n")?;
+        return Some(InstanceRequest::Open(
+            std::str::from_utf8(body).ok().map(FolderRequest::from),
+        ));
+    }
+    if message.len() > INSTANCE_REQUEST_MAX_BYTES {
+        return None;
+    }
     let body = message
-        .strip_prefix(OPEN_REQUEST_PREFIX)?
+        .strip_prefix(PROFILE_REQUEST_PREFIX)?
         .strip_suffix(b"\n")?;
-    Some(InstanceRequest::Open(String::from_utf8(body.to_vec()).ok()))
+    let request = std::str::from_utf8(body)
+        .ok()
+        .and_then(|body| body.split_once(' '))
+        .and_then(|(id, path)| FolderRequest::named(path.to_string(), id));
+    Some(InstanceRequest::Open(request))
 }
 
 /// The folders the primary holds for its page, and the last batch it handed
@@ -153,9 +238,9 @@ pub(crate) struct OpenFolderQueue {
 
 #[derive(Default)]
 struct QueueState {
-    entries: VecDeque<String>,
+    entries: VecDeque<FolderRequest>,
     reserved: usize,
-    last: Option<(String, Vec<String>)>,
+    last: Option<(String, Vec<FolderRequest>)>,
     reemitting: bool,
 }
 
@@ -164,7 +249,7 @@ struct QueueState {
 pub(crate) struct Reservation(());
 
 impl OpenFolderQueue {
-    pub(crate) fn with_initial(folder: Option<String>) -> Self {
+    pub(crate) fn with_initial(folder: Option<FolderRequest>) -> Self {
         let queue = Self::default();
         if let Some(folder) = folder {
             queue.lock().entries.push_back(folder);
@@ -197,7 +282,7 @@ impl OpenFolderQueue {
     pub(crate) fn commit(
         &self,
         _reservation: Reservation,
-        folder: String,
+        folder: impl Into<FolderRequest>,
         admission_open: impl FnOnce() -> bool,
     ) -> bool {
         let mut state = self.lock();
@@ -205,20 +290,20 @@ impl OpenFolderQueue {
         if !admission_open() {
             return false;
         }
-        state.entries.push_back(folder);
+        state.entries.push_back(folder.into());
         true
     }
 
     /// Every folder held, in order, removed; or, for the token of the previous
     /// call, that call's batch again, with nothing removed.
-    pub(crate) fn take(&self, token: &str) -> Vec<String> {
+    pub(crate) fn take(&self, token: &str) -> Vec<FolderRequest> {
         let mut state = self.lock();
         if let Some((last_token, batch)) = &state.last {
             if last_token == token {
                 return batch.clone();
             }
         }
-        let batch: Vec<String> = state.entries.drain(..).collect();
+        let batch: Vec<FolderRequest> = state.entries.drain(..).collect();
         state.last = Some((token.to_string(), batch.clone()));
         batch
     }
@@ -282,15 +367,16 @@ pub(crate) fn reemit_while_queued(
 /// leave the window visible and not minimized; then the folder enters the
 /// queue if admission is still open, and the page is told.
 pub(crate) fn accept_open_folder(
-    folder: &str,
+    folder: impl Into<FolderRequest>,
     queue: &OpenFolderQueue,
     admission_open: impl Fn() -> bool,
     raise_on_screen: impl FnOnce() -> Result<(), String>,
     told: impl FnOnce(),
 ) -> bool {
-    let Some(folder) = validate_open_folder(OsStr::new(folder)) else {
+    let folder = folder.into();
+    if validate_open_folder(OsStr::new(folder.path())).is_none() {
         return false;
-    };
+    }
     let Some(reservation) = queue.reserve(&admission_open) else {
         return false;
     };
@@ -309,7 +395,7 @@ pub(crate) fn accept_open_folder(
 /// The primary's answer to `open-v1`, its body decoded or not: a body that is
 /// not UTF-8 is refused without any action.
 pub(crate) fn answer_open(
-    folder: Option<&str>,
+    folder: Option<FolderRequest>,
     queue: &OpenFolderQueue,
     admission_open: impl Fn() -> bool,
     raise_on_screen: impl FnOnce() -> Result<(), String>,
@@ -369,6 +455,21 @@ pub(crate) fn open_request(folder: &str) -> Vec<u8> {
     frame.extend_from_slice(folder.as_bytes());
     frame.push(b'\n');
     frame
+}
+
+#[cfg(any(windows, test))]
+fn folder_frame(folder: &FolderRequest) -> Vec<u8> {
+    match folder {
+        FolderRequest::Default(path) => open_request(path),
+        FolderRequest::Profile { path, profile_id } => {
+            let mut frame = PROFILE_REQUEST_PREFIX.to_vec();
+            frame.extend_from_slice(profile_id.as_bytes());
+            frame.push(b' ');
+            frame.extend_from_slice(path.as_bytes());
+            frame.push(b'\n');
+            frame
+        }
+    }
 }
 
 /// Sends `frame` once the endpoint's server is known to be this user's: the
@@ -610,7 +711,11 @@ pub(crate) fn verify_pipe_server_runs_as(
 /// at most `wait`, connect at identification level, require the server to run
 /// as this user, then send.
 #[cfg(windows)]
-pub(crate) fn send_open_request(pipe_name: &str, folder: &str, wait: Duration) -> OpenOutcome {
+pub(crate) fn send_open_request(
+    pipe_name: &str,
+    folder: &FolderRequest,
+    wait: Duration,
+) -> OpenOutcome {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
@@ -652,7 +757,7 @@ pub(crate) fn send_open_request(pipe_name: &str, folder: &str, wait: Duration) -
     deliver_open(
         || checked,
         &mut stream,
-        &open_request(folder),
+        &folder_frame(folder),
         Instant::now,
         crate::INSTANCE_RAISE_SUCCESS,
         crate::INSTANCE_RAISE_FAILURE,
@@ -662,7 +767,11 @@ pub(crate) fn send_open_request(pipe_name: &str, folder: &str, wait: Duration) -
 /// Off Windows no folder is ever accepted (`validate_open_folder`), so no
 /// second start sends one.
 #[cfg(not(windows))]
-pub(crate) fn send_open_request(_endpoint: &str, _folder: &str, _wait: Duration) -> OpenOutcome {
+pub(crate) fn send_open_request(
+    _endpoint: &str,
+    _folder: &FolderRequest,
+    _wait: Duration,
+) -> OpenOutcome {
     OpenOutcome::NotDelivered
 }
 
@@ -809,7 +918,7 @@ mod tests {
         let root = scratch("decision");
         let valid = root.display().to_string();
         let expected_valid = if cfg!(windows) {
-            StartupDecision::Open(valid.clone())
+            StartupDecision::Open(valid.clone().into())
         } else {
             StartupDecision::Exit(2)
         };
@@ -836,14 +945,35 @@ mod tests {
             let slot = queue.reserve(|| true).unwrap();
             assert!(queue.commit(slot, folder.to_string(), || true));
         }
-        assert_eq!(queue.take("t1"), ["A", "B", "C"]);
+        assert_eq!(queue.take("t1"), ["A", "B", "C"].map(FolderRequest::from));
         let slot = queue.reserve(|| true).unwrap();
         assert!(queue.commit(slot, "D".to_string(), || true));
-        assert_eq!(queue.take("t1"), ["A", "B", "C"]);
+        assert_eq!(queue.take("t1"), ["A", "B", "C"].map(FolderRequest::from));
         assert!(queue.has());
-        assert_eq!(queue.take("t2"), ["D"]);
+        assert_eq!(queue.take("t2"), ["D"].map(FolderRequest::from));
         assert!(queue.take("t3").is_empty());
         assert!(!queue.has());
+    }
+
+    #[test]
+    fn a_named_folder_preserves_both_fields_through_frame_and_queue_replay() {
+        let queue = OpenFolderQueue::default();
+        let first = FolderRequest::named("C:\\one".into(), "01ARZ3NDEKTSV4RRFFQ69G5FPA").unwrap();
+        let second = FolderRequest::named("D:\\two".into(), "01ARZ3NDEKTSV4RRFFQ69G5FPB").unwrap();
+        for expected in [first.clone(), second.clone()] {
+            let frame = folder_frame(&expected);
+            let Some(InstanceRequest::Open(Some(request))) =
+                parse_instance_request(&frame, b"raise-v1\n")
+            else {
+                panic!("named frame refused");
+            };
+            assert_eq!(request, expected);
+            let slot = queue.reserve(|| true).unwrap();
+            assert!(queue.commit(slot, request, || true));
+        }
+        assert_eq!(queue.take("one"), [first.clone(), second.clone()]);
+        assert_eq!(queue.take("one"), [first, second]);
+        assert!(queue.take("two").is_empty());
     }
 
     #[test]
@@ -854,7 +984,7 @@ mod tests {
             assert!(queue.commit(slot, format!("F{index}"), || true));
         }
         assert!(queue.reserve(|| true).is_none());
-        let expected: Vec<String> = (0..CAPACITY).map(|i| format!("F{i}")).collect();
+        let expected: Vec<FolderRequest> = (0..CAPACITY).map(|i| format!("F{i}").into()).collect();
         assert_eq!(queue.take("t"), expected);
     }
 
@@ -875,7 +1005,7 @@ mod tests {
         let queue = OpenFolderQueue::default();
         let effects = Effects::default();
         let accepted = accept_open_folder(
-            &folder,
+            folder.as_str(),
             &queue,
             || true,
             || {
@@ -893,7 +1023,7 @@ mod tests {
         assert!(effects.raised.load(Ordering::SeqCst));
         assert!(effects.told.load(Ordering::SeqCst));
         assert_eq!(effects.queued_when_told.load(Ordering::SeqCst), 1);
-        assert_eq!(queue.take("t"), [folder]);
+        assert_eq!(queue.take("t"), [FolderRequest::from(folder)]);
     }
 
     #[cfg(windows)]
@@ -904,7 +1034,7 @@ mod tests {
         let queue = OpenFolderQueue::default();
         let told = AtomicBool::new(false);
         let accepted = accept_open_folder(
-            &folder,
+            folder.as_str(),
             &queue,
             || true,
             || Err("the window stays minimized".to_string()),
@@ -929,7 +1059,7 @@ mod tests {
 
         // Admission closed before: no raise, nothing queued.
         assert!(!accept_open_folder(
-            &folder,
+            folder.as_str(),
             &queue,
             || false,
             || {
@@ -944,7 +1074,7 @@ mod tests {
         // Admission closing during the raise (a quit decided meanwhile).
         let open = AtomicBool::new(true);
         assert!(!accept_open_folder(
-            &folder,
+            folder.as_str(),
             &queue,
             || open.load(Ordering::SeqCst),
             || {
@@ -957,7 +1087,7 @@ mod tests {
 
         // Open again (a quit abandoned): queued.
         assert!(accept_open_folder(
-            &folder,
+            folder.as_str(),
             &queue,
             || true,
             || Ok(()),
@@ -972,7 +1102,7 @@ mod tests {
         let queue = OpenFolderQueue::default();
         let missing = root.join("missing").display().to_string();
         assert!(!accept_open_folder(
-            &missing,
+            missing.as_str(),
             &queue,
             || true,
             || panic!("raised"),
@@ -992,7 +1122,7 @@ mod tests {
 
     #[test]
     fn a_folder_accepted_tells_the_page_and_starts_one_loop() {
-        let queue = OpenFolderQueue::with_initial(Some("D".to_string()));
+        let queue = OpenFolderQueue::with_initial(Some("D".into()));
         let emitted = Cell::new(0u32);
         let loops = Cell::new(0u32);
         tell_folders_wait(
@@ -1012,7 +1142,7 @@ mod tests {
 
     #[test]
     fn the_open_folder_event_repeats_while_the_queue_holds_an_entry() {
-        let queue = OpenFolderQueue::with_initial(Some("D".to_string()));
+        let queue = OpenFolderQueue::with_initial(Some("D".into()));
         let emitted = Cell::new(0u32);
         let slept = Cell::new(0u32);
         assert!(queue.start_reemitting());
@@ -1437,7 +1567,7 @@ mod tests {
         );
         assert_eq!(
             parse_instance_request(b"open-v1 C:\\x\n", raise),
-            Some(InstanceRequest::Open(Some("C:\\x".to_string())))
+            Some(InstanceRequest::Open(Some("C:\\x".into())))
         );
         assert_eq!(
             parse_instance_request(b"open-v1 \xff\n", raise),

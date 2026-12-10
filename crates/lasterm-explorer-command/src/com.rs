@@ -5,13 +5,14 @@ use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_NOTIMPL, E_POINTER, HMODULE,
-    S_FALSE,
+    S_FALSE, S_OK,
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
     CoTaskMemFree, IBindCtx, IClassFactory, IClassFactory_Impl, IServiceProvider,
 };
@@ -22,18 +23,21 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl};
 use windows::Win32::System::SystemServices::SFGAO_FLAGS;
 use windows::Win32::UI::Shell::{
-    IEnumExplorerCommand, IExplorerCommand, IExplorerCommand_Impl, IFolderView, IShellItem,
-    IShellItemArray, SHStrDupW, ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH,
+    IEnumExplorerCommand, IEnumExplorerCommand_Impl, IExplorerCommand, IExplorerCommand_Impl,
+    IFolderView, IShellItem, IShellItemArray, SHStrDupW, ECF_DEFAULT, ECF_HASSUBCOMMANDS,
+    ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH,
 };
 use windows_core::{implement, Interface, Ref, BOOL, GUID, HRESULT, HSTRING, PWSTR};
 
+use crate::menu::{show_unavailable_location, ExplorerProfile, MenuState};
 use crate::rule::{
-    offers_location, title_for_language, SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_STREAM,
+    drive_root, offers_location, title_for_language, SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_STREAM,
 };
 use crate::DESKTOP_EXE;
 
 /// The class's CLSID; `CLSID_TEXT` is what the manifest writes.
 const CLSID: GUID = GUID::from_u128(0x990fe47e_094a_4386_8446_81c6b0d971ca);
+const DRIVE_CLSID: GUID = GUID::from_u128(0xe808944c_b607_4c80_a831_8bd31fa9d91b);
 
 /// `DETACHED_PROCESS`: the desktop takes no console from the surrogate.
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -70,25 +74,51 @@ fn shell_string(text: &str) -> windows_core::Result<PWSTR> {
 
 /// The command for `path`: the package's desktop, with the folder as one
 /// argument, started in the package's directory, its stdio closed.
-pub(crate) fn desktop_command(directory: &std::path::Path, path: &str) -> Command {
+fn desktop_command(
+    directory: &std::path::Path,
+    path: &str,
+    drive: bool,
+    profile: Option<&ExplorerProfile>,
+) -> Command {
     let mut command = Command::new(directory.join(DESKTOP_EXE));
     command
-        .arg("--open-folder")
+        .arg(match (drive, profile.is_some()) {
+            (true, _) => "--open-drive",
+            (false, true) => "--open-folder-profile",
+            (false, false) => "--open-folder",
+        })
         .arg(path)
         .current_dir(directory)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(DETACHED_PROCESS);
+    if let Some(profile) = profile {
+        command.arg(&profile.id);
+    }
     command
 }
 
 #[implement(IExplorerCommand, IObjectWithSite)]
 struct OpenInLasterm {
-    site: Mutex<Option<windows_core::IUnknown>>,
+    drive: bool,
+    site: Arc<Mutex<Option<windows_core::IUnknown>>>,
+    profile: Option<ExplorerProfile>,
+    snapshot: Mutex<Option<Vec<ExplorerProfile>>>,
 }
 
 impl OpenInLasterm {
+    fn profiles(&self) -> windows_core::Result<Vec<ExplorerProfile>> {
+        if self.profile.is_some() {
+            return Ok(Vec::new());
+        }
+        let mut snapshot = self
+            .snapshot
+            .lock()
+            .map_err(|_| windows_core::Error::from(E_FAIL))?;
+        Ok(snapshot.get_or_insert_with(read_profiles).clone())
+    }
+
     /// The item the entry acts on: the first of a non-null, non-empty
     /// selection; else the folder the view shows (a background click); else
     /// none. A selection whose count cannot be read is none: the view's folder
@@ -102,6 +132,9 @@ impl OpenInLasterm {
                 Err(_) => return None,
             }
         }
+        if self.drive {
+            return None;
+        }
         let site = self.site.lock().ok()?.clone()?;
         let provider: IServiceProvider = site.cast().ok()?;
         // SID_SFolderView is IID_IFolderView (shlguid.h).
@@ -111,7 +144,7 @@ impl OpenInLasterm {
     }
 
     /// The folder's path when the entry is offered for `item`.
-    fn offered_path(item: &IShellItem) -> Option<String> {
+    fn offered_path(&self, item: &IShellItem) -> Option<String> {
         let mask = SFGAO_FLAGS(SFGAO_FILESYSTEM | SFGAO_FOLDER | SFGAO_STREAM);
         // SAFETY: plain COM calls on a live item; the name is freed below.
         let attributes = unsafe { item.GetAttributes(mask) }.ok()?;
@@ -121,12 +154,34 @@ impl OpenInLasterm {
         if !offers_location(&wide, attributes.0) {
             return None;
         }
-        String::from_utf16(&wide).ok()
+        let path = String::from_utf16(&wide).ok()?;
+        if self.drive
+            && !offers_drive(&path, |root| {
+                // SAFETY: the HSTRING is live and null-terminated.
+                unsafe { GetDriveTypeW(&HSTRING::from(root)) }
+            })
+        {
+            return None;
+        }
+        Some(path)
     }
+}
+
+fn read_profiles() -> Vec<ExplorerProfile> {
+    MenuState::installed().map_or_else(Vec::new, |state| state.profiles())
+}
+
+fn offers_drive(path: &str, drive_type: impl FnOnce(&str) -> u32) -> bool {
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+    drive_root(path) && matches!(drive_type(path), DRIVE_FIXED | DRIVE_REMOVABLE)
 }
 
 impl IExplorerCommand_Impl for OpenInLasterm_Impl {
     fn GetTitle(&self, _items: Ref<IShellItemArray>) -> windows_core::Result<PWSTR> {
+        if let Some(profile) = &self.profile {
+            return shell_string(&profile.name.replace('&', "&&"));
+        }
         // SAFETY: plain call.
         shell_string(title_for_language(unsafe { GetUserDefaultUILanguage() }))
     }
@@ -141,7 +196,10 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
     }
 
     fn GetCanonicalName(&self) -> windows_core::Result<GUID> {
-        Ok(CLSID)
+        if self.profile.is_some() {
+            return Err(E_NOTIMPL.into());
+        }
+        Ok(if self.drive { DRIVE_CLSID } else { CLSID })
     }
 
     fn GetState(
@@ -149,10 +207,12 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
         items: Ref<IShellItemArray>,
         _ok_to_be_slow: BOOL,
     ) -> windows_core::Result<u32> {
-        let offered = self
-            .location(items.as_ref())
-            .and_then(|item| OpenInLasterm::offered_path(&item))
-            .is_some();
+        let visible = MenuState::installed().is_none_or(|menu| menu.visible());
+        let offered = visible
+            && self
+                .location(items.as_ref())
+                .and_then(|item| self.offered_path(&item))
+                .is_some();
         Ok(if offered {
             ECS_ENABLED.0 as u32
         } else {
@@ -167,12 +227,18 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
     ) -> windows_core::Result<()> {
         let Some(path) = self
             .location(items.as_ref())
-            .and_then(|item| OpenInLasterm::offered_path(&item))
+            .and_then(|item| self.offered_path(&item))
         else {
+            if self.drive {
+                show_unavailable_location();
+            }
             return Ok(());
         };
+        if !self.profiles()?.is_empty() {
+            return Ok(());
+        }
         let directory = module_directory().ok_or_else(|| windows_core::Error::from(E_FAIL))?;
-        match desktop_command(&directory, &path).spawn() {
+        match desktop_command(&directory, &path, self.drive, self.profile.as_ref()).spawn() {
             // Not waited for: the desktop runs for as long as its user keeps it.
             Ok(_child) => Ok(()),
             Err(error) => Err(match error.raw_os_error() {
@@ -183,11 +249,36 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
     }
 
     fn GetFlags(&self) -> windows_core::Result<u32> {
-        Ok(ECF_DEFAULT.0 as u32)
+        Ok(if self.profiles()?.is_empty() {
+            ECF_DEFAULT
+        } else {
+            ECF_HASSUBCOMMANDS
+        }
+        .0 as u32)
     }
 
     fn EnumSubCommands(&self) -> windows_core::Result<IEnumExplorerCommand> {
-        Err(E_NOTIMPL.into())
+        let profiles = self.profiles()?;
+        if profiles.is_empty() {
+            return Err(E_NOTIMPL.into());
+        }
+        let commands = profiles
+            .into_iter()
+            .map(|profile| {
+                OpenInLasterm {
+                    drive: self.drive,
+                    site: self.site.clone(),
+                    profile: Some(profile),
+                    snapshot: Mutex::new(None),
+                }
+                .into()
+            })
+            .collect();
+        Ok(CommandList {
+            commands,
+            position: Mutex::new(0),
+        }
+        .into())
     }
 }
 
@@ -197,6 +288,10 @@ impl IObjectWithSite_Impl for OpenInLasterm_Impl {
             .site
             .lock()
             .map_err(|_| windows_core::Error::from(E_FAIL))? = site.cloned();
+        *self
+            .snapshot
+            .lock()
+            .map_err(|_| windows_core::Error::from(E_FAIL))? = None;
         Ok(())
     }
 
@@ -219,8 +314,85 @@ impl IObjectWithSite_Impl for OpenInLasterm_Impl {
     }
 }
 
+#[implement(IEnumExplorerCommand)]
+struct CommandList {
+    commands: Arc<[IExplorerCommand]>,
+    position: Mutex<usize>,
+}
+
+impl IEnumExplorerCommand_Impl for CommandList_Impl {
+    fn Next(
+        &self,
+        count: u32,
+        result: *mut Option<IExplorerCommand>,
+        fetched: *mut u32,
+    ) -> HRESULT {
+        if count != 0 && result.is_null() {
+            return E_POINTER;
+        }
+        let Ok(mut position) = self.position.lock() else {
+            return E_FAIL;
+        };
+        let available = (count as usize).min(self.commands.len() - *position);
+        for offset in 0..available {
+            // SAFETY: COM supplies writable storage for count pointers. Write does not read it.
+            unsafe {
+                result
+                    .add(offset)
+                    .write(Some(self.commands[*position + offset].clone()))
+            };
+        }
+        *position += available;
+        if !fetched.is_null() {
+            // SAFETY: COM supplies either null or writable storage for one count.
+            unsafe { fetched.write(available as u32) };
+        }
+        if available == count as usize {
+            S_OK
+        } else {
+            S_FALSE
+        }
+    }
+
+    fn Skip(&self, count: u32) -> windows_core::Result<()> {
+        let mut position = self
+            .position
+            .lock()
+            .map_err(|_| windows_core::Error::from(E_FAIL))?;
+        let skipped = (count as usize).min(self.commands.len() - *position);
+        *position += skipped;
+        if skipped == count as usize {
+            Ok(())
+        } else {
+            Err(S_FALSE.into())
+        }
+    }
+
+    fn Reset(&self) -> windows_core::Result<()> {
+        *self
+            .position
+            .lock()
+            .map_err(|_| windows_core::Error::from(E_FAIL))? = 0;
+        Ok(())
+    }
+
+    fn Clone(&self) -> windows_core::Result<IEnumExplorerCommand> {
+        let position = *self
+            .position
+            .lock()
+            .map_err(|_| windows_core::Error::from(E_FAIL))?;
+        Ok(CommandList {
+            commands: self.commands.clone(),
+            position: Mutex::new(position),
+        }
+        .into())
+    }
+}
+
 #[implement(IClassFactory)]
-struct Factory;
+struct Factory {
+    drive: bool,
+}
 
 impl IClassFactory_Impl for Factory_Impl {
     fn CreateInstance(
@@ -238,7 +410,10 @@ impl IClassFactory_Impl for Factory_Impl {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
         let command: IExplorerCommand = OpenInLasterm {
-            site: Mutex::new(None),
+            drive: self.drive,
+            site: Arc::new(Mutex::new(None)),
+            profile: None,
+            snapshot: Mutex::new(None),
         }
         .into();
         // SAFETY: riid and object come from the caller, as QueryInterface's.
@@ -268,10 +443,13 @@ pub unsafe extern "system" fn DllGetClassObject(
     // SAFETY: checked non-null above; COM's contract for the rest.
     unsafe {
         *ppv = std::ptr::null_mut();
-        if *rclsid != CLSID {
+        if *rclsid != CLSID && *rclsid != DRIVE_CLSID {
             return CLASS_E_CLASSNOTAVAILABLE;
         }
-        let factory: IClassFactory = Factory.into();
+        let factory: IClassFactory = Factory {
+            drive: *rclsid == DRIVE_CLSID,
+        }
+        .into();
         factory.query(riid, ppv)
     }
 }
@@ -285,10 +463,22 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::CLSID_TEXT;
+    use crate::{CLSID_TEXT, DRIVE_CLSID_TEXT};
 
     #[test]
     fn the_clsid_constant_matches_its_text() {
         assert_eq!(format!("{CLSID:?}").to_lowercase(), CLSID_TEXT);
+        assert_eq!(format!("{DRIVE_CLSID:?}").to_lowercase(), DRIVE_CLSID_TEXT);
+    }
+
+    #[test]
+    fn only_fixed_and_removable_drive_roots_are_offered() {
+        assert!(offers_drive("C:\\", |_| 3));
+        assert!(offers_drive("E:\\", |_| 2));
+        assert!(!offers_drive("N:\\", |_| 4));
+        assert!(!offers_drive("D:\\", |_| 5));
+        assert!(!offers_drive("C:\\folder", |_| panic!(
+            "classifying a non-root"
+        )));
     }
 }

@@ -275,6 +275,8 @@
 		"desktopSettingsMessages.checking": "",
 		"desktopSettingsMessages.closeBehavior": "",
 		"desktopSettingsMessages.closeBehaviorHelp": "",
+		"desktopSettingsMessages.explorerMenu": "",
+		"desktopSettingsMessages.explorerSaveFailed": "{detail}",
 		"desktopSettingsMessages.closeLoadFailed": "{detail}",
 		"desktopSettingsMessages.closeSaveFailed": "{detail}",
 		"desktopSettingsMessages.hide": "",

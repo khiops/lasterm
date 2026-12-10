@@ -69,11 +69,12 @@ impl MenuState {
     }
 
     pub fn set_visible(&self, visible: bool) -> io::Result<()> {
-        replace(
+        stage(
             &self.0,
             "explorer-menu-visible",
             if visible { b"1" } else { b"0" },
-        )
+        )?
+        .commit()
     }
 
     pub fn profiles(&self) -> Vec<ExplorerProfile> {
@@ -84,7 +85,7 @@ impl MenuState {
             .unwrap_or_default()
     }
 
-    pub fn publish_json(&self, json: &str) -> io::Result<()> {
+    pub fn prepare_profiles(&self, json: &str) -> io::Result<Publication> {
         if json.len() as u64 > MAX_BYTES {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -95,7 +96,7 @@ impl MenuState {
                 "invalid Explorer profile list",
             ));
         }
-        replace(&self.0, "explorer-menu-profiles.json", json.as_bytes())
+        stage(&self.0, "explorer-menu-profiles.json", json.as_bytes())
     }
 }
 
@@ -110,7 +111,26 @@ fn read_bounded(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn replace(directory: &Path, name: &str, body: &[u8]) -> io::Result<()> {
+/// A checked file waiting for publication. The owner can discard an older
+/// result without affecting the currently published menu.
+pub struct Publication {
+    staging: PathBuf,
+    destination: PathBuf,
+}
+
+impl Publication {
+    pub fn commit(self) -> io::Result<()> {
+        fs::rename(&self.staging, &self.destination)
+    }
+}
+
+impl Drop for Publication {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.staging);
+    }
+}
+
+fn stage(directory: &Path, name: &str, body: &[u8]) -> io::Result<Publication> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(directory)?;
     let serial = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -119,13 +139,13 @@ fn replace(directory: &Path, name: &str, body: &[u8]) -> io::Result<()> {
         .create_new(true)
         .write(true)
         .open(&staging)?;
+    let publication = Publication {
+        staging,
+        destination: directory.join(name),
+    };
     let result = file.write_all(body).and_then(|()| file.sync_all());
     drop(file);
-    let result = result.and_then(|()| fs::rename(&staging, directory.join(name)));
-    if result.is_err() {
-        let _ = fs::remove_file(staging);
-    }
-    result
+    result.map(|()| publication)
 }
 
 pub fn show_unavailable_location() {
@@ -149,4 +169,47 @@ pub fn show_unavailable_location() {
             MB_OK | MB_ICONWARNING,
         )
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_menu_survives_abandoned_and_invalid_publications() {
+        let directory =
+            std::env::temp_dir().join(format!("lasterm-explorer-menu-test-{}", std::process::id()));
+        let menu = MenuState(directory.clone());
+        assert!(menu.visible());
+        assert!(menu.profiles().is_empty());
+        menu.set_visible(false).unwrap();
+        let old = r#"[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FPA","name":"First"}]"#;
+        menu.prepare_profiles(old).unwrap().commit().unwrap();
+
+        let pending = menu.prepare_profiles("[]").unwrap();
+        drop(pending);
+        assert!(menu
+            .prepare_profiles(r#"[{"id":"bad","name":"Second"}]"#)
+            .is_err());
+        assert!(menu
+            .prepare_profiles(
+                r#"[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FPA","name":"First","shell":"cmd.exe"}]"#
+            )
+            .is_err());
+        assert!(menu.prepare_profiles(r#"[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FPA","name":"First"},{"id":"01ARZ3NDEKTSV4RRFFQ69G5FPA","name":"Second"}]"#).is_err());
+        let reopened = MenuState(directory.clone());
+        assert!(!reopened.visible());
+        assert_eq!(
+            reopened.profiles(),
+            [ExplorerProfile {
+                id: "01ARZ3NDEKTSV4RRFFQ69G5FPA".into(),
+                name: "First".into(),
+            }]
+        );
+        reopened.prepare_profiles("[]").unwrap().commit().unwrap();
+        assert!(reopened.profiles().is_empty());
+        reopened.set_visible(true).unwrap();
+        assert!(reopened.visible());
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

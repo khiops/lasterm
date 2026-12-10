@@ -51,6 +51,7 @@ export const useSessionStore = defineStore("session", () => {
 	/** Incremented each time the WS reconnects and re-authenticates successfully. */
 	const reconnectCount = ref(0);
 	const explorerProfilesRevision = ref(0);
+	const refreshingHostsAfterReconnect = ref(false);
 	/** Lifecycle unsubscribers — called in disconnect() to clean up. */
 	const _unsubs: { disconnect: (() => void) | null; reconnect: (() => void) | null } = {
 		disconnect: null,
@@ -125,6 +126,7 @@ export const useSessionStore = defineStore("session", () => {
 
 		// Re-authenticate and refresh state after each WS auto-reconnect.
 		_unsubs.reconnect = wsClient.onReconnect(async () => {
+			refreshingHostsAfterReconnect.value = true;
 			try {
 				connected.value = true;
 				authenticated.value = false;
@@ -137,6 +139,7 @@ export const useSessionStore = defineStore("session", () => {
 				// Re-fetch state after reconnect
 				const hostsStore2 = useHostsStore();
 				await hostsStore2.fetchHosts();
+				refreshingHostsAfterReconnect.value = false;
 				// A HOSTS_CHANGED sent while the socket was down reached nobody
 				// here: the groups are read again too, renamed or deleted meanwhile.
 				hostsStore2.hubChanged("groups");
@@ -152,6 +155,8 @@ export const useSessionStore = defineStore("session", () => {
 				reconnectCount.value++;
 			} catch (err) {
 				console.error("[session] Reconnect auth failed:", err);
+			} finally {
+				refreshingHostsAfterReconnect.value = false;
 			}
 		});
 
@@ -769,6 +774,7 @@ export const useSessionStore = defineStore("session", () => {
 		currentChannelId,
 		reconnectCount,
 		explorerProfilesRevision,
+		refreshingHostsAfterReconnect,
 		connect,
 		spawnTerminal,
 		disconnect,

@@ -4902,8 +4902,10 @@ describe("folders from File Explorer", () => {
 			return undefined as never;
 		});
 		const slow = held();
+		const hostsAfterReconnect = held();
 		onTestFinished(() => {
 			slow.release();
+			hostsAfterReconnect.release();
 			windows.mockRestore();
 			invoke.mockRestore();
 		});
@@ -4936,9 +4938,26 @@ describe("folders from File Explorer", () => {
 		await settle();
 		expect(publications()).toEqual([[], [{ id, name: "Discovered" }]]);
 
+		hub.answers.set(path, () => Response.json([{ id, name: "Partial" }], { status: 206 }));
+		hub.hear({ type: "LAUNCH_PROFILES_CHANGED" });
+		await vi.waitFor(() => expect(hub.calls("GET", path.slice(4))).toHaveLength(5));
+		await settle();
+		expect(publications()).toEqual([[], [{ id, name: "Discovered" }]]);
+
 		hub.drop();
 		hub.answers.set(path, () => Response.json([{ id, name: "Renamed during disconnect" }]));
-		await hub.reconnect();
+		let readingHosts = false;
+		hub.answers.set("GET /api/hosts", async () => {
+			readingHosts = true;
+			await hostsAfterReconnect.promise;
+			return undefined;
+		});
+		const reconnect = hub.reconnect();
+		await vi.waitFor(() => expect(readingHosts).toBe(true));
+		await settle();
+		expect(hub.calls("GET", path.slice(4))).toHaveLength(5);
+		hostsAfterReconnect.release();
+		await reconnect;
 		await vi.waitFor(() =>
 			expect(publications().at(-1)).toEqual([{ id, name: "Renamed during disconnect" }]),
 		);

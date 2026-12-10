@@ -1,9 +1,9 @@
 //! Publishes Explorer state for the installed Windows package.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-#[derive(Default)]
-pub(crate) struct ExplorerMenu(Mutex<Refresh>);
+#[derive(Clone, Default)]
+pub(crate) struct ExplorerMenu(Arc<Mutex<Refresh>>);
 
 #[derive(Default)]
 struct Refresh {
@@ -28,6 +28,7 @@ impl ExplorerMenu {
         Ok(true)
     }
 
+    #[cfg(any(windows, test))]
     fn publish(
         &self,
         document: u64,
@@ -87,22 +88,33 @@ pub(crate) fn begin_explorer_profile_refresh(
 }
 
 #[tauri::command]
-pub(crate) fn publish_explorer_profiles(
+pub(crate) async fn publish_explorer_profiles(
     menu: tauri::State<'_, ExplorerMenu>,
     document: u64,
     generation: u64,
     profiles: serde_json::Value,
 ) -> Result<bool, String> {
-    menu.publish(document, generation, || {
-        #[cfg(windows)]
-        if let Some(state) = lasterm_explorer_command::menu::MenuState::installed() {
-            return state
-                .publish_json(&profiles.to_string())
-                .map_err(|error| error.to_string());
-        }
-        let _ = profiles;
+    #[cfg(windows)]
+    {
+        let menu = menu.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = lasterm_explorer_command::menu::MenuState::installed()
+                .ok_or("Windows Explorer integration is unavailable".to_string())?;
+            let prepared = state
+                .prepare_profiles(&profiles.to_string())
+                .map_err(|error| error.to_string())?;
+            menu.publish(document, generation, || {
+                prepared.commit().map_err(|error| error.to_string())
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (menu, document, generation, profiles);
         Err("Windows Explorer integration is unavailable".to_string())
-    })
+    }
 }
 
 #[cfg(test)]

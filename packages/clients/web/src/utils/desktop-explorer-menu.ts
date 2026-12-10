@@ -36,7 +36,7 @@ export function createExplorerProfilePublisher() {
 				`${hubBaseUrl()}/api/hosts/${encodeURIComponent(hostId)}/explorer-profiles`,
 				{ headers: { Authorization: `Bearer ${token}` } },
 			);
-			if (!response.ok) return;
+			if (response.status !== 200) return;
 			const profiles: unknown = await response.json();
 			if (generation === latest)
 				await invoke("publish_explorer_profiles", { ...revision, profiles });

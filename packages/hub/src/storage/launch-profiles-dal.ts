@@ -331,9 +331,20 @@ export class LaunchProfilesDAL {
 	}
 
 	listExplorerProfiles(hostId: string, hostOs: string): Pick<LaunchProfile, "id" | "name">[] {
-		return this.db
+		const rows = this.db
 			.prepare(`SELECT p.id, p.name ${HOST_PROFILE_SELECTION} ${HOST_PROFILE_ORDER} LIMIT 12`)
 			.all(hostId, hostOs) as Pick<LaunchProfile, "id" | "name">[];
+		// Profile import predates the menu label limit. Bound the display copy
+		// without rejecting the other entries or changing the profile itself.
+		return rows.map(({ id, name }) => ({
+			id,
+			name:
+				name
+					.replace(/\p{Cc}/gu, " ")
+					.trim()
+					.slice(0, 100)
+					.replace(/[\uD800-\uDBFF]$/, "") || "�",
+		}));
 	}
 
 	/**

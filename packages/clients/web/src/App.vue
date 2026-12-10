@@ -1449,7 +1449,7 @@ if (isWindowsDesktop()) {
 	const publishExplorerProfiles = createExplorerProfilePublisher();
 	watch([
 		() => hostsUsable() ? explorerLocalHost()?.id : undefined,
-		() => sessionStore.authenticated ? authStore.token : null,
+		() => sessionStore.authenticated && !sessionStore.refreshingHostsAfterReconnect ? authStore.token : null,
 		() => sessionStore.explorerProfilesRevision,
 	], ([hostId, token]) => void publishExplorerProfiles(hostId, token), { immediate: true, flush: 'sync' });
 }

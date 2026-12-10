@@ -1636,6 +1636,8 @@ describe("the window's shortcuts", () => {
 			if (overlap === "pane.close") {
 				await runPaletteRow("Close Tab");
 				expect(tabs()).toHaveLength(0);
+				const back = await press("ArrowLeft", { alt: true, code: "ArrowLeft" });
+				expect(back.defaultPrevented).toBe(false);
 			} else {
 				expect(panesShown()).toEqual(["P1"]);
 			}
@@ -4456,6 +4458,18 @@ it.each(["live event", "reconnect snapshot"] as const)(
 		expect(items).not.toContain("Configure Command");
 	},
 );
+
+it("reads the channel-death preference again after reconnect", async () => {
+	const { hub } = await oneTerminal({ ui: { onChannelDead: "close" } });
+	expect(tabs().map(({ label }) => label)).toEqual(["T1"]);
+	hub.drop();
+	hub.ui.onChannelDead = "readonly";
+	await hub.reconnect();
+	await settle();
+	hub.hear({ type: "CHANNEL_STATE", channelId: "T1", sessionId: "SESSION", status: "dead" });
+	await settle();
+	expect(tabs().map(({ label }) => label)).toEqual(["T1"]);
+});
 
 // "Delete all dead channels" closes a tab once the hub has deleted every terminal it shows: the
 // ids its answer names, not the ones the window saw ended before asking (#1117).

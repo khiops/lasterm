@@ -1961,7 +1961,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const loneMatch = allowedInDialog.length === 1 ? allowedInDialog[0] : undefined;
 	const shortcut = allowed.length === 1 ? allowed[0] ?? null : null;
 	// A lone built-in arrow still stays out of the shell at the pane edge.
-	const builtInPaneKey = allowed.length === 0 && loneMatch !== undefined &&
+	const builtInPaneKey = pane !== null && allowed.length === 0 && loneMatch !== undefined &&
 		paneMoveOf(loneMatch.id) !== null && isDefaultShortcut(loneMatch);
 	// Preserve the existing modal fence for built-in chords. A remapped editing
 	// key stays with the focused control when its app action cannot run there.

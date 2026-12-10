@@ -652,6 +652,23 @@ describe("configurable application shortcuts", () => {
 		},
 	);
 
+	it.each([
+		{ name: "unrelated UI settings", tail: '[ui]\non_channel_dead = "readonly"\n' },
+		{ name: "a retained multiline string", tail: "[title]\nprefix = '''\nkept\n'''\n" },
+	])("removes multiline shortcut data without changing $name", async ({ tail }) => {
+		const header = "[keybindings]\n# Shortcut section note.\n";
+		const bad =
+			'[keybindings."palette.open"]\nwrong = """\n[title]\nprefix = \'\'\'\n# string data\n"""\n';
+		writeFileSync(join(configDir, "config.toml"), `${header}${bad}${tail}`);
+		const response = await server.inject({
+			method: "PUT",
+			url: "/api/config/keybindings",
+			payload: { id: "palette.open", value: null },
+		});
+		expect(response.statusCode).toBe(200);
+		expect(readConfigToml()).toBe(`${header}${tail}`);
+	});
+
 	it("keeps staged edits inactive until a valid shortcut transaction and preserves comments on reset", async () => {
 		const read = async () => (await server.inject({ url: "/api/config/ui" })).json().keybindings;
 		const save = (id: string, value: string | null) =>

@@ -180,13 +180,31 @@ const TOML_ASSIGNMENT = new RegExp(
 	String.raw`^([ \t]*)${TOML_KEY_PART}(?:[ \t]*\.[ \t]*${TOML_KEY_PART})*[ \t]*=[ \t]*"[^"]+"[ \t]*(#.*?)?(\n)?$`,
 );
 
+// A token consumes its quoted text before the newline branch can see it.
+// The parser already checked the syntax. This scan only keeps strings intact
+// while aligning the editor output with the original text.
+const TOML_TEXT_TOKEN =
+	/"""(?:\\[\s\S]|(?!""")[^\\])*"{3,5}|'''(?:(?!''')[\s\S])*'{3,5}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|\n/g;
+
+function tomlSourceChunks(text: string): string[] {
+	const chunks: string[] = [];
+	let start = 0;
+	for (const { 0: token, index } of text.matchAll(TOML_TEXT_TOKEN)) {
+		if (token !== "\n") continue;
+		chunks.push(text.slice(start, index));
+		start = index + 1;
+	}
+	chunks.push(text.slice(start));
+	return chunks;
+}
+
 /** Restore standalone comments that the editor removed with a structured value. */
 function restoreShortcutComments(original: string, edited: string): string {
-	const before = original.split("\n");
+	const before = tomlSourceChunks(original);
 	const kept = [];
 	const added = [];
 	let cursor = 0;
-	for (const line of edited.split("\n")) {
+	for (const line of tomlSourceChunks(edited)) {
 		const match = before.indexOf(line, cursor);
 		if (match < 0) {
 			added.push(line);

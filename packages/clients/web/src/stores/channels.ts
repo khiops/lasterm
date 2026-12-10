@@ -187,6 +187,7 @@ interface PendingSpawn {
 	 * on the local host only.
 	 */
 	readonly cwd?: string;
+	readonly explorerProfileId?: string;
 }
 
 /**
@@ -213,6 +214,7 @@ interface StoredSpawn {
 	hostId: string;
 	sent: boolean;
 	cwd?: string;
+	explorerProfileId?: string;
 }
 
 /** The spawns the page before this one owed. Anything unreadable is left out. */
@@ -229,14 +231,20 @@ function loadStoredSpawns(): Map<string, StoredSpawn> {
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return stored;
 	for (const [tempId, entry] of Object.entries(parsed)) {
 		if (typeof entry !== "object" || entry === null) continue;
-		const { hostId, sent, cwd } = entry as { hostId?: unknown; sent?: unknown; cwd?: unknown };
+		const { hostId, sent, cwd, explorerProfileId } = entry as Record<string, unknown>;
 		if (typeof hostId !== "string" || hostId === "") continue;
+		if (
+			explorerProfileId !== undefined &&
+			(typeof explorerProfileId !== "string" || explorerProfileId === "" || typeof cwd !== "string")
+		)
+			continue;
 		// Anything but a plain false may have sent its SPAWN: it is read as the
 		// one that claims less.
 		stored.set(tempId, {
 			hostId,
 			sent: sent !== false,
 			...(typeof cwd === "string" && { cwd }),
+			...(typeof explorerProfileId === "string" && { explorerProfileId }),
 		});
 	}
 	return stored;
@@ -1434,15 +1442,14 @@ export const useChannelsStore = defineStore("channels", () => {
 	 * reactive state.
 	 */
 	const pendingSpawns = new Map<string, PendingSpawn>(
-		[...loadStoredSpawns()].map(([tempId, { hostId, sent, cwd }]) => [
+		[...loadStoredSpawns()].map(([tempId, { sent, ...target }]) => [
 			tempId,
 			{
-				hostId,
+				...target,
 				holders: 0,
 				run: interruptedRun(!sent),
 				restored: true,
 				sent,
-				...(cwd !== undefined && { cwd }),
 			},
 		]),
 	);
@@ -1450,9 +1457,14 @@ export const useChannelsStore = defineStore("channels", () => {
 	/** The records as the next page is to find them. */
 	function storedSpawns(except?: string): Map<string, StoredSpawn> {
 		const spawns = new Map<string, StoredSpawn>();
-		for (const [tempId, { hostId, sent, cwd }] of pendingSpawns) {
+		for (const [tempId, { hostId, sent, cwd, explorerProfileId }] of pendingSpawns) {
 			if (tempId !== except)
-				spawns.set(tempId, { hostId, sent, ...(cwd !== undefined && { cwd }) });
+				spawns.set(tempId, {
+					hostId,
+					sent,
+					...(cwd !== undefined && { cwd }),
+					...(explorerProfileId !== undefined && { explorerProfileId }),
+				});
 		}
 		return spawns;
 	}
@@ -1499,14 +1511,18 @@ export const useChannelsStore = defineStore("channels", () => {
 	}
 
 	/** `opts.cwd`: the folder File Explorer asked to open there (#1236). */
-	function registerPendingSpawn(tempId: string, hostId: string, opts?: { cwd?: string }): void {
+	function registerPendingSpawn(
+		tempId: string,
+		hostId: string,
+		opts?: { cwd?: string; explorerProfileId?: string },
+	): void {
 		pendingSpawns.set(tempId, {
 			hostId,
 			holders: 0,
 			run: null,
 			restored: false,
 			sent: false,
-			...(opts?.cwd !== undefined && { cwd: opts.cwd }),
+			...opts,
 		});
 		storePendingSpawns();
 	}
@@ -1611,6 +1627,10 @@ export const useChannelsStore = defineStore("channels", () => {
 				rows,
 				select: false,
 				...(record.cwd !== undefined && { cwd: record.cwd, localOnly: true }),
+				...(record.explorerProfileId !== undefined && {
+					launchProfileId: record.explorerProfileId,
+					explorerProfile: true,
+				}),
 				onAdaptsInput: (adapts, streams) => {
 					adaptsInput = adapts;
 					streamsPaste = streams;
@@ -1681,6 +1701,7 @@ export const useChannelsStore = defineStore("channels", () => {
 			cwd?: string;
 			/** The hub refuses it for a host that is not local (#1236). */
 			localOnly?: boolean;
+			explorerProfile?: boolean;
 			/**
 			 * Nobody asked for it: the setting, or a host's return. A host its user
 			 * disconnected is not connected again by it (#648).
@@ -1887,6 +1908,7 @@ export const useChannelsStore = defineStore("channels", () => {
 				...(opts?.automatic === true ? { automatic: true } : {}),
 				...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}),
 				...(opts?.localOnly === true ? { localOnly: true } : {}),
+				...(opts?.explorerProfile === true ? { explorerProfile: true } : {}),
 			});
 		});
 	}

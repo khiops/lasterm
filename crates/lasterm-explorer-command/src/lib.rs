@@ -11,6 +11,9 @@
 
 pub mod rule;
 
+#[cfg(windows)]
+pub mod menu;
+
 #[cfg(test)]
 mod package_name;
 
@@ -19,6 +22,7 @@ mod com;
 
 /// The class's CLSID, as the package manifest writes it.
 pub const CLSID_TEXT: &str = "990fe47e-094a-4386-8446-81c6b0d971ca";
+pub const DRIVE_CLSID_TEXT: &str = "e808944c-b607-4c80-a831-8bd31fa9d91b";
 
 /// The file the package manifest registers as the class's server.
 pub const DLL_FILE_NAME: &str = "lasterm_explorer_command.dll";
@@ -34,6 +38,7 @@ mod tests {
     const COM: &str = "http://schemas.microsoft.com/appx/manifest/com/windows10";
     const DESKTOP4: &str = "http://schemas.microsoft.com/appx/manifest/desktop/windows10/4";
     const DESKTOP5: &str = "http://schemas.microsoft.com/appx/manifest/desktop/windows10/5";
+    const DESKTOP10: &str = "http://schemas.microsoft.com/appx/manifest/desktop/windows10/10";
     const FOUNDATION: &str = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
 
     fn children<'a, 'input>(
@@ -70,6 +75,12 @@ mod tests {
         let document = roxmltree::Document::parse(&text).expect("parse the package manifest");
         let package = document.root_element();
         assert!(package.has_tag_name((FOUNDATION, "Package")));
+        let family = only(
+            only(package, FOUNDATION, "Dependencies"),
+            FOUNDATION,
+            "TargetDeviceFamily",
+        );
+        assert_eq!(family.attribute("MinVersion"), Some("10.0.18362.0"));
 
         let mut languages: Vec<_> = children(
             only(package, FOUNDATION, "Resources"),
@@ -93,7 +104,17 @@ mod tests {
         ignorable.sort_unstable();
         assert_eq!(
             ignorable,
-            ["com", "desktop", "desktop4", "desktop5", "rescap", "uap", "uap10", "uap3"]
+            [
+                "com",
+                "desktop",
+                "desktop10",
+                "desktop4",
+                "desktop5",
+                "rescap",
+                "uap",
+                "uap10",
+                "uap3"
+            ]
         );
 
         let application = only(
@@ -116,10 +137,17 @@ mod tests {
             surrogate.attribute("DisplayName"),
             Some("Lasterm Explorer command")
         );
-        let class = only(surrogate, COM, "Class");
-        assert_eq!(class.attribute("Id"), Some(CLSID_TEXT));
-        assert_eq!(class.attribute("Path"), Some(DLL_FILE_NAME));
-        assert_eq!(class.attribute("ThreadingModel"), Some("STA"));
+        let classes: Vec<_> = children(surrogate, COM, "Class").collect();
+        let mut ids: Vec<_> = classes
+            .iter()
+            .map(|class| class.attribute("Id").unwrap())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [CLSID_TEXT, DRIVE_CLSID_TEXT]);
+        for class in classes {
+            assert_eq!(class.attribute("Path"), Some(DLL_FILE_NAME));
+            assert_eq!(class.attribute("ThreadingModel"), Some("STA"));
+        }
 
         let menus: Vec<_> = children(extensions, DESKTOP4, "Extension")
             .filter(|extension| {
@@ -139,5 +167,10 @@ mod tests {
             assert_eq!(verb.attribute("Id"), Some("OpenInLasterm"));
             assert_eq!(verb.attribute("Clsid"), Some(CLSID_TEXT));
         }
+        let drive = only(menus, DESKTOP10, "ItemType");
+        assert_eq!(drive.attribute("Type"), Some("Drive"));
+        let verb = only(drive, DESKTOP10, "Verb");
+        assert_eq!(verb.attribute("Id"), Some("OpenInLasterm"));
+        assert_eq!(verb.attribute("Clsid"), Some(DRIVE_CLSID_TEXT));
     }
 }

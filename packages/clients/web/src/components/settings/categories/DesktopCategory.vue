@@ -19,6 +19,26 @@
 			</div>
 		</SettingRow>
 
+		<SettingRow
+			v-if="explorerVisible !== null"
+			:label="t('explorerMenu')"
+			scope="global"
+			:is-overridden="true"
+		>
+			<div>
+				<SettingControl
+					:model-value="explorerVisible"
+					type="toggle"
+					:confirm-selection="true"
+					:disabled="savingExplorer"
+					@update:model-value="onExplorerVisibilityChange"
+				/>
+				<p v-if="explorerError !== null" class="close-behavior-error" role="alert">
+					{{ t('explorerSaveFailed', { detail: explorerError }) }}
+				</p>
+			</div>
+		</SettingRow>
+
 		<template v-if="update?.eligible">
 			<SettingRow
 				:label="t('updates')"
@@ -91,6 +111,7 @@ import {
 	saveCloseBehavior,
 } from "../../../utils/close-behavior.js";
 import { commandError, type UpdateMode, updateCommands } from "../../../utils/desktop-updates.js";
+import { readExplorerMenuVisible, saveExplorerMenuVisible } from "../../../utils/desktop-explorer-menu.js";
 import SettingControl from "../SettingControl.vue";
 import SettingRow from "../SettingRow.vue";
 
@@ -101,6 +122,23 @@ function t(key: keyof typeof desktopSettingsMessages, parameters?: Readonly<Reco
 }
 
 const trayAvailable = ref(false);
+const explorerVisible = ref<boolean | null>(null);
+const explorerError = ref<string | null>(null);
+const savingExplorer = ref(false);
+
+async function onExplorerVisibilityChange(visible: unknown): Promise<void> {
+	if (typeof visible !== "boolean" || savingExplorer.value) return;
+	savingExplorer.value = true;
+	explorerError.value = null;
+	try {
+		await saveExplorerMenuVisible(visible);
+		explorerVisible.value = visible;
+	} catch (error) {
+		explorerError.value = errorMessage(error);
+	} finally {
+		savingExplorer.value = false;
+	}
+}
 const closeBehavior = ref<CloseBehavior>("ask");
 const closeBehaviorError = ref<{ key: "closeLoadFailed" | "closeSaveFailed"; detail: string } | null>(null);
 const closeBehaviorOptions = computed(() =>
@@ -189,6 +227,9 @@ async function onWhatsNew(): Promise<void> {
 
 onMounted(async () => {
 	void updates.connect();
+	void readExplorerMenuVisible().then((visible) => {
+		explorerVisible.value = visible;
+	}).catch((error: unknown) => console.warn("[desktop] could not read File Explorer preference:", error));
 	try {
 		closeBehavior.value = await readCloseBehavior();
 	} catch (error) {

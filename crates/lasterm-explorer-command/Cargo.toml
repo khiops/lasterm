@@ -16,18 +16,23 @@ crate-type = ["cdylib", "rlib"]
 default = ["com"]
 # The COM class and its exports. The desktop takes this crate without it, for
 # `rule` alone.
-com = ["dep:windows", "dep:windows-core"]
+com = ["dep:windows-core"]
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", optional = true, features = [
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
     "Win32_System_SystemServices",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # `#[implement]` generates paths through `windows_core`.
 windows-core = { version = "=0.62.2", optional = true }

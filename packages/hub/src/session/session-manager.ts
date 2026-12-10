@@ -54,6 +54,7 @@ import {
 	DEFAULT_AGENT_CONFIG,
 	ErrorCode,
 	generateId,
+	isValidUlid,
 	validateCustomCommand,
 } from "@lasterm/shared";
 import { terminalsText, transfersText } from "../api/host-connection.js";
@@ -92,7 +93,7 @@ import {
 	terminalsEndedByReconnect,
 	terminalsOutliveConnection,
 } from "./host-connection.js";
-import { hostDefaultProfile } from "./host-profile-menu.js";
+import { hostDefaultProfile, resolveHostOs } from "./host-profile-menu.js";
 import {
 	hostDisconnectedMessage,
 	hostReconnecting,
@@ -395,6 +396,34 @@ export type StopKeepingAgentOutcome =
 
 /** The refusal of a `localOnly` SPAWN for a host that is not local (#1236). */
 export const LOCAL_ONLY_REFUSAL = "This folder can only open on this computer's local host.";
+
+const EXPLORER_PROFILE_UNAVAILABLE =
+	"The selected launch profile is no longer available on the local host.";
+
+function validExplorerProfileRequest(msg: UiSpawnMessage): boolean {
+	const cwd = msg.cwd;
+	// This is the lexical Windows rule in the Explorer command. Existence is checked by Desktop.
+	return (
+		msg.explorerProfile === true &&
+		msg.localOnly === true &&
+		isValidUlid(msg.launchProfileId) &&
+		typeof cwd === "string" &&
+		cwd.length <= 258 &&
+		/^[A-Za-z]:\\/.test(cwd) &&
+		![...cwd].some((character) => {
+			const codepoint = character.codePointAt(0) ?? 0;
+			return codepoint < 0x20 || codepoint === 0x7f || (codepoint >= 0xd800 && codepoint <= 0xdfff);
+		}) &&
+		!cwd.includes("${") &&
+		!cwd.includes("\\\\") &&
+		msg.shell === undefined &&
+		msg.args === undefined &&
+		msg.env === undefined &&
+		msg.directProcess === undefined &&
+		msg.elevated === undefined &&
+		msg.reuseChannelId === undefined
+	);
+}
 
 export class SessionManager {
 	// ─── Shared runtime state ─────────────────────────────────────────────────
@@ -935,6 +964,10 @@ export class SessionManager {
 		this.metaDal.hosts.onHostChanged(listener);
 	}
 
+	onLaunchProfilesChanged(listener: () => void): void {
+		this.metaDal.launchProfiles.onChanged(listener);
+	}
+
 	getMetaDal(): SessionMetaDAL {
 		return this.metaDal;
 	}
@@ -1410,6 +1443,18 @@ export class SessionManager {
 			return null;
 		}
 		const client = answeringSpawn(connected, msg.requestId);
+		if (
+			msg.explorerProfile !== undefined &&
+			msg.explorerProfile !== false &&
+			!validExplorerProfileRequest(msg)
+		) {
+			client.send({
+				type: "ERROR",
+				code: "INVALID_INPUT",
+				message: "Invalid Explorer profile request.",
+			});
+			return null;
+		}
 		let spawnFence: QuitFence;
 		try {
 			spawnFence = captureQuitFence(this.ctx);
@@ -2183,7 +2228,9 @@ export class SessionManager {
 				const reachedHost = this.ctx.metaDal.getHost(hostId) ?? host;
 				// What a new terminal on this host starts when it names nothing: its
 				// default profile, as the profile menu lists it first (#802).
-				const defaultProfile = hostDefaultProfile(reachedHost, this.ctx.metaDal);
+				const defaultProfile = msg.explorerProfile
+					? undefined
+					: hostDefaultProfile(reachedHost, this.ctx.metaDal);
 
 				// ── The launch profile it starts ──────────────────────────────────────
 				// The profile the request names; for a terminal brought back naming
@@ -2197,12 +2244,25 @@ export class SessionManager {
 					msg.launchProfileId === undefined && reused?.launchProfileId !== undefined
 						? this.ctx.metaDal.getLaunchProfile(reused.launchProfileId)
 						: undefined;
-				const profile =
-					(msg.launchProfileId
-						? this.ctx.metaDal.getLaunchProfile(msg.launchProfileId)
-						: undefined) ??
-					ownProfile ??
-					(resolvedShell === undefined ? defaultProfile : undefined);
+				const profile = msg.explorerProfile
+					? this.ctx.metaDal.launchProfiles.findHostMenuProfile(
+							hostId,
+							resolveHostOs(reachedHost),
+							msg.launchProfileId ?? "",
+						)
+					: ((msg.launchProfileId
+							? this.ctx.metaDal.getLaunchProfile(msg.launchProfileId)
+							: undefined) ??
+						ownProfile ??
+						(resolvedShell === undefined ? defaultProfile : undefined));
+				if (msg.explorerProfile && !profile) {
+					client.send({
+						type: "ERROR",
+						code: "INVALID_INPUT",
+						message: EXPLORER_PROFILE_UNAVAILABLE,
+					});
+					return null;
+				}
 				if (profile) {
 					// A terminal brought back keeps the shell, arguments and directory
 					// it has of its own, as a restart sends them: its profile gives its

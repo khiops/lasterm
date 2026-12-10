@@ -1198,7 +1198,8 @@ smaller than that scroll rather than scaling the text.
   group_id?: string,  // optional channel group to place new channel in
   reuse_channel_id?: string,  // bring this ended terminal back under its own id (Restart)
   automatic?: boolean,  // nobody asked for it: "When a terminal ends", or its host's return (#648)
-  local_only?: boolean  // a folder from File Explorer (#1236): refused unless the host is local; default false
+  local_only?: boolean, // a folder from File Explorer (#1236): refused unless the host is local; default false
+  explorer_profile?: boolean // true for a named File Explorer profile (#1237); defaults to false
 }
 
 // Hub → UI
@@ -1206,7 +1207,13 @@ smaller than that scroll rather than scaling the text.
   adapts_input: boolean, streams_paste: boolean }  // as on ATTACH_OK (§ 4.2)
 ```
 
-A SPAWN that names neither `shell` nor a launch profile, as the `+` button, the host picker and an
+With `explorer_profile: true`, the hub requires `local_only: true`, a launch profile ID eligible on
+the requested local host and an Explorer drive-letter directory. This request cannot supply
+`shell`, `args`, `env`, `direct_process`, `elevated` or `reuse_channel_id`. The chosen directory is
+the initial working directory. When the exact profile cannot be resolved the hub refuses the
+request and echoes its `request_id`. The unnamed Explorer action uses the ordinary SPAWN rules.
+
+An ordinary SPAWN that names neither `shell` nor a launch profile, as the `+` button, the host picker and an
 empty pane send it, starts the host's **default profile**, as one naming it would: its shell,
 arguments, directory, environment, mode and elevation, and the channel records it as its
 `launch_profile_id`. It is the first profile `GET /api/hosts/:id/profiles` lists, the ✓ of the

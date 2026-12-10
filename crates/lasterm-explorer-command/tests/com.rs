@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use lasterm_explorer_command::rule::title_for_language;
-use lasterm_explorer_command::{CLSID_TEXT, DESKTOP_EXE};
+use lasterm_explorer_command::{CLSID_TEXT, DESKTOP_EXE, DRIVE_CLSID_TEXT};
 use windows::Win32::Foundation::{CLASS_E_CLASSNOTAVAILABLE, E_NOTIMPL, HMODULE, POINT, S_FALSE};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Com::{
@@ -441,6 +441,46 @@ fn the_built_dll_serves_the_explorer_command() {
         assert_eq!(recorded(&record)[1], dir_b.display().to_string());
         reset(&record, &release);
     }
+
+    let drive_clsid = GUID::try_from(DRIVE_CLSID_TEXT).expect("drive CLSID");
+    unsafe { get_class_object(&drive_clsid, &IClassFactory::IID, &mut factory_raw) }
+        .ok()
+        .expect("drive class factory");
+    let drive_factory = unsafe { IClassFactory::from_raw(factory_raw) };
+    let drive: IExplorerCommand =
+        unsafe { drive_factory.CreateInstance(None) }.expect("drive command");
+    let drive_root = dir_a.ancestors().last().expect("fixed drive root");
+    let drive_site: IServiceProvider = Site(item(drive_root)).into();
+    unsafe {
+        drive
+            .cast::<IObjectWithSite>()
+            .unwrap()
+            .SetSite(&drive_site)
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe { drive.GetState(None, false) }.unwrap(),
+        ECS_HIDDEN.0 as u32
+    );
+    assert_eq!(
+        unsafe { drive.GetState(Some(&selection(&[&dir_a])), false) }.unwrap(),
+        ECS_HIDDEN.0 as u32
+    );
+    assert_eq!(
+        unsafe { drive.GetState(Some(&selection(&[drive_root])), false) }.unwrap(),
+        ECS_ENABLED.0 as u32
+    );
+    invoke_within_deadline(&drive, paths(&[drive_root])).expect("Invoke on the fixed drive");
+    assert!(wait_for(&record, Duration::from_secs(10)));
+    assert_eq!(
+        recorded(&record),
+        [
+            "--open-drive".to_string(),
+            drive_root.display().to_string(),
+            package.display().to_string()
+        ]
+    );
+    reset(&record, &release);
 
     // Without the desktop beside the DLL: an offered folder fails, a refused
     // location still succeeds.

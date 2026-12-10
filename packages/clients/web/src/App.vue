@@ -551,6 +551,8 @@ import {
 	listenOpenFolderRequested,
 	takeOpenFolderRequests,
 } from './utils/desktop-open-folder.js';
+import { createExplorerProfilePublisher } from './utils/desktop-explorer-menu.js';
+import { isWindowsDesktop } from './utils/tauri-runtime.js';
 import { hubBaseUrl, initAssetAccess, initHubPort } from './utils/hub-url.js';
 import { WALLPAPER_FADE_MS } from './composables/useWallpaper.js';
 import { hubFetch } from './utils/hub-fetch.js';
@@ -1410,7 +1412,7 @@ const needsPairing = computed(() => authStore.token === null || sessionStore.aut
  * Helper: open a tab backed by a pending spawn (TerminalPane handles the actual SPAWN).
  * `opts.cwd`: a folder from File Explorer it starts in (#1236).
  */
-function openPendingTab(hostId: string, opts?: { cwd?: string }): string {
+function openPendingTab(hostId: string, opts?: { cwd?: string; explorerProfileId?: string }): string {
 	const tempId = generateId();
 	channelsStore.registerPendingSpawn(tempId, hostId, opts);
 	return layout.openTab(tempId);
@@ -1439,21 +1441,38 @@ function hostsUsable(): boolean {
 	return hostsStore.hostListsLoaded > 0 && hostsStore.error === null;
 }
 
+function explorerLocalHost() {
+	return hostsStore.sortedHosts.find((host) => host.type === 'local');
+}
+
+if (isWindowsDesktop()) {
+	const publishExplorerProfiles = createExplorerProfilePublisher();
+	watch([
+		() => hostsUsable() ? explorerLocalHost()?.id : undefined,
+		() => sessionStore.authenticated && !sessionStore.refreshingHostsAfterReconnect ? authStore.token : null,
+		() => sessionStore.explorerProfilesRevision,
+	], ([hostId, token]) => void publishExplorerProfiles(hostId, token), { immediate: true, flush: 'sync' });
+}
+
 const folderOpener = createFolderOpener({
 	// Without the preferences, `tabs.scope` is unknown: which host the folder's tab brings into view.
 	ready: () => hostsUsable() && configStore.uiConfigLoaded,
 	waiting: () => hasOpenFolderRequests(),
 	take: (token) => takeOpenFolderRequests(token),
 	process: (folders) => {
-		for (const folder of folders) {
-			const local = hostsStore.sortedHosts.find((h) => h.type === 'local');
+		for (const request of folders) {
+			const folder = typeof request === 'string' ? request : request.path;
+			const local = explorerLocalHost();
 			if (local === undefined) {
 				toastStore.show('warning', copy(appMessages.noLocalHost, { folder }));
 				if (folderStartup === 'pending') folderStartup = 'none';
 				continue;
 			}
 			// As the palette opens a terminal on a host: the tab, then the host in view.
-			openPendingTab(local.id, { cwd: folder });
+			openPendingTab(local.id, {
+				cwd: folder,
+				...(typeof request !== 'string' && { explorerProfileId: request.profileId }),
+			});
 			if (configStore.uiConfig.tabs?.scope === 'perHost') hostsStore.selectHost(local.id);
 		}
 	},

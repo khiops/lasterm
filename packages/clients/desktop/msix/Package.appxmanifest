@@ -7,9 +7,10 @@
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:desktop10="http://schemas.microsoft.com/appx/manifest/desktop/windows10/10"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 uap10 desktop rescap com desktop4 desktop5">
+  IgnorableNamespaces="uap uap3 uap10 desktop rescap com desktop4 desktop5 desktop10">
 
   <Identity
     Name="TODO-PARTNER-CENTER-PACKAGE-IDENTITY-NAME"
@@ -64,6 +65,7 @@
           <com:ComServer>
             <com:SurrogateServer DisplayName="Lasterm Explorer command">
               <com:Class Id="990fe47e-094a-4386-8446-81c6b0d971ca" Path="lasterm_explorer_command.dll" ThreadingModel="STA" />
+              <com:Class Id="e808944c-b607-4c80-a831-8bd31fa9d91b" Path="lasterm_explorer_command.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
@@ -75,6 +77,9 @@
             <desktop5:ItemType Type="Directory\Background">
               <desktop5:Verb Id="OpenInLasterm" Clsid="990fe47e-094a-4386-8446-81c6b0d971ca" />
             </desktop5:ItemType>
+            <desktop10:ItemType Type="Drive">
+              <desktop10:Verb Id="OpenInLasterm" Clsid="e808944c-b607-4c80-a831-8bd31fa9d91b" />
+            </desktop10:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
       </Extensions>

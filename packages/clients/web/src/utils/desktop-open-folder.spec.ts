@@ -6,6 +6,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
 import {
 	createFolderOpener,
+	type ExplorerFolder,
 	type FolderOpenerDeps,
 	hasOpenFolderRequests,
 	listenOpenFolderRequested,
@@ -58,7 +59,7 @@ describe("createFolderOpener", () => {
 			queue: [] as string[],
 			last: null as { token: string; batch: string[] } | null,
 			takes: [] as string[],
-			processed: [] as string[][],
+			processed: [] as ExplorerFolder[][],
 			failProcessOnce: false,
 			rereads: 0,
 			shown: 0,

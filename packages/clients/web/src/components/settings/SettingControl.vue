@@ -153,7 +153,9 @@ function onSelectChange(event: Event): void {
 
 function onToggleChange(event: Event): void {
 	const target = event.target as HTMLInputElement;
-	emit("update:modelValue", target.checked);
+	const checked = target.checked;
+	if (props.confirmSelection) target.checked = Boolean(props.modelValue);
+	emit("update:modelValue", checked);
 }
 
 const showFontPicker = ref(false);

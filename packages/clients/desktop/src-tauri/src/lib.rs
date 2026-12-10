@@ -573,6 +573,12 @@ struct HubWsRelay {
     close: tokio::sync::mpsc::UnboundedSender<()>,
 }
 
+struct HubWsRelayReceivers {
+    input: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    acknowledgement: tokio::sync::mpsc::Receiver<RelayFrameIdentity>,
+    close: tokio::sync::mpsc::UnboundedReceiver<()>,
+}
+
 struct HubUploadReader {
     receiver: mpsc::Receiver<HubUploadFrame>,
     current: std::io::Cursor<Vec<u8>>,
@@ -4704,11 +4710,15 @@ async fn relay_hub_ws_stream(
     >,
     channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
     id: u64,
-    input: tokio::sync::mpsc::Receiver<Vec<u8>>,
-    mut acknowledgement: tokio::sync::mpsc::Receiver<RelayFrameIdentity>,
+    receivers: HubWsRelayReceivers,
     outstanding: Arc<Mutex<Option<RelayFrameIdentity>>>,
-    mut close: tokio::sync::mpsc::UnboundedReceiver<()>,
+    explorer_menu: explorer_menu::ExplorerMenu,
 ) {
+    let HubWsRelayReceivers {
+        input,
+        mut acknowledgement,
+        mut close,
+    } = receivers;
     let (writer, mut reader) = socket.split();
     // The two directions run apart. Delivering a hub frame waits for the
     // webview's acknowledgement, up to 25 s, and while this loop waited it read
@@ -4734,6 +4744,7 @@ async fn relay_hub_ws_stream(
             }
             received = reader.next() => match received {
                 Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(bytes))) => {
+                    explorer_menu.hub_frame_received(&bytes);
                     match relay_hub_ws_binary(bytes.to_vec(), &channel, id, &mut next_sequence, &mut acknowledgement, &outstanding, &mut close).await {
                         HubWsRelayEnd::Closed => {},
                         HubWsRelayEnd::Stopped => break,
@@ -4809,6 +4820,7 @@ where
 #[tauri::command]
 async fn relay_hub_ws_connect(
     stream: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+    explorer_menu: tauri::State<'_, explorer_menu::ExplorerMenu>,
 ) -> Result<String, String> {
     let admission = reserve_hub_relay()?;
     let id = admission.id();
@@ -4859,6 +4871,7 @@ async fn relay_hub_ws_connect(
     {
         return Err("hub WebSocket relay map lock poisoned".to_string());
     }
+    let explorer_menu = explorer_menu.inner().clone();
     tauri::async_runtime::spawn(async move {
         // This task owns admission for exactly as long as it owns the socket.
         let _admission = admission;
@@ -4866,10 +4879,13 @@ async fn relay_hub_ws_connect(
             socket,
             stream,
             id,
-            input,
-            acknowledgement,
+            HubWsRelayReceivers {
+                input,
+                acknowledgement,
+                close,
+            },
             outstanding,
-            close,
+            explorer_menu,
         )
         .await;
         let _ = hub_ws_relays().lock().map(|mut relays| relays.remove(&id));
@@ -11850,9 +11866,16 @@ mod tests {
                 let (tcp, _) = listener.accept().await.unwrap();
                 let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
                 // One frame the webview will never acknowledge.
+                #[cfg(windows)]
+                let bytes = rmp_serde::to_vec_named(&serde_json::json!({
+                    "type": "LAUNCH_PROFILES_CHANGED"
+                }))
+                .unwrap();
+                #[cfg(not(windows))]
+                let bytes = vec![7; 16];
                 socket
                     .send(tokio_tungstenite::tungstenite::Message::Binary(
-                        vec![7; 16].into(),
+                        bytes.into(),
                     ))
                     .await
                     .unwrap();
@@ -11881,18 +11904,32 @@ mod tests {
             let (input_sender, input) = tokio::sync::mpsc::channel(HUB_WS_INPUT_QUEUE_MESSAGES);
             let (_ack_sender, acknowledgement) = tokio::sync::mpsc::channel(1);
             let (_close_sender, close) = tokio::sync::mpsc::unbounded_channel();
+            let explorer_menu = explorer_menu::ExplorerMenu::default();
+            #[cfg(windows)]
+            {
+                explorer_menu.document_started();
+                assert!(explorer_menu.begin(1, 1).unwrap());
+            }
             let relay = tauri::async_runtime::spawn(relay_hub_ws_stream(
                 client,
                 channel,
                 41,
-                input,
-                acknowledgement,
+                HubWsRelayReceivers {
+                    input,
+                    acknowledgement,
+                    close,
+                },
                 Arc::new(Mutex::new(None)),
-                close,
+                explorer_menu.clone(),
             ));
 
             // The hub's frame is with the webview, unacknowledged.
             delivered.recv_timeout(Duration::from_secs(2)).unwrap();
+            #[cfg(windows)]
+            assert!(
+                !explorer_menu.begin(1, 1).unwrap(),
+                "the pending Explorer refresh must already have been invalidated"
+            );
             for n in 0..5_u8 {
                 tokio::time::timeout(Duration::from_secs(2), input_sender.send(vec![n]))
                     .await

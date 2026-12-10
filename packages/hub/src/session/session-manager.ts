@@ -1443,7 +1443,11 @@ export class SessionManager {
 			return null;
 		}
 		const client = answeringSpawn(connected, msg.requestId);
-		if (msg.explorerProfile !== undefined && !validExplorerProfileRequest(msg)) {
+		if (
+			msg.explorerProfile !== undefined &&
+			msg.explorerProfile !== false &&
+			!validExplorerProfileRequest(msg)
+		) {
 			client.send({
 				type: "ERROR",
 				code: "INVALID_INPUT",

@@ -1199,7 +1199,7 @@ smaller than that scroll rather than scaling the text.
   reuse_channel_id?: string,  // bring this ended terminal back under its own id (Restart)
   automatic?: boolean,  // nobody asked for it: "When a terminal ends", or its host's return (#648)
   local_only?: boolean, // a folder from File Explorer (#1236): refused unless the host is local; default false
-  explorer_profile?: boolean // true for a named profile selected in File Explorer (#1237)
+  explorer_profile?: boolean // true for a named File Explorer profile (#1237); defaults to false
 }
 
 // Hub → UI

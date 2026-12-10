@@ -2013,6 +2013,65 @@ describe("SessionManager", () => {
 			expect(sshSpawn?.cwd).toBe("/home/pi");
 		});
 
+		it("treats a false Explorer flag like an ordinary SPAWN", async () => {
+			const hostId = await localHost();
+			const profileId = profileOf(hostId, PWSH);
+			chooseDefault(hostId, profileId);
+			const cwd = "C:\\checked";
+			const ordinary = await started(hostId, { cwd, localOnly: true });
+			expect(ordinary.launchProfileId).toBe(profileId);
+			const explicit = await started(hostId, { cwd, localOnly: true, explorerProfile: false });
+			expect(explicit.launchProfileId).toBe(profileId);
+			expect(explicit.spawn).toMatchObject({ shell: PWSH, cwd });
+		});
+
+		it("refuses corrupt stored arguments or environment on a named Explorer SPAWN", async () => {
+			const hostId = await localHost();
+			const id = profileOf(hostId, CMD);
+			const request = {
+				cwd: "C:\\checked",
+				localOnly: true,
+				explorerProfile: true,
+				launchProfileId: id,
+			};
+			expect((await started(hostId, request)).launchProfileId).toBe(id);
+			const received: ProtocolMessage[] = [];
+			sm.addClient(makeClient("c-explorer-damaged", received));
+			const requestId = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+			const writes = mockLocalAgents.at(-1)?.send;
+			expect(writes).toBeDefined();
+			const sends = writes?.mock.calls.length;
+			const update = dbManager.meta.prepare(
+				"UPDATE launch_profiles SET args_json = ?, env_json = ? WHERE id = ?",
+			);
+			for (const [args, env] of [
+				["[", null],
+				["[1]", null],
+				[null, "{"],
+				[null, '{"N":1}'],
+			]) {
+				update.run(args, env, id);
+				received.length = 0;
+				expect(
+					await sm.handleSpawn("c-explorer-damaged", {
+						type: "SPAWN",
+						hostId,
+						...request,
+						requestId,
+					}),
+				).toBeNull();
+				expect(received).toContainEqual({
+					type: "ERROR",
+					code: "INVALID_INPUT",
+					message: "The selected launch profile is no longer available on the local host.",
+					requestId,
+				});
+			}
+			expect(writes?.mock.calls.length).toBe(sends);
+			update.run(null, null, id);
+			expect((await started(hostId, request)).launchProfileId).toBe(id);
+		});
+
 		it("refuses a stale Explorer profile removed while the agent connection is pending", async () => {
 			const hostId = await localHost();
 			const defaultId = profileOf(hostId, PWSH);

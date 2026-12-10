@@ -4,7 +4,7 @@ import type {
 	LaunchProfileMode,
 	SupportedOs,
 } from "@lasterm/shared";
-import { generateId } from "@lasterm/shared";
+import { generateId, isValidEnv } from "@lasterm/shared";
 import type { Database } from "./sqlite.js";
 
 // ─── Row types ───────────────────────────────────────────────────────────────
@@ -74,7 +74,9 @@ function boundedLabel(label: string, units: number): string {
 
 // ─── Row mapper ──────────────────────────────────────────────────────────────
 
-function rowToLaunchProfile(row: LaunchProfileRow): LaunchProfile {
+function rowToLaunchProfile(row: LaunchProfileRow): LaunchProfile;
+function rowToLaunchProfile(row: LaunchProfileRow, strict: true): LaunchProfile | undefined;
+function rowToLaunchProfile(row: LaunchProfileRow, strict = false): LaunchProfile | undefined {
 	const profile: LaunchProfile = {
 		id: row.id,
 		name: row.name,
@@ -91,17 +93,22 @@ function rowToLaunchProfile(row: LaunchProfileRow): LaunchProfile {
 	if (row.args_json != null) {
 		try {
 			const parsed = JSON.parse(row.args_json) as string[];
+			if (strict && (!Array.isArray(parsed) || !parsed.every((arg) => typeof arg === "string"))) {
+				return undefined;
+			}
 			if (parsed.length > 0) profile.args = parsed;
 		} catch {
-			// ignore malformed JSON
+			if (strict) return undefined;
 		}
 	}
 	if (row.cwd != null) profile.cwd = row.cwd;
 	if (row.env_json != null) {
 		try {
-			profile.env = JSON.parse(row.env_json) as Record<string, string>;
+			const parsed = JSON.parse(row.env_json) as Record<string, string>;
+			if (strict && (parsed === null || !isValidEnv(parsed))) return undefined;
+			profile.env = parsed;
 		} catch {
-			// ignore malformed JSON
+			if (strict) return undefined;
 		}
 	}
 	if (row.icon_value != null) profile.iconValue = row.icon_value;
@@ -215,7 +222,7 @@ export class LaunchProfilesDAL {
 						.all(limit, offset ?? 0)
 				: this.db.prepare("SELECT * FROM launch_profiles ORDER BY sort_order ASC, name ASC").all()
 		) as LaunchProfileRow[];
-		return rows.map(rowToLaunchProfile);
+		return rows.map((row) => rowToLaunchProfile(row));
 	}
 
 	countLaunchProfiles(): number {
@@ -336,7 +343,7 @@ export class LaunchProfilesDAL {
 		const row = this.db
 			.prepare(`SELECT p.* ${HOST_PROFILE_SELECTION} AND p.id = ?`)
 			.get(hostId, hostOs, id) as LaunchProfileRow | undefined;
-		return row === undefined ? undefined : rowToLaunchProfile(row);
+		return row === undefined ? undefined : rowToLaunchProfile(row, true);
 	}
 
 	listExplorerProfiles(hostId: string, hostOs: string): Pick<LaunchProfile, "id" | "name">[] {

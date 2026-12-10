@@ -20,9 +20,9 @@
 				</div>
 				<p class="wrd-countdown-label">{{ countdownLabel }}</p>
 
-				<div class="wrd-actions">
-					<button class="wrd-btn wrd-deny" @click="handleDeny">{{ text(copy.deny) }}</button>
-					<button class="wrd-btn wrd-allow" @click="handleAllow">{{ text(copy.allow) }}</button>
+				<div class="wrd-actions dialog-button-row">
+					<button class="wrd-btn wrd-deny btn btn-secondary" @click="handleDeny">{{ text(copy.deny) }}</button>
+					<button class="wrd-btn wrd-allow btn" @click="handleAllow">{{ text(copy.allow) }}</button>
 				</div>
 			</div>
 		</div>
@@ -208,40 +208,11 @@ function autoDeny(): void {
 }
 
 .wrd-actions {
-	display: flex;
-	gap: 8px;
-	justify-content: flex-end;
 	margin-top: 4px;
 }
 
-.wrd-btn {
-	height: 32px;
-	padding: 0 14px;
-	border-radius: 6px;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
-	border: 1px solid transparent;
-	transition: background 0.12s, opacity 0.12s;
-}
-
-.wrd-deny {
-	background: var(--nt-border);
-	border-color: var(--nt-tab-hover);
-	color: var(--nt-text-muted);
-}
-
-.wrd-deny:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
 .wrd-allow {
-	background: var(--nt-green);
-	color: var(--nt-bg);
-}
-
-.wrd-allow:hover {
-	background: var(--nt-bright-green);
+	--dialog-button-bg: var(--nt-green);
+	--dialog-button-fg: var(--nt-green-fg);
 }
 </style>

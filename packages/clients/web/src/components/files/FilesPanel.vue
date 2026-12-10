@@ -77,7 +77,7 @@
 					type="button"
 					class="files-header__btn"
 					:aria-label="t(copy.close)"
-					:title="t(copy.closeKey, { shortcut: shortcutLabel('files.toggle') })"
+					:title="shortcutLabel('files.toggle') ? t(copy.closeKey, { shortcut: shortcutLabel('files.toggle') }) : t(copy.close)"
 					@click="emit('close')"
 				>
 					<FilesIcon name="close" />

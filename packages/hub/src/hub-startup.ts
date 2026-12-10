@@ -178,7 +178,7 @@ export async function startHub(
 	// have changed far more than these events; this changes only them.
 	const logsDir = path.join(stateDir, "logs");
 	const hubLogConfig = new ConfigResolver(null as never);
-	hubLogConfig.loadFromFile(configDir);
+	hubLogConfig.loadFromFile(configDir, false);
 	const hubLog = new HubLogger(logsDir, hubLogConfig.logConfig);
 	const securityLog = new SecurityLog((msg, fields) => hubLog.logAlways("info", msg, fields));
 

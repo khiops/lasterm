@@ -252,7 +252,7 @@
 				<hr class="context-menu__divider" />
 				<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
 					<span>{{ copyLanguage(terminalMessages.files) }}</span>
-					<span class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
+					<span v-if="shortcutLabel('files.toggle')" class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
 				</button>
 				<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
 					{{ copyLanguage(terminalMessages.uploadHere) }}

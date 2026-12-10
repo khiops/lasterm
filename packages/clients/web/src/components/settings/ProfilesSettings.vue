@@ -120,10 +120,10 @@
 						<template #name><strong>{{ deletingProfile.name }}</strong></template>
 					</InlineMessage>
 				</p>
-				<div class="delete-confirm-actions">
+				<div class="delete-confirm-actions dialog-button-row">
 					<button
 						type="button"
-						class="btn btn-ghost delete-confirm-cancel"
+						class="btn btn-secondary delete-confirm-cancel"
 						@click="deletingProfile = null"
 					>{{ message(language.locale, dialogActions.cancel) }}</button>
 					<button
@@ -540,62 +540,5 @@ onMounted(async () => {
 	font-size: 13px;
 	color: var(--nt-text-secondary);
 	line-height: 1.5;
-}
-
-.delete-confirm-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-}
-
-/* ── Buttons (shared with ProfileForm) ───────────────────────────────────── */
-
-.btn {
-	padding: 6px 14px;
-	border-radius: 5px;
-	font-size: 13px;
-	font-family: inherit;
-	font-weight: 500;
-	cursor: pointer;
-	border: 1px solid transparent;
-	transition:
-		background 0.15s ease,
-		border-color 0.15s ease,
-		opacity 0.15s ease;
-}
-
-.btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-	border-color: var(--nt-accent);
-}
-
-.btn-primary:hover:not(:disabled) {
-	filter: brightness(1.1);
-}
-
-.btn-ghost {
-	background: transparent;
-	color: var(--nt-fg);
-	border-color: var(--nt-border);
-}
-
-.btn-ghost:hover:not(:disabled) {
-	background: var(--nt-hover);
-}
-
-.btn-danger {
-	background: var(--nt-danger);
-	color: var(--nt-danger-fg);
-	border-color: var(--nt-danger);
-}
-
-.btn-danger:hover:not(:disabled) {
-	filter: brightness(1.1);
 }
 </style>

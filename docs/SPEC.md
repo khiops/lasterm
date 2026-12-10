@@ -394,38 +394,40 @@ Vue 3 SPA built with Vite. Served by hub in production, dev server in developmen
 **Components:**
 - `HostRail` — host badges in one column, or a grid once its edge is dragged wider; click to select, right-click for settings
 - `ChannelSidebar` — channels for selected host, grouped, drag-reorder
-- `TabBar` — open channels as tabs, [+] new (Ctrl+Shift+T), × close, right-click context menu. Ctrl+Tab and Ctrl+Shift+Tab go to the next and previous tab, Ctrl+Alt+1..9 to tab N (9: the last)
+- `TabBar` — open channels as tabs, [+] new, × close, right-click context menu. Defaults are Ctrl+Shift+T for a new tab, Ctrl+Tab and Ctrl+Shift+Tab for the next and previous tab, and Ctrl+Alt+1..9 for tab N (9: the last)
 - `TerminalPane` — xterm.js instance, fit addon, badge overlay
-- `PaneSplitter` — horizontal/vertical split, drag resize. Alt+Shift+= splits the focused pane right, Alt+Shift+- down; Alt+arrows move the focus to the pane on that side, Alt+Shift+arrows move the nearest divider, and Ctrl+Shift+W closes the focused pane (the tab with its last one)
-- `CommandPalette` — Ctrl+Shift+P (Cmd+Shift+P), fuzzy search hosts/channels/actions
+- `PaneSplitter` — horizontal/vertical split, drag resize. By default, Alt+Shift+= splits the focused pane right, Alt+Shift+- down, Alt+arrows move the focus, Alt+Shift+arrows move the nearest divider, and Ctrl+Shift+W closes the focused pane (the tab with its last one)
+- `CommandPalette` — Ctrl+Shift+P (Cmd+Shift+P) by default, fuzzy search hosts/channels/actions
 - `HostModal` — add or edit a host: connection, jump host, whether it keeps an agent running, auth, shell, elevation, icon, color
 - `SettingsPanel` — settings at global, host and terminal scope (terminal, environment, appearance, keybindings, agents…)
-- `ShortcutsOverlay` — Ctrl+/, every shortcut of the table and the keys inside each area, with a search field
+- `ShortcutsOverlay` — Ctrl+/ by default, every active shortcut and the keys inside each area, with a search field
 - `KeyHintStrip` — one line naming the keys that work where the keyboard is: at the bottom of Settings, and under the rail and the list
 - `FilesPanel` — the files of the focused terminal's host, beside the panes, and the window's transfers below them (#836, behind `[experimental] file_transfer`; below)
 - `TitleBar` — the UI's version and build; the window controls in the desktop app
 
-**Keyboard shortcuts:** Windows Terminal's chords, held in one table keyed by action id
-(`utils/app-shortcuts.ts`, decisions.md APP-SHORTCUTS). The window runs them wherever the keyboard
-is; a terminal's key handler keeps them from its PTY, and the palette and Settings › Keybindings show
-them from the same table. A shell keeps its own Ctrl+K, Ctrl+T, Ctrl+W, Ctrl+- and Ctrl+\, and moves
+**Keyboard shortcuts:** Default chords follow Windows Terminal and are held in a shared table keyed
+by action ID (`packages/shared/src/shortcuts.ts`, decisions.md APP-SHORTCUTS). The window resolves
+the active shortcuts from the confirmed hub map. The terminal key handler honors the same event
+routing, and the palette and Settings › Keybindings show the active map. See
+[`[keybindings]`](CONFIG_REFERENCE.md#keybindings) for editing and live synchronization. With the
+defaults, a shell keeps its Ctrl+K, Ctrl+T, Ctrl+W, Ctrl+- and Ctrl+\, and moves
 by word on Ctrl+←/→: Alt+arrows move between panes (decisions.md KEYBOARD-NAV). The split and tab
 number chords are matched on the physical key (`ev.code`), so they are the same keys on every layout,
-and no chord matches while AltGr is held, which types `#`, `@` or `{` on AZERTY. Ctrl+F6 and
-Ctrl+Shift+F6 move the keyboard between the host rail, the terminal list, the tab bar and the focused
+and no application chord matches during composition or while AltGr is held, which types `#`, `@` or
+`{` on AZERTY. By default Ctrl+F6 and Ctrl+Shift+F6 move the keyboard between the host rail, the terminal list, the tab bar and the focused
 pane from anywhere; F6 and Shift+F6 do the same outside a terminal, and in one reach its program
 (htop's sort, Midnight Commander's move). Within each zone the arrow keys move between its items, and
-Esc goes back to the pane. Ctrl+, opens and closes Settings, whose menu, detail and scope tabs work the
+Esc goes back to the pane. Ctrl+, opens and closes Settings by default, whose menu, detail and scope tabs work the
 same way from the keyboard (decisions.md KEYBOARD-NAV). A quiet strip names the keys that work where
 the keyboard is — at the bottom of Settings, and under the rail and the list while the keyboard is in
 the rail, the list or the tab bar, never over a terminal — from the focused control's role and, for
 the app's actions, from the table; it shows for the keyboard only, is hidden from screen readers, and
-Settings › Appearance turns it off (`[keyboard] key_hints`). Ctrl+/ opens an overlay listing every
+Settings › Appearance turns it off (`[keyboard] key_hints`). Ctrl+/ opens by default an overlay listing every
 shortcut of the table and the keys inside each area, from the same source, with a search field; the
 palette's Keyboard Shortcuts row and Settings › Keybindings open it too (decisions.md KEYBOARD-NAV).
 An action may wait behind an experimental switch (`ACTION_SWITCHES`): while the switch is off its
 chord is no shortcut, so a terminal keeps the key, and the palette, Settings › Keybindings and the
-overlay leave it out. Ctrl+Shift+E (`files.toggle`) waits behind `[experimental] file_transfer`.
+overlay leave it out. The Files Panel shortcut (`files.toggle`, Ctrl+Shift+E by default) waits behind `[experimental] file_transfer`.
 
 **Files panel (#836, part of #721).** Everything below waits behind `[experimental] file_transfer`
 (`fileTransferEnabled`): off, no pane shows its folder button and nothing of the panel is drawn.
@@ -476,8 +478,8 @@ overlay leave it out. Ctrl+Shift+E (`files.toggle`) waits behind `[experimental]
   An empty pane, or no tab: "No terminal". The attached pane's folder button shows pressed
   (`aria-pressed`, `aria-controls`).
 - **Entry points.** The folder button in each pane header, left of the write-lock indicator (it
-  toggles); Ctrl+Shift+E, which opens the panel with the keyboard in it, moves the keyboard into it
-  when open, and closes it back to the pane when pressed inside it; the palette's "Files: Show panel";
+  toggles); the Files Panel shortcut (Ctrl+Shift+E by default) focuses it on open and returns focus
+  to the pane when closing it; the palette's "Files: Show panel";
   the pane menu's "Files"; files dragged into the window, under `[transfer] open_on_drag` (on by
   default), so that its folders are there to drop on. A file dragged over a terminal is upload's (below).
 - **Two parts.** **Files** on top, the attached host's: its badge and name in the header, its banner,

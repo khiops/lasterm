@@ -23,7 +23,7 @@
 					</p>
 				</div>
 				<p v-if="errorText" class="update-error" role="alert">{{ errorText }}</p>
-				<div class="update-actions">
+				<div class="update-actions dialog-button-row">
 					<button ref="updateNowEl" class="btn btn-primary" type="button" :disabled="busy" @click="onUpdateNow">
 						{{ text(copy.updateNow) }}
 					</button>
@@ -590,45 +590,6 @@ watch(() => language.locale, () => {
 }
 
 .update-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	justify-content: flex-end;
 	margin-top: 6px;
-}
-
-.btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: box-shadow 0.12s;
-}
-
-.btn:hover {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
-
-.btn:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
-}
-
-.btn:disabled {
-	cursor: default;
-	opacity: 0.6;
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.btn-secondary {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
 }
 </style>

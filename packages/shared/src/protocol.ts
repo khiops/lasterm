@@ -1165,6 +1165,7 @@ export interface ConfigChangedMessage {
 	 * among them.
 	 */
 	scope: "ui" | "appearance" | "global" | "host" | "channel";
+	uiSection?: "keybindings";
 	hostId?: string;
 	channelId?: string;
 }

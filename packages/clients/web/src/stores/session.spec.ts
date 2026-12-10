@@ -9,6 +9,7 @@ import { useConfigStore } from "./config.js";
 import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { HOSTS_CHANGED_READ_DELAY_MS, useHostsStore } from "./hosts.js";
+import { useKeybindingsStore } from "./keybindings.js";
 import { useRecordingsStore } from "./recordings.js";
 import { useSessionStore } from "./session.js";
 import { useThemeStore } from "./theme.js";
@@ -390,6 +391,63 @@ describe("useSessionStore — CONFIG_CHANGED", () => {
 		expect(loadUiConfig).toHaveBeenCalledOnce();
 	});
 
+	it("waits for a read begun after a lost shortcut receipt before making edits available", async () => {
+		wsHarness.hubBaseUrl = "https://hub.lasterm.test";
+		const deferred = () => {
+			let resolve: (value: Response) => void = () => {};
+			const promise = new Promise<Response>((release) => {
+				resolve = release;
+			});
+			return { promise, resolve };
+		};
+		const beforeReceipt = deferred();
+		const afterReceipt = deferred();
+		const snapshot = (chord: string) =>
+			Response.json({
+				onChannelDead: "readonly",
+				keybindings: { overrides: { "palette.open": chord }, diagnostic: null },
+			});
+		let reads = 0;
+		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/api/config/keybindings" && init?.method === "PUT") {
+				throw new Error("Shortcut receipt lost");
+			}
+			if (!url.searchParams.has("keybindings")) return Response.json([]);
+			reads++;
+			if (reads === 1) return snapshot("ctrl+shift+y");
+			return reads === 2 ? beforeReceipt.promise : afterReceipt.promise;
+		});
+		const session = useSessionStore();
+		const bindings = useKeybindingsStore();
+		try {
+			await session.connect();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(bindings.status).toBe("ready");
+			wsHarness.instances[0]?.emit({
+				type: "CONFIG_CHANGED",
+				scope: "ui",
+				uiSection: "keybindings",
+			});
+			expect(reads).toBe(2);
+			expect(await bindings.save("palette.open", "ctrl+shift+j")).toEqual({ kind: "unknown" });
+			beforeReceipt.resolve(snapshot("ctrl+shift+y"));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(reads).toBe(3);
+			expect(bindings.status).toBe("unavailable");
+			afterReceipt.resolve(snapshot("ctrl+shift+k"));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(bindings.status).toBe("ready");
+			expect(bindings.snapshot?.overrides).toEqual({ "palette.open": "ctrl+shift+k" });
+			expect(bindings.operations["palette.open"]).toEqual({ kind: "unknown" });
+			expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
+		} finally {
+			session.disconnect();
+			fetch.mockRestore();
+			wsHarness.hubBaseUrl = null;
+		}
+	});
+
 	it("tells the panes of a host that its profile changed", async () => {
 		const sessionStore = useSessionStore();
 		await sessionStore.connect();
@@ -572,7 +630,13 @@ describe("useSessionStore — HOSTS_CHANGED", () => {
 			reads.push(path);
 			const groups = [{ id: "g1", name: "lab", sort_order: 0, created_at: "", updated_at: "" }];
 			const body =
-				path === "/api/host-groups" ? groups : path === "/api/hosts" ? hostRows : undefined;
+				path === "/api/host-groups"
+					? groups
+					: path === "/api/hosts"
+						? hostRows
+						: path === "/api/config/ui"
+							? { onChannelDead: "readonly" }
+							: undefined;
 			return new Response(body === undefined ? null : JSON.stringify(body), {
 				status: body === undefined ? 404 : 200,
 				headers: { "Content-Type": "application/json" },

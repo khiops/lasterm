@@ -111,7 +111,7 @@
 
 					<div v-if="nativePickerAvailable" class="native-picker-row">
 						<button
-							class="modal-button modal-button--secondary"
+						class="modal-button"
 							type="button"
 							:disabled="pickingNativeFiles"
 							@click="pickNativeFiles"
@@ -142,11 +142,11 @@
 					</div>
 				</div>
 
-				<div class="dialog-footer">
-					<button class="modal-button modal-button--secondary" type="button" @click="emit('close')">
+				<div class="dialog-footer dialog-button-row">
+					<button class="btn btn-secondary" type="button" @click="emit('close')">
 						{{ text(copy.close) }}
 					</button>
-					<button class="modal-button" type="button" :disabled="submitDisabled" @click="submit">
+					<button class="btn btn-primary" type="button" :disabled="submitDisabled" @click="submit">
 						{{ text(submitting ? copy.importing : copy.import) }}
 					</button>
 				</div>
@@ -453,21 +453,19 @@ function formatOs(os: HostOs): string {
 
 .dialog-header,
 .dialog-footer {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	padding: 16px 20px;
 	flex-shrink: 0;
 }
 
 .dialog-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
 	border-bottom: 1px solid var(--nt-border);
 }
 
 .dialog-footer {
 	border-top: 1px solid var(--nt-border);
-	gap: 8px;
-	justify-content: flex-end;
 }
 
 .dialog-title {
@@ -640,17 +638,11 @@ function formatOs(os: HostOs): string {
 	font-size: 12px;
 	font-family: inherit;
 	font-weight: 600;
-	background: var(--nt-accent);
-	border: 1px solid var(--nt-accent);
+	border: 1px solid var(--nt-border);
 	border-radius: 6px;
-	color: var(--nt-bg);
-	cursor: pointer;
-}
-
-.modal-button--secondary {
 	background: rgba(var(--nt-fg-rgb, 171, 178, 191), 0.06);
-	border-color: var(--nt-border);
 	color: var(--nt-fg);
+	cursor: pointer;
 }
 
 .modal-button:disabled {

@@ -3026,6 +3026,39 @@ describe("ConfigResolver on the dev channel (#1084)", () => {
 		expect(load().getGlobalTerminalOverrides()).toEqual({ fontSize: 12, cursorStyle: "bar" });
 	});
 
+	it.each(["ctrl+shift+y", "none", "invalid"])(
+		"masks a shared shortcut %s on Dev reset",
+		(value) => {
+			const t = `[keybindings]\n"palette.open" = "${value}"\n`;
+			put(shared, t);
+			put(overlay, '[keybindings]\n"palette.open" = "ctrl+shift+j"\n');
+			const resolver = load();
+			expect(resolver.keybindings).toEqual({
+				overrides: { "palette.open": "ctrl+shift+j" },
+				diagnostic: null,
+			});
+			resolver.saveKeybinding("palette.open", null);
+			expect(resolver.keybindings).toEqual({
+				overrides: { "palette.open": "ctrl+shift+p" },
+				diagnostic: null,
+			});
+			expect(readFileSync(shared, "utf8")).toBe(t);
+			expect(readFileSync(overlay, "utf8")).toContain('"palette.open" = "ctrl+shift+p"');
+		},
+	);
+
+	it("removes a Dev reset over a shared default so later shared changes can be inherited", () => {
+		put(shared, '[keybindings]\n"palette.open" = "Ctrl+Shift+P"\n');
+		put(overlay, '[keybindings]\n"palette.open" = "ctrl+shift+j"\n');
+		load().saveKeybinding("palette.open", null);
+		expect(readFileSync(overlay, "utf8")).not.toContain("palette.open");
+		put(shared, '[keybindings]\n"palette.open" = "ctrl+shift+y"\n');
+		expect(load().keybindings).toEqual({
+			overrides: { "palette.open": "ctrl+shift+y" },
+			diagnostic: null,
+		});
+	});
+
 	// AC8 e. Mutation: an unparsable private copy falls back to the real file.
 	it.skipIf(!windows)(
 		"takes an unparsable private copy as an empty shared file, not the real one",

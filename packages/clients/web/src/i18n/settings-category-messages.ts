@@ -375,15 +375,6 @@ export const confirmationSettingDescriptions = {
 } satisfies Record<ConfirmationKey, LocalizedMessage>;
 
 export const keybindingCategoryMessages = {
-	intro: [
-		"Keyboard shortcuts available in lasterm. Editing is not supported in this version.",
-		"Raccourcis clavier disponibles dans Lasterm. Cette version ne permet pas de les modifier.",
-		"Atajos de teclado disponibles en Lasterm. Esta versión no permite editarlos.",
-		"Verfügbare Tastenkürzel in Lasterm. In dieser Version können sie nicht bearbeitet werden.",
-		"Atalhos de teclado disponíveis no Lasterm. Esta versão não permite editá-los.",
-		"Lasterm 支持的键盘快捷键。此版本不支持编辑快捷键。",
-		"Lasterm で使用できるキーボードショートカットです。このバージョンでは編集できません。",
-	],
 	searchAll: [
 		"Search all keyboard shortcuts",
 		"Rechercher dans tous les raccourcis clavier",

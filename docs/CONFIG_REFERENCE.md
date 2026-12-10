@@ -192,7 +192,24 @@ One switch per feature that ships unfinished, off by default. A switch goes when
 |-----|------|---------|-------------|
 | key_hints | boolean | `true` | A line naming the keys that work where the keyboard is: at the bottom of Settings, and under the host rail and the terminal list while the keyboard is in the rail, the list or the tab bar. It shows for the keyboard only, never for a click. Set in *Settings › Appearance › Keyboard › Show key hints*, global only |
 
-The chords themselves are not configurable yet (#632); Ctrl+/ lists them all.
+The shortcuts overlay opens with Ctrl+/ by default and lists the active chords.
+
+### `[keybindings]`
+
+In **Settings → Global → Keybindings**, record a new chord, disable it, or reset it to its default. Saved changes reach updated windows on the same hub immediately, including when a terminal is open. An older client picks up the changes after its normal update and reload. The operating system or browser may intercept some combinations before Lasterm receives them.
+
+To edit `config.toml` directly, use quoted, case-sensitive action IDs. Dev inherits IDs omitted from its overlay from the shared Store config. An ID absent from the effective configuration uses its default. Set an action to `"none"` to release its chord to the focused control or terminal.
+
+```toml
+[keybindings]
+"palette.open" = "ctrl+shift+y"
+"pane.splitRight" = "alt+shift+="
+"tab.next" = "none"
+```
+
+Use `ctrl` (Ctrl or Cmd) or `alt`, optionally with `shift`. Letters, comma and slash are matched by the character typed, and slash uses the Shift needed to type it. The digit row, arrows (`left`, `right`, `up`, `down`) and `=`, `-`, `\` use physical keys. Function keys use `f1` through `f12`, and the other supported names are `tab` and `space`. In a double-quoted TOML value, write the one backslash as `\\`. Fixed terminal, clipboard and navigation shortcuts remain reserved where they apply.
+
+Manual edits take effect when the hub restarts or after the next successful shortcut save. Finish editing the file before saving from Settings. Reset removes the owned override in Store. In Dev, it removes the overlay entry when Store omits the ID or supplies the same default. When Store supplies a different chord, disables the shortcut, or contains an invalid value for that ID, Reset writes the default to the overlay. That entry also masks later Store changes until it is removed from the Dev file. The Store file stays untouched.
 
 ---
 
@@ -377,7 +394,7 @@ dead_retention_hours = 48
 
 ## Notes
 
-- All keys use `snake_case` in TOML. TypeScript interfaces use `camelCase`. Conversion between the two happens automatically at codec boundaries.
+- Configuration keys use `snake_case` in TOML and `camelCase` in TypeScript. The codecs convert these names automatically. Entries inside `[keybindings]` use the exact quoted action IDs.
 - Layers 3–4 (host/channel profiles) only support `[terminal]` keys. UI sections such as `[tabs]`, `[search]`, `[appearance]`, and `[gc]` are global-only.
 - Setting a key to `null` in a profile JSON removes that key, causing resolution to fall back to the previous layer. Inside `env` it goes further: `null` on a variable removes the variable from the terminal's environment, whether an outer layer set it or the agent would have passed it on (`false` in `config.toml`).
 - The `[terminal].wallpaper` value is a filename, not a path. Files must be placed in `$XDG_CONFIG_HOME/lasterm/` (or the platform equivalent) and served by the hub.

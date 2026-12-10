@@ -180,26 +180,41 @@ export async function unmountWindow(): Promise<void> {
 	}
 }
 
-/** Press a key where the keyboard is (or on `target`), as a keydown the page can stop. */
+/** Send a phase of a key where the keyboard is (or on `target`), as an event the page can stop. */
 export async function press(
 	key: string,
-	mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; code?: string; repeat?: boolean } = {},
+	mods: {
+		ctrl?: boolean;
+		alt?: boolean;
+		altGraph?: boolean;
+		shift?: boolean;
+		code?: string;
+		repeat?: boolean;
+		composing?: boolean;
+		phase?: "keydown" | "keypress" | "keyup";
+	} = {},
 	target: Element | null = document.activeElement,
 ): Promise<KeyboardEvent> {
-	const event = new KeyboardEvent("keydown", {
+	const event = new KeyboardEvent(mods.phase ?? "keydown", {
 		key,
 		code: mods.code ?? "",
 		ctrlKey: mods.ctrl === true,
 		altKey: mods.alt === true,
 		shiftKey: mods.shift === true,
 		repeat: mods.repeat === true,
+		isComposing: mods.composing === true,
 		bubbles: true,
 		cancelable: true,
 	});
 	// happy-dom reports AltGr for any Alt; a browser reports it only for AltGr itself.
 	Object.defineProperty(event, "getModifierState", {
 		value: (name: string) =>
-			({ Alt: event.altKey, Control: event.ctrlKey, Shift: event.shiftKey })[name] ?? false,
+			({
+				Alt: event.altKey,
+				AltGraph: mods.altGraph === true,
+				Control: event.ctrlKey,
+				Shift: event.shiftKey,
+			})[name] ?? false,
 	});
 	(target ?? document.body).dispatchEvent(event);
 	await settle(4);

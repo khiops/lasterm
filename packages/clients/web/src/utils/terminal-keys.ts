@@ -1,4 +1,5 @@
 import { appShortcutOf } from "./app-shortcuts.js";
+import { routedShortcut } from "./shortcut-presses.js";
 
 /** What a terminal's key handler needs from its pane. */
 export interface TerminalKeyTarget {
@@ -24,7 +25,7 @@ export function terminalKeyHandler(target: TerminalKeyTarget): (ev: KeyboardEven
 		// The app's shortcuts (utils/app-shortcuts.ts): the window's listener runs their
 		// actions. xterm does not look at `defaultPrevented`, so only this keeps a chord
 		// from the shell (#624, #631). A chord for outside a terminal, F6, is the shell's here.
-		if (appShortcutOf(ev, "terminal") !== null) return false;
+		if (routedShortcut(ev) ?? appShortcutOf(ev, "terminal") !== null) return false;
 		if (
 			target.openContextMenu &&
 			!ev.altKey &&

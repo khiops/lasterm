@@ -132,6 +132,7 @@ import { DEFAULT_CHANNEL_NAME } from '@lasterm/shared';
 import { computed, nextTick, ref, watch } from 'vue';
 import { useChannelsStore } from '../../stores/channels.js';
 import { windowShortcutOf } from '../../utils/app-shortcuts.js';
+import { routedShortcut, settingsShortcut } from '../../utils/shortcut-presses.js';
 import { nextInCycle } from '../../utils/focus-zones.js';
 import { firstTabbable, trapTab } from '../../utils/focusable.js';
 import { controlKindOf, type KeyHint, settingsKeyHints } from '../../utils/key-hints.js';
@@ -305,7 +306,8 @@ function onPanelKeydown(event: KeyboardEvent): void {
 	// F6, Shift+F6 and their Ctrl chords, from the shortcut table: the window leaves them to this
 	// dialog (it takes the keys that move the keyboard, and runs none behind a modal), and they
 	// move between its own zones.
-	const shortcut = windowShortcutOf(event);
+	const shortcut = settingsShortcut(event) ??
+		(routedShortcut(event) === undefined ? windowShortcutOf(event) : null);
 	if (shortcut === 'zone.next' || shortcut === 'zone.previous') {
 		event.preventDefault();
 		const next = nextInCycle(

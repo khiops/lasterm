@@ -68,9 +68,9 @@
 					</ol>
 				</div>
 
-				<div class="adf-actions">
-					<button class="adf-btn adf-close" @click="handleClose">{{ text(copy.close) }}</button>
-					<button class="adf-btn adf-retry" @click="handleRetry" :disabled="retrying">
+				<div class="adf-actions dialog-button-row">
+					<button class="adf-btn adf-close btn btn-secondary" @click="handleClose">{{ text(copy.close) }}</button>
+					<button class="adf-btn adf-retry btn btn-primary" @click="handleRetry" :disabled="retrying">
 						{{ text(retrying ? copy.retrying : copy.retry) }}
 					</button>
 				</div>
@@ -289,45 +289,6 @@ async function handleRetry(): Promise<void> {
 }
 
 .adf-actions {
-	display: flex;
-	gap: 8px;
-	justify-content: flex-end;
 	margin-top: 4px;
-}
-
-.adf-btn {
-	height: 32px;
-	padding: 0 14px;
-	border-radius: 6px;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
-	border: 1px solid transparent;
-	transition: background 0.12s, opacity 0.12s;
-}
-
-.adf-btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.adf-close {
-	background: var(--nt-border);
-	border-color: var(--nt-tab-hover);
-	color: var(--nt-text-muted);
-}
-
-.adf-close:hover:not(:disabled) {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.adf-retry {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.adf-retry:hover:not(:disabled) {
-	box-shadow: inset 0 0 0 1px currentColor;
 }
 </style>

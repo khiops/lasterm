@@ -6,6 +6,7 @@ import {
 	ELEVATION_METHODS_LINUX,
 	ELEVATION_METHODS_WINDOWS,
 	HOST_ONLY_PROFILE_KEYS,
+	isAppActionId,
 	isFilesColumns,
 	isFilesColumnWidth,
 	isHostRailBadgeSize,
@@ -23,6 +24,7 @@ import {
 } from "@lasterm/shared";
 import type { FastifyInstance } from "fastify";
 import type { ConfigResolver } from "../config.js";
+import { KeybindingError } from "../config-keybindings.js";
 import type { MetaDAL } from "../storage/meta.js";
 import type { AnnounceHostsChange } from "./hosts-changed.js";
 
@@ -246,7 +248,34 @@ export function registerConfigRoutes(
 
 	// GET /api/config/ui — UI behavioral configuration
 	server.get("/api/config/ui", async () => {
-		return configResolver.uiConfig;
+		return { ...configResolver.uiConfig, keybindings: configResolver.keybindings };
+	});
+
+	server.put("/api/config/keybindings", async (request, reply) => {
+		const body = request.body;
+		if (
+			!isPlainObject(body) ||
+			typeof body.id !== "string" ||
+			!isAppActionId(body.id) ||
+			(body.value !== null && (typeof body.value !== "string" || body.value.length > 32))
+		) {
+			return reply.code(400).send({
+				error: {
+					code: "VALIDATION_ERROR",
+					message: "Expected a known shortcut action and a chord, none or null.",
+				},
+			});
+		}
+		try {
+			configResolver.saveKeybinding(body.id, body.value);
+		} catch (error) {
+			if (!(error instanceof KeybindingError)) throw error;
+			return reply.code(error.status).send({
+				error: { code: "KEYBINDING_REFUSED", message: error.message },
+			});
+		}
+		announce({ scope: "ui", uiSection: "keybindings" });
+		return { ok: true };
 	});
 
 	// GET /api/config/cascade?host_id=X&channel_id=Y — full 4-layer cascade

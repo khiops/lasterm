@@ -37,7 +37,10 @@ const filesPanel = useFilesPanelStore();
 
 const shown = computed(() => configStore.fileTransferEnabled && props.channelId !== null);
 const pressed = computed(() => filesPanel.isOpenOn(props.channelId));
-const label = computed(() => `Files (${shortcutLabel("files.toggle")})`);
+const label = computed(() => {
+	const shortcut = shortcutLabel("files.toggle");
+	return shortcut ? `Files (${shortcut})` : "Files";
+});
 
 function onClick(): void {
 	if (props.channelId !== null) filesPanel.toggleFor(props.channelId);

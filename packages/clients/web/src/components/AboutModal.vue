@@ -74,7 +74,7 @@
 				</div>
 
 				<!-- Footer -->
-				<div class="dialog-actions">
+				<div class="dialog-actions dialog-button-row">
 					<button class="btn btn-secondary" type="button" @click="emit('close')">
 						{{ t(copy.close) }}
 					</button>
@@ -334,29 +334,7 @@ async function copyVersion(): Promise<void> {
 /* ── Footer ──────────────────────────────────────────────────────────── */
 
 .dialog-actions {
-	display: flex;
-	justify-content: flex-end;
 	padding: 12px 20px 16px;
 	border-top: 1px solid var(--nt-border);
-}
-
-.btn {
-	padding: 7px 16px;
-	font-size: 13px;
-	border-radius: 6px;
-	cursor: pointer;
-	transition: background 0.15s ease, border-color 0.15s ease;
-	border: 1px solid transparent;
-}
-
-.btn-secondary {
-	background: var(--nt-border);
-	border-color: var(--nt-border);
-	color: var(--nt-fg);
-}
-
-.btn-secondary:hover {
-	background: var(--nt-text-secondary);
-	border-color: var(--nt-text-secondary);
 }
 </style>

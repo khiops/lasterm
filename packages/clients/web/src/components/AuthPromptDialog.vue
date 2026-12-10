@@ -39,14 +39,14 @@
 					<span>{{ t(authDialogMessages.remember) }}</span>
 				</label>
 
-				<div class="apd-actions">
+				<div class="apd-actions dialog-button-row">
 					<button
-						class="apd-btn apd-cancel"
+						class="apd-btn apd-cancel btn btn-secondary"
 						:data-prompt-id="prompt.promptId"
 						@click="handleCancel"
 					>{{ t(dialogActions.cancel) }}</button>
 					<button
-						class="apd-btn apd-submit"
+						class="apd-btn apd-submit btn btn-primary"
 						:data-prompt-id="prompt.promptId"
 						@click="handleSubmit"
 					>{{ t(dialogActions.submit) }}</button>
@@ -220,41 +220,7 @@ function handleCancel(event?: Event): void {
 }
 
 .apd-actions {
-	display: flex;
-	gap: 8px;
-	justify-content: flex-end;
 	margin-top: 4px;
-}
-
-.apd-btn {
-	height: 32px;
-	padding: 0 14px;
-	border-radius: 6px;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
-	border: 1px solid transparent;
-	transition: background 0.12s, opacity 0.12s;
-}
-
-.apd-cancel {
-	background: var(--nt-border);
-	border-color: var(--nt-tab-hover);
-	color: var(--nt-text-muted);
-}
-
-.apd-cancel:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.apd-submit {
-	background: var(--nt-accent);
-	color: var(--nt-bg);
-}
-
-.apd-submit:hover {
-	opacity: 0.85;
 }
 
 .apd-remember {

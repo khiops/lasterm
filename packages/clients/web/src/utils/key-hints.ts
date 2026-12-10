@@ -292,19 +292,24 @@ export function localizedHintDescription(locale: string, description: string): s
 }
 
 export function localizedShortcutGroups(locale: string): readonly ShortcutGroup[] {
-	if (locale === "en-US") return SHORTCUT_GROUPS;
 	return SHORTCUT_GROUPS.map((group) => ({
-		name: message(locale, shortcutGroupMessages[group.name as ShortcutGroupName]),
+		name:
+			locale === "en-US"
+				? group.name
+				: message(locale, shortcutGroupMessages[group.name as ShortcutGroupName]),
 		rows: group.rows.map((row): ShortcutRow => {
 			const entry = (shortcutRowMessages as Readonly<Record<string, LocalizedMessage>>)[row.key];
 			const tab = /^tab\.goTo([1-8])$/.exec(row.key)?.[1];
-			const name = entry
-				? message(locale, entry)
-				: tab
-					? message(locale, shortcutMessages.toTab, { number: tab })
-					: row.name;
+			const name =
+				locale === "en-US"
+					? row.name
+					: entry
+						? message(locale, entry)
+						: tab
+							? message(locale, shortcutMessages.toTab, { number: tab })
+							: row.name;
 			return row.kind === "chord"
-				? { ...row, name }
+				? { ...row, name, chord: shortcutKeys(row.id) }
 				: {
 						...row,
 						name,

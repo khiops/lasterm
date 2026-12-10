@@ -52,7 +52,7 @@
 
 				<div v-if="restartError" class="field-error">{{ typeof restartError === 'string' ? restartError : t(restartError) }}</div>
 
-				<div class="dialog-actions">
+				<div class="dialog-actions dialog-button-row">
 					<button class="btn btn-secondary" @click="$emit('close')">
 						{{ t(dialogActions.cancel) }}
 					</button>
@@ -253,39 +253,11 @@ async function onApplyRestart(): Promise<void> {
 }
 
 .dialog-actions {
-	display: flex;
-	gap: 8px;
-	justify-content: flex-end;
 	margin-top: 16px;
 }
 
-.btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: box-shadow 0.12s;
-}
-
-.btn:hover {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
-
-.btn-secondary {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
 .btn-accent {
-	background: var(--nt-green);
-	color: var(--nt-green-fg, #11111b);
+	--dialog-button-bg: var(--nt-green);
+	--dialog-button-fg: var(--nt-green-fg, #11111b);
 }
 </style>

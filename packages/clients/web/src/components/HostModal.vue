@@ -602,7 +602,7 @@
 					</div>
 				</div>
 
-				<div class="dialog-actions">
+				<div class="dialog-actions dialog-button-row">
 					<span v-if="saveError" class="save-error" role="alert">{{ errorText(saveError) }}</span>
 					<button class="btn btn-secondary" @click="$emit('close')">
 						{{ message(language.locale, dialogActions.cancel) }}
@@ -1039,10 +1039,6 @@ function profileChange(): { profile_json?: string } {
 }
 
 .dialog-actions {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	justify-content: flex-end;
 	padding: 12px 20px 16px;
 	border-top: 1px solid var(--nt-border);
 }
@@ -1204,39 +1200,26 @@ function profileChange(): { profile_json?: string } {
 	font-size: 11px;
 }
 
-.btn {
+:is(.btn-sm, .btn-test) {
 	padding: 6px 14px;
 	font-size: 12px;
 	font-family: inherit;
 	font-weight: 500;
 	border: none;
 	border-radius: 4px;
+	background: var(--nt-tab-hover);
+	color: var(--nt-fg);
 	cursor: pointer;
 	transition: box-shadow 0.12s;
 }
 
-.btn:hover {
+:is(.btn-sm, .btn-test):hover {
 	box-shadow: inset 0 0 0 1px currentColor;
 }
 
-.btn:disabled {
+:is(.btn-sm, .btn-test):disabled {
 	opacity: 0.5;
 	cursor: not-allowed;
-}
-
-.btn-secondary {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.btn-test {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
 }
 
 .browse-btn {

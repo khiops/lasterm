@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type TOML from "@iarna/toml";
 import type {
 	AgentConfig,
+	AppActionId,
 	AppearanceConfig,
 	CascadeResponse,
 	ChannelsConfig,
@@ -25,6 +26,7 @@ import type {
 	LoggingSettings,
 	PanesConfig,
 	SearchConfig,
+	ShortcutSnapshot,
 	SshConfig,
 	StartupConfig,
 	TabsConfig,
@@ -62,6 +64,7 @@ import {
 } from "@lasterm/shared";
 import { replaceFileSync } from "@lasterm/shared/dist/replace-file.js";
 import { edit, initSync } from "@rainbowatcher/toml-edit-js";
+import { KeybindingError, loadKeybindings, writeKeybinding } from "./config-keybindings.js";
 import {
 	configFilePath,
 	readConfigTable,
@@ -947,8 +950,9 @@ export class ConfigResolver {
 	 * malformed. On the dev channel, rebuilds from what the shared file and the
 	 * overlay give now, a missing or broken one giving nothing (#1084).
 	 */
-	loadFromFile(configDir: string): void {
+	loadFromFile(configDir: string, loadShortcuts = true): void {
 		this._configDir = configDir;
+		if (loadShortcuts) this.keybindings = loadKeybindings(configDir, this.keybindings);
 
 		let parsed: TOML.JsonMap | undefined;
 		try {
@@ -1144,7 +1148,14 @@ export class ConfigResolver {
 		replaceFileSync(tmpPath, configPath);
 
 		// Reload to update in-memory state
-		this.loadFromFile(this._configDir);
+		this.loadFromFile(this._configDir, false);
+	}
+
+	keybindings: ShortcutSnapshot = { overrides: {}, diagnostic: null };
+
+	saveKeybinding(id: AppActionId, value: string | null): void {
+		if (!this._configDir) throw new KeybindingError(500, "Shortcut configuration is unavailable.");
+		this.keybindings = writeKeybinding(this._configDir, id, value, this.keybindings);
 	}
 
 	/** Write a terminal profile key to config.toml (validates against whitelist). */

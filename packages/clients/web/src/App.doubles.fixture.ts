@@ -241,7 +241,11 @@ export class FakeHub {
 		const body =
 			typeof init?.body === "string" && init.body !== "" ? JSON.parse(init.body) : undefined;
 		this.rest.push({ method, path: url.pathname, query: url.searchParams, body });
-		const answer = this.answers.get(`${method} ${url.pathname}`);
+		const answer =
+			this.answers.get(`${method} ${url.pathname}${url.search}`) ??
+			(url.searchParams.has("keybindings")
+				? undefined
+				: this.answers.get(`${method} ${url.pathname}`));
 		if (answer !== undefined) {
 			const answered = await answer();
 			if (answered !== undefined) return answered;

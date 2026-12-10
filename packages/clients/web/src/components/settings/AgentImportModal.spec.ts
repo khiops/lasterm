@@ -140,8 +140,8 @@ describe("AgentImportModal", () => {
 				input.dispatchEvent(new Event("change"));
 			}
 			await settle();
-			const submit = dialog.querySelector<HTMLButtonElement>(
-				".dialog-footer .modal-button:not(.modal-button--secondary)",
+			const submit = [...dialog.querySelectorAll<HTMLButtonElement>(".dialog-footer button")].find(
+				(button) => button.textContent?.trim() === "Importer",
 			)!;
 			expect(submit.disabled).toBe(true);
 			dialog.querySelector<HTMLInputElement>(".attestation input")?.click();

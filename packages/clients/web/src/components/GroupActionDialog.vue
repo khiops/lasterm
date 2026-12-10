@@ -30,7 +30,7 @@
 						/>
 					</div>
 				</div>
-				<div class="dialog-actions">
+				<div class="dialog-actions dialog-button-row">
 					<span v-if="error" class="action-error" role="alert">{{ error }}</span>
 					<button ref="cancelEl" class="btn btn-secondary" @click="$emit('close')">
 						Cancel
@@ -210,10 +210,6 @@ function onConfirm(): void {
 }
 
 .dialog-actions {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	justify-content: flex-end;
 	padding: 12px 20px 16px;
 	border-top: 1px solid var(--nt-border);
 }
@@ -225,40 +221,5 @@ function onConfirm(): void {
 	font-size: 12px;
 	color: var(--nt-red, #e06c75);
 	overflow-wrap: anywhere;
-}
-
-.btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: box-shadow 0.12s;
-}
-
-.btn:hover {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
-
-.btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.btn-secondary {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.btn-danger {
-	background: var(--nt-danger);
-	color: var(--nt-danger-fg);
 }
 </style>

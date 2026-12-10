@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.28.0](https://github.com/khiops/lasterm/compare/v0.27.3...v0.28.0) (2026-12-10)
+
+
+### Features
+
+* **desktop:** extend File Explorer launch actions ([#1310](https://github.com/khiops/lasterm/issues/1310)) ([1de6b11](https://github.com/khiops/lasterm/commit/1de6b112ceeb3aa8af6b779e42aee696db4b83a6))
+* **i18n:** add a display language selector and seven locales ([#1295](https://github.com/khiops/lasterm/issues/1295)) ([316a98b](https://github.com/khiops/lasterm/commit/316a98ba81b97a857a1733a609432f3097267dcb))
+* make application shortcuts configurable ([#1309](https://github.com/khiops/lasterm/issues/1309)) ([f1b4020](https://github.com/khiops/lasterm/commit/f1b4020669c754e69c9e18fc6901089db948699f))
+
+
+### Bug Fixes
+
+* **ssh:** bound buffered command replies ([093f1a1](https://github.com/khiops/lasterm/commit/093f1a198fdef46bb98dc6c6c90712e0c5988ddf))
+* **ssh:** explain the Store-only agent update refusal ([#1305](https://github.com/khiops/lasterm/issues/1305)) ([aa45100](https://github.com/khiops/lasterm/commit/aa451001cdf13a9cadda1e09830d72dc8e3da334))
+* **ssh:** reconnect to a retained daemon after a hub upgrade ([f937cde](https://github.com/khiops/lasterm/commit/f937cded3cd8a8249853160cfc5144946ea5e231))
+* **web:** preserve dotted cache paths in agent deploy dialog ([#1296](https://github.com/khiops/lasterm/issues/1296)) ([dfded8e](https://github.com/khiops/lasterm/commit/dfded8e3a992f679059363a746e432264ac2d5d7))
+
+
+### Tests
+
+* **hub:** isolate the simulated Windows host architecture ([#1300](https://github.com/khiops/lasterm/issues/1300)) ([57d9317](https://github.com/khiops/lasterm/commit/57d931738285f2900d9c772bdccc6372caee0f56))
+
+
+### Documentation
+
+* **ssh:** summarize remote platforms and agent deployment ([#1307](https://github.com/khiops/lasterm/issues/1307)) ([4bfcfac](https://github.com/khiops/lasterm/commit/4bfcfacf53bdf3ad851379b8bae63b6fbf0359f7))
+
 ## [0.27.3](https://github.com/khiops/lasterm/compare/v0.27.2...v0.27.3) (2026-12-07)
 
 

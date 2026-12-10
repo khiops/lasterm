@@ -961,7 +961,7 @@ describe("the local Explorer profile projection", () => {
 		const profiles = await Promise.all(
 			Array.from({ length: 13 }, (_, index) =>
 				createProfile({
-					name: index === 0 ? "Profile\t0" : `Profile ${index}`,
+					name: index === 0 ? "Profile\t0" : index === 1 ? "Profile 0" : `Profile ${index}`,
 					sort_order: index,
 					supported_os: "any",
 					env: { EXPLORER_TEST: "launch-only value" },
@@ -978,7 +978,7 @@ describe("the local Explorer profile projection", () => {
 		expect(response.json()).toEqual(
 			[last, ...profiles.slice(0, 11)].map(({ id, name }) => ({
 				id,
-				name: name === "Profile\t0" ? "Profile 0" : name,
+				name: name === "Profile\t0" ? "Profile 0" : name === "Profile 0" ? "Profile 0 (2)" : name,
 			})),
 		);
 

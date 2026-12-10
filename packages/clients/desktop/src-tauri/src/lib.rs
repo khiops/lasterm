@@ -10166,6 +10166,26 @@ mod tests {
                 *seen.lock().unwrap(),
                 [open_folder::InstanceRequest::Open(Some(folder.into()))]
             );
+            if answer {
+                let path = format!("C:\\{}", "漢".repeat(255));
+                assert_eq!(path.encode_utf16().count(), 258);
+                assert!(lasterm_explorer_command::rule::lexically_acceptable(&path));
+                let legacy = open_folder::FolderRequest::Default(path.clone());
+                let named = open_folder::FolderRequest::Profile {
+                    path,
+                    profile_id: "01ARZ3NDEKTSV4RRFFQ69G5FPA".to_string(),
+                };
+                for request in [legacy, named] {
+                    assert!(matches!(
+                        acquire_desktop_instance_with(&lock_path, &endpoint, Some(&request)),
+                        Ok(DesktopInstanceStartup::Secondary)
+                    ));
+                    assert_eq!(
+                        seen.lock().unwrap().last(),
+                        Some(&open_folder::InstanceRequest::Open(Some(request)))
+                    );
+                }
+            }
         }
 
         // Without a folder: `raise-v1`, as before.

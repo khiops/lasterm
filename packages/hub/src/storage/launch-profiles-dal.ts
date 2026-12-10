@@ -63,6 +63,15 @@ const HOST_PROFILE_ORDER = `ORDER BY
 	COALESCE(hlp.sort_order, p.sort_order),
 	p.name`;
 
+const EXPLORER_LABEL_UNITS = 100;
+
+function boundedLabel(label: string, units: number): string {
+	return label
+		.slice(0, units)
+		.replace(/[\uD800-\uDBFF]$/, "")
+		.trimEnd();
+}
+
 // ─── Row mapper ──────────────────────────────────────────────────────────────
 
 function rowToLaunchProfile(row: LaunchProfileRow): LaunchProfile {
@@ -336,15 +345,28 @@ export class LaunchProfilesDAL {
 			.all(hostId, hostOs) as Pick<LaunchProfile, "id" | "name">[];
 		// Profile import predates the menu label limit. Bound the display copy
 		// without rejecting the other entries or changing the profile itself.
-		return rows.map(({ id, name }) => ({
+		const normalized = rows.map(({ id, name }) => ({
 			id,
-			name:
-				name
-					.replace(/\p{Cc}/gu, " ")
-					.trim()
-					.slice(0, 100)
-					.replace(/[\uD800-\uDBFF]$/, "") || "�",
+			name: boundedLabel(name.replace(/\p{Cc}/gu, " ").trim(), EXPLORER_LABEL_UNITS) || "�",
 		}));
+		const reserved = new Set(normalized.map(({ name }) => name.toLowerCase()));
+		const shown = new Set<string>();
+		return normalized.map((profile) => {
+			const label = profile.name.toLowerCase();
+			if (!shown.has(label)) {
+				shown.add(label);
+				return profile;
+			}
+			// Leave room for the suffix and keep an existing label reserved,
+			// even if it belongs to a profile later in the menu.
+			for (let copy = 2; ; copy++) {
+				const suffix = ` (${copy})`;
+				const name = boundedLabel(profile.name, EXPLORER_LABEL_UNITS - suffix.length) + suffix;
+				if (reserved.has(name.toLowerCase())) continue;
+				reserved.add(name.toLowerCase());
+				return { id: profile.id, name };
+			}
+		});
 	}
 
 	/**

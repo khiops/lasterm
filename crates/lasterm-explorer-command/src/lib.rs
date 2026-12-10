@@ -138,13 +138,12 @@ mod tests {
             Some("Lasterm Explorer command")
         );
         let classes: Vec<_> = children(surrogate, COM, "Class").collect();
-        assert_eq!(
-            classes
-                .iter()
-                .map(|class| class.attribute("Id").unwrap())
-                .collect::<Vec<_>>(),
-            [CLSID_TEXT, DRIVE_CLSID_TEXT]
-        );
+        let mut ids: Vec<_> = classes
+            .iter()
+            .map(|class| class.attribute("Id").unwrap())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [CLSID_TEXT, DRIVE_CLSID_TEXT]);
         for class in classes {
             assert_eq!(class.attribute("Path"), Some(DLL_FILE_NAME));
             assert_eq!(class.attribute("ThreadingModel"), Some("STA"));

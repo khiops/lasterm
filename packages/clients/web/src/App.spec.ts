@@ -5657,10 +5657,13 @@ describe("folders from File Explorer", () => {
 		const first = "01ARZ3NDEKTSV4RRFFQ69G5FPA";
 		const second = "01ARZ3NDEKTSV4RRFFQ69G5FPB";
 		const secondDirectory = "C:\\Another folder";
+		const firstTake = desktopFolders.takes.length;
+		const alreadyOpened = spawns(hub).length;
 		desktopFolders.queue = [
 			{ path: D, profileId: first },
 			{ path: secondDirectory, profileId: second },
 		];
+		desktopFolders.takeRejectsOnce = true;
 		desktopFolders.listener?.();
 		const expected = [D, secondDirectory].map((cwd, index) => ({
 			type: "SPAWN",
@@ -5670,11 +5673,11 @@ describe("folders from File Explorer", () => {
 			explorerProfile: true,
 			launchProfileId: index === 0 ? first : second,
 		}));
-		await vi.waitFor(() =>
-			expect(
-				spawns(hub).filter((spawn) => spawn.cwd === D || spawn.cwd === secondDirectory),
-			).toEqual(expect.arrayContaining(expected)),
-		);
+		await vi.waitFor(() => expect(desktopFolders.takes).toHaveLength(firstTake + 1));
+		expect(spawns(hub)).toHaveLength(alreadyOpened);
+		await vi.waitFor(() => expect(spawns(hub)).toHaveLength(alreadyOpened + 2), { timeout: 4000 });
+		expect(desktopFolders.takes[firstTake + 1]).toBe(desktopFolders.takes[firstTake]);
+		expect(spawns(hub).slice(alreadyOpened)).toEqual(expected);
 		await settle();
 		const storage: Record<string, string> = {};
 		for (const key of ["lasterm:layout", PENDING_KEY]) {
@@ -5687,16 +5690,28 @@ describe("folders from File Explorer", () => {
 		const next = await mountWindow({ hosts: HOSTS, storage });
 		await settle();
 		expect(spawns(next.hub)).toEqual([]);
-		const retry = await vi.waitFor(() => {
-			const found = [...document.querySelectorAll<HTMLElement>(".terminal-error__box button")].find(
-				(b) => b.textContent?.trim() === "Retry",
-			);
-			if (found === undefined) throw new Error("no Retry");
-			return found;
-		});
-		retry.click();
-		await vi.waitFor(() => expect(spawns(next.hub)).toHaveLength(1));
-		expect(expected).toContainEqual(spawns(next.hub)[0]);
+		const savedSpawns = JSON.parse(storage[PENDING_KEY]!) as Record<string, { cwd?: string }>;
+		const savedTabs = JSON.parse(storage["lasterm:layout"]!).layouts as Record<
+			string,
+			{ channelId?: string; paneId?: string }
+		>;
+		for (const [index, spawn] of expected.entries()) {
+			const pendingId = Object.keys(savedSpawns).find((id) => savedSpawns[id]?.cwd === spawn.cwd);
+			const tab = Object.entries(savedTabs).find(([, pane]) => pane.channelId === pendingId);
+			if (!tab?.[1].paneId) throw new Error(`no saved pane for ${spawn.cwd}`);
+			document.querySelector<HTMLElement>(`[data-tab-id="${tab[0]}"]`)?.click();
+			const retry = await vi.waitFor(() => {
+				const pane = document.querySelector(`[data-pane-id="${tab[1].paneId}"]`);
+				const found = [
+					...(pane?.querySelectorAll<HTMLButtonElement>(".terminal-error__box button") ?? []),
+				].find((button) => button.textContent?.trim() === "Retry");
+				if (!found) throw new Error(`no Retry for ${spawn.cwd}`);
+				return found;
+			});
+			retry.click();
+			await vi.waitFor(() => expect(spawns(next.hub)).toHaveLength(index + 1));
+			expect(spawns(next.hub)[index]).toEqual(spawn);
+		}
 	});
 
 	it("a folder's pending tab does not send its folder to a host that is no longer local", async () => {

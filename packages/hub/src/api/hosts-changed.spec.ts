@@ -418,6 +418,8 @@ describe("host and group routes — every write announced, nothing else", () => 
 describe("HOSTS_CHANGED reaches every connected client", () => {
 	let dbs: DatabaseManager;
 	let server: FastifyInstance;
+	const token = "5".repeat(64);
+	const headers = { authorization: `Bearer ${token}` };
 
 	type InjectedSocket = Awaited<ReturnType<FastifyInstance["injectWS"]>>;
 
@@ -426,6 +428,7 @@ describe("HOSTS_CHANGED reaches every connected client", () => {
 		server = await createServer({
 			tls: getTestTls(),
 			logger: false,
+			authToken: token,
 			dbManager: dbs,
 			skipShellDiscovery: true,
 		});
@@ -442,8 +445,8 @@ describe("HOSTS_CHANGED reaches every connected client", () => {
 		const ws = await server.injectWS("/ws");
 		const received: ProtocolMessage[] = [];
 		ws.on("message", (data: Buffer) => received.push(decodeMessage(new Uint8Array(data))));
-		ws.send(encodeMessage({ type: "PING" }));
-		await vi.waitFor(() => expect(received.map((m) => m.type)).toContain("PONG"));
+		ws.send(encodeMessage({ type: "AUTH", token }));
+		await vi.waitFor(() => expect(received.map((m) => m.type)).toContain("AUTH_OK"));
 		return { ws, received };
 	}
 
@@ -451,19 +454,51 @@ describe("HOSTS_CHANGED reaches every connected client", () => {
 		received.filter((message) => message.type === "HOSTS_CHANGED");
 
 	it("tells both windows when the launch profile projection has changed", async () => {
+		const retained = await server.inject({
+			method: "POST",
+			url: "/api/launch-profiles",
+			headers,
+			payload: { name: "Retained profile", shell: "/bin/sh" },
+		});
+		expect(retained.statusCode, retained.body).toBe(201);
 		const windows = [await connect(), await connect()];
 		try {
+			const changes = () =>
+				windows.map(
+					({ received }) =>
+						received.filter(({ type }) => type === "LAUNCH_PROFILES_CHANGED").length,
+				);
+			const alreadySeen = changes();
 			const res = await server.inject({
 				method: "POST",
 				url: "/api/launch-profiles",
+				headers,
 				payload: { name: "Explorer witness", shell: "/bin/sh" },
 			});
 			expect(res.statusCode, res.body).toBe(201);
-			for (const { received } of windows) {
-				await vi.waitFor(() =>
-					expect(received).toContainEqual({ type: "LAUNCH_PROFILES_CHANGED" }),
-				);
-			}
+			await vi.waitFor(() => expect(changes()).toEqual(alreadySeen.map((count) => count + 1)));
+			const { id } = res.json<{ id: string }>();
+			const host = new MetaDAL(dbs.meta).listLocalHosts()[0]!;
+			const url = `/api/hosts/${host.id}/explorer-profiles`;
+			const renamed = await server.inject({
+				method: "PUT",
+				url: `/api/launch-profiles/${id}`,
+				headers,
+				payload: { name: "Explorer witness renamed" },
+			});
+			expect(renamed.statusCode, renamed.body).toBe(200);
+			await vi.waitFor(() => expect(changes()).toEqual(alreadySeen.map((count) => count + 2)));
+			const projection = await server.inject({ method: "GET", url, headers });
+			expect(projection.json()).toContainEqual({ id, name: "Explorer witness renamed" });
+			const removed = await server.inject({
+				method: "DELETE",
+				url: `/api/launch-profiles/${id}`,
+				headers,
+			});
+			expect(removed.statusCode, removed.body).toBe(204);
+			await vi.waitFor(() => expect(changes()).toEqual(alreadySeen.map((count) => count + 3)));
+			const afterDelete = await server.inject({ method: "GET", url, headers });
+			expect(afterDelete.json()).toEqual([{ id: retained.json().id, name: "Retained profile" }]);
 		} finally {
 			for (const { ws } of windows) ws.terminate();
 		}
@@ -476,6 +511,7 @@ describe("HOSTS_CHANGED reaches every connected client", () => {
 			const res = await server.inject({
 				method: "POST",
 				url: "/api/hosts",
+				headers,
 				payload: { type: "ssh", label, ssh_host: `${label}.local` },
 			});
 			expect(res.statusCode).toBe(201);
@@ -483,6 +519,7 @@ describe("HOSTS_CHANGED reaches every connected client", () => {
 		const group = await server.inject({
 			method: "POST",
 			url: "/api/host-groups",
+			headers,
 			payload: { name: "web" },
 		});
 		expect(group.statusCode).toBe(201);
@@ -491,7 +528,7 @@ describe("HOSTS_CHANGED reaches every connected client", () => {
 			await vi.waitFor(() => expect(hostsChanged(received)).toHaveLength(1));
 		}
 		// Nothing more comes once the burst is said, nor for a read.
-		await server.inject({ method: "GET", url: "/api/hosts" });
+		await server.inject({ method: "GET", url: "/api/hosts", headers });
 		await new Promise((resolve) => setTimeout(resolve, HOSTS_CHANGED_QUIET_MS * 3));
 		for (const { ws, received } of windows) {
 			expect(hostsChanged(received)).toEqual([{ type: "HOSTS_CHANGED", scope: "both" }]);

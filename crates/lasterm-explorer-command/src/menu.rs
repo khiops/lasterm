@@ -175,11 +175,20 @@ pub fn show_unavailable_location() {
 mod tests {
     use super::*;
 
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn a_saved_menu_survives_abandoned_and_invalid_publications() {
-        let directory =
-            std::env::temp_dir().join(format!("lasterm-explorer-menu-test-{}", std::process::id()));
-        let menu = MenuState(directory.clone());
+        let directory = Scratch(
+            std::env::temp_dir().join(format!("lasterm-explorer-menu-test-{}", std::process::id())),
+        );
+        let menu = MenuState(directory.0.clone());
         assert!(menu.visible());
         assert!(menu.profiles().is_empty());
         menu.set_visible(false).unwrap();
@@ -197,7 +206,7 @@ mod tests {
             )
             .is_err());
         assert!(menu.prepare_profiles(r#"[{"id":"01ARZ3NDEKTSV4RRFFQ69G5FPA","name":"First"},{"id":"01ARZ3NDEKTSV4RRFFQ69G5FPA","name":"Second"}]"#).is_err());
-        let reopened = MenuState(directory.clone());
+        let reopened = MenuState(directory.0.clone());
         assert!(!reopened.visible());
         assert_eq!(
             reopened.profiles(),
@@ -210,6 +219,5 @@ mod tests {
         assert!(reopened.profiles().is_empty());
         reopened.set_visible(true).unwrap();
         assert!(reopened.visible());
-        fs::remove_dir_all(directory).unwrap();
     }
 }

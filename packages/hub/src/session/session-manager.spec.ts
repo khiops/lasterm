@@ -2071,7 +2071,8 @@ describe("SessionManager", () => {
 				shell: "cmd.exe",
 				args: ["/D"],
 				cwd: "C:\\profile-directory",
-				mode: "shell",
+				env: { EXPLORER_TEST: "selected" },
+				mode: "process",
 				elevated: false,
 				supportedOs: "any",
 				iconType: "auto",
@@ -2088,7 +2089,13 @@ describe("SessionManager", () => {
 			};
 			const { spawn, launchProfileId } = await started(hostId, request);
 			expect(launchProfileId).toBe(selected.id);
-			expect(spawn).toMatchObject({ shell: "cmd.exe", args: ["/D"], cwd });
+			expect(spawn).toMatchObject({
+				shell: "cmd.exe",
+				args: ["/D"],
+				cwd,
+				env: { EXPLORER_TEST: "selected" },
+				directProcess: true,
+			});
 
 			const received: ProtocolMessage[] = [];
 			sm.addClient(makeClient("c-explorer-admission", received));
@@ -2099,6 +2106,10 @@ describe("SessionManager", () => {
 				{ cwd: undefined },
 				{ cwd: "C:/chosen" },
 				{ cwd: "C:\\bad\u007f" },
+				// biome-ignore lint/suspicious/noTemplateCurlyInString: exercise a literal interpolation expression.
+				{ cwd: "C:\\${interpolation}" },
+				{ cwd: "C:\\\\repeated" },
+				{ cwd: `C:\\${"a".repeat(256)}` },
 				{ localOnly: undefined },
 				{ localOnly: false },
 				{ shell: "pwsh.exe" },
@@ -2116,6 +2127,18 @@ describe("SessionManager", () => {
 				]);
 			}
 			expect(mockLocalAgents.at(-1)?.send.mock.calls.length).toBe(sends);
+			received.length = 0;
+			const sshHost = await connectedSshHost("pi-explorer-admission");
+			expect(
+				await sm.handleSpawn("c-explorer-admission", { ...request, hostId: sshHost, requestId }),
+			).toBeNull();
+			expect(received).toContainEqual({
+				type: "ERROR",
+				code: "INVALID_INPUT",
+				message: LOCAL_ONLY_REFUSAL,
+				requestId,
+			});
+			expect(mockSshAgentInstance).toBeNull();
 			dal.upsertHostProfileOverride(hostId, selected.id, "hide");
 			expect(await sm.handleSpawn("c-explorer-admission", { ...request, requestId })).toBeNull();
 			expect(mockLocalAgents.at(-1)?.send.mock.calls.length).toBe(sends);

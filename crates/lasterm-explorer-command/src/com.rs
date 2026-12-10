@@ -107,7 +107,7 @@ struct OpenInLasterm {
     site: Rc<Mutex<Option<windows_core::IUnknown>>>,
     profile: Option<ExplorerProfile>,
     snapshot: Mutex<Option<Vec<ExplorerProfile>>>,
-    background: Mutex<Option<String>>,
+    menu_path: Mutex<Option<String>>,
 }
 
 impl OpenInLasterm {
@@ -126,16 +126,16 @@ impl OpenInLasterm {
     /// selection; else the folder the view shows (a background click); else
     /// none. A selection whose count cannot be read is none: the view's folder
     /// may not be what the user chose.
-    fn location(&self, items: Option<&IShellItemArray>) -> Option<(IShellItem, bool)> {
+    fn location(&self, items: Option<&IShellItemArray>) -> Option<IShellItem> {
         if let Some(items) = items {
             // SAFETY: plain COM calls on a live array.
             match unsafe { items.GetCount() } {
                 Ok(0) => {}
-                Ok(_) => return unsafe { items.GetItemAt(0) }.ok().map(|item| (item, false)),
+                Ok(_) => return unsafe { items.GetItemAt(0) }.ok(),
                 Err(_) => return None,
             }
         }
-        if self.drive {
+        if self.drive || self.profile.is_some() {
             return None;
         }
         let site = self.site.lock().ok()?.clone()?;
@@ -143,9 +143,7 @@ impl OpenInLasterm {
         // SID_SFolderView is IID_IFolderView (shlguid.h).
         // SAFETY: plain COM calls on live interfaces.
         let view: IFolderView = unsafe { provider.QueryService(&IFolderView::IID) }.ok()?;
-        unsafe { view.GetFolder::<IShellItem>() }
-            .ok()
-            .map(|item| (item, true))
+        unsafe { view.GetFolder::<IShellItem>() }.ok()
     }
 
     /// The folder's path when the entry is offered for `item`.
@@ -168,14 +166,13 @@ impl OpenInLasterm {
         offers_location(&wide, attributes.0).then_some(path)
     }
 
-    fn path_for_menu(&self, items: Option<&IShellItemArray>) -> Option<(String, bool)> {
+    fn path_for_menu(&self, items: Option<&IShellItemArray>) -> Option<String> {
         if self.profile.is_some() {
-            if let Some(background) = self.background.lock().ok()?.clone() {
-                return Some((background, true));
+            if let Some(path) = self.menu_path.lock().ok()?.clone() {
+                return Some(path);
             }
         }
-        let (item, background) = self.location(items)?;
-        self.offered_path(&item).map(|path| (path, background))
+        self.offered_path(&self.location(items)?)
     }
 }
 
@@ -223,13 +220,11 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
         let path = visible
             .then(|| self.path_for_menu(items.as_ref()))
             .flatten();
-        if self.profile.is_none() {
+        if self.profile.is_none() && !self.drive {
             *self
-                .background
+                .menu_path
                 .lock()
-                .map_err(|_| windows_core::Error::from(E_FAIL))? = path
-                .as_ref()
-                .and_then(|(path, background)| background.then(|| path.clone()));
+                .map_err(|_| windows_core::Error::from(E_FAIL))? = path.clone();
         }
         let offered = path.is_some();
         Ok(if offered {
@@ -244,8 +239,8 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
         items: Ref<IShellItemArray>,
         _context: Ref<IBindCtx>,
     ) -> windows_core::Result<()> {
-        let Some((path, _)) = self.path_for_menu(items.as_ref()) else {
-            if self.drive {
+        let Some(path) = self.path_for_menu(items.as_ref()) else {
+            if self.drive || self.profile.is_some() {
                 show_unavailable_location();
             }
             return Ok(());
@@ -286,8 +281,8 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
         if profiles.is_empty() {
             return Err(E_NOTIMPL.into());
         }
-        let background = self
-            .background
+        let menu_path = self
+            .menu_path
             .lock()
             .map_err(|_| windows_core::Error::from(E_FAIL))?
             .clone();
@@ -299,7 +294,7 @@ impl IExplorerCommand_Impl for OpenInLasterm_Impl {
                     site: self.site.clone(),
                     profile: Some(profile),
                     snapshot: Mutex::new(None),
-                    background: Mutex::new(background.clone()),
+                    menu_path: Mutex::new(menu_path.clone()),
                 }
                 .into()
             })
@@ -324,7 +319,7 @@ impl IObjectWithSite_Impl for OpenInLasterm_Impl {
             .map_err(|_| windows_core::Error::from(E_FAIL))? = None;
         if self.profile.is_none() {
             *self
-                .background
+                .menu_path
                 .lock()
                 .map_err(|_| windows_core::Error::from(E_FAIL))? = None;
         }
@@ -450,7 +445,7 @@ impl IClassFactory_Impl for Factory_Impl {
             site: Rc::new(Mutex::new(None)),
             profile: None,
             snapshot: Mutex::new(None),
-            background: Mutex::new(None),
+            menu_path: Mutex::new(None),
         }
         .into();
         // SAFETY: riid and object come from the caller, as QueryInterface's.

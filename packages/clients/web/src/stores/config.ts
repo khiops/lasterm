@@ -161,16 +161,28 @@ export const useConfigStore = defineStore("config", () => {
 	 * say nothing of `tabs.scope` (#1236).
 	 */
 	const uiConfigLoaded = ref(false);
-	let uiReadSequence = 0;
-	let uiAppliedSequence = 0;
+	let filesReadSequence = 0;
+	let filesAppliedSequence = 0;
 
-	function beginUiConfigRead(): (settings: UiConfig) => void {
-		const sequence = ++uiReadSequence;
-		return (settings) => {
-			if (sequence < uiAppliedSequence) return;
-			uiAppliedSequence = sequence;
-			uiConfig.value = settings;
-			uiConfigLoaded.value = true;
+	function trackFilesRead(): () => boolean {
+		const sequence = ++filesReadSequence;
+		return () => {
+			if (sequence < filesAppliedSequence) return false;
+			filesAppliedSequence = sequence;
+			return true;
+		};
+	}
+
+	// Shortcut reads carry this switch too. They do not finish the ordinary
+	// preferences load that gates work such as desktop folder opening.
+	function beginShortcutFilesRead(): (enabled: boolean) => void {
+		const accept = trackFilesRead();
+		return (fileTransfer) => {
+			if (!accept() || fileTransfer === isFileTransferEnabled(uiConfig.value)) return;
+			uiConfig.value = {
+				...uiConfig.value,
+				experimental: { ...uiConfig.value.experimental, fileTransfer },
+			};
 		};
 	}
 
@@ -284,12 +296,20 @@ export const useConfigStore = defineStore("config", () => {
 		const authStore = useAuthStore();
 		// Not paired yet: there is nothing to authenticate with, and a request would be refused.
 		if (authStore.token === null) return;
-		const apply = beginUiConfigRead();
+		const acceptFiles = trackFilesRead();
 		try {
 			const resp = await hubFetch(`${hubBaseUrl()}/api/config/ui`, {
 				headers: { Authorization: `Bearer ${authStore.token}` },
 			});
-			if (resp.ok) apply(await resp.json());
+			if (resp.ok) {
+				const settings: UiConfig = await resp.json();
+				if (!acceptFiles()) {
+					const fileTransfer = isFileTransferEnabled(uiConfig.value);
+					settings.experimental = { ...settings.experimental, fileTransfer };
+				}
+				uiConfig.value = settings;
+				uiConfigLoaded.value = true;
+			}
 		} catch (err) {
 			console.warn("[config] failed to load UI config:", err);
 		}
@@ -499,7 +519,7 @@ export const useConfigStore = defineStore("config", () => {
 		loadSystemFonts,
 		loadProfile,
 		loadUiConfig,
-		beginUiConfigRead,
+		beginShortcutFilesRead,
 		saveUiSettings,
 		readProfileLayers,
 		readCascade,

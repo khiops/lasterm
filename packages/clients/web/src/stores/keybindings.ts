@@ -51,7 +51,7 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 		const currentRead = ++sequence;
 		const token = useAuthStore().token;
 		if (!token) return;
-		const applyUi = useConfigStore().beginUiConfigRead();
+		const applyFiles = useConfigStore().beginShortcutFilesRead();
 		try {
 			const response = await hubFetch(`${hubBaseUrl()}/api/config/ui?keybindings=1`, {
 				headers: { Authorization: `Bearer ${token}` },
@@ -67,8 +67,8 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 			) {
 				throw new Error("Invalid UI configuration response");
 			}
-			const { keybindings: state, onChannelDead, ...ui } = data;
-			applyUi({ ...ui, onChannelDead });
+			const { keybindings: state, experimental } = data;
+			applyFiles(isPlainObject(experimental) && experimental.fileTransfer === true);
 			if (!Object.hasOwn(data, "keybindings")) {
 				snapshot.value = { overrides: {}, diagnostic: null };
 				status.value = "unsupported";

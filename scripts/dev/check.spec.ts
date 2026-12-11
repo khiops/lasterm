@@ -140,8 +140,11 @@ probe = { path = "../../../../crates/probe" }
 function environment(stubs: string, target: string, desktopTarget: string): NodeJS.ProcessEnv {
 	const drop = new Set([
 		"cargo_target_dir",
+		"cargo_build_build_dir",
 		"lasterm_cargo_target_dir",
 		"lasterm_desktop_cargo_target_dir",
+		"lasterm_check_desktop_build_dir",
+		"lasterm_check_target_lock_root",
 		"lasterm_check_log_dir",
 		"rustup_toolchain",
 	]);

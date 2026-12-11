@@ -16,6 +16,10 @@
 #              scripts/dev/desktop-ui.ps1 -Build (Windows) or build-desktop.sh.
 #   --dry-run  print the directories and the steps, run nothing.
 #
+# Opt in to the local target lock with LASTERM_CHECK_TARGET_LOCK_ROOT set to a
+# dedicated temporary directory. Point the active target overrides at its
+# existing children. Requires native Python on Windows or Linux.
+#
 # The cargo steps first clean the workspace's crates, and with --desktop the
 # desktop crate, in the target directories every checkout shares (own_build):
 # other checkouts rebuild them at their next build. On Windows the clean fails
@@ -138,7 +142,13 @@ else
 fi
 
 # The desktop crate's cargo, in its directory and target.
-desktop_cargo() { (cd "$desktop_crate" && CARGO_TARGET_DIR="$desktop_target" cargo "$@"); }
+desktop_cargo() { (
+	cd "$desktop_crate" || exit
+	if [ -n "${LASTERM_CHECK_DESKTOP_BUILD_DIR:-}" ]; then
+		export CARGO_BUILD_BUILD_DIR="$LASTERM_CHECK_DESKTOP_BUILD_DIR"
+	fi
+	CARGO_TARGET_DIR="$desktop_target" cargo "$@"
+); }
 
 # Cargo takes a build as current when none of its inputs changed after it ran,
 # going by modification times, and keeps that record in the target directory,
@@ -250,6 +260,21 @@ step desktop-fmt desktop_cargo fmt --all -- --check
 if [ "$desktop" = 1 ]; then
 	step desktop-clippy desktop_clippy
 	step desktop-test isolated own_build desktop_cargo test
+fi
+
+if [ "$dry_run" = 0 ] && [ -n "${LASTERM_CHECK_TARGET_LOCK_ROOT:-}" ]; then
+	lock_python=python3
+	if [ "$windows" = 1 ]; then lock_python=python; fi
+	command -v "$lock_python" >/dev/null 2>&1 || usage_error "the target lock requires native $lock_python"
+	lock_targets=("$target")
+	lock_args=(--log-dir "$log_dir" "$label")
+	if [ "$desktop" = 1 ]; then
+		lock_targets+=("$desktop_target")
+		lock_args=(--desktop "${lock_args[@]}")
+	fi
+	exec "$lock_python" -B "$root/scripts/dev/check_target_lock.py" \
+		"$(absolute "$LASTERM_CHECK_TARGET_LOCK_ROOT")" "${lock_targets[@]}" -- \
+		"$(mixed "$BASH")" "$root/scripts/dev/check.sh" "${lock_args[@]}"
 fi
 
 echo "checkout      $root"

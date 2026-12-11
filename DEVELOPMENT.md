@@ -42,6 +42,20 @@ pnpm -F @lasterm/hub test   # builds the native addons itself
 pnpm -F @lasterm/web dev
 ```
 
+To serialize cooperating checks, set `LASTERM_CHECK_TARGET_LOCK_ROOT` to a
+dedicated directory under the current user's local temporary directory. Set
+`LASTERM_CARGO_TARGET_DIR` to one of its existing child directories, and with
+`--desktop` also set `LASTERM_DESKTOP_CARGO_TARGET_DIR` to an existing child.
+Keep the directories and mounts stable throughout each check. Use native
+Python on Windows (NTFS, same Windows session) or Linux (ext4, XFS or Btrfs on
+the original filesystem mount). If the system temporary directory is a bind
+mount, set `TMPDIR` to a directory on its original mount for the check.
+Other build commands need their own isolated targets. A conflicting check
+waits up to 30 seconds before returning 75. Interrupting a running check
+stops its children before the target becomes available. After Ctrl+Break,
+Git Bash may report Windows' console interruption status instead of 130.
+`--dry-run` only prints the target resolution.
+
 ## Headless local-spawn testing
 
 Use the headless harness to exercise the hub WebSocket `AUTH` + `SPAWN` path without opening

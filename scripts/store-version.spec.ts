@@ -5,6 +5,11 @@ const MAIN = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const ID = "1152921505702676817";
 const NOW = "2026-12-11T11:50:00Z";
+const partnerCenterApp = {
+	id: "9P82QRJ6VDWL",
+	packageIdentityName: "O2CSI.Lasterm",
+	publisherName: "CN=3DB35F84-A90B-410A-8375-06E93C7AB6C4",
+};
 const options = {
 	product: "9P82QRJ6VDWL",
 	tenant: "12345678-1234-1234-1234-123456789abc",
@@ -19,10 +24,15 @@ function fixture(
 		isPackageRollout: false,
 		packageRolloutStatus: "PackageRolloutNotStarted",
 	},
+	identity: {
+		id: string;
+		packageFamilyName?: string | null;
+		packageIdentityName?: string;
+		publisherName?: string | null;
+	} = { id: options.product, packageFamilyName: "O2CSI.Lasterm_sx7tynvv0nmw4" },
 ) {
 	const app = {
-		id: options.product,
-		packageFamilyName: "O2CSI.Lasterm_sx7tynvv0nmw4",
+		...identity,
 		lastPublishedApplicationSubmission: { id: ID },
 	};
 	const pack = {
@@ -119,6 +129,32 @@ describe("publishing the Store manifest", () => {
 		expect(commit.expectedHeadOid).toBe(MAIN);
 		expect(contents(commit)).toEqual({ version: "0.28.0", checkedAt: NOW });
 	});
+
+	it("confirms the production app from its package name and publisher when the family is missing", async () => {
+		const f = fixture(undefined, partnerCenterApp);
+		f.pack.architecture = "x64";
+		f.pack.version = "0.28.0.0";
+		expect(await f.run()).toBe("published");
+		expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
+	});
+
+	it.each([
+		["wrong product", { id: "9NBLGGH4R315" }],
+		["wrong package name", { packageIdentityName: "Other.Package" }],
+		["wrong publisher", { publisherName: "CN=Other Publisher" }],
+		["missing publisher", { publisherName: null }],
+		["conflicting family", { packageFamilyName: "O2CSI.Lasterm_8wekyb3d8bbwe" }],
+	] as const)(
+		"refuses an application with a %s before reading its submission",
+		async (_case, identity) => {
+			const f = fixture(undefined, { ...partnerCenterApp, ...identity });
+			await expect(f.run()).rejects.toThrow(
+				"Partner Center did not identify a published Lasterm submission",
+			);
+			expect(f.calls).toEqual([{ method: "GET", path: "/v1.0/my/applications/9P82QRJ6VDWL" }]);
+			expect(f.writes).toEqual([]);
+		},
+	);
 
 	it.each([
 		"not published",

@@ -4,7 +4,9 @@ import { connectStore, type StoreCredentials } from "./store-draft.ts";
 const REPO = "khiops/lasterm";
 const BRANCH = "store-publication";
 const FILE = "store-version.json";
-const FAMILY = "O2CSI.Lasterm_sx7tynvv0nmw4";
+const PACKAGE_NAME = "O2CSI.Lasterm";
+const FAMILY = `${PACKAGE_NAME}_sx7tynvv0nmw4`;
+const PUBLISHER = "CN=3DB35F84-A90B-410A-8375-06E93C7AB6C4";
 const DAY = 86_400_000;
 
 interface Manifest {
@@ -31,7 +33,9 @@ function isDate(value: unknown): value is string {
 
 type StoreApp = {
 	id: string;
-	packageFamilyName: string;
+	packageFamilyName?: string | null;
+	packageIdentityName?: string;
+	publisherName?: string;
 	lastPublishedApplicationSubmission?: { id: string };
 };
 type StorePackage = {
@@ -100,9 +104,14 @@ async function observeStore(
 	async function latestId() {
 		const app = await api<StoreApp>("");
 		const id = app.lastPublishedApplicationSubmission?.id;
+		// The package name and publisher together define the family when Partner Center omits it.
+		const matchesFamily =
+			app.packageFamilyName == null
+				? app.packageIdentityName === PACKAGE_NAME && app.publisherName === PUBLISHER
+				: app.packageFamilyName === FAMILY;
 		if (
 			app.id !== credentials.product ||
-			app.packageFamilyName !== FAMILY ||
+			!matchesFamily ||
 			typeof id !== "string" ||
 			!/^[1-9][0-9]*$/.test(id)
 		) {

@@ -1,20 +1,18 @@
-name: Publish Microsoft Store version
+name: Inspect Microsoft Store publication metadata
 
 on:
-  schedule:
-    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: store-version-publication
+  group: store-version-publication-probe
   cancel-in-progress: false
 
 jobs:
   publish:
-    if: github.repository == 'khiops/lasterm' && github.ref == 'refs/heads/main'
+    if: github.repository == 'khiops/lasterm' && github.ref == 'refs/heads/codex/store-publication-probe'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -24,11 +22,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - name: Confirm the published submission and update its public manifest
+      - name: Read the Store application and published submission
         env:
           PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
           TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
           CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/store-version.ts
+        run: node scripts/store-version-probe.ts

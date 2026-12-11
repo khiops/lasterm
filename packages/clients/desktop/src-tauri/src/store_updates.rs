@@ -1103,7 +1103,7 @@ impl Core {
     }
 
     fn manifest_is_current(&self) -> bool {
-        self.manifest.as_ref().is_none_or(|accepted| {
+        self.manifest.as_ref().map_or(true, |accepted| {
             self.clock.mono() < accepted.expires
                 && self
                     .clock

@@ -22,10 +22,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - name: Read the Store application and published submission
+      - name: Validate the publisher using live Store responses
         env:
           PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
           TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
           CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
-        run: node scripts/store-version-probe.ts
+        run: node scripts/store-version-live-preview.ts

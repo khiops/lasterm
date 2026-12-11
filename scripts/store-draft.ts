@@ -120,9 +120,9 @@ function stagedBlob(draft: Submission) {
 		url.username ||
 		url.password ||
 		!url.search ||
-		url.pathname === "/" ||
+		!/^\/[^/]+\/.+/.test(url.pathname) ||
 		[...url.searchParams.keys()].some((key) =>
-			["comp", "snapshot", "versionid"].includes(key.toLowerCase()),
+			["comp", "restype", "snapshot", "versionid"].includes(key.toLowerCase()),
 		)
 	) {
 		throw new Error("Partner Center did not provide a usable staging URL.");
@@ -240,11 +240,14 @@ export async function recoverStoreDraft(
 	let publication = mode;
 	if (mode === "SpecificDate") {
 		const date = draft.targetPublishDate ?? "";
-		const parsed = new Date(date);
+		const wallTime =
+			/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,7})?(?:Z|[+-]\d{2}:?\d{2})$/.exec(date)?.[1];
+		const calendarDate = new Date(`${wallTime}Z`);
 		if (
-			!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$/.test(date) ||
-			!Number.isFinite(parsed.getTime()) ||
-			date.slice(0, 19) !== parsed.toISOString().slice(0, 19)
+			!wallTime ||
+			!Number.isFinite(Date.parse(date)) ||
+			!Number.isFinite(calendarDate.getTime()) ||
+			wallTime !== calendarDate.toISOString().slice(0, 19)
 		) {
 			throw new Error("The draft's publication date is invalid.");
 		}

@@ -608,7 +608,8 @@ jobs:
             if draft_id="$(jq -er --arg package "$package" '
               select((.status // .Status) == "PendingCommit")
               | select(any((.applicationPackages // .ApplicationPackages // [])[];
-                (.fileName // .FileName) == $package))
+                (.fileName // .FileName) == $package and
+                ((.fileStatus // .FileStatus) as $state | $state == "PendingUpload" or $state == "Uploaded")))
               | .id // .Id | strings | select(test("^[1-9][0-9]*$"))
             ' "$RUNNER_TEMP/submission.json")"; then
               receipt="Store draft $draft_id contains the uploaded $package."

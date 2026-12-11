@@ -46,7 +46,7 @@ check that no other Store write is active or queued before using `submit`.
    The job updates the What's new text, verifies the saved draft and submits it
    for certification. It keeps the draft's publication mode. A manual mode
    still requires publication after certification.
-4. If the submit result is unclear, dispatch `status` for the same ID before
-   taking another action. The workflow checks the initial staging before
-   writing. If the subsequent reread fails, the notes may already be saved
-   while the draft remains unsubmitted.
+4. If the submit result is unclear, use `status` for the same ID to reconcile the
+   original attempt. Keep one recovery write in flight. The workflow checks
+   initial staging before writing. If the subsequent reread fails, the notes
+   may already be saved while the draft remains unsubmitted.

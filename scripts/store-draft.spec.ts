@@ -166,6 +166,18 @@ describe("recover an uploaded Store submission", () => {
 		).rejects.toThrow("does not have the requested pending submission");
 	});
 
+	test("keeps a valid scheduled date with an explicit UTC offset", async () => {
+		const api = fixture();
+		const date = "2026-12-31T01:00:00.1234567+05:30";
+		api.draft.targetPublishMode = "SpecificDate";
+		api.draft.targetPublishDate = date;
+		await recoverStoreDraft(OPTIONS, api.fetcher, api.log);
+		expect(api.put()?.targetPublishDate).toBe(date);
+		expect(api.log).toHaveBeenLastCalledWith(
+			`Store submission ${SUBMISSION}: Certification. Publish mode SpecificDate (${date}).`,
+		);
+	});
+
 	test.each([
 		[
 			"another pending ID",

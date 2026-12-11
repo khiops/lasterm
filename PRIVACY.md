@@ -9,7 +9,7 @@ Effective 26 November 2026.
 >
 > - the hosts you add, over SSH;
 > - GitHub, to download the agent it installs on a host or look up the latest published version;
-> - the Microsoft Store, through Windows, to check for updates, in the package the Store signs.
+> - the Microsoft Store, through Windows, for the update actions described below.
 
 This policy covers the Lasterm desktop application for Windows and what comes with it: the hub,
 the agent, and the web interface the hub serves. It applies however you install Lasterm: from the
@@ -124,23 +124,21 @@ again. The same download happens when you ask for it in *Settings › Agents* or
 `lasterm agent fetch`. You can instead import an agent you downloaded yourself, in
 *Settings › Agents*.
 
-**Update checks, through the Microsoft Store.** The desktop app signed by the Microsoft Store asks
-the Microsoft Store, through Windows, whether a newer Lasterm exists: a minute after its window first
-shows, once a day while it runs, and when you press *Check for updates*. Lasterm downloads and installs
-nothing itself. *Update now* asks for confirmation before opening the Microsoft Store's updates
-page and requesting that Lasterm quit. The Store installs updates,
-also on its own while Lasterm is closed, following its settings. *Notify me* shows a dialog when an
-update is available. *Leave updates to the Microsoft Store* shows it only when the Store may not install
-the update by itself, and a notice for a required update or one waiting 7 days. *What's new* opens
-Lasterm's page in the Microsoft Store app. Lasterm contacts no server of its own for any of this.
-*Don't check* stops the scheduled checks; *Check for updates* still asks the Store when you press it.
-Builds made from this repository never check.
+**Update notices.** A Store-signed desktop with publication notices reads a public version file
+from GitHub at startup, every 15 minutes while enabled, and when you press *Check for updates*. The request carries no
+installed version, offer identifier, session data or telemetry. *Don't check automatically* in
+*Settings › Desktop › Updates* stops startup and periodic checks. The version file reports what was
+published. The Microsoft Store controls availability and installation and may update Lasterm while
+it is closed. In Store-managed mode the app can read Windows's silent-install capability.
+*Update now* asks for confirmation before opening the Store updates page and requesting that
+Lasterm quit. *What's new* opens Lasterm's page in the Store.
 
-**To GitHub, to look up the latest version.** When the Store update dialog is visible, the hub can
-ask `https://api.github.com/repos/khiops/lasterm/releases/latest` for the latest stable publication.
-The request uses the same user agent, `lasterm-release-check`, for everyone. It carries no token,
-installed version, offer identifier, session data or telemetry. The Store decides whether to offer
-an update to this installation.
+Store-signed builds with the earlier update check, including 0.28.0, ask Windows which Store
+updates are offered to this installation during automatic and manual checks. While the update
+dialog is visible, the hub can also request
+`https://api.github.com/repos/khiops/lasterm/releases/latest` for the latest stable publication.
+That GitHub request uses the same user agent, `lasterm-release-check`, for everyone. It carries no
+token, installed version, offer identifier, session data or telemetry.
 
 **The installers, when WebView2 is missing.** The desktop app needs Microsoft Edge WebView2. If it
 is not installed, the `setup.exe` installer downloads Microsoft's installer for it from
@@ -161,8 +159,7 @@ their own connections; those are theirs, not Lasterm's.
 - **GitHub** receives the download and version lookup requests above, with your IP address.
   The [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
   covers what it does with them.
-- **The Microsoft Store**, if you install Lasterm from it, installs and updates the app, and answers
-  the app's update checks, under the
+- **The Microsoft Store**, if you install Lasterm from it, installs and updates the app under the
   [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement).
 - **Microsoft Edge WebView2** is the Microsoft runtime that draws the desktop app's window. What it
   does on its own is covered by the Microsoft Privacy Statement.

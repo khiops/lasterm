@@ -1,0 +1,34 @@
+name: Publish Microsoft Store version
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: store-version-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'khiops/lasterm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Confirm the published submission and update its public manifest
+        env:
+          PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
+          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/store-version.ts

@@ -149,7 +149,7 @@ describe("when the update dialog shows (AC-8)", () => {
 		document.dispatchEvent(new Event("visibilitychange"));
 		await settle();
 		expect(dialog()).not.toBeNull();
-		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
 	});
 
 	it("hides, unsnoozed, for a dialog that comes after it, and comes back", async () => {
@@ -216,7 +216,7 @@ describe("when the update dialog shows (AC-8)", () => {
 		);
 		expect(body?.textContent).toContain("Update now asks before opening the Microsoft Store");
 		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
-			"A newer version of Lasterm is available",
+			"A new version of Lasterm has been published",
 		);
 	});
 
@@ -224,73 +224,38 @@ describe("when the update dialog shows (AC-8)", () => {
 		const offer = { key: KEY_25, occurrence: 1, mandatory: false, signal: "true" } as const;
 		await mountDialog(eligible({ offer }));
 		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
-			"A newer version of Lasterm is available",
+			"A new version of Lasterm has been published",
 		);
 		expect(document.querySelector("#update-dialog-body > p")?.textContent).toBe(
 			"You are running 0.24.0.",
 		);
 	});
 
-	it("looks up the latest publication only when the Store notice is visible", async () => {
-		mocks.hubFetch.mockResolvedValue(Response.json({ version: "0.10.0" }));
-		const store = await mountDialog(eligible({ offer: null }));
+	it("renders the verified Store target without asking the hub for a GitHub version", async () => {
+		inDesktop();
+		mocks.hubFetch.mockResolvedValue(Response.json({ version: "0.29.0" }));
+		await mountDialog(
+			eligible({
+				runningVersion: "0.27.3.0",
+				offer: {
+					key: KEY_25,
+					occurrence: 1,
+					mandatory: false,
+					signal: "true",
+					targetVersion: "0.28.0",
+				},
+			}),
+		);
+		expect(dialog()?.textContent).toContain("You are running 0.27.3.");
+		expect(
+			Array.from(dialog()?.querySelectorAll("#update-dialog-body p") ?? [], (paragraph) =>
+				paragraph.textContent?.trim(),
+			),
+		).toContain("Published on the Microsoft Store: 0.28.0.");
+		expect(dialog()?.textContent).not.toContain("0.29.0");
 		expect(mocks.hubFetch).not.toHaveBeenCalled();
-		store.state = eligible({ runningVersion: "0.9.9.0" });
-		await settle();
-		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
-		expect(dialog()?.textContent).toContain("You are running 0.9.9.");
-		expect(dialog()?.textContent).toContain("Latest stable release on GitHub: 0.10.0.");
-	});
-
-	it("waits for a pre-existing dialog to close before performing the lookup", async () => {
-		const store = await mountDialog(eligible({ offer: null }));
-		const prompt = document.createElement("div");
-		prompt.setAttribute("aria-modal", "true");
-		document.body.appendChild(prompt);
-		store.state = eligible();
-		await settle();
-		expect(dialog()).toBeNull();
-		expect(mocks.hubFetch).not.toHaveBeenCalled();
-		prompt.remove();
-		await settle();
-		expect(dialog()).not.toBeNull();
-		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
-	});
-
-	it.each(["0.24.0", "0.23.9", "0.25.0-preview", null])(
-		"leaves the Store action available without displaying publication %s",
-		async (version) => {
-			mocks.hubFetch.mockResolvedValue(Response.json({ version }));
-			await mountDialog(eligible());
-			expect(dialog()?.textContent).not.toContain("Latest stable release on GitHub");
-			expect(button("Update now")?.disabled).toBe(false);
-		},
-	);
-
-	it("keeps the offer actionable when a later GitHub lookup fails", async () => {
-		const clock = vi.spyOn(Date, "now");
-		try {
-			clock.mockReturnValue(120_000);
-			mocks.hubFetch.mockResolvedValueOnce(Response.json({ version: "0.25.0" }));
-			const store = await mountDialog(eligible());
-			expect(dialog()?.textContent).toContain("Latest stable release on GitHub: 0.25.0.");
-
-			store.state = eligible({ seq: 2, offer: null });
-			await settle();
-			expect(dialog()).toBeNull();
-			clock.mockReturnValue(181_000);
-			mocks.hubFetch.mockRejectedValueOnce(new Error("network unavailable"));
-			store.state = eligible({
-				seq: 3,
-				offer: { key: KEY_26, occurrence: 3, mandatory: false, signal: "true" },
-			});
-			await settle();
-			expect(mocks.hubFetch).toHaveBeenCalledTimes(2);
-			expect(dialog()?.textContent).not.toContain("Latest stable release on GitHub");
-			expect(button("Update now")?.disabled).toBe(false);
-		} finally {
-			clock.mockRestore();
-		}
+		expect(invoked("confirm_store_update")).toEqual([]);
+		expect(invoked("open_store_page")).toEqual([]);
 	});
 });
 
@@ -318,8 +283,7 @@ describe("the update dialog's buttons (AC-9)", () => {
 		expect(invoked("open_store_updates")).toHaveLength(0);
 	});
 
-	it("submits only the confirmed occurrence even while the release lookup waits", async () => {
-		mocks.hubFetch.mockImplementation(() => new Promise(() => {}));
+	it("submits only the confirmed occurrence", async () => {
 		mocks.invoke.mockResolvedValue(true);
 		const store = await mountDialog(eligible());
 		await submitUpdate();

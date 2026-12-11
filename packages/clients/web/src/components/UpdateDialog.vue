@@ -14,7 +14,7 @@
 				<h3 id="update-dialog-title" class="update-title">{{ text(copy.title) }}</h3>
 				<div id="update-dialog-body" class="update-body">
 					<p>{{ text(copy.running, { version: runningVersion }) }}</p>
-					<p v-if="latestVersion">{{ text(copy.latest, { version: latestVersion }) }}</p>
+					<p v-if="offer?.targetVersion">{{ text(copy.latest, { version: offer.targetVersion }) }}</p>
 					<p v-if="fallbackLine" class="update-fallback">{{ fallbackLine }}</p>
 					<p>{{ text(copy.updateExplanation) }}</p>
 					<p class="update-sessions">{{ text(copy.sessions) }}</p>
@@ -60,14 +60,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { storeUpdateMessages as copy } from "../i18n/store-update-messages.js";
-import { useAuthStore } from "../stores/auth.js";
 import { useDesktopUpdatesStore } from "../stores/desktopUpdates.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import { commandError, type UpdateNotice, updateCommands } from "../utils/desktop-updates.js";
 import { firstTabbable } from "../utils/focusable.js";
-import { hubFetch } from "../utils/hub-fetch.js";
-import { hubBaseUrl } from "../utils/hub-url.js";
 import { isTauriRuntime } from "../utils/tauri-runtime.js";
 import CloseModal from "./CloseModal.vue";
 
@@ -80,7 +77,6 @@ import CloseModal from "./CloseModal.vue";
  */
 
 const updates = useDesktopUpdatesStore();
-const auth = useAuthStore();
 const toasts = useToastStore();
 const language = useDisplayLanguageStore();
 
@@ -191,52 +187,9 @@ const wanted = computed(
 			(state.value?.wantsDialog === true && acceptedOccurrence.value !== offer.value.occurrence)),
 );
 const visible = computed(() => wanted.value && shown.value && !otherDialog.value);
-const publishedVersion = ref<string | null>(null);
-const latestVersion = computed(() => {
-	const published = publishedVersion.value;
-	if (!published || !runningVersion.value) return null;
-	const version = published.split(".").map(Number);
-	const installed = runningVersion.value.split(".").map(Number);
-	const difference = version.findIndex((part, index) => part !== installed[index]);
-	return difference >= 0 && version[difference]! > installed[difference]! ? published : null;
+watch(visible, (shown) => {
+	if (!shown && !busy.value) confirmation.value = null;
 });
-
-let publicationLookup: Promise<void> | null = null;
-let lastPublicationLookup = 0;
-
-async function loadPublication(): Promise<void> {
-	try {
-		const response = await hubFetch(`${hubBaseUrl()}/api/release/latest`, {
-			headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {},
-		});
-		const release = response.ok ? ((await response.json()) as { version?: unknown }) : null;
-		const version = release?.version;
-		publishedVersion.value =
-			typeof version === "string" && /^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/.test(version)
-				? version
-				: null;
-	} catch {
-		publishedVersion.value = null;
-	}
-}
-
-watch(
-	visible,
-	(shown) => {
-		if (!shown) {
-			if (!busy.value) confirmation.value = null;
-			return;
-		}
-		if (otherDialogPresent()) return;
-		if (publicationLookup || Date.now() - lastPublicationLookup < 60_000) return;
-		lastPublicationLookup = Date.now();
-		publishedVersion.value = null;
-		publicationLookup = loadPublication().finally(() => {
-			publicationLookup = null;
-		});
-	},
-	{ immediate: true },
-);
 
 watch(
 	() => updates.openedFromSettings,

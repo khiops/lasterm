@@ -305,6 +305,11 @@ messages! {
         "Microsoft Store no pudo responder ({value})", "Der Microsoft Store konnte nicht antworten ({value})",
         "A Microsoft Store não conseguiu responder ({value})", "Microsoft Store が応答できませんでした（{value}）", "Microsoft Store 无法响应（{value}）",
     ],
+    STORE_MANIFEST_FAILED => [
+        "The published Store version could not be verified", "Impossible de vérifier la version publiée sur le Store",
+        "No se pudo verificar la versión publicada en Microsoft Store", "Die im Store veröffentlichte Version konnte nicht geprüft werden",
+        "Não foi possível verificar a versão publicada na Microsoft Store", "ストアで公開されたバージョンを確認できませんでした", "无法验证商店已发布的版本",
+    ],
     SELECT_AGENT_BINARY => [
         "Select agent binary", "Sélectionner le binaire de l’agent", "Seleccionar el binario del agente", "Agentenprogramm auswählen",
         "Selecionar o binário do agente", "エージェントの実行ファイルを選択", "选择代理程序",

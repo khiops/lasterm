@@ -89,7 +89,7 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 		expect([...select().options].map((option) => option.textContent?.trim())).toEqual([
 			"Notify me",
 			"Leave updates to the Microsoft Store",
-			"Don't check",
+			"Don't check automatically",
 		]);
 		expect(select().value).toBe("auto");
 		expect(text()).toContain("it may also install them while Lasterm is closed");
@@ -107,7 +107,7 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 		store.state = eligible({ lastCheckedAt: "2026-11-26T10:00:00Z" });
 		await settle();
 		expect(document.querySelector(".update-status")?.textContent).toBe(
-			`The Microsoft Store reports no update (${new Date("2026-11-26T10:00:00Z").toLocaleString("en-US")})`,
+			`No newer published Store version (${new Date("2026-11-26T10:00:00Z").toLocaleString("en-US")})`,
 		);
 		// A first attempt that failed: still no answer.
 		store.state = eligible({
@@ -161,7 +161,7 @@ describe("Settings › Desktop's update rows (AC-3)", () => {
 				lastAttemptAt: "2026-11-26T10:00:00Z",
 			}),
 		);
-		expect(text()).toContain("A newer version of Lasterm is available");
+		expect(text()).toContain("A new version of Lasterm has been published");
 		expect(button("Update now…")).toBeDefined();
 		expect(button("What's new")).toBeDefined();
 		expect(text()).toContain("The last check failed: The Microsoft Store did not answer");

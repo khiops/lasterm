@@ -84,8 +84,9 @@ installs the same package, README.md), and the release workflow's `store` job, o
 without as a Partner Center draft (`packages/clients/desktop/msix/README.md`,
 `packaging/store/news/README.md`); attaching the package the Store signs to
 the release and publishing it to winget's default source are planned (#619, #620). The
-desktop has no updater of its own: the Store updates it; the Store install asks the Store for
-updates and opens its updates page (STORE-UPDATE-NOTICE).
+desktop has no updater of its own: the Store updates it. The Store install reads the public
+Store version manifest for notices and opens the Store after the user confirms an update
+(STORE-UPDATE-NOTICE).
 
 Dependencies: shared ← hub, shared ← web.
 The hub spawns the agent binary for local sessions and deploys it over SSH for remote

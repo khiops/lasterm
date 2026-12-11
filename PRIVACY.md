@@ -9,7 +9,7 @@ Effective 26 November 2026.
 >
 > - the hosts you add, over SSH;
 > - GitHub, to download the agent it installs on a host or look up the latest published version;
-> - the Microsoft Store, through Windows, when you open it or ask Windows about its update capability.
+> - the Microsoft Store, through Windows, for the update actions described below.
 
 This policy covers the Lasterm desktop application for Windows and what comes with it: the hub,
 the agent, and the web interface the hub serves. It applies however you install Lasterm: from the
@@ -124,14 +124,20 @@ again. The same download happens when you ask for it in *Settings › Agents* or
 `lasterm agent fetch`. You can instead import an agent you downloaded yourself, in
 *Settings › Agents*.
 
-**Update notices.** A Store-signed desktop reads a public version file served by GitHub at startup,
-every 15 minutes while enabled, and when you press *Check for updates*. The request carries no
+**Update notices.** A Store-signed desktop with publication notices reads a public version file
+from GitHub at startup, every 15 minutes while enabled, and when you press *Check for updates*. The request carries no
 installed version, offer identifier, session data or telemetry. *Don't check automatically* in
 *Settings › Desktop › Updates* stops startup and periodic checks. The version file reports what was
 published. The Microsoft Store controls availability and installation and may update Lasterm while
 it is closed. In Store-managed mode the app can read Windows's silent-install capability.
 *Update now* asks for confirmation before opening the Store updates page and requesting that
 Lasterm quit. *What's new* opens Lasterm's page in the Store.
+
+The earlier Store update dialog, including in 0.28.0, asks Windows which Store updates are offered
+to this installation. While the dialog is visible, the hub can also request
+`https://api.github.com/repos/khiops/lasterm/releases/latest` for the latest stable publication.
+That GitHub request uses the same user agent, `lasterm-release-check`, for everyone. It carries no
+token, installed version, offer identifier, session data or telemetry.
 
 **The installers, when WebView2 is missing.** The desktop app needs Microsoft Edge WebView2. If it
 is not installed, the `setup.exe` installer downloads Microsoft's installer for it from

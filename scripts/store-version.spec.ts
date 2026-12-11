@@ -31,7 +31,9 @@ function fixture() {
 		status: "Published",
 		visibility: "Public",
 		applicationPackages: [pack],
-		packageDeliveryOptions: { packageRollout: { packageRolloutStatus: "PackageRolloutComplete" } },
+		packageDeliveryOptions: {
+			packageRollout: { isPackageRollout: false, packageRolloutStatus: "PackageRolloutNotStarted" },
+		},
 	};
 	const calls: { path: string; method: string }[] = [];
 	const writes: { query: string; variables: { input: Record<string, unknown> } }[] = [];
@@ -150,11 +152,40 @@ describe("publishing the Store manifest", () => {
 		const f = fixture();
 		f.behavior.haveBranch = true;
 		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-11T11:49:00Z" };
+		f.detail.packageDeliveryOptions.packageRollout.isPackageRollout = true;
 		f.detail.packageDeliveryOptions.packageRollout.packageRolloutStatus = "PackageRolloutStopped";
 		expect(await f.run()).toBe("published");
 		expect(f.writes).toHaveLength(1);
 		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: null, checkedAt: NOW });
 	});
+
+	it.each(["PackageRolloutInProgress", "PackageRolloutComplete"])(
+		"publishes a public version with rollout status %s",
+		async (status) => {
+			const f = fixture();
+			f.detail.packageDeliveryOptions.packageRollout = {
+				isPackageRollout: true,
+				packageRolloutStatus: status,
+			};
+			expect(await f.run()).toBe("published");
+			expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
+		},
+	);
+
+	it.each(["PackageRolloutNotStarted", "Unknown"])(
+		"keeps the previous manifest when the enabled rollout has status %s",
+		async (status) => {
+			const f = fixture();
+			f.behavior.haveBranch = true;
+			f.behavior.saved = { version: "0.27.3", checkedAt: "2026-12-11T11:49:00Z" };
+			f.detail.packageDeliveryOptions.packageRollout = {
+				isPackageRollout: true,
+				packageRolloutStatus: status,
+			};
+			await expect(f.run()).rejects.toThrow("no confirmed active package rollout");
+			expect(f.writes).toEqual([]);
+		},
+	);
 
 	it("skips a recent match, renews an old match and accepts a confirmed rollback", async () => {
 		const f = fixture();

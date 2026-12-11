@@ -46,21 +46,32 @@ type StoreSubmission = {
 	visibility: string;
 	applicationPackages: StorePackage[];
 	packageDeliveryOptions?: {
-		packageRollout?: { packageRolloutStatus?: string } | null;
+		packageRollout?: { isPackageRollout?: boolean; packageRolloutStatus?: string } | null;
 	} | null;
 };
 
 function publishedPackage(submission: StoreSubmission): string | null {
+	const rollout = submission.packageDeliveryOptions?.packageRollout;
 	if (
 		submission.visibility === "Private" ||
 		submission.visibility === "Hidden" ||
-		submission.packageDeliveryOptions?.packageRollout?.packageRolloutStatus ===
-			"PackageRolloutStopped"
+		rollout?.packageRolloutStatus === "PackageRolloutStopped"
 	) {
 		return null;
 	}
 	if (submission.visibility !== "Public" || !Array.isArray(submission.applicationPackages)) {
 		throw new Error("The published Store submission has an unknown visibility or package list.");
+	}
+	if (
+		rollout != null &&
+		rollout.packageRolloutStatus !== "PackageRolloutInProgress" &&
+		rollout.packageRolloutStatus !== "PackageRolloutComplete" &&
+		!(
+			rollout.isPackageRollout === false &&
+			rollout.packageRolloutStatus === "PackageRolloutNotStarted"
+		)
+	) {
+		throw new Error("The published Store submission has no confirmed active package rollout.");
 	}
 	const packages = submission.applicationPackages.filter((pack) => pack.fileStatus === "Uploaded");
 	const [pack] = packages;

@@ -4141,22 +4141,22 @@ mod tests {
     fn switching_to_auto_does_not_repeat_or_delay_a_manifest_check() {
         let fixture = Fixture::new();
         let core = fixture.core();
-        check(
-            &fixture,
-            &core,
-            snapshot(Some("0.28.0.0"), fixture.clock.civil()),
-        );
+        lock(&core).check_now();
+        poll_for(&fixture, &core, 30);
+        fixture
+            .store
+            .answer(snapshot(Some("0.28.0.0"), fixture.clock.civil()));
         assert_eq!(fixture.store.queries(), 1);
-        poll_for(&fixture, &core, 60);
+        poll_for(&fixture, &core, 30);
         lock(&core).set_mode("auto").unwrap();
         assert_eq!(fixture.store.queries(), 1);
-        poll_for(&fixture, &core, TICK.as_secs() - 61);
+        poll_for(&fixture, &core, 839);
         assert_eq!(fixture.store.queries(), 1);
         poll_for(&fixture, &core, 1);
         assert_eq!(fixture.store.queries(), 2);
     }
 
-    fn capability_for_manifest_request(start_in_off: bool) -> (usize, bool) {
+    fn capability_for_manifest_request(start_in_off: bool, signal: Signal) -> (usize, bool) {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         use std::sync::mpsc::channel;
@@ -4192,14 +4192,21 @@ mod tests {
             .unwrap();
         });
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let dialog_emitted = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let recorded = calls.clone();
+        let notified = dialog_emitted.clone();
         let mut parts = fixture.parts();
+        parts.emit = Box::new(move |state| {
+            if state.wants_dialog {
+                notified.store(true, Ordering::SeqCst);
+            }
+        });
         parts.backend = Arc::new(manifest::Backend {
             url: manifest::fixture_url(&format!("http://127.0.0.1:{port}/store-version.json"))
                 .unwrap(),
             capability: Arc::new(move || {
                 recorded.fetch_add(1, Ordering::SeqCst);
-                Signal::True
+                signal
             }),
         });
         let core = Core::create(parts);
@@ -4221,7 +4228,10 @@ mod tests {
                     .offer
                     .is_some_and(|offer| offer.signal == Signal::True)
             {
-                return (calls.load(Ordering::SeqCst), current.wants_dialog);
+                return (
+                    calls.load(Ordering::SeqCst),
+                    dialog_emitted.load(Ordering::SeqCst),
+                );
             }
             assert!(
                 Instant::now() < deadline,
@@ -4233,8 +4243,22 @@ mod tests {
 
     #[test]
     fn auto_resolves_capability_for_a_manifest_request_started_in_off() {
-        assert_eq!(capability_for_manifest_request(false), (1, false));
-        assert_eq!(capability_for_manifest_request(true), (1, false));
+        assert_eq!(
+            capability_for_manifest_request(false, Signal::True),
+            (1, false)
+        );
+        assert_eq!(
+            capability_for_manifest_request(true, Signal::True),
+            (1, false)
+        );
+        assert_eq!(
+            capability_for_manifest_request(true, Signal::False),
+            (1, true)
+        );
+        assert_eq!(
+            capability_for_manifest_request(true, Signal::Error),
+            (1, true)
+        );
     }
 
     #[test]

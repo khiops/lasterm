@@ -246,9 +246,15 @@ describe("when the update dialog shows (AC-8)", () => {
 			}),
 		);
 		expect(dialog()?.textContent).toContain("You are running 0.27.3.");
-		expect(dialog()?.textContent).toContain("Published on the Microsoft Store: 0.28.0.");
+		expect(
+			Array.from(dialog()?.querySelectorAll("#update-dialog-body p") ?? [], (paragraph) =>
+				paragraph.textContent?.trim(),
+			),
+		).toContain("Published on the Microsoft Store: 0.28.0.");
 		expect(dialog()?.textContent).not.toContain("0.29.0");
 		expect(mocks.hubFetch).not.toHaveBeenCalled();
+		expect(invoked("confirm_store_update")).toEqual([]);
+		expect(invoked("open_store_updates")).toEqual([]);
 	});
 });
 

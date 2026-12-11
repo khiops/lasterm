@@ -115,6 +115,11 @@ GitHub release is public, when `STORE_PRODUCT_ID` is set and the frozen MSIX bui
 is enabled. A failed Store job leaves the GitHub release published.
 
 [Microsoft Learn: Publish app updates to Microsoft Store with GitHub Actions](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
+
+The **Publish Microsoft Store version** workflow checks publication every 15 minutes and can be
+started manually from `main`. It reads the exact Partner Center submission and updates
+`store-version.json` on the `store-publication` branch after confirmation. The Windows desktop
+reads that public file for notices. The workflow does not modify the package or submission.
 (updated 2026-08-30) requires a free product, an Entra application holding the
 Manager role in Partner Center, and an app already published and live. Set
 `STORE_PRODUCT_ID` only once #618's first manual submission is published and live.

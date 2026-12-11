@@ -1911,9 +1911,9 @@ that reaches the hub.
 
 The desktop app has no updater of its own. The Microsoft Store installs and updates it;
 `winget install 9P82QRJ6VDWL --source msstore` installs the same package (`docs/decisions.md`,
-STORE-ONLY-DESKTOP). The Store install asks the Store whether a newer version exists a minute after its
-window first shows and once a day while it runs, unless its scheduled checks are turned off, tells the
-user, and opens the Store's updates page on request (`docs/decisions.md`, STORE-UPDATE-NOTICE).
+STORE-ONLY-DESKTOP). The Store install checks Lasterm's public Store version manifest at startup and
+every 15 minutes while automatic checks are enabled. It shows the published target version and
+opens the Store on request (`docs/decisions.md`, STORE-UPDATE-NOTICE).
 
 Agent spawns PTYs for the host OS: bash/zsh (Linux), PowerShell/cmd/wsl.exe (Windows).
 Hub never spawns PTYs directly — it delegates to the agent (local or remote).

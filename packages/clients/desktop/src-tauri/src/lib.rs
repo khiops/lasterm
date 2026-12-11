@@ -7263,8 +7263,7 @@ fn setup_app(
         MainWindowStartupOutcome::Shown { focus_error: None } => {}
     }
 
-    // The window shows: the Store build's first update check is due a minute
-    // from now; every other build is told it is not eligible (#1214).
+    // The first Store version check runs after the main window shows.
     let store_log_dir = hub_log_dir_in(
         &dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from(".")),
         channel::base_name(),

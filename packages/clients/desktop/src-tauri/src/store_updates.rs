@@ -1,14 +1,12 @@
 //! The Store desktop app's update notice (STORE-UPDATE-NOTICE in
 //! docs/decisions.md, #1214).
 //!
-//! A release build of the package the Microsoft Store signs asks the Store
-//! whether a newer version exists, tells the user, and opens the Store's pages
-//! on request. It never downloads or installs anything: the Store does. Every
-//! other build makes no Store call at all.
+//! A Store-signed release build reads the published version manifest and
+//! opens Store pages on request. The Store owns downloads and installation.
 //!
 //! The decisions live in [`Core`], driven by a [`StoreBackend`], an [`Opener`]
 //! and a [`Clock`], so the tests drive them without Windows or the Store. The
-//! real backend, on Windows, is `WindowsStore`; a development build can use a
+//! real backend reads the static manifest; a development build can use a
 //! scripted one instead (`LASTERM_DEV_STORE_UPDATE`).
 
 use crate::native_messages as messages;
@@ -18,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager, Runtime};
+
+mod manifest;
 
 /// The family of the package the Store distributes.
 pub(crate) const STORE_FAMILY: &str = "O2CSI.Lasterm_sx7tynvv0nmw4";
@@ -30,12 +30,13 @@ pub(crate) const UPDATES_FILE: &str = "desktop-updates.json";
 /// Names the scripted backend's script, in a development build only.
 pub(crate) const SCRIPT_ENV: &str = "LASTERM_DEV_STORE_UPDATE";
 
-const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_secs(15 * 60);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_secs(1);
 const DAY: u64 = 86_400;
 const WEEK: u64 = 604_800;
+const MAX_MANIFEST_AGE: u64 = 2 * DAY;
+const CLOCK_SKEW: u64 = 5 * 60;
 
 const NOT_STORE_BUILD: &str = "not_store_build";
 const STALE_OFFER: &str = "stale_offer";
@@ -260,8 +261,16 @@ pub(crate) enum Signal {
 /// What a query ends with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum QueryOutcome {
+    Manifest {
+        snapshot: manifest::Snapshot,
+        signal: Signal,
+    },
+    ManifestFailed(String),
     /// The whole answer, read, and the signal read after it.
-    Answer { entries: Vec<Entry>, signal: Signal },
+    Answer {
+        entries: Vec<Entry>,
+        signal: Signal,
+    },
     /// The query, or reading its answer, failed (the code says how).
     Failed(String),
     /// The `StoreContext` could not be created or tied to the window.
@@ -269,6 +278,7 @@ pub(crate) enum QueryOutcome {
 }
 
 /// One entry's reads, each as the Store answered it.
+#[cfg(test)]
 pub(crate) struct EntryReads {
     pub(crate) family: Result<String, String>,
     pub(crate) full_name: Result<String, String>,
@@ -278,10 +288,7 @@ pub(crate) struct EntryReads {
 
 /// D2: the whole answer (the list's size, then each entry by index), or the
 /// first read that failed. The diagnostic package version may be unavailable.
-#[cfg_attr(
-    all(not(windows), not(test)),
-    expect(dead_code, reason = "only the Windows backend reads a Store answer")
-)]
+#[cfg(test)]
 pub(crate) fn read_answer(
     size: Result<u32, String>,
     mut entry: impl FnMut(u32) -> Result<EntryReads, String>,
@@ -304,6 +311,10 @@ pub(crate) trait QueryHandle: Send {
     /// Asks the query to stop; what the Store makes of it is logged by the
     /// backend.
     fn cancel(&self) -> Result<(), String>;
+
+    fn releases_on_cancel(&self) -> bool {
+        false
+    }
 }
 
 /// What a query reports, in this order: its native start, the arrival of its
@@ -325,9 +336,8 @@ pub(crate) type SharedLog = Arc<dyn Fn(&str) + Send + Sync>;
 /// The Store, as [`Core`] sees it: one query, and nothing that downloads or
 /// installs (R-3).
 pub(crate) trait StoreBackend: Send + Sync {
-    /// Starts `GetAppAndOptionalStorePackageUpdatesAsync`. Its events reach
-    /// `events` in order, never from inside this call.
-    fn start_query(&self, events: Events) -> Box<dyn QueryHandle>;
+    /// Starts one check. Its events reach `events` in order, never inside this call.
+    fn start_query(&self, events: Events, mode: Mode) -> Box<dyn QueryHandle>;
 }
 
 /// Hands a fixed URI to the system's protocol handler.
@@ -406,6 +416,8 @@ pub(crate) struct OfferView {
     key: String,
     mandatory: bool,
     signal: Signal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -610,6 +622,12 @@ struct Offer {
     key: String,
     mandatory: bool,
     signal: Signal,
+    target_version: Option<Version4>,
+}
+
+struct AcceptedManifest {
+    snapshot: manifest::Snapshot,
+    expires: Instant,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -642,6 +660,7 @@ enum CheckFailure {
     Unanswered,
     Unavailable,
     Rejected(String),
+    Manifest,
 }
 
 impl CheckFailure {
@@ -650,6 +669,7 @@ impl CheckFailure {
             Self::Unanswered => messages::STORE_NO_ANSWER.text(locale).to_owned(),
             Self::Unavailable => messages::STORE_UNAVAILABLE.text(locale).to_owned(),
             Self::Rejected(code) => messages::STORE_CHECK_FAILED.with(locale, code),
+            Self::Manifest => messages::STORE_MANIFEST_FAILED.text(locale).to_owned(),
         }
     }
 }
@@ -675,14 +695,9 @@ pub(crate) struct Core {
     store_unavailable: bool,
     query: Option<Running>,
     next_query_id: u64,
-    /// A check due at a monotonic instant: 60 s after the window shows, or
-    /// after leaving `off`.
-    short_due: Option<Instant>,
-    /// The Store context failed: the next tick checks again (D1).
-    context_retry: bool,
-    /// A daily check that came due during a running check, joined to it (D2).
-    daily_joined_at: Option<u64>,
-    last_tick: Instant,
+    next_due: Option<Instant>,
+    manifest: Option<AcceptedManifest>,
+    waiting_for_enabled_check: bool,
     notices: Vec<Notice>,
     next_notice_id: u64,
     seq: u64,
@@ -710,7 +725,6 @@ impl Core {
 
     fn create_with_replace(parts: CoreParts, replace: Replace) -> Arc<Mutex<Core>> {
         let (health, records) = read_records(&parts.path);
-        let now = parts.clock.mono();
         let core = Arc::new(Mutex::new(Core {
             this: Weak::new(),
             running: parts.running,
@@ -730,10 +744,9 @@ impl Core {
             store_unavailable: false,
             query: None,
             next_query_id: 1,
-            short_due: None,
-            context_retry: false,
-            daily_joined_at: None,
-            last_tick: now,
+            next_due: None,
+            manifest: None,
+            waiting_for_enabled_check: false,
             notices: Vec::new(),
             next_notice_id: 1,
             seq: 0,
@@ -777,9 +790,11 @@ impl Core {
         });
     }
 
-    /// The window has shown: the first check is due 60 s later (D2).
+    /// Begin the first check once the window shows.
     pub(crate) fn window_shown(&mut self) {
-        self.short_due = Some(self.clock.mono() + FIRST_CHECK_DELAY);
+        if self.records.mode != Mode::Off {
+            self.start_check();
+        }
     }
 
     /// Writes the records, unless the file is invalid (D3).
@@ -817,7 +832,10 @@ impl Core {
         let Some(offer) = &self.offer else {
             return false;
         };
-        if self.snoozed(&offer.key, civil) {
+        if self.waiting_for_enabled_check
+            || !self.manifest_is_current()
+            || self.snoozed(&offer.key, civil)
+        {
             return false;
         }
         match self.records.mode {
@@ -848,16 +866,24 @@ impl Core {
                 .store_unavailable
                 .then(|| messages::STORE_UNAVAILABLE.text(locale).to_owned()),
             checking: self.checking(),
-            last_checked_at: self.last_checked_at.map(iso),
+            last_checked_at: self
+                .last_checked_at
+                .filter(|_| self.manifest_is_current())
+                .map(iso),
             last_attempt_at: self.last_attempt_at.map(iso),
             check_error: self.check_error.as_ref().map(|error| error.text(locale)),
             check_failed_at: self.check_failed_at.map(iso),
-            offer: self.offer.as_ref().map(|offer| OfferView {
-                occurrence: offer.occurrence,
-                key: offer.key.clone(),
-                mandatory: offer.mandatory,
-                signal: offer.signal,
-            }),
+            offer: self
+                .offer
+                .as_ref()
+                .filter(|_| self.manifest_is_current())
+                .map(|offer| OfferView {
+                    occurrence: offer.occurrence,
+                    key: offer.key.clone(),
+                    mandatory: offer.mandatory,
+                    signal: offer.signal,
+                    target_version: offer.target_version.map(Version4::three),
+                }),
             wants_dialog: self.wants_dialog(civil),
             load_error: (self.health == FileHealth::Invalid)
                 .then(|| messages::STORE_LOAD_ERROR.text(locale).to_owned()),
@@ -904,7 +930,8 @@ impl Core {
     fn refresh_notices(&mut self) {
         let civil = self.clock.civil();
         let offer = self.offer.clone();
-        let quiet = self.records.mode == Mode::Auto
+        let quiet = self.manifest_is_current()
+            && self.records.mode == Mode::Auto
             && offer
                 .as_ref()
                 .is_some_and(|offer| offer.signal == Signal::True);
@@ -935,7 +962,7 @@ impl Core {
             }
             let text = match kind {
                 NoticeKind::Mandatory => "A required Lasterm update is available. The Microsoft Store should install it while Lasterm is closed; you can also update now from Settings.",
-                _ => "A Lasterm update has been waiting 7 days. The Microsoft Store should install it while Lasterm is not running; you can also update now from Settings.",
+                _ => "A newer version of Lasterm has been published on the Microsoft Store. See Settings for update options.",
             };
             self.push_notice(kind, Some(key), text.to_string());
         }
@@ -949,14 +976,16 @@ impl Core {
         }
         let id = self.next_query_id;
         self.next_query_id += 1;
-        // Any check tries the context again.
-        self.context_retry = false;
+        self.next_due = Some(self.clock.mono() + TICK);
         let core = self.this.clone();
-        let handle = self.backend.start_query(Arc::new(move |event| {
-            if let Some(core) = core.upgrade() {
-                lock(&core).on_event(id, event);
-            }
-        }));
+        let handle = self.backend.start_query(
+            Arc::new(move |event| {
+                if let Some(core) = core.upgrade() {
+                    lock(&core).on_event(id, event);
+                }
+            }),
+            self.records.mode,
+        );
         self.query = Some(Running {
             id,
             handle,
@@ -1017,6 +1046,7 @@ impl Core {
                     {
                         (self.log)(&format!("store result: Cancel failed {error}"));
                     }
+                    self.release_canceled_query();
                 } else {
                     running.answered = true;
                     running.answered_civil = Some(self.clock.civil());
@@ -1038,7 +1068,7 @@ impl Core {
         }
         let running = self.query.take().expect("a query is running");
         if running.timed_out {
-            (self.log)("store result: GetAppAndOptionalStorePackageUpdatesAsync late, ignored");
+            (self.log)("store result: late reply ignored");
             self.publish();
             return;
         }
@@ -1046,7 +1076,6 @@ impl Core {
             QueryOutcome::ContextFailed(reason) => {
                 self.store_unavailable = true;
                 self.fail_check(&format!("context {reason}"), CheckFailure::Unavailable);
-                self.context_retry = true;
             }
             QueryOutcome::Failed(code) => {
                 let error = CheckFailure::Rejected(code.clone());
@@ -1055,14 +1084,82 @@ impl Core {
             QueryOutcome::Answer { entries, signal } => {
                 self.check_error = None;
                 self.check_failed_at = None;
+                self.waiting_for_enabled_check = false;
                 self.last_checked_at = Some(running.answered_civil.unwrap_or(self.clock.civil()));
                 self.apply_answer(entries, signal);
+            }
+            QueryOutcome::Manifest { snapshot, signal } => {
+                self.apply_manifest(snapshot, signal);
+            }
+            QueryOutcome::ManifestFailed(error) => {
+                self.fail_check(&error, CheckFailure::Manifest);
             }
         }
         self.publish();
     }
 
     fn apply_answer(&mut self, entries: Vec<Entry>, signal: Signal) {
+        self.apply_entries(entries, signal, None);
+    }
+
+    fn manifest_is_current(&self) -> bool {
+        self.manifest.as_ref().is_none_or(|accepted| {
+            self.clock.mono() < accepted.expires
+                && self
+                    .clock
+                    .civil()
+                    .saturating_sub(accepted.snapshot.checked_at)
+                    < MAX_MANIFEST_AGE
+        })
+    }
+
+    fn apply_manifest(&mut self, snapshot: manifest::Snapshot, signal: Signal) {
+        let civil = self.clock.civil();
+        let age = civil.saturating_sub(snapshot.checked_at);
+        let old = self.manifest.as_ref();
+        let superseded = old.is_some_and(|accepted| {
+            snapshot.checked_at < accepted.snapshot.checked_at
+                || (snapshot.checked_at == accepted.snapshot.checked_at
+                    && (snapshot != accepted.snapshot || !self.manifest_is_current()))
+        });
+        if superseded || age >= MAX_MANIFEST_AGE || snapshot.checked_at > civil + CLOCK_SKEW {
+            self.fail_check("stale or invalid manifest time", CheckFailure::Manifest);
+            return;
+        }
+        if !old.is_some_and(|accepted| accepted.snapshot == snapshot) {
+            self.manifest = Some(AcceptedManifest {
+                snapshot,
+                expires: self.clock.mono() + Duration::from_secs(MAX_MANIFEST_AGE - age),
+            });
+        }
+        self.check_error = None;
+        self.check_failed_at = None;
+        self.last_checked_at = Some(civil);
+        self.waiting_for_enabled_check = false;
+        let mut installed = self.running;
+        installed.0[3] = 0;
+        let target = snapshot.version.filter(|version| *version > installed);
+        if target.is_none() && self.records.noticed_waiting.take().is_some() {
+            let _ = self.persist();
+        }
+        let entries = target
+            .map(|version| Entry {
+                family: STORE_FAMILY.into(),
+                full_name: format!("store-version:{}", version.three()),
+                mandatory: false,
+                version: Some(version),
+            })
+            .into_iter()
+            .collect();
+        self.apply_entries(entries, signal, target);
+    }
+
+    fn apply_entries(
+        &mut self,
+        entries: Vec<Entry>,
+        signal: Signal,
+        target_version: Option<Version4>,
+    ) {
         let ours: Vec<&Entry> = entries
             .iter()
             .filter(|entry| entry.family == STORE_FAMILY)
@@ -1090,6 +1187,7 @@ impl Core {
             key: first.full_name.clone(),
             mandatory: ours.iter().any(|entry| entry.mandatory),
             signal,
+            target_version,
         };
         (self.log)(&format!(
             "update check: offer {} package_version={} mandatory={} signal={}",
@@ -1106,6 +1204,16 @@ impl Core {
             }
         ));
         let mut changed = false;
+        if target_version.is_some()
+            && self
+                .offer
+                .as_ref()
+                .is_some_and(|previous| previous.key != offer.key)
+        {
+            changed = self.records.snoozed.take().is_some();
+            changed |= self.records.pending_since.take().is_some();
+            changed |= self.records.noticed_waiting.take().is_some();
+        }
         if self.records.mode == Mode::Auto
             && self.records.pending_since.as_ref().map(|(key, _)| key) != Some(&offer.key)
         {
@@ -1119,7 +1227,17 @@ impl Core {
         }
     }
 
-    /// Called every second: timeouts, short dues, and the 15-minute tick.
+    fn release_canceled_query(&mut self) {
+        if self
+            .query
+            .as_ref()
+            .is_some_and(|query| query.handle.releases_on_cancel())
+        {
+            self.query = None;
+        }
+    }
+
+    /// Called every second for expiry and the next scheduled check.
     fn poll(&mut self) {
         let mono = self.clock.mono();
         let expired = self.query.as_ref().is_some_and(|running| {
@@ -1139,45 +1257,27 @@ impl Core {
             if let Some(Err(error)) = self.query.as_ref().map(|running| running.handle.cancel()) {
                 (self.log)(&format!("store result: Cancel failed {error}"));
             }
+            self.release_canceled_query();
         }
-        if self.records.mode != Mode::Off {
-            if let Some(due) = self.short_due {
-                if mono >= due {
-                    match &self.query {
-                        // A check running now satisfies it.
-                        Some(running) if !running.timed_out => self.short_due = None,
-                        // Due again once the timed-out query has returned.
-                        Some(_) => {}
-                        None => {
-                            self.short_due = None;
-                            self.start_check();
-                        }
-                    }
-                }
+        if !self.manifest_is_current() && (self.offer.is_some() || self.last_checked_at.is_some()) {
+            if let Some(manifest) = self.manifest.as_mut() {
+                manifest.expires = self.clock.mono();
             }
-        }
-        if mono.duration_since(self.last_tick) >= TICK {
-            self.last_tick = mono;
-            let civil = self.clock.civil();
-            let since = self.last_attempt_at.max(self.daily_joined_at);
-            let daily = self.records.mode != Mode::Off
-                && since.is_some_and(|at| civil.saturating_sub(at) >= DAY);
-            match &self.query {
-                // A short due pending decides the next scheduled check itself.
-                None if self.records.mode != Mode::Off && self.short_due.is_none() => {
-                    if daily || self.context_retry {
-                        self.start_check();
-                    }
-                }
-                // Due during a running check: that check satisfies it (D2).
-                Some(running) if daily && !running.timed_out => {
-                    self.daily_joined_at = Some(civil);
-                }
-                _ => {}
-            }
-            self.refresh_notices();
+            self.offer = None;
+            self.last_checked_at = None;
+            self.notices
+                .retain(|notice| notice.kind == NoticeKind::Updated);
+            self.fail_check("manifest expired", CheckFailure::Manifest);
             self.publish();
         }
+        if self.records.mode != Mode::Off
+            && self.query.is_none()
+            && self.next_due.is_some_and(|due| mono >= due)
+        {
+            self.start_check();
+            self.refresh_notices();
+        }
+        self.publish();
     }
 
     /// Check for updates: starts or joins a check, and answers the state, the
@@ -1218,7 +1318,14 @@ impl Core {
         }
         self.records = records;
         if previous == Mode::Off && mode != Mode::Off {
-            self.short_due = Some(self.clock.mono() + FIRST_CHECK_DELAY);
+            self.waiting_for_enabled_check = true;
+            self.start_check();
+        } else if previous != Mode::Auto
+            && mode == Mode::Auto
+            && self.manifest.is_some()
+            && self.offer.is_some()
+        {
+            self.start_check();
         }
         if mode == Mode::Off {
             self.notices
@@ -1336,6 +1443,9 @@ pub(crate) fn confirm_update(
             return Err(STALE_OFFER.to_string().into());
         }
         if current.check_error.is_some() {
+            return Err(ConfirmUpdateError::CheckRequired { seq: current.seq });
+        }
+        if !current.manifest_is_current() {
             return Err(ConfirmUpdateError::CheckRequired { seq: current.seq });
         }
         current.opener()
@@ -1476,6 +1586,7 @@ pub(crate) fn with_update_commands<R: Runtime>(
 pub(crate) enum Source {
     Native,
     Scripted(ScriptedStore),
+    ManifestFixture(reqwest::Url, Signal),
 }
 
 pub(crate) struct Chosen {
@@ -1500,8 +1611,8 @@ pub(crate) fn choose(
     } else {
         match script {
             None => Err(Some(Ineligible::Channel)),
-            Some(path) => match ScriptedStore::load(Path::new(&path)) {
-                Ok((version, store)) => Ok((version, Source::Scripted(store))),
+            Some(path) => match load_fixture(Path::new(&path)) {
+                Ok(fixture) => Ok(fixture),
                 Err(error) => {
                     say(&format!("WARN: store updates: invalid script ({error})"));
                     Err(None)
@@ -1539,7 +1650,7 @@ pub(crate) fn choose(
 /// uses none of it.
 pub(crate) struct Wiring {
     pub(crate) own_version: String,
-    pub(crate) backend: Box<dyn FnOnce(Source) -> Arc<dyn StoreBackend>>,
+    pub(crate) backend: Box<dyn FnOnce(Source, Version4) -> Arc<dyn StoreBackend>>,
     pub(crate) opener: Arc<dyn Opener>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) emit: Emit,
@@ -1555,7 +1666,7 @@ pub(crate) fn service(chosen: Option<Chosen>, wiring: Wiring) -> UpdateService {
     let Some(chosen) = chosen else {
         return UpdateService::Ineligible(Box::new(UpdateState::ineligible(wiring.own_version)));
     };
-    let backend = (wiring.backend)(chosen.source);
+    let backend = (wiring.backend)(chosen.source, chosen.running);
     let core = Core::create(CoreParts {
         running: chosen.running,
         backend,
@@ -1591,11 +1702,16 @@ pub(crate) fn install<R: Runtime>(app: &tauri::AppHandle<R>, log: crate::hub_log
         chosen,
         Wiring {
             own_version: app.package_info().version.to_string(),
-            backend: Box::new(move |source| match source {
-                Source::Native => native_backend(&native_app, backend_log),
+            backend: Box::new(move |source, installed| match source {
+                Source::Native => native_backend(&native_app, backend_log, installed),
                 Source::Scripted(store) => Arc::new(ScriptedStore {
                     log: Some(backend_log),
                     ..store
+                }),
+                Source::ManifestFixture(url, signal) => Arc::new(manifest::Backend {
+                    url,
+                    installed,
+                    capability: Arc::new(move || signal),
                 }),
             }),
             opener: Arc::new(SystemOpener),
@@ -1664,15 +1780,6 @@ impl ScriptedStore {
     /// with the signal `"true"` (when absent), `"false"` or `"error"`,
     /// `{ "error": "0x…" }`, `{ "contextError": "…" }` or `{ "noAnswer": true }`.
     /// A field of the wrong form refuses the script. The last check repeats.
-    pub(crate) fn load(path: &Path) -> Result<(Version4, ScriptedStore), String> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reads the development-only scripted Store answers"
-        )]
-        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-        Self::parse(&text)
-    }
-
     fn parse(text: &str) -> Result<(Version4, ScriptedStore), String> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|error| error.to_string())?;
@@ -1764,8 +1871,36 @@ impl ScriptedStore {
     }
 }
 
+fn load_fixture(path: &Path) -> Result<(Version4, Source), String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reads the development-only Store fixture"
+    )]
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    if let Some(url) = json.get("manifestUrl") {
+        let url = url
+            .as_str()
+            .and_then(manifest::fixture_url)
+            .ok_or("invalid manifest fixture URL")?;
+        let version = json["version"]
+            .as_str()
+            .and_then(Version4::parse)
+            .ok_or("no valid version")?;
+        let signal = match json["signal"].as_str() {
+            Some("true") => Signal::True,
+            Some("false") => Signal::False,
+            _ => Signal::Error,
+        };
+        Ok((version, Source::ManifestFixture(url, signal)))
+    } else {
+        let (version, store) = ScriptedStore::parse(&text)?;
+        Ok((version, Source::Scripted(store)))
+    }
+}
+
 impl StoreBackend for ScriptedStore {
-    fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
+    fn start_query(&self, events: Events, _mode: Mode) -> Box<dyn QueryHandle> {
         let mut next = self.next.lock().expect("scripted store lock poisoned");
         let check = self.checks[(*next).min(self.checks.len() - 1)].clone();
         *next += 1;
@@ -1836,8 +1971,17 @@ fn current_package() -> Option<PackageFacts> {
 }
 
 #[cfg(windows)]
-fn native_backend<R: Runtime>(app: &tauri::AppHandle<R>, log: SharedLog) -> Arc<dyn StoreBackend> {
-    Arc::new(windows_store::WindowsStore::new(app.clone(), log))
+fn native_backend<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    log: SharedLog,
+    installed: Version4,
+) -> Arc<dyn StoreBackend> {
+    let app = app.clone();
+    Arc::new(manifest::Backend {
+        url: reqwest::Url::parse(manifest::URL).expect("the Store manifest URL is valid"),
+        installed,
+        capability: Arc::new(move || silent_capability(&app, &log)),
+    })
 }
 
 /// No package exists off Windows, so no build gets here; it answers as a Store
@@ -1846,6 +1990,7 @@ fn native_backend<R: Runtime>(app: &tauri::AppHandle<R>, log: SharedLog) -> Arc<
 fn native_backend<R: Runtime>(
     _app: &tauri::AppHandle<R>,
     _log: SharedLog,
+    _installed: Version4,
 ) -> Arc<dyn StoreBackend> {
     struct NoCancel;
     impl QueryHandle for NoCancel {
@@ -1855,7 +2000,7 @@ fn native_backend<R: Runtime>(
     }
     struct NoStore;
     impl StoreBackend for NoStore {
-        fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
+        fn start_query(&self, events: Events, _mode: Mode) -> Box<dyn QueryHandle> {
             std::thread::spawn(move || {
                 events(QueryEvent::Finished(QueryOutcome::ContextFailed(
                     "no Store".into(),
@@ -1896,292 +2041,36 @@ impl Opener for SystemOpener {
 }
 
 #[cfg(windows)]
-mod windows_store {
-    use super::{
-        read_answer, EntryReads, Events, QueryEvent, QueryHandle, QueryOutcome, SharedLog, Signal,
-        StoreBackend, Version4,
-    };
-    use std::sync::mpsc::{channel, Sender};
-    use std::sync::{Arc, Mutex};
-    use std::time::Instant;
-    use tauri::{Manager, Runtime};
+fn silent_capability<R: Runtime>(app: &tauri::AppHandle<R>, log: &SharedLog) -> Signal {
     use windows::core::Interface;
     use windows::Services::Store::StoreContext;
     use windows::Win32::UI::Shell::IInitializeWithWindow;
 
-    fn code(error: &windows::core::Error) -> String {
-        format!("0x{:08X}", error.code().0 as u32)
-    }
-
-    /// The real Store. The context is created, and every StoreContext call is
-    /// made, on the main thread (D1): the query, the signal and Cancel are
-    /// posted there; only the answer's list is read where its completion
-    /// arrives. Each native call is logged before and after it (D12). A
-    /// query's events go, in order, to one thread of its own, so never inside
-    /// a caller holding the core's lock; each instant is taken where its event
-    /// happened.
-    pub(super) struct WindowsStore<R: Runtime> {
-        app: tauri::AppHandle<R>,
-        context: Arc<Mutex<Option<StoreContext>>>,
-        log: SharedLog,
-    }
-
-    impl<R: Runtime> WindowsStore<R> {
-        pub(super) fn new(app: tauri::AppHandle<R>, log: SharedLog) -> Self {
-            WindowsStore {
-                app,
-                context: Arc::new(Mutex::new(None)),
-                log,
-            }
-        }
-    }
-
-    type CancelCall = Box<dyn Fn() -> windows::core::Result<()> + Send>;
-
-    /// Hands a query's events on, in the order they were sent.
-    fn forward(events: Events) -> Sender<QueryEvent> {
-        let (sender, receiver) = channel();
-        std::thread::spawn(move || {
-            for event in receiver {
-                events(event);
-            }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let main = app.clone();
+    let log = log.clone();
+    let posted = app.run_on_main_thread(move || {
+        let signal = (|| {
+            let hwnd = main.get_webview_window("main")?.hwnd().ok()?;
+            let context = StoreContext::GetDefault().ok()?;
+            let initialize = context.cast::<IInitializeWithWindow>().ok()?;
+            // SAFETY: this is the live main window on its owning thread.
+            unsafe { initialize.Initialize(windows::Win32::Foundation::HWND(hwnd.0)) }.ok()?;
+            log("store capability: CanSilentlyDownloadStorePackageUpdates");
+            context.CanSilentlyDownloadStorePackageUpdates().ok()
+        })();
+        let _ = sender.send(match signal {
+            Some(true) => Signal::True,
+            Some(false) => Signal::False,
+            None => Signal::Error,
         });
-        sender
+    });
+    if posted.is_err() {
+        return Signal::Error;
     }
-
-    fn finish(sender: &Sender<QueryEvent>, outcome: QueryOutcome) {
-        let _ = sender.send(QueryEvent::Finished(outcome));
-    }
-
-    /// One query's Cancel: called once, on the main thread, when both the
-    /// operation and the request exist.
-    #[derive(Default)]
-    struct Slot {
-        cancel: Option<CancelCall>,
-        requested: bool,
-        called: bool,
-    }
-
-    impl Slot {
-        fn cancel_if_due(&mut self, log: &SharedLog) {
-            if !self.requested || self.called {
-                return;
-            }
-            let Some(cancel) = &self.cancel else { return };
-            self.called = true;
-            log("store call: Cancel");
-            match cancel() {
-                Ok(()) => log("store result: Cancel ok"),
-                Err(error) => log(&format!("store result: Cancel {}", code(&error))),
-            }
-        }
-    }
-
-    struct Handle<R: Runtime> {
-        app: tauri::AppHandle<R>,
-        slot: Arc<Mutex<Slot>>,
-        log: SharedLog,
-    }
-
-    impl<R: Runtime> QueryHandle for Handle<R> {
-        fn cancel(&self) -> Result<(), String> {
-            self.slot
-                .lock()
-                .expect("store query slot lock poisoned")
-                .requested = true;
-            let slot = self.slot.clone();
-            let log = self.log.clone();
-            self.app
-                .run_on_main_thread(move || {
-                    slot.lock()
-                        .expect("store query slot lock poisoned")
-                        .cancel_if_due(&log);
-                })
-                .map_err(|error| error.to_string())
-        }
-    }
-
-    /// The context, created and tied to the main window the first time; on
-    /// the main thread.
-    fn context<R: Runtime>(
-        app: &tauri::AppHandle<R>,
-        slot: &Mutex<Option<StoreContext>>,
-        log: &SharedLog,
-    ) -> Result<StoreContext, String> {
-        let mut slot = slot.lock().expect("store context lock poisoned");
-        if let Some(context) = slot.as_ref() {
-            return Ok(context.clone());
-        }
-        let window = app
-            .get_webview_window("main")
-            .ok_or("the main window is not there")?;
-        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-        log("store call: GetDefault");
-        let context = StoreContext::GetDefault().map_err(|error| {
-            log(&format!("store result: GetDefault {}", code(&error)));
-            format!("GetDefault {}", code(&error))
-        })?;
-        log("store result: GetDefault ok");
-        log("store call: Initialize");
-        let initialized = context
-            .cast::<IInitializeWithWindow>()
-            // SAFETY: `hwnd` is the main window's, alive on this, its own thread.
-            .and_then(|initialize| unsafe {
-                initialize.Initialize(windows::Win32::Foundation::HWND(hwnd.0))
-            });
-        if let Err(error) = initialized {
-            log(&format!("store result: Initialize {}", code(&error)));
-            return Err(format!("Initialize {}", code(&error)));
-        }
-        log("store result: Initialize ok");
-        *slot = Some(context.clone());
-        Ok(context)
-    }
-
-    /// `CanSilentlyDownloadStorePackageUpdates`, on the main thread.
-    fn signal(context: &StoreContext, log: &SharedLog) -> Signal {
-        log("store call: CanSilentlyDownloadStorePackageUpdates");
-        match context.CanSilentlyDownloadStorePackageUpdates() {
-            Ok(true) => {
-                log("store result: CanSilentlyDownloadStorePackageUpdates true");
-                Signal::True
-            }
-            Ok(false) => {
-                log("store result: CanSilentlyDownloadStorePackageUpdates false");
-                Signal::False
-            }
-            Err(error) => {
-                log(&format!(
-                    "store result: CanSilentlyDownloadStorePackageUpdates {}",
-                    code(&error)
-                ));
-                Signal::Error
-            }
-        }
-    }
-
-    impl<R: Runtime> StoreBackend for WindowsStore<R> {
-        fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
-            let slot = Arc::new(Mutex::new(Slot::default()));
-            let sender = forward(events);
-            let app = self.app.clone();
-            let context_slot = self.context.clone();
-            let log = self.log.clone();
-            let query_slot = slot.clone();
-            let on_main = sender.clone();
-            let posted = self.app.run_on_main_thread(move || {
-                let context = match context(&app, &context_slot, &log) {
-                    Ok(context) => context,
-                    Err(reason) => return finish(&on_main, QueryOutcome::ContextFailed(reason)),
-                };
-                log("store call: GetAppAndOptionalStorePackageUpdatesAsync");
-                let operation = match context.GetAppAndOptionalStorePackageUpdatesAsync() {
-                    Ok(operation) => operation,
-                    Err(error) => {
-                        let code = code(&error);
-                        log(&format!(
-                            "store result: GetAppAndOptionalStorePackageUpdatesAsync {code}"
-                        ));
-                        return finish(&on_main, QueryOutcome::Failed(code));
-                    }
-                };
-                log("store result: GetAppAndOptionalStorePackageUpdatesAsync started");
-                let _ = on_main.send(QueryEvent::Started(Instant::now()));
-                {
-                    let mut slot = query_slot.lock().expect("store query slot lock poisoned");
-                    let to_cancel = operation.clone();
-                    slot.cancel = Some(Box::new(move || to_cancel.Cancel()));
-                    slot.cancel_if_due(&log);
-                }
-                let finished = on_main.clone();
-                let completion_log = log.clone();
-                let main = app.clone();
-                let when = operation.when(move |answer| {
-                    let _ = finished.send(QueryEvent::Answered(Instant::now()));
-                    // The whole answer, or the first read that failed (D2).
-                    let read = match answer {
-                        Err(error) => Err(code(&error)),
-                        Ok(list) => read_answer(list.Size().map_err(|error| code(&error)), |index| {
-                            let update = list.GetAt(index).map_err(|error| code(&error))?;
-                            let id = update
-                                .Package()
-                                .and_then(|package| package.Id())
-                                .map_err(|error| code(&error))?;
-                            Ok(EntryReads {
-                                family: id
-                                    .FamilyName()
-                                    .map(|name| name.to_string())
-                                    .map_err(|error| code(&error)),
-                                full_name: id
-                                    .FullName()
-                                    .map(|name| name.to_string())
-                                    .map_err(|error| code(&error)),
-                                mandatory: update.Mandatory().map_err(|error| code(&error)),
-                                version: id
-                                    .Version()
-                                    .map(|version| {
-                                        Version4([
-                                            version.Major,
-                                            version.Minor,
-                                            version.Build,
-                                            version.Revision,
-                                        ])
-                                    })
-                                    .map_err(|error| code(&error)),
-                            })
-                        }),
-                    };
-                    let entries = match read {
-                        Err(code) => {
-                            completion_log(&format!(
-                                "store result: GetAppAndOptionalStorePackageUpdatesAsync {code}"
-                            ));
-                            return finish(&finished, QueryOutcome::Failed(code));
-                        }
-                        Ok(entries) => entries,
-                    };
-                    completion_log(&format!(
-                        "store result: GetAppAndOptionalStorePackageUpdatesAsync {} entries",
-                        entries.len()
-                    ));
-                    if !entries
-                        .iter()
-                        .any(|entry| entry.family == super::STORE_FAMILY)
-                    {
-                        let signal = Signal::True;
-                        return finish(&finished, QueryOutcome::Answer { entries, signal });
-                    }
-                    let kept = entries.clone();
-                    let on_signal = finished.clone();
-                    let signal_log = completion_log.clone();
-                    let posted = main.run_on_main_thread(move || {
-                        let signal = signal(&context, &signal_log);
-                        finish(&on_signal, QueryOutcome::Answer { entries, signal });
-                    });
-                    if let Err(error) = posted {
-                        completion_log(&format!(
-                            "store result: CanSilentlyDownloadStorePackageUpdates not called ({error})"
-                        ));
-                        let signal = Signal::Error;
-                        finish(&finished, QueryOutcome::Answer { entries: kept, signal });
-                    }
-                });
-                if let Err(error) = when {
-                    // The query runs on unobserved: the core times it out and
-                    // waits for the rest of this run (D2).
-                    log(&format!("store result: Completed {}", code(&error)));
-                }
-            });
-            if let Err(error) = posted {
-                finish(&sender, QueryOutcome::Failed(error.to_string()));
-            }
-            Box::new(Handle {
-                app: self.app.clone(),
-                slot,
-                log: self.log.clone(),
-            })
-        }
-    }
+    receiver
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap_or(Signal::Error)
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -2281,7 +2170,7 @@ mod tests {
     }
 
     impl StoreBackend for RecordingStore {
-        fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
+        fn start_query(&self, events: Events, _mode: Mode) -> Box<dyn QueryHandle> {
             self.queries.fetch_add(1, Ordering::SeqCst);
             self.held.lock().unwrap().push(Held {
                 events,
@@ -2641,53 +2530,43 @@ mod tests {
         let fixture = Fixture::new();
         let core = fixture.core();
         lock(&core).window_shown();
-        poll_for(&fixture, &core, 59);
-        assert_eq!(fixture.store.queries(), 0);
+        assert_eq!(fixture.store.queries(), 1, "at startup");
+        fixture.store.answer(answer(vec![], Signal::True));
+        fixture.clock.jump_civil(2 * DAY);
+        poll_for(&fixture, &core, TICK.as_secs() - 1);
+        assert_eq!(
+            fixture.store.queries(),
+            1,
+            "civil time does not accelerate the schedule"
+        );
         poll_for(&fixture, &core, 1);
-        assert_eq!(fixture.store.queries(), 1, "60 s after the window shows");
-        fixture.store.answer(answer(vec![], Signal::True));
-        assert!(state(&core).last_checked_at.is_some());
-
-        // A day of civil time on monotonic 1 h: due at the next tick.
-        fixture.clock.jump_civil(DAY);
-        fixture.clock.jump_mono(TICK.as_secs());
-        lock(&core).poll();
-        assert_eq!(fixture.store.queries(), 2, "civil 24 h");
+        assert_eq!(fixture.store.queries(), 2, "fifteen minutes after startup");
         fixture.store.answer(answer(vec![], Signal::True));
 
-        // Only 1 h of civil time later, nothing even across a tick.
-        fixture.clock.advance(TICK.as_secs());
-        lock(&core).poll();
-        assert_eq!(fixture.store.queries(), 2);
-
-        // A 30-hour sleep: the first tick after it checks.
-        fixture.clock.advance(30 * 3600);
-        lock(&core).poll();
-        assert_eq!(fixture.store.queries(), 3, "after a sleep");
-        fixture.store.answer(answer(vec![], Signal::True));
-
-        // Off: no scheduled check; the button still checks.
         lock(&core).set_mode("off").unwrap();
-        fixture.clock.advance(2 * DAY);
-        lock(&core).poll();
-        assert_eq!(fixture.store.queries(), 3);
-        lock(&core).check_now();
-        assert_eq!(fixture.store.queries(), 4, "the button in off");
-        fixture.store.answer(answer(vec![], Signal::True));
-
-        // Leaving off: due 60 s later.
-        lock(&core).set_mode("ask").unwrap();
-        poll_for(&fixture, &core, 59);
-        assert_eq!(fixture.store.queries(), 4);
-        poll_for(&fixture, &core, 1);
-        assert_eq!(fixture.store.queries(), 5, "leaving off");
-
-        // A check during a check joins it.
-        lock(&core).check_now();
-        assert_eq!(fixture.store.queries(), 5, "joined");
+        let restarted = fixture.core();
+        lock(&restarted).window_shown();
+        fixture.clock.advance(TICK.as_secs() * 2);
+        lock(&restarted).poll();
+        assert_eq!(
+            fixture.store.queries(),
+            2,
+            "Off persists across restart and skips scheduled checks"
+        );
+        lock(&restarted).check_now();
+        assert_eq!(fixture.store.queries(), 3, "the manual button works in Off");
+        lock(&restarted).set_mode("ask").unwrap();
+        assert_eq!(
+            fixture.store.queries(),
+            3,
+            "re-enabling joins the current check"
+        );
+        fixture.store.answer(answer(
+            vec![offer(KEY_25, Some("0.25.0.0"), false)],
+            Signal::True,
+        ));
+        assert!(state(&restarted).wants_dialog);
     }
-
-    // ── AC-6 ──
 
     #[test]
     fn offers() {
@@ -2905,12 +2784,16 @@ mod tests {
             answer(vec![offer(KEY_25, Some("0.25.0.0"), true)], Signal::True),
         );
         assert!(!state(&restarted).wants_dialog);
-        // At T+25 h, the first tick: wanted, with no new check.
+        // At T+25 h, the reminder expires and the next check starts.
         let queries = fixture.store.queries();
         fixture.clock.advance(3600);
         lock(&restarted).poll();
         assert!(fixture.last_state().wants_dialog);
-        assert_eq!(fixture.store.queries(), queries);
+        assert_eq!(fixture.store.queries(), queries + 1);
+        fixture.store.answer(answer(
+            vec![offer(KEY_25, Some("0.25.0.0"), true)],
+            Signal::True,
+        ));
 
         // Another key shows at once.
         lock(&restarted).snooze(KEY_25).unwrap();
@@ -3155,8 +3038,13 @@ mod tests {
         assert!(!in_off.wants_dialog);
         assert_eq!(kinds(&in_off), vec![NoticeKind::Updated]);
         assert!(!off.read().contains("pendingSince"));
-        // Entering ask with an unsnoozed offer: wanted at once.
+        // Entering Ask waits for a successful refresh.
         lock(&core).set_mode("ask").unwrap();
+        assert!(!state(&core).wants_dialog);
+        off.store.answer(answer(
+            vec![offer(KEY_25, Some("0.25.0.0"), true)],
+            Signal::False,
+        ));
         assert!(state(&core).wants_dialog);
         // Entering auto sets pendingSince; re-entering for the same offer keeps it.
         lock(&core).set_mode("auto").unwrap();
@@ -3470,11 +3358,14 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         for _ in 0..3 {
             let sender = Mutex::new(sender.clone());
-            store.start_query(Arc::new(move |event| {
-                if let QueryEvent::Finished(outcome) = event {
-                    sender.lock().unwrap().send(outcome).unwrap();
-                }
-            }));
+            store.start_query(
+                Arc::new(move |event| {
+                    if let QueryEvent::Finished(outcome) = event {
+                        sender.lock().unwrap().send(outcome).unwrap();
+                    }
+                }),
+                Mode::Ask,
+            );
         }
         let mut outcomes: Vec<QueryOutcome> = (0..3).map(|_| receiver.recv().unwrap()).collect();
         outcomes.sort_by_key(|outcome| matches!(outcome, QueryOutcome::Answer { .. }));
@@ -3493,7 +3384,7 @@ mod tests {
             })),
             ..store
         };
-        let handle = store.start_query(Arc::new(|_| {}));
+        let handle = store.start_query(Arc::new(|_| {}), Mode::Ask);
         handle.cancel().unwrap();
         // A context failure starts no query: the scripted log says so.
         let (_, failing) = ScriptedStore::parse(
@@ -3508,7 +3399,7 @@ mod tests {
             })),
             ..failing
         };
-        drop(failing.start_query(Arc::new(|_| {})));
+        drop(failing.start_query(Arc::new(|_| {}), Mode::Ask));
         assert_eq!(
             *context_lines.lock().unwrap(),
             vec![
@@ -3625,7 +3516,6 @@ mod tests {
         let fixture = Fixture::new();
         let core = fixture.core();
         lock(&core).window_shown();
-        poll_for(&fixture, &core, 60);
         fixture.store.answer(answer(
             vec![offer(KEY_25, Some("0.25.0.0"), true)],
             Signal::False,
@@ -3635,7 +3525,7 @@ mod tests {
         lock(&core).choose_always_update(KEY_25.into()).unwrap();
         fixture.clock.advance(DAY + TICK.as_secs());
         lock(&core).poll();
-        // The first check and the daily one, and nothing else reached it.
+        // The first check and the next scheduled one reached it.
         assert_eq!(fixture.store.queries(), 2);
     }
 
@@ -3971,27 +3861,32 @@ mod tests {
     }
 
     #[test]
-    fn leaving_off_waits_60_s_even_at_a_tick() {
+    fn leaving_off_requires_a_fresh_result_before_prompting() {
         let fixture = Fixture::new();
         let core = fixture.core();
-        check(&fixture, &core, answer(vec![], Signal::True));
         lock(&core).set_mode("off").unwrap();
-        // Two days in off; the next poll is a tick, with the last attempt old.
-        fixture.clock.jump_civil(2 * DAY);
-        fixture.clock.jump_mono(TICK.as_secs() - 1);
+        check(
+            &fixture,
+            &core,
+            answer(vec![offer(KEY_25, None, false)], Signal::True),
+        );
+        assert!(state(&core).offer.is_some());
+        assert!(!state(&core).wants_dialog);
         lock(&core).set_mode("ask").unwrap();
-        poll_for(&fixture, &core, 1);
-        assert_eq!(fixture.store.queries(), 1, "not at the tick");
-        poll_for(&fixture, &core, 58);
-        assert_eq!(fixture.store.queries(), 1);
-        poll_for(&fixture, &core, 1);
-        assert_eq!(fixture.store.queries(), 2, "60 s after leaving off");
+        assert_eq!(
+            fixture.store.queries(),
+            2,
+            "re-enabled checks start immediately"
+        );
+        assert!(
+            !state(&core).wants_dialog,
+            "an older observation cannot open the dialog"
+        );
         fixture.store.answer(answer(vec![], Signal::True));
-        poll_for(&fixture, &core, 60);
-        assert_eq!(fixture.store.queries(), 2, "and only that one");
+        assert!(state(&core).offer.is_none());
+        poll_for(&fixture, &core, TICK.as_secs() - 1);
+        assert_eq!(fixture.store.queries(), 2);
     }
-
-    // ── D10: one state per seq ──
 
     #[test]
     fn a_read_never_gives_a_seq_two_states() {
@@ -4063,7 +3958,7 @@ mod tests {
     ) -> Wiring {
         Wiring {
             own_version: "0.24.0".into(),
-            backend: Box::new(move |_source| {
+            backend: Box::new(move |_source, _installed| {
                 backend_made.fetch_add(1, Ordering::SeqCst);
                 Arc::new(RecordingStore {
                     clock: Some(clock.clone()),
@@ -4114,30 +4009,90 @@ mod tests {
     // ── AC-5, AC-7: the scheduler ──
 
     #[test]
-    fn the_daily_check_waits_a_full_day() {
-        // Due, it still waits for the 15-minute tick.
-        let ticked = Fixture::new();
-        let core = ticked.core();
-        check(&ticked, &core, answer(vec![], Signal::True));
-        ticked.clock.jump_civil(DAY);
-        ticked.clock.jump_mono(1);
-        lock(&core).poll();
-        assert_eq!(ticked.store.queries(), 1, "between ticks");
-        ticked.clock.jump_mono(TICK.as_secs() - 1);
-        lock(&core).poll();
-        assert_eq!(ticked.store.queries(), 2, "at the tick");
-
+    fn the_manual_check_starts_a_new_fifteen_minute_period() {
         let fixture = Fixture::new();
         let core = fixture.core();
+        lock(&core).window_shown();
+        fixture.store.answer(answer(vec![], Signal::True));
+        poll_for(&fixture, &core, TICK.as_secs() - 1);
         check(&fixture, &core, answer(vec![], Signal::True));
-        fixture.clock.jump_civil(DAY - 1);
-        fixture.clock.jump_mono(TICK.as_secs());
+        poll_for(&fixture, &core, TICK.as_secs() - 1);
+        assert_eq!(fixture.store.queries(), 2);
+        poll_for(&fixture, &core, 1);
+        assert_eq!(fixture.store.queries(), 3);
+    }
+
+    fn snapshot(version: Option<&str>, checked_at: u64) -> QueryOutcome {
+        QueryOutcome::Manifest {
+            snapshot: manifest::Snapshot {
+                version: version.and_then(Version4::parse),
+                checked_at,
+            },
+            signal: Signal::True,
+        }
+    }
+
+    #[test]
+    fn manifest_offer_keeps_its_identity_until_replaced_or_withdrawn() {
+        let fixture = Fixture::new();
+        let core = fixture.core();
+        let now = fixture.clock.civil();
+        check(&fixture, &core, snapshot(Some("0.28.0.0"), now));
+        let initial = state(&core).offer.unwrap();
+        assert_eq!(initial.target_version.as_deref(), Some("0.28.0"));
+        lock(&core).snooze(&initial.key).unwrap();
+        fixture.clock.advance(1);
+        check(&fixture, &core, snapshot(Some("0.28.0.0"), now + 1));
+        assert_eq!(state(&core).offer.unwrap().occurrence, initial.occurrence);
+        assert!(!state(&core).wants_dialog);
+        fixture.clock.advance(1);
+        check(&fixture, &core, snapshot(Some("0.26.0.0"), now + 2));
+        fixture.clock.advance(1);
+        check(&fixture, &core, snapshot(Some("0.28.0.0"), now + 3));
+        assert!(
+            state(&core).wants_dialog,
+            "a replacement cannot inherit the old snooze"
+        );
+        assert_ne!(state(&core).offer.unwrap().occurrence, initial.occurrence);
+        fixture.clock.advance(1);
+        check(&fixture, &core, snapshot(Some("0.24.0.0"), now + 4));
+        assert!(state(&core).offer.is_none());
+    }
+
+    #[test]
+    fn stale_manifest_cannot_outlive_its_deadline_or_win_against_withdrawal() {
+        let fixture = Fixture::new();
+        let core = fixture.core();
+        let now = fixture.clock.civil();
+        let checked_at = now - MAX_MANIFEST_AGE + 2;
+        lock(&core).set_mode("off").unwrap();
+        check(&fixture, &core, snapshot(Some("0.28.0.0"), checked_at));
+        let offer = state(&core).offer.unwrap();
+        fixture.clock.jump_mono(2);
+        let service = UpdateService::Eligible(core.clone());
+        assert!(matches!(
+            confirm_update(&service, offer.occurrence, || panic!(
+                "quit on expired offer"
+            )),
+            Err(ConfirmUpdateError::CheckRequired { .. })
+        ));
         lock(&core).poll();
-        assert_eq!(fixture.store.queries(), 1, "a second short of a day");
-        fixture.clock.jump_civil(1);
-        fixture.clock.jump_mono(TICK.as_secs());
-        lock(&core).poll();
-        assert_eq!(fixture.store.queries(), 2, "a day");
+        assert!(state(&core).offer.is_none());
+        assert!(state(&core).last_checked_at.is_none());
+        assert!(fixture.opener.opened.lock().unwrap().is_empty());
+        check(
+            &fixture,
+            &core,
+            snapshot(Some("0.29.0.0"), now + CLOCK_SKEW + 1),
+        );
+        assert!(state(&core).offer.is_none());
+        check(&fixture, &core, snapshot(None, now));
+        assert!(
+            state(&core).check_error.is_none(),
+            "future reply cannot fence a valid withdrawal"
+        );
+        check(&fixture, &core, snapshot(Some("0.28.0.0"), now - 1));
+        assert!(state(&core).offer.is_none());
     }
 
     #[test]
@@ -4167,25 +4122,6 @@ mod tests {
         failed.clock.advance(DAY);
         lock(&core).poll();
         assert_eq!(failed.store.queries(), 2);
-    }
-
-    #[test]
-    fn a_daily_check_due_during_a_check_joins_it() {
-        let fixture = Fixture::new();
-        let core = fixture.core();
-        check(&fixture, &core, answer(vec![], Signal::True));
-        // A user check just before the tick; civil time jumps a day meanwhile.
-        fixture.clock.advance(TICK.as_secs() - 1);
-        lock(&core).check_now();
-        fixture.store.begin();
-        fixture.clock.jump_civil(DAY);
-        poll_for(&fixture, &core, 1);
-        assert_eq!(fixture.store.queries(), 2);
-        fixture.store.answer(answer(vec![], Signal::True));
-        // The next tick: that check satisfied the daily one.
-        fixture.clock.advance(TICK.as_secs());
-        lock(&core).poll();
-        assert_eq!(fixture.store.queries(), 2);
     }
 
     #[test]

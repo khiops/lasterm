@@ -141,36 +141,20 @@ function statusOf(result: StoreStatus) {
 	throw new Error("Partner Center returned an unrecognized submission status.");
 }
 
-interface Recovery {
-	operation: string;
-	version: string;
-	submissionId?: string;
+export interface StoreCredentials {
 	product: string;
 	tenant: string;
 	client: string;
 	secret: string;
 }
 
-export async function recoverStoreDraft(
-	options: Recovery,
+export async function connectStore(
+	{ product, tenant, client, secret }: StoreCredentials,
 	fetcher = fetch,
-	log: (message: string) => void = console.log,
 ) {
-	const { operation, version, submissionId, product, tenant, client, secret } = options;
-	if (
-		!["preview", "submit", "status"].includes(operation) ||
-		!/^\d+\.\d+\.\d+$/.test(version) ||
-		((operation !== "preview" || submissionId) && !isId(submissionId))
-	) {
-		throw new Error(
-			"Supply preview, submit or status, a release version, and an ID for submit/status.",
-		);
-	}
 	if (!/^[A-Z0-9]{12}$/.test(product) || !/^[a-f0-9-]{36}$/i.test(tenant) || !client || !secret) {
 		throw new Error("The Store product or Entra credentials are missing or invalid.");
 	}
-	const notes = operation === "status" ? [] : readNews(version);
-
 	async function request(url: string | URL, label: string, init?: RequestInit) {
 		let response: Response;
 		try {
@@ -221,7 +205,32 @@ export async function recoverStoreDraft(
 			throw new Error(`Store ${method}: invalid JSON response.`);
 		}
 	}
+	return { api, request };
+}
 
+interface Recovery extends StoreCredentials {
+	operation: string;
+	version: string;
+	submissionId?: string;
+}
+
+export async function recoverStoreDraft(
+	options: Recovery,
+	fetcher = fetch,
+	log: (message: string) => void = console.log,
+) {
+	const { operation, version, submissionId, product } = options;
+	if (
+		!["preview", "submit", "status"].includes(operation) ||
+		!/^\d+\.\d+\.\d+$/.test(version) ||
+		((operation !== "preview" || submissionId) && !isId(submissionId))
+	) {
+		throw new Error(
+			"Supply preview, submit or status, a release version, and an ID for submit/status.",
+		);
+	}
+	const notes = operation === "status" ? [] : readNews(version);
+	const { api, request } = await connectStore(options, fetcher);
 	if (operation === "status") {
 		const status = statusOf(await api<StoreStatus>(`/submissions/${submissionId}/status`));
 		log(`Store submission ${submissionId}: ${status}`);

@@ -1,7 +1,7 @@
 /**
  * The desktop's update state and commands (STORE-UPDATE-NOTICE in docs/decisions.md, #1214).
  *
- * The desktop process owns everything: it asks the Microsoft Store, keeps the setting in
+ * The desktop process reads the published Store manifest, keeps the setting in
  * `desktop-updates.json`, and publishes its state as `update-state`. The page only shows it and
  * sends the user's choices back. Nothing here runs outside the desktop app.
  */
@@ -13,6 +13,7 @@ export interface UpdateOffer {
 	occurrence: number;
 	mandatory: boolean;
 	signal: "true" | "false" | "error";
+	targetVersion?: string;
 }
 
 export interface UpdateNotice {

@@ -680,7 +680,16 @@ fn init_tracing(config: LoggingConfig, daemon: bool) -> std::io::Result<()> {
 
 fn env_filter(level: LogLevel) -> tracing_subscriber::EnvFilter {
     tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| format!("lasterm_agent={}", level.as_str()).into())
+        .unwrap_or_else(|_| default_env_filter(level))
+}
+
+fn default_env_filter(level: LogLevel) -> tracing_subscriber::EnvFilter {
+    let level = level.as_str();
+    #[cfg(windows)]
+    let filter = format!("lasterm_agent={level},async_xpty::windows::spawn={level}");
+    #[cfg(not(windows))]
+    let filter = format!("lasterm_agent={level}");
+    filter.into()
 }
 
 /// Replace stdout/stderr with non-inheritable duplicates.
@@ -733,6 +742,25 @@ fn protect_stdio_handles() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn default_filter_captures_conpty_spawn_failures_and_controls_retry_noise() {
+        use tracing_subscriber::prelude::*;
+
+        for (filter_level, debug_enabled) in [(LogLevel::Info, false), (LogLevel::Debug, true)] {
+            let subscriber = tracing_subscriber::registry().with(default_env_filter(filter_level));
+            tracing::subscriber::with_default(subscriber, || {
+                assert!(
+                    tracing::enabled!(target: "async_xpty::windows::spawn", tracing::Level::WARN)
+                );
+                assert_eq!(
+                    tracing::enabled!(target: "async_xpty::windows::spawn", tracing::Level::DEBUG),
+                    debug_enabled
+                );
+            });
+        }
+    }
 
     #[test]
     fn logging_config_defaults_to_jsonl_info() {

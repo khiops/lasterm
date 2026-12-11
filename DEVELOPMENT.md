@@ -83,6 +83,10 @@ Check Event Viewer under **Applications and Services Logs → Microsoft → Wind
 → AppModel-Runtime → Admin**. Events 208 and 212 naming `Microsoft.PowerShell`
 with error `0x80070005` identify a package activation failure.
 
+After both launch attempts fail, the agent daemon log records
+`ConPTY process creation failed after retry without a job` with both native
+error codes and the stages that produced them.
+
 This can happen around a Store PowerShell update while a local terminal is still
 running. Save your work, exit the affected PowerShell sessions with `exit`,
 including any held by Lasterm Dev, then retry. Closing a window may leave its

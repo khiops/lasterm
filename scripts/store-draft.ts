@@ -89,9 +89,9 @@ function validateDraft(draft: Submission, id: string, version: string) {
 		(overrides != null &&
 			(typeof overrides !== "object" ||
 				Array.isArray(overrides) ||
-				Object.values(overrides).some((price) => price !== "Free")))
+				Object.values(overrides).some((price) => price !== "Free" && price !== "NotAvailable")))
 	) {
-		throw new Error("The draft does not have a known free price in every market.");
+		throw new Error("The draft has an unsupported base price or market override.");
 	}
 	const packages = draft.applicationPackages ?? [];
 	const current = packages.filter((pkg) => pkg.fileStatus !== "PendingDelete");

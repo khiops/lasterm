@@ -29,7 +29,10 @@ function fixture() {
 		visibility: "Public",
 		targetPublishMode: "Manual" as string | undefined,
 		targetPublishDate: undefined as string | undefined,
-		pricing: { priceId: "Free", marketSpecificPricings: {} as Record<string, string> },
+		pricing: {
+			priceId: "Free",
+			marketSpecificPricings: { FR: "Free", NZ: "NotAvailable" } as Record<string, string>,
+		},
 		listings: {
 			"en-us": { baseListing: { releaseNotes: "Old English", title: "Lasterm" } },
 			"fr-fr": { baseListing: { releaseNotes: "Ancien français", title: "Lasterm" } },
@@ -127,6 +130,10 @@ describe("recover an uploaded Store submission", () => {
 		expect(api.requests.find(({ method }) => method === "HEAD")?.auth).toBeNull();
 		const saved = api.put();
 		expect(saved?.applicationPackages).toEqual(api.draft.applicationPackages);
+		expect(saved?.pricing).toEqual({
+			priceId: "Free",
+			marketSpecificPricings: { FR: "Free", NZ: "NotAvailable" },
+		});
 		expect(saved?.targetPublishMode).toBe("Manual");
 		expect(saved?.listings["en-us"].baseListing.title).toBe("Lasterm");
 		expect(
@@ -225,7 +232,7 @@ describe("recover an uploaded Store submission", () => {
 		[
 			"a paid market",
 			(api) => {
-				api.draft.pricing.marketSpecificPricings.fr = "Tier2";
+				api.draft.pricing.marketSpecificPricings.FR = "Tier2";
 			},
 		],
 		[

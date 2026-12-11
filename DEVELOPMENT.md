@@ -75,6 +75,22 @@ location or port with `TT_DIR=/tmp/lasterm-headless` or `TT_PORT=4201`. The hub'
 agent resolver uses `target/release/lasterm-agent`, so rebuild that binary after Rust changes
 before relying on the agent daemon log tail.
 
+### Microsoft Store PowerShell fails to start on Windows
+
+If a local terminal using the Store's `pwsh.exe` fails with
+`Access is denied (os error 5)`, try `pwsh --version` from Command Prompt.
+Check Event Viewer under **Applications and Services Logs → Microsoft → Windows
+→ AppModel-Runtime → Admin**. Events 208 and 212 naming `Microsoft.PowerShell`
+with error `0x80070005` identify a package activation failure.
+
+This can happen around a Store PowerShell update while a local terminal is still
+running. Save your work, exit the affected PowerShell sessions with `exit`,
+including any held by Lasterm Dev, then retry. Closing a window may leave its
+terminals running in the local agent. If the error returns, select the
+**Windows PowerShell** profile (`powershell.exe`, version 5.1) from the terminal
+profile menu for local work. The build and packaging scripts still require
+PowerShell 7. See [#1325](https://github.com/khiops/lasterm/issues/1325).
+
 ## Production build (single executable)
 
 Build the Linux hub with the commands below. On Windows, run `scripts\build-agent.ps1` and

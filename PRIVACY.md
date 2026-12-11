@@ -133,8 +133,9 @@ it is closed. In Store-managed mode the app can read Windows's silent-install ca
 *Update now* asks for confirmation before opening the Store updates page and requesting that
 Lasterm quit. *What's new* opens Lasterm's page in the Store.
 
-The earlier Store update dialog, including in 0.28.0, asks Windows which Store updates are offered
-to this installation. While the dialog is visible, the hub can also request
+Store-signed builds with the earlier update check, including 0.28.0, ask Windows which Store
+updates are offered to this installation during automatic and manual checks. While the update
+dialog is visible, the hub can also request
 `https://api.github.com/repos/khiops/lasterm/releases/latest` for the latest stable publication.
 That GitHub request uses the same user agent, `lasterm-release-check`, for everyone. It carries no
 token, installed version, offer identifier, session data or telemetry.

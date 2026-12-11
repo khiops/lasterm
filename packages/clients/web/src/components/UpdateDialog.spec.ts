@@ -232,6 +232,7 @@ describe("when the update dialog shows (AC-8)", () => {
 	});
 
 	it("renders the verified Store target without asking the hub for a GitHub version", async () => {
+		inDesktop();
 		mocks.hubFetch.mockResolvedValue(Response.json({ version: "0.29.0" }));
 		await mountDialog(
 			eligible({
@@ -254,7 +255,7 @@ describe("when the update dialog shows (AC-8)", () => {
 		expect(dialog()?.textContent).not.toContain("0.29.0");
 		expect(mocks.hubFetch).not.toHaveBeenCalled();
 		expect(invoked("confirm_store_update")).toEqual([]);
-		expect(invoked("open_store_updates")).toEqual([]);
+		expect(invoked("open_store_page")).toEqual([]);
 	});
 });
 

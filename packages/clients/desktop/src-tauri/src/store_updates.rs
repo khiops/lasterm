@@ -4061,9 +4061,13 @@ mod tests {
         let core = fixture.core();
         lock(&core).window_shown();
         fixture.store.answer(answer(vec![], Signal::True));
-        poll_for(&fixture, &core, TICK.as_secs() - 1);
-        check(&fixture, &core, answer(vec![], Signal::True));
-        poll_for(&fixture, &core, TICK.as_secs() - 1);
+        poll_for(&fixture, &core, 300);
+        lock(&core).check_now();
+        poll_for(&fixture, &core, 30);
+        fixture.store.answer(answer(vec![], Signal::True));
+        poll_for(&fixture, &core, 570);
+        assert_eq!(fixture.store.queries(), 2);
+        poll_for(&fixture, &core, 299);
         assert_eq!(fixture.store.queries(), 2);
         poll_for(&fixture, &core, 1);
         assert_eq!(fixture.store.queries(), 3);
@@ -4223,11 +4227,12 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
             let current = state(&core);
-            if current.wants_dialog
-                || current
-                    .offer
-                    .is_some_and(|offer| offer.signal == Signal::True)
+            if let Some(offer) = current
+                .offer
+                .filter(|offer| current.wants_dialog || offer.signal == Signal::True)
             {
+                assert_eq!(offer.signal, signal);
+                assert!(fixture.opener.opened.lock().unwrap().is_empty());
                 return (
                     calls.load(Ordering::SeqCst),
                     dialog_emitted.load(Ordering::SeqCst),

@@ -14,7 +14,12 @@ const options = {
 	mainSha: MAIN,
 };
 
-function fixture() {
+function fixture(
+	packageRollout: { isPackageRollout?: boolean; packageRolloutStatus?: string } | null = {
+		isPackageRollout: false,
+		packageRolloutStatus: "PackageRolloutNotStarted",
+	},
+) {
 	const app = {
 		id: options.product,
 		packageFamilyName: "O2CSI.Lasterm_sx7tynvv0nmw4",
@@ -31,9 +36,7 @@ function fixture() {
 		status: "Published",
 		visibility: "Public",
 		applicationPackages: [pack],
-		packageDeliveryOptions: {
-			packageRollout: { isPackageRollout: false, packageRolloutStatus: "PackageRolloutNotStarted" },
-		},
+		packageDeliveryOptions: packageRollout === null ? {} : { packageRollout },
 	};
 	const calls: { path: string; method: string }[] = [];
 	const writes: { query: string; variables: { input: Record<string, unknown> } }[] = [];
@@ -149,11 +152,9 @@ describe("publishing the Store manifest", () => {
 	});
 
 	it("withdraws a public version when Partner Center has stopped its rollout", async () => {
-		const f = fixture();
+		const f = fixture({ isPackageRollout: true, packageRolloutStatus: "PackageRolloutStopped" });
 		f.behavior.haveBranch = true;
 		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-11T11:49:00Z" };
-		f.detail.packageDeliveryOptions.packageRollout.isPackageRollout = true;
-		f.detail.packageDeliveryOptions.packageRollout.packageRolloutStatus = "PackageRolloutStopped";
 		expect(await f.run()).toBe("published");
 		expect(f.writes).toHaveLength(1);
 		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: null, checkedAt: NOW });
@@ -162,30 +163,40 @@ describe("publishing the Store manifest", () => {
 	it.each(["PackageRolloutInProgress", "PackageRolloutComplete"])(
 		"publishes a public version with rollout status %s",
 		async (status) => {
-			const f = fixture();
-			f.detail.packageDeliveryOptions.packageRollout = {
+			const f = fixture({
 				isPackageRollout: true,
 				packageRolloutStatus: status,
-			};
+			});
 			expect(await f.run()).toBe("published");
 			expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
 		},
 	);
 
-	it.each(["PackageRolloutNotStarted", "Unknown"])(
-		"keeps the previous manifest when the enabled rollout has status %s",
-		async (status) => {
-			const f = fixture();
-			f.behavior.haveBranch = true;
-			f.behavior.saved = { version: "0.27.3", checkedAt: "2026-12-11T11:49:00Z" };
-			f.detail.packageDeliveryOptions.packageRollout = {
-				isPackageRollout: true,
-				packageRolloutStatus: status,
-			};
-			await expect(f.run()).rejects.toThrow("no confirmed active package rollout");
-			expect(f.writes).toEqual([]);
-		},
-	);
+	it("publishes a public submission without rollout metadata", async () => {
+		const f = fixture(null);
+		expect(await f.run()).toBe("published");
+		expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
+	});
+
+	it.each([
+		[
+			"has not started",
+			{ isPackageRollout: true, packageRolloutStatus: "PackageRolloutNotStarted" },
+		],
+		["has an unknown status", { isPackageRollout: true, packageRolloutStatus: "Unknown" }],
+		["has no activation flag", { packageRolloutStatus: "PackageRolloutNotStarted" }],
+		["has no status", { isPackageRollout: true }],
+		[
+			"is disabled with an unknown status",
+			{ isPackageRollout: false, packageRolloutStatus: "Unknown" },
+		],
+	] as const)("keeps the previous manifest when the rollout %s", async (_case, rollout) => {
+		const f = fixture(rollout);
+		f.behavior.haveBranch = true;
+		f.behavior.saved = { version: "0.27.3", checkedAt: "2026-12-11T11:49:00Z" };
+		await expect(f.run()).rejects.toThrow("no confirmed active package rollout");
+		expect(f.writes).toEqual([]);
+	});
 
 	it("skips a recent match, renews an old match and accepts a confirmed rollback", async () => {
 		const f = fixture();

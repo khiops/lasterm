@@ -198,7 +198,10 @@ function keyOf(object: JsonObject, name: string) {
 /**
  * The submission with each listing's texts in place. Every mapped field must already exist: an incomplete submission is refused.
  */
-export function applyListings(submission: JsonObject, listings: Listing[]) {
+export function applyListings(
+	submission: JsonObject,
+	listings: { locale: string; fields: Partial<Listing["fields"]> }[],
+) {
 	const updated = structuredClone(submission);
 	const listingsKey = keyOf(updated, "listings");
 	if (!listingsKey) throw new Error("the submission has no listings");

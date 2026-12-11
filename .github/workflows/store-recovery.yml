@@ -1,0 +1,50 @@
+name: Recover Microsoft Store draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Preview the draft, submit the verified draft, or read its status
+        type: choice
+        options: [preview, submit, status]
+        default: preview
+      version:
+        description: Release version without v (for example 0.28.0)
+        type: string
+        required: true
+      submission_id:
+        description: Exact Partner Center submission ID (optional for preview)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    if: github.repository == 'khiops/lasterm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      # Only writes share the release queue. Read-only runs cannot evict a queued release.
+      group: ${{ inputs.operation == 'submit' && 'microsoft-store-submission' || format('store-read-{0}', github.run_id) }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Recover or inspect the existing submission
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          VERSION: ${{ inputs.version }}
+          SUBMISSION_ID: ${{ inputs.submission_id }}
+          PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
+          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          node scripts/store-draft.ts "$OPERATION" "$VERSION" "$SUBMISSION_ID" | tee -a "$GITHUB_STEP_SUMMARY"

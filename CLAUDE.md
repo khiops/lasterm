@@ -372,5 +372,7 @@ port refused on POSIX does not move: the start fails and says why.
 
 A change users will see adds its own named `packaging/store/news/<change>.md`
 file in its own pull request, with one `<language>: …` line per listing language
-(today `en` and `fr`). A new listing language also needs its What's new frame in
-`scripts/store-listing.ts`. See `packaging/store/news/README.md`.
+(today `en` and `fr`). Merge those fragments before the release tag is cut.
+A new listing language also needs its What's new frame in
+`scripts/store-listing.ts`. If a tag has already left an uploaded Store draft,
+follow the recovery procedure in `packaging/store/news/README.md`.

@@ -109,12 +109,13 @@ dependencies = [
 [[package]]
 name = "async-xpty"
 version = "0.1.0"
-source = "git+https://github.com/khiops/async-xpty?rev=9635174f5f5fe80c0ba8b9ac6c9497cfd20cc865#9635174f5f5fe80c0ba8b9ac6c9497cfd20cc865"
+source = "git+https://github.com/khiops/async-xpty?rev=5e781ea5e25b2103cddf15df2ece55535bde432e#5e781ea5e25b2103cddf15df2ece55535bde432e"
 dependencies = [
  "libc",
  "nix",
  "tokio",
  "tokio-util",
+ "tracing",
  "windows-sys 0.59.0",
 ]
 

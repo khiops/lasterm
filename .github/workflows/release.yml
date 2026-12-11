@@ -604,8 +604,9 @@ jobs:
           node scripts/store-listing.ts "$VERSION" "$RUNNER_TEMP/submission.json" \
             > "$RUNNER_TEMP/updated.json" || status=$?
           if [ "$status" -eq 3 ]; then
-            echo "::warning::No line added to packaging/store/news/ since the previous release. The package is uploaded and the submission waits in Partner Center as a draft: write its What's new there, then submit it."
-            echo "The package is uploaded. The submission waits in Partner Center as a draft: write its What's new there, then submit it. Rerunning cannot fix missing news: it checks out the same frozen commit." >> "$GITHUB_STEP_SUMMARY"
+            draft_id="$(jq -er '.id // .Id | strings | select(test("^[1-9][0-9]*$"))' "$RUNNER_TEMP/submission.json")"
+            echo "::warning::No Store news was added. The uploaded MSIX is staged in Store draft $draft_id. Use the Recover Microsoft Store draft workflow."
+            echo "Store draft $draft_id contains the uploaded Lasterm_${VERSION}.0_x64.msix. Follow the recovery instructions in packaging/store/news/README.md. Rerunning checks out the same frozen commit." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           [ "$status" -eq 0 ] || exit "$status"

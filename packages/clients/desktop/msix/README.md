@@ -139,11 +139,10 @@ Center. The Store CLI it runs is MSStoreCLI v0.4.3, downloaded from
 its GitHub release and refused unless its SHA-256 matches the one in the workflow. Each user-visible change adds its own news file in its pull
 request (see `packaging/store/news/README.md`).
 
-With no new news file, the job succeeds with a warning: the package is uploaded
-but waits as a draft. Someone must write its What's new in Partner Center and
-submit it there; that draft keeps the previous submission's publish mode, so check
-its publication option before submitting. Rerunning cannot fix missing news
-because it checks out the same frozen commit. A later release's job replaces a draft still waiting.
+With no new news file, the job succeeds with a warning and leaves the uploaded
+package in a draft. Follow the [draft recovery procedure](../../../../packaging/store/news/README.md#recover-an-uploaded-draft)
+to add the notes and submit the existing package through GitHub Actions. A later
+release can replace a draft still waiting.
 
 Before rerunning a failed job, check the submission's status in Partner Center:
 it may be unchanged, a draft, or already in certification if the runner failed

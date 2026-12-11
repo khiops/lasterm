@@ -83,14 +83,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function settle(): Promise<void> {
-	for (let i = 0; i < 8; i++) {
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await nextTick();
-	}
-}
-
-async function mountAll(state: UpdateState) {
+function mountAll(state: UpdateState) {
 	const settings = useSettingsStore();
 	vi.spyOn(settings, "loadCascade").mockResolvedValue();
 	settings.activeCategory = "desktop";
@@ -111,7 +104,6 @@ async function mountAll(state: UpdateState) {
 	});
 	app.use(pinia);
 	app.mount(root);
-	await settle();
 	return updates;
 }
 
@@ -120,55 +112,52 @@ const opener = () => document.querySelector<HTMLButtonElement>("[data-update-ope
 
 describe("the update dialog opened from Settings › Desktop (AC-8)", () => {
 	it("opens above the panel in mode off, takes the keyboard, and gives it back on close", async () => {
-		await mountAll(eligible());
+		mountAll(eligible());
 		settingsOpen.value = true;
-		await settle();
-		expect(opener()).not.toBeNull();
+		await vi.waitFor(() => expect(opener()).not.toBeNull());
 		opener()?.focus();
 		opener()?.click();
-		await settle();
-		expect(updateDialog()).not.toBeNull();
-		expect(document.querySelector(".settings-panel")).not.toBeNull();
-		expect(updateDialog()?.contains(document.activeElement)).toBe(true);
+		await vi.waitFor(() => {
+			expect(updateDialog()).not.toBeNull();
+			expect(document.querySelector(".settings-panel")).not.toBeNull();
+			expect(updateDialog()?.contains(document.activeElement)).toBe(true);
+		});
 
 		updateDialog()?.dispatchEvent(
 			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
 		);
-		await settle();
-		expect(updateDialog()).toBeNull();
-		expect(document.querySelector(".settings-panel")).not.toBeNull();
-		expect(document.activeElement).toBe(opener());
+		await vi.waitFor(() => {
+			expect(updateDialog()).toBeNull();
+			expect(document.querySelector(".settings-panel")).not.toBeNull();
+			expect(document.activeElement).toBe(opener());
+		});
 		expect(mocks.invoke.mock.calls.some(([command]) => command === "snooze_update")).toBe(false);
 	});
 });
 
 describe("the update dialog yields to a dialog that comes after it (AC-18)", () => {
 	it("hides for the hub-exited dialog without a snooze, and comes back when it goes", async () => {
-		await mountAll(eligible({ mode: "ask", wantsDialog: true }));
-		expect(updateDialog()).not.toBeNull();
+		mountAll(eligible({ mode: "ask", wantsDialog: true }));
+		await vi.waitFor(() => expect(updateDialog()).not.toBeNull());
 		hubExit.value = 1;
-		await settle();
-		expect(updateDialog()).toBeNull();
+		await vi.waitFor(() => expect(updateDialog()).toBeNull());
 		expect(mocks.invoke.mock.calls.some(([command]) => command === "snooze_update")).toBe(false);
 		hubExit.value = undefined;
-		await settle();
-		expect(updateDialog()).not.toBeNull();
+		await vi.waitFor(() => expect(updateDialog()).not.toBeNull());
 	});
 
 	it("opened from Settings, comes back only while Settings and its Update now… are there", async () => {
-		const updates = await mountAll(eligible());
+		const updates = mountAll(eligible());
 		settingsOpen.value = true;
-		await settle();
+		await vi.waitFor(() => expect(opener()).not.toBeNull());
 		opener()?.click();
-		await settle();
-		expect(updateDialog()).not.toBeNull();
+		await vi.waitFor(() => expect(updateDialog()).not.toBeNull());
 		hubExit.value = 1;
-		await settle();
-		expect(updateDialog()).toBeNull();
+		await vi.waitFor(() => expect(updateDialog()).toBeNull());
 		settingsOpen.value = false;
-		await settle();
+		await vi.waitFor(() => expect(updates.openedFromSettings).toBe(false));
 		hubExit.value = undefined;
-		await settle();
+		await nextTick();
 		expect(updateDialog()).toBeNull();
 		expect(updates.openedFromSettings).toBe(false);
 	});

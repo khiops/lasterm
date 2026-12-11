@@ -120,7 +120,10 @@ function stagedBlob(draft: Submission) {
 		url.username ||
 		url.password ||
 		!url.search ||
-		url.pathname === "/"
+		url.pathname === "/" ||
+		[...url.searchParams.keys()].some((key) =>
+			["comp", "snapshot", "versionid"].includes(key.toLowerCase()),
+		)
 	) {
 		throw new Error("Partner Center did not provide a usable staging URL.");
 	}
@@ -157,7 +160,7 @@ export async function recoverStoreDraft(
 	if (
 		!["preview", "submit", "status"].includes(operation) ||
 		!/^\d+\.\d+\.\d+$/.test(version) ||
-		(operation !== "preview" && !isId(submissionId))
+		((operation !== "preview" || submissionId) && !isId(submissionId))
 	) {
 		throw new Error(
 			"Supply preview, submit or status, a release version, and an ID for submit/status.",
@@ -226,7 +229,7 @@ export async function recoverStoreDraft(
 	}
 	const app = await api<App>("");
 	const id = app.pendingApplicationSubmission?.id;
-	if (app.id !== product || !isId(id) || (operation === "submit" && id !== submissionId)) {
+	if (app.id !== product || !isId(id) || (submissionId && id !== submissionId)) {
 		throw new Error("Partner Center does not have the requested pending submission.");
 	}
 	const path = `/submissions/${id}`;
@@ -236,9 +239,16 @@ export async function recoverStoreDraft(
 	const mode = draft.targetPublishMode;
 	let publication = mode;
 	if (mode === "SpecificDate") {
-		const date = Date.parse(draft.targetPublishDate ?? "");
-		if (!Number.isFinite(date)) throw new Error("The draft's publication date is unknown.");
-		publication = `${mode} (${new Date(date).toISOString()})`;
+		const date = draft.targetPublishDate ?? "";
+		const parsed = new Date(date);
+		if (
+			!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$/.test(date) ||
+			!Number.isFinite(parsed.getTime()) ||
+			date.slice(0, 19) !== parsed.toISOString().slice(0, 19)
+		) {
+			throw new Error("The draft's publication date is invalid.");
+		}
+		publication = `${mode} (${date})`;
 	}
 	if (retiring) {
 		const previousId = app.lastPublishedApplicationSubmission?.id;
@@ -285,8 +295,16 @@ export async function recoverStoreDraft(
 	if (receipt !== "CommitStarted" && !CONFIRMED.includes(receipt)) {
 		throw new Error(`Commit for Store submission ${id} returned ${receipt}.`);
 	}
+	let status = receipt;
 	for (let attempt = 0; attempt < 12; attempt++) {
-		const status = statusOf(await api<StoreStatus>(`${path}/status`));
+		if (attempt > 0) await delay(5_000);
+		try {
+			status = statusOf(await api<StoreStatus>(`${path}/status`));
+		} catch (error) {
+			throw new Error(`Store submission ${id}: last known status ${status}. Check status by ID.`, {
+				cause: error,
+			});
+		}
 		if (CONFIRMED.includes(status)) {
 			log(`Store submission ${id}: ${status}. Publish mode ${publication}.`);
 			return;
@@ -294,10 +312,9 @@ export async function recoverStoreDraft(
 		if (status !== "CommitStarted" && status !== "PendingCommit") {
 			throw new Error(`Store submission ${id}: ${status}.`);
 		}
-		await delay(5_000);
 	}
 	throw new Error(
-		`Microsoft acknowledged submission ${id}, but ingestion was not confirmed. Check status by ID.`,
+		`Ingestion was not confirmed for Store submission ${id} (last status ${status}). Check status by ID.`,
 	);
 }
 

@@ -28,6 +28,7 @@ function fixture() {
 		fileUploadUrl: BLOB,
 		visibility: "Public",
 		targetPublishMode: "Manual" as string | undefined,
+		targetPublishDate: undefined as string | undefined,
 		pricing: { priceId: "Free", marketSpecificPricings: {} as Record<string, string> },
 		listings: {
 			"en-us": { baseListing: { releaseNotes: "Old English", title: "Lasterm" } },
@@ -48,6 +49,7 @@ function fixture() {
 		stagingLength: "4096",
 		retiredFilename: RETIRING,
 		status: "Certification",
+		statusHttpCode: 200,
 		afterUpdate: (value: typeof draft) => value,
 	};
 	let updated: typeof draft | undefined;
@@ -88,7 +90,9 @@ function fixture() {
 			return Response.json(updated);
 		}
 		if (url.pathname === `${activePath}/commit`) return Response.json({ status: "CommitStarted" });
-		if (url.pathname === `${DRAFT_PATH}/status`) return Response.json({ status: behavior.status });
+		if (url.pathname === `${DRAFT_PATH}/status`) {
+			return Response.json({ status: behavior.status }, { status: behavior.statusHttpCode });
+		}
 		throw new Error("Unrecognized fixture request");
 	};
 	const log = vi.fn<(message: string) => void>();
@@ -153,6 +157,13 @@ describe("recover an uploaded Store submission", () => {
 		).toEqual([`${DRAFT_PATH}/status`]);
 		expect(api.writes()).toEqual([]);
 		expect(status.writes()).toEqual([]);
+		await expect(
+			recoverStoreDraft(
+				{ ...OPTIONS, operation: "preview", submissionId: PREVIOUS },
+				api.fetcher,
+				api.log,
+			),
+		).rejects.toThrow("does not have the requested pending submission");
 	});
 
 	test.each([
@@ -184,6 +195,19 @@ describe("recover an uploaded Store submission", () => {
 			"a missing publication mode",
 			(api) => {
 				api.draft.targetPublishMode = undefined;
+			},
+		],
+		[
+			"an impossible publication date",
+			(api) => {
+				api.draft.targetPublishMode = "SpecificDate";
+				api.draft.targetPublishDate = "2026-02-30T00:00:00Z";
+			},
+		],
+		[
+			"a staging URL for a blob snapshot",
+			(api) => {
+				api.draft.fileUploadUrl += "&snapshot=2026-12-11T00:00:00Z";
 			},
 		],
 		[
@@ -244,6 +268,15 @@ describe("recover an uploaded Store submission", () => {
 		const api = fixture();
 		api.behavior.status = "CommitFailed";
 		await expect(recoverStoreDraft(OPTIONS, api.fetcher, api.log)).rejects.toThrow("CommitFailed");
+		expect(api.writes().map(({ method }) => method)).toEqual(["PUT", "POST"]);
+	});
+
+	test("an unavailable status retains the acknowledged ID and sends one commit", async () => {
+		const api = fixture();
+		api.behavior.statusHttpCode = 503;
+		await expect(recoverStoreDraft(OPTIONS, api.fetcher, api.log)).rejects.toThrow(
+			`Store submission ${SUBMISSION}: last known status CommitStarted`,
+		);
 		expect(api.writes().map(({ method }) => method)).toEqual(["PUT", "POST"]);
 	});
 });

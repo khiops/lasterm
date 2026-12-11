@@ -604,9 +604,19 @@ jobs:
           node scripts/store-listing.ts "$VERSION" "$RUNNER_TEMP/submission.json" \
             > "$RUNNER_TEMP/updated.json" || status=$?
           if [ "$status" -eq 3 ]; then
-            draft_id="$(jq -er '.id // .Id | strings | select(test("^[1-9][0-9]*$"))' "$RUNNER_TEMP/submission.json")"
-            echo "::warning::No Store news was added. The uploaded MSIX is staged in Store draft $draft_id. Use the Recover Microsoft Store draft workflow."
-            echo "Store draft $draft_id contains the uploaded Lasterm_${VERSION}.0_x64.msix. Follow the recovery instructions in packaging/store/news/README.md. Rerunning checks out the same frozen commit." >> "$GITHUB_STEP_SUMMARY"
+            package="Lasterm_${VERSION}.0_x64.msix"
+            if draft_id="$(jq -er --arg package "$package" '
+              select((.status // .Status) == "PendingCommit")
+              | select(any((.applicationPackages // .ApplicationPackages // [])[];
+                (.fileName // .FileName) == $package))
+              | .id // .Id | strings | select(test("^[1-9][0-9]*$"))
+            ' "$RUNNER_TEMP/submission.json")"; then
+              receipt="Store draft $draft_id contains the uploaded $package."
+            else
+              receipt="The $package upload succeeded. The draft ID remains unverified."
+            fi
+            echo "::warning::No Store news was added. $receipt Use the Recover Microsoft Store draft workflow."
+            echo "$receipt Follow the recovery instructions in packaging/store/news/README.md. Rerunning checks out the same frozen commit." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           [ "$status" -eq 0 ] || exit "$status"

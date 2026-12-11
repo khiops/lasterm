@@ -34,16 +34,19 @@ release. Do not edit the draft in Partner Center while recovering through CI.
 Finish the recovery before starting or rerunning another Store release, and
 check that no other Store write is active or queued before using `submit`.
 
-1. Check the original Store job completed the package upload and recorded the
-   draft ID. If an older job did not print the ID, check the later release runs
-   and their attempts to rule out a replacement after the upload.
+1. Check the original Store job completed the package upload. If the receipt has
+   an ID, use it for the preview. Otherwise check the job's original attempt
+   number, any reruns of that same run, and subsequent Store jobs from both
+   **Release Please** and **Release** to rule out a replacement.
 2. Dispatch **Recover Microsoft Store draft** on `main` with the release version
    and operation `preview`. Check the draft ID, staged MSIX, package being
-   replaced and publication mode in the run summary.
+   replaced and publication mode in the run summary. A preview with an ID
+   must match the current draft.
 3. Dispatch the same workflow with operation `submit` and that exact draft ID.
    The job updates the What's new text, verifies the saved draft and submits it
    for certification. It keeps the draft's publication mode. A manual mode
    still requires publication after certification.
 4. If the submit result is unclear, dispatch `status` for the same ID before
-   taking another action. A staging verification failure leaves the draft
-   unmodified. Check the receipt and status before any retry.
+   taking another action. The workflow checks the initial staging before
+   writing. If the subsequent reread fails, the notes may already be saved
+   while the draft remains unsubmitted.

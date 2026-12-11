@@ -1,0 +1,2 @@
+en: Lasterm checks for published Microsoft Store updates at startup and every 15 minutes. The notice shows the new version without queuing an installation. You can turn off automatic checks in Settings.
+fr: Lasterm vérifie les mises à jour publiées sur le Microsoft Store au démarrage puis toutes les 15 minutes. La notification affiche la nouvelle version sans planifier son installation. Vous pouvez désactiver les vérifications automatiques dans les paramètres.

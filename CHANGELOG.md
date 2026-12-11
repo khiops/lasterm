@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.29.0](https://github.com/khiops/lasterm/compare/v0.28.0...v0.29.0) (2026-12-11)
+
+
+### Features
+
+* **desktop:** detect published Microsoft Store versions ([#1317](https://github.com/khiops/lasterm/issues/1317)) ([b79cfe0](https://github.com/khiops/lasterm/commit/b79cfe039ba98fd2b20184c105d2924d7cfd15ab)), closes [#1316](https://github.com/khiops/lasterm/issues/1316)
+
+
+### Bug Fixes
+
+* **store:** verify package identity when the family is omitted ([#1319](https://github.com/khiops/lasterm/issues/1319)) ([092a1d1](https://github.com/khiops/lasterm/commit/092a1d11fc9b44beffbad4f711860992af869b80)), closes [#1318](https://github.com/khiops/lasterm/issues/1318)
+
+
+### Documentation
+
+* **store:** add Whats new for published version notices ([#1320](https://github.com/khiops/lasterm/issues/1320)) ([a6eae0d](https://github.com/khiops/lasterm/commit/a6eae0d4a540d2bb9541c5cecb02acf1b48921b3))
+
+
+### CI/CD
+
+* **release:** preserve unavailable Store markets ([#1315](https://github.com/khiops/lasterm/issues/1315)) ([9e4060a](https://github.com/khiops/lasterm/commit/9e4060aa5775d99ab4d90cbb60071d8dd3bc2f68)), closes [#1312](https://github.com/khiops/lasterm/issues/1312)
+* **release:** recover uploaded Microsoft Store drafts ([#1313](https://github.com/khiops/lasterm/issues/1313)) ([11a5b05](https://github.com/khiops/lasterm/commit/11a5b05392b3503098a743e969942328f1b1c662)), closes [#1312](https://github.com/khiops/lasterm/issues/1312)
+
 ## [0.28.0](https://github.com/khiops/lasterm/compare/v0.27.3...v0.28.0) (2026-12-10)
 
 

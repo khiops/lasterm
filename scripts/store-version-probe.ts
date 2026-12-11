@@ -16,13 +16,17 @@ const app = await api<{
 	id?: unknown;
 	packageFamilyName?: unknown;
 	packageIdentityName?: unknown;
+	publisherName?: unknown;
 	lastPublishedApplicationSubmission?: { id?: unknown };
 }>("");
 const id = field(app.lastPublishedApplicationSubmission?.id, /^[1-9][0-9]{0,20}$/);
 console.log(JSON.stringify({
 	productMatches: app.id === product,
 	family: field(app.packageFamilyName, /^[a-z0-9._-]{1,100}$/i),
+	familyState: app.packageFamilyName == null ? "missing" : app.packageFamilyName === "" ? "empty" : typeof app.packageFamilyName,
 	identity: field(app.packageIdentityName, /^[a-z0-9.-]{1,50}$/i),
+	publisher: field(app.publisherName, /^CN=[a-z0-9 .-]{1,100}$/i),
+	hasPublisher: typeof app.publisherName === "string" && app.publisherName.length > 0,
 	publishedId: id,
 }));
 if (id) {

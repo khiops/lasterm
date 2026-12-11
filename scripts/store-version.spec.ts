@@ -31,6 +31,7 @@ function fixture() {
 		status: "Published",
 		visibility: "Public",
 		applicationPackages: [pack],
+		packageDeliveryOptions: { packageRollout: { packageRolloutStatus: "PackageRolloutComplete" } },
 	};
 	const calls: { path: string; method: string }[] = [];
 	const writes: { query: string; variables: { input: Record<string, unknown> } }[] = [];
@@ -143,6 +144,16 @@ describe("publishing the Store manifest", () => {
 		const commit = f.writes[2]!.variables.input;
 		expect(commit.expectedHeadOid).toBe(HEAD);
 		expect(contents(commit)).toEqual({ version: null, checkedAt: NOW });
+	});
+
+	it("withdraws a public version when Partner Center has stopped its rollout", async () => {
+		const f = fixture();
+		f.behavior.haveBranch = true;
+		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-11T11:49:00Z" };
+		f.detail.packageDeliveryOptions.packageRollout.packageRolloutStatus = "PackageRolloutStopped";
+		expect(await f.run()).toBe("published");
+		expect(f.writes).toHaveLength(1);
+		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: null, checkedAt: NOW });
 	});
 
 	it("skips a recent match, renews an old match and accepts a confirmed rollback", async () => {

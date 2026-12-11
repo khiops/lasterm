@@ -1,6 +1,5 @@
 use super::{
-    iso, parse_iso, Events, Mode, QueryEvent, QueryHandle, QueryOutcome, Signal, StoreBackend,
-    Version4,
+    iso, parse_iso, Events, QueryEvent, QueryHandle, QueryOutcome, Signal, StoreBackend, Version4,
 };
 use std::time::{Duration, Instant};
 
@@ -67,7 +66,6 @@ async fn fetch(url: &reqwest::Url) -> Result<Snapshot, String> {
 
 pub(super) struct Backend {
     pub(super) url: reqwest::Url,
-    pub(super) installed: Version4,
     pub(super) capability: std::sync::Arc<dyn Fn() -> Signal + Send + Sync>,
 }
 
@@ -84,31 +82,21 @@ impl QueryHandle for Handle {
 }
 
 impl StoreBackend for Backend {
-    fn start_query(&self, events: Events, mode: Mode) -> Box<dyn QueryHandle> {
+    fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
         let url = self.url.clone();
-        let mut installed = self.installed;
-        installed.0[3] = 0;
-        let capability = self.capability.clone();
         Box::new(Handle(tauri::async_runtime::spawn(async move {
             events(QueryEvent::Started(Instant::now()));
             let outcome = match fetch(&url).await {
-                Ok(snapshot) => {
-                    let signal = if mode == Mode::Auto
-                        && snapshot.version.is_some_and(|version| version > installed)
-                    {
-                        tauri::async_runtime::spawn_blocking(move || capability())
-                            .await
-                            .unwrap_or(Signal::Error)
-                    } else {
-                        Signal::Error
-                    };
-                    QueryOutcome::Manifest { snapshot, signal }
-                }
+                Ok(snapshot) => QueryOutcome::Manifest(snapshot),
                 Err(error) => QueryOutcome::ManifestFailed(error),
             };
             events(QueryEvent::Answered(Instant::now()));
             events(QueryEvent::Finished(outcome));
         })))
+    }
+
+    fn read_capability(&self) -> Signal {
+        (self.capability)()
     }
 }
 

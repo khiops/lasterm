@@ -45,14 +45,17 @@ type StoreSubmission = {
 	status: string;
 	visibility: string;
 	applicationPackages: StorePackage[];
-	packageRollout?: { packageRolloutStatus?: string } | null;
+	packageDeliveryOptions?: {
+		packageRollout?: { packageRolloutStatus?: string } | null;
+	} | null;
 };
 
 function publishedPackage(submission: StoreSubmission): string | null {
 	if (
 		submission.visibility === "Private" ||
 		submission.visibility === "Hidden" ||
-		submission.packageRollout?.packageRolloutStatus === "PackageRolloutStopped"
+		submission.packageDeliveryOptions?.packageRollout?.packageRolloutStatus ===
+			"PackageRolloutStopped"
 	) {
 		return null;
 	}

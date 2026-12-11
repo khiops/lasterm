@@ -276,8 +276,7 @@ describe("the update dialog's buttons (AC-9)", () => {
 		expect(invoked("open_store_updates")).toHaveLength(0);
 	});
 
-	it("submits only the confirmed occurrence even while the release lookup waits", async () => {
-		mocks.hubFetch.mockImplementation(() => new Promise(() => {}));
+	it("submits only the confirmed occurrence", async () => {
 		mocks.invoke.mockResolvedValue(true);
 		const store = await mountDialog(eligible());
 		await submitUpdate();

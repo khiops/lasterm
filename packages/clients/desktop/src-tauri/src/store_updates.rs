@@ -261,10 +261,7 @@ pub(crate) enum Signal {
 /// What a query ends with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum QueryOutcome {
-    Manifest {
-        snapshot: manifest::Snapshot,
-        signal: Signal,
-    },
+    Manifest(manifest::Snapshot),
     ManifestFailed(String),
     /// The whole answer, read, and the signal read after it.
     Answer {
@@ -337,7 +334,11 @@ pub(crate) type SharedLog = Arc<dyn Fn(&str) + Send + Sync>;
 /// installs (R-3).
 pub(crate) trait StoreBackend: Send + Sync {
     /// Starts one check. Its events reach `events` in order, never inside this call.
-    fn start_query(&self, events: Events, mode: Mode) -> Box<dyn QueryHandle>;
+    fn start_query(&self, events: Events) -> Box<dyn QueryHandle>;
+
+    fn read_capability(&self) -> Signal {
+        Signal::Error
+    }
 }
 
 /// Hands a fixed URI to the system's protocol handler.
@@ -621,7 +622,7 @@ struct Offer {
     occurrence: u64,
     key: String,
     mandatory: bool,
-    signal: Signal,
+    signal: Option<Signal>,
     target_version: Option<Version4>,
 }
 
@@ -697,6 +698,7 @@ pub(crate) struct Core {
     next_query_id: u64,
     next_due: Option<Instant>,
     manifest: Option<AcceptedManifest>,
+    capability_in_flight: Option<u64>,
     waiting_for_enabled_check: bool,
     notices: Vec<Notice>,
     next_notice_id: u64,
@@ -746,6 +748,7 @@ impl Core {
             next_query_id: 1,
             next_due: None,
             manifest: None,
+            capability_in_flight: None,
             waiting_for_enabled_check: false,
             notices: Vec::new(),
             next_notice_id: 1,
@@ -840,7 +843,7 @@ impl Core {
         }
         match self.records.mode {
             Mode::Ask => true,
-            Mode::Auto => offer.signal != Signal::True,
+            Mode::Auto => offer.signal.is_some_and(|signal| signal != Signal::True),
             Mode::Off => false,
         }
     }
@@ -881,7 +884,7 @@ impl Core {
                     occurrence: offer.occurrence,
                     key: offer.key.clone(),
                     mandatory: offer.mandatory,
-                    signal: offer.signal,
+                    signal: offer.signal.unwrap_or(Signal::Error),
                     target_version: offer.target_version.map(Version4::three),
                 }),
             wants_dialog: self.wants_dialog(civil),
@@ -934,7 +937,7 @@ impl Core {
             && self.records.mode == Mode::Auto
             && offer
                 .as_ref()
-                .is_some_and(|offer| offer.signal == Signal::True);
+                .is_some_and(|offer| offer.signal == Some(Signal::True));
         let key = offer.as_ref().map(|offer| offer.key.clone());
         let mandatory = quiet && offer.as_ref().is_some_and(|offer| offer.mandatory);
         let waiting = quiet
@@ -978,14 +981,11 @@ impl Core {
         self.next_query_id += 1;
         self.next_due = Some(self.clock.mono() + TICK);
         let core = self.this.clone();
-        let handle = self.backend.start_query(
-            Arc::new(move |event| {
-                if let Some(core) = core.upgrade() {
-                    lock(&core).on_event(id, event);
-                }
-            }),
-            self.records.mode,
-        );
+        let handle = self.backend.start_query(Arc::new(move |event| {
+            if let Some(core) = core.upgrade() {
+                lock(&core).on_event(id, event);
+            }
+        }));
         self.query = Some(Running {
             id,
             handle,
@@ -1088,8 +1088,8 @@ impl Core {
                 self.last_checked_at = Some(running.answered_civil.unwrap_or(self.clock.civil()));
                 self.apply_answer(entries, signal);
             }
-            QueryOutcome::Manifest { snapshot, signal } => {
-                self.apply_manifest(snapshot, signal);
+            QueryOutcome::Manifest(snapshot) => {
+                self.apply_manifest(snapshot);
             }
             QueryOutcome::ManifestFailed(error) => {
                 self.fail_check(&error, CheckFailure::Manifest);
@@ -1099,7 +1099,7 @@ impl Core {
     }
 
     fn apply_answer(&mut self, entries: Vec<Entry>, signal: Signal) {
-        self.apply_entries(entries, signal, None);
+        self.apply_entries(entries, Some(signal), None);
     }
 
     fn manifest_is_current(&self) -> bool {
@@ -1113,7 +1113,7 @@ impl Core {
         })
     }
 
-    fn apply_manifest(&mut self, snapshot: manifest::Snapshot, signal: Signal) {
+    fn apply_manifest(&mut self, snapshot: manifest::Snapshot) {
         let civil = self.clock.civil();
         let age = civil.saturating_sub(snapshot.checked_at);
         let old = self.manifest.as_ref();
@@ -1135,13 +1135,9 @@ impl Core {
         self.check_error = None;
         self.check_failed_at = None;
         self.last_checked_at = Some(civil);
-        self.waiting_for_enabled_check = false;
         let mut installed = self.running;
         installed.0[3] = 0;
         let target = snapshot.version.filter(|version| *version > installed);
-        if target.is_none() && self.records.noticed_waiting.take().is_some() {
-            let _ = self.persist();
-        }
         let entries = target
             .map(|version| Entry {
                 family: STORE_FAMILY.into(),
@@ -1151,13 +1147,58 @@ impl Core {
             })
             .into_iter()
             .collect();
-        self.apply_entries(entries, signal, target);
+        self.apply_entries(entries, None, target);
+        self.waiting_for_enabled_check = false;
+        self.check_capability();
+    }
+
+    /// Resolve Auto for the current offer without spending a manifest request.
+    fn check_capability(&mut self) {
+        let Some(offer) = self.offer.as_ref() else {
+            return;
+        };
+        let occurrence = offer.occurrence;
+        if self.records.mode != Mode::Auto
+            || offer.target_version.is_none()
+            || self.waiting_for_enabled_check
+            || !self.manifest_is_current()
+            || self.capability_in_flight == Some(occurrence)
+        {
+            return;
+        }
+        self.capability_in_flight = Some(occurrence);
+        let core = self.this.clone();
+        let backend = self.backend.clone();
+        tauri::async_runtime::spawn(async move {
+            let signal = tauri::async_runtime::spawn_blocking(move || backend.read_capability())
+                .await
+                .unwrap_or(Signal::Error);
+            if let Some(core) = core.upgrade() {
+                lock(&core).apply_capability(occurrence, signal);
+            }
+        });
+    }
+
+    fn apply_capability(&mut self, occurrence: u64, signal: Signal) {
+        if self.capability_in_flight != Some(occurrence) {
+            return;
+        }
+        self.capability_in_flight = None;
+        if let Some(offer) = self
+            .offer
+            .as_mut()
+            .filter(|offer| offer.occurrence == occurrence)
+        {
+            offer.signal = Some(signal);
+            self.refresh_notices();
+            self.publish();
+        }
     }
 
     fn apply_entries(
         &mut self,
         entries: Vec<Entry>,
-        signal: Signal,
+        signal: Option<Signal>,
         target_version: Option<Version4>,
     ) {
         let ours: Vec<&Entry> = entries
@@ -1167,7 +1208,11 @@ impl Core {
         let Some(first) = ours.first() else {
             (self.log)("update check: none");
             self.offer = None;
-            let changed = self.records.pending_since.is_some() || self.records.snoozed.is_some();
+            let mut changed =
+                self.records.pending_since.is_some() || self.records.snoozed.is_some();
+            if self.manifest.is_some() {
+                changed |= self.records.noticed_waiting.take().is_some();
+            }
             self.records.pending_since = None;
             self.records.snoozed = None;
             self.notices
@@ -1178,15 +1223,21 @@ impl Core {
             }
             return;
         };
+        let previous = self
+            .offer
+            .as_ref()
+            .filter(|offer| offer.key == first.full_name);
         let offer = Offer {
-            occurrence: self
-                .offer
-                .as_ref()
-                .filter(|offer| offer.key == first.full_name)
-                .map_or(self.seq + 1, |offer| offer.occurrence),
+            occurrence: previous.map_or(self.seq + 1, |offer| offer.occurrence),
             key: first.full_name.clone(),
             mandatory: ours.iter().any(|entry| entry.mandatory),
-            signal,
+            signal: signal.or_else(|| {
+                if self.records.mode == Mode::Auto && !self.waiting_for_enabled_check {
+                    previous.and_then(|offer| offer.signal)
+                } else {
+                    None
+                }
+            }),
             target_version,
         };
         (self.log)(&format!(
@@ -1197,22 +1248,25 @@ impl Core {
                 .map(Version4::four)
                 .unwrap_or_else(|| "unknown".into()),
             offer.mandatory,
-            match signal {
-                Signal::True => "true",
-                Signal::False => "false",
-                Signal::Error => "error",
+            match offer.signal {
+                Some(Signal::True) => "true",
+                Some(Signal::False) => "false",
+                Some(Signal::Error) => "error",
+                None => "unread",
             }
         ));
         let mut changed = false;
-        if target_version.is_some()
-            && self
-                .offer
-                .as_ref()
-                .is_some_and(|previous| previous.key != offer.key)
-        {
-            changed = self.records.snoozed.take().is_some();
-            changed |= self.records.pending_since.take().is_some();
-            changed |= self.records.noticed_waiting.take().is_some();
+        if target_version.is_some() {
+            for record in [
+                &mut self.records.snoozed,
+                &mut self.records.pending_since,
+                &mut self.records.noticed_waiting,
+            ] {
+                if record.as_ref().is_some_and(|(key, _)| key != &offer.key) {
+                    *record = None;
+                    changed = true;
+                }
+            }
         }
         if self.records.mode == Mode::Auto
             && self.records.pending_since.as_ref().map(|(key, _)| key) != Some(&offer.key)
@@ -1222,7 +1276,7 @@ impl Core {
         }
         self.offer = Some(offer);
         self.refresh_notices();
-        if changed {
+        if changed || (target_version.is_some() && self.save_error.is_some()) {
             let _ = self.persist();
         }
     }
@@ -1320,12 +1374,15 @@ impl Core {
         if previous == Mode::Off && mode != Mode::Off {
             self.waiting_for_enabled_check = true;
             self.start_check();
-        } else if previous != Mode::Auto
-            && mode == Mode::Auto
-            && self.manifest.is_some()
-            && self.offer.is_some()
-        {
-            self.start_check();
+        } else if previous != Mode::Auto && mode == Mode::Auto {
+            if let Some(offer) = self
+                .offer
+                .as_mut()
+                .filter(|offer| offer.target_version.is_some())
+            {
+                offer.signal = None;
+            }
+            self.check_capability();
         }
         if mode == Mode::Off {
             self.notices
@@ -1650,7 +1707,7 @@ pub(crate) fn choose(
 /// uses none of it.
 pub(crate) struct Wiring {
     pub(crate) own_version: String,
-    pub(crate) backend: Box<dyn FnOnce(Source, Version4) -> Arc<dyn StoreBackend>>,
+    pub(crate) backend: Box<dyn FnOnce(Source) -> Arc<dyn StoreBackend>>,
     pub(crate) opener: Arc<dyn Opener>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) emit: Emit,
@@ -1666,7 +1723,7 @@ pub(crate) fn service(chosen: Option<Chosen>, wiring: Wiring) -> UpdateService {
     let Some(chosen) = chosen else {
         return UpdateService::Ineligible(Box::new(UpdateState::ineligible(wiring.own_version)));
     };
-    let backend = (wiring.backend)(chosen.source, chosen.running);
+    let backend = (wiring.backend)(chosen.source);
     let core = Core::create(CoreParts {
         running: chosen.running,
         backend,
@@ -1702,15 +1759,14 @@ pub(crate) fn install<R: Runtime>(app: &tauri::AppHandle<R>, log: crate::hub_log
         chosen,
         Wiring {
             own_version: app.package_info().version.to_string(),
-            backend: Box::new(move |source, installed| match source {
-                Source::Native => native_backend(&native_app, backend_log, installed),
+            backend: Box::new(move |source| match source {
+                Source::Native => native_backend(&native_app, backend_log),
                 Source::Scripted(store) => Arc::new(ScriptedStore {
                     log: Some(backend_log),
                     ..store
                 }),
                 Source::ManifestFixture(url, signal) => Arc::new(manifest::Backend {
                     url,
-                    installed,
                     capability: Arc::new(move || signal),
                 }),
             }),
@@ -1900,7 +1956,7 @@ fn load_fixture(path: &Path) -> Result<(Version4, Source), String> {
 }
 
 impl StoreBackend for ScriptedStore {
-    fn start_query(&self, events: Events, _mode: Mode) -> Box<dyn QueryHandle> {
+    fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
         let mut next = self.next.lock().expect("scripted store lock poisoned");
         let check = self.checks[(*next).min(self.checks.len() - 1)].clone();
         *next += 1;
@@ -1971,15 +2027,10 @@ fn current_package() -> Option<PackageFacts> {
 }
 
 #[cfg(windows)]
-fn native_backend<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    log: SharedLog,
-    installed: Version4,
-) -> Arc<dyn StoreBackend> {
+fn native_backend<R: Runtime>(app: &tauri::AppHandle<R>, log: SharedLog) -> Arc<dyn StoreBackend> {
     let app = app.clone();
     Arc::new(manifest::Backend {
         url: reqwest::Url::parse(manifest::URL).expect("the Store manifest URL is valid"),
-        installed,
         capability: Arc::new(move || silent_capability(&app, &log)),
     })
 }
@@ -1990,7 +2041,6 @@ fn native_backend<R: Runtime>(
 fn native_backend<R: Runtime>(
     _app: &tauri::AppHandle<R>,
     _log: SharedLog,
-    _installed: Version4,
 ) -> Arc<dyn StoreBackend> {
     struct NoCancel;
     impl QueryHandle for NoCancel {
@@ -2000,7 +2050,7 @@ fn native_backend<R: Runtime>(
     }
     struct NoStore;
     impl StoreBackend for NoStore {
-        fn start_query(&self, events: Events, _mode: Mode) -> Box<dyn QueryHandle> {
+        fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
             std::thread::spawn(move || {
                 events(QueryEvent::Finished(QueryOutcome::ContextFailed(
                     "no Store".into(),
@@ -2170,7 +2220,7 @@ mod tests {
     }
 
     impl StoreBackend for RecordingStore {
-        fn start_query(&self, events: Events, _mode: Mode) -> Box<dyn QueryHandle> {
+        fn start_query(&self, events: Events) -> Box<dyn QueryHandle> {
             self.queries.fetch_add(1, Ordering::SeqCst);
             self.held.lock().unwrap().push(Held {
                 events,
@@ -3358,14 +3408,11 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         for _ in 0..3 {
             let sender = Mutex::new(sender.clone());
-            store.start_query(
-                Arc::new(move |event| {
-                    if let QueryEvent::Finished(outcome) = event {
-                        sender.lock().unwrap().send(outcome).unwrap();
-                    }
-                }),
-                Mode::Ask,
-            );
+            store.start_query(Arc::new(move |event| {
+                if let QueryEvent::Finished(outcome) = event {
+                    sender.lock().unwrap().send(outcome).unwrap();
+                }
+            }));
         }
         let mut outcomes: Vec<QueryOutcome> = (0..3).map(|_| receiver.recv().unwrap()).collect();
         outcomes.sort_by_key(|outcome| matches!(outcome, QueryOutcome::Answer { .. }));
@@ -3384,7 +3431,7 @@ mod tests {
             })),
             ..store
         };
-        let handle = store.start_query(Arc::new(|_| {}), Mode::Ask);
+        let handle = store.start_query(Arc::new(|_| {}));
         handle.cancel().unwrap();
         // A context failure starts no query: the scripted log says so.
         let (_, failing) = ScriptedStore::parse(
@@ -3399,7 +3446,7 @@ mod tests {
             })),
             ..failing
         };
-        drop(failing.start_query(Arc::new(|_| {}), Mode::Ask));
+        drop(failing.start_query(Arc::new(|_| {})));
         assert_eq!(
             *context_lines.lock().unwrap(),
             vec![
@@ -3958,7 +4005,7 @@ mod tests {
     ) -> Wiring {
         Wiring {
             own_version: "0.24.0".into(),
-            backend: Box::new(move |_source, _installed| {
+            backend: Box::new(move |_source| {
                 backend_made.fetch_add(1, Ordering::SeqCst);
                 Arc::new(RecordingStore {
                     clock: Some(clock.clone()),
@@ -4023,13 +4070,10 @@ mod tests {
     }
 
     fn snapshot(version: Option<&str>, checked_at: u64) -> QueryOutcome {
-        QueryOutcome::Manifest {
-            snapshot: manifest::Snapshot {
-                version: version.and_then(Version4::parse),
-                checked_at,
-            },
-            signal: Signal::True,
-        }
+        QueryOutcome::Manifest(manifest::Snapshot {
+            version: version.and_then(Version4::parse),
+            checked_at,
+        })
     }
 
     #[test]
@@ -4057,6 +4101,140 @@ mod tests {
         fixture.clock.advance(1);
         check(&fixture, &core, snapshot(Some("0.24.0.0"), now + 4));
         assert!(state(&core).offer.is_none());
+    }
+
+    #[test]
+    fn a_replaced_manifest_clears_a_snooze_across_restarts() {
+        let fixture = Fixture::new();
+        let now = fixture.clock.civil();
+        {
+            let core = fixture.core();
+            check(&fixture, &core, snapshot(Some("0.28.0.0"), now));
+            let first = state(&core).offer.unwrap();
+            assert!(lock(&core).snooze(&first.key).unwrap());
+        }
+        fixture.clock.advance(1);
+        {
+            let core = fixture.core();
+            check(&fixture, &core, snapshot(Some("0.28.0.0"), now + 1));
+            assert!(
+                !state(&core).wants_dialog,
+                "the same target is still snoozed"
+            );
+        }
+        fixture.clock.advance(1);
+        {
+            let core = fixture.core();
+            check(&fixture, &core, snapshot(Some("0.29.0.0"), now + 2));
+            assert!(state(&core).wants_dialog, "the new target must be offered");
+        }
+        fixture.clock.advance(1);
+        let core = fixture.core();
+        check(&fixture, &core, snapshot(Some("0.28.0.0"), now + 3));
+        assert!(
+            state(&core).wants_dialog,
+            "the old snooze must have been cleared on disk"
+        );
+    }
+
+    #[test]
+    fn switching_to_auto_does_not_repeat_or_delay_a_manifest_check() {
+        let fixture = Fixture::new();
+        let core = fixture.core();
+        check(
+            &fixture,
+            &core,
+            snapshot(Some("0.28.0.0"), fixture.clock.civil()),
+        );
+        assert_eq!(fixture.store.queries(), 1);
+        poll_for(&fixture, &core, 60);
+        lock(&core).set_mode("auto").unwrap();
+        assert_eq!(fixture.store.queries(), 1);
+        poll_for(&fixture, &core, TICK.as_secs() - 61);
+        assert_eq!(fixture.store.queries(), 1);
+        poll_for(&fixture, &core, 1);
+        assert_eq!(fixture.store.queries(), 2);
+    }
+
+    fn capability_for_manifest_request(start_in_off: bool) -> (usize, bool) {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc::channel;
+
+        let fixture = Fixture::new();
+        let now = iso(fixture.clock.civil());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (request_started, observed) = channel();
+        let (release, can_respond) = channel();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut client);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /store-version.json HTTP/"));
+            for line in reader.lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            request_started.send(()).unwrap();
+            can_respond.recv_timeout(Duration::from_secs(5)).unwrap();
+            let body = format!(r#"{{"version":"0.28.0","checkedAt":"{now}"}}"#);
+            write!(
+                client,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let recorded = calls.clone();
+        let mut parts = fixture.parts();
+        parts.backend = Arc::new(manifest::Backend {
+            url: manifest::fixture_url(&format!("http://127.0.0.1:{port}/store-version.json"))
+                .unwrap(),
+            capability: Arc::new(move || {
+                recorded.fetch_add(1, Ordering::SeqCst);
+                Signal::True
+            }),
+        });
+        let core = Core::create(parts);
+        lock(&core)
+            .set_mode(if start_in_off { "off" } else { "auto" })
+            .unwrap();
+        lock(&core).check_now();
+        observed.recv_timeout(Duration::from_secs(8)).unwrap();
+        if start_in_off {
+            lock(&core).set_mode("auto").unwrap();
+        }
+        release.send(()).unwrap();
+        server.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let current = state(&core);
+            if current.wants_dialog
+                || current
+                    .offer
+                    .is_some_and(|offer| offer.signal == Signal::True)
+            {
+                return (calls.load(Ordering::SeqCst), current.wants_dialog);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the offer never resolved its Auto capability"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn auto_resolves_capability_for_a_manifest_request_started_in_off() {
+        assert_eq!(capability_for_manifest_request(false), (1, false));
+        assert_eq!(capability_for_manifest_request(true), (1, false));
     }
 
     #[test]

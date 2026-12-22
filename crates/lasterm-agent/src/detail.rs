@@ -541,6 +541,9 @@ struct Count {
 /// its own.
 #[derive(Default)]
 struct Core {
+    /// Before it no count and no delay is over, so that a message need not look
+    /// at those of every terminal.
+    nothing_before: Duration,
     wishes: HashMap<OwnerId, Wish>,
     counts: HashMap<CountKey, Count>,
     /// When each kind of line about a terminal was last written, kept until its
@@ -583,14 +586,21 @@ impl Core {
                 };
                 self.end(end);
             }
-            Some(_) => {
+            Some(_) if now.running >= self.nothing_before => {
                 self.write_counts(now, |_, count| {
                     now.running.saturating_sub(count.since) >= EVERY
                 });
                 self.told
                     .retain(|_, at| now.running.saturating_sub(*at) < EVERY);
+                // What starts from now on is over no sooner than this.
+                let running = self.counts.values().map(|count| &count.since);
+                self.nothing_before = running
+                    .chain(self.told.values())
+                    .min()
+                    .map_or(now.running, |since| *since)
+                    + EVERY;
             }
-            None => {}
+            _ => {}
         }
     }
 
@@ -838,6 +848,12 @@ impl Queue {
     fn writing(&self) -> Option<u64> {
         let waiting = lock(&self.waiting);
         waiting.writing.then_some(waiting.taken)
+    }
+
+    /// Whether the writer has anything left to do.
+    fn is_busy(&self) -> bool {
+        let waiting = lock(&self.waiting);
+        waiting.writing || !waiting.items.is_empty()
     }
 
     fn take(&self) -> Item {
@@ -1161,7 +1177,7 @@ impl Detail {
                 // At most a second at a time: a wait does not count a sleep.
                 let wait = match core.next_due() {
                     Some(due) => Some(due.saturating_sub(now).min(LOOK_EVERY)),
-                    None => self.queue.writing().map(|_| LOOK_EVERY),
+                    None => self.queue.is_busy().then_some(LOOK_EVERY),
                 };
                 let _core = match wait {
                     Some(wait) => {

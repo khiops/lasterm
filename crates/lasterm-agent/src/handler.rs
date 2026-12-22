@@ -1424,6 +1424,19 @@ fn spawn_reader_task(
                                 _ => "unexpected".to_string(),
                             };
                             tracing::debug!(channel_id = %channel_id, reason = %reason, "PTY reader EOF");
+                            match &read_result {
+                                Err(e) => detail!(
+                                    Debug,
+                                    "terminal output ended on an error",
+                                    channel_id = id(&channel_id),
+                                    error = detail::kind(e),
+                                ),
+                                Ok(_) => detail!(
+                                    Debug,
+                                    "terminal output ended",
+                                    channel_id = id(&channel_id),
+                                ),
+                            }
                             // What waited for the end of a sequence goes now,
                             // as one more read (#954).
                             let rest = output.finish();

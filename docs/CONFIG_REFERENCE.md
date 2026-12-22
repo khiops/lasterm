@@ -318,7 +318,7 @@ What each entry point writes is in SPEC.md § 6.2.
 | method_linux | `"sudo"` \| `"doas"` \| `"pkexec"` \| `"custom"` | `"sudo"` | How an elevated terminal starts on a Linux host |
 | method_darwin | `"sudo"` \| `"doas"` \| `"custom"` | `"sudo"` | The same on macOS |
 | method_windows | `"gsudo"` \| `"custom"` | `"gsudo"` | The same on Windows |
-| custom_command_linux, custom_command_darwin, custom_command_windows | string | — | With `custom`: the absolute path of the command, without arguments. ASCII letters, digits and `/ \ . _ : -` and spaces only; anything else is ignored, with a line on stderr |
+| custom_command_linux, custom_command_darwin, custom_command_windows | string | — | With `custom`: the absolute path of the command, without arguments: at most 4096 ASCII letters, digits, spaces and `/ \ . _ : -`, and no `..` segment. Any other string is ignored, with a line on stderr; an empty one counts as unset |
 
 A host can choose its own method in its settings, which wins over these.
 

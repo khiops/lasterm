@@ -472,7 +472,8 @@ pub(crate) async fn handle_message(
         HubToAgent::FilesList { .. } => "FILES_LIST".to_string(),
         HubToAgent::FilesStat { .. } => "FILES_STAT".to_string(),
         HubToAgent::Stop { force } => format!("STOP force={force}"),
-        HubToAgent::Error { code, .. } => format!("ERROR {}", code),
+        // Its code and message are the sender's text (#1215).
+        HubToAgent::Error { .. } => "ERROR".to_string(),
         HubToAgent::Paste {
             channel_id,
             paste_id,
@@ -895,7 +896,7 @@ pub(crate) async fn handle_message(
                     },
                 )?;
             } else {
-                tracing::warn!("received ERROR from hub: {} — {}", code, message);
+                tracing::warn!("received an ERROR from the hub, ignored");
             }
         }
     }
@@ -3530,6 +3531,63 @@ pub(crate) mod stdio_tests {
             !logs.contains(&cwd_marker),
             "working directory must not be logged"
         );
+    }
+
+    /// An ERROR's code and message are the sender's text: the log says one came,
+    /// at every level, and repeats neither (#1215).
+    #[tokio::test]
+    async fn a_received_error_is_logged_without_its_code_or_message() {
+        let capture = LogCapture(Arc::new(std::sync::Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(capture.clone())
+            .finish();
+        // As above: two dispatches, so no callsite caches "never".
+        let _parallel_dispatch = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(std::io::sink)
+                .finish(),
+        );
+        let dispatch = tracing::Dispatch::new(subscriber);
+        let _subscriber = tracing::dispatcher::set_default(&dispatch);
+
+        // The last one is what the frame reader makes of a frame it cannot
+        // decode: the only one answered, and not warned about a second time.
+        for (code, channel_id, answers_sent) in [
+            ("lasterm-code-secret", None, 0),
+            ("lasterm-code-secret", Some("ch-1"), 0),
+            ("INVALID_MESSAGE", None, 1),
+        ] {
+            capture.0.lock().unwrap().clear();
+            let answered = answers(
+                crate::protocol::HubToAgent::Error {
+                    code: code.into(),
+                    message: "lasterm-message-secret".into(),
+                    channel_id: channel_id.map(Into::into),
+                },
+                &Arc::new(Mutex::new(PtyManager::new())),
+                &Arc::new(Mutex::new(HashMap::new())),
+            )
+            .await;
+
+            assert_eq!(answered.len(), answers_sent, "{answered:?}");
+            let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+            let received = logs.lines().next().expect("a line");
+            assert!(received.contains("DEBUG"), "{logs}");
+            assert!(
+                received.contains("hub message received msg=ERROR owner="),
+                "{logs}"
+            );
+            assert_eq!(
+                logs.contains("received an ERROR from the hub"),
+                answers_sent == 0,
+                "{logs}"
+            );
+            assert!(!logs.contains(code), "{logs}");
+            assert!(!logs.contains("lasterm-message-secret"), "{logs}");
+        }
     }
 
     /// A terminal's directory is user content (#834): CWD_CHANGE is logged at

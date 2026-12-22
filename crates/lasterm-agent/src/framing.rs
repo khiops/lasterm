@@ -54,13 +54,16 @@ impl FrameReader {
             let payload = &self.buf[4..4 + len];
             match rmp_serde::from_slice::<HubToAgent>(payload) {
                 Ok(msg) => messages.push(msg),
-                Err(e) => {
+                Err(_) => {
                     // Unknown message type → skip frame, don't crash (SC-38).
                     // Caller can send ERROR INVALID_MESSAGE if needed.
-                    tracing::warn!("skipping undecodable frame: {}", e);
+                    // Its size only: the decoder's error quotes the value it
+                    // refused, which may be a token or typed text (#1215).
+                    let message = format!("undecodable frame of {len} bytes");
+                    tracing::warn!("skipping {message}");
                     messages.push(HubToAgent::Error {
                         code: "INVALID_MESSAGE".into(),
-                        message: format!("undecodable frame: {}", e),
+                        message,
                         channel_id: None,
                     });
                 }
@@ -138,6 +141,65 @@ mod tests {
         // Push rest
         let msgs = reader.push(&full[2..]).unwrap();
         assert_eq!(msgs.len(), 1);
+    }
+
+    /// Pushes one frame whose payload is `payload` and returns the ERROR the
+    /// reader stands in for it, with what it logged at every level.
+    fn undecodable(payload: &rmpv::Value) -> (String, String) {
+        use crate::handler::stdio_tests::LogCapture;
+        use std::sync::{Arc, Mutex};
+
+        let capture = LogCapture(Arc::new(Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .without_time()
+            .with_level(false)
+            .with_target(false)
+            .with_writer(capture.clone())
+            .finish();
+        // Two dispatches, so no callsite caches "never" for a parallel test.
+        let _parallel_dispatch = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(std::io::sink)
+                .finish(),
+        );
+        let dispatch = tracing::Dispatch::new(subscriber);
+        let _subscriber = tracing::dispatcher::set_default(&dispatch);
+
+        let messages = FrameReader::new()
+            .push(&encode_frame(payload).unwrap())
+            .unwrap();
+        let [HubToAgent::Error { code, message, .. }] = &messages[..] else {
+            panic!("expected one ERROR, got {} messages", messages.len());
+        };
+        assert_eq!(code, "INVALID_MESSAGE");
+        let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        (message.clone(), logs)
+    }
+
+    /// A frame that does not decode may hold a token, typed text or a path, and
+    /// the decoder's own error quotes the value it refused, an unknown type
+    /// included (#1215).
+    #[test]
+    fn an_undecodable_frame_is_reported_by_its_size_and_never_quoted() {
+        let refused_value = rmpv::Value::Map(vec![
+            ("type".into(), "RESIZE".into()),
+            ("channel_id".into(), "ch-1".into()),
+            ("cols".into(), "lasterm-frame-secret".into()),
+            ("rows".into(), 24.into()),
+        ]);
+        let unknown_type = rmpv::Value::Map(vec![("type".into(), "LASTERM_SECRET".into())]);
+
+        for (payload, expected) in [
+            (refused_value, "undecodable frame of 61 bytes"),
+            (unknown_type, "undecodable frame of 21 bytes"),
+        ] {
+            let (message, logs) = undecodable(&payload);
+            assert_eq!(message, expected);
+            assert_eq!(logs, format!("skipping {expected}\n"));
+        }
     }
 
     #[test]

@@ -962,6 +962,10 @@ async fn test_unknown_message_type_sends_error() {
     let response = read_frame_timeout(&mut stdout, 5).await;
     assert_eq!(response["type"].as_str(), Some("ERROR"));
     assert_eq!(response["code"].as_str(), Some("INVALID_MESSAGE"));
+    assert_eq!(
+        response["message"].as_str(),
+        Some("undecodable frame of 39 bytes")
+    );
 
     // Agent is still alive — send heartbeat to confirm
     let hb = msgmap(vec![("type", sv("HEARTBEAT")), ("ts", sv("alive-check"))]);

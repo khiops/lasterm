@@ -1272,7 +1272,11 @@ fn build_main_window<R: tauri::Runtime>(
         .transparent(matches!(surface, WindowSurface::Alpha))
         .on_new_window(|url, _features| {
             if !allows_webview_new_window(&url) {
-                eprintln!("[lasterm] refused webview new-window request to {url}");
+                // Its scheme only: a terminal may have printed the address (#1215).
+                eprintln!(
+                    "[lasterm] refused webview new-window request to a {} address",
+                    url.scheme()
+                );
             }
             tauri::webview::NewWindowResponse::Deny
         });
@@ -7340,10 +7344,11 @@ pub fn run() {
                 .on_navigation(|webview, url| {
                     let allowed = allows_current_webview_navigation(url);
                     if !allowed {
+                        // Its scheme only: a terminal may have printed the address (#1215).
                         eprintln!(
-                            "[lasterm] refused webview navigation from {} to {}",
+                            "[lasterm] refused webview navigation from {} to a {} address",
                             webview.label(),
-                            url
+                            url.scheme()
                         );
                     }
                     allowed

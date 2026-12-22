@@ -21,6 +21,23 @@ pub fn encode_frame<T: serde::Serialize>(msg: &T) -> std::io::Result<Vec<u8>> {
     Ok(frame)
 }
 
+/// The `type` of a payload that did not decode, when it looks like the name of
+/// a message type: anything else is the sender's text, and is not repeated.
+fn type_name(payload: &[u8]) -> String {
+    #[derive(serde::Deserialize)]
+    struct Tagged {
+        r#type: String,
+    }
+    rmp_serde::from_slice::<Tagged>(payload)
+        .ok()
+        .map(|tagged| tagged.r#type)
+        .filter(|name| {
+            (1..=40).contains(&name.len())
+                && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+        })
+        .unwrap_or_else(|| "no known type".into())
+}
+
 /// Incremental frame reader that accumulates bytes across reads.
 /// Handles partial frames (header split, payload split).
 pub struct FrameReader {
@@ -54,13 +71,16 @@ impl FrameReader {
             let payload = &self.buf[4..4 + len];
             match rmp_serde::from_slice::<HubToAgent>(payload) {
                 Ok(msg) => messages.push(msg),
-                Err(e) => {
+                Err(_) => {
                     // Unknown message type → skip frame, don't crash (SC-38).
                     // Caller can send ERROR INVALID_MESSAGE if needed.
-                    tracing::warn!("skipping undecodable frame: {}", e);
+                    // The error itself quotes the value it refused, which may be
+                    // a token or what a terminal was sent (#1215).
+                    let message = format!("undecodable frame: {}", type_name(payload));
+                    tracing::warn!("skipping {message}");
                     messages.push(HubToAgent::Error {
                         code: "INVALID_MESSAGE".into(),
-                        message: format!("undecodable frame: {}", e),
+                        message,
                         channel_id: None,
                     });
                 }

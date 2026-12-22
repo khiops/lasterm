@@ -36,6 +36,11 @@ function fixture() {
 		listings: {
 			"en-us": { baseListing: { releaseNotes: "Old English", title: "Lasterm" } },
 			"fr-fr": { baseListing: { releaseNotes: "Ancien français", title: "Lasterm" } },
+			"es-es": { baseListing: { releaseNotes: "Español anterior", title: "Lasterm" } },
+			"de-de": { baseListing: { releaseNotes: "Altes Deutsch", title: "Lasterm" } },
+			"pt-br": { baseListing: { releaseNotes: "Português anterior", title: "Lasterm" } },
+			"zh-cn": { baseListing: { releaseNotes: "旧中文", title: "Lasterm" } },
+			"ja-jp": { baseListing: { releaseNotes: "以前の日本語", title: "Lasterm" } },
 		},
 		applicationPackages: [
 			{ fileName: RETIRING, fileStatus: "PendingDelete", version: "0.27.3.0" },
@@ -113,7 +118,7 @@ function fixture() {
 }
 
 describe("recover an uploaded Store submission", () => {
-	test("sends the exact bilingual notes and commits only the verified draft", async () => {
+	test("sends the exact notes in every language and commits only the verified draft", async () => {
 		const api = fixture();
 		await recoverStoreDraft(OPTIONS, api.fetcher, api.log);
 		expect(
@@ -146,6 +151,19 @@ describe("recover an uploaded Store submission", () => {
 				.update(saved?.listings["fr-fr"].baseListing.releaseNotes ?? "")
 				.digest("hex"),
 		).toBe("5918404b04b6d2bf5fc86942a63f64820f00b960aec0a25dffbc74d4121592f1");
+		expect(saved?.listings["es-es"].baseListing.releaseNotes).toMatch(
+			/^Versión 0\.28\.0\n\n• Abre /,
+		);
+		expect(saved?.listings["de-de"].baseListing.releaseNotes).toMatch(
+			/^Version 0\.28\.0\n\n• Öffnen /,
+		);
+		expect(saved?.listings["pt-br"].baseListing.releaseNotes).toMatch(
+			/^Versão 0\.28\.0\n\n• Abra /,
+		);
+		expect(saved?.listings["zh-cn"].baseListing.releaseNotes).toMatch(/^版本 0\.28\.0\n\n• 从文件/);
+		expect(saved?.listings["ja-jp"].baseListing.releaseNotes).toMatch(
+			/^バージョン 0\.28\.0\n\n• エクス/,
+		);
 		expect(api.log).toHaveBeenLastCalledWith(
 			`Store submission ${SUBMISSION}: Certification. Publish mode Manual.`,
 		);

@@ -51,6 +51,11 @@ const RELEASES = "https://github.com/khiops/lasterm/releases/tag/";
 const FRAME: Record<string, { version: string; all: string }> = {
 	en: { version: "Version {version}", all: "All changes: {url}" },
 	fr: { version: "Version {version}", all: "Tous les changements : {url}" },
+	es: { version: "Versión {version}", all: "Todos los cambios: {url}" },
+	de: { version: "Version {version}", all: "Alle Änderungen: {url}" },
+	pt: { version: "Versão {version}", all: "Todas as alterações: {url}" },
+	zh: { version: "版本 {version}", all: "所有更改：{url}" },
+	ja: { version: "バージョン {version}", all: "すべての変更: {url}" },
 };
 
 // Partner Center's limits, checked here rather than discovered at certification.

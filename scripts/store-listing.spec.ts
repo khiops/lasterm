@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, test, vi } from "vitest";
+import displayLanguages from "../packages/shared/src/display-languages.json" with { type: "json" };
 import {
 	applyListings,
 	languageOf,
@@ -114,8 +115,8 @@ test("a release’s what’s new starts with its version and ends with a link to
 		"Version 1.2.0\n\n• Un.\n\nTous les changements : https://github.com/khiops/lasterm/releases/tag/v1.2.0",
 	);
 	assert.throws(
-		() => whatsNew({ "news/a.md": "de: Eins." }, ["de"], "1.2.0"),
-		/no What's new frame for de/,
+		() => whatsNew({ "news/a.md": "it: Uno." }, ["it"], "1.2.0"),
+		/no What's new frame for it/,
 	);
 });
 
@@ -222,11 +223,22 @@ function temp() {
 	return root;
 }
 
-test("real English and French listings pass every limit", () => {
+test("the real listings pass every limit, one per display language of the app", () => {
+	const listings = readListings();
 	assert.deepEqual(
-		readListings().map((listing) => listing.locale),
-		["en-us", "fr-fr"],
+		listings.map((listing) => listing.locale),
+		["de-de", "en-us", "es-es", "fr-fr", "ja-jp", "pt-br", "zh-cn"],
 	);
+	const displayed = displayLanguages.map(({ locale }) => locale.slice(0, 2)).sort();
+	assert.deepEqual(listings.map(languageOf).sort(), displayed);
+});
+test("every display language has its What's new frame", () => {
+	const languages = displayLanguages.map(({ locale }) => locale.slice(0, 2));
+	const fragment = languages.map((language) => `${language}: x`).join("\n");
+	const news = whatsNew({ "news/a.md": fragment }, languages, "1.2.0");
+	for (const language of languages) {
+		assert.match(news[language] ?? "", /1\.2\.0\n\n• x\n\n.+releases\/tag\/v1\.2\.0$/);
+	}
 });
 test.each([
 	["shortDescription", "1000", () => LISTING.replace("Lighting control.", "x".repeat(1001))],

@@ -2,14 +2,22 @@
 
 A change users will see adds one Markdown file here in its own pull request,
 named for the change, for example `ssh-jump-host.md`. Each file has exactly one
-`<language>: …` line per listing language (the language of `listing-*.md`:
-English and French, `en` and `fr`). Blank lines are allowed; duplicate, missing and unknown
-language lines are refused with the file name.
+`<language>: …` line per display language of the app
+(`packages/shared/src/display-languages.json`): `en`, `fr`, `es`, `de`, `pt`, `zh` and `ja`.
+Blank lines are allowed; duplicate, missing and unknown language lines are refused with
+the file name.
 
 ```text
 en: Reach SSH hosts through a jump host.
 fr: Accédez aux hôtes SSH via un hôte de rebond.
+es: Accede a hosts SSH a través de un host de salto.
+de: Erreichen Sie SSH-Hosts über einen Sprunghost.
+pt: Acesse hosts SSH por meio de um host intermediário.
+zh: 通过跳板主机连接 SSH 主机。
+ja: 踏み台ホスト経由で SSH ホストに接続できます。
 ```
+
+Fragments released before 0.29.1 hold `en` and `fr` only; they stay as they are.
 
 A release sends one bullet per file added since the previous release, in file-name
 order, after `Version <version>` and before the link to the GitHub release.
@@ -18,17 +26,23 @@ add it to a later release, and deleting or renaming one makes the release's
 listing check fail. Keep each change short: the entire What's new must fit in
 1,500 characters. The "Store What's new" CI job checks the next release's
 total on every pull request; when it fails, merge or shorten fragments not yet
-released (#773). A new listing language needs a line in every fragment added
-after it and a What's new frame in `FRAME` of `scripts/store-listing.ts`; without
-the frame the listing check refuses that language.
+released (#773).
 
-Merge the bilingual fragments before cutting the release tag. The Store job
+A new display language of the app needs, in the same pull request, its
+`packaging/store/listing-<language>.md` and its What's new frame in `FRAME` of
+`scripts/store-listing.ts` (`scripts/store-listing.spec.ts` fails without them), and a
+line in every fragment not yet released. Before the next release, publish that
+language's listing once in Partner Center, with its screenshots: the release job
+updates the texts of the languages the Store listing already has, and fails on one it
+lacks.
+
+Merge the fragments before cutting the release tag. The Store job
 leaves the uploaded package as a draft when the tag has no new fragments.
 Rerunning uses the same frozen commit and cannot pick up the missing notes.
 
 ## Recover an uploaded draft
 
-Merge the missing bilingual fragments under `packaging/store/recovery/<version>/`
+Merge the missing fragments, in every language, under `packaging/store/recovery/<version>/`
 without a leading `v` in the version. These fragments belong only to that
 release. Do not edit the draft in Partner Center while recovering through CI.
 Finish the recovery before starting or rerunning another Store release, and

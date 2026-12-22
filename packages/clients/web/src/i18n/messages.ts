@@ -16,6 +16,13 @@ export function formatCount(locale: string, value: number): string {
 	return format.format(value);
 }
 
+/** The units of a file size, from bytes to terabytes, in the language of `locale`. */
+export function sizeUnits(locale: string): readonly [string, string, string, string, string] {
+	return new Intl.Locale(locale).language === "fr"
+		? ["o", "Ko", "Mo", "Go", "To"]
+		: ["B", "KB", "MB", "GB", "TB"];
+}
+
 export function isSingular(locale: string, value: number): boolean {
 	let rules = pluralRules.get(locale);
 	if (!rules) {

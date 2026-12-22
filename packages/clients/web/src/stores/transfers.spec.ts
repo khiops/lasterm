@@ -396,6 +396,32 @@ describe("panes closing, and the connection coming back", () => {
 		expect(socket.sent.some((msg) => msg.type === "TRANSFER_CANCEL")).toBe(false);
 	});
 
+	it("names an upload of several items in the display language", async () => {
+		const transfers = useTransfersStore();
+		void transfers.begin(target(), [
+			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
+			rootFromDirectoryHandle(folder("notes", [["b.txt", 3]])),
+		]);
+		await flush();
+		const start = socket.sent.find((msg) => msg.type === "TRANSFER_START");
+		if (start?.type !== "TRANSFER_START") throw new Error("no start");
+		socket.hear({
+			type: "TRANSFER_ACCEPTED",
+			requestId: start.requestId,
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			dir: "/home/pi",
+			joined: false,
+			items: start.items.map((_, itemId) => ({ itemId, state: "queued" })),
+			folderConflicts: [],
+		});
+		await flush();
+		expect(transfers.uploads[0]?.label).toBe("2 items");
+		await useDisplayLanguageStore().choose("fr");
+		expect(transfers.uploads[0]?.label).toBe("2 éléments");
+	});
+
 	it("joins what it was sending once the connection is back, and goes on from the hub's offsets", async () => {
 		const { start } = await startPhotos();
 		socket.drop();

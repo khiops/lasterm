@@ -3,8 +3,10 @@
  * why the hub refused, which it shows beside its buttons. What the parent
  * does with the hub's answer is in App.spec.ts and utils/hub-answer.spec.ts.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import GroupActionDialog from "./GroupActionDialog.vue";
 
 let app: App | null = null;
@@ -39,10 +41,25 @@ const alert = (): HTMLElement | null =>
 const input = (): HTMLInputElement | null =>
 	document.body.querySelector<HTMLInputElement>(".field-input");
 
+beforeEach(() => {
+	setActivePinia(createPinia());
+});
+
 afterEach(() => {
 	app?.unmount();
 	app = null;
 	root?.remove();
+});
+
+describe("GroupActionDialog's Cancel", () => {
+	it("reads in the display language", async () => {
+		mountDialog();
+		const cancel = document.body.querySelector(".dialog-actions .btn-secondary");
+		expect(cancel?.textContent?.trim()).toBe("Cancel");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(cancel?.textContent?.trim()).toBe("Annuler");
+	});
 });
 
 describe("GroupActionDialog's refusal (#734)", () => {

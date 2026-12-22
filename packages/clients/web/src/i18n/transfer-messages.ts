@@ -1,5 +1,69 @@
 import type { LocalizedMessage } from "./messages.js";
 
+/** What a pane's chip says when read out or hovered: its uploads, and what a click does. */
+export const transferChipMessages = {
+	failed: {
+		one: [
+			"{count} upload failed: show in Transfers",
+			"{count} envoi en échec : afficher dans Transferts",
+			"{count} envío con error: mostrar en Transferencias",
+			"{count} Upload fehlgeschlagen: in Übertragungen anzeigen",
+			"{count} envio com falha: mostrar em Transferências",
+			"{count} 个上传失败：在“传输”中显示",
+			"{count} 件のアップロードが失敗：転送で表示",
+		],
+		other: [
+			"{count} uploads failed: show in Transfers",
+			"{count} envois en échec : afficher dans Transferts",
+			"{count} envíos con error: mostrar en Transferencias",
+			"{count} Uploads fehlgeschlagen: in Übertragungen anzeigen",
+			"{count} envios com falha: mostrar em Transferências",
+			"{count} 个上传失败：在“传输”中显示",
+			"{count} 件のアップロードが失敗：転送で表示",
+		],
+	},
+	deciding: {
+		one: [
+			"{count} upload waits for an answer: show in Transfers",
+			"{count} envoi attend une réponse : afficher dans Transferts",
+			"{count} envío espera una respuesta: mostrar en Transferencias",
+			"{count} Upload wartet auf eine Antwort: in Übertragungen anzeigen",
+			"{count} envio aguarda uma resposta: mostrar em Transferências",
+			"{count} 个上传等待处理：在“传输”中显示",
+			"{count} 件のアップロードが回答待ち：転送で表示",
+		],
+		other: [
+			"{count} uploads wait for an answer: show in Transfers",
+			"{count} envois attendent une réponse : afficher dans Transferts",
+			"{count} envíos esperan una respuesta: mostrar en Transferencias",
+			"{count} Uploads warten auf eine Antwort: in Übertragungen anzeigen",
+			"{count} envios aguardam uma resposta: mostrar em Transferências",
+			"{count} 个上传等待处理：在“传输”中显示",
+			"{count} 件のアップロードが回答待ち：転送で表示",
+		],
+	},
+	running: {
+		one: [
+			"{count} upload running, {percent} %: show in Transfers",
+			"{count} envoi en cours, {percent} % : afficher dans Transferts",
+			"{count} envío en curso, {percent} %: mostrar en Transferencias",
+			"{count} Upload läuft, {percent} %: in Übertragungen anzeigen",
+			"{count} envio em andamento, {percent} %: mostrar em Transferências",
+			"{count} 个上传正在进行，{percent}%：在“传输”中显示",
+			"{count} 件のアップロードが進行中、{percent}%：転送で表示",
+		],
+		other: [
+			"{count} uploads running, {percent} %: show in Transfers",
+			"{count} envois en cours, {percent} % : afficher dans Transferts",
+			"{count} envíos en curso, {percent} %: mostrar en Transferencias",
+			"{count} Uploads laufen, {percent} %: in Übertragungen anzeigen",
+			"{count} envios em andamento, {percent} %: mostrar em Transferências",
+			"{count} 个上传正在进行，{percent}%：在“传输”中显示",
+			"{count} 件のアップロードが進行中、{percent}%：転送で表示",
+		],
+	},
+} as const satisfies Record<string, Record<string, LocalizedMessage>>;
+
 export const transferMessages = {
 	placed: [
 		"{placed} of {total} placed",

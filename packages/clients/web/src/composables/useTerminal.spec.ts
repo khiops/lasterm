@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import type { IWsClient } from "../services/ws-client.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useTerminal } from "./useTerminal.js";
 
 const xterm = vi.hoisted(() => ({
@@ -177,6 +178,17 @@ describe("a terminal whose input was dropped (#767)", () => {
 		expect(xterm.written).toHaveLength(1);
 		expect(xterm.written[0]).toContain(NOTICE);
 		expect(xterm.written[0]).toMatch(/^\r\n.*\r\n$/s);
+	});
+
+	it("says so in the display language", async () => {
+		const { hub } = paneOn("ch-1");
+		await useDisplayLanguageStore().choose("fr");
+
+		hub.hear({ type: "INPUT_DROPPED", channelId: "ch-1" });
+
+		expect(xterm.written[0]).toContain(
+			"votre saisie a été perdue : ce terminal n’accepte pas de saisie",
+		);
 	});
 
 	it("says it each time the hub does: once per gap, as the agent says it", () => {

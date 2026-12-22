@@ -1,7 +1,7 @@
 import { downloadRename } from "@lasterm/shared";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { downloadErrorMessages as copy } from "../i18n/download-error-messages.js";
-import { formatCount, message } from "../i18n/messages.js";
+import { formatCount, message, sizeUnits } from "../i18n/messages.js";
 import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -70,16 +70,17 @@ function contentPath(channelId: string, query: string): string {
 
 /** "1.2 MB", "340 KB": a size as the progress line says it. */
 function sizeText(bytes: number, locale: string): string {
-	if (bytes < 1024) return `${formatCount(locale, bytes)} B`;
-	if (bytes < 1024 * 1024) return `${formatCount(locale, Math.round(bytes / 1024))} KB`;
+	const [byteUnit, kiloUnit, megaUnit, gigaUnit] = sizeUnits(locale);
+	if (bytes < 1024) return `${formatCount(locale, bytes)} ${byteUnit}`;
+	if (bytes < 1024 * 1024) return `${formatCount(locale, Math.round(bytes / 1024))} ${kiloUnit}`;
 	const fraction = new Intl.NumberFormat(locale, {
 		minimumFractionDigits: 1,
 		maximumFractionDigits: 1,
 	});
 	const megabytes = bytes / (1024 * 1024);
 	return megabytes < 1024
-		? `${fraction.format(megabytes)} MB`
-		: `${fraction.format(megabytes / 1024)} GB`;
+		? `${fraction.format(megabytes)} ${megaUnit}`
+		: `${fraction.format(megabytes / 1024)} ${gigaUnit}`;
 }
 
 /**

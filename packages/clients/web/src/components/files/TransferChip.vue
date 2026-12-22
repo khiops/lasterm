@@ -6,8 +6,8 @@
 		type="button"
 		class="transfer-chip"
 		:class="{ 'transfer-chip--warn': chip.warn }"
-		:aria-label="`${chip.label}: show in Transfers`"
-		:title="`${chip.label}: show in Transfers`"
+		:aria-label="chip.label"
+		:title="chip.label"
 		@click="onClick"
 	>
 		{{ chip.text }}
@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { chipFor } from "../../utils/transfers-view.js";
 
@@ -24,9 +25,10 @@ const props = defineProps<{ channelId: string | null }>();
 
 const configStore = useConfigStore();
 const transfers = useTransfersStore();
+const language = useDisplayLanguageStore();
 
 const chip = computed(() =>
-	!configStore.fileTransferEnabled || props.channelId === null ? null : chipFor(transfers.uploads, props.channelId),
+	!configStore.fileTransferEnabled || props.channelId === null ? null : chipFor(transfers.uploads, props.channelId, language),
 );
 
 function onClick(): void {

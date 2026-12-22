@@ -158,6 +158,7 @@ import ScopeTabBar from './ScopeTabBar.vue';
 import { isTauriRuntime } from '../../utils/hub-url.js';
 import { message, type LocalizedMessage } from '../../i18n/messages.js';
 import { settingsMessages } from '../../i18n/settings-messages.js';
+import { terminalMessages } from '../../i18n/terminal-messages.js';
 import { useDisplayLanguageStore } from '../../stores/display-language.js';
 
 const props = defineProps<{
@@ -379,8 +380,13 @@ watch(
 		if (scope === 'global') return;
 		if (!settingsStore.cascade) return;
 		if (hasNoScopeOverrides(scope)) {
-			const scopeName = scope === 'host' ? (hostName.value ?? 'host') : 'channel';
-			toastStore.show('info', `No overrides at ${scopeName} level — showing inherited values`, 3000);
+			const text =
+				scope === 'host'
+					? message(language.locale, settingsMessages.noHostOverrides, {
+							host: hostName.value ?? copy(terminalMessages.thisHost),
+						})
+					: copy(settingsMessages.noTerminalOverrides);
+			toastStore.show('info', text, 3000);
 		}
 	},
 );

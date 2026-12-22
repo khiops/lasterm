@@ -27,12 +27,14 @@ import {
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
+import { terminalEndMessages } from "../i18n/terminal-end-messages.js";
 import {
 	transferErrorMessages as copy,
 	transferItemError,
 	transferRemoteError,
 } from "../i18n/transfer-error-messages.js";
 import { transferToastMessages } from "../i18n/transfer-toast-messages.js";
+import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
 import type { IWsClient } from "../services/ws-client.js";
 import {
 	type DesktopBridge,
@@ -241,12 +243,14 @@ function totalsOf(wire: TransferTotals): UploadCounts {
 }
 
 function hostLabelOf(hostId: string): string {
-	return useHostsStore().hosts.find((host) => host.id === hostId)?.label ?? "its host";
+	return (
+		useHostsStore().hosts.find((host) => host.id === hostId)?.label ??
+		message(useDisplayLanguageStore().locale, terminalEndMessages.itsHost)
+	);
 }
 
-function plural(n: number, one: string, many = `${one}s`): string {
-	return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-}
+/** What was dropped or picked: an upload is named after it. */
+type LabelRoot = { readonly name: string; readonly kind: "file" | "directory" };
 
 const FILTER_KEY = "lasterm:files:transfers-filter";
 
@@ -391,13 +395,22 @@ export const useTransfersStore = defineStore("transfers", () => {
 	}
 
 	function addRecord(
-		record: Omit<UploadRecord, "index" | "samples" | "seq" | "rate" | keyof typeof RUNNING_HERE> &
+		roots: readonly LabelRoot[],
+		record: Omit<
+			UploadRecord,
+			"label" | "index" | "samples" | "seq" | "rate" | keyof typeof RUNNING_HERE
+		> &
 			Partial<Pick<UploadRecord, keyof typeof RUNNING_HERE>>,
 		keepSeq?: number,
 	): UploadRecord {
+		const names = roots.map(({ name, kind }) => ({ name, kind }));
 		const full: UploadRecord = {
 			...RUNNING_HERE,
 			...record,
+			// Read each time, so that it follows the display language.
+			get label() {
+				return labelOf(names);
+			},
 			seq: keepSeq ?? ++seq,
 			rate: 0,
 			index: new Map(record.items.map((item, i) => [item.itemId, i])),
@@ -847,29 +860,29 @@ export const useTransfersStore = defineStore("transfers", () => {
 			const rootNames = views.filter((item) => !item.relPath.includes("/"));
 			const totals = body.totals as TransferTotals | undefined;
 			const state = uploadStateOf(body.state);
-			const record = addRecord({
-				id: transferId,
-				hostId: String(body.host_id ?? ""),
-				channelId: String(body.channel_id ?? ""),
-				dir: String(body.dir ?? ""),
-				label: labelOf(
-					rootNames.map((item) => ({
-						name: item.relPath,
-						kind: item.kind === "dir" ? "directory" : "file",
-					})),
-				),
-				items: views,
-				sender: false,
-				notResumable: false,
-				folderConflicts: [],
-				totals: totals === undefined ? countFrom(views) : totalsOf(totals),
-				done: body.state === "done",
-				state,
-				reason: reasonOf(body.reason),
-				fromThisDevice: body.from_this_device === true,
-				deviceLabel: typeof body.device_label === "string" ? body.device_label : undefined,
-				updatedAt: typeof body.updated_at === "string" ? body.updated_at : null,
-			});
+			const record = addRecord(
+				rootNames.map((item) => ({
+					name: item.relPath,
+					kind: item.kind === "dir" ? "directory" : "file",
+				})),
+				{
+					id: transferId,
+					hostId: String(body.host_id ?? ""),
+					channelId: String(body.channel_id ?? ""),
+					dir: String(body.dir ?? ""),
+					items: views,
+					sender: false,
+					notResumable: false,
+					folderConflicts: [],
+					totals: totals === undefined ? countFrom(views) : totalsOf(totals),
+					done: body.state === "done",
+					state,
+					reason: reasonOf(body.reason),
+					fromThisDevice: body.from_this_device === true,
+					deviceLabel: typeof body.device_label === "string" ? body.device_label : undefined,
+					updatedAt: typeof body.updated_at === "string" ? body.updated_at : null,
+				},
+			);
 			if (state === "interrupted") noteInterrupted(record);
 		} catch {
 			// Read again at the next message about it.
@@ -1378,10 +1391,14 @@ export const useTransfersStore = defineStore("transfers", () => {
 		return useHostsStore().hosts.find((host) => host.id === hostId)?.os ?? null;
 	}
 
-	function labelOf(roots: readonly { name: string; kind: "file" | "directory" }[]): string {
+	function labelOf(roots: readonly LabelRoot[]): string {
 		if (roots.length === 1 && roots[0] !== undefined)
 			return `${roots[0].name}${roots[0].kind === "directory" ? "/" : ""}`;
-		return plural(roots.length, "item");
+		return countedNotice(
+			roots.length,
+			uploadPreflightMessages.itemOne,
+			uploadPreflightMessages.itemOther,
+		);
 	}
 
 	/**
@@ -1611,12 +1628,12 @@ export const useTransfersStore = defineStore("transfers", () => {
 			resumeWork.delete(msg.transferId);
 		}
 		const record = addRecord(
+			roots,
 			{
 				id: msg.transferId,
 				hostId: msg.hostId,
 				channelId: msg.channelId,
 				dir: msg.dir,
-				label: labelOf(roots),
 				items: views,
 				sender: true,
 				notResumable: roots.some((root) => root.notResumable !== null),

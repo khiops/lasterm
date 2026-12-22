@@ -8,7 +8,9 @@ import {
 import { defineStore } from "pinia";
 import { markRaw, ref, watch } from "vue";
 import { showSimpleNotification } from "../composables/useDesktopNotifications.js";
+import { message } from "../i18n/messages.js";
 import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
+import { terminalNotificationMessages } from "../i18n/terminal-notice-messages.js";
 import { createWsClient } from "../services/ws-client.js";
 import { hubWsUrl } from "../utils/hub-url.js";
 import { isRuntimeCode, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
@@ -650,7 +652,13 @@ export const useSessionStore = defineStore("session", () => {
 				if (bellCfg.desktopNotification !== false && document.hidden) {
 					const ch = channelsStore.channels.find((c) => c.id === msg.channelId);
 					const name = ch?.displayTitle ?? DEFAULT_CHANNEL_NAME;
-					showSimpleNotification(`Bell in ${name}`, "", msg.channelId);
+					showSimpleNotification(
+						message(useDisplayLanguageStore().locale, terminalNotificationMessages.bell, {
+							terminal: name,
+						}),
+						"",
+						msg.channelId,
+					);
 				}
 			}
 		});
@@ -670,7 +678,11 @@ export const useSessionStore = defineStore("session", () => {
 				}
 				// Desktop notification when document is hidden
 				if (osc9Cfg.desktopNotification !== false && document.hidden) {
-					showSimpleNotification("Terminal Notification", msg.message, msg.channelId);
+					showSimpleNotification(
+						message(useDisplayLanguageStore().locale, terminalNotificationMessages.notification),
+						msg.message,
+						msg.channelId,
+					);
 				}
 			}
 		});

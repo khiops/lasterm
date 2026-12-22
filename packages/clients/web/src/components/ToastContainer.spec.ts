@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import "../styles/base.css";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
 import ToastContainer from "./ToastContainer.vue";
@@ -136,6 +137,13 @@ describe.each(Object.entries(DRAWN))("a toast, %s (#830)", (theme, drawn) => {
 // A notice's owner acknowledges it only when the user closes it: a toast its
 // owner removes, or whose button acts, is not a close by the user.
 describe("a toast's close button", () => {
+	it("is named in the display language", async () => {
+		await mountToasts("one-half-dark");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(document.querySelector(".toast-close")?.getAttribute("aria-label")).toBe("Masquer");
+	});
+
 	it("tells its owner the user closed it; a removal or its button does not", async () => {
 		await mountToasts("one-half-dark");
 		const toasts = useToastStore();

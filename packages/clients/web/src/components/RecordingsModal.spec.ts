@@ -8,6 +8,7 @@ vi.mock("../utils/hub-fetch.js", () => ({
 	hubFetch: vi.fn(async () => Response.json({ recordings: [], used_bytes: 0, cap_bytes: 0 })),
 }));
 
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type RecordingRow, useRecordingsStore } from "../stores/recordings.js";
 import RecordingsModal from "./RecordingsModal.vue";
 
@@ -65,6 +66,17 @@ describe("RecordingsModal", () => {
 		expect(text).toContain(
 			"A recording holds everything the terminal printed, secrets included. It stays on this computer.",
 		);
+	});
+
+	it("gives sizes in the units of the display language", async () => {
+		const usage = () => document.body.textContent?.replace(/[\u00a0\u202f]/g, " ") ?? "";
+		expect(usage()).toContain("2 KB");
+		expect(usage()).toContain("1.0 MB");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(usage()).toContain("2 Ko");
+		expect(usage()).toContain("1,0 Mo");
+		expect(usage()).not.toMatch(/\d [KM]B/);
 	});
 
 	// Mutation caught: Discard without a confirmation.

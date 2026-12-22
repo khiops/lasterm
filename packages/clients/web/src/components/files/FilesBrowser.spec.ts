@@ -267,6 +267,9 @@ describe("following the terminal's directory", () => {
 		await settle();
 		expect(lastListed()).toEqual([A, "/home/pi/src/lasterm", false]);
 		expect(status()).toBe("Terminal is in /home/pi Go there");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(status()).toBe("Le terminal est dans /home/pi Y aller");
 		// "Go there" follows again.
 		root.querySelector<HTMLButtonElement>(".files-status .files-link")?.click();
 		await settle();

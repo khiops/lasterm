@@ -1306,3 +1306,47 @@ describe("useSessionStore — recordings", () => {
 		expect(recordings.open.get("ch-9")?.recordingId).toBe("01REC");
 	});
 });
+
+describe("useSessionStore — desktop notifications", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it("titles a bell and a terminal's notification in the display language", async () => {
+		localStorageMap.clear();
+		localStorageMap.set("lasterm_token", "test-token");
+		wsHarness.instances.length = 0;
+		wsHarness.deferAuth = false;
+		setActivePinia(createPinia());
+		vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+		const titles: string[] = [];
+		vi.stubGlobal(
+			"Notification",
+			class {
+				static permission = "granted";
+				constructor(title: string) {
+					titles.push(title);
+				}
+			},
+		);
+		const sessionStore = useSessionStore();
+		const connected = sessionStore.connect();
+		wsHarness.instances[0]?.emit({ type: "AUTH_OK", clientId: "client-1" });
+		await connected;
+		const ring = () => {
+			wsHarness.instances[0]?.emit({ type: "BELL", channelId: "ch-1" });
+			wsHarness.instances[0]?.emit({ type: "NOTIFICATION", channelId: "ch-1", message: "done" });
+		};
+		ring();
+		await useDisplayLanguageStore().choose("fr");
+		ring();
+		sessionStore.disconnect();
+		expect(titles).toEqual([
+			"Bell in Terminal",
+			"Terminal Notification",
+			"Signal sonore dans Terminal",
+			"Notification du terminal",
+		]);
+	});
+});

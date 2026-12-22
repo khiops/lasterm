@@ -16,7 +16,6 @@ import {
 	tabIsOnHost,
 	useLayout,
 } from "./useLayout.js";
-import { EMPTY_TAB_LABEL } from "./usePaneTree.js";
 
 let layout: ReturnType<typeof useLayout>;
 let scope: ReturnType<typeof effectScope>;
@@ -1669,7 +1668,7 @@ describe("a new tab follows [tabs] scope (#625)", () => {
 		expect(layout.activeTab.value?.id).toBe(tabId);
 		expect(layout.layouts.value[tabId]?.type).toBe("vacant");
 		expect(layout.getActiveChannelId(tabId)).toBeNull();
-		expect(layout.getTabLabel(tabId)).toBe(EMPTY_TAB_LABEL);
+		expect(layout.getTabLabel(tabId)).toBe("New tab");
 	});
 
 	it("opens it where new tabs open", () => {

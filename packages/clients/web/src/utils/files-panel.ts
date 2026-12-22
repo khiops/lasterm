@@ -25,7 +25,11 @@ import {
 	transferConflictLabels,
 	transferConflictSummaries,
 } from "../i18n/files-options-messages.js";
-import { message } from "../i18n/messages.js";
+import {
+	followBlockMessages,
+	filesStatusMessages as status,
+} from "../i18n/files-status-messages.js";
+import { type LocalizedMessage, message, sizeUnits } from "../i18n/messages.js";
 
 /** The panel's element id, which each pane's folder button controls (`aria-controls`). */
 export const FILES_PANEL_ID = "files-panel";
@@ -208,7 +212,7 @@ const WINDOWS_ROOT = "/";
  * The path bar's folders, from the root to `path`. On a Windows host the root `/` lists the
  * drives, a share starts at `\\server\share`, and a drive at `C:\`.
  */
-export function breadcrumbOf(path: string, style: PathStyle): Crumb[] {
+export function breadcrumbOf(path: string, style: PathStyle, locale = "en-US"): Crumb[] {
 	if (style === "posix") {
 		const crumbs: Crumb[] = [{ label: "/", path: "/" }];
 		let at = "";
@@ -218,7 +222,7 @@ export function breadcrumbOf(path: string, style: PathStyle): Crumb[] {
 		}
 		return crumbs;
 	}
-	const crumbs: Crumb[] = [{ label: "Drives", path: WINDOWS_ROOT }];
+	const crumbs: Crumb[] = [{ label: message(locale, status.drives), path: WINDOWS_ROOT }];
 	if (path === WINDOWS_ROOT) return crumbs;
 	if (path.startsWith("\\\\")) {
 		const [server = "", share = "", ...rest] = path.slice(2).split("\\");
@@ -473,8 +477,8 @@ const sizeFormatters = new Map<string, Intl.NumberFormat>();
 /** A size as the list shows it: "812 B", "4 KB", "2.1 MB"; "" when the host did not say. */
 export function formatSize(bytes: number | null, formatLocale = "en-US"): string {
 	if (bytes === null) return "";
-	if (bytes < 1024) return `${bytes} B`;
-	const units = ["KB", "MB", "GB", "TB"];
+	const [byteUnit, ...units] = sizeUnits(formatLocale);
+	if (bytes < 1024) return `${bytes} ${byteUnit}`;
 	let value = bytes / 1024;
 	let unit = 0;
 	while (value >= 1024 && unit < units.length - 1) {
@@ -615,33 +619,37 @@ const CMD = /(^|[\\/])cmd(\.exe)?$/i;
  * ("Terminal is in … · Go there"), why it cannot follow it and where it opened instead, a program
  * holding the terminal, a nested session on another host, and a host without SFTP.
  */
-export function statusLines(facts: StatusFacts): StatusLine[] {
+export function statusLines(facts: StatusFacts, locale = "en-US"): StatusLine[] {
+	const say = (key: LocalizedMessage, values?: Record<string, string>) =>
+		message(locale, key, values);
 	const lines: StatusLine[] = [];
 	const live = facts.live;
 	const cwd = live?.cwd ?? null;
 	if (live?.otherHost !== undefined) {
 		lines.push({
 			id: "other-host",
-			text: `This terminal shows ${live.otherHost}; these are the files of ${facts.hostLabel}`,
+			text: say(status.otherHost, { otherHost: live.otherHost, host: facts.hostLabel }),
 			tone: "warn",
 		});
 	} else if (cwd !== null) {
 		if (live?.remote !== undefined) {
 			lines.push({
 				id: "remote",
-				text: `The terminal was in a session on ${live.remote.host === "" ? "another host" : live.remote.host}; the files it was left in stand until it reports one of its own`,
+				text: say(status.remote, {
+					remoteHost: live.remote.host === "" ? say(status.anotherHost) : live.remote.host,
+				}),
 				tone: "warn",
 			});
 		} else if (!facts.following || (facts.shown !== null && facts.shown !== cwd)) {
 			lines.push({
 				id: "elsewhere",
-				text: "Terminal is in",
+				text: say(status.elsewhere),
 				path: cwd,
 				goThere: true,
 				tone: "info",
 			});
 		} else {
-			lines.push({ id: "following", text: "Following the terminal", tone: "info" });
+			lines.push({ id: "following", text: say(status.following), tone: "info" });
 		}
 		if (
 			live?.atPrompt === false &&
@@ -650,7 +658,7 @@ export function statusLines(facts: StatusFacts): StatusLine[] {
 		) {
 			lines.push({
 				id: "foreground",
-				text: "ssh is running in this terminal: showing the shell's directory",
+				text: say(status.ssh),
 				tone: "warn",
 			});
 		}
@@ -659,33 +667,30 @@ export function statusLines(facts: StatusFacts): StatusLine[] {
 			lines.push({
 				id: "unknown",
 				text: facts.agentUpdatable
-					? `Update the agent on ${facts.hostLabel} (host menu › Update agent) to follow this terminal's directory`
-					: "This terminal's directory is not known",
+					? say(status.updateAgent, { host: facts.hostLabel })
+					: say(status.unknown),
 				tone: "info",
 			});
 		} else if (facts.shell !== undefined && POWERSHELL.test(facts.shell.trim())) {
 			lines.push({
 				id: "powershell",
-				text: "PowerShell does not tell other programs its directory",
+				text: say(status.powershell),
 				tone: "info",
 			});
 		} else if (facts.shell !== undefined && WSL.test(facts.shell.trim())) {
 			lines.push({
 				id: "wsl",
-				text: "WSL does not tell other programs its directory",
+				text: say(status.wsl),
 				tone: "info",
 			});
 		} else {
-			lines.push({ id: "cannot", text: "Can't follow this shell's directory", tone: "info" });
+			lines.push({ id: "cannot", text: say(status.cannotFollow), tone: "info" });
 		}
 	}
 	if (facts.start !== undefined) {
 		lines.push({
 			id: "start",
-			text:
-				facts.start === "fallback"
-					? "Showing the folder set for unknown directories"
-					: "Showing the home folder",
+			text: facts.start === "fallback" ? say(status.startFallback) : say(status.startHome),
 			tone: "info",
 		});
 	}
@@ -693,7 +698,7 @@ export function statusLines(facts: StatusFacts): StatusLine[] {
 		lines.push({ id: "fallback", text: facts.fallbackProblem, tone: "warn" });
 	}
 	if (facts.sftpUnavailable) {
-		lines.push({ id: "sftp", text: "Over SSH commands: this server offers no SFTP", tone: "info" });
+		lines.push({ id: "sftp", text: say(status.noSftp), tone: "info" });
 	}
 	return lines;
 }
@@ -746,21 +751,8 @@ export function followBlock(facts: FollowFacts): FollowBlock | null {
 }
 
 /** What the disabled Follow button says: why, and what makes it work. */
-export function followBlockText(block: FollowBlock, hostLabel: string): string {
-	switch (block) {
-		case "agent":
-			return `Update the agent on ${hostLabel} (host menu › Update agent) to follow this terminal's directory`;
-		case "powershell":
-			return "PowerShell does not tell other programs its directory. Turn on Report its directory in this terminal's launch profile, or add report-directory.ps1 to $PROFILE, to follow it";
-		case "wsl":
-			return "WSL does not tell other programs its directory. Have its prompt report it as a Windows path (OSC 9;9, with wslpath -w) to follow it: see the README, Following PowerShell's directory";
-		case "unread":
-			return "Lasterm does not read this program's directory. Follow works once the program reports it (OSC 7 or OSC 9;9)";
-		case "nested":
-			return `This terminal is in a session on another host, and Lasterm follows directories on ${hostLabel} only. Follow works again when the terminal next reports a directory on its own host`;
-		case "remote":
-			return `This terminal was in a session on another host, and ${hostLabel} shows the directory it was left in. Follow works again when the terminal next reports a directory on its own host`;
-	}
+export function followBlockText(block: FollowBlock, hostLabel: string, locale = "en-US"): string {
+	return message(locale, followBlockMessages[block], { host: hostLabel });
 }
 
 // ─── Options: the file transfer settings of the attached host ────────────────

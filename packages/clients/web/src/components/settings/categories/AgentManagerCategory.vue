@@ -201,7 +201,7 @@ import {
 } from "@lasterm/shared";
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { agentManagerMessages as copy } from "../../../i18n/agent-manager-messages.js";
-import { formatCount, isSingular, type LocalizedMessage, message } from "../../../i18n/messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message, sizeUnits } from "../../../i18n/messages.js";
 import AgentImportModal from "../AgentImportModal.vue";
 import {
 	agentTargetKey,
@@ -547,9 +547,10 @@ const sizeNumber = computed(() =>
 );
 
 function formatBytes(bytes: number): string {
-	if (bytes < 1024) return text(copy.bytes, { amount: formatCount(language.formatLocale, bytes) });
-	if (bytes < 1024 * 1024) return text(copy.kilobytes, { amount: sizeNumber.value.format(bytes / 1024) });
-	return text(copy.megabytes, { amount: sizeNumber.value.format(bytes / (1024 * 1024)) });
+	const [byteUnit, kiloUnit, megaUnit] = sizeUnits(language.formatLocale);
+	if (bytes < 1024) return `${formatCount(language.formatLocale, bytes)} ${byteUnit}`;
+	if (bytes < 1024 * 1024) return `${sizeNumber.value.format(bytes / 1024)} ${kiloUnit}`;
+	return `${sizeNumber.value.format(bytes / (1024 * 1024))} ${megaUnit}`;
 }
 
 function progressPercent(progress: AgentFetchJob | null): number | null {

@@ -676,7 +676,7 @@ function errorText(error?: string, code?: string): string {
 	if (!error) return "";
 	if (error === PORT_ERROR) return t("portInvalid");
 	if (error === CONNECT_TIMEOUT_ERROR) return t("timeoutInvalid");
-	for (const key of ["labelRequired", "labelLength", "fieldEmptied", "connectionTestFailed"] as const) {
+	for (const key of ["labelRequired", "labelLength", "labelCharacters", "labelTaken", "fieldEmptied", "connectionTestFailed"] as const) {
 		if (error === hostModalMessages[key][0]) return t(key);
 	}
 	for (const key of ["profilesFailed", "hubUnreachable"] as const) {

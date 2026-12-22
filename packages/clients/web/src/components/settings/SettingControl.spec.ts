@@ -8,6 +8,7 @@ import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useThemeStore } from "../../stores/theme.js";
 import SettingControl from "./SettingControl.vue";
 import SettingRow from "./SettingRow.vue";
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 
 /** A row of Settings holding one control, as the categories draw them. */
-function mountRow(type: "toggle" | "select" | "text", initial: unknown) {
+function mountRow(type: "toggle" | "select" | "text" | "font", initial: unknown) {
 	const value = ref(initial);
 	const updates = vi.fn((next: unknown) => {
 		value.value = next;
@@ -74,6 +75,17 @@ function keyboardOn(el: HTMLElement): void {
 	document.body.append(mark);
 	mark.remove();
 }
+
+describe("the font control", () => {
+	it("says in the display language that no font is chosen", async () => {
+		mountRow("font", undefined);
+		const trigger = root.querySelector(".control-font-trigger");
+		expect(trigger?.textContent?.trim()).toBe("Default");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(trigger?.textContent?.trim()).toBe("Par défaut");
+	});
+});
 
 describe("the switch", () => {
 	it("is a checkbox with the role of a switch, named by its row", () => {

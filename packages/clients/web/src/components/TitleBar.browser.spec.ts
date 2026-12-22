@@ -4,7 +4,8 @@
  * it hides the one behind it. Run in a browser, which paints SVG; the window
  * is Tauri's, stood in for a maximised one.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -14,9 +15,14 @@ vi.mock("@tauri-apps/api/window", () => ({
 	}),
 }));
 
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import TitleBar from "./TitleBar.vue";
 
 let app: App | null = null;
+
+beforeEach(() => {
+	setActivePinia(createPinia());
+});
 
 afterEach(() => {
 	app?.unmount();
@@ -41,6 +47,18 @@ async function restoreSquares(): Promise<string[]> {
 		(rect) => getComputedStyle(rect).fill,
 	);
 }
+
+describe("TitleBar's buttons", () => {
+	it("are named in the display language", async () => {
+		await restoreSquares();
+		const names = () =>
+			[...document.querySelectorAll(".titlebar-btn")].map((b) => b.getAttribute("aria-label"));
+		expect(names()).toEqual(["Minimize", "Maximize", "Close"]);
+		await useDisplayLanguageStore().choose("de");
+		await nextTick();
+		expect(names()).toEqual(["Minimieren", "Maximieren", "Schließen"]);
+	});
+});
 
 describe("TitleBar's Restore icon", () => {
 	it("fills its front square with the bar's ground, and leaves the back one empty", async () => {

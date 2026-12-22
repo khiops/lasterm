@@ -214,6 +214,17 @@ describe("an upload's row", () => {
 		expect(chipFor(list, "other")).toBeNull();
 	});
 
+	it("says a chip whole, and that it opens Transfers, in the display language", () => {
+		const list = [running("1", "R", "r1"), failed("2", "A", "a1"), failed("3", "A", "a1")];
+		expect(chipFor(list, "r1")?.label).toBe("1 upload running, 64 %: show in Transfers");
+		expect(chipFor(list, "a1")?.label).toBe("2 uploads failed: show in Transfers");
+		const french = { locale: "fr", formatLocale: "fr-FR" } as const;
+		expect(chipFor(list, "a1", french)).toMatchObject({
+			text: "⚠ 2 en échec",
+			label: "2 envois en échec : afficher dans Transferts",
+		});
+	});
+
 	it("tells the desktop shell only what this window sends, as its set_uploads_in_progress counts", () => {
 		const list = [
 			running("1", "R", "r1"),

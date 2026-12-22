@@ -60,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatCount, message, type LocalizedMessage } from "../i18n/messages.js";
+import { formatCount, message, sizeUnits, type LocalizedMessage } from "../i18n/messages.js";
 import { recordingsMessages } from "../i18n/recordings-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { CAST_FILE_MAX_BYTES } from "@lasterm/shared";
@@ -121,10 +121,11 @@ onUnmounted(() => {
 });
 
 function size(bytes: number): string {
-	if (bytes >= 1024 ** 3) return `${decimalFormat.value.format(bytes / 1024 ** 3)} GB`;
-	if (bytes >= 1024 ** 2) return `${decimalFormat.value.format(bytes / 1024 ** 2)} MB`;
-	if (bytes >= 1024) return `${formatCount(language.formatLocale, Math.round(bytes / 1024))} KB`;
-	return `${formatCount(language.formatLocale, bytes)} B`;
+	const [byteUnit, kiloUnit, megaUnit, gigaUnit] = sizeUnits(language.formatLocale);
+	if (bytes >= 1024 ** 3) return `${decimalFormat.value.format(bytes / 1024 ** 3)} ${gigaUnit}`;
+	if (bytes >= 1024 ** 2) return `${decimalFormat.value.format(bytes / 1024 ** 2)} ${megaUnit}`;
+	if (bytes >= 1024) return `${formatCount(language.formatLocale, Math.round(bytes / 1024))} ${kiloUnit}`;
+	return `${formatCount(language.formatLocale, bytes)} ${byteUnit}`;
 }
 
 function duration(ms: number): string {

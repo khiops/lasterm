@@ -4034,6 +4034,22 @@ fn holds_finds_a_text_in_each_form() {
     assert!(!holds(r#"{"fields":{"data":[113,1,122]}}"#, "qz"));
 }
 
+/// Copy `cmd.exe` as `program`, with its texts: an administrator's one has a word
+/// of them to put in its title, and refuses to set any without it.
+fn copy_cmd(program: &std::path::Path) {
+    let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    std::fs::copy(system.join("cmd.exe"), program).unwrap();
+    let name = program.file_name().unwrap().to_str().unwrap();
+    for language in std::fs::read_dir(&system).unwrap().flatten() {
+        let texts = language.path().join("cmd.exe.mui");
+        if texts.is_file() {
+            let beside = program.with_file_name(language.file_name());
+            std::fs::create_dir_all(&beside).unwrap();
+            std::fs::copy(&texts, beside.join(format!("{name}.mui"))).unwrap();
+        }
+    }
+}
+
 #[tokio::test]
 async fn no_content_in_the_most_detailed_log() {
     const STARTED: &str = "qzstartedqz";
@@ -4084,8 +4100,7 @@ async fn no_content_in_the_most_detailed_log() {
     std::fs::create_dir(&folder).unwrap();
     let program = folder.join(if cfg!(windows) { "shell.exe" } else { "shell" });
     if cfg!(windows) {
-        let system = std::env::var("SystemRoot").unwrap();
-        std::fs::copy(format!(r"{system}\System32\cmd.exe"), &program).unwrap();
+        copy_cmd(&program);
     } else {
         std::fs::copy("/bin/sh", &program).unwrap();
     }
@@ -4122,8 +4137,7 @@ async fn no_content_in_the_most_detailed_log() {
         frame["type"].as_str() == Some(kind) && frame.to_string().contains(marker)
     };
     if cfg!(windows) {
-        // `cmd` keeps no title a program printed once that program is over, and
-        // the console leaves out one that does not last.
+        // `cmd` keeps no title a program printed once that program is over.
         hub.quiet(&channel).await;
         hub.line(&channel, &format!("title {STARTED}")).await;
         hub.until("the title", |frame| carries(frame, "TITLE_CHANGE", STARTED))

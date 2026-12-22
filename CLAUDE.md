@@ -249,6 +249,10 @@ powershell -NoProfile -STA -File scripts\dev\ui\drag-file.ps1 -File <path> -X <c
 
 - External deps via `catalog:` in pnpm-workspace.yaml
 - Internal deps via `workspace:*`
+- An ordinary update waits until the release is 14 days old. **A security fix never waits**: take
+  the smallest compatible patched version as soon as it is published, whatever its age and that of
+  the transitive packages it needs. If pnpm refuses one as too recent, list its exact version in
+  `minimumReleaseAgeExclude`.
 
 ### Logging
 

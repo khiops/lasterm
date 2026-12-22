@@ -153,6 +153,9 @@ mod tests {
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
             .with_ansi(false)
+            .without_time()
+            .with_level(false)
+            .with_target(false)
             .with_writer(capture.clone())
             .finish();
         // Two dispatches, so no callsite caches "never" for a parallel test.
@@ -195,10 +198,7 @@ mod tests {
         ] {
             let (message, logs) = undecodable(&payload);
             assert_eq!(message, expected);
-            assert!(
-                logs.trim_end().ends_with(&format!("skipping {expected}")),
-                "the log line ends with the size: {logs}"
-            );
+            assert_eq!(logs, format!("skipping {expected}\n"));
         }
     }
 

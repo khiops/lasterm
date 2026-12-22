@@ -472,7 +472,8 @@ pub(crate) async fn handle_message(
         HubToAgent::FilesList { .. } => "FILES_LIST".to_string(),
         HubToAgent::FilesStat { .. } => "FILES_STAT".to_string(),
         HubToAgent::Stop { force } => format!("STOP force={force}"),
-        HubToAgent::Error { code, .. } => format!("ERROR {}", code),
+        // Its code and message are the sender's text (#1215).
+        HubToAgent::Error { .. } => "ERROR".to_string(),
         HubToAgent::Paste {
             channel_id,
             paste_id,
@@ -895,7 +896,6 @@ pub(crate) async fn handle_message(
                     },
                 )?;
             } else {
-                // Its code and message are the sender's text (#1215).
                 tracing::warn!("received an ERROR from the hub, ignored");
             }
         }
@@ -3531,6 +3531,45 @@ pub(crate) mod stdio_tests {
             !logs.contains(&cwd_marker),
             "working directory must not be logged"
         );
+    }
+
+    /// An ERROR's code and message are the sender's text: the log says one came,
+    /// at every level, and repeats neither (#1215).
+    #[tokio::test]
+    async fn a_received_error_is_logged_without_its_code_or_message() {
+        let capture = LogCapture(Arc::new(std::sync::Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(capture.clone())
+            .finish();
+        // As above: two dispatches, so no callsite caches "never".
+        let _parallel_dispatch = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(std::io::sink)
+                .finish(),
+        );
+        let dispatch = tracing::Dispatch::new(subscriber);
+        let _subscriber = tracing::dispatcher::set_default(&dispatch);
+
+        let answered = answers(
+            crate::protocol::HubToAgent::Error {
+                code: "lasterm-code-secret".into(),
+                message: "lasterm-message-secret".into(),
+                channel_id: None,
+            },
+            &Arc::new(Mutex::new(PtyManager::new())),
+            &Arc::new(Mutex::new(HashMap::new())),
+        )
+        .await;
+
+        assert!(answered.is_empty(), "{answered:?}");
+        let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        assert!(logs.contains("hub message received"), "{logs}");
+        assert!(logs.contains("received an ERROR from the hub"), "{logs}");
+        assert!(!logs.contains("lasterm-code-secret"), "{logs}");
+        assert!(!logs.contains("lasterm-message-secret"), "{logs}");
     }
 
     /// A terminal's directory is user content (#834): CWD_CHANGE is logged at

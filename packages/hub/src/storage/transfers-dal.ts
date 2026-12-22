@@ -259,11 +259,6 @@ export class TransfersDAL {
 		this.updateTransfer.run(state, reason, updatedAt, id);
 	}
 
-	/** Its tree, once a file of it is sent again as it changed. */
-	setSignature(id: string, signature: string): void {
-		this.db.prepare("UPDATE transfers SET signature = ? WHERE id = ?").run(signature, id);
-	}
-
 	/** Write what changed of an item: every field but its place in the tree. */
 	writeItem(transferId: string, item: TransferItemRecord): void {
 		this.updateItem.run(itemParams(transferId, item));

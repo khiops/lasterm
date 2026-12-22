@@ -28,6 +28,7 @@ import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
 import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
+import { useHostsStore } from "./hosts.js";
 import { useToastStore } from "./toast.js";
 import { type UploadTarget, useTransfersStore } from "./transfers.js";
 import { useWriteLockStore } from "./writelock.js";
@@ -573,49 +574,97 @@ describe("a quit the desktop holds for these uploads", () => {
 });
 
 describe("a re-drop after a reload", () => {
-	it("goes to the folder of the interrupted upload of the same tree, which the hub joins", async () => {
-		mocks.hubFetch.mockResolvedValue(
-			new Response(
+	type WouldJoin = { transfer_id: string; dir: string; here: boolean } | null;
+	type Asked = { channel_id: string; dir: string; items: Record<string, unknown>[] };
+
+	const fileRow = (item_id: number, rel_path: string) => ({
+		item_id,
+		rel_path,
+		kind: "file",
+		size: 3,
+		state: "interrupted",
+		acked: 1,
+	});
+	const folderRow = (item_id: number, rel_path: string) => ({
+		item_id,
+		rel_path,
+		kind: "dir",
+		size: null,
+		state: "placed",
+	});
+
+	/**
+	 * An interrupted upload to /srv/kept that this window lists after its reload, and the hub's
+	 * answers about a drop. Returns what it was asked.
+	 */
+	async function listed(
+		wouldJoin: (asked: Asked) => WouldJoin,
+		items: Record<string, unknown>[] = [folderRow(0, "docs"), fileRow(1, "docs/a.txt")],
+	): Promise<Asked[]> {
+		const asked: Asked[] = [];
+		const totals = { files: 1, bytes: 3, acked: 1, states: { interrupted: 1 } };
+		mocks.hubFetch.mockImplementation(async (url: unknown, init?: { body?: string }) => {
+			if (String(url).endsWith("/api/transfers/would-join")) {
+				const body = JSON.parse(init?.body ?? "") as Asked;
+				asked.push(body);
+				return new Response(JSON.stringify({ upload: wouldJoin(body) }));
+			}
+			return new Response(
 				JSON.stringify({
 					transfer_id: T1,
 					channel_id: C1,
 					host_id: HOST,
 					dir: "/srv/kept",
 					state: "interrupted",
-					totals: { files: 1, bytes: 3, acked: 1, states: { interrupted: 1 } },
-					items: [
-						{ item_id: 0, rel_path: "docs", kind: "dir", size: null, state: "placed" },
-						{
-							item_id: 1,
-							rel_path: "docs/a.txt",
-							kind: "file",
-							size: 3,
-							mtime: 1_700_000_000_000,
-							state: "interrupted",
-							acked: 1,
-						},
-					],
+					totals,
+					items,
 				}),
-			),
-		);
-		// This window lists it after its reload, as the hub reports it.
+			);
+		});
 		socket.hear({
 			type: "TRANSFER_PROGRESS",
 			transferId: T1,
 			channelId: C1,
 			items: [],
 			folders: [],
-			totals: { files: 1, bytes: 3, acked: 1, states: { interrupted: 1 } },
+			totals,
 		});
 		await flush();
-		expect(transfers().uploads[0]).toMatchObject({ id: T1, sender: false });
+		expect(transfers().uploads[0]).toMatchObject({ id: T1, dir: "/srv/kept", sender: false });
+		return asked;
+	}
+
+	/** As the hub finds it: joined in its own folder, under any spelling of it, else offered. */
+	const kept = ({ dir }: Asked): WouldJoin => ({
+		transfer_id: T1,
+		dir: "/srv/kept",
+		here: dir === "/srv/kept" || dir === "/srv/kept/",
+	});
+
+	function started(): Extract<ProtocolMessage, { type: "TRANSFER_START" }> {
+		const start = socket.sent.find((msg) => msg.type === "TRANSFER_START");
+		if (start?.type !== "TRANSFER_START") throw new Error("no start");
+		return start;
+	}
+
+	it("goes to the folder of the interrupted upload of the same tree, which the hub joins", async () => {
+		const asked = await listed(kept);
 		// The same folder dropped again, on a terminal now in another directory.
 		void transfers().begin(target({ dir: "/home/pi" }), [
 			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
 		]);
 		await flush();
-		const start = socket.sent.find((msg) => msg.type === "TRANSFER_START");
-		if (start?.type !== "TRANSFER_START") throw new Error("no start");
+		expect(asked).toEqual([
+			{
+				channel_id: C1,
+				dir: "/home/pi",
+				items: [
+					{ rel_path: "docs", kind: "dir" },
+					{ rel_path: "docs/a.txt", kind: "file", size: 3, mtime: 1_700_000_000_000 },
+				],
+			},
+		]);
+		const start = started();
 		expect(start.dir).toBe("/srv/kept");
 		socket.hear({
 			type: "TRANSFER_ACCEPTED",
@@ -636,94 +685,12 @@ describe("a re-drop after a reload", () => {
 		expect(transfers().uploads[0]).toMatchObject({ id: T1, sender: true });
 	});
 
-	it("names the upload it goes on with in the language of the moment", async () => {
-		const file = (item_id: number, rel_path: string) => ({
-			item_id,
-			rel_path,
-			kind: "file",
-			size: 3,
-			mtime: 1_700_000_000_000,
-			state: "interrupted",
-			acked: 1,
-		});
-		mocks.hubFetch.mockResolvedValue(
-			new Response(
-				JSON.stringify({
-					transfer_id: T1,
-					channel_id: C1,
-					host_id: HOST,
-					dir: "/srv/kept",
-					state: "interrupted",
-					totals: { files: 2, bytes: 6, acked: 2, states: { interrupted: 2 } },
-					items: [
-						{ item_id: 0, rel_path: "docs", kind: "dir", size: null, state: "placed" },
-						file(1, "docs/a.txt"),
-						{ item_id: 2, rel_path: "notes", kind: "dir", size: null, state: "placed" },
-						file(3, "notes/b.txt"),
-					],
-				}),
-			),
-		);
-		socket.hear({
-			type: "TRANSFER_PROGRESS",
-			transferId: T1,
-			channelId: C1,
-			items: [],
-			folders: [],
-			totals: { files: 2, bytes: 6, acked: 2, states: { interrupted: 2 } },
-		});
-		await flush();
-		void transfers().begin(target({ confirm: true }), [
-			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
-			rootFromDirectoryHandle(folder("notes", [["b.txt", 3]])),
-		]);
-		await flush();
-		expect(transfers().pendingJoins).toBe("2 items");
-		await useDisplayLanguageStore().choose("fr");
-		expect(transfers().pendingJoins).toBe("2 éléments");
-	});
-
-	/** An upload of `docs/a.txt` to /srv/kept, as the hub describes it to a window that reloaded. */
-	async function listed(upload: { state: string; mtime: number }): Promise<void> {
-		const totals = { files: 1, bytes: 3, acked: 1, states: { [upload.state]: 1 } };
-		mocks.hubFetch.mockResolvedValue(
-			new Response(
-				JSON.stringify({
-					transfer_id: T1,
-					channel_id: C1,
-					host_id: HOST,
-					dir: "/srv/kept",
-					state: upload.state,
-					totals,
-					items: [
-						{ item_id: 0, rel_path: "docs", kind: "dir", size: null, state: "placed" },
-						{
-							item_id: 1,
-							rel_path: "docs/a.txt",
-							kind: "file",
-							size: 3,
-							mtime: upload.mtime,
-							state: upload.state === "running" ? "sending" : upload.state,
-							acked: 1,
-						},
-					],
-				}),
-			),
-		);
-		socket.hear({
-			type: "TRANSFER_PROGRESS",
-			transferId: T1,
-			channelId: C1,
-			items: [],
-			folders: [],
-			totals,
-		});
-		await flush();
-		expect(transfers().uploads[0]).toMatchObject({ id: T1, dir: "/srv/kept" });
-	}
-
-	/** The card over the pane, for the same folder dropped on a terminal in /home/pi. */
-	async function droppedAgain(): Promise<{ says: () => string; choose: (dir: string) => void }> {
+	/** The card over the pane, for folders dropped on a terminal in /home/pi. */
+	async function droppedAgain(roots = [folder("docs", [["a.txt", 3]])]): Promise<{
+		says: () => string;
+		press: (label: string) => Promise<void>;
+		choose: (dir: string) => Promise<void>;
+	}> {
 		const root = document.createElement("div");
 		document.body.appendChild(root);
 		const app = createApp(UploadConfirm, { place: "pane", paneId: "p1" });
@@ -732,54 +699,89 @@ describe("a re-drop after a reload", () => {
 			app.unmount();
 			root.remove();
 		});
-		void transfers().begin(target({ confirm: true }), [
-			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
-		]);
+		void transfers().begin(target({ confirm: true }), roots.map(rootFromDirectoryHandle));
 		await flush();
-		const press = (label: string) => {
+		const press = async (label: string) => {
 			const button = [...root.querySelectorAll("button")].find(
 				(each) => each.textContent?.trim() === label,
 			);
 			if (button === undefined) throw new Error(`no ${label} button`);
 			button.click();
+			await flush();
 		};
 		return {
 			says: () => root.textContent ?? "",
+			press,
 			choose: async (dir: string) => {
-				press("Choose folder…");
-				await flush();
+				await press("Choose folder…");
 				const input = root.querySelector<HTMLInputElement>('input[type="text"]');
 				if (input === null) throw new Error("no folder to type");
 				input.value = dir;
 				input.dispatchEvent(new Event("input"));
-				press("Use this folder");
-				await flush();
+				await press("Use this folder");
 			},
 		};
 	}
 
 	const RESUMES = "This finishes the interrupted upload of docs/";
 
-	it("promises to finish the interrupted upload only while the drop goes to its folder", async () => {
-		await listed({ state: "interrupted", mtime: 1_700_000_000_000 });
+	it("names the upload it goes on with in the language of the moment", async () => {
+		await listed(kept, [
+			folderRow(0, "docs"),
+			fileRow(1, "docs/a.txt"),
+			folderRow(2, "notes"),
+			fileRow(3, "notes/b.txt"),
+		]);
+		const card = await droppedAgain([
+			folder("docs", [["a.txt", 3]]),
+			folder("notes", [["b.txt", 3]]),
+		]);
+		expect(card.says()).toContain("This finishes the interrupted upload of 2 items");
+		await useDisplayLanguageStore().choose("fr");
+		await flush();
+		expect(card.says()).toContain("L’envoi interrompu de 2 éléments va reprendre.");
+	});
+
+	it("promises to finish the interrupted upload only while the hub would join it where the drop goes", async () => {
+		await listed(kept);
 		const card = await droppedAgain();
 		expect(card.says()).toContain("› /srv/kept");
 		expect(card.says()).toContain(RESUMES);
 		await card.choose("/srv/other");
 		expect(card.says()).toContain("› /srv/other");
 		expect(card.says()).not.toContain(RESUMES);
-		await card.choose("/srv/kept");
+		await card.choose("/srv/kept/");
 		expect(card.says()).toContain(RESUMES);
+		// Another window takes it up while the card is open.
+		socket.hear({
+			type: "TRANSFER_STATE",
+			transferId: T1,
+			channelId: C1,
+			state: "running",
+		});
+		await flush();
+		expect(card.says()).not.toContain(RESUMES);
 	});
 
-	it.each([
-		["a file has another date, its size unchanged", "interrupted", 1_699_999_999_000],
-		["another window sends it", "running", 1_700_000_000_000],
-	])("goes to the terminal's folder, promising nothing, when %s", async (_, state, mtime) => {
-		await listed({ state, mtime });
+	it("goes to the terminal's folder, promising nothing, when the hub would join no upload", async () => {
+		await listed(() => null);
 		const card = await droppedAgain();
 		expect(card.says()).toContain("› /home/pi");
 		expect(card.says()).not.toContain("interrupted upload");
+		await card.press("Upload");
+		expect(started().dir).toBe("/home/pi");
+	});
+
+	it("asks about what it sends, without the names Windows refuses", async () => {
+		useHostsStore().hosts = [{ id: HOST, label: "AD", os: "windows" } as never];
+		const asked = await listed(kept);
+		await droppedAgain([
+			folder("docs", [
+				["a.txt", 3],
+				["aux.txt", 3],
+			]),
+		]);
+		expect(asked[0]?.items.map((item) => item.rel_path)).toEqual(["docs", "docs/a.txt"]);
 	});
 });
 

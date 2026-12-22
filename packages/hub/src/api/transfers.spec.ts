@@ -145,6 +145,16 @@ function put(
 	});
 }
 
+/** Ask which upload a drop would go on with. */
+function wouldJoin(h: Hub, payload: Record<string, unknown>) {
+	return h.server.inject({
+		method: "POST",
+		url: "/api/transfers/would-join",
+		headers: bearer,
+		payload,
+	});
+}
+
 describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 	it("wait behind [experimental] file_transfer: every message and route is refused while it is off", async () => {
 		const h = await startHub(false);
@@ -171,6 +181,9 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			headers: bearer,
 		});
 		expect(listed.statusCode).toBe(404);
+		const asked = await wouldJoin(h, { channel_id: CHANNEL, dir: h.dest, items: [] });
+		expect(asked.statusCode).toBe(404);
+		expect(asked.json().error.code).toBe("FILE_TRANSFER_DISABLED");
 		for (const type of ["TRANSFER_RESUME", "TRANSFER_DISCARD"]) {
 			send(writer.socket, { type, transferIds: [transferId] });
 			expect(
@@ -244,6 +257,26 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			headers: bearer,
 		});
 		expect(described.json()).toMatchObject({ transfer_id: transferId, from_this_device: true });
+
+		const drop = {
+			channel_id: CHANNEL,
+			dir: h.dest,
+			items: [{ rel_path: "big.bin", kind: "file", size: data.length }],
+		};
+		expect((await wouldJoin(h, drop)).json()).toEqual({
+			upload: { transfer_id: transferId, dir: h.dest, here: true },
+		});
+		const other = { ...drop, items: [{ rel_path: "big.bin", kind: "file", size: 1 }] };
+		expect((await wouldJoin(h, other)).json()).toEqual({ upload: null });
+		for (const wrong of [
+			{ ...drop, channel_id: "x" },
+			{ ...drop, dir: "" },
+			{ ...drop, items: "x" },
+		]) {
+			const refused = await wouldJoin(h, wrong);
+			expect(refused.statusCode).toBe(400);
+			expect(refused.json().error.code).toBe("VALIDATION_ERROR");
+		}
 
 		send(again.socket, { type: "TRANSFER_RESUME", transferIds: [transferId] });
 		await heard(
@@ -356,7 +389,6 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			expect.objectContaining({
 				item_id: 1,
 				rel_path: "sub/data.bin",
-				mtime: 1_700_000_000_000,
 				state: "placed",
 				acked: data.length,
 				verification: "size",

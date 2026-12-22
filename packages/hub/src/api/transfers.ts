@@ -3,8 +3,11 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { TransferRequestError, type TransferService } from "../transfers/transfer-service.js";
 import { CLIENT_ID_HEADER } from "./files.js";
 
+/** Room for the largest tree an upload can hold (`TRANSFER_MAX_ITEMS`), with ordinary paths. */
+const WOULD_JOIN_MAX_BYTES = 64 * 1024 * 1024;
+
 export interface TransferRouteDeps {
-	readonly transfers: Pick<TransferService, "receive" | "listFor" | "describe">;
+	readonly transfers: Pick<TransferService, "receive" | "listFor" | "describe" | "wouldJoin">;
 	/** `[experimental] file_transfer`, read at each request. */
 	enabled(): boolean;
 	/** The token the socket `clientId` authenticated with; undefined for no socket of this hub. */
@@ -142,6 +145,41 @@ export function registerTransferRoutes(server: FastifyInstance, deps: TransferRo
 			return reply
 				.header("Cache-Control", "no-store")
 				.send({ transfers: deps.transfers.listFor(channelId, viewer) });
+		},
+	);
+
+	server.post(
+		"/api/transfers/would-join",
+		{ bodyLimit: WOULD_JOIN_MAX_BYTES },
+		async (request, reply) => {
+			if (!deps.enabled()) return disabled(reply);
+			const { channel_id, dir, items } = (request.body ?? {}) as Record<string, unknown>;
+			if (!isValidUlid(channel_id)) {
+				return refuse(reply, 400, "VALIDATION_ERROR", "channel_id must be a terminal's id");
+			}
+			if (typeof dir !== "string" || dir === "" || dir.length > 4096) {
+				return refuse(
+					reply,
+					400,
+					"VALIDATION_ERROR",
+					"dir must be an absolute path of at most 4096 characters",
+				);
+			}
+			if (!Array.isArray(items)) {
+				return refuse(reply, 400, "VALIDATION_ERROR", "items must be a list");
+			}
+			const found = deps.transfers.wouldJoin(
+				request.authTokenId,
+				channel_id,
+				dir,
+				items.map((item: Record<string, unknown> | null) => ({ ...item, relPath: item?.rel_path })),
+			);
+			return reply.header("Cache-Control", "no-store").send({
+				upload:
+					found === null
+						? null
+						: { transfer_id: found.transferId, dir: found.dir, here: found.here },
+			});
 		},
 	);
 

@@ -173,24 +173,8 @@ export interface PendingUpload {
 	error: StartRefusal | null;
 	/** The count takes long enough to show. */
 	slow: boolean;
-}
-
-/** What tells one tree from another, of a drop or of an upload. */
-type TreeEntry = {
-	readonly relPath: string;
-	readonly kind: "file" | "dir";
-	readonly size?: number;
-	readonly mtime?: number | undefined;
-};
-
-/** A tree as text, the same whatever the order of its items. */
-function treeText(items: readonly TreeEntry[]): string {
-	return items
-		.map(({ relPath, kind, size, mtime }) =>
-			JSON.stringify(kind === "dir" ? [relPath, kind] : [relPath, kind, size ?? 0, mtime ?? null]),
-		)
-		.sort()
-		.join("\n");
+	/** The id of the upload it goes on with where it goes now; null for a new one. */
+	joins: string | null;
 }
 
 /** What the window holds of an upload: the view, and how it is kept up. */
@@ -853,7 +837,6 @@ export const useTransfersStore = defineStore("transfers", () => {
 			relPath: String(raw.rel_path ?? ""),
 			kind: raw.kind === "dir" ? "dir" : "file",
 			size: typeof raw.size === "number" ? raw.size : 0,
-			mtime: typeof raw.mtime === "number" ? raw.mtime : undefined,
 			state: String(raw.state) as TransferItemState,
 			acked: typeof raw.acked === "number" ? raw.acked : 0,
 			outcome:
@@ -1421,40 +1404,63 @@ export const useTransfersStore = defineStore("transfers", () => {
 			countedNotice(count, uploadPreflightMessages.itemOne, uploadPreflightMessages.itemOther);
 	}
 
-	/**
-	 * An upload of this tree to this host (and to `dir`, when given) that no window sends now, with
-	 * files still to place: one this window lists after a reload, which a re-drop finishes. Compared
-	 * as the hub does to join it (PROTOCOL.md § 4.19): relative paths, kinds, sizes and times.
-	 */
-	function interruptedLike(
-		hostId: string,
-		items: readonly TreeEntry[],
-		dir?: string,
-	): UploadRecord | undefined {
-		let wanted: string | null = null;
-		return records.value.find((record) => {
-			if (
-				record.state !== "interrupted" ||
-				record.sender ||
-				record.hostId !== hostId ||
-				(dir !== undefined && record.dir !== dir) ||
-				record.items.length !== items.length ||
-				!record.items.some(
-					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
-				)
-			) {
-				return false;
-			}
-			wanted ??= treeText(items);
-			return treeText(record.items) === wanted;
-		});
+	/** What is sent of a drop: without the names a Windows host refuses. */
+	function withoutProblems(p: PendingUpload): ReturnType<typeof withoutPaths> {
+		return withoutPaths(
+			p.walk?.items ?? [],
+			p.problems.map((problem) => problem.relPath),
+		);
 	}
 
-	/** The interrupted upload the pending one finishes where it goes now, by its name; null for a new one. */
+	/**
+	 * The upload a drop goes on with, as the hub says it (PROTOCOL.md § 6): the one its start would
+	 * join, or an interrupted one of the same tree to another folder. Asked only when this window
+	 * lists an upload to that host that was left unfinished.
+	 */
+	async function wouldJoin(
+		p: PendingUpload,
+	): Promise<{ transferId: string; dir: string; here: boolean } | null> {
+		const left = records.value.some(
+			(record) =>
+				!record.sender &&
+				record.hostId === p.target.hostId &&
+				record.items.some(
+					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
+				),
+		);
+		if (!left) return null;
+		try {
+			const response = await hubFetch(`${hubBaseUrl()}/api/transfers/would-join`, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${useAuthStore().token}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					channel_id: p.target.channelId,
+					dir: p.target.dir,
+					items: startItems(withoutProblems(p)).map(({ relPath, ...item }) => ({
+						rel_path: relPath,
+						...item,
+					})),
+				}),
+			});
+			if (!response.ok) return null;
+			const { upload } = (await response.json()) as {
+				upload: { transfer_id: string; dir: string; here: boolean } | null;
+			};
+			return upload && { transferId: upload.transfer_id, dir: upload.dir, here: upload.here };
+		} catch {
+			// Not known: the drop starts where it was going, and the hub joins it or not.
+			return null;
+		}
+	}
+
+	/** The upload the pending one goes on with, by its name; null for a new one. */
 	const pendingJoins = computed<string | null>(() => {
-		const p = pending.value;
-		if (p === null || p.walk === null) return null;
-		return interruptedLike(p.target.hostId, p.walk.items, p.target.dir)?.label ?? null;
+		const joins = pending.value?.joins ?? null;
+		const record = joins === null ? undefined : recordOf(joins);
+		return record === undefined || record.state === "running" ? null : record.label;
 	});
 
 	/**
@@ -1478,6 +1484,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			problems: [],
 			error: null,
 			slow: false,
+			joins: null,
 		};
 		const slowTimer = setTimeout(() => {
 			if (pending.value?.id === id) pending.value.slow = true;
@@ -1494,16 +1501,22 @@ export const useTransfersStore = defineStore("transfers", () => {
 		current.walk = walk;
 		current.counts = { ...walk.counts };
 		current.limits = limitsOf(walk);
-		// The same tree as an upload no window sends any more (a reload lost its files): it goes to
-		// that upload's folder, which the hub then joins (PROTOCOL.md § 4.19).
-		const kept = interruptedLike(target.hostId, walk.items);
-		if (kept !== undefined) {
-			current.target = { ...current.target, dir: kept.dir, origin: "folder" };
-		}
-		current.problems =
+		const nameProblems = () =>
 			hostOsOf(target.hostId) === "windows"
 				? windowsNameProblems(current.target.dir, walk.items, language)
 				: [];
+		current.problems = nameProblems();
+		// The same tree as an upload no window sends any more (a reload lost its files): it goes to
+		// that upload's folder, which the hub then joins (PROTOCOL.md § 4.19).
+		const kept = await wouldJoin(current);
+		if (pending.value?.id !== id) return;
+		if (kept !== null) {
+			if (!kept.here) {
+				current.target = { ...current.target, dir: kept.dir, origin: "folder" };
+				current.problems = nameProblems();
+			}
+			current.joins = kept.transferId;
+		}
 		current.phase = "ready";
 		if (!pendingShown.value) await confirmPending();
 	}
@@ -1523,6 +1536,12 @@ export const useTransfersStore = defineStore("transfers", () => {
 		if (p.walk !== null && hostOsOf(p.target.hostId) === "windows")
 			p.problems = windowsNameProblems(p.target.dir, p.walk.items, language);
 		p.error = null;
+		p.joins = null;
+		const asked = p.target.dir;
+		void wouldJoin(p).then((kept) => {
+			const now = pending.value;
+			if (now?.id === p.id && now.target.dir === asked && kept?.here) now.joins = kept.transferId;
+		});
 	}
 
 	/**
@@ -1535,10 +1554,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		const p = pending.value;
 		if (p === null || p.walk === null || p.limits.refuse || p.phase === "starting") return;
 		if (p.problems.length > 0 && options.skipProblems !== true) return;
-		const items = withoutPaths(
-			p.walk.items,
-			p.problems.map((problem) => problem.relPath),
-		);
+		const items = withoutProblems(p);
 		if (countWalked(items).files + countWalked(items).folders === 0) {
 			cancelPending();
 			return;

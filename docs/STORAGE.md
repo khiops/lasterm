@@ -333,7 +333,7 @@ CREATE TABLE transfers (
   state       TEXT NOT NULL,           -- 'running' | 'interrupted' | 'done' | 'discarded'
   on_conflict TEXT NOT NULL,           -- 'ask' | 'replace' | 'keep_both' | 'skip'
   verify      INTEGER NOT NULL DEFAULT 0,  -- SHA-256 over SSH commands (transfer_verify)
-  signature   TEXT NOT NULL,           -- the tree's, for a drop that joins it
+  signature   TEXT NOT NULL,           -- the tree's, as it was dropped
   reason      TEXT,                    -- why the last resume did not reach the host
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL            -- the last change of its state or reason
@@ -381,8 +381,8 @@ CREATE INDEX idx_transfer_items_state ON transfer_items(transfer_id, state);
   deleted then: nothing of it is left to resume.
 - **A file's `size` and `mtime`** change once, when a resume sends a file that changed since on
   the sending device again from its first byte, as it is now (PROTOCOL.md § 4.19, #837); every
-  other column but the item's place in its tree changes with its state. `signature` follows them:
-  the tree as a drop has to be to join the upload.
+  other column but the item's place in its tree changes with its state. `signature` keeps the tree
+  as it was dropped; a hub that restarts compares a new drop with the files' rows, not with it.
 - **Gone** when every file is placed or skipped (10 minutes after, with the upload in memory), when
   it is discarded and its temporaries removed, and with its host.
 - **`discarded`** marks a record whose temporaries wait for the next connection to its host:

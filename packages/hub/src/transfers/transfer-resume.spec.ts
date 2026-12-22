@@ -32,6 +32,7 @@ import {
 	CHANNEL,
 	HOST,
 	itemOf,
+	READER,
 	received,
 	type Service,
 	sendFile,
@@ -555,31 +556,62 @@ describe("what the resuming window found of its files (#837)", () => {
 		cleanups.push(() => dbs.close());
 		addHost(dbs, kind);
 		const before = keptOn(h, kind, dbs);
-		const transferId = await leftUpload(before, h);
-		const now = content("changed", 150_000);
+		const was = content("x", 200_000);
+		const other = content("other");
+		const { transferId } = await startUpload(before, h.dir, [
+			dir("d"),
+			file("d/other.txt", other),
+			file("d/x.bin", was),
+		]);
+		await sendFile(before, transferId, "d/other.txt", other);
+		await sendPart(before, transferId, "d/x.bin", was, 100_000);
+		before.service.clientGone(WRITER.clientId);
+
+		const now = content("changed", 200_000);
+		const { item_id: itemId } = itemOf(before, transferId, "d/x.bin");
 		await before.service.resume(AGAIN, {
 			type: "TRANSFER_RESUME",
 			transferIds: [transferId],
-			files: [
-				{ transferId, itemId: 0, action: "restart", size: now.length, mtime: MTIME + 60_000 },
-			],
+			files: [{ transferId, itemId, action: "restart", size: now.length, mtime: MTIME + 60_000 }],
 		});
-		await waitState(before, transferId, "x.bin", "sending");
+		await waitState(before, transferId, "d/x.bin", "sending");
+		await before.service.receive(AGAIN, transferId, itemId, 0, now.subarray(0, 50_000));
+		const oldTree = [dir("d"), file("d/other.txt", other), file("d/x.bin", was)];
+		const tree = [
+			{ ...file("d/x.bin", now), mtime: MTIME + 60_000 },
+			dir("d"),
+			file("d/other.txt", other),
+		];
+		const found = (s: Service, items: TransferStartItem[], to = h.dir, tokenId = WRITER.tokenId) =>
+			s.service.wouldJoin(tokenId, CHANNEL, to, items);
+		// A window sends it.
+		expect(found(before, tree)).toBeNull();
 		before.service.clientGone(AGAIN.clientId);
-		await waitState(before, transferId, "x.bin", "interrupted");
-		await before.service.shutdown();
 
-		const after = keptOn(h, kind, dbs);
-		after.service.restore();
-		expect(after.service.describe(transferId)?.items).toMatchObject([
-			{ rel_path: "x.bin", size: 150_000, mtime: MTIME + 60_000 },
-		]);
-		const old = await startUpload(after, h.dir, [file("x.bin", content("x", 200_000))]);
-		expect(old.accepted).toMatchObject({ joined: false });
-		const same = await startUpload(after, h.dir, [
-			{ ...file("x.bin", now), mtime: MTIME + 60_000 },
-		]);
-		expect(same).toMatchObject({ transferId, accepted: { joined: true } });
+		const after = () => {
+			const s = keptOn(h, kind, dbs);
+			s.service.restore();
+			return s;
+		};
+		for (const service of [() => before, after]) {
+			const s = service();
+			expect(found(s, tree)).toEqual({ transferId, dir: h.dir, here: true });
+			// The same folder, spelled another way.
+			expect(found(s, tree, `${h.dir}/`)).toEqual({ transferId, dir: h.dir, here: true });
+			expect(found(s, tree, h.at("d"))).toEqual({ transferId, dir: h.dir, here: false });
+			expect(found(s, oldTree)).toBeNull();
+			// Another device could not send its bytes.
+			expect(found(s, tree, h.dir, READER.tokenId)).toBeNull();
+			if (s === before) {
+				s.service.shutdown();
+				continue;
+			}
+			const same = await startUpload(s, h.dir, tree, "ask", AGAIN);
+			expect(same).toMatchObject({ transferId, accepted: { joined: true } });
+			await sendFile(s, transferId, "d/x.bin", now, 64 * 1024, AGAIN);
+			await waitState(s, transferId, "d/x.bin", "placed");
+			expect(readFileSync(h.local(h.at("d", "x.bin")))).toEqual(now);
+		}
 	});
 
 	it("refuses files that are not as the protocol says, and resumes nothing", async () => {

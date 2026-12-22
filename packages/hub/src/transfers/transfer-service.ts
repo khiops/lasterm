@@ -276,8 +276,8 @@ interface Upload {
 	stale: boolean;
 	/** Whether meta.db has its rows. */
 	stored: boolean;
-	/** Its state, reason and signature as meta.db last had them. */
-	recorded: { state: TransferUploadState; reason: string | null; signature: string } | null;
+	/** Its state and reason as meta.db last had them. */
+	recorded: { state: TransferUploadState; reason: string | null } | null;
 	/** Its state and reason as TRANSFER_STATE last said them. */
 	said: { state: TransferUploadState; reason: string | null } | null;
 }
@@ -552,7 +552,7 @@ export class TransferService {
 				return refuse(tree.code, tree.message, tree.names ? { names: tree.names } : {});
 			}
 
-			const kept = this.joinable(hostId, dir, tree.signature);
+			const kept = this.joinable(hostId, dir, tree.signature, requester.tokenId);
 			if (kept !== null) {
 				backend.release();
 				backend = null;
@@ -1064,7 +1064,6 @@ export class TransferService {
 				rel_path: item.relPath,
 				kind: item.kind,
 				size: item.kind === "file" ? item.size : null,
-				...(item.mtime !== null ? { mtime: item.mtime } : {}),
 				state: item.state,
 				...(item.kind === "file" ? { acked: item.acked } : {}),
 				...(item.outcome !== null ? { outcome: item.outcome } : {}),
@@ -1343,21 +1342,61 @@ export class TransferService {
 	}
 
 	/** An upload of the same tree to the same folder that no window sends any more. */
-	private joinable(hostId: string, dir: string, signature: string): Upload | null {
-		for (const upload of this.uploads.values()) {
-			if (
+	private joinable(
+		hostId: string,
+		dir: string,
+		signature: string,
+		tokenId: string | null,
+	): Upload | null {
+		return (
+			this.leftUploads(hostId, signature, tokenId).find((upload) => upload.dir === dir) ?? null
+		);
+	}
+
+	/** The uploads of a tree to a host that this device's windows left with files still to send. */
+	private leftUploads(hostId: string, signature: string, tokenId: string | null): Upload[] {
+		return [...this.uploads.values()].filter(
+			(upload) =>
 				upload.source === null &&
 				upload.hostId === hostId &&
-				upload.dir === dir &&
+				// Its bytes are taken from its own device alone (`receive`).
+				upload.tokenId === tokenId &&
 				upload.signature === signature &&
 				upload.items.some(
 					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
-				)
-			) {
-				return upload;
-			}
+				),
+		);
+	}
+
+	/**
+	 * What a drop would go on with, before it starts: the upload a TRANSFER_START of `items` to
+	 * `dir` joins (`here`), or else an interrupted one of the same tree to another folder of the
+	 * terminal's host. Nothing changes.
+	 */
+	wouldJoin(
+		tokenId: string | null,
+		channelId: string,
+		dir: string,
+		items: unknown,
+	): { transferId: string; dir: string; here: boolean } | null {
+		let hostId: string;
+		try {
+			hostId = this.deps.files.channelHost(channelId).hostId;
+		} catch (error) {
+			if (error instanceof ChannelNotFound) return null;
+			throw error;
 		}
-		return null;
+		// Only its signature is read, which no host's rules on names change.
+		const tree = buildUploadTree(items, "posix", "/");
+		if (!tree.ok) return null;
+		const left = this.leftUploads(hostId, tree.signature, tokenId);
+		const here = left.find((upload) => {
+			const asked = normaliseHostPath(dir, upload.style);
+			return asked.ok && asked.path === upload.dir;
+		});
+		const found = here ?? left.find((upload) => this.uploadState(upload) === "interrupted");
+		if (found === undefined) return null;
+		return { transferId: found.id, dir: found.dir, here: found === here };
 	}
 
 	/**
@@ -2194,19 +2233,12 @@ export class TransferService {
 						item.persistedAcked = item.acked;
 						this.unsavedAcks.get(upload.id)?.delete(itemId);
 					}
-					const now = {
-						state: this.uploadState(upload),
-						reason: upload.reason,
-						signature: upload.signature,
-					};
-					if (upload.recorded?.signature !== now.signature) {
-						store.setSignature(upload.id, now.signature);
-					}
+					const now = { state: this.uploadState(upload), reason: upload.reason };
 					if (!sameState(upload.recorded, now)) {
 						store.setState(upload.id, now.state, now.reason, iso);
+						upload.recorded = now;
 						upload.changedAt = at;
 					}
-					upload.recorded = now;
 				}
 			});
 		} catch {
@@ -2245,7 +2277,7 @@ export class TransferService {
 			return;
 		}
 		upload.stored = true;
-		upload.recorded = { state, reason: null, signature: upload.signature };
+		upload.recorded = { state, reason: null };
 		for (const item of upload.items) item.persistedAcked = item.acked;
 	}
 
@@ -2381,7 +2413,8 @@ export class TransferService {
 					: "ask",
 				verify: record.verify,
 				tokenId: record.tokenId,
-				signature: record.signature,
+				// Of its rows as they are: a file sent again as it changed changed them since the drop.
+				signature: treeSignature(items),
 				order,
 				createdAt: record.createdAt,
 			},
@@ -2398,7 +2431,6 @@ export class TransferService {
 		upload.recorded = {
 			state: record.state as TransferUploadState,
 			reason: record.reason,
-			signature: record.signature,
 		};
 		upload.said = { state: "interrupted", reason: upload.reason };
 		if (this.isSettled(upload)) {
@@ -2459,7 +2491,9 @@ export class TransferService {
 			const backend = await this.backendOf(upload);
 			for (const file of files) this.changedFile(upload, backend, file);
 			// The same drop again joins it as it is now.
-			if (files.length > 0) upload.signature = treeSignature(upload.items);
+			if (files.some((file) => file.action === "restart")) {
+				upload.signature = treeSignature(upload.items);
+			}
 			const kept = upload.items.filter(
 				(item) =>
 					item.kind === "file" &&

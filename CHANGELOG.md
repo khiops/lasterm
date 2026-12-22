@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.2](https://github.com/khiops/lasterm/compare/v0.29.1...v0.29.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** open several terminals with the Store PowerShell 7 ([#1348](https://github.com/khiops/lasterm/issues/1348)) ([1dd0808](https://github.com/khiops/lasterm/commit/1dd08080abcc270144a26ea4e43e40e39e6b6251)), closes [#1325](https://github.com/khiops/lasterm/issues/1325)
+
+
+### Documentation
+
+* replace the MVP plan with the current roadmap ([#1341](https://github.com/khiops/lasterm/issues/1341)) ([7e1a334](https://github.com/khiops/lasterm/commit/7e1a334073a4c258b49e204e00f2ec39bea1df89))
+
 ## [0.29.1](https://github.com/khiops/lasterm/compare/v0.29.0...v0.29.1) (2026-12-22)
 
 

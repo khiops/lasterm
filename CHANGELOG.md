@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.29.1](https://github.com/khiops/lasterm/compare/v0.29.0...v0.29.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** record both Windows terminal launch attempts ([#1327](https://github.com/khiops/lasterm/issues/1327)) ([9eeb912](https://github.com/khiops/lasterm/commit/9eeb91215ce1601e828eaf74d175c413b6ab65fa))
+* **deps:** update npm packages with open advisories ([#1335](https://github.com/khiops/lasterm/issues/1335)) ([478d82d](https://github.com/khiops/lasterm/commit/478d82dbe91ca357fed7c64e38bc7c9325ddf06b))
+* keep frame contents, refused addresses and elevation commands out of the logs ([#1338](https://github.com/khiops/lasterm/issues/1338)) ([20d9056](https://github.com/khiops/lasterm/commit/20d90564fc100a9552be93215bb4981328e4ea03))
+
+
+### Tests
+
+* **web:** wait for Settings update dialog readiness ([#1323](https://github.com/khiops/lasterm/issues/1323)) ([778b347](https://github.com/khiops/lasterm/commit/778b3472ff9cc59368de7cc5994671b8cb061068)), closes [#1321](https://github.com/khiops/lasterm/issues/1321)
+
+
+### Documentation
+
+* **store:** publish the listing and its notes in the seven display languages ([#1334](https://github.com/khiops/lasterm/issues/1334)) ([ee9c5a8](https://github.com/khiops/lasterm/commit/ee9c5a821b8c0691b72674054f472568c1331618))
+* troubleshoot Microsoft Store PowerShell launch failures ([#1326](https://github.com/khiops/lasterm/issues/1326)) ([b2750a4](https://github.com/khiops/lasterm/commit/b2750a40fb3e5206c9ad74012b08f3b3b0ff0731))
+
 ## [0.29.0](https://github.com/khiops/lasterm/compare/v0.28.0...v0.29.0) (2026-12-11)
 
 

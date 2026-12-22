@@ -1754,7 +1754,7 @@ lasterm/
 │   ├── STORAGE.md
 │   ├── SECURITY.md
 │   ├── CONFIG_REFERENCE.md
-│   ├── MVP_ROADMAP.md
+│   ├── ROADMAP.md
 │   ├── decisions.md
 │   └── IDEATION_BRIEF.md
 ├── crates/

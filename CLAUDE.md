@@ -15,7 +15,7 @@ Sessions survive client disconnects and device switches; local sessions also sur
 | `docs/PROTOCOL.md` | MessagePack framing, all message types, REST API schemas | When touching protocol/API |
 | `docs/STORAGE.md` | SQLite schemas, chunking, GC, migrations | When touching DB/storage |
 | `docs/SECURITY.md` | Threat model, auth, SSH security, input validation | When touching auth/SSH/validation |
-| `docs/MVP_ROADMAP.md` | 6 milestones, ~30 blocks, exit criteria, dependencies | For implementation planning |
+| `docs/ROADMAP.md` | What comes next, in order, with its issues | When choosing or planning work |
 | `docs/IDEATION_BRIEF.md` | Original ideation with rationale for all decisions | When questioning "why" |
 
 ## Stack

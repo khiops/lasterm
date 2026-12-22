@@ -552,7 +552,7 @@ struct Core {
     counts: HashMap<CountKey, Count>,
     /// When each kind of line about a terminal was last written, kept until its
     /// delay is over, through an off and on again.
-    told: HashMap<(Kind, String), Duration>,
+    told: HashMap<(&'static str, String), Duration>,
     /// Lines for the queue.
     lines: Vec<Line>,
     /// Recording ended: the file is to be closed after these lines.
@@ -562,9 +562,6 @@ struct Core {
     /// It has still to say so.
     loss_to_say: bool,
 }
-
-/// A kind of line about a terminal, and the code it carries, if any.
-type Kind = (&'static str, &'static str);
 
 /// Of the refusals of what someone types.
 pub(crate) const TYPING: &str = "typing";
@@ -685,7 +682,7 @@ impl Core {
         &mut self,
         now: Moment,
         level: Level,
-        what: Kind,
+        what: &'static str,
         channel: &str,
         message: &'static str,
         fields: Fields,
@@ -720,7 +717,7 @@ impl Core {
                 return self.tell(
                     now,
                     Level::Debug,
-                    (name, ""),
+                    name,
                     channel,
                     way.message(),
                     vec![("type", name.into())],
@@ -729,12 +726,7 @@ impl Core {
             // One answers each INPUT, or each RESIZE, of a terminal that is gone.
             Shown::Listed if message.refusal_of.is_some() => {
                 let refused = message.refusal_of.unwrap_or(OTHER);
-                return self.refused(
-                    now,
-                    (refused, code.unwrap_or(OTHER)),
-                    channel,
-                    way.message(),
-                );
+                return self.refused(now, refused, code.unwrap_or(OTHER), channel, way.message());
             }
             Shown::Counted | Shown::CountedForConnection => {
                 let channel = (shown == Shown::Counted).then(|| channel.to_owned());
@@ -776,15 +768,22 @@ impl Core {
     }
 
     /// What a terminal did not take, and the ERROR that says so: one kind of
-    /// line per code.
-    fn refused(&mut self, now: Moment, what: Kind, channel: &str, message: &'static str) {
+    /// line, whatever the code.
+    fn refused(
+        &mut self,
+        now: Moment,
+        what: &'static str,
+        code: &'static str,
+        channel: &str,
+        message: &'static str,
+    ) {
         self.tell(
             now,
             Level::Debug,
             what,
             channel,
             message,
-            vec![("type", "ERROR".into()), ("code", what.1.into())],
+            vec![("type", "ERROR".into()), ("code", code.into())],
         );
     }
 
@@ -990,7 +989,7 @@ pub(crate) fn sending<E>(
 pub(crate) fn input_refused(channel_id: &str) {
     if let Some(detail) = recording() {
         detail.with(|core, now| {
-            core.refused(now, (TYPING, "INPUT_DROPPED"), channel_id, "input refused");
+            core.refused(now, TYPING, "INPUT_DROPPED", channel_id, "input refused");
         });
     }
 }
@@ -1004,7 +1003,7 @@ pub(crate) fn tell(
     fields: Fields,
 ) {
     if let Some(detail) = recording() {
-        detail.with(|core, now| core.tell(now, level, (what, ""), channel_id, message, fields));
+        detail.with(|core, now| core.tell(now, level, what, channel_id, message, fields));
     }
 }
 
@@ -1152,13 +1151,15 @@ impl Detail {
                 core.line(now, Level::Trace, "detailed logging request taken", fields);
             }
         });
-        self.start();
+        if !matches!(wish, LogDetail::Off {}) {
+            self.start();
+        }
         self.due.notify_one();
         tracing::trace!(connection_id = connection.id, ?wish, "LOG_DETAIL read");
     }
 
-    /// Start the writer and the clock, at the first wish: a hub that never asks
-    /// costs neither.
+    /// Start the writer and the clock, at the first wish: a hub that never asks,
+    /// or only says `off`, costs neither.
     fn start(self: &Arc<Self>) {
         let Some(sink) = lock(&self.sink).take() else {
             return;
@@ -1561,6 +1562,7 @@ mod tests {
         core.step(at(2.0, 0), |core, now| core.wish(&hub("a"), debug(3), now));
         core.settle(at(4.9, 0));
         assert_eq!(core.level(), Some(Level::Debug));
+        assert_eq!(core.next_due(), Some(Duration::from_secs(5)));
         core.step(at(4.9, 0), |core, now| {
             core.wish(&hub("a"), debug(1), now);
         });
@@ -1571,6 +1573,21 @@ mod tests {
     /// Between debug and trace, a count goes on to its own 10 seconds.
     #[test]
     fn a_level_change_leaves_the_counts_alone() {
+        // By an off of the most detailed wish.
+        let mut core = recording_for(86_400);
+        let lines = core.step(at(1.0, 0), |core, now| {
+            core.wish(&hub("b"), trace(60), now);
+            core.message(Way::Sent, 1, output(5), now);
+            core.wish(&hub("b"), LogDetail::Off {}, now);
+            core.message(Way::Sent, 1, output(5), now);
+        });
+        assert_eq!(lines, [""; 0]);
+        assert_eq!(
+            core.step(at(11.0, 0), |_, _| ()),
+            ["11 messages sent OUTPUT 2 10"]
+        );
+
+        // By the end of one.
         let mut core = recording_for(86_400);
         core.step(at(1.0, 0), |core, now| {
             core.message(Way::Sent, 1, output(5), now);
@@ -1615,6 +1632,28 @@ mod tests {
             core.step(at(11.0, 0), type_a_key),
             ["11 message received INPUT"]
         );
+    }
+
+    /// A terminal that takes no more input, then is gone, while keys for it are
+    /// still on their way.
+    #[test]
+    fn refused_typing_is_told_once_whatever_refuses_it() {
+        let mut core = recording_for(60);
+        let lines = core.step(at(1.0, 0), |core, now| {
+            core.refused(now, TYPING, "INPUT_DROPPED", TERMINAL, "input refused");
+            core.refused(now, TYPING, "CHANNEL_NOT_FOUND", TERMINAL, "message sent");
+        });
+        assert_eq!(lines, ["1 input refused ERROR"]);
+    }
+
+    #[test]
+    fn an_off_alone_starts_no_thread() {
+        let detail = Detail::new(Box::new(|| at(1.0, 0)), Box::new(NoFolder));
+        let (owner, connection) = (hub("a"), ConnectionRef::stdio());
+        detail.wish(&owner, &connection, LogDetail::Off {});
+        assert!(lock(&detail.sink).is_some());
+        detail.wish(&owner, &connection, debug(60));
+        assert!(lock(&detail.sink).is_none());
     }
 
     /// The end of one terminal writes its counts, and no other's.

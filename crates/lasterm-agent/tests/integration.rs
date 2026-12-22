@@ -2870,11 +2870,34 @@ impl Hub {
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "timed out waiting for {what}; got {:?}",
-                self.types()
+                "timed out waiting for {what}; got {:?}, titles {:?}, printed {:?}",
+                self.types(),
+                self.titles(),
+                self.all_printed(),
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let frames = self.frames.lock().unwrap();
+        let titles = frames
+            .iter()
+            .filter(|frame| frame["type"].as_str() == Some("TITLE_CHANGE"));
+        titles.map(|frame| frame["title"].to_string()).collect()
+    }
+
+    /// The end of what every terminal printed.
+    fn all_printed(&self) -> String {
+        let frames = self.frames.lock().unwrap();
+        let data: Vec<u8> = frames
+            .iter()
+            .filter(|frame| frame["type"].as_str() == Some("OUTPUT"))
+            .filter_map(|frame| frame["data"].as_slice())
+            .flatten()
+            .copied()
+            .collect();
+        String::from_utf8_lossy(&data[data.len().saturating_sub(3_000)..]).into_owned()
     }
 
     fn types(&self) -> Vec<String> {
@@ -3632,7 +3655,9 @@ async fn an_open_output_count_is_written_at_every_end() {
     let first = (all.0 - unrecorded.0, all.1 - unrecorded.1);
     assert!(first.0 > 0);
     hub.off().await;
+    let asked = tokio::time::Instant::now();
     output_counted(&fixture, &channel, first).await;
+    assert!(asked.elapsed() < Duration::from_secs(5), "not at the off");
 
     // Not recorded, so not in what comes after either.
     hub.line(&channel, recall).await;
@@ -3796,6 +3821,8 @@ async fn typing_leaves_one_line() {
         }
         for line in found {
             // Nothing but which terminal and which type.
+            let known = ["message received", "message sent", "input refused"];
+            assert!(known.contains(&line.message()), "{line:?}");
             let mut expected = serde_json::json!({
                 "message": line.message(), "channel_id": channel, "type": kind,
             });
@@ -4222,6 +4249,11 @@ async fn no_content_in_the_most_detailed_log() {
         .filter(|line| line.message() == "terminal not started");
     let codes: Vec<&serde_json::Value> = failed.map(|line| &line.0["fields"]["code"]).collect();
     assert_eq!(codes.len(), 2, "{codes:?}");
+    for kind in ["SPAWN", "SPAWN_ERR"] {
+        let of_kind = lines.iter().filter(|line| line.kind() == kind);
+        let expected = if kind == "SPAWN" { 3 } else { 2 };
+        assert_eq!(of_kind.count(), expected, "{kind}");
+    }
 
     let logs = lines.iter().filter(|line| line.kind() == "LOG");
     let sent = hub.types().iter().filter(|kind| *kind == "LOG").count();

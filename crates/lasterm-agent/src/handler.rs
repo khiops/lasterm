@@ -1990,13 +1990,7 @@ fn answer_snapshot(
         // longer has.
         Err(e) => {
             tracing::warn!(channel_id = %channel_id, error = %e, "snapshot reply not encoded");
-            detail::tell(
-                detail::Level::Warn,
-                "snapshot reply not encoded",
-                channel_id,
-                "snapshot reply not encoded",
-                Vec::new(),
-            );
+            snapshot_not_given(channel_id, "not encoded");
             // Unless destroyed while it rendered (#1121).
             if !channel_events.silenced() {
                 let _ = request.taken.send(());
@@ -2062,7 +2056,7 @@ fn refuse(tx: &FrameSender, of: &'static str, error: &AgentToHub) -> std::io::Re
 fn snapshot_not_given(channel_id: &str, reason: &'static str) {
     detail::tell(
         detail::Level::Warn,
-        reason,
+        "snapshot not given",
         channel_id,
         "snapshot not given",
         vec![("reason", reason.into())],

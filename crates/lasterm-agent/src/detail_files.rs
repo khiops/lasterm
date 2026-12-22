@@ -600,7 +600,8 @@ mod tests {
         }
         let kept = |name: &str| std::fs::metadata(dir.0.join(name)).unwrap().len();
         assert_eq!(kept(hub), 48_000_000);
-        assert_eq!(kept("agent-daemon.2026-12-22.jsonl"), 5_000);
+        let usual = std::fs::read(dir.0.join("agent-daemon.2026-12-22.jsonl")).unwrap();
+        assert_eq!(usual, vec![b'o'; 5_000]);
     }
 
     #[test]

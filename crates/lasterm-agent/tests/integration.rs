@@ -3284,6 +3284,34 @@ async fn log_detail_on_stdio_writes_files_not_stderr() {
     fixture.remove();
 }
 
+/// An agent that ends writes what it still had to: the counts under way too.
+#[tokio::test]
+async fn an_agent_that_ends_writes_its_last_lines() {
+    let fixture = StopFixture::new("detail-last-lines");
+    let agent = fixture
+        .agent("--stdio")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn the agent on stdio");
+    let mut hub = Hub::over(agent);
+    hub.wish("debug", 60_000).await;
+    let channel = hub.terminal().await;
+    hub.quiet(&channel).await;
+    let received = hub.output(&channel);
+    assert!(received.0 > 0);
+    hub.leave().await;
+    let lines = fixture.detail();
+    assert!(lines
+        .iter()
+        .any(|line| line.message() == "terminal shutdown complete"));
+    let counted = counted_output(&lines, &channel);
+    assert!(counted >= received, "{counted:?} of {received:?}");
+    fixture.remove();
+}
+
 /// A command that prints about once a second until its terminal ends.
 fn print_all_along() -> &'static str {
     if cfg!(windows) {
@@ -3626,6 +3654,20 @@ async fn an_open_output_count_is_written_at_every_end() {
         (second.0 + handed.0, second.1 + handed.1),
     )
     .await;
+    // Each count is of the connection it was given to.
+    let lines = fixture.detail();
+    let mut connections: Vec<u64> = lines
+        .iter()
+        .filter(|line| line.is_count("OUTPUT", &channel))
+        .map(|line| line.number("connection"))
+        .collect();
+    connections.dedup();
+    let next = lines
+        .iter()
+        .rfind(|line| line.kind() == "AUTH")
+        .unwrap()
+        .number("connection");
+    assert_eq!(connections, [closed.number("connection"), next]);
     fixture.end(daemon).await;
 }
 

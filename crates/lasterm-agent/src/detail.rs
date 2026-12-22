@@ -1531,6 +1531,81 @@ mod tests {
         );
     }
 
+    /// The end of one terminal writes its counts, and no other's.
+    #[test]
+    fn a_terminal_that_ends_writes_its_own_counts() {
+        const OTHER_TERMINAL: &str = "01KXAMPE00000000000000NEXT";
+        let mut core = recording_for(60);
+        let lines = core.step(at(1.0, 0), |core, now| {
+            core.message(Way::Sent, 1, output(5), now);
+            let mut other = output(7);
+            other.channel_id = Some(OTHER_TERMINAL.into());
+            core.message(Way::Sent, 1, other, now);
+            let listed = HubToAgent::Destroy {
+                channel_id: TERMINAL.into(),
+            };
+            core.message(Way::Received, 1, Message::read(&listed), now);
+        });
+        assert_eq!(lines, ["1 message received DESTROY"]);
+        let exit = encode_frame(&AgentToHub::ChannelExit {
+            channel_id: TERMINAL.into(),
+            exit_code: 0,
+            signal: None,
+            screen: None,
+        })
+        .unwrap();
+        let lines = core.step(at(2.0, 0), |core, now| {
+            core.message(Way::Sent, 1, Message::given(&exit), now);
+        });
+        assert_eq!(
+            lines,
+            ["2 message sent CHANNEL_EXIT", "2 messages sent OUTPUT 1 5"]
+        );
+    }
+
+    #[test]
+    fn only_a_ulid_is_shown_as_an_id() {
+        for shown in [TERMINAL, "01kxampe00000000000000term"] {
+            assert_eq!(known_id(shown), shown);
+        }
+        for hidden in [
+            "",
+            "01KXAMPE00000000000000TER",
+            "01KXAMPE00000000000000TERMS",
+            "81KXAMPE00000000000000TERM",
+            "01KXAMPE00000000000000TERU",
+            "01KXAMPE00000000000000-ERM",
+        ] {
+            assert_eq!(known_id(hidden), "other", "{hidden}");
+        }
+    }
+
+    /// What waits for a disk is bounded, and gives its room back once written.
+    #[test]
+    fn lines_past_the_queue_are_lost_and_it_is_said_once() {
+        // No writer: a disk that takes nothing.
+        let detail = Detail::new(Box::new(|| at(1.0, 0)), Box::new(NoFolder));
+        detail.with(|core, now| core.wish(&hub("a"), debug(60), now));
+        let waiting = || lock(&detail.queue.waiting).bytes;
+        let mut before = 0;
+        while waiting() > before {
+            assert!(!lock(&detail.core).loss_said);
+            before = waiting();
+            assert!(before <= 1_048_576, "{before}");
+            detail.note(Level::Debug, "filling", Vec::new());
+        }
+        assert!((1_048_376..=1_048_576).contains(&before), "{before}");
+        assert!(lock(&detail.core).loss_said);
+
+        for _ in 0..10 {
+            assert!(matches!(detail.queue.take(), Item::Line(_)));
+        }
+        assert!(waiting() < before);
+        let room = waiting();
+        detail.note(Level::Debug, "room again", Vec::new());
+        assert!(waiting() > room);
+    }
+
     /// Whichever system's separators a path has, whatever system this is.
     #[test]
     fn hello_shows_the_file_names_of_its_shells() {

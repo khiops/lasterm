@@ -611,6 +611,27 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_named_for_the_moment_it_starts() {
+        let dir = TestDir::new("named");
+        let pid = std::process::id();
+        let mut files = dir.files();
+        for number in 0..11 {
+            files.write_line(&line(number)).unwrap();
+        }
+        // The second starts in the same millisecond, and is later all the same.
+        let day = &crate::handler::iso(SystemTime::UNIX_EPOCH + Duration::from_secs(NOON))[..10];
+        let day = day.replace('-', "");
+        assert_eq!(
+            dir.names(),
+            [
+                format!("agent-detail.{day}T120000000Z.{pid}.1.jsonl"),
+                format!("agent-detail.{day}T120000001Z.{pid}.2.jsonl"),
+                "agent-detail.lock".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
     fn a_clock_set_back_does_not_make_the_newest_lines_the_oldest() {
         let dir = TestDir::new("clock");
         let clock = Arc::new(AtomicU64::new(NOON));

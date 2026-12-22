@@ -3553,23 +3553,41 @@ pub(crate) mod stdio_tests {
         let dispatch = tracing::Dispatch::new(subscriber);
         let _subscriber = tracing::dispatcher::set_default(&dispatch);
 
-        let answered = answers(
-            crate::protocol::HubToAgent::Error {
-                code: "lasterm-code-secret".into(),
-                message: "lasterm-message-secret".into(),
-                channel_id: None,
-            },
-            &Arc::new(Mutex::new(PtyManager::new())),
-            &Arc::new(Mutex::new(HashMap::new())),
-        )
-        .await;
+        // The last one is what the frame reader makes of a frame it cannot
+        // decode: the only one answered, and not warned about a second time.
+        for (code, channel_id, answers_sent) in [
+            ("lasterm-code-secret", None, 0),
+            ("lasterm-code-secret", Some("ch-1"), 0),
+            ("INVALID_MESSAGE", None, 1),
+        ] {
+            capture.0.lock().unwrap().clear();
+            let answered = answers(
+                crate::protocol::HubToAgent::Error {
+                    code: code.into(),
+                    message: "lasterm-message-secret".into(),
+                    channel_id: channel_id.map(Into::into),
+                },
+                &Arc::new(Mutex::new(PtyManager::new())),
+                &Arc::new(Mutex::new(HashMap::new())),
+            )
+            .await;
 
-        assert!(answered.is_empty(), "{answered:?}");
-        let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-        assert!(logs.contains("hub message received"), "{logs}");
-        assert!(logs.contains("received an ERROR from the hub"), "{logs}");
-        assert!(!logs.contains("lasterm-code-secret"), "{logs}");
-        assert!(!logs.contains("lasterm-message-secret"), "{logs}");
+            assert_eq!(answered.len(), answers_sent, "{answered:?}");
+            let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+            let received = logs.lines().next().expect("a line");
+            assert!(received.contains("DEBUG"), "{logs}");
+            assert!(
+                received.contains("hub message received msg=ERROR owner="),
+                "{logs}"
+            );
+            assert_eq!(
+                logs.contains("received an ERROR from the hub"),
+                answers_sent == 0,
+                "{logs}"
+            );
+            assert!(!logs.contains(code), "{logs}");
+            assert!(!logs.contains("lasterm-message-secret"), "{logs}");
+        }
     }
 
     /// A terminal's directory is user content (#834): CWD_CHANGE is logged at

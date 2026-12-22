@@ -249,6 +249,10 @@ powershell -NoProfile -STA -File scripts\dev\ui\drag-file.ps1 -File <path> -X <c
 
 - External deps via `catalog:` in pnpm-workspace.yaml
 - Internal deps via `workspace:*`
+- An ordinary update waits until the release is 14 days old. **A security fix never waits**: take
+  the smallest compatible patched version as soon as it is published, whatever its age and that of
+  the transitive packages it needs. If pnpm refuses one as too recent, list its exact version in
+  `minimumReleaseAgeExclude`.
 
 ### Logging
 
@@ -372,8 +376,11 @@ port refused on POSIX does not move: the start fails and says why.
 ### Microsoft Store news
 
 A change users will see adds its own named `packaging/store/news/<change>.md`
-file in its own pull request, with one `<language>: …` line per listing language
-(today `en` and `fr`). Merge those fragments before the release tag is cut.
-A new listing language also needs its What's new frame in
-`scripts/store-listing.ts`. If a tag has already left an uploaded Store draft,
-follow the recovery procedure in `packaging/store/news/README.md`.
+file in its own pull request, with one `<language>: …` line for **every display
+language of the app** (`packages/shared/src/display-languages.json`; today `en`,
+`fr`, `es`, `de`, `pt`, `zh` and `ja`), never English and French alone. Before
+merging a release pull request, check that a fragment was added since the previous
+tag: without one, the Store package stays an unsubmitted draft. A new display
+language also needs its Store listing, published once in Partner Center before the
+next release, and its What's new frame. If a tag has already left an uploaded Store
+draft, follow the recovery procedure. `packaging/store/news/README.md` covers both.

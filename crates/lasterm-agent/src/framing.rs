@@ -140,6 +140,68 @@ mod tests {
         assert_eq!(msgs.len(), 1);
     }
 
+    /// Pushes one frame whose payload is `payload` and returns the ERROR the
+    /// reader stands in for it, with what it logged at every level.
+    fn undecodable(payload: &rmpv::Value) -> (String, String) {
+        use crate::handler::stdio_tests::LogCapture;
+        use std::sync::{Arc, Mutex};
+
+        let capture = LogCapture(Arc::new(Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(capture.clone())
+            .finish();
+        // Two dispatches, so no callsite caches "never" for a parallel test.
+        let _parallel_dispatch = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(std::io::sink)
+                .finish(),
+        );
+        let dispatch = tracing::Dispatch::new(subscriber);
+        let _subscriber = tracing::dispatcher::set_default(&dispatch);
+
+        let messages = FrameReader::new()
+            .push(&encode_frame(payload).unwrap())
+            .unwrap();
+        let [HubToAgent::Error { code, message, .. }] = &messages[..] else {
+            panic!("expected one ERROR, got {} messages", messages.len());
+        };
+        assert_eq!(code, "INVALID_MESSAGE");
+        let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        (message.clone(), logs)
+    }
+
+    /// A frame that does not decode may hold a token, typed text or a path, and
+    /// the decoder's own error quotes the value it refused (#1215).
+    #[test]
+    fn an_undecodable_frame_is_named_by_its_type_and_never_quoted() {
+        let marker = "lasterm-frame-secret";
+        let (message, logs) = undecodable(&rmpv::Value::Map(vec![
+            ("type".into(), "RESIZE".into()),
+            ("channel_id".into(), "ch-1".into()),
+            ("cols".into(), marker.into()),
+            ("rows".into(), 24.into()),
+        ]));
+
+        assert!(logs.contains("RESIZE"), "the type is logged: {logs}");
+        assert!(!logs.contains(marker), "the value is not logged: {logs}");
+        assert_eq!(message, "undecodable frame: RESIZE");
+    }
+
+    /// The type is the sender's text too: one that does not look like a message
+    /// type is withheld (#1215).
+    #[test]
+    fn an_undecodable_frame_whose_type_is_no_type_name_is_not_named() {
+        let marker = "lasterm type secret";
+        let (message, logs) = undecodable(&rmpv::Value::Map(vec![("type".into(), marker.into())]));
+
+        assert!(logs.contains("undecodable frame"), "it is logged: {logs}");
+        assert!(!logs.contains(marker), "the text is not logged: {logs}");
+        assert_eq!(message, "undecodable frame: no known type");
+    }
+
     #[test]
     fn test_frame_reader_rejects_oversized() {
         let mut reader = FrameReader::new();

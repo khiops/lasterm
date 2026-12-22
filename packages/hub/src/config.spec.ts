@@ -2577,6 +2577,23 @@ describe("extractElevationConfig", () => {
 		expect(result.customCommandWindows).toBe("C:\\tools\\myelev.exe");
 	});
 
+	it.each(["linux", "darwin", "windows"])(
+		"names a refused custom_command_%s without quoting it (#1215)",
+		(os) => {
+			const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+			try {
+				extractElevationConfig({
+					elevation: { [`custom_command_${os}`]: "myelevate --password=hunter2;" },
+				} as unknown as JsonMap);
+				const written = stderr.mock.calls.map((call) => String(call[0])).join("");
+				expect(written).toContain(`elevation.custom_command_${os} is invalid`);
+				expect(written).not.toContain("hunter2");
+			} finally {
+				stderr.mockRestore();
+			}
+		},
+	);
+
 	it("rejects empty custom_command_linux", () => {
 		const parsed = { elevation: { custom_command_linux: "" } } as unknown as JsonMap;
 		const result = extractElevationConfig(parsed);

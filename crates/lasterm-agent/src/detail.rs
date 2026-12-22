@@ -961,6 +961,18 @@ pub(crate) fn wish(owner: &OwnerId, connection: &ConnectionRef, wish: LogDetail)
     }
 }
 
+/// Messages read from a hub's connection, in order, before any is dealt with:
+/// one that takes long does not hold back the count of the next. A LOG_DETAIL
+/// decides whether those behind it are recorded: they wait until it is taken.
+pub(crate) fn read<'a>(connection: u64, messages: impl IntoIterator<Item = &'a HubToAgent>) {
+    for message in messages {
+        if matches!(message, HubToAgent::LogDetail(_)) {
+            return;
+        }
+        received(connection, message);
+    }
+}
+
 /// A message read from a hub's connection. A LOG_DETAIL is left to [`wish`],
 /// whose line is judged once it is taken.
 pub(crate) fn received(connection: u64, message: &HubToAgent) {
@@ -1359,6 +1371,19 @@ pub(crate) fn wish_of(owner: &OwnerId) -> Option<Level> {
     detail.with(|core, _| core.wishes.get(owner).map(|wish| wish.level))
 }
 
+/// How many messages called `name` are counted as read from `connection`, and
+/// not written yet.
+#[cfg(test)]
+pub(crate) fn counted_from(connection: u64, name: &str) -> u64 {
+    let detail = DETAIL.get().expect("a recorder");
+    detail.with(|core, _| {
+        let counts = core.counts.iter().filter(|(key, _)| {
+            key.connection == connection && matches!(key.way, Way::Received) && key.name == name
+        });
+        counts.map(|(_, count)| count.messages).sum()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1578,6 +1603,9 @@ mod tests {
         let lines = core.step(at(1.0, 0), |core, now| {
             core.wish(&hub("b"), trace(60), now);
             core.message(Way::Sent, 1, output(5), now);
+        });
+        assert_eq!(lines, [""; 0]);
+        let lines = core.step(at(3.0, 0), |core, now| {
             core.wish(&hub("b"), LogDetail::Off {}, now);
             core.message(Way::Sent, 1, output(5), now);
         });

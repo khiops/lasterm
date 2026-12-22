@@ -513,7 +513,7 @@ fn drives(dispatch: &tracing::Dispatch) -> Vec<Raw> {
                 scope.spawn(move || {
                     tracing::dispatcher::with_default(dispatch, || {
                         tracing::trace!("drive root probed");
-                        detail!(Trace, "drive root probed");
+                        detail!(Trace, "probing a drive root");
                         let root = format!("{letter}:\\");
                         std::fs::symlink_metadata(&root).ok().map(|metadata| {
                             raw_entry(Path::new(&root), format!("{letter}:"), &metadata)
@@ -605,7 +605,7 @@ fn descriptor_sids(
                 let reader = scope.spawn(move || {
                     tracing::dispatcher::with_default(dispatch, || {
                         tracing::trace!(entries = part.len(), "descriptors read");
-                        detail!(Trace, "descriptors read", entries = part.len());
+                        detail!(Trace, "reading descriptors", entries = part.len());
                         part.iter()
                             .map(|path| path.and_then(windows::owner_and_group))
                             .collect::<Vec<_>>()

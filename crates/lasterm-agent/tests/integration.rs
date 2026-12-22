@@ -3232,6 +3232,13 @@ async fn log_detail_starts_and_stops_on_a_running_daemon() {
     hub.prints(&channel, "<same-shell>").await;
     hub.quiet(&channel).await;
     hub.off().await;
+    // What was queued at the end is written well within this.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let last = fixture.detail();
+    assert!(
+        last[last.len() - 1].message().starts_with("messages "),
+        "a line after the last counts: {last:?}"
+    );
     let ended = fixture.detail_text();
     hub.frames
         .lock()
@@ -3243,16 +3250,9 @@ async fn log_detail_starts_and_stops_on_a_running_daemon() {
     hub.leave().await;
     let hub = Hub::on_daemon(&fixture, "hub-a").await;
     assert_eq!(list(&hub), Some(pid));
-    // What was queued at the end is written within the second `quiet` took.
-    let after = fixture.detail_text();
-    assert!(after.starts_with(&ended));
-    let last = fixture.detail();
-    assert!(
-        last[last.len() - 1].message().starts_with("messages "),
-        "a line after the last counts: {after}"
-    );
+    // Neither a line nor a count of what it printed since.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(fixture.detail_text(), after);
+    assert_eq!(fixture.detail_text(), ended);
     fixture.end(daemon).await;
 }
 
@@ -3805,6 +3805,21 @@ async fn typing_leaves_one_line() {
     // Whatever their words: nowhere near a line each.
     let more = fixture.detail().len() - first_ones;
     assert!(more < 50, "{more} lines for 200 keys");
+    // Then the terminal is gone: the same kind of line, for another reason.
+    hub.send(vec![("type", sv("DESTROY")), ("channel_id", sv(&stuck))])
+        .await;
+    hub.until("the terminal's end", |frame| {
+        frame["type"].as_str() == Some("CHANNEL_EXIT")
+            && frame["channel_id"].as_str() == Some(&stuck)
+    })
+    .await;
+    hub.input(&stuck, b"k").await;
+    hub.until("a refusal for want of a terminal", |frame| {
+        frame["code"].as_str() == Some("CHANNEL_NOT_FOUND")
+    })
+    .await;
+    hub.settled().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
 
     let lines = fixture.detail();
     let about = |channel: &str, kind: &str| -> Vec<&DetailLine> {
@@ -3813,7 +3828,7 @@ async fn typing_leaves_one_line() {
             .filter(|line| line.is_about(channel) && line.kind() == kind)
             .collect()
     };
-    let spaced = |channel: &str, kind: &str, code: Option<&str>| {
+    let spaced = |channel: &str, kind: &str, codes: &[&str]| {
         let found = about(channel, kind);
         assert!(!found.is_empty(), "no {kind} line");
         for pair in found.windows(2) {
@@ -3826,19 +3841,25 @@ async fn typing_leaves_one_line() {
             let mut expected = serde_json::json!({
                 "message": line.message(), "channel_id": channel, "type": kind,
             });
-            if let Some(code) = code {
+            if !codes.is_empty() {
+                let code = line.0["fields"]["code"].as_str().expect("a code");
+                assert!(codes.contains(&code), "{line:?}");
                 expected["code"] = code.into();
             }
             assert_eq!(line.0["fields"], expected);
         }
     };
     assert_eq!(about(&typed, "INPUT").len(), 1);
-    spaced(&typed, "INPUT", None);
+    spaced(&typed, "INPUT", &[]);
     for kind in ["PASTE", "PASTE_ACK", "PASTE_CANCEL", "PASTE_CLOSED"] {
-        spaced(&pasted, kind, None);
+        spaced(&pasted, kind, &[]);
     }
-    spaced(&stuck, "INPUT", None);
-    spaced(&stuck, "ERROR", Some("INPUT_DROPPED"));
+    spaced(&stuck, "INPUT", &[]);
+    spaced(&stuck, "ERROR", &["INPUT_DROPPED", "CHANNEL_NOT_FOUND"]);
+    assert_eq!(
+        about(&stuck, "ERROR")[0].0["fields"]["code"],
+        "INPUT_DROPPED"
+    );
 
     let usual = fixture.usual();
     assert_eq!(usual.matches(refused).count(), 1);
@@ -3847,6 +3868,45 @@ async fn typing_leaves_one_line() {
     }
     // The usual log is at TRACE, and says so of other messages.
     assert!(usual.contains("RESIZE") || usual.contains("HEARTBEAT"));
+    fixture.end(daemon).await;
+}
+
+#[tokio::test]
+async fn file_requests_leave_their_steps_and_no_name() {
+    let fixture = StopFixture::new("detail-files");
+    let folder = fixture.dir.join("qzlistedqz");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("qzfileqz"), "").unwrap();
+    let daemon = fixture.daemon_with(&[], None);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    hub.wish("trace", 60_000).await;
+    for (id, path) in [("one", folder.to_str().unwrap()), ("two", "/")] {
+        hub.send(vec![
+            ("type", sv("FILES_LIST")),
+            ("request_id", sv(id)),
+            ("path", sv(path)),
+        ])
+        .await;
+        hub.until("the last entries", |frame| {
+            frame["type"].as_str() == Some("FILES_ENTRIES")
+                && frame["request_id"].as_str() == Some(id)
+                && frame["done"].as_bool() == Some(true)
+        })
+        .await;
+    }
+    let mut steps = vec!["file request answered"];
+    if cfg!(windows) {
+        steps.extend(["reading descriptors", "probing a drive root"]);
+    }
+    for step in steps {
+        fixture
+            .detail_with(step, |line| line.message() == step)
+            .await;
+    }
+    let text = fixture.detail_text();
+    for name in ["qzlistedqz", "qzfileqz"] {
+        assert!(!holds(&text, name), "{name} in the detail:\n{text}");
+    }
     fixture.end(daemon).await;
 }
 
@@ -3979,18 +4039,21 @@ async fn the_detail_and_the_usual_log_each_have_a_level() {
         let fixture = StopFixture::new("detail-level");
         let daemon = fixture.daemon_with(&["--log-level", level], None);
         let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+        // Before the detail is asked for, and while it is written.
+        let usual_as_started = || {
+            let usual = fixture.usual();
+            let debug = usual.contains("\"DEBUG\"");
+            assert_eq!(debug, level == "debug", "at {level}: {usual}");
+        };
+        hub.terminal().await;
+        usual_as_started();
         hub.wish("debug", 60_000).await;
         hub.terminal().await;
         let line = fixture
             .detail_with("the SPAWN", |line| line.kind() == "SPAWN")
             .await;
         assert_eq!(line.level(), "DEBUG");
-        assert_eq!(
-            fixture.usual().contains("\"DEBUG\""),
-            level == "debug",
-            "at {level}: {}",
-            fixture.usual()
-        );
+        usual_as_started();
         fixture.end(daemon).await;
     }
 }

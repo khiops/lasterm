@@ -1211,9 +1211,10 @@ where
     // read beyond AUTH goes first. ---
     let mut cancel_rx = cancel.subscribe();
     let mut buf = vec![0u8; 8192];
+    detail::read(connection_id, &pending);
     let reason = 'connection: loop {
         while let Some(msg) = pending.pop_front() {
-            detail::received(connection_id, &msg);
+            let switch = matches!(msg, HubToAgent::LogDetail(_));
             if let Err(e) = dispatch(msg, &daemon, &owner, &frame_tx, &connection).await {
                 tracing::error!("message dispatch error: {}", e);
                 detail!(
@@ -1224,6 +1225,9 @@ where
                 );
                 // What arrived with the message that failed is dropped with it.
                 pending.clear();
+            }
+            if switch {
+                detail::read(connection_id, &pending);
             }
         }
         tokio::select! {
@@ -1238,7 +1242,10 @@ where
                         break 'connection "hub disconnected";
                     }
                     Ok(n) => match frames.push(&buf[..n]) {
-                        Ok(messages) => pending.extend(messages),
+                        Ok(messages) => {
+                            detail::read(connection_id, &messages);
+                            pending.extend(messages);
+                        }
                         Err(e) => {
                             tracing::error!("frame parse error: {}", e);
                             break 'connection "frame refused";
@@ -3087,6 +3094,65 @@ mod tests {
         }
     }
 
+    /// A message counts when it is read, even behind one that takes long; behind
+    /// a LOG_DETAIL, as that one decides (#1339).
+    #[tokio::test]
+    async fn a_message_counts_when_it_is_read() {
+        use crate::protocol::{LogDetail, RemainingMs};
+
+        // No other test's: the recorder is shared, and their connections are
+        // numbered from 0.
+        const CONNECTION: u64 = 1 << 40;
+
+        crate::detail::install(None);
+        let daemon = in_memory_daemon(None);
+        let (mut client, _handler) =
+            connect_in_memory(&daemon, &auth("", "detail-read"), CONNECTION).await;
+        frames_until_type(&mut client, "CHANNEL_STATE_END").await;
+
+        let on = HubToAgent::LogDetail(LogDetail::Debug {
+            remaining_ms: RemainingMs::try_from(60_000).unwrap(),
+        });
+        let slow = HubToAgent::CwdQuery {
+            channel_id: "01KXAMPE00000000000000NONE".into(),
+        };
+        let beat = heartbeat("beat");
+        // Nothing before the first LOG_DETAIL: other tests share the recorder, and
+        // may have turned it on.
+        // What is sent at once, and how many heartbeats are counted then: while
+        // the CWD_QUERY waits for the locks held here, and once all is dealt with.
+        for (messages, counted) in [
+            (vec![&on, &beat], 1),
+            (vec![&on, &slow, &beat, &beat], 3),
+            (vec![&slow, &beat], 4),
+        ] {
+            let manager = daemon.pty_manager.lock().await;
+            let senders = daemon.cmd_senders.lock().await;
+            let mut bytes = Vec::new();
+            for message in &messages {
+                bytes.extend(encode_frame(message).unwrap());
+            }
+            client.write_all(&bytes).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(
+                crate::detail::counted_from(CONNECTION, "HEARTBEAT"),
+                counted
+            );
+            drop((manager, senders));
+
+            for _ in messages
+                .iter()
+                .filter(|message| std::ptr::eq(**message, &beat))
+            {
+                frames_until_type(&mut client, "HEARTBEAT_ACK").await;
+            }
+            assert_eq!(
+                crate::detail::counted_from(CONNECTION, "HEARTBEAT"),
+                counted
+            );
+        }
+    }
+
     /// Before AUTH, a LOG_DETAIL is refused as any other message, and the hub
     /// it would come from has no wish; past it, the same bytes take effect
     /// (#1339).
@@ -3125,7 +3191,12 @@ mod tests {
                 .await
                 .unwrap();
         }
-        frames_until_type(&mut client, "HEARTBEAT_ACK").await;
+        // It has no answer of its own.
+        let answers = frames_until_type(&mut client, "HEARTBEAT_ACK").await;
+        assert_eq!(
+            frame_types(&answers),
+            ["HELLO", "CHANNEL_STATE_END", "HEARTBEAT_ACK"]
+        );
         assert_eq!(crate::detail::wish_of(&hub), Some(Level::Trace));
     }
 

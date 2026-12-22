@@ -329,9 +329,10 @@ pub async fn run_stdio() -> std::io::Result<DestroyAllSummary> {
             detail!(Info, "input ended, shutting down");
             break;
         }
-        let messages = reader.push(&buf[..n])?;
-        for msg in messages {
-            detail::received(STDIO_CONNECTION, &msg);
+        let mut messages = std::collections::VecDeque::from(reader.push(&buf[..n])?);
+        detail::read(STDIO_CONNECTION, &messages);
+        while let Some(msg) = messages.pop_front() {
+            let switch = matches!(msg, crate::protocol::HubToAgent::LogDetail(_));
             handle_message(
                 msg,
                 &owner,
@@ -342,6 +343,9 @@ pub async fn run_stdio() -> std::io::Result<DestroyAllSummary> {
                 Arc::clone(&cmd_senders),
             )
             .await?;
+            if switch {
+                detail::read(STDIO_CONNECTION, &messages);
+            }
         }
     }
 

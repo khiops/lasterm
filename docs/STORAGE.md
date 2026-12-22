@@ -928,8 +928,8 @@ codes, and the steps of a connection. SECURITY.md § 7.2 says what never is.
   recording write the counts under way.
 - **Typing** (INPUT, the PASTE messages, input refused): one line, then none for that terminal and
   type for 10 seconds, with no number, size or sequence.
-- A count says what the agent dealt with, or gave to its connection, while it recorded, not what
-  arrived.
+- A count says what the agent read from its connection, or gave to it, while it recorded, not what
+  arrived at the other end.
   What a terminal prints while its hub is away counts when it is handed to the next connection.
 
 **Their room.** 48,000,000 bytes in a folder, whatever the number of agents.

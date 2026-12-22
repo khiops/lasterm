@@ -70,7 +70,10 @@ export interface FileListing {
 export interface FallbackError {
 	readonly path: string;
 	readonly code: FallbackErrorCode;
-	/** What the code leaves out, in English: what is wrong with the path, or why the variables are unread. */
+	/**
+	 * What the code leaves out: what is wrong with the path, in English, or why the variables are
+	 * unread, which may hold the host's own words, in its language.
+	 */
 	readonly detail?: string;
 }
 

@@ -186,6 +186,31 @@ describe("reading the files again", () => {
 		expect(found.unknown).toEqual([9]);
 	});
 
+	it("reads every file once, more of them than are read at a time", async () => {
+		const names = Array.from({ length: 40 }, (_, i) => `f${i}.txt`);
+		const upload: KeptUpload = {
+			transferId: T,
+			hostId: "h",
+			channelId: "c",
+			dir: "/srv",
+			savedAt: WHEN,
+			roots: [
+				{
+					name: "d",
+					kind: "directory",
+					handle: folder("d", Object.fromEntries(names.map((name) => [name, file(name, 1)]))),
+				},
+			],
+		};
+		const items = names.map((name, i) => keptItem(i + 1, `d/${name}`, 1));
+		const found = await findKeptFiles(
+			{ upload, items },
+			items.map(({ itemId }) => ({ itemId, size: 1, mtime: WHEN })),
+		);
+		expect(found.same).toHaveLength(40);
+		expect(new Set(found.same.map((f) => f.itemId)).size).toBe(40);
+	});
+
 	it("takes a file that does not answer in time as unreadable", async () => {
 		vi.useFakeTimers();
 		const upload: KeptUpload = {

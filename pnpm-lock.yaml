@@ -181,7 +181,7 @@ catalogs:
       version: 10.1.10
     '@fastify/websocket':
       specifier: ^11.3.0
-      version: 11.3.0
+      version: 11.3.8
     '@iarna/toml':
       specifier: ^3.0.0
       version: 3.0.0
@@ -480,7 +480,7 @@ importers:
         version: 10.1.10
       '@fastify/websocket':
         specifier: 'catalog:'
-        version: 11.3.0
+        version: 11.3.8
       '@iarna/toml':
         specifier: 'catalog:'
         version: 3.0.0
@@ -828,8 +828,8 @@ packages:
   '@fastify/static@10.1.10':
     resolution: {integrity: sha512-CGwOoZiKg5m4SAqeiS8bzCSKDa71DMFQ7QeVsuWBOrfFu32DpVZWFFb0cpEg7e54YK6HZZsl4g/wfoKMnRQMUw==}
 
-  '@fastify/websocket@11.3.0':
-    resolution: {integrity: sha512-g89ag4BCcD9YP5wBZXixzoLnuf5j89p/sXFcfpCiv2pdEkYYukBEoK3heVzqsp0EAtszVDc2BBZG0KZqeAShIA==}
+  '@fastify/websocket@11.3.8':
+    resolution: {integrity: sha512-S4FhzLUOl0RNz0/sk93TP1DX4vhObG4y9nG3RzTH2O/iyrVhJm1uSxvYbpj8EGI1pCfFOz0BUOBR9I1aOwqy3g==}
 
   '@iarna/toml@3.0.0':
     resolution: {integrity: sha512-td6ZUkz2oS3VeleBcN+m//Q6HlCFCPrnI0FZhrt/h4XqLEdOyYp2u21nd8MdsR+WJy5r9PTDaHTDDfhf4H4l6Q==}
@@ -3823,7 +3823,7 @@ snapshots:
       fastq: 1.20.3
       glob: 14.0.8
 
-  '@fastify/websocket@11.3.0':
+  '@fastify/websocket@11.3.8':
     dependencies:
       duplexify: 4.1.3
       fastify-plugin: 6.0.0

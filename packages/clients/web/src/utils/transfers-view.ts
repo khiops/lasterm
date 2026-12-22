@@ -821,11 +821,27 @@ export function leftOutText(gone: number, unreadable: number, display = english)
 		: message(display.locale, listCopy.leftOut, { summary: parts.join(", ") });
 }
 
-/** A changed file's line: "notes.md · 4 KB, 3 Nov → 6 KB, 5 Nov". */
-export function changedText(file: ChangedFileView, formatLocale?: string): string {
-	const side = (it: { size: number; lastModified: number }) =>
-		`${formatSize(it.size, formatLocale)}, ${dayText(new Date(it.lastModified), formatLocale)}`;
-	return `${file.relPath} · ${side(file.was)} → ${side(file.now)}`;
+/**
+ * A changed file's line: "notes.md · 4 KB, 3 Nov → 6 KB, 5 Nov". Two dates of one day take their
+ * time as well, to the second within one minute, so that the versions can be told apart.
+ */
+export function changedText(file: ChangedFileView, formatLocale = "en-GB"): string {
+	const was = new Date(file.was.lastModified);
+	const now = new Date(file.now.lastModified);
+	const sameDay = was.toDateString() === now.toDateString();
+	const sameMinute = Math.floor(was.getTime() / 60_000) === Math.floor(now.getTime() / 60_000);
+	const when = (at: Date) =>
+		sameDay
+			? at.toLocaleString(formatLocale, {
+					day: "numeric",
+					month: "short",
+					hour: "2-digit",
+					minute: "2-digit",
+					...(sameMinute ? { second: "2-digit" } : {}),
+				})
+			: dayText(at, formatLocale);
+	const side = (size: number, at: Date) => `${formatSize(size, formatLocale)}, ${when(at)}`;
+	return `${file.relPath} · ${side(file.was.size, was)} → ${side(file.now.size, now)}`;
 }
 
 // ─── Conflicts ───────────────────────────────────────────────────────────────

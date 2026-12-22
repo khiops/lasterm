@@ -146,10 +146,9 @@ export function usePlatformInfo(): Ref<WindowEffectsPlatformInfo | null> {
 /** Asks the app to offer the restart a background is waiting for. */
 export const WINDOW_BACKGROUND_RESTART_EVENT = "nt:window-background-restart";
 
-/** What the restart offer carries: the effect, and how to name it. */
+/** What the restart offer carries: the effect asked for. */
 export interface WindowBackgroundRestartDetail {
 	effect: string;
-	name: string;
 }
 
 /** What the desktop answers when it is asked for a background. */
@@ -157,17 +156,6 @@ interface WindowBackgroundOutcome {
 	applied: boolean;
 	needsRestart: boolean;
 }
-
-/** Named for the person reading the notice, not for the enum. */
-const EFFECT_NAMES: Record<string, string> = {
-	none: "See through",
-	mica: "Mica",
-	micaDark: "Mica",
-	micaLight: "Mica",
-	tabbed: "Mica",
-	acrylic: "Acrylic",
-	blur: "Blur",
-};
 
 async function askForWindowBackground(effect: string): Promise<void> {
 	const { invoke } = await import("@tauri-apps/api/core");
@@ -180,7 +168,7 @@ async function askForWindowBackground(effect: string): Promise<void> {
 	// and the app offers to make that launch now.
 	window.dispatchEvent(
 		new CustomEvent(WINDOW_BACKGROUND_RESTART_EVENT, {
-			detail: { effect, name: EFFECT_NAMES[effect] ?? effect },
+			detail: { effect } satisfies WindowBackgroundRestartDetail,
 		}),
 	);
 }

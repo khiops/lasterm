@@ -9,11 +9,14 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import { computed, type MaybeRefOrGetter, type Ref, ref, shallowRef, toValue, watch } from "vue";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { terminalNoticeMessages as notice } from "../i18n/terminal-notice-messages.js";
 import type { IWsClient } from "../services/ws-client.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
+import { formatSize } from "../utils/files-panel.js";
 import { pasteFirstLines, pasteLineCount, pasteWarningAsks } from "../utils/paste-confirm.js";
 import { runtimeException } from "../utils/runtime-error.js";
 import { terminalScrollbarWidth } from "../utils/terminal-scrollbar.js";
@@ -319,17 +322,27 @@ export function useTerminal(
 	 * one INPUT frame, bracketed by the pane, its own markers taken out. Any
 	 * other gets xterm's own paste.
 	 */
+	/** One of Lasterm's own sentences, with the size it names when it has one. */
+	function say(sentence: LocalizedMessage, limit?: number): string {
+		const language = useDisplayLanguageStore();
+		return message(
+			language.locale,
+			sentence,
+			limit === undefined ? {} : { limit: formatSize(limit, language.formatLocale) },
+		);
+	}
+
 	function preparePaste(text: string): PreparedPaste | null {
 		const toast = useToastStore();
 		if (streamsPaste) {
 			if (pasteInProgress(channelId) !== null) {
-				toast.show("warning", "A paste is still being sent to this terminal.");
+				toast.show("warning", () => say(notice.pasteInProgress));
 				return null;
 			}
 			const unmarked = text.includes("\u001b") ? withoutPasteMarkers(text) : text;
 			const bytes = new TextEncoder().encode(unmarked.replace(/\r?\n/g, "\r"));
 			if (bytes.byteLength > PASTE_MAX_BYTES) {
-				toast.show("warning", "This paste is too large to send (16 MiB at most).");
+				toast.show("warning", () => say(notice.pasteTooLarge, PASTE_MAX_BYTES));
 				return null;
 			}
 			return { path: "stream", bytes };
@@ -346,7 +359,7 @@ export function useTerminal(
 				else if (unit === 0x0a && at > 0 && text.charCodeAt(at - 1) === 0x0d) crlfs++;
 			}
 			const tooLarge = () => {
-				toast.show("warning", "This paste is too large to send (64 KiB at most).");
+				toast.show("warning", () => say(notice.pasteTooLarge, MAX_INPUT_SIZE));
 				return null;
 			};
 			if (
@@ -419,10 +432,7 @@ export function useTerminal(
 			text = await readClipboardText(stillCurrent);
 		} catch {
 			if (request === pasteRequest && terminal.value === term) {
-				useToastStore().show(
-					"error",
-					"Could not read the clipboard. Try your usual paste shortcut.",
-				);
+				useToastStore().show("error", () => say(notice.clipboardUnreadable));
 			}
 			return;
 		}
@@ -889,7 +899,7 @@ export function useTerminal(
 		inputDroppedUnsubscribe?.();
 		inputDroppedUnsubscribe = wsClient.on("INPUT_DROPPED", (msg) => {
 			if (msg.type === "INPUT_DROPPED" && msg.channelId === channelId) {
-				writeNotice("what you typed was dropped: this terminal is not taking input");
+				writeNotice(say(notice.inputDropped));
 			}
 		});
 
@@ -1136,7 +1146,7 @@ export function useTerminal(
 			// A terminal cannot be handed a piece of a stream, so it was not: the
 			// screen above is the last coherent one, and what followed is gone.
 			// Saying so beats a pane that looks current and is not.
-			writeNotice("output between this screen and now was dropped");
+			writeNotice(say(notice.outputDropped));
 		}
 		const answer: AttachAnswer = {
 			writeLockHolder: msg.writeLockHolder ?? null,
@@ -1368,12 +1378,12 @@ export function useTerminal(
 				for (const part of last.tail) term.write(part);
 			});
 			if (last.truncated === true) {
-				writeNotice("output between this screen and now was dropped");
+				writeNotice(say(notice.outputDropped));
 			}
 			shownId = id;
 		} else if (shownId !== id || resetQueued) {
 			if (!resetQueued) term.reset();
-			if (last.truncated === true) writeNotice("its last output was too long to show");
+			if (last.truncated === true) writeNotice(say(notice.outputTooLong));
 			shownId = id;
 		}
 	}

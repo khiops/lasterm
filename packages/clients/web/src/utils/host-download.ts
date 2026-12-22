@@ -7,6 +7,7 @@ import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import type { DesktopBridge } from "./desktop-uploads.js";
+import { formatSize } from "./files-panel.js";
 import { hubUnreachable } from "./hub-answer.js";
 import { hubFetch } from "./hub-fetch.js";
 import { hubBaseUrl } from "./hub-url.js";
@@ -66,20 +67,6 @@ async function tauriBridge(): Promise<DesktopBridge> {
 
 function contentPath(channelId: string, query: string): string {
 	return `/api/channels/${encodeURIComponent(channelId)}/files/content?${query}`;
-}
-
-/** "1.2 MB", "340 KB": a size as the progress line says it. */
-function sizeText(bytes: number, locale: string): string {
-	if (bytes < 1024) return `${formatCount(locale, bytes)} B`;
-	if (bytes < 1024 * 1024) return `${formatCount(locale, Math.round(bytes / 1024))} KB`;
-	const fraction = new Intl.NumberFormat(locale, {
-		minimumFractionDigits: 1,
-		maximumFractionDigits: 1,
-	});
-	const megabytes = bytes / (1024 * 1024);
-	return megabytes < 1024
-		? `${fraction.format(megabytes)} MB`
-		: `${fraction.format(megabytes / 1024)} GB`;
 }
 
 /**
@@ -210,7 +197,7 @@ async function downloadOnDesktop(
 				toasts.update(toast, () =>
 					total !== null && total > 0
 						? `${progressTitle()} · ${formatCount(language.formatLocale, Math.floor((written / total) * 100))} %`
-						: `${progressTitle()} · ${sizeText(written, language.formatLocale)}`,
+						: `${progressTitle()} · ${formatSize(written, language.formatLocale)}`,
 				);
 			}),
 		);

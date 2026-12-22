@@ -254,6 +254,7 @@ describe("the files of a terminal's host, over REST (#832)", () => {
 		expect(home.json()).toMatchObject({
 			start: "home",
 			fallback_problem: `The fallback folder ${missing} cannot be opened: it does not exist`,
+			fallback_error: { path: missing, code: "NOT_FOUND" },
 		});
 
 		// A folder asked for by its path is only that folder.

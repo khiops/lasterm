@@ -515,6 +515,7 @@ import { appMessages } from './i18n/app-messages.js';
 import { message, type LocalizedMessage } from './i18n/messages.js';
 import { runtimeErrorMessages } from './i18n/runtime-error-messages.js';
 import { terminalMessages } from './i18n/terminal-messages.js';
+import { windowEffectMessages, windowMessages } from './i18n/window-messages.js';
 import { useServiceWorker } from './pwa/service-worker.js';
 import { useAgentVerifyStore } from './stores/agent-verify.js';
 import { useAuthPromptStore } from './stores/auth-prompt.js';
@@ -1331,9 +1332,12 @@ function shouldSkipConfirm(action: string): boolean {
 function onWindowBackgroundNeedsRestart(event: Event): void {
 	const detail = (event as CustomEvent<WindowBackgroundRestartDetail>).detail;
 	if (!detail) return;
+	const effectName = windowEffectMessages[detail.effect];
 	confirmDialog.value = {
 		visible: true,
-		title: copy(appMessages.restartBackground, { name: detail.name }),
+		title: copy(appMessages.restartBackground, {
+			name: effectName === undefined ? detail.effect : copy(effectName),
+		}),
 		message: copy(appMessages.restartBackgroundPrompt),
 		confirmLabel: copy(appMessages.restartNow),
 		action: () => {
@@ -2642,7 +2646,7 @@ function onDisconnectHost(hostId: string): Promise<void> {
  * host or downloads from it would stop (#833, #840).
  */
 async function closeHostConnection(hostId: string, action: HostConnectionAction): Promise<void> {
-	const label = hostsStore.hosts.find((h) => h.id === hostId)?.label ?? 'this host';
+	const label = hostsStore.hosts.find((h) => h.id === hostId)?.label ?? copy(terminalMessages.thisHost);
 	try {
 		const result = await closeConnectionWithConsent(action, label, {
 			post: (force) =>

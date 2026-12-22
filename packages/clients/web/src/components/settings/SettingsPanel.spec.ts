@@ -18,6 +18,7 @@ import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
+import { useToastStore } from "../../stores/toast.js";
 import SettingsPanel from "./SettingsPanel.vue";
 
 /** A category: a row with a real switch, as Settings › Tabs begins, then a button and a text field. */
@@ -393,6 +394,24 @@ describe("Settings: the scope tabs", () => {
 		await press("Home");
 		expect(settingsStore.activeScope).toBe("global");
 		expect(document.activeElement).toBe(el('.scope-tab[data-scope="global"]'));
+	});
+
+	it("say in the display language that a host or terminal changes nothing", async () => {
+		const { settingsStore } = mountPanel({ category: "terminal", hostAndChannel: true });
+		await open();
+		await useDisplayLanguageStore().choose("fr");
+		settingsStore.cascade = { terminal: { host: {}, channel: {} } } as never;
+		const texts = () => useToastStore().messages.map((toast) => toast.text);
+		el('.scope-tab[data-scope="global"]').focus();
+		await press("ArrowRight");
+		expect(texts()).toEqual(["Aucun réglage propre à cet hôte : valeurs héritées affichées"]);
+		await press("ArrowRight");
+		expect(texts()).toContain("Aucun réglage propre à ce terminal : valeurs héritées affichées");
+		// A notice on screen follows a change of language.
+		const shown = useToastStore().messages.map((toast) => toast.id);
+		await useDisplayLanguageStore().choose("de");
+		expect(useToastStore().messages.map((toast) => toast.id)).toEqual(shown);
+		expect(texts().every((text) => text !== "" && !text.startsWith("Aucun"))).toBe(true);
 	});
 });
 

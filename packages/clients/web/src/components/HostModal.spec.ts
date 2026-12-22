@@ -691,6 +691,16 @@ describe("HostModal open while another window changes the hosts (#783)", () => {
 			expect(labelError()?.textContent?.trim()).toBe("Host name already exists"),
 		);
 		expect(save()?.disabled).toBe(true);
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(labelError()?.textContent?.trim()).toBe("Ce nom d’hôte existe déjà");
+		type("input[placeholder='prod-server']", "pi 2");
+		await nextTick();
+		expect(labelError()?.textContent?.trim()).toBe(
+			"Uniquement des lettres de A à Z, chiffres, points, tirets et tirets bas",
+		);
+		type("input[placeholder='prod-server']", "pi-2");
+		await nextTick();
 		expect(label.value).toBe("pi-2");
 		expect(address.value).toBe("10.0.0.7");
 	});

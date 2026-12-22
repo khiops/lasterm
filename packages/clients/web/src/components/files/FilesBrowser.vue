@@ -464,7 +464,7 @@ let focusName: string | null = null;
 const style = computed(() => pathStyleOf(props.hostOs, listing.value?.path ?? wanted.value ?? null));
 const shownPath = computed(() => listing.value?.path ?? wanted.value ?? null);
 const crumbs = computed(() =>
-	shownPath.value === null ? [] : breadcrumbOf(shownPath.value, style.value),
+	shownPath.value === null ? [] : breadcrumbOf(shownPath.value, style.value, language.locale),
 );
 const parent = computed(() =>
 	shownPath.value === null ? null : parentPath(shownPath.value, style.value),
@@ -485,7 +485,7 @@ const followHintId = `files-follow-hint-${props.channelId}`;
 const followTitle = computed(() =>
 	block.value === null
 		? t("followTitle")
-		: followBlockText(block.value, props.hostLabel),
+		: followBlockText(block.value, props.hostLabel, language.locale),
 );
 
 const lines = computed(() =>
@@ -495,11 +495,12 @@ const lines = computed(() =>
 		shown: listing.value?.path ?? null,
 		start: listing.value?.start,
 		fallbackProblem: listing.value?.fallbackProblem,
+		fallbackError: listing.value?.fallbackError,
 		hostLabel: props.hostLabel,
 		shell: props.shell,
 		sftpUnavailable: props.sftpUnavailable,
 		agentUpdatable: props.agentUpdatable,
-	}),
+	}, language.locale),
 );
 
 const failureText = computed(() => {

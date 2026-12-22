@@ -625,7 +625,7 @@ describe("a paste of several lines asks first (#1015)", () => {
 		await attachedWith({ adaptsInput: true, ...OFF });
 		paste("a\nb");
 		paste("x\n".repeat(40_000));
-		expect(toasts()).toContain("This paste is too large to send (64 KiB at most).");
+		expect(toasts()).toContain("This paste is too large to send (64 KB at most).");
 		expect(pane.pendingPaste.value).toBeNull();
 	});
 
@@ -650,7 +650,7 @@ describe("a paste of several lines asks first (#1015)", () => {
 	it("refuses a paste over 64 KiB with its toast, without asking", async () => {
 		await attachedWith({ adaptsInput: true, ...OFF });
 		paste("x\n".repeat(40_000));
-		expect(toasts()).toContain("This paste is too large to send (64 KiB at most).");
+		expect(toasts()).toContain("This paste is too large to send (64 KB at most).");
 		expect(pane.pendingPaste.value).toBeNull();
 		expect(inputs()).toEqual([]);
 	});
@@ -658,7 +658,7 @@ describe("a paste of several lines asks first (#1015)", () => {
 	it("refuses a streamed paste over 16 MiB with its toast, without asking", async () => {
 		await attachedWith({ adaptsInput: true, streamsPaste: true, ...OFF });
 		paste("x\n".repeat(8 * 1024 * 1024 + 1));
-		expect(toasts()).toContain("This paste is too large to send (16 MiB at most).");
+		expect(toasts()).toContain("This paste is too large to send (16 MB at most).");
 		expect(pane.pendingPaste.value).toBeNull();
 		expect(pastes()).toEqual([]);
 	});
@@ -707,7 +707,7 @@ describe("a paste of several lines asks first (#1015)", () => {
 		await attachedWith({ adaptsInput: true, ...OFF });
 		pane.canWrite.value = false;
 		paste("x\n".repeat(40_000));
-		expect(toasts()).toContain("This paste is too large to send (64 KiB at most).");
+		expect(toasts()).toContain("This paste is too large to send (64 KB at most).");
 		expect(pane.pendingPaste.value).toBeNull();
 	});
 });

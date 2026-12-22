@@ -128,7 +128,12 @@ describe("Settings › Agents › Display language", () => {
 			);
 			expect(root.querySelector(".expected-version")?.textContent?.trim()).toBe("erwartet: 0.27.3");
 			expect(root.querySelector(".progress-meta")?.textContent).toContain("Überprüfung");
-			expect(root.querySelector(".progress-meta")?.textContent).toContain("1,5 KB / 2,0 KB");
+			expect(root.querySelector(".progress-meta")?.textContent).toContain("1,5 KB / 2 KB");
+			await language.choose("fr");
+			await nextTick();
+			expect(root.querySelector(".progress-meta")?.textContent).toContain("1,5 Ko / 2 Ko");
+			await language.choose("de");
+			await nextTick();
 
 			store.handleAgentFetchError({
 				type: "AGENT_FETCH_ERROR",

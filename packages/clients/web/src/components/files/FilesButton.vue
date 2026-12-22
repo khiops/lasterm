@@ -22,7 +22,10 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { filesPanelMessages } from "../../i18n/files-panel-messages.js";
+import { message } from "../../i18n/messages.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { shortcutLabel } from "../../utils/app-shortcuts.js";
 import { FILES_PANEL_ID } from "../../utils/files-panel.js";
@@ -34,12 +37,14 @@ const props = defineProps<{
 
 const configStore = useConfigStore();
 const filesPanel = useFilesPanelStore();
+const language = useDisplayLanguageStore();
 
 const shown = computed(() => configStore.fileTransferEnabled && props.channelId !== null);
 const pressed = computed(() => filesPanel.isOpenOn(props.channelId));
 const label = computed(() => {
 	const shortcut = shortcutLabel("files.toggle");
-	return shortcut ? `Files (${shortcut})` : "Files";
+	const files = message(language.locale, filesPanelMessages.files);
+	return shortcut ? `${files} (${shortcut})` : files;
 });
 
 function onClick(): void {

@@ -13,6 +13,7 @@ import { ExecReadBackend } from "./exec-read.js";
 import { ExecUploadBackend } from "./exec-upload.js";
 import { expandVariables, lookupIn, referencedVariables } from "./expand-vars.js";
 import {
+	type FallbackErrorCode,
 	FileAccessError,
 	type FileBackend,
 	type FileEntry,
@@ -87,16 +88,24 @@ export interface StartFolderSettings {
 }
 
 /** The errors that say the fallback folder cannot be opened, rather than that the host cannot be reached. */
-const FALLBACK_REFUSALS: ReadonlySet<FileErrorCode> = new Set<FileErrorCode>([
+const FALLBACK_REFUSALS: ReadonlySet<FileErrorCode> = new Set<FileErrorCode & FallbackErrorCode>([
 	"NOT_FOUND",
 	"NOT_A_DIRECTORY",
 	"PERMISSION_DENIED",
 	"UNSUPPORTED_PATH",
 ]);
 
-/** Why the fallback folder `shown` is not the one listed, as the client shows it. */
-function fallbackProblem(shown: string, reason: string): string {
-	return `The fallback folder ${shown} cannot be opened: ${reason}`;
+/** Why the fallback folder `path` is not the one listed: a sentence, and its parts. */
+function fallbackProblem(
+	path: string,
+	code: FallbackErrorCode,
+	reason: string,
+	detail?: string,
+): Pick<FileListing, "fallbackProblem" | "fallbackError"> {
+	return {
+		fallbackProblem: `The fallback folder ${path} cannot be opened: ${reason}`,
+		fallbackError: { path, code, ...(detail !== undefined ? { detail } : {}) },
+	};
 }
 
 /** The host a download request names is not one this hub knows (#840). */
@@ -292,7 +301,7 @@ export class HostFilesService {
 		return {
 			...finishListing(home, await backend.list(home, hidden), hidden),
 			start: "home",
-			...(fallback.problem !== undefined ? { fallbackProblem: fallback.problem } : {}),
+			...fallback.problem,
 		};
 	}
 
@@ -369,7 +378,7 @@ export class HostFilesService {
 		backend: FileBackend,
 		style: PathStyle,
 		hidden: boolean,
-	): Promise<{ listing: FileListing } | { problem?: string }> {
+	): Promise<{ listing: FileListing } | { problem?: ReturnType<typeof fallbackProblem> }> {
 		const settings = this.deps.startFolder?.(channelId);
 		const written = settings?.fallbackDir.trim() ?? "";
 		if (settings === undefined || written === "") return {};
@@ -390,24 +399,28 @@ export class HostFilesService {
 				return {
 					problem: fallbackProblem(
 						written,
+						"VARIABLES_UNREADABLE",
 						`its variables could not be read on the host (${said})`,
+						said,
 					),
 				};
 			}
 		}
 		const expanded = expandVariables(written, (name) => ownVariables(name) ?? hostVariables(name));
 		const dir = normaliseHostPath(expanded, style);
-		if (!dir.ok) return { problem: fallbackProblem(expanded, dir.reason) };
+		if (!dir.ok)
+			return { problem: fallbackProblem(expanded, "UNSUPPORTED_PATH", dir.reason, dir.reason) };
 		try {
 			const listing = finishListing(dir.path, await backend.list(dir.path, hidden), hidden);
 			return { listing: { ...listing, start: "fallback" } };
 		} catch (error) {
 			if (error instanceof FileAccessError && FALLBACK_REFUSALS.has(error.code)) {
-				const reason =
-					error.code === "UNSUPPORTED_PATH"
-						? error.message
-						: REASONS[error.code as keyof typeof REASONS];
-				return { problem: fallbackProblem(dir.path, reason) };
+				const code = error.code as FallbackErrorCode;
+				if (code === "UNSUPPORTED_PATH")
+					return { problem: fallbackProblem(dir.path, code, error.message, error.message) };
+				return {
+					problem: fallbackProblem(dir.path, code, REASONS[code as keyof typeof REASONS]),
+				};
 			}
 			throw error;
 		}

@@ -23,7 +23,7 @@
 				<button
 					class="toast-close"
 					type="button"
-					aria-label="Dismiss"
+					:aria-label="message(language.locale, windowMessages.dismissNotice)"
 					@click="toastStore.close(msg.id)"
 				>
 					&#10005;
@@ -34,8 +34,12 @@
 </template>
 
 <script setup lang="ts">
+import { message } from '../i18n/messages.js';
+import { windowMessages } from '../i18n/window-messages.js';
+import { useDisplayLanguageStore } from '../stores/display-language.js';
 import { useToastStore } from '../stores/toast.js';
 
+const language = useDisplayLanguageStore();
 const toastStore = useToastStore();
 </script>
 

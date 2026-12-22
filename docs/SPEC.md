@@ -254,7 +254,8 @@ Local daemon, single process, binds to 127.0.0.1.
   `transfer_fallback_dir`, its `${VAR}` expanded as the agent expands a `cwd` (`expand-vars.ts`):
   from the variables the terminal's SPAWN carries, then from the account's environment on the host,
   read over SSH commands (SFTP has none) or from the hub's own for the local host. Else, or when it
-  cannot be opened, the home, and the answer says which (`start`) and why (`fallback_problem`)
+  cannot be opened, the home, and the answer says which (`start`) and why (`fallback_problem`,
+  and `fallback_error` for a client to say it in its own language)
 - Logs nothing: a path, a name or a variable is the user's, at any level, and a listing is a routine
   request
 

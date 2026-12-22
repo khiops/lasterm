@@ -95,7 +95,7 @@
 				aria-haspopup="dialog"
 				@click="showFontPicker = true"
 			>
-				{{ modelValue || 'Default' }}
+				{{ modelValue || message(language.locale, settingsMessages.defaultFont) }}
 			</button>
 			<FontPicker
 				:show="showFontPicker"
@@ -109,6 +109,9 @@
 
 <script setup lang="ts">
 import { inject, ref, useId } from "vue";
+import { message } from "../../i18n/messages.js";
+import { settingsMessages } from "../../i18n/settings-messages.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import FontPicker from "./FontPicker.vue";
 import { SETTING_ROW_LABEL_ID } from "./settingRowLabel.js";
 
@@ -128,6 +131,8 @@ const props = defineProps<{
 const emit = defineEmits<{
 	"update:modelValue": [value: unknown];
 }>();
+
+const language = useDisplayLanguageStore();
 
 /** The label of the row the control is in, which names it (#637); none outside a row. */
 const labelledBy = inject(SETTING_ROW_LABEL_ID, undefined);

@@ -1,0 +1,140 @@
+import type { LocalizedMessage } from "./messages.js";
+
+/** What an ended pane says in place of its terminal. */
+export const endedPaneMessages = {
+	gone: [
+		"This terminal no longer exists.",
+		"Ce terminal n’existe plus.",
+		"Este terminal ya no existe.",
+		"Dieses Terminal existiert nicht mehr.",
+		"Este terminal não existe mais.",
+		"此终端已不存在。",
+		"この端末はもう存在しません。",
+	],
+	savedOutput: [
+		"Saved terminal output",
+		"Sortie du terminal conservée",
+		"Salida del terminal guardada",
+		"Gespeicherte Terminalausgabe",
+		"Saída do terminal salva",
+		"已保存的终端输出",
+		"保存された端末の出力",
+	],
+	exited: ["Exited", "Terminé", "Finalizado", "Beendet", "Encerrado", "已退出", "終了しました"],
+	shellExited: [
+		"Shell exited",
+		"Shell terminé",
+		"Shell finalizada",
+		"Shell beendet",
+		"Shell encerrado",
+		"Shell 已退出",
+		"シェルが終了しました",
+	],
+	shellExitedCode: [
+		"Shell exited (code {code})",
+		"Shell terminé (code {code})",
+		"Shell finalizada (código {code})",
+		"Shell beendet (Code {code})",
+		"Shell encerrado (código {code})",
+		"Shell 已退出（代码 {code}）",
+		"シェルが終了しました（コード {code}）",
+	],
+	processExited: [
+		"Process exited",
+		"Processus terminé",
+		"Proceso finalizado",
+		"Prozess beendet",
+		"Processo encerrado",
+		"进程已退出",
+		"プロセスが終了しました",
+	],
+	processExitedCode: [
+		"Process exited (code {code})",
+		"Processus terminé (code {code})",
+		"Proceso finalizado (código {code})",
+		"Prozess beendet (Code {code})",
+		"Processo encerrado (código {code})",
+		"进程已退出（代码 {code}）",
+		"プロセスが終了しました（コード {code}）",
+	],
+} satisfies Record<string, LocalizedMessage>;
+
+/** Lines Lasterm writes in the terminal itself, and what it says of a paste. */
+export const terminalNoticeMessages = {
+	inputDropped: [
+		"what you typed was dropped: this terminal is not taking input",
+		"votre saisie a été perdue : ce terminal n’accepte pas de saisie",
+		"se ha descartado lo que escribiste: este terminal no acepta entradas",
+		"Ihre Eingabe wurde verworfen: Dieses Terminal nimmt keine Eingaben an",
+		"o que você digitou foi descartado: este terminal não está aceitando entrada",
+		"您输入的内容已被丢弃：此终端当前不接受输入",
+		"入力内容は破棄されました。この端末は入力を受け付けていません",
+	],
+	outputDropped: [
+		"output between this screen and now was dropped",
+		"la sortie produite entre cet écran et maintenant a été perdue",
+		"se ha descartado la salida entre esta pantalla y ahora",
+		"Die Ausgabe zwischen diesem Bildschirm und jetzt wurde verworfen",
+		"a saída entre esta tela e agora foi descartada",
+		"此屏幕与当前之间的输出已被丢弃",
+		"この画面から現在までの出力は破棄されました",
+	],
+	outputTooLong: [
+		"its last output was too long to show",
+		"sa dernière sortie était trop longue pour être affichée",
+		"su última salida era demasiado larga para mostrarla",
+		"Die letzte Ausgabe war zu lang, um angezeigt zu werden",
+		"a última saída era longa demais para ser exibida",
+		"其最后的输出过长，无法显示",
+		"最後の出力は長すぎるため表示できません",
+	],
+	pasteInProgress: [
+		"A paste is still being sent to this terminal.",
+		"Un collage est encore en cours d’envoi vers ce terminal.",
+		"Todavía se está enviando un pegado a este terminal.",
+		"Ein eingefügter Text wird noch an dieses Terminal gesendet.",
+		"Uma colagem ainda está sendo enviada a este terminal.",
+		"仍在向此终端发送粘贴内容。",
+		"この端末への貼り付けを送信中です。",
+	],
+	pasteTooLarge: [
+		"This paste is too large to send ({limit} at most).",
+		"Ce collage est trop volumineux pour être envoyé ({limit} maximum).",
+		"Este pegado es demasiado grande para enviarlo ({limit} como máximo).",
+		"Der eingefügte Text ist zu groß zum Senden (höchstens {limit}).",
+		"Esta colagem é grande demais para ser enviada (máximo de {limit}).",
+		"粘贴内容过大，无法发送（最多 {limit}）。",
+		"貼り付ける内容が大きすぎて送信できません（最大 {limit}）。",
+	],
+	clipboardUnreadable: [
+		"Could not read the clipboard. Try your usual paste shortcut.",
+		"Impossible de lire le presse-papiers. Essayez votre raccourci de collage habituel.",
+		"No se pudo leer el portapapeles. Prueba tu atajo habitual para pegar.",
+		"Die Zwischenablage konnte nicht gelesen werden. Versuchen Sie Ihr übliches Tastenkürzel zum Einfügen.",
+		"Não foi possível ler a área de transferência. Tente seu atalho habitual de colar.",
+		"无法读取剪贴板。请尝试您常用的粘贴快捷键。",
+		"クリップボードを読み取れませんでした。いつもの貼り付けショートカットをお試しください。",
+	],
+} satisfies Record<string, LocalizedMessage>;
+
+/** Desktop notifications about a terminal. */
+export const terminalNotificationMessages = {
+	bell: [
+		"Bell in {terminal}",
+		"Signal sonore dans {terminal}",
+		"Aviso en {terminal}",
+		"Signalton in {terminal}",
+		"Alerta em {terminal}",
+		"{terminal} 中响铃",
+		"{terminal} でベルが鳴りました",
+	],
+	notification: [
+		"Terminal Notification",
+		"Notification du terminal",
+		"Notificación del terminal",
+		"Terminal-Benachrichtigung",
+		"Notificação do terminal",
+		"终端通知",
+		"端末からの通知",
+	],
+} satisfies Record<string, LocalizedMessage>;

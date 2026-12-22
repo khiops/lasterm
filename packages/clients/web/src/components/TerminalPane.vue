@@ -67,7 +67,7 @@
 			:pane-id="paneId"
 			:channel-id="effectiveChannelId"
 			:host="paneHost"
-			:host-label="paneHost?.label ?? 'this host'"
+			:host-label="paneHost?.label ?? copyLanguage(terminalMessages.thisHost)"
 			:color="paneHost?.color ?? null"
 			:style="{ '--upload-drop-top': `${terminalTop}px` }"
 		/>
@@ -77,7 +77,7 @@
 			v-if="pendingPaste"
 			ref="pasteCard"
 			:pending="pendingPaste"
-			:host-label="paneHost?.label ?? 'this host'"
+			:host-label="paneHost?.label ?? copyLanguage(terminalMessages.thisHost)"
 			@paste="onPasteConfirmed"
 			@cancel="onPasteCancelled"
 		/>
@@ -272,6 +272,7 @@ import { message, type LocalizedMessage } from "../i18n/messages.js";
 import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import { terminalEndMessages } from "../i18n/terminal-end-messages.js";
 import { terminalMessages } from "../i18n/terminal-messages.js";
+import { endedPaneMessages } from "../i18n/terminal-notice-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type ChannelEndReason, DEFAULT_CHANNEL_NAME } from '@lasterm/shared';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, toRef, useId, watch } from 'vue';
@@ -1019,7 +1020,7 @@ watch(
 		if (ended) cancelPaste();
 	},
 );
-const goneMessage = 'This terminal no longer exists.';
+const goneMessage = computed(() => copyLanguage(endedPaneMessages.gone));
 
 /**
  * A terminal brought back — from this pane or from the sidebar — is not the
@@ -1144,16 +1145,17 @@ const isDetachedHistory = computed(
 );
 
 const exitMessage = computed(() => {
-	if (isDetachedHistory.value) return 'Saved terminal output';
+	if (isDetachedHistory.value) return copyLanguage(endedPaneMessages.savedOutput);
 	const chId = effectiveChannelId.value;
-	if (!chId) return 'Exited';
+	if (!chId) return copyLanguage(endedPaneMessages.exited);
 	const channel = channelsStore.channels.find((c) => c.id === chId);
-	const label = isDirectProcess.value ? 'Process' : 'Shell';
+	const direct = isDirectProcess.value;
 	const code = channel?.exitCode ?? channelsStore.reportOf(chId)?.exitCode;
 	if (code !== undefined && code !== null) {
-		return `${label} exited (code ${code})`;
+		const exited = direct ? endedPaneMessages.processExitedCode : endedPaneMessages.shellExitedCode;
+		return message(language.locale, exited, { code });
 	}
-	return `${label} exited`;
+	return copyLanguage(direct ? endedPaneMessages.processExited : endedPaneMessages.shellExited);
 });
 
 watch(isDead, (dead) => {

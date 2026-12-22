@@ -20,7 +20,7 @@ import { interruptedUploadMessages as interruptedCopy } from "../i18n/interrupte
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import { transferItemError } from "../i18n/transfer-error-messages.js";
 import { transferListMessages as listCopy } from "../i18n/transfer-list-messages.js";
-import { transferMessages } from "../i18n/transfer-messages.js";
+import { transferChipMessages, transferMessages } from "../i18n/transfer-messages.js";
 import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
 import { formatSize } from "./files-panel.js";
 
@@ -598,11 +598,13 @@ export function transfersCount(
 
 /**
  * A pane's chip: that pane's terminal's uploads only, "↑ 2 · 64 %" while they move,
- * "⚠ 1 failed" or "⚠ 1 to decide" when one waits on the user; null when there is none to show.
+ * "⚠ 1 failed" or "⚠ 1 to decide" when one waits on the user; null when there is none to show. Its label says it whole, and that a click
+ * shows it in Transfers.
  */
 export function chipFor(
 	uploads: readonly UploadView[],
 	channelId: string,
+	display = english,
 ): { text: string; warn: boolean; label: string } | null {
 	let running = 0;
 	let failed = 0;
@@ -620,26 +622,35 @@ export function chipFor(
 			acked += counts.acked;
 		}
 	}
+	const label = (state: "failed" | "deciding" | "running", uploads: number, percent = 0) =>
+		message(
+			display.locale,
+			transferChipMessages[state][isSingular(display.locale, uploads) ? "one" : "other"],
+			{ count: formatCount(display.formatLocale, uploads), percent },
+		);
 	if (failed > 0) {
 		return {
-			text: `⚠ ${failed} failed`,
+			text: `⚠ ${counted(transferMessages.failed, failed, display)}`,
 			warn: true,
-			label: `${failed} ${failed === 1 ? "upload" : "uploads"} failed`,
+			label: label("failed", failed),
 		};
 	}
 	if (deciding > 0) {
 		return {
-			text: `⚠ ${deciding} to decide`,
+			text: `⚠ ${counted(transferMessages.conflict, deciding, display)}`,
 			warn: true,
-			label: `${deciding} ${deciding === 1 ? "upload waits" : "uploads wait"} for an answer`,
+			label: label("deciding", deciding),
 		};
 	}
 	if (running > 0) {
 		const percent = percentOf({ bytes, acked });
 		return {
-			text: `↑ ${running} · ${percent} %`,
+			text: message(display.locale, transferChipMessages.progress, {
+				count: formatCount(display.formatLocale, running),
+				percent,
+			}),
 			warn: false,
-			label: `${running} ${running === 1 ? "upload" : "uploads"} running, ${percent} %`,
+			label: label("running", running, percent),
 		};
 	}
 	return null;

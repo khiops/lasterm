@@ -208,8 +208,8 @@ export const appMessages = {
 		"¿Reiniciar para mostrar {name}?",
 		"Neu starten, um {name} anzuzeigen?",
 		"Reiniciar para mostrar {name}?",
-		"重启以显示 {name}？",
-		"{name} を表示するために再起動しますか？",
+		"重启以显示{name}？",
+		"{name}を表示するために再起動しますか？",
 	],
 	restartBackgroundPrompt: [
 		"A window wears this background from the moment it is created, so Lasterm has to start again to show it. Your terminals keep running and are re-attached.",

@@ -231,6 +231,7 @@ describe("a host's paths in the path bar", () => {
 			{ label: "2026", path: "\\\\nas\\backup\\2026" },
 		]);
 		expect(breadcrumbOf("/", "windows")).toEqual([{ label: "Drives", path: "/" }]);
+		expect(breadcrumbOf("/", "windows", "de")).toEqual([{ label: "Laufwerke", path: "/" }]);
 	});
 
 	it("reads a WSL directory report as a share per distribution (#1196)", () => {
@@ -275,9 +276,18 @@ describe("a listing's rows", () => {
 		expect(formatSize(812)).toBe("812 B");
 		expect(formatSize(4096)).toBe("4 KB");
 		expect(formatSize(2.1 * 1024 * 1024)).toBe("2.1 MB");
-		expect(formatSize(2.1 * 1024 * 1024, "fr-FR")).toBe("2,1 MB");
+		expect(formatSize(2.1 * 1024 * 1024, "de-DE")).toBe("2,1 MB");
 		expect(formatSize(98 * 1024)).toBe("98 KB");
 		expect(formatSize(null)).toBe("");
+	});
+
+	it("gives sizes in the units of the language", () => {
+		expect(formatSize(812, "fr-CA")).toBe("812 o");
+		expect(formatSize(4096, "fr-FR")).toBe("4 Ko");
+		expect(formatSize(2.1 * 1024 ** 2, "fr-FR")).toBe("2,1 Mo");
+		expect(formatSize(3 * 1024 ** 3, "fr-FR")).toBe("3 Go");
+		expect(formatSize(3 * 1024 ** 4, "fr-FR")).toBe("3 To");
+		expect(formatSize(1536, "es-ES")).toBe("1,5 kB");
 	});
 
 	it("reads each row to a screen reader as what it is, its size and when it changed", () => {
@@ -499,6 +509,38 @@ describe("the status line", () => {
 		expect(texts({ sftpUnavailable: true })).toContain(
 			"Over SSH commands: this server offers no SFTP",
 		);
+	});
+});
+
+describe("the status line in another language (#1349)", () => {
+	it("says in French that it follows, where it opened and whose files these are", () => {
+		const base: StatusFacts = {
+			following: true,
+			live: undefined,
+			shown: null,
+			start: "home",
+			fallbackProblem: undefined,
+			hostLabel: "raspberrypi",
+			shell: undefined,
+			sftpUnavailable: false,
+			agentUpdatable: true,
+		};
+		const texts = (facts: Partial<StatusFacts>) =>
+			statusLines({ ...base, ...facts }, "fr").map((line) => line.text);
+		expect(texts({})).toEqual([
+			"Mettez à jour l’agent sur raspberrypi (menu de l’hôte › Mettre à jour l’agent) pour suivre le dossier de ce terminal",
+			"Affiche le dossier personnel",
+		]);
+		expect(
+			texts({
+				live: { cwd: "/home/pi", source: "process", atPrompt: true },
+				shown: "/home/pi",
+				start: undefined,
+			}),
+		).toEqual(["Suit le terminal"]);
+		expect(
+			texts({ live: { cwd: null, source: "shell", otherHost: "db01" }, start: undefined }),
+		).toEqual(["Ce terminal affiche db01 ; ces fichiers sont ceux de raspberrypi"]);
 	});
 });
 

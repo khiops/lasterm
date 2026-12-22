@@ -384,7 +384,8 @@ export function useHostForm(editHost?: Host) {
 		const label = form.value.label.trim();
 		if (!label) return "Label is required";
 		if (label.length > 64) return "Label must be 64 characters or fewer";
-		if (!/^[a-zA-Z0-9._-]+$/.test(label)) return "Only letters, numbers, dots, dashes, underscores";
+		if (!/^[a-zA-Z0-9._-]+$/.test(label))
+			return "Only letters A–Z, numbers, dots, dashes, underscores";
 		// Check for duplicate (excluding self if editing)
 		const existing = hostsStore.hosts.find((h) => h.label.toLowerCase() === label.toLowerCase());
 		if (existing && (!isEdit || existing.id !== editHost?.id)) return "Host name already exists";

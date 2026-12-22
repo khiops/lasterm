@@ -35,6 +35,7 @@ vi.mock("../../composables/useTerminal.js", async () => {
 
 import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useSessionStore } from "../../stores/session.js";
 import TerminalPane from "../TerminalPane.vue";
@@ -86,6 +87,13 @@ describe("a pane's folder button", () => {
 		await nextTick();
 		expect(useFilesPanelStore().open).toBe(false);
 		expect(button()?.getAttribute("aria-pressed")).toBe("false");
+	});
+
+	it("is named in the display language", async () => {
+		mountButton(A);
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(button()?.getAttribute("aria-label")).toBe("Fichiers (Ctrl+Shift+E)");
 	});
 
 	it("is not pressed while the panel shows another terminal", async () => {

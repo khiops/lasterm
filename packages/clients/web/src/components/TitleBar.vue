@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from "vue";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { windowMessages } from "../i18n/window-messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
+
+const language = useDisplayLanguageStore();
+const copy = (key: LocalizedMessage) => message(language.locale, key);
 
 const BUILD_HASH: string = import.meta.env.VITE_BUILD_HASH ?? "dev";
 const APP_VERSION: string | undefined = import.meta.env.VITE_APP_VERSION;
@@ -65,10 +71,10 @@ onUnmounted(() => {
 
 		<!-- Buttons: separate from drag region, no interference -->
 		<div class="titlebar-buttons">
-			<button class="titlebar-btn" aria-label="Minimize" @click.stop="minimize">
+			<button class="titlebar-btn" :aria-label="copy(windowMessages.minimize)" @click.stop="minimize">
 				<svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor" /></svg>
 			</button>
-			<button class="titlebar-btn" aria-label="Maximize" @click.stop="toggleMaximize">
+			<button class="titlebar-btn" :aria-label="copy(isMaximized ? windowMessages.restore : windowMessages.maximize)" @click.stop="toggleMaximize">
 				<svg v-if="!isMaximized" width="10" height="10" viewBox="0 0 10 10">
 					<rect x="0.5" y="0.5" width="9" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1" />
 				</svg>
@@ -77,7 +83,7 @@ onUnmounted(() => {
 					<rect class="titlebar-restore-front" x="0.5" y="2.5" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1" />
 				</svg>
 			</button>
-			<button class="titlebar-btn titlebar-btn-close" aria-label="Close" @click.stop="closeWindow">
+			<button class="titlebar-btn titlebar-btn-close" :aria-label="copy(windowMessages.close)" @click.stop="closeWindow">
 				<svg width="10" height="10" viewBox="0 0 10 10">
 					<line x1="1" y1="1" x2="9" y2="9" stroke="currentColor" stroke-width="1.2" />
 					<line x1="9" y1="1" x2="1" y2="9" stroke="currentColor" stroke-width="1.2" />

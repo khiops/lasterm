@@ -396,6 +396,54 @@ describe("panes closing, and the connection coming back", () => {
 		expect(socket.sent.some((msg) => msg.type === "TRANSFER_CANCEL")).toBe(false);
 	});
 
+	it("names an upload of several items in the display language", async () => {
+		const transfers = useTransfersStore();
+		void transfers.begin(target(), [
+			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
+			rootFromDirectoryHandle(folder("notes", [["b.txt", 3]])),
+		]);
+		await flush();
+		const start = socket.sent.find((msg) => msg.type === "TRANSFER_START");
+		if (start?.type !== "TRANSFER_START") throw new Error("no start");
+		socket.hear({
+			type: "TRANSFER_ACCEPTED",
+			requestId: start.requestId,
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			dir: "/home/pi",
+			joined: false,
+			items: start.items.map((_, itemId) => ({ itemId, state: "queued" })),
+			folderConflicts: [],
+		});
+		await flush();
+		expect(transfers.uploads[0]?.label).toBe("2 items");
+		await useDisplayLanguageStore().choose("fr");
+		expect(transfers.uploads[0]?.label).toBe("2 éléments");
+	});
+
+	it("says a failed file in the display language, and keeps to it when the language changes", async () => {
+		await startPhotos();
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			items: [{ itemId: 1, state: "failed", acked: 0, code: "NO_SPACE", reason: "disk full" }],
+			totals: { files: 3, bytes: 2 * MiB + 31, acked: 0, states: { failed: 1, queued: 2 } },
+		});
+		await flush();
+		const said = () => useToastStore().messages.map((m) => [m.text, m.action?.label]);
+		const english = said();
+		expect(english).toHaveLength(1);
+		expect(english[0]?.[0]).toMatch(/^Upload to .* failed: photos\/a\.jpg: disk full$/);
+		await useDisplayLanguageStore().choose("fr");
+		expect(said()[0]?.[0]).toMatch(
+			/^Échec de l’envoi vers .* : photos\/a\.jpg : Il ne reste plus d’espace sur l’hôte/,
+		);
+		expect(said()[0]?.[1]).toBe("Afficher");
+	});
+
 	it("joins what it was sending once the connection is back, and goes on from the hub's offsets", async () => {
 		const { start } = await startPhotos();
 		socket.drop();
@@ -583,6 +631,52 @@ describe("a re-drop after a reload", () => {
 		await flush();
 		expect(transfers().uploads).toHaveLength(1);
 		expect(transfers().uploads[0]).toMatchObject({ id: T1, sender: true });
+	});
+
+	it("names the upload it goes on with in the language of the moment", async () => {
+		const file = (item_id: number, rel_path: string) => ({
+			item_id,
+			rel_path,
+			kind: "file",
+			size: 3,
+			state: "interrupted",
+			acked: 1,
+		});
+		mocks.hubFetch.mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					transfer_id: T1,
+					channel_id: C1,
+					host_id: HOST,
+					dir: "/srv/kept",
+					state: "interrupted",
+					totals: { files: 2, bytes: 6, acked: 2, states: { interrupted: 2 } },
+					items: [
+						{ item_id: 0, rel_path: "docs", kind: "dir", size: null, state: "placed" },
+						file(1, "docs/a.txt"),
+						{ item_id: 2, rel_path: "notes", kind: "dir", size: null, state: "placed" },
+						file(3, "notes/b.txt"),
+					],
+				}),
+			),
+		);
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			items: [],
+			folders: [],
+			totals: { files: 2, bytes: 6, acked: 2, states: { interrupted: 2 } },
+		});
+		await flush();
+		void transfers().begin(target({ confirm: true }), [
+			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
+			rootFromDirectoryHandle(folder("notes", [["b.txt", 3]])),
+		]);
+		await flush();
+		expect(transfers().pending?.joins?.()).toBe("2 items");
+		await useDisplayLanguageStore().choose("fr");
+		expect(transfers().pending?.joins?.()).toBe("2 éléments");
 	});
 });
 

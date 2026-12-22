@@ -74,4 +74,23 @@ export const settingsMessages = {
 		"正在等待桌面应用确认语言。",
 		"デスクトップアプリによる言語の確認を待っています。",
 	],
+	noHostOverrides: [
+		"No overrides at {host} level — showing inherited values",
+		"Aucun réglage propre à {host} : valeurs héritées affichées",
+		"Sin ajustes propios de {host}: se muestran los valores heredados",
+		"Keine eigenen Einstellungen für {host}: Geerbte Werte werden angezeigt",
+		"Nenhuma configuração própria de {host}: exibindo os valores herdados",
+		"{host} 没有单独的设置：显示继承的值",
+		"{host} 固有の設定はありません。継承された値を表示しています",
+	],
+	noTerminalOverrides: [
+		"No overrides at channel level — showing inherited values",
+		"Aucun réglage propre à ce terminal : valeurs héritées affichées",
+		"Sin ajustes propios de este terminal: se muestran los valores heredados",
+		"Keine eigenen Einstellungen für dieses Terminal: Geerbte Werte werden angezeigt",
+		"Nenhuma configuração própria deste terminal: exibindo os valores herdados",
+		"此终端没有单独的设置：显示继承的值",
+		"この端末固有の設定はありません。継承された値を表示しています",
+	],
+	defaultFont: ["Default", "Par défaut", "Predeterminado", "Standard", "Padrão", "默认", "既定"],
 } as const satisfies Record<string, LocalizedMessage>;

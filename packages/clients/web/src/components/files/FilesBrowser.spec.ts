@@ -223,6 +223,52 @@ describe("where the panel opens", () => {
 		await settle();
 		expect(status()).toContain("Showing the home folder");
 		expect(status()).toContain("The fallback folder /nope cannot be opened: it does not exist");
+		// An older hub gives its sentence alone: said as it is, in any language.
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(status()).toContain("The fallback folder /nope cannot be opened: it does not exist");
+	});
+
+	it("says why in the display language, from the reason the hub gives beside its sentence", async () => {
+		mocks.listHostFiles.mockResolvedValueOnce({
+			ok: true,
+			value: {
+				path: "/home/pi",
+				entries: TREE["/home/pi"] ?? [],
+				truncated: 0,
+				start: "home",
+				fallbackProblem: "The fallback folder /nope cannot be opened: it does not exist",
+				fallbackError: { path: "/nope", code: "NOT_FOUND" },
+			},
+		});
+		mountBrowser({ agentUpdatable: false });
+		await settle();
+		expect(status()).toContain("The fallback folder /nope cannot be opened: it does not exist");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(status()).toBe(
+			"Le dossier de ce terminal n’est pas connu | Affiche le dossier personnel | Impossible d’ouvrir le dossier d’envoi /nope : il n’existe pas",
+		);
+	});
+
+	it("keeps the hub's detail of a fallback path the host cannot use", async () => {
+		mocks.listHostFiles.mockResolvedValueOnce({
+			ok: true,
+			value: {
+				path: "/home/pi",
+				entries: TREE["/home/pi"] ?? [],
+				truncated: 0,
+				start: "home",
+				fallbackProblem: "The fallback folder ~/x cannot be opened: it is not absolute",
+				fallbackError: { path: "~/x", code: "UNSUPPORTED_PATH", detail: "it is not absolute" },
+			},
+		});
+		mountBrowser();
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+		expect(status()).toContain(
+			"Impossible d’ouvrir le dossier d’envoi ~/x : ce chemin n’est pas utilisable sur l’hôte : it is not absolute",
+		);
 	});
 
 	it("lists hidden files when the settings say so", async () => {
@@ -267,6 +313,9 @@ describe("following the terminal's directory", () => {
 		await settle();
 		expect(lastListed()).toEqual([A, "/home/pi/src/lasterm", false]);
 		expect(status()).toBe("Terminal is in /home/pi Go there");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(status()).toBe("Le terminal est dans /home/pi Y aller");
 		// "Go there" follows again.
 		root.querySelector<HTMLButtonElement>(".files-status .files-link")?.click();
 		await settle();
@@ -295,6 +344,82 @@ describe("following the terminal's directory", () => {
 		expect(lastListed()).toEqual([A, undefined, false]);
 		expect(followToggle().getAttribute("aria-pressed")).toBe("false");
 		expect(status()).toContain("Terminal is in /home/pi/src");
+	});
+});
+
+describe("the status and the Follow hint in the display language (#1349)", () => {
+	const drop = "Affiche le dossier défini pour les emplacements inconnus";
+	const nested =
+		"Ce terminal est dans une session sur un autre hôte, et Lasterm ne suit que les dossiers de raspberrypi. Le suivi reprendra dès que le terminal communiquera un dossier de son propre hôte";
+	it.each<[string, Record<string, unknown> | null, Record<string, unknown>, string, string]>([
+		[
+			"an agent to update",
+			null,
+			{},
+			`Mettez à jour l’agent sur raspberrypi (menu de l’hôte › Mettre à jour l’agent) pour suivre le dossier de ce terminal | ${drop}`,
+			"Mettez à jour l’agent sur raspberrypi (menu de l’hôte › Mettre à jour l’agent) pour suivre le dossier de ce terminal",
+		],
+		[
+			"PowerShell",
+			{ cwd: null, source: "process" },
+			{ hostOs: "windows", shell: "pwsh.exe" },
+			`PowerShell ne communique pas son dossier courant aux autres programmes | ${drop}`,
+			"PowerShell ne communique pas son dossier courant aux autres programmes. Pour le suivre, activez « Communiquer le dossier courant » dans le profil de lancement de ce terminal (Windows uniquement), ou ajoutez report-directory.ps1 à $PROFILE",
+		],
+		[
+			"WSL",
+			{ cwd: null, source: "process" },
+			{ hostOs: "windows", shell: "wsl.exe" },
+			`WSL ne communique pas son dossier courant aux autres programmes | ${drop}`,
+			"WSL ne communique pas son dossier courant aux autres programmes. Pour le suivre, faites-le communiquer par son invite sous forme de chemin Windows (OSC 9;9, avec wslpath -w) : voir « Following PowerShell's directory » dans docs/CONFIG_REFERENCE.md",
+		],
+		[
+			"a program the agent does not read",
+			{ cwd: null, source: "process" },
+			{ hostOs: "windows", shell: "nu.exe" },
+			`Impossible de suivre le dossier de ce shell | ${drop}`,
+			"Lasterm ne lit pas le dossier courant de ce programme. Le suivi fonctionnera dès que le programme le communiquera (OSC 7 ou OSC 9;9)",
+		],
+		[
+			"a session on another host",
+			{ cwd: null, source: "shell", otherHost: "db01" },
+			{},
+			`Ce terminal affiche db01 ; ces fichiers sont ceux de raspberrypi | ${drop}`,
+			nested,
+		],
+		[
+			"a session left on a host without a name",
+			{ cwd: "/home/pi/src", source: "shell", after: "" },
+			{},
+			`Le terminal était dans une session sur un autre hôte ; le dossier où il a été laissé reste affiché jusqu’à ce qu’il en communique un autre | ${drop}`,
+			"Ce terminal était dans une session sur un autre hôte, et raspberrypi affiche le dossier où il a été laissé. Le suivi reprendra dès que le terminal communiquera un dossier de son propre hôte",
+		],
+		[
+			"ssh in the foreground, over SSH commands",
+			{ cwd: "/home/pi/src", source: "process", atPrompt: false, foreground: "ssh" },
+			{ sftpUnavailable: true },
+			"Suit le terminal | ssh est en cours d’exécution dans ce terminal : le dossier affiché est celui du shell | Via les commandes SSH : ce serveur ne propose pas SFTP",
+			"",
+		],
+	])("says %s", async (_name, live, props, line, hint) => {
+		const store = useFilesPanelStore();
+		if (live !== null) {
+			// `after`: a session on that host, then a resync that carries the directory left behind.
+			const { after, ...report } = live;
+			if (after !== undefined)
+				store.takeCwd({ channelId: A, cwd: null, source: "shell", otherHost: after });
+			store.takeCwd({ channelId: A, ...report }, after === undefined);
+		}
+		mountBrowser(props);
+		await settle();
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(status()).toBe(line);
+		expect(followToggle().disabled).toBe(hint !== "");
+		if (hint === "") return;
+		expect(followToggle().getAttribute("title")).toBe(hint);
+		const described = root.querySelector(`#${followToggle().getAttribute("aria-describedby")}`);
+		expect(described?.textContent).toBe(hint);
 	});
 });
 
@@ -654,6 +779,17 @@ describe("the list and the path bar", () => {
 		expect(cells(".files-row__owner")).toEqual(["—", "—"]);
 	});
 
+	it("names the root of a Windows host in the display language", async () => {
+		useFilesPanelStore().takeCwd({ channelId: A, cwd: "C:/work", source: "shell" });
+		mountBrowser({ hostOs: "windows" });
+		await settle();
+		const first = () => root.querySelector(".files-crumb")?.textContent?.trim();
+		expect(first()).toBe("Drives");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(first()).toBe("Lecteurs");
+	});
+
 	it("edits the path as text on F2, and goes there on Enter", async () => {
 		useFilesPanelStore().browse(A, "/home/pi");
 		mountBrowser();
@@ -934,6 +1070,10 @@ describe("Download… (#840)", () => {
 		const id = request.request.download_id;
 		const toasts = useToastStore();
 		const ended = handlers.get("download-ended");
+		handlers.get("download-progress")?.({
+			payload: { download_id: id, item_id: "1", written: 1536, total: null },
+		});
+		expect(toasts.messages.map((m) => m.text)).toEqual(["Downloading report.txt · 1.5 KB"]);
 		ended?.({
 			payload: { download_id: id, item_id: "2", outcome: "done", final_name: "other.txt" },
 		});
@@ -945,7 +1085,7 @@ describe("Download… (#840)", () => {
 		await language.choose("fr");
 		expect(toasts.messages.find((m) => m.id === progress?.id)?.action?.label).toBe("Annuler");
 		expect(toasts.messages.find((m) => m.id === progress?.id)?.text).toBe(
-			"Téléchargement de report.txt",
+			"Téléchargement de report.txt · 1,5 Ko",
 		);
 		ended?.({
 			payload: { download_id: id, item_id: "1", outcome: "done", final_name: "report.txt" },
@@ -1280,6 +1420,11 @@ describe("column headers, sorting, widths and the columns chosen (#1209)", () =>
 		mountBrowser();
 		await settle();
 		expect(rowEl("big.bin").getAttribute("title")).toBe("Size 2.9 KB");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(rowEl("big.bin").getAttribute("title")).toBe("Taille : 2,9 Ko");
+		expect(rowEl("big.bin").querySelector(".files-row__size")?.textContent).toBe("2,9 Ko");
+		expect(rowEl("big.bin").getAttribute("aria-label")).toContain("2,9 Ko");
 		expect(rowEl("adir").hasAttribute("title")).toBe(false);
 	});
 

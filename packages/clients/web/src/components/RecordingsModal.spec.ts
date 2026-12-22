@@ -8,6 +8,7 @@ vi.mock("../utils/hub-fetch.js", () => ({
 	hubFetch: vi.fn(async () => Response.json({ recordings: [], used_bytes: 0, cap_bytes: 0 })),
 }));
 
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type RecordingRow, useRecordingsStore } from "../stores/recordings.js";
 import RecordingsModal from "./RecordingsModal.vue";
 
@@ -42,7 +43,7 @@ describe("RecordingsModal", () => {
 		store = useRecordingsStore();
 		vi.spyOn(store, "refresh").mockResolvedValue();
 		store.rows = [ROW];
-		store.usedBytes = 2048;
+		store.usedBytes = 3072;
 		store.capBytes = 1024 * 1024;
 		const root = document.createElement("div");
 		document.body.appendChild(root);
@@ -65,6 +66,17 @@ describe("RecordingsModal", () => {
 		expect(text).toContain(
 			"A recording holds everything the terminal printed, secrets included. It stays on this computer.",
 		);
+	});
+
+	it("gives sizes in the units of the display language", async () => {
+		const textOf = (selector: string) =>
+			document.querySelector(selector)?.textContent?.replace(/[\u00a0\u202f]/g, " ") ?? "";
+		expect(textOf(".rec-row__meta")).toContain("2 KB");
+		expect(textOf(".rec-usage")).toContain("3 KB of 1 MB");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(textOf(".rec-row__meta")).toContain("2 Ko");
+		expect(textOf(".rec-usage")).toContain("3 Ko sur 1 Mo");
 	});
 
 	// Mutation caught: Discard without a confirmation.

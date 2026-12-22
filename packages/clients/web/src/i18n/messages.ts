@@ -16,6 +16,25 @@ export function formatCount(locale: string, value: number): string {
 	return format.format(value);
 }
 
+type SizeUnits = readonly [string, string, string, string, string];
+
+const SIZE_UNITS: Readonly<Record<string, SizeUnits>> = {
+	es: ["B", "kB", "MB", "GB", "TB"],
+	fr: ["o", "Ko", "Mo", "Go", "To"],
+};
+const COMMON_SIZE_UNITS: SizeUnits = ["B", "KB", "MB", "GB", "TB"];
+const sizeUnitsOf = new Map<string, SizeUnits>();
+
+/** The units of a file size, from bytes to terabytes, in the language of `locale`. */
+export function sizeUnits(locale: string): SizeUnits {
+	let units = sizeUnitsOf.get(locale);
+	if (!units) {
+		units = SIZE_UNITS[new Intl.Locale(locale).language] ?? COMMON_SIZE_UNITS;
+		sizeUnitsOf.set(locale, units);
+	}
+	return units;
+}
+
 export function isSingular(locale: string, value: number): boolean {
 	let rules = pluralRules.get(locale);
 	if (!rules) {

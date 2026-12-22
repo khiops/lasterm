@@ -17,7 +17,7 @@ import { BUNDLED_THEMES, type Channel } from "@lasterm/shared";
 import type { Terminal } from "@xterm/xterm";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { defineComponent, h, type Ref, ref } from "vue";
+import { defineComponent, h, nextTick, type Ref, ref } from "vue";
 import "../styles/base.css";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
@@ -1610,6 +1610,9 @@ describe("TerminalPane after a Reconnect (#556)", () => {
 		expect(button("Restart")).toBeUndefined();
 		expect(button("Close")).toBeDefined();
 		expect(banner()).toBeNull();
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(card()?.textContent).toContain("Ce terminal n’existe plus.");
 		// The answer ends what the Reconnect listened to (#930).
 		xterm.events.length = 0;
 		print(T, "late");
@@ -4023,6 +4026,9 @@ describe("TerminalPane follows the setting over an end it found (#592)", () => {
 		await settle();
 		expect(spawns()).toEqual([]);
 		expect(quietLine()).toBe("Shell exited (code 1)");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(quietLine()).toBe("Shell terminé (code 1)");
 
 		paneProfile().read();
 
@@ -4969,9 +4975,13 @@ describe("TerminalPane pasting through an agent that adapts input (#1012)", () =
 		expect(inputs()).toEqual([]);
 		expect(xterm.events).toEqual([]);
 		expect(useToastStore().messages.map((m) => m.text)).toEqual([
-			"This paste is too large to send (64 KiB at most).",
-			"This paste is too large to send (64 KiB at most).",
+			"This paste is too large to send (64 KB at most).",
+			"This paste is too large to send (64 KB at most).",
 		]);
+		await useDisplayLanguageStore().choose("fr");
+		expect(useToastStore().messages[0]?.text).toBe(
+			"Ce collage est trop volumineux pour être envoyé (64 Ko maximum).",
+		);
 	});
 
 	it("brackets a paste on the terminal it spawned, from what its SPAWN_OK said", async () => {
@@ -5353,7 +5363,7 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 		expect(toasts()).toEqual(["Pasting 512 KB of 1 MB (50 %)"]);
 		const progress = useToastStore().messages[0]!;
 		await useDisplayLanguageStore().choose("fr");
-		expect(toasts()).toEqual(["Collage de 512 KB sur 1 MB (50 %)"]);
+		expect(toasts()).toEqual(["Collage de 512 Ko sur 1 Mo (50 %)"]);
 		expect(useToastStore().messages[0]).toMatchObject({
 			id: progress.id,
 			action: { label: "Annuler", run: progress.action?.run },
@@ -5516,7 +5526,7 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 
 		expect(chunks()).toEqual([]);
 		expect(inputs()).toEqual(["\u001b[200~a\u001b[201~"]);
-		expect(toasts()).toEqual(["This paste is too large to send (64 KiB at most)."]);
+		expect(toasts()).toEqual(["This paste is too large to send (64 KB at most)."]);
 	});
 
 	it("WB7: leaves the paste to xterm when the agent does neither", async () => {
@@ -5533,7 +5543,9 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 
 		paste("€".repeat(5_592_406)); // 16 777 218 bytes
 		expect(chunks()).toEqual([]);
-		expect(toasts()).toEqual(["This paste is too large to send (16 MiB at most)."]);
+		expect(toasts()).toEqual(["This paste is too large to send (16 MB at most)."]);
+		await useDisplayLanguageStore().choose("fr");
+		expect(toasts()).toEqual(["Ce collage est trop volumineux pour être envoyé (16 Mo maximum)."]);
 
 		paste("x".repeat(16 * 1024 * 1024));
 		expect(chunks()).toHaveLength(8);

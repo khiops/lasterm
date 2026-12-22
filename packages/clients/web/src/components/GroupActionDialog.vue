@@ -33,7 +33,7 @@
 				<div class="dialog-actions dialog-button-row">
 					<span v-if="error" class="action-error" role="alert">{{ error }}</span>
 					<button ref="cancelEl" class="btn btn-secondary" @click="$emit('close')">
-						Cancel
+						{{ localized(language.locale, dialogActions.cancel) }}
 					</button>
 					<button
 						:class="['btn', confirmDanger ? 'btn-danger' : 'btn-primary']"
@@ -51,13 +51,18 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
+import { dialogActions } from "../i18n/dialog-messages.js";
+import { message as localized } from "../i18n/messages.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
+
+const language = useDisplayLanguageStore();
 
 const props = withDefaults(
 	defineProps<{
 		visible: boolean;
 		title: string;
 		message: string;
-		confirmLabel?: string;
+		confirmLabel: string;
 		confirmDanger?: boolean;
 		inputLabel?: string;
 		inputValue?: string;
@@ -69,7 +74,6 @@ const props = withDefaults(
 		error?: string | null;
 	}>(),
 	{
-		confirmLabel: "Confirm",
 		confirmDanger: false,
 		error: null,
 	},

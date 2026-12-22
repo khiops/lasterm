@@ -1,6 +1,9 @@
 import { DEFAULT_CHANNEL_NAME, generateId } from "@lasterm/shared";
 import { computed, type Ref } from "vue";
+import { message } from "../i18n/messages.js";
+import { windowMessages } from "../i18n/window-messages.js";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { clampSplitRatio } from "../utils/pane-geometry.js";
 import type { Tab } from "./useTabManager.js";
 
@@ -33,9 +36,6 @@ export type NodePath = Array<"first" | "second">;
 
 /** Hard invariant INV-10: maximum panes per tab. Not user-configurable. */
 export const MAX_PANE_COUNT = 4;
-
-/** The name of a tab with no terminal in it, only empty panes. */
-export const EMPTY_TAB_LABEL = "New tab";
 
 function countLeaves(node: PaneNode): number {
 	if (node.type !== "split") return 1;
@@ -569,7 +569,9 @@ export function usePaneTree(
 		const channelsStore = useChannelsStore();
 		const channelId = getActiveChannelId(tabId);
 		// No terminal in it: its panes are empty, and ask what goes in them (#625).
-		if (channelId === null) return EMPTY_TAB_LABEL;
+		if (channelId === null) {
+			return message(useDisplayLanguageStore().locale, windowMessages.newTab);
+		}
 		return resolveTabLabel(channelId, channelsStore.channels, channelsStore.channelIndex);
 	}
 

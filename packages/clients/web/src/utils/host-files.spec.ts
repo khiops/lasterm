@@ -44,6 +44,36 @@ describe("listHostFiles", () => {
 		});
 	});
 
+	it("reads why the fallback folder did not open, and leaves out a reason it does not know", async () => {
+		const home = {
+			path: "/home/pi",
+			entries: [],
+			truncated: 0,
+			start: "home",
+			fallback_problem: "The fallback folder /nope cannot be opened: it does not exist",
+		};
+		answers({ ...home, fallback_error: { path: "/nope", code: "NOT_FOUND" } });
+		const known = await listHostFiles(CHANNEL, undefined, false);
+		expect(known).toMatchObject({
+			ok: true,
+			value: {
+				fallbackProblem: "The fallback folder /nope cannot be opened: it does not exist",
+				fallbackError: { path: "/nope", code: "NOT_FOUND" },
+			},
+		});
+		const relative = { path: "~/x", code: "UNSUPPORTED_PATH", detail: "it is not absolute" };
+		answers({ ...home, fallback_error: relative });
+		expect(await listHostFiles(CHANNEL, undefined, false)).toMatchObject({
+			value: { fallbackError: relative },
+		});
+		answers({ ...home, fallback_error: { path: "/nope", code: "SOMETHING_NEWER" } });
+		const newer = await listHostFiles(CHANNEL, undefined, false);
+		expect(newer.ok && "fallbackError" in newer.value).toBe(false);
+		expect(newer).toMatchObject({
+			value: { fallbackProblem: "The fallback folder /nope cannot be opened: it does not exist" },
+		});
+	});
+
 	it("reads each entry's mode, null when the hub sends none", async () => {
 		answers({
 			path: "/home/pi",

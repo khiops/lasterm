@@ -8,6 +8,7 @@ import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import * as tauriCore from "@tauri-apps/api/core";
 import * as tauriEvent from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { useDisplayLanguageStore } from "./stores/display-language.js";
 import type { ExplorerFolder } from "./utils/desktop-open-folder.js";
 import * as tauriRuntime from "./utils/tauri-runtime.js";
 
@@ -5745,5 +5746,21 @@ describe("folders from File Explorer", () => {
 			sent: false,
 			cwd: D,
 		});
+	});
+});
+
+describe("the offer to restart for a window background, in the display language (#1349)", () => {
+	it.each([
+		["none", "Transparent"],
+		["mica", "Mica"],
+		["acrylic", "Acrylique"],
+	])("names %s", async (effect, name) => {
+		await mountWindow();
+		await useDisplayLanguageStore().choose("fr");
+		window.dispatchEvent(new CustomEvent("nt:window-background-restart", { detail: { effect } }));
+		await settle();
+		expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
+			`Redémarrer pour afficher ${name} ?`,
+		);
 	});
 });

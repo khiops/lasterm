@@ -3351,9 +3351,12 @@ async fn log_detail_ends_without_its_hub() {
 
     let after = other.terminal().await;
     other.line(&after, print_all_along()).await;
-    let seen = other.output(&during);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let seen = [&during, &after].map(|channel| other.output(channel).0);
     tokio::time::sleep(Duration::from_secs(3)).await;
-    assert!(other.output(&during).0 > seen.0, "it no longer prints");
+    for (channel, seen) in [&during, &after].into_iter().zip(seen) {
+        assert!(other.output(channel).0 > seen, "it no longer prints");
+    }
     let lines = fixture.detail();
     assert!(!lines.iter().any(|line| line.is_about(&after)));
     for line in &lines {
@@ -3418,8 +3421,13 @@ async fn the_most_detailed_wish_of_two_hubs_wins() {
     b.wish("debug", 60_000).await;
     let lines = written().await;
     assert_eq!((received(&lines), taken(&lines)), (1, 0));
+    // Each of them leaves its own TRACE.
     a.wish("trace", 60_000).await;
+    let lines = written().await;
+    assert_eq!((received(&lines), taken(&lines)), (2, 1));
     b.wish("debug", 60_000).await;
+    let lines = written().await;
+    assert_eq!((received(&lines), taken(&lines)), (3, 2));
     b.wish("debug", 60_000).await;
     let lines = written().await;
     assert_eq!((received(&lines), taken(&lines)), (4, 3));
@@ -3449,8 +3457,14 @@ async fn the_most_detailed_wish_of_two_hubs_wins() {
     let lines = written().await;
     assert_eq!((received(&lines), taken(&lines)), (8, 4));
 
+    let before = written().await.len();
     b.off().await;
-    let ended = written().await.len();
+    // The last off leaves the counts under way, and no line of its own.
+    let lines = written().await;
+    for line in &lines[before..] {
+        assert!(line.message().starts_with("messages "), "{line:?}");
+    }
+    let ended = lines.len();
     b.line(&channel, remember_and_recall().1).await;
     a.settled().await;
     b.quiet(&channel).await;
@@ -3538,6 +3552,13 @@ async fn output_is_counted_not_listed() {
         .await;
     }
     tokio::time::sleep_until(begun + Duration::from_secs(15)).await;
+    // Not read for a while, so that the agent holds output back.
+    let reading = hub.reading.clone();
+    reading.send_replace(false);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        reading.send_replace(true);
+    });
     print_file(&mut hub, &channel, &file, "second").await;
     assert!(
         counted_output(&fixture.detail(), &channel).0 > 0,
@@ -3574,12 +3595,17 @@ async fn output_is_counted_not_listed() {
         let counts = lines.iter().filter(|line| line.is_count(kind, &channel));
         counts.map(|line| line.number("count")).sum()
     };
-    assert_eq!(snapshots("SNAPSHOT_REQ"), 3);
-    assert_eq!(snapshots("SNAPSHOT_RES"), 3);
+    for kind in ["SNAPSHOT_REQ", "SNAPSHOT_RES"] {
+        assert_eq!(snapshots(kind), 3);
+        // Together, but for a count that ended between two of them.
+        let of_kind = lines.iter().filter(|line| line.kind() == kind);
+        assert!((1..=2).contains(&of_kind.count()), "{kind}");
+    }
     let held_back: Vec<&DetailLine> = lines
         .iter()
         .filter(|line| line.message().starts_with("output held back"))
         .collect();
+    assert!(!held_back.is_empty());
     for pair in held_back.windows(2) {
         assert!(elapsed(pair[0], pair[1]) >= 10_000, "{pair:?}");
     }
@@ -3700,6 +3726,10 @@ async fn typing_leaves_one_line() {
         ])
         .await;
     }
+    hub.until("PASTE_ACK", |frame| {
+        frame["type"].as_str() == Some("PASTE_ACK")
+    })
+    .await;
     hub.send(vec![
         ("type", sv("PASTE_CANCEL")),
         ("channel_id", sv(&pasted)),
@@ -3734,12 +3764,22 @@ async fn typing_leaves_one_line() {
         hub.input(&stuck, &block).await;
         sent += 1;
     }
-    for _ in 0..20 {
+    // Told by the first ones refused, before the many that follow.
+    fixture
+        .detail_with("a refusal", |line| {
+            line.is_about(&stuck) && line.kind() == "ERROR"
+        })
+        .await;
+    let first_ones = fixture.detail().len();
+    for _ in 0..200 {
         hub.input(&stuck, b"k").await;
     }
     hub.reading.send_replace(true);
     hub.settled().await;
     tokio::time::sleep(Duration::from_millis(500)).await;
+    // Whatever their words: nowhere near a line each.
+    let more = fixture.detail().len() - first_ones;
+    assert!(more < 50, "{more} lines for 200 keys");
 
     let lines = fixture.detail();
     let about = |channel: &str, kind: &str| -> Vec<&DetailLine> {
@@ -3767,11 +3807,8 @@ async fn typing_leaves_one_line() {
     };
     assert_eq!(about(&typed, "INPUT").len(), 1);
     spaced(&typed, "INPUT", None);
-    for kind in ["PASTE", "PASTE_CANCEL", "PASTE_CLOSED"] {
+    for kind in ["PASTE", "PASTE_ACK", "PASTE_CANCEL", "PASTE_CLOSED"] {
         spaced(&pasted, kind, None);
-    }
-    if !about(&pasted, "PASTE_ACK").is_empty() {
-        spaced(&pasted, "PASTE_ACK", None);
     }
     spaced(&stuck, "INPUT", None);
     spaced(&stuck, "ERROR", Some("INPUT_DROPPED"));
@@ -3848,6 +3885,63 @@ async fn an_invalid_log_detail_changes_nothing() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(taken(fixture.detail()), 2 + index, "{shown}");
     }
+
+    // Nor does a refused one move the end of the wish in force.
+    hub.wish("trace", 2_000).await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    hub.send(vec![
+        ("type", sv("LOG_DETAIL")),
+        ("level", sv("trace")),
+        ("remaining_ms", iv(60_000)),
+        ("extra", iv(1)),
+    ])
+    .await;
+    hub.settled().await;
+    // The other hub's debug one ends too.
+    let mut other = Hub::on_daemon(&fixture, "hub-b").await;
+    other.off().await;
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    let ended = fixture.detail().len();
+    hub.terminal().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fixture.detail().len(), ended, "{}", fixture.detail_text());
+    fixture.end(daemon).await;
+}
+
+/// Only what answers a key, or a RESIZE, is told once in a while: an ERROR
+/// about another request has its line, whatever came before it.
+#[tokio::test]
+async fn a_refused_resize_hides_no_other_error() {
+    let fixture = StopFixture::new("detail-errors");
+    let daemon = fixture.daemon_with(&[], None);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    hub.wish("debug", 60_000).await;
+    let gone = new_id();
+    for _ in 0..5 {
+        hub.send(vec![
+            ("type", sv("RESIZE")),
+            ("channel_id", sv(&gone)),
+            ("cols", iv(80)),
+            ("rows", iv(24)),
+        ])
+        .await;
+        hub.input(&gone, b"k").await;
+    }
+    for _ in 0..2 {
+        hub.send(vec![("type", sv("CWD_QUERY")), ("channel_id", sv(&gone))])
+            .await;
+    }
+    hub.settled().await;
+    let answered = hub.types().iter().filter(|kind| *kind == "ERROR").count();
+    assert_eq!(answered, 12);
+    hub.off().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // One for the sizes, one for the keys, and each of the two others.
+    let lines = fixture.detail();
+    let errors = lines
+        .iter()
+        .filter(|line| line.kind() == "ERROR" && line.is_about(&gone));
+    assert_eq!(errors.count(), 4, "{}", fixture.detail_text());
     fixture.end(daemon).await;
 }
 
@@ -3874,22 +3968,43 @@ async fn the_detail_and_the_usual_log_each_have_a_level() {
     }
 }
 
-/// Every form a text takes in a log that lets it through: itself, and the bytes
-/// a message carries, as an array or as an object with numbers as keys.
-fn forms_of(marker: &str) -> [String; 4] {
-    let bytes = marker.as_bytes();
-    let array: Vec<String> = bytes.iter().map(u8::to_string).collect();
-    let object: Vec<String> = bytes
-        .iter()
-        .enumerate()
-        .map(|(index, byte)| format!("\"{index}\":{byte}"))
-        .collect();
-    [
-        marker.to_owned(),
-        array.join(","),
-        array.join(", "),
-        object.join(","),
-    ]
+/// Whether a log holds `marker` in any form that lets it through: itself, or the
+/// bytes a message carries, as numbers one after the other, with or without
+/// their places before them.
+fn holds(log: &str, marker: &str) -> bool {
+    let numbers = |skip: &str| -> String {
+        let mut kept = String::from(",");
+        for item in log.split([',', '[', ']', '{', '}', '\n']) {
+            let item = match (skip, item.rsplit_once(':')) {
+                ("places", Some((_, value))) => value,
+                _ => item,
+            };
+            if !item.trim().is_empty() {
+                kept.push_str(item.trim());
+                kept.push(',');
+            }
+        }
+        kept
+    };
+    let bytes: String = marker.bytes().map(|byte| format!(",{byte}")).collect();
+    let bytes = bytes + ",";
+    log.contains(marker)
+        || ["", "places"]
+            .iter()
+            .any(|skip| numbers(skip).contains(&bytes))
+}
+
+#[test]
+fn holds_finds_a_text_in_each_form() {
+    for log in [
+        r#"{"fields":{"data":"a qz b"}}"#,
+        r#"{"fields":{"data":[1,113,122,2]}}"#,
+        r#"{"fields":{"message":"Input { data: [1, 113, 122, 2] }"}}"#,
+        r#"{"fields":{"data":{"7":1,"8":113,"9":122,"10":2}}}"#,
+    ] {
+        assert!(holds(log, "qz"), "{log}");
+    }
+    assert!(!holds(r#"{"fields":{"data":[113,1,122]}}"#, "qz"));
 }
 
 #[tokio::test]
@@ -3976,16 +4091,20 @@ async fn no_content_in_the_most_detailed_log() {
         frame["type"].as_str() == Some("SPAWN_OK")
     })
     .await;
+    let carries = |frame: &rmpv::Value, kind: &str, marker: &str| {
+        frame["type"].as_str() == Some(kind) && frame.to_string().contains(marker)
+    };
     if cfg!(windows) {
-        // `cmd` keeps no title a program printed once that program is over.
+        // `cmd` keeps no title a program printed once that program is over, and
+        // the console leaves out one that does not last.
+        hub.quiet(&channel).await;
         hub.line(&channel, &format!("title {STARTED}")).await;
+        hub.until("the title", |frame| carries(frame, "TITLE_CHANGE", STARTED))
+            .await;
     }
     let print = if cfg!(windows) { "type" } else { "cat" };
     hub.line(&channel, &format!("{print} \"{}\"", escapes.display()))
         .await;
-    let carries = |frame: &rmpv::Value, kind: &str, marker: &str| {
-        frame["type"].as_str() == Some(kind) && frame.to_string().contains(marker)
-    };
     hub.until("the title", |frame| carries(frame, "TITLE_CHANGE", STARTED))
         .await;
     hub.until("the notification", |frame| {
@@ -4052,8 +4171,10 @@ async fn no_content_in_the_most_detailed_log() {
     ])
     .await;
     hub.input(PEER, b"k").await;
-    hub.until("an ERROR about it", |frame| carries(frame, "ERROR", PEER))
-        .await;
+    hub.until("an ERROR about it", |frame| {
+        carries(frame, "ERROR", PEER) && frame["message"].as_str().unwrap().contains(PEER)
+    })
+    .await;
     hub.off().await;
     watching.off().await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -4102,19 +4223,27 @@ async fn no_content_in_the_most_detailed_log() {
     let codes: Vec<&serde_json::Value> = failed.map(|line| &line.0["fields"]["code"]).collect();
     assert_eq!(codes.len(), 2, "{codes:?}");
 
+    let logs = lines.iter().filter(|line| line.kind() == "LOG");
+    let sent = hub.types().iter().filter(|kind| *kind == "LOG").count();
+    assert_eq!(logs.count(), sent);
+
     let detail = fixture.detail_text();
     for marker in [STARTED, TYPED, FAILED, PEER, FOLDER, SHELLS] {
-        for form in forms_of(marker) {
-            assert!(!detail.contains(&form), "{form} in the detail");
-        }
+        assert!(!holds(&detail, marker), "{marker} in the detail");
     }
     let usual = fixture.usual();
     assert!(usual.contains("SPAWN_OK"), "{usual}");
-    let failed = usual
+    let failed: Vec<serde_json::Value> = usual
         .lines()
-        .find(|line| line.contains("SPAWN_ERR"))
-        .expect("the usual log says a start failed");
-    let failed: serde_json::Value = serde_json::from_str(failed).unwrap();
+        .filter(|line| line.contains("SPAWN_ERR"))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let [failed, elsewhere] = &failed[..] else {
+        panic!("the usual log says that two starts failed: {failed:?}");
+    };
+    let fields = elsewhere["fields"].as_object().unwrap();
+    let names: Vec<&String> = fields.keys().collect();
+    assert_eq!(names, ["code", "message", "program"]);
     // Its code, without the system's text.
     assert_eq!(
         failed["fields"],
@@ -4125,9 +4254,7 @@ async fn no_content_in_the_most_detailed_log() {
         })
     );
     for marker in [FAILED, FOLDER] {
-        for form in forms_of(marker) {
-            assert!(!usual.contains(&form), "{form} in the usual log");
-        }
+        assert!(!holds(&usual, marker), "{marker} in the usual log");
     }
     hub.leave().await;
     fixture.end(daemon).await;

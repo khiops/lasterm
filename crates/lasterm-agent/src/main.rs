@@ -540,7 +540,8 @@ async fn run(stripped: Vec<&'static str>) -> std::io::Result<()> {
                     }
                 };
                 // A forced path interrupted confirmation, so it cannot report success.
-                exit(status);
+                // Nor does it wait for detailed logging: its time is over.
+                std::process::exit(status);
             }
         }
     } else {

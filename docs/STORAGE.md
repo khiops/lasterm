@@ -938,5 +938,7 @@ codes, and the steps of a connection. SECURITY.md § 7.2 says what never is.
   the latest one there, so that a clock set back does not make it the oldest.
 - Only a regular file with exactly such a name, that no agent is writing any more, is deleted.
 - Agents that share a folder make room one at a time, through `agent-detail.lock`.
+- A disk that refuses both a line and the removal of its part written leaves that part as the end of
+  the file.
 - When there is no room, or a file cannot be written, the new lines are lost, and the usual log says
   so once: a terminal never waits for them.

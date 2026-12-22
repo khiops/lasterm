@@ -40,9 +40,9 @@ use crate::protocol::{HubToAgent, LogDetail};
 /// How often a terminal's repeated messages, or its typing, make a line.
 const EVERY: Duration = Duration::from_secs(10);
 
-/// How late the end of a recording may be noticed and its last counts still be
-/// written, as of the end. Later than that, the computer slept through it.
-const END_NOTICED_WITHIN: Duration = Duration::from_secs(5);
+/// What the two running clocks may differ by between two looks without a sleep:
+/// far more than what either is precise to.
+const ASLEEP: Duration = Duration::from_millis(500);
 
 /// How long one write may take before detail counts as being lost.
 const WRITE_STUCK_AFTER: Duration = Duration::from_secs(5);
@@ -327,13 +327,13 @@ fn message_type(name: &str) -> (&'static str, Shown) {
 struct Message {
     name: &'static str,
     shown: Shown,
-    /// Its terminal's id, or [`OTHER`].
+    /// Its terminal's id as it came: [`id`] says what of it is shown.
     channel_id: Option<String>,
     /// The bytes a terminal printed, of an OUTPUT.
     printed: Option<usize>,
     code: Option<&'static str>,
-    /// Whether the message answers a request, by its id.
-    answers: bool,
+    /// What it refuses, of what a hub can repeat: see [`Outgoing::refusal_of`].
+    refusal_of: Option<&'static str>,
     fields: Fields,
 }
 
@@ -420,10 +420,10 @@ impl Message {
         Self {
             name,
             shown,
-            channel_id: channel_id.map(|channel| known_id(channel).to_owned()),
+            channel_id: channel_id.map(str::to_owned),
             printed: None,
+            refusal_of: None,
             code,
-            answers: request_id.is_some(),
             fields,
         }
     }
@@ -475,10 +475,10 @@ impl Message {
             channel_id: head
                 .channel_id
                 .filter(|id| !id.is_empty())
-                .map(|channel| known_id(channel).to_owned()),
+                .map(str::to_owned),
+            refusal_of: None,
             printed: head.data.map(|data| data.len()),
             code: head.code.map(known_code),
-            answers: head.request_id.is_some(),
             fields,
         }
     }
@@ -513,6 +513,8 @@ impl Way {
 #[derive(Clone, Copy, Debug)]
 struct Moment {
     running: Duration,
+    /// As `running`, but stopped while the computer sleeps.
+    awake: Duration,
     wall: SystemTime,
 }
 
@@ -544,18 +546,28 @@ struct Core {
     /// Before it no count and no delay is over, so that a message need not look
     /// at those of every terminal.
     nothing_before: Duration,
+    /// The last look, at most a second old while something is recorded.
+    looked: Option<Moment>,
     wishes: HashMap<OwnerId, Wish>,
     counts: HashMap<CountKey, Count>,
     /// When each kind of line about a terminal was last written, kept until its
     /// delay is over, through an off and on again.
-    told: HashMap<(&'static str, String), Duration>,
+    told: HashMap<(Kind, String), Duration>,
     /// Lines for the queue.
     lines: Vec<Line>,
     /// Recording ended: the file is to be closed after these lines.
     ended: bool,
     /// The usual log has said that this recording loses lines.
     loss_said: bool,
+    /// It has still to say so.
+    loss_to_say: bool,
 }
+
+/// A kind of line about a terminal, and the code it carries, if any.
+type Kind = (&'static str, &'static str);
+
+/// Of the refusals of what someone types.
+pub(crate) const TYPING: &str = "typing";
 
 impl Core {
     /// The level recorded at, `None` when nothing is.
@@ -571,17 +583,24 @@ impl Core {
     /// that are due. Everything below runs after it, so that what comes first
     /// after an end, or after a wake, finds the end itself.
     fn settle(&mut self, now: Moment) {
+        // Seen by the clock thread each second, a sleep that began or ended in
+        // the same second as the end counts as one that passed it.
+        let slept = self.looked.replace(now).is_some_and(|last| {
+            let passed = now.running.saturating_sub(last.running);
+            passed.saturating_sub(now.awake.saturating_sub(last.awake)) > ASLEEP
+        });
         let last_end = self.wishes.values().map(|wish| wish.until).max();
         self.wishes.retain(|_, wish| now.running < wish.until);
         match last_end {
             Some(end) if self.wishes.is_empty() => {
                 let late = now.running.saturating_sub(end);
-                if late > END_NOTICED_WITHIN {
+                if slept {
                     self.counts.clear();
                 }
                 // Of what came before the end, and timed no later than it.
                 let end = Moment {
                     running: end,
+                    awake: now.awake,
                     wall: now.wall.checked_sub(late).unwrap_or(now.wall),
                 };
                 self.end(end);
@@ -666,7 +685,7 @@ impl Core {
         &mut self,
         now: Moment,
         level: Level,
-        what: &'static str,
+        what: Kind,
         channel: &str,
         message: &'static str,
         fields: Fields,
@@ -674,7 +693,7 @@ impl Core {
         if !self.records(level) {
             return;
         }
-        let key = (what, known_id(channel).to_owned());
+        let key = (what, channel.to_owned());
         if self
             .told
             .get(&key)
@@ -701,17 +720,21 @@ impl Core {
                 return self.tell(
                     now,
                     Level::Debug,
-                    name,
+                    (name, ""),
                     channel,
                     way.message(),
                     vec![("type", name.into())],
                 );
             }
-            // One answers each INPUT that a terminal cannot take.
-            Shown::Listed
-                if name == "ERROR" && !message.answers && message.channel_id.is_some() =>
-            {
-                return self.input_refused(now, code.unwrap_or(OTHER), channel, way.message());
+            // One answers each INPUT, or each RESIZE, of a terminal that is gone.
+            Shown::Listed if message.refusal_of.is_some() => {
+                let refused = message.refusal_of.unwrap_or(OTHER);
+                return self.refused(
+                    now,
+                    (refused, code.unwrap_or(OTHER)),
+                    channel,
+                    way.message(),
+                );
             }
             Shown::Counted | Shown::CountedForConnection => {
                 let channel = (shown == Shown::Counted).then(|| channel.to_owned());
@@ -752,22 +775,16 @@ impl Core {
         }
     }
 
-    /// Input a terminal did not take, and the ERROR that says so: one kind of
-    /// typing per code.
-    fn input_refused(
-        &mut self,
-        now: Moment,
-        code: &'static str,
-        channel: &str,
-        message: &'static str,
-    ) {
+    /// What a terminal did not take, and the ERROR that says so: one kind of
+    /// line per code.
+    fn refused(&mut self, now: Moment, what: Kind, channel: &str, message: &'static str) {
         self.tell(
             now,
             Level::Debug,
-            code,
+            what,
             channel,
             message,
-            vec![("type", "ERROR".into()), ("code", code.into())],
+            vec![("type", "ERROR".into()), ("code", what.1.into())],
         );
     }
 
@@ -838,6 +855,13 @@ impl Queue {
                 return false;
             }
             waiting.bytes += line.len();
+        }
+        // One closes the file as well as two: only lines count against the bound.
+        if matches!(
+            (&item, waiting.items.back()),
+            (Item::Close, Some(Item::Close))
+        ) {
+            return true;
         }
         waiting.items.push_back(item);
         self.filled.notify_one();
@@ -966,7 +990,7 @@ pub(crate) fn sending<E>(
 pub(crate) fn input_refused(channel_id: &str) {
     if let Some(detail) = recording() {
         detail.with(|core, now| {
-            core.input_refused(now, "INPUT_DROPPED", channel_id, "input refused");
+            core.refused(now, (TYPING, "INPUT_DROPPED"), channel_id, "input refused");
         });
     }
 }
@@ -980,7 +1004,7 @@ pub(crate) fn tell(
     fields: Fields,
 ) {
     if let Some(detail) = recording() {
-        detail.with(|core, now| core.tell(now, level, what, channel_id, message, fields));
+        detail.with(|core, now| core.tell(now, level, (what, ""), channel_id, message, fields));
     }
 }
 
@@ -1015,24 +1039,24 @@ impl Detail {
     /// Run `act` on the state as it is now, then hand its lines to the queue,
     /// in the order they were made.
     fn with<T>(&self, act: impl FnOnce(&mut Core, Moment) -> T) -> T {
-        let (done, lost) = {
-            let mut core = lock(&self.core);
-            // Read under the lock: a line never has a time before the last one's.
-            let now = (self.clock)();
-            core.settle(now);
-            let done = act(&mut core, now);
-            let mut kept = true;
-            for line in std::mem::take(&mut core.lines) {
-                kept &= self.queue.push(Item::Line(line.to_json()));
-            }
-            if std::mem::take(&mut core.ended) {
-                self.queue.push(Item::Close);
-            }
-            self.on.store(core.level().is_some(), Ordering::Release);
-            (done, !kept && !std::mem::replace(&mut core.loss_said, true))
-        };
-        if lost {
-            say_lost("more came than could be written");
+        let mut core = lock(&self.core);
+        // Read under the lock: a line never has a time before the last one's.
+        let now = (self.clock)();
+        core.settle(now);
+        let done = act(&mut core, now);
+        let mut kept = true;
+        for line in std::mem::take(&mut core.lines) {
+            kept &= self.queue.push(Item::Line(line.to_json()));
+        }
+        if std::mem::take(&mut core.ended) {
+            self.queue.push(Item::Close);
+        }
+        self.on.store(core.level().is_some(), Ordering::Release);
+        if !kept && !std::mem::replace(&mut core.loss_said, true) {
+            // Left to the clock thread: the usual log may be on the same disk
+            // that does not answer, and a terminal must not wait for it.
+            core.loss_to_say = true;
+            self.due.notify_one();
         }
         done
     }
@@ -1063,8 +1087,12 @@ impl Detail {
         out: Outgoing,
         give: impl FnOnce(Outgoing) -> Result<(), E>,
     ) -> Result<(), E> {
+        // Read before the lock, which every terminal takes.
+        let message = Message {
+            refusal_of: out.refusal_of,
+            ..Message::given(&out.frame)
+        };
         self.with(|core, now| {
-            let message = Message::given(&out.frame);
             give(out)?;
             if !to.is_closed() {
                 core.message(Way::Sent, to.connection(), message, now);
@@ -1176,6 +1204,7 @@ impl Detail {
                 let now = (self.clock)().running;
                 // At most a second at a time: a wait does not count a sleep.
                 let wait = match core.next_due() {
+                    _ if core.loss_to_say => Some(Duration::ZERO),
                     Some(due) => Some(due.saturating_sub(now).min(LOOK_EVERY)),
                     None => self.queue.is_busy().then_some(LOOK_EVERY),
                 };
@@ -1189,7 +1218,9 @@ impl Detail {
                     None => self.due.wait(core).unwrap_or_else(PoisonError::into_inner),
                 };
             }
-            self.with(|_, _| ());
+            if self.with(|core, _| std::mem::take(&mut core.loss_to_say)) {
+                say_lost("more came than could be written");
+            }
             same_write = match (self.queue.writing(), same_write) {
                 (Some(write), Some((seen, since))) if write == seen => {
                     if since.elapsed() > WRITE_STUCK_AFTER {
@@ -1227,24 +1258,34 @@ fn say_lost(reason: &str) {
 fn now() -> Moment {
     Moment {
         running: running_clock(),
+        awake: awake_clock(),
         wall: SystemTime::now(),
     }
 }
 
 #[cfg(unix)]
 fn running_clock() -> Duration {
-    // CLOCK_MONOTONIC stops while Linux sleeps.
     #[cfg(target_os = "linux")]
-    const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+    return read_clock(libc::CLOCK_BOOTTIME);
     #[cfg(not(target_os = "linux"))]
-    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    return awake_clock();
+}
+
+/// Stops while Linux sleeps.
+#[cfg(unix)]
+fn awake_clock() -> Duration {
+    read_clock(libc::CLOCK_MONOTONIC)
+}
+
+#[cfg(unix)]
+fn read_clock(clock: libc::clockid_t) -> Duration {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: `time` is a valid timespec for the call to fill, and both clocks
     // exist on every kernel this agent runs on.
-    unsafe { libc::clock_gettime(CLOCK, &raw mut time) };
+    unsafe { libc::clock_gettime(clock, &raw mut time) };
     Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
 }
 
@@ -1254,6 +1295,20 @@ fn running_clock() -> Duration {
     Duration::from_millis(unsafe {
         windows_sys::Win32::System::SystemInformation::GetTickCount64()
     })
+}
+
+/// Leaves out the time Windows sleeps.
+#[cfg(windows)]
+fn awake_clock() -> Duration {
+    let mut hundreds_of_ns = 0;
+    // SAFETY: the pointer is to a number for the call to fill, which is all it
+    // can fail on.
+    unsafe {
+        windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime(
+            &raw mut hundreds_of_ns,
+        )
+    };
+    Duration::from_nanos(hundreds_of_ns.saturating_mul(100))
 }
 
 /// Takes to the detail what the terminal library says of a process it could not
@@ -1312,18 +1367,27 @@ mod tests {
     const TERMINAL: &str = "01KXAMPE00000000000000TERM";
     const DAY: Duration = Duration::from_secs(24 * 3600);
 
-    /// `seconds` after the start on the running clock, and as many after
-    /// 2026-12-22 on the wall clock, which was then moved by `moved`.
+    /// `seconds` after the start on the running clocks, and as many after
+    /// 2026-12-23T04:26:40Z on the wall clock, which was then moved by `moved`.
     fn at(seconds: f64, moved: i64) -> Moment {
         let running = Duration::from_secs_f64(seconds);
         let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_000_000) + running;
         Moment {
             running,
+            awake: running,
             wall: if moved < 0 {
                 wall - Duration::from_secs(moved.unsigned_abs())
             } else {
                 wall + Duration::from_secs(moved.unsigned_abs())
             },
+        }
+    }
+
+    /// [`at`], after a sleep of `slept` seconds.
+    fn woken(seconds: f64, slept: f64) -> Moment {
+        Moment {
+            awake: Duration::from_secs_f64(seconds - slept),
+            ..at(seconds, 0)
         }
     }
 
@@ -1422,7 +1486,7 @@ mod tests {
             ))
             .is_empty());
         // Asleep from 56 s to 700 s.
-        let lines = core.step(at(700.0, 0), |core, now| {
+        let lines = core.step(woken(700.0, 644.0), |core, now| {
             core.message(Way::Sent, 1, output(5), now);
             core.line(now, Level::Error, "after", Vec::new());
         });
@@ -1431,7 +1495,7 @@ mod tests {
         assert!(core.ended && core.counts.is_empty());
 
         // Turned on again at the wake: from zero.
-        let lines = core.step(at(701.0, 0), |core, now| {
+        let lines = core.step(woken(701.0, 644.0), |core, now| {
             core.wish(&hub("a"), debug(60), now);
             core.message(Way::Sent, 1, output(7), now);
             core.wish(&hub("a"), LogDetail::Off {}, now);
@@ -1443,6 +1507,28 @@ mod tests {
                 "701 messages sent OUTPUT 1 7"
             ]
         );
+    }
+
+    /// However soon after the end the computer wakes.
+    #[test]
+    fn a_wake_just_past_the_end_drops_the_counts_too() {
+        let mut core = recording_for(60);
+        core.step(at(55.0, 0), |core, now| {
+            core.message(Way::Sent, 1, output(5), now);
+        });
+        assert_eq!(core.step(woken(60.2, 5.0), |_, _| ()), [""; 0]);
+        assert_eq!(core.level(), None);
+    }
+
+    /// A busy computer is not a sleeping one, nor is one that slept before.
+    #[test]
+    fn an_end_noticed_late_still_writes_the_counts() {
+        let mut core = recording_for(60);
+        core.step(woken(55.0, 40.0), |core, now| {
+            core.message(Way::Sent, 1, output(5), now);
+        });
+        let lines = core.step(woken(75.0, 40.0), |_, _| ());
+        assert_eq!(lines, ["60 messages sent OUTPUT 1 5"]);
     }
 
     /// Awake at its end, a recording writes its counts as of that end.
@@ -1563,6 +1649,56 @@ mod tests {
         );
     }
 
+    /// Terminals whose ids are not shown are still two terminals.
+    #[test]
+    fn terminals_of_unknown_ids_are_not_one() {
+        let of = |channel: &str, message: Message| Message {
+            channel_id: Some(channel.into()),
+            ..message
+        };
+        let mut core = recording_for(60);
+        let lines = core.step(at(1.0, 0), |core, now| {
+            for channel in ["one", "two"] {
+                core.message(Way::Received, 1, of(channel, key()), now);
+            }
+            core.message(Way::Sent, 1, of("one", output(5)), now);
+            core.message(Way::Sent, 1, of("two", output(7)), now);
+        });
+        assert_eq!(lines, ["1 message received INPUT"; 2]);
+        core.settle(at(2.0, 0));
+        core.write_counts(at(2.0, 0), |key, _| key.channel.as_deref() == Some("one"));
+        for (_, value) in core.lines.iter().flat_map(|line| &line.fields) {
+            assert!(!format!("{:?}", value.0).contains("one"));
+        }
+        assert_eq!(core.taken(), ["2 messages sent OUTPUT 1 5"]);
+    }
+
+    /// The writer has something left to do from the moment a line waits, so
+    /// that a write that never returns is looked for.
+    #[test]
+    fn a_line_not_taken_yet_is_work_left() {
+        let queue = Queue::default();
+        assert!(!queue.is_busy());
+        assert!(queue.push(Item::Line(b"line".to_vec())));
+        assert!(queue.is_busy());
+        assert_eq!(queue.writing(), None);
+        queue.take();
+        assert!(queue.is_busy());
+        assert_eq!(queue.writing(), Some(1));
+    }
+
+    /// Turned on and off while a write does not return, recording leaves no
+    /// more behind each time.
+    #[test]
+    fn ends_waiting_for_the_writer_do_not_pile_up() {
+        let queue = Queue::default();
+        queue.push(Item::Line(b"line".to_vec()));
+        for _ in 0..1_000 {
+            queue.push(Item::Close);
+        }
+        assert_eq!(lock(&queue.waiting).items.len(), 2);
+    }
+
     #[test]
     fn only_a_ulid_is_shown_as_an_id() {
         for shown in [TERMINAL, "01kxampe00000000000000term"] {
@@ -1596,6 +1732,8 @@ mod tests {
         }
         assert!((1_048_376..=1_048_576).contains(&before), "{before}");
         assert!(lock(&detail.core).loss_said);
+        // By the clock thread, not by the one that had the line.
+        assert!(lock(&detail.core).loss_to_say);
 
         for _ in 0..10 {
             assert!(matches!(detail.queue.take(), Item::Line(_)));

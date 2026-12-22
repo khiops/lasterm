@@ -78,6 +78,8 @@ const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 /// permits the same way, which bounds what it leaves queued (#1201).
 pub(crate) struct Outgoing {
     pub(crate) frame: Vec<u8>,
+    /// What a hub can repeat that this ERROR refuses, for detailed logging.
+    pub(crate) refusal_of: Option<&'static str>,
     _charge: Option<Queued>,
     _permits: Vec<tokio::sync::OwnedSemaphorePermit>,
 }
@@ -87,6 +89,7 @@ impl Outgoing {
     pub(crate) fn reply(frame: Vec<u8>) -> Self {
         Self {
             frame,
+            refusal_of: None,
             _charge: None,
             _permits: Vec::new(),
         }
@@ -96,6 +99,7 @@ impl Outgoing {
     pub(crate) fn holding(frame: Vec<u8>, permits: Vec<tokio::sync::OwnedSemaphorePermit>) -> Self {
         Self {
             frame,
+            refusal_of: None,
             _charge: None,
             _permits: permits,
         }
@@ -107,6 +111,7 @@ impl Outgoing {
         Self {
             _charge: charge.map(|charge| charge.queue_for(connection, len)),
             frame,
+            refusal_of: None,
             _permits: Vec::new(),
         }
     }
@@ -115,6 +120,7 @@ impl Outgoing {
     pub(crate) fn queued(frame: Vec<u8>, charge: Queued) -> Self {
         Self {
             frame,
+            refusal_of: None,
             _charge: Some(charge),
             _permits: Vec::new(),
         }
@@ -667,7 +673,11 @@ pub(crate) async fn handle_message(
                 })
             };
             match offered {
-                None => send_frame(&frame_tx, &channel_not_found(channel_id, None))?,
+                None => refuse(
+                    &frame_tx,
+                    detail::TYPING,
+                    &channel_not_found(channel_id, None),
+                )?,
                 Some(Offer::Overflowed) => {
                     detail::input_refused(&channel_id);
                     tracing::warn!(
@@ -675,7 +685,7 @@ pub(crate) async fn handle_message(
                         owner = owner.short(),
                         "terminal takes no input: its input is dropped until it takes what is queued"
                     );
-                    send_frame(&frame_tx, &input_dropped(channel_id))?;
+                    refuse(&frame_tx, detail::TYPING, &input_dropped(channel_id))?;
                 }
                 // Without a line of its own in the usual log: one per message
                 // refused is one per key (#1339).
@@ -711,7 +721,11 @@ pub(crate) async fn handle_message(
                 })
             };
             match offered {
-                None => send_frame(&frame_tx, &channel_not_found(channel_id, None))?,
+                None => refuse(
+                    &frame_tx,
+                    detail::TYPING,
+                    &channel_not_found(channel_id, None),
+                )?,
                 Some(PasteOffer::Unknown) => send_frame(
                     &frame_tx,
                     &AgentToHub::PasteClosed {
@@ -765,7 +779,7 @@ pub(crate) async fn handle_message(
                     let _ = tx.send(ChannelCommand::Resize(cols, rows));
                 }
             } else {
-                send_frame(&frame_tx, &channel_not_found(channel_id, None))?;
+                refuse(&frame_tx, "RESIZE", &channel_not_found(channel_id, None))?;
             }
         }
 
@@ -832,23 +846,24 @@ pub(crate) async fn handle_message(
             if let Some(tx) = tx_opt {
                 match ask_reader(&tx, SnapshotReply::Snapshot, &frame_tx).await {
                     Asked::Taken => {}
-                    Asked::Dropped => tracing::warn!(
-                        "SNAPSHOT_REQ: reader task dropped the request for channel: {}",
-                        channel_id
-                    ),
+                    Asked::Dropped => {
+                        tracing::warn!(
+                            "SNAPSHOT_REQ: reader task dropped the request for channel: {}",
+                            channel_id
+                        );
+                        snapshot_not_given(&channel_id, "the terminal is ending");
+                    }
                     Asked::Gone => {
-                        tracing::warn!("SNAPSHOT_REQ: reader task gone for channel: {}", channel_id)
+                        tracing::warn!(
+                            "SNAPSHOT_REQ: reader task gone for channel: {}",
+                            channel_id
+                        );
+                        snapshot_not_given(&channel_id, "the terminal has ended");
                     }
                 }
             } else {
                 tracing::warn!("SNAPSHOT_REQ for unknown channel: {}", channel_id);
-                detail::tell(
-                    detail::Level::Warn,
-                    "snapshot of an unknown channel",
-                    &channel_id,
-                    "snapshot asked of an unknown channel",
-                    Vec::new(),
-                );
+                snapshot_not_given(&channel_id, "unknown channel");
             }
         }
 
@@ -2033,6 +2048,25 @@ fn paste_report(
         };
         let _ = send_frame(&frame_tx, &msg);
     })
+}
+
+/// Send the ERROR that refuses what a hub can repeat, a key or a RESIZE, saying
+/// which: detailed logging lists one, then none for a while.
+fn refuse(tx: &FrameSender, of: &'static str, error: &AgentToHub) -> std::io::Result<()> {
+    let mut out = Outgoing::reply(encode_frame(error)?);
+    out.refusal_of = Some(of);
+    let _ = tx.send(out);
+    Ok(())
+}
+
+fn snapshot_not_given(channel_id: &str, reason: &'static str) {
+    detail::tell(
+        detail::Level::Warn,
+        reason,
+        channel_id,
+        "snapshot not given",
+        vec![("reason", reason.into())],
+    );
 }
 
 pub(crate) fn send_frame(tx: &FrameSender, msg: &AgentToHub) -> std::io::Result<()> {

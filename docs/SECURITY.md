@@ -805,8 +805,8 @@ request it could not parse, is logged without the raw bytes it holds.
 
 An agent's detailed logging (STORAGE.md § 12.2) adds to this list a terminal's arguments, working
 directory, title and notifications. This holds by construction, in `crates/lasterm-agent/src/detail.rs`: a field takes a
-number, a word written in the agent's own code, or a text through a function that reduces it (a ULID,
-a file name, one of the known error codes), and nothing else compiles. Free text the hub sent, such
+number, a word written in the agent's own code, or a text through a function that reduces it (an id with
+the shape of a ULID, a file name, one of the known error codes), and nothing else compiles. Free text the hub sent, such
 as an ERROR's, is written as a known code or as `other`. A hub that can turn it on already owns
 terminals of that agent's account.
 

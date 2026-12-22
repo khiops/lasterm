@@ -544,6 +544,7 @@ async fn run_daemon_impl_with_manager(
             }
             Err(e) => {
                 tracing::error!("accept error: {}", e);
+                detail!(Error, "connection not accepted", error = detail::kind(&e));
             }
             }
         }
@@ -695,6 +696,7 @@ async fn run_daemon_impl(
         };
         if let Err(e) = connected_result {
             tracing::warn!("named pipe connect error: {} — retrying", e);
+            detail!(Warn, "connection not accepted", error = detail::kind(&e));
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             continue;
         }

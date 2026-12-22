@@ -20,7 +20,7 @@
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// What the files of one kind take in a folder, over all the programs writing
 /// there.
@@ -99,8 +99,8 @@ impl DetailFiles {
         // Later than every file there, so that a clock set back does not make
         // it the oldest.
         let latest = files.last().map_or(0, |file| file.time);
-        let time = utc_digits((self.now)()).max(latest + 1);
-        if time > 99_999_999_999_999_999 {
+        let time = utc_digits((self.now)()).max(next_digits(latest));
+        if time <= latest || time > 99_999_999_999_999_999 {
             return Err(io::Error::other("no later file name is left"));
         }
         let name = file_name(time, std::process::id(), self.next_number);
@@ -109,8 +109,9 @@ impl DetailFiles {
         Ok(Current { file, written: 0 })
     }
 
-    /// Delete the oldest finished files until a whole file fits. When it cannot
-    /// be made to, nothing is deleted.
+    /// Delete the oldest finished files until a whole file fits. When the files
+    /// being written leave no room for it, nothing is deleted; one that cannot be
+    /// deleted is passed over.
     fn make_room(&self, files: &[Found]) -> io::Result<()> {
         let Some(allowed) = self.folder_bytes.checked_sub(self.file_bytes) else {
             return Err(no_room());
@@ -170,8 +171,10 @@ impl DetailFiles {
                 continue;
             };
             // Gone since it was listed: a person deleted it.
-            let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
-                continue;
+            let metadata = match std::fs::symlink_metadata(entry.path()) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
             };
             if metadata.is_file() {
                 found.push(Found {
@@ -287,6 +290,28 @@ fn utc_digits(moment: SystemTime) -> u64 {
         .bytes()
         .filter(u8::is_ascii_digit)
         .fold(0, |number, digit| number * 10 + u64::from(digit - b'0'))
+}
+
+/// The digits of the millisecond after `digits`, a time of its own: after
+/// `…5959999` comes the next hour, not a sixtieth second.
+fn next_digits(digits: u64) -> u64 {
+    let part = |unit: u64, size: u64| digits / unit % size;
+    let (year, month, day) = (
+        part(10_000_000_000_000, 10_000),
+        part(100_000_000_000, 100),
+        part(1_000_000_000, 100),
+    );
+    // Days since 1970, in years that start in March so that a leap day is last.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year.saturating_sub(1), month + 9)
+    };
+    let days = (year * 365 + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day)
+        .saturating_sub(719_469);
+    let seconds =
+        ((days * 24 + part(10_000_000, 100)) * 60 + part(100_000, 100)) * 60 + part(1_000, 100);
+    utc_digits(SystemTime::UNIX_EPOCH + Duration::from_millis(seconds * 1000 + part(1, 1_000) + 1))
 }
 
 /// Create the folder where it is missing, for this account alone.
@@ -422,13 +447,12 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
-    use std::time::Duration;
 
     /// Files of 1,000 bytes, four of them: a line of 100 bytes is ten to a file.
     const FOLDER: u64 = 4_000;
     const FILE: u64 = 1_000;
 
-    /// 2026-12-22T12:00:00Z.
+    /// 2026-12-23T12:00:00Z.
     const NOON: u64 = 1_798_000_000 - 1_798_000_000 % 86_400 + 43_200;
 
     struct TestDir(PathBuf);
@@ -619,16 +643,38 @@ mod tests {
             files.write_line(&line(number)).unwrap();
         }
         // The second starts in the same millisecond, and is later all the same.
-        let day = &crate::handler::iso(SystemTime::UNIX_EPOCH + Duration::from_secs(NOON))[..10];
-        let day = day.replace('-', "");
         assert_eq!(
             dir.names(),
             [
-                format!("agent-detail.{day}T120000000Z.{pid}.1.jsonl"),
-                format!("agent-detail.{day}T120000001Z.{pid}.2.jsonl"),
+                format!("agent-detail.20261223T120000000Z.{pid}.1.jsonl"),
+                format!("agent-detail.20261223T120000001Z.{pid}.2.jsonl"),
                 "agent-detail.lock".to_owned(),
             ]
         );
+    }
+
+    /// A name made later than the latest one there is still a time that exists.
+    #[test]
+    fn the_name_after_the_end_of_a_minute_is_in_the_next_one() {
+        for (latest, next) in [
+            ("20261223T120000000Z", "20261223T120000001Z"),
+            ("20261223T120059999Z", "20261223T120100000Z"),
+            ("20261223T235959999Z", "20261224T000000000Z"),
+            ("20270228T235959999Z", "20270301T000000000Z"),
+            ("20280228T235959999Z", "20280229T000000000Z"),
+            ("20271231T235959999Z", "20280101T000000000Z"),
+        ] {
+            let dir = TestDir::new("next");
+            dir.write(&format!("agent-detail.{latest}.1.1.jsonl"), 1);
+            // The clock is set back to well before it.
+            let mut files = dir.files_at(Arc::new(AtomicU64::new(NOON - 3 * 86_400)));
+            files.write_line(&line(0)).unwrap();
+            let pid = std::process::id();
+            assert_eq!(
+                dir.detail_names()[1],
+                format!("agent-detail.{next}.{pid}.1.jsonl")
+            );
+        }
     }
 
     #[test]
@@ -640,7 +686,13 @@ mod tests {
             files.write_line(&line(number)).unwrap();
         }
         clock.store(NOON - 3 * 86_400, Ordering::Relaxed);
-        for number in 40..70 {
+        for number in 40..55 {
+            files.write_line(&line(number)).unwrap();
+        }
+        // Another agent, which knows of the later files by their names alone.
+        drop(files);
+        let mut files = dir.files_at(clock);
+        for number in 55..70 {
             files.write_line(&line(number)).unwrap();
         }
         // Lines read in the order of the names are in the order written.
@@ -649,6 +701,7 @@ mod tests {
         assert_eq!(numbers.last(), Some(&"line-0069;"));
         assert!(numbers.is_sorted(), "{numbers:?}");
         assert!(numbers.contains(&"line-0040;"));
+        assert!(numbers.contains(&"line-0055;"));
         assert!(!numbers.contains(&"line-0000;"));
     }
 

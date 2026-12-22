@@ -16,6 +16,8 @@ what has shipped is in [CHANGELOG.md](../CHANGELOG.md).
      ([#840](https://github.com/khiops/lasterm/issues/840); single files already download).
    - Then copy or move files from one host to another
      ([#1229](https://github.com/khiops/lasterm/issues/1229)).
+   - Pause a running upload, as folder downloads will allow
+     ([#1342](https://github.com/khiops/lasterm/issues/1342)).
 3. **Administrator terminals on Windows** without an external tool
    ([#1248](https://github.com/khiops/lasterm/issues/1248)).
 4. **Drive a hub on another machine** from the desktop app

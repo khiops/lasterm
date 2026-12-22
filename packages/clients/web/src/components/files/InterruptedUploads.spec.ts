@@ -16,9 +16,11 @@ vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 import type { IWsClient } from "../../services/ws-client.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
+import type { ResumeState } from "../../utils/transfers-view.js";
 import type { HandleStore, KeptItem, KeptUpload } from "../../utils/upload-handles.js";
 import TransfersPart from "./TransfersPart.vue";
 
@@ -264,6 +266,48 @@ describe("interrupted uploads", () => {
 		const [ours, theirs] = rows() as [HTMLElement, HTMLElement];
 		expect(buttons(ours)).toEqual(["Resume", "Discard"]);
 		expect(buttons(theirs)).toEqual([]);
+	});
+
+	it.each([
+		["another day", new Date(2026, 10, 5, 9, 30), "b.jpg · 10 B, Nov 3 → 10 B, Nov 5"],
+		[
+			"the same day",
+			new Date(2026, 10, 3, 14, 15),
+			"b.jpg · 10 B, Nov 3, 09:05 AM → 10 B, Nov 3, 02:15 PM",
+		],
+		[
+			"the same minute",
+			new Date(2026, 10, 3, 9, 5, 40),
+			"b.jpg · 10 B, Nov 3, 09:05:07 AM → 10 B, Nov 3, 09:05:40 AM",
+		],
+	])("tells a file changed on %s from the one sent", async (_, at, said) => {
+		const upload = useTransfersStore().uploads.find(({ id }) => id === OURS);
+		if (upload === undefined) throw new Error("no upload");
+		const resume: ResumeState = {
+			phase: "changed",
+			files: [
+				{
+					itemId: 2,
+					relPath: "b.jpg",
+					was: { size: 10, lastModified: new Date(2026, 10, 3, 9, 5, 7).getTime() },
+					now: { size: 10, lastModified: at.getTime() },
+					answer: null,
+				},
+			],
+			gone: 0,
+			unreadable: 0,
+		};
+		Object.assign(upload, { resume });
+		await settle();
+		expect(text(root.querySelector("[data-interrupted-changed] .interrupted__file-name"))).toBe(
+			said,
+		);
+		if (at.getDate() !== 3 || at.getHours() !== 14) return;
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+		expect(text(root.querySelector("[data-interrupted-changed] .interrupted__file-name"))).toBe(
+			"b.jpg · 10 o, 3 nov., 09:05 → 10 o, 3 nov., 14:15",
+		);
 	});
 
 	it("shows a reader the rows without actions", async () => {

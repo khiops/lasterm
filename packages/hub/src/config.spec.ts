@@ -2586,8 +2586,7 @@ describe("extractElevationConfig", () => {
 					elevation: { [`custom_command_${os}`]: "myelevate --password=hunter2;" },
 				} as unknown as JsonMap);
 				const written = stderr.mock.calls.map((call) => String(call[0])).join("");
-				expect(written).toContain(`elevation.custom_command_${os} is invalid`);
-				expect(written).not.toContain("hunter2");
+				expect(written).toBe(`[config] elevation.custom_command_${os} is invalid, ignored\n`);
 			} finally {
 				stderr.mockRestore();
 			}

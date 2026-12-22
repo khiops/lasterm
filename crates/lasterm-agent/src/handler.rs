@@ -895,7 +895,8 @@ pub(crate) async fn handle_message(
                     },
                 )?;
             } else {
-                tracing::warn!("received ERROR from hub: {} — {}", code, message);
+                // Its code and message are the sender's text (#1215).
+                tracing::warn!("received an ERROR from the hub, ignored");
             }
         }
     }

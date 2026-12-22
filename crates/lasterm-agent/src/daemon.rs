@@ -3198,7 +3198,11 @@ mod tests {
         match result.expect("not an IO error") {
             Err(Refusal { code, message }) => {
                 assert_eq!(code, "AUTH_REQUIRED");
-                assert!(message.contains("hub_key"), "{message}");
+                assert_eq!(
+                    message,
+                    "a daemon connection must open with AUTH, carrying a hub key: \
+                     undecodable frame of 18 bytes"
+                );
             }
             Ok(owner) => panic!("accepted as {owner:?}"),
         }

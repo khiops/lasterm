@@ -21,23 +21,6 @@ pub fn encode_frame<T: serde::Serialize>(msg: &T) -> std::io::Result<Vec<u8>> {
     Ok(frame)
 }
 
-/// The `type` of a payload that did not decode, when it looks like the name of
-/// a message type: anything else is the sender's text, and is not repeated.
-fn type_name(payload: &[u8]) -> String {
-    #[derive(serde::Deserialize)]
-    struct Tagged {
-        r#type: String,
-    }
-    rmp_serde::from_slice::<Tagged>(payload)
-        .ok()
-        .map(|tagged| tagged.r#type)
-        .filter(|name| {
-            (1..=40).contains(&name.len())
-                && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-        })
-        .unwrap_or_else(|| "no known type".into())
-}
-
 /// Incremental frame reader that accumulates bytes across reads.
 /// Handles partial frames (header split, payload split).
 pub struct FrameReader {
@@ -74,9 +57,9 @@ impl FrameReader {
                 Err(_) => {
                     // Unknown message type → skip frame, don't crash (SC-38).
                     // Caller can send ERROR INVALID_MESSAGE if needed.
-                    // The error itself quotes the value it refused, which may be
-                    // a token or what a terminal was sent (#1215).
-                    let message = format!("undecodable frame: {}", type_name(payload));
+                    // Its size only: the decoder's error quotes the value it
+                    // refused, which may be a token or typed text (#1215).
+                    let message = format!("undecodable frame of {len} bytes");
                     tracing::warn!("skipping {message}");
                     messages.push(HubToAgent::Error {
                         code: "INVALID_MESSAGE".into(),
@@ -194,32 +177,29 @@ mod tests {
     }
 
     /// A frame that does not decode may hold a token, typed text or a path, and
-    /// the decoder's own error quotes the value it refused (#1215).
+    /// the decoder's own error quotes the value it refused, an unknown type
+    /// included (#1215).
     #[test]
-    fn an_undecodable_frame_is_named_by_its_type_and_never_quoted() {
-        let marker = "lasterm-frame-secret";
-        let (message, logs) = undecodable(&rmpv::Value::Map(vec![
+    fn an_undecodable_frame_is_reported_by_its_size_and_never_quoted() {
+        let refused_value = rmpv::Value::Map(vec![
             ("type".into(), "RESIZE".into()),
             ("channel_id".into(), "ch-1".into()),
-            ("cols".into(), marker.into()),
+            ("cols".into(), "lasterm-frame-secret".into()),
             ("rows".into(), 24.into()),
-        ]));
+        ]);
+        let unknown_type = rmpv::Value::Map(vec![("type".into(), "LASTERM_SECRET".into())]);
 
-        assert!(logs.contains("RESIZE"), "the type is logged: {logs}");
-        assert!(!logs.contains(marker), "the value is not logged: {logs}");
-        assert_eq!(message, "undecodable frame: RESIZE");
-    }
-
-    /// The type is the sender's text too: one that does not look like a message
-    /// type is withheld (#1215).
-    #[test]
-    fn an_undecodable_frame_whose_type_is_no_type_name_is_not_named() {
-        let marker = "lasterm type secret";
-        let (message, logs) = undecodable(&rmpv::Value::Map(vec![("type".into(), marker.into())]));
-
-        assert!(logs.contains("undecodable frame"), "it is logged: {logs}");
-        assert!(!logs.contains(marker), "the text is not logged: {logs}");
-        assert_eq!(message, "undecodable frame: no known type");
+        for (payload, expected) in [
+            (refused_value, "undecodable frame of 61 bytes"),
+            (unknown_type, "undecodable frame of 21 bytes"),
+        ] {
+            let (message, logs) = undecodable(&payload);
+            assert_eq!(message, expected);
+            assert!(
+                logs.trim_end().ends_with(&format!("skipping {expected}")),
+                "the log line ends with the size: {logs}"
+            );
+        }
     }
 
     #[test]

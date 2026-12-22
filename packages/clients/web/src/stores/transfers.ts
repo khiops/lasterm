@@ -1302,7 +1302,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 					mtime: lastModified,
 				});
 				reading.set(changed.itemId, { root: 0, pathInRoot: "", file: changed.file });
-				// The tree dropped is no longer the upload's: a lost connection leaves it to a resume.
+				// Asked to change the upload's tree: the one dropped is not started again after a cut.
 				plans.delete(transferId);
 				setItem(record, changed.itemId, { size, acked: 0, mtime: lastModified });
 			}

@@ -779,23 +779,26 @@ describe("a re-drop after a reload", () => {
 		expect(card.says()).not.toContain(RESUMES);
 	});
 
-	it("promises nothing any more once another window placed every file", async () => {
-		await listed(kept);
-		const card = await droppedAgain();
-		expect(card.says()).toContain(RESUMES);
-		const totals = { files: 1, bytes: 3, acked: 3, states: { placed: 1 } };
-		socket.hear({
-			type: "TRANSFER_PROGRESS",
-			transferId: T1,
-			channelId: C1,
-			items: [{ itemId: 1, state: "placed", acked: 3 }],
-			folders: [],
-			totals,
-		});
-		await flush();
-		expect(card.says()).toContain("› /srv/kept");
-		expect(card.says()).not.toContain(RESUMES);
-	});
+	it.each(["placed", "skipped"])(
+		"promises nothing any more once another window left its last file %s",
+		async (state) => {
+			await listed(kept);
+			const card = await droppedAgain();
+			expect(card.says()).toContain(RESUMES);
+			const totals = { files: 1, bytes: 3, acked: 3, states: { [state]: 1 } };
+			socket.hear({
+				type: "TRANSFER_PROGRESS",
+				transferId: T1,
+				channelId: C1,
+				items: [{ itemId: 1, state, acked: 3 }],
+				folders: [],
+				totals,
+			});
+			await flush();
+			expect(card.says()).toContain("› /srv/kept");
+			expect(card.says()).not.toContain(RESUMES);
+		},
+	);
 
 	it("stays usable where it was dropped when the hub cannot be asked", async () => {
 		await listed(() => {
@@ -832,7 +835,7 @@ describe("a re-drop after a reload", () => {
 		const long = `C:\\${"d".repeat(200)}`;
 		const name = `${"n".repeat(80)}.txt`;
 		// Too long under the terminal's folder only: the tree is a.txt there, both files in C:\kept.
-		await listed(({ dir, items }) =>
+		const asked = await listed(({ dir, items }) =>
 			items.length === 2 ? { transfer_id: T1, dir: "C:\\kept", here: dir === "C:\\kept" } : null,
 		);
 		void transfers().begin(target({ dir: long, confirm: true }), [
@@ -844,9 +847,19 @@ describe("a re-drop after a reload", () => {
 			),
 		]);
 		await flush();
+		// The second question is about what C:\\kept would get.
+		expect(asked.map(({ dir, items }) => [dir, items.length])).toEqual([
+			[long, 2],
+			["C:\\kept", 3],
+		]);
 		expect(transfers().pending?.target.dir).toBe(long);
 		expect(transfers().pending?.problems.map((each) => each.relPath)).toEqual([`docs/${name}`]);
 		expect(transfers().pendingJoins).toBeNull();
+		void transfers().confirmPending({ skipProblems: true });
+		await flush();
+		const start = started();
+		expect(start.dir).toBe(long);
+		expect(start.items.map((item) => item.relPath)).toEqual(["docs", "docs/a.txt"]);
 	});
 });
 

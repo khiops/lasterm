@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { TransferRequestError, type TransferService } from "../transfers/transfer-service.js";
 import { CLIENT_ID_HEADER } from "./files.js";
 
-/** Room, as JSON, for any TRANSFER_START the WebSocket takes (100 MiB a message). */
+/** Room for the largest number of items, with paths of some 600 bytes each as JSON. */
 const WOULD_JOIN_MAX_BYTES = 128 * 1024 * 1024;
 
 export interface TransferRouteDeps {

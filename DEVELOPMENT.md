@@ -77,23 +77,21 @@ before relying on the agent daemon log tail.
 
 ### Microsoft Store PowerShell fails to start on Windows
 
-If a local terminal using the Store's `pwsh.exe` fails with
-`Access is denied (os error 5)`, try `pwsh --version` from Command Prompt.
-Check Event Viewer under **Applications and Services Logs → Microsoft → Windows
-→ AppModel-Runtime → Admin**. Events 208 and 212 naming `Microsoft.PowerShell`
-with error `0x80070005` identify a package activation failure.
+Windows runs every PowerShell 7 of the Store package in one container, created with the first one.
+A program that starts that first one directly inside its own job object keeps the container for
+itself, and every other PowerShell 7 of the Windows session is then refused with
+`Access is denied (os error 5)`. Lasterm's terminals leave the container free, but an agent started
+by an older build, Lasterm Dev included, can still hold it.
 
-After both launch attempts fail, the agent daemon log records
-`ConPTY process creation failed after retry without a job` with both native
-error codes and the stages that produced them.
-
-This can happen around a Store PowerShell update while a local terminal is still
-running. Save your work, exit the affected PowerShell sessions with `exit`,
-including any held by Lasterm Dev, then retry. Closing a window may leave its
-terminals running in the local agent. If the error returns, select the
-**Windows PowerShell** profile (`powershell.exe`, version 5.1) from the terminal
-profile menu for local work. The build and packaging scripts still require
-PowerShell 7. See [#1325](https://github.com/khiops/lasterm/issues/1325).
+- To confirm, run `pwsh --version` from Command Prompt: it fails too. In Event Viewer, under
+  **Applications and Services Logs → Microsoft → Windows → AppModel-Runtime → Admin**, events 212
+  and 208 name `Microsoft.PowerShell` with error `0x80070005`.
+- The agent daemon log records `ConPTY process launch failed` with the failing call and its error
+  code.
+- To recover, save your work and end the PowerShell 7 terminals of the older build with `exit`.
+  Closing a window may leave its terminals running in the local agent. Until then, use the
+  **Windows PowerShell** profile (`powershell.exe`, version 5.1) for local work. The build and
+  packaging scripts still require PowerShell 7.
 
 ## Production build (single executable)
 

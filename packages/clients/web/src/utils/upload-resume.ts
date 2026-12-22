@@ -11,9 +11,10 @@
  *   `requestPermission` through at once. The answer is awaited **with a bound**: a request nobody
  *   answers (a desktop shell that does not handle it) must not hold Resume for ever.
  * - **Each file is checked before any byte moves**: read afresh (`getFile()` through its root's
- *   handle, which follows the path, not the file) and compared with the size and `lastModified`
- *   kept when it was sent. One appended to, or recreated at its path, shows a new size or date;
- *   one deleted fails with NotFoundError. A changed file is never sent silently: its user chooses
+ *   handle, which follows the path, not the file) and compared with the size and date the hub
+ *   holds for it, which follow a file sent again as it changed; with the ones kept here when the
+ *   hub gives no date. Another size or date is a change; a file replaced with both kept is not
+ *   seen. One deleted fails with NotFoundError. A changed file is never sent silently: its user chooses
  *   to send it again from the start or to leave it out.
  *
  * The browser types are taken structurally, so that a spec gives plain objects.
@@ -97,6 +98,13 @@ export interface ReadAgain {
 	readonly file: File;
 }
 
+/** A file of the upload as the hub holds it: the version its host's bytes are of. */
+export interface HeldFile {
+	readonly itemId: number;
+	readonly size: number;
+	readonly mtime?: number | undefined;
+}
+
 /** A file that changed since its first bytes were sent: what was sent, and what it is now. */
 export interface ChangedFile {
 	readonly itemId: number;
@@ -146,12 +154,12 @@ async function readUnder(root: unknown, pathInRoot: string, waitMs: number): Pro
 }
 
 /**
- * Read again each of `itemIds` (the files of the upload not yet placed) through the kept handles,
- * and compare it with what was sent: its size and its `lastModified`.
+ * Read again each of `held` (the files of the upload not yet placed) through the kept handles, and
+ * compare it with what was sent: its size and its date.
  */
 export async function findKeptFiles(
 	kept: { readonly upload: KeptUpload; readonly items: readonly KeptItem[] },
-	itemIds: readonly number[],
+	held: readonly HeldFile[],
 	waitMs = FILE_WAIT_MS,
 ): Promise<FilesFound> {
 	const byId = new Map(kept.items.map((item) => [item.itemId, item]));
@@ -160,7 +168,7 @@ export async function findKeptFiles(
 	const gone: number[] = [];
 	const unreadable: number[] = [];
 	const unknown: number[] = [];
-	const look = async (itemId: number): Promise<void> => {
+	const look = async ({ itemId, size, mtime }: HeldFile): Promise<void> => {
 		const item = byId.get(itemId);
 		const root = item === undefined ? undefined : kept.upload.roots[item.root];
 		if (item === undefined || root === undefined) {
@@ -174,20 +182,25 @@ export async function findKeptFiles(
 			(isGone(error) ? gone : unreadable).push(itemId);
 			return;
 		}
-		if (file.size === item.size && file.lastModified === item.lastModified) {
+		const was =
+			mtime === undefined
+				? { size: item.size, lastModified: item.lastModified }
+				: { size, lastModified: mtime };
+		if (file.size === was.size && file.lastModified === was.lastModified) {
 			same.push({ itemId, file });
 		} else {
 			changed.push({
 				itemId,
 				relPath: item.relPath,
-				was: { size: item.size, lastModified: item.lastModified },
+				was,
 				file,
 			});
 		}
 	};
-	const queue = [...itemIds];
-	const workers = Array.from({ length: Math.min(CHECK_CONCURRENCY, queue.length) }, async () => {
-		for (let next = queue.shift(); next !== undefined; next = queue.shift()) await look(next);
+	// One iterator for every worker: taking from the front of an array costs its length each time.
+	const queue = held.values();
+	const workers = Array.from({ length: Math.min(CHECK_CONCURRENCY, held.length) }, async () => {
+		for (const next of queue) await look(next);
 	});
 	await Promise.all(workers);
 	const byItem = (a: number, b: number) => a - b;

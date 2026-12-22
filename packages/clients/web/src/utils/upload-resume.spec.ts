@@ -164,7 +164,10 @@ describe("reading the files again", () => {
 			keptItem(7, "photos/gone/deeper.jpg", 5),
 			keptItem(8, "notes.md", 3, 1),
 		];
-		const found = await findKeptFiles({ upload, items }, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+		const found = await findKeptFiles(
+			{ upload, items },
+			[1, 2, 3, 4, 5, 6, 7, 8, 9].map((itemId) => ({ itemId, size: 0 })),
+		);
 		expect(found.same.map((f) => f.itemId)).toEqual([1, 6, 8]);
 		expect(found.same.find((f) => f.itemId === 6)?.file.name).toBe("deep.jpg");
 		expect(found.changed).toEqual([
@@ -183,6 +186,31 @@ describe("reading the files again", () => {
 		expect(found.unknown).toEqual([9]);
 	});
 
+	it("reads every file once, more of them than are read at a time", async () => {
+		const names = Array.from({ length: 40 }, (_, i) => `f${i}.txt`);
+		const upload: KeptUpload = {
+			transferId: T,
+			hostId: "h",
+			channelId: "c",
+			dir: "/srv",
+			savedAt: WHEN,
+			roots: [
+				{
+					name: "d",
+					kind: "directory",
+					handle: folder("d", Object.fromEntries(names.map((name) => [name, file(name, 1)]))),
+				},
+			],
+		};
+		const items = names.map((name, i) => keptItem(i + 1, `d/${name}`, 1));
+		const found = await findKeptFiles(
+			{ upload, items },
+			items.map(({ itemId }) => ({ itemId, size: 1, mtime: WHEN })),
+		);
+		expect(found.same).toHaveLength(40);
+		expect(new Set(found.same.map((f) => f.itemId)).size).toBe(40);
+	});
+
 	it("takes a file that does not answer in time as unreadable", async () => {
 		vi.useFakeTimers();
 		const upload: KeptUpload = {
@@ -193,7 +221,11 @@ describe("reading the files again", () => {
 			savedAt: WHEN,
 			roots: [{ name: "d", kind: "directory", handle: folder("d", { "slow.bin": "pending" }) }],
 		};
-		const found = findKeptFiles({ upload, items: [keptItem(1, "d/slow.bin", 1)] }, [1], 5_000);
+		const found = findKeptFiles(
+			{ upload, items: [keptItem(1, "d/slow.bin", 1)] },
+			[{ itemId: 1, size: 1 }],
+			5_000,
+		);
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect((await found).unreadable).toEqual([1]);
 	});

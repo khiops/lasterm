@@ -1356,6 +1356,63 @@ describe("resuming after a crash or a restart", () => {
 		expect(resumes()).toHaveLength(2);
 	});
 
+	it.each([
+		["goes on without asking when it is that version", 12, 12, WHEN + 5_000, false],
+		["asks when it is the first version again, of the same size", 10, 10, WHEN, true],
+		["asks when it has that version's date and another size", 12, 10, WHEN + 5_000, true],
+	])(
+		"after a changed file was sent again, a second resume %s",
+		async (_, held, size, lastModified, asks) => {
+			const photos = photosHandle(
+				{
+					"b.jpg": keptFile("b.jpg", size, lastModified),
+					"c.jpg": keptFile("c.jpg", 10),
+				},
+				async () => "granted",
+			);
+			// What was kept is the first version, 10 bytes of WHEN; the hub is receiving the next one.
+			keep(T1, photos.handle);
+			const body = described(T1);
+			hubHolds({
+				...body,
+				items: body.items.map((item) =>
+					item.item_id === 2 ? { ...item, size: held, mtime: WHEN + 5_000 } : item,
+				),
+			});
+			await started({ id: T1 });
+			transfers().resumeUploads([T1]);
+			await flush();
+			if (!asks) {
+				expect(resumes()).toEqual([{ type: "TRANSFER_RESUME", transferIds: [T1] }]);
+				socket.hear({
+					type: "TRANSFER_PROGRESS",
+					transferId: T1,
+					channelId: C1,
+					items: [{ itemId: 2, state: "sending", acked: 5 }],
+					folders: [],
+					totals: { files: 3, bytes: 32, acked: 15, states: { placed: 1, sending: 1, queued: 1 } },
+				});
+				socket.hear({ type: "TRANSFER_STATE", transferId: T1, channelId: C1, state: "running" });
+				await flush();
+				expect(puts.map((p) => [p.transferId, p.itemId, p.offset, p.size])).toEqual([
+					[T1, 2, 5, 7],
+				]);
+				return;
+			}
+			expect(resumes()).toEqual([]);
+			expect(transfers().interrupted[0]?.resume).toMatchObject({
+				phase: "changed",
+				files: [
+					{
+						itemId: 2,
+						was: { size: held, lastModified: WHEN + 5_000 },
+						now: { size, lastModified },
+					},
+				],
+			});
+		},
+	);
+
 	it("does not start the first drop again once a resume sent a changed file anew", async () => {
 		await startPhotos();
 		const photos = photosHandle(

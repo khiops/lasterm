@@ -1064,6 +1064,7 @@ export class TransferService {
 				rel_path: item.relPath,
 				kind: item.kind,
 				size: item.kind === "file" ? item.size : null,
+				...(item.kind === "file" && item.mtime !== null ? { mtime: item.mtime } : {}),
 				state: item.state,
 				...(item.kind === "file" ? { acked: item.acked } : {}),
 				...(item.outcome !== null ? { outcome: item.outcome } : {}),

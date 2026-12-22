@@ -846,6 +846,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			code: typeof raw.code === "string" ? raw.code : undefined,
 			existing: (raw.existing as TransferExisting | null | undefined) ?? undefined,
 			typeClash: raw.type_clash === true,
+			mtime: typeof raw.mtime === "number" ? raw.mtime : undefined,
 		}));
 	}
 
@@ -1197,9 +1198,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 			return null;
 		}
 		refreshFrom(record, body);
-		const open = record.items
-			.filter((item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped")
-			.map((item) => item.itemId);
+		const open = record.items.filter(
+			(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
+		);
 		const found = await findKeptFiles(held, open);
 		record = stillAt(transferId, "checking");
 		if (record === null) return null;

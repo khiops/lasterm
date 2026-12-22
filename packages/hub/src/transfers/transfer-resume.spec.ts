@@ -522,6 +522,12 @@ describe("what the resuming window found of its files (#837)", () => {
 		// The one that changed starts again with its size now; the other goes on from its bytes.
 		expect((await waitState(s, transferId, "d/changed.bin", "sending")).acked).toBe(0);
 		expect((await waitState(s, transferId, "d/kept.bin", "sending")).acked).toBe(50_000);
+		// A window that resumes it later compares its file with these.
+		expect(itemOf(s, transferId, "d/changed.bin")).toMatchObject({
+			size: now.length,
+			mtime: MTIME + 60_000,
+		});
+		expect(itemOf(s, transferId, "d/kept.bin")).toMatchObject({ mtime: MTIME });
 		expect(s.service.describe(transferId)?.totals).toMatchObject({
 			files: 3,
 			bytes: data.kept.length + data.gone.length + now.length,

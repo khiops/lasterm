@@ -100,10 +100,11 @@ function fallbackProblem(
 	path: string,
 	code: FallbackErrorCode,
 	reason: string,
+	detail?: string,
 ): Pick<FileListing, "fallbackProblem" | "fallbackError"> {
 	return {
 		fallbackProblem: `The fallback folder ${path} cannot be opened: ${reason}`,
-		fallbackError: { path, code },
+		fallbackError: { path, code, ...(detail !== undefined ? { detail } : {}) },
 	};
 }
 
@@ -400,23 +401,26 @@ export class HostFilesService {
 						written,
 						"VARIABLES_UNREADABLE",
 						`its variables could not be read on the host (${said})`,
+						said,
 					),
 				};
 			}
 		}
 		const expanded = expandVariables(written, (name) => ownVariables(name) ?? hostVariables(name));
 		const dir = normaliseHostPath(expanded, style);
-		if (!dir.ok) return { problem: fallbackProblem(expanded, "UNSUPPORTED_PATH", dir.reason) };
+		if (!dir.ok)
+			return { problem: fallbackProblem(expanded, "UNSUPPORTED_PATH", dir.reason, dir.reason) };
 		try {
 			const listing = finishListing(dir.path, await backend.list(dir.path, hidden), hidden);
 			return { listing: { ...listing, start: "fallback" } };
 		} catch (error) {
 			if (error instanceof FileAccessError && FALLBACK_REFUSALS.has(error.code)) {
-				const reason =
-					error.code === "UNSUPPORTED_PATH"
-						? error.message
-						: REASONS[error.code as keyof typeof REASONS];
-				return { problem: fallbackProblem(dir.path, error.code as FallbackErrorCode, reason) };
+				const code = error.code as FallbackErrorCode;
+				if (code === "UNSUPPORTED_PATH")
+					return { problem: fallbackProblem(dir.path, code, error.message, error.message) };
+				return {
+					problem: fallbackProblem(dir.path, code, REASONS[code as keyof typeof REASONS]),
+				};
 			}
 			throw error;
 		}

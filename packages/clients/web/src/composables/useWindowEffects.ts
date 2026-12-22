@@ -146,7 +146,7 @@ export function usePlatformInfo(): Ref<WindowEffectsPlatformInfo | null> {
 /** Asks the app to offer the restart a background is waiting for. */
 export const WINDOW_BACKGROUND_RESTART_EVENT = "nt:window-background-restart";
 
-/** What the restart offer carries: the effect the next launch shows. */
+/** What the restart offer carries: the effect asked for. */
 export interface WindowBackgroundRestartDetail {
 	effect: string;
 }

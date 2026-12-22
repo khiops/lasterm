@@ -32,6 +32,7 @@ import {
 	filesStatusMessages as status,
 } from "../i18n/files-status-messages.js";
 import { type LocalizedMessage, message, sizeUnits } from "../i18n/messages.js";
+import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 
 /** The panel's element id, which each pane's folder button controls (`aria-controls`). */
 export const FILES_PANEL_ID = "files-panel";
@@ -624,9 +625,11 @@ const CMD = /(^|[\\/])cmd(\.exe)?$/i;
  */
 /** Why the fallback folder did not open: the hub's sentence in English, or for an older hub. */
 function fallbackText(problem: string, error: FallbackError | undefined, locale: string): string {
-	return error === undefined || locale === "en-US"
-		? problem
-		: message(locale, fallbackFolderMessages[error.code], { folder: error.path });
+	if (error === undefined || locale === "en-US") return problem;
+	const summary = message(locale, fallbackFolderMessages[error.code], { folder: error.path });
+	return error.detail === undefined
+		? summary
+		: message(locale, transferErrorMessages.remoteError, { summary, detail: error.detail });
 }
 
 export function statusLines(facts: StatusFacts, locale = "en-US"): StatusLine[] {

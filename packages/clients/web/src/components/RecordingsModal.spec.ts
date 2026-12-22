@@ -72,13 +72,11 @@ describe("RecordingsModal", () => {
 		const textOf = (selector: string) =>
 			document.querySelector(selector)?.textContent?.replace(/[\u00a0\u202f]/g, " ") ?? "";
 		expect(textOf(".rec-row__meta")).toContain("2 KB");
-		expect(textOf(".rec-usage")).toContain("3 KB");
-		expect(textOf(".rec-usage")).toContain("1 MB");
+		expect(textOf(".rec-usage")).toContain("3 KB of 1 MB");
 		await useDisplayLanguageStore().choose("fr");
 		await nextTick();
 		expect(textOf(".rec-row__meta")).toContain("2 Ko");
-		expect(textOf(".rec-usage")).toContain("3 Ko");
-		expect(textOf(".rec-usage")).toContain("1 Mo");
+		expect(textOf(".rec-usage")).toContain("3 Ko sur 1 Mo");
 	});
 
 	// Mutation caught: Discard without a confirmation.

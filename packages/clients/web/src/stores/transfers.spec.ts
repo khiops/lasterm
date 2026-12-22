@@ -632,6 +632,52 @@ describe("a re-drop after a reload", () => {
 		expect(transfers().uploads).toHaveLength(1);
 		expect(transfers().uploads[0]).toMatchObject({ id: T1, sender: true });
 	});
+
+	it("names the upload it goes on with in the language of the moment", async () => {
+		const file = (item_id: number, rel_path: string) => ({
+			item_id,
+			rel_path,
+			kind: "file",
+			size: 3,
+			state: "interrupted",
+			acked: 1,
+		});
+		mocks.hubFetch.mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					transfer_id: T1,
+					channel_id: C1,
+					host_id: HOST,
+					dir: "/srv/kept",
+					state: "interrupted",
+					totals: { files: 2, bytes: 6, acked: 2, states: { interrupted: 2 } },
+					items: [
+						{ item_id: 0, rel_path: "docs", kind: "dir", size: null, state: "placed" },
+						file(1, "docs/a.txt"),
+						{ item_id: 2, rel_path: "notes", kind: "dir", size: null, state: "placed" },
+						file(3, "notes/b.txt"),
+					],
+				}),
+			),
+		);
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			items: [],
+			folders: [],
+			totals: { files: 2, bytes: 6, acked: 2, states: { interrupted: 2 } },
+		});
+		await flush();
+		void transfers().begin(target({ confirm: true }), [
+			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
+			rootFromDirectoryHandle(folder("notes", [["b.txt", 3]])),
+		]);
+		await flush();
+		expect(transfers().pending?.joins?.()).toBe("2 items");
+		await useDisplayLanguageStore().choose("fr");
+		expect(transfers().pending?.joins?.()).toBe("2 éléments");
+	});
 });
 
 describe("an upload another window sends", () => {

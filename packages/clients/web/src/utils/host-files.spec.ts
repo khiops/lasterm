@@ -61,6 +61,11 @@ describe("listHostFiles", () => {
 				fallbackError: { path: "/nope", code: "NOT_FOUND" },
 			},
 		});
+		const relative = { path: "~/x", code: "UNSUPPORTED_PATH", detail: "it is not absolute" };
+		answers({ ...home, fallback_error: relative });
+		expect(await listHostFiles(CHANNEL, undefined, false)).toMatchObject({
+			value: { fallbackError: relative },
+		});
 		answers({ ...home, fallback_error: { path: "/nope", code: "SOMETHING_NEWER" } });
 		const newer = await listHostFiles(CHANNEL, undefined, false);
 		expect(newer.ok && "fallbackError" in newer.value).toBe(false);

@@ -174,7 +174,7 @@ export interface PendingUpload {
 	/** The count takes long enough to show. */
 	slow: boolean;
 	/** The interrupted upload of the same tree it finishes, by its name; null for a new one. */
-	joins: string | null;
+	joins: (() => string) | null;
 }
 
 /** What the window holds of an upload: the view, and how it is kept up. */
@@ -1476,7 +1476,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		const kept = interruptedLike(target.hostId, walk.items);
 		if (kept !== undefined) {
 			current.target = { ...current.target, dir: kept.dir, origin: "folder" };
-			current.joins = kept.label;
+			current.joins = () => kept.label;
 		}
 		current.problems =
 			hostOsOf(target.hostId) === "windows"

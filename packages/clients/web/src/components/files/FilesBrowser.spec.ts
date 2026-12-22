@@ -223,6 +223,10 @@ describe("where the panel opens", () => {
 		await settle();
 		expect(status()).toContain("Showing the home folder");
 		expect(status()).toContain("The fallback folder /nope cannot be opened: it does not exist");
+		// An older hub gives its sentence alone: said as it is, in any language.
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(status()).toContain("The fallback folder /nope cannot be opened: it does not exist");
 	});
 
 	it("says why in the display language, from the reason the hub gives beside its sentence", async () => {
@@ -244,6 +248,26 @@ describe("where the panel opens", () => {
 		await nextTick();
 		expect(status()).toBe(
 			"Le dossier de ce terminal n’est pas connu | Affiche le dossier personnel | Impossible d’ouvrir le dossier d’envoi /nope : il n’existe pas",
+		);
+	});
+
+	it("keeps the hub's detail of a fallback path the host cannot use", async () => {
+		mocks.listHostFiles.mockResolvedValueOnce({
+			ok: true,
+			value: {
+				path: "/home/pi",
+				entries: TREE["/home/pi"] ?? [],
+				truncated: 0,
+				start: "home",
+				fallbackProblem: "The fallback folder ~/x cannot be opened: it is not absolute",
+				fallbackError: { path: "~/x", code: "UNSUPPORTED_PATH", detail: "it is not absolute" },
+			},
+		});
+		mountBrowser();
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+		expect(status()).toContain(
+			"Impossible d’ouvrir le dossier d’envoi ~/x : ce chemin n’est pas utilisable sur l’hôte : it is not absolute",
 		);
 	});
 
@@ -753,6 +777,17 @@ describe("the list and the path bar", () => {
 		expect(rows()).toEqual(["Users", "pagefile.sys"]);
 		expect(cells(".files-row__mode")).toEqual(["—", "—"]);
 		expect(cells(".files-row__owner")).toEqual(["—", "—"]);
+	});
+
+	it("names the root of a Windows host in the display language", async () => {
+		useFilesPanelStore().takeCwd({ channelId: A, cwd: "C:/work", source: "shell" });
+		mountBrowser({ hostOs: "windows" });
+		await settle();
+		const first = () => root.querySelector(".files-crumb")?.textContent?.trim();
+		expect(first()).toBe("Drives");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(first()).toBe("Lecteurs");
 	});
 
 	it("edits the path as text on F2, and goes there on Enter", async () => {

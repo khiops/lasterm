@@ -6,7 +6,7 @@
  */
 import type { Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, reactive } from "vue";
 
 const mocks = vi.hoisted(() => ({ hubFetch: vi.fn() }));
@@ -135,6 +135,10 @@ describe("in the display language (#1349)", () => {
 		document.body.appendChild(pane);
 		const chips = createApp({ render: () => h(TransferChip, { channelId: ON_RPI }) });
 		chips.mount(pane);
+		onTestFinished(() => {
+			chips.unmount();
+			pane.remove();
+		});
 		await useDisplayLanguageStore().choose("fr");
 		await settle();
 		const chip = pane.querySelector("button");
@@ -143,8 +147,6 @@ describe("in the display language (#1349)", () => {
 		expect(chip?.getAttribute("aria-label")).toBe(chip?.title);
 		expect(body().textContent).toContain("50 o");
 		expect(body().textContent).not.toMatch(/\d B\b/);
-		chips.unmount();
-		pane.remove();
 	});
 });
 

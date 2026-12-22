@@ -287,6 +287,7 @@ describe("a listing's rows", () => {
 		expect(formatSize(2.1 * 1024 ** 2, "fr-FR")).toBe("2,1 Mo");
 		expect(formatSize(3 * 1024 ** 3, "fr-FR")).toBe("3 Go");
 		expect(formatSize(3 * 1024 ** 4, "fr-FR")).toBe("3 To");
+		expect(formatSize(1536, "es-ES")).toBe("1,5 kB");
 	});
 
 	it("reads each row to a screen reader as what it is, its size and when it changed", () => {

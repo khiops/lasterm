@@ -66,10 +66,12 @@ export interface FileListing {
 	readonly fallbackError?: FallbackError;
 }
 
-/** Why a fallback folder cannot be opened, and its path as far as it could be expanded. */
+/** Why a fallback folder cannot be opened; its variables stay as written when they cannot be read. */
 export interface FallbackError {
 	readonly path: string;
 	readonly code: FallbackErrorCode;
+	/** What the code leaves out, in English: what is wrong with the path, or why the variables are unread. */
+	readonly detail?: string;
 }
 
 export type FallbackErrorCode =

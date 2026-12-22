@@ -323,9 +323,13 @@ export function useTerminal(
 	 * other gets xterm's own paste.
 	 */
 	/** One of Lasterm's own sentences, with the size it names when it has one. */
-	function say(sentence: LocalizedMessage, limit = 0): string {
+	function say(sentence: LocalizedMessage, limit?: number): string {
 		const language = useDisplayLanguageStore();
-		return message(language.locale, sentence, { limit: formatSize(limit, language.formatLocale) });
+		return message(
+			language.locale,
+			sentence,
+			limit === undefined ? {} : { limit: formatSize(limit, language.formatLocale) },
+		);
 	}
 
 	function preparePaste(text: string): PreparedPaste | null {

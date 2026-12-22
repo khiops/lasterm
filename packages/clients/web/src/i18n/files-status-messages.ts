@@ -230,8 +230,10 @@ export const fallbackFolderMessages = {
 	],
 } satisfies Record<string, LocalizedMessage>;
 
-/** What the hub says of that folder: its path, and one of the codes above. */
+/** What the hub says of that folder: its path, one of the codes above, and a detail for some. */
 export interface FallbackError {
 	readonly path: string;
 	readonly code: keyof typeof fallbackFolderMessages;
+	/** What the code leaves out, in the hub's own words. */
+	readonly detail?: string;
 }

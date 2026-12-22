@@ -408,8 +408,10 @@ describe("Settings: the scope tabs", () => {
 		await press("ArrowRight");
 		expect(texts()).toContain("Aucun réglage propre à ce terminal : valeurs héritées affichées");
 		// A notice on screen follows a change of language.
-		await useDisplayLanguageStore().choose("en-US");
-		expect(texts().some((text) => text.startsWith("Aucun"))).toBe(false);
+		const shown = useToastStore().messages.map((toast) => toast.id);
+		await useDisplayLanguageStore().choose("de");
+		expect(useToastStore().messages.map((toast) => toast.id)).toEqual(shown);
+		expect(texts().every((text) => text !== "" && !text.startsWith("Aucun"))).toBe(true);
 	});
 });
 

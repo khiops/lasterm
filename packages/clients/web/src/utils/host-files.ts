@@ -102,10 +102,16 @@ function entryOf(raw: Record<string, unknown>): FileEntryView | null {
 
 /** The fallback folder's error as the hub sent it; nothing for a code this client does not know. */
 function fallbackErrorOf(value: unknown): { fallbackError?: FallbackError } {
-	const { path, code } = (value ?? {}) as Record<string, unknown>;
+	const { path, code, detail } = (value ?? {}) as Record<string, unknown>;
 	if (typeof path !== "string" || typeof code !== "string") return {};
 	if (!Object.hasOwn(fallbackFolderMessages, code)) return {};
-	return { fallbackError: { path, code: code as FallbackError["code"] } };
+	return {
+		fallbackError: {
+			path,
+			code: code as FallbackError["code"],
+			...(typeof detail === "string" ? { detail } : {}),
+		},
+	};
 }
 
 /**

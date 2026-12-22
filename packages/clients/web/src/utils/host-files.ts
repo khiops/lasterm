@@ -3,6 +3,7 @@
  * panel asks them (#836): a folder's listing, the folder it opens at, and a new folder. Answers
  * come back as values, never thrown: the panel shows each failure where it happened.
  */
+import { type FallbackError, fallbackFolderMessages } from "../i18n/files-status-messages.js";
 import { message } from "../i18n/messages.js";
 import { transferErrorMessages, transferRemoteError } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
@@ -22,6 +23,8 @@ export interface FileListingView {
 	readonly start?: "fallback" | "home";
 	/** With `start: "home"`, when a fallback folder is set but cannot be opened: why. */
 	readonly fallbackProblem?: string;
+	/** The same, as a path and a code; absent from an older hub. */
+	readonly fallbackError?: FallbackError;
 }
 
 /** What a request answered: its value, or why not, with the hub's code when it gave one. */
@@ -97,6 +100,14 @@ function entryOf(raw: Record<string, unknown>): FileEntryView | null {
 	};
 }
 
+/** The fallback folder's error as the hub sent it; nothing for a code this client does not know. */
+function fallbackErrorOf(value: unknown): { fallbackError?: FallbackError } {
+	const { path, code } = (value ?? {}) as Record<string, unknown>;
+	if (typeof path !== "string" || typeof code !== "string") return {};
+	if (!Object.hasOwn(fallbackFolderMessages, code)) return {};
+	return { fallbackError: { path, code: code as FallbackError["code"] } };
+}
+
 /**
  * The entries of the folder `path` on the terminal's host, hidden ones too when `hidden`; without
  * a path, the folder the panel opens at when the terminal's own is unknown: its host's fallback
@@ -133,6 +144,7 @@ export async function listHostFiles(
 				...(typeof body.fallback_problem === "string"
 					? { fallbackProblem: body.fallback_problem }
 					: {}),
+				...fallbackErrorOf(body.fallback_error),
 			},
 		};
 	} catch (error) {

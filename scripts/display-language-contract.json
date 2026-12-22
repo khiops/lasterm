@@ -531,6 +531,11 @@
 		"filesPanelMessages.writerPanel": ""
 	},
 	"files-status-messages.ts": {
+		"fallbackFolderMessages.NOT_A_DIRECTORY": "{folder}",
+		"fallbackFolderMessages.NOT_FOUND": "{folder}",
+		"fallbackFolderMessages.PERMISSION_DENIED": "{folder}",
+		"fallbackFolderMessages.UNSUPPORTED_PATH": "{folder}",
+		"fallbackFolderMessages.VARIABLES_UNREADABLE": "{folder}",
 		"filesStatusMessages.anotherHost": "",
 		"filesStatusMessages.cannotFollow": "",
 		"filesStatusMessages.drives": "",
@@ -1797,6 +1802,7 @@
 		"transferChipMessages.deciding.other": "{count}",
 		"transferChipMessages.failed.one": "{count}",
 		"transferChipMessages.failed.other": "{count}",
+		"transferChipMessages.progress": "{count},{percent}",
 		"transferChipMessages.running.one": "{count},{percent}",
 		"transferChipMessages.running.other": "{count},{percent}",
 		"transferMessages.cancelled": "{count}",
@@ -1926,11 +1932,15 @@
 		"visualProfileMessages.useHostColor": ""
 	},
 	"window-messages.ts": {
+		"windowEffectMessages.acrylic": "",
+		"windowEffectMessages.mica": "",
+		"windowEffectMessages.none": "@windowMessages.seeThrough",
 		"windowMessages.close": "",
 		"windowMessages.dismissNotice": "",
 		"windowMessages.maximize": "",
 		"windowMessages.minimize": "",
 		"windowMessages.newTab": "",
+		"windowMessages.restore": "",
 		"windowMessages.seeThrough": ""
 	},
 	"write-lock-messages.ts": {

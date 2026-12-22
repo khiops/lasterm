@@ -422,6 +422,28 @@ describe("panes closing, and the connection coming back", () => {
 		expect(transfers.uploads[0]?.label).toBe("2 éléments");
 	});
 
+	it("says a failed file in the display language, and keeps to it when the language changes", async () => {
+		await startPhotos();
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			items: [{ itemId: 1, state: "failed", acked: 0, code: "NO_SPACE", reason: "disk full" }],
+			totals: { files: 3, bytes: 2 * MiB + 31, acked: 0, states: { failed: 1, queued: 2 } },
+		});
+		await flush();
+		const said = () => useToastStore().messages.map((m) => [m.text, m.action?.label]);
+		const english = said();
+		expect(english).toHaveLength(1);
+		expect(english[0]?.[0]).toMatch(/^Upload to .* failed: photos\/a\.jpg: disk full$/);
+		await useDisplayLanguageStore().choose("fr");
+		expect(said()[0]?.[0]).toMatch(
+			/^Échec de l’envoi vers .* : photos\/a\.jpg : Il ne reste plus d’espace sur l’hôte/,
+		);
+		expect(said()[0]?.[1]).toBe("Afficher");
+	});
+
 	it("joins what it was sending once the connection is back, and goes on from the hub's offsets", async () => {
 		const { start } = await startPhotos();
 		socket.drop();

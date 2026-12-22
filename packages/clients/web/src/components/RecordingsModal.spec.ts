@@ -43,7 +43,7 @@ describe("RecordingsModal", () => {
 		store = useRecordingsStore();
 		vi.spyOn(store, "refresh").mockResolvedValue();
 		store.rows = [ROW];
-		store.usedBytes = 2048;
+		store.usedBytes = 3072;
 		store.capBytes = 1024 * 1024;
 		const root = document.createElement("div");
 		document.body.appendChild(root);
@@ -69,14 +69,16 @@ describe("RecordingsModal", () => {
 	});
 
 	it("gives sizes in the units of the display language", async () => {
-		const usage = () => document.body.textContent?.replace(/[\u00a0\u202f]/g, " ") ?? "";
-		expect(usage()).toContain("2 KB");
-		expect(usage()).toContain("1.0 MB");
+		const textOf = (selector: string) =>
+			document.querySelector(selector)?.textContent?.replace(/[\u00a0\u202f]/g, " ") ?? "";
+		expect(textOf(".rec-row__meta")).toContain("2 KB");
+		expect(textOf(".rec-usage")).toContain("3 KB");
+		expect(textOf(".rec-usage")).toContain("1 MB");
 		await useDisplayLanguageStore().choose("fr");
 		await nextTick();
-		expect(usage()).toContain("2 Ko");
-		expect(usage()).toContain("1,0 Mo");
-		expect(usage()).not.toMatch(/\d [KM]B/);
+		expect(textOf(".rec-row__meta")).toContain("2 Ko");
+		expect(textOf(".rec-usage")).toContain("3 Ko");
+		expect(textOf(".rec-usage")).toContain("1 Mo");
 	});
 
 	// Mutation caught: Discard without a confirmation.

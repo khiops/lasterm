@@ -1610,6 +1610,9 @@ describe("TerminalPane after a Reconnect (#556)", () => {
 		expect(button("Restart")).toBeUndefined();
 		expect(button("Close")).toBeDefined();
 		expect(banner()).toBeNull();
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(card()?.textContent).toContain("Ce terminal n’existe plus.");
 		// The answer ends what the Reconnect listened to (#930).
 		xterm.events.length = 0;
 		print(T, "late");
@@ -4972,9 +4975,13 @@ describe("TerminalPane pasting through an agent that adapts input (#1012)", () =
 		expect(inputs()).toEqual([]);
 		expect(xterm.events).toEqual([]);
 		expect(useToastStore().messages.map((m) => m.text)).toEqual([
-			"This paste is too large to send (64 KiB at most).",
-			"This paste is too large to send (64 KiB at most).",
+			"This paste is too large to send (64 KB at most).",
+			"This paste is too large to send (64 KB at most).",
 		]);
+		await useDisplayLanguageStore().choose("fr");
+		expect(useToastStore().messages[0]?.text).toBe(
+			"Ce collage est trop volumineux pour être envoyé (64 Ko maximum).",
+		);
 	});
 
 	it("brackets a paste on the terminal it spawned, from what its SPAWN_OK said", async () => {
@@ -5519,7 +5526,7 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 
 		expect(chunks()).toEqual([]);
 		expect(inputs()).toEqual(["\u001b[200~a\u001b[201~"]);
-		expect(toasts()).toEqual(["This paste is too large to send (64 KiB at most)."]);
+		expect(toasts()).toEqual(["This paste is too large to send (64 KB at most)."]);
 	});
 
 	it("WB7: leaves the paste to xterm when the agent does neither", async () => {
@@ -5536,7 +5543,9 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 
 		paste("€".repeat(5_592_406)); // 16 777 218 bytes
 		expect(chunks()).toEqual([]);
-		expect(toasts()).toEqual(["This paste is too large to send (16 MiB at most)."]);
+		expect(toasts()).toEqual(["This paste is too large to send (16 MB at most)."]);
+		await useDisplayLanguageStore().choose("fr");
+		expect(toasts()).toEqual(["Ce collage est trop volumineux pour être envoyé (16 Mo maximum)."]);
 
 		paste("x".repeat(16 * 1024 * 1024));
 		expect(chunks()).toHaveLength(8);

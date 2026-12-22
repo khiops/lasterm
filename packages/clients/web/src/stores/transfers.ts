@@ -242,11 +242,10 @@ function totalsOf(wire: TransferTotals): UploadCounts {
 	return { files: wire.files, bytes: wire.bytes, acked: wire.acked, states: { ...wire.states } };
 }
 
-function hostLabelOf(hostId: string): string {
-	return (
-		useHostsStore().hosts.find((host) => host.id === hostId)?.label ??
-		message(useDisplayLanguageStore().locale, terminalEndMessages.itsHost)
-	);
+/** A host's name as it is now, for a notice that outlives it; "its host" when there is none. */
+function hostNameOf(hostId: string): () => string {
+	const name = useHostsStore().hosts.find((host) => host.id === hostId)?.label;
+	return () => name ?? message(useDisplayLanguageStore().locale, terminalEndMessages.itsHost);
 }
 
 /** What was dropped or picked: an upload is named after it. */
@@ -403,13 +402,13 @@ export const useTransfersStore = defineStore("transfers", () => {
 			Partial<Pick<UploadRecord, keyof typeof RUNNING_HERE>>,
 		keepSeq?: number,
 	): UploadRecord {
-		const names = roots.map(({ name, kind }) => ({ name, kind }));
+		const label = labelFor(roots);
 		const full: UploadRecord = {
 			...RUNNING_HERE,
 			...record,
 			// Read each time, so that it follows the display language.
 			get label() {
-				return labelOf(names);
+				return label();
 			},
 			seq: keepSeq ?? ++seq,
 			rate: 0,
@@ -483,7 +482,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			const toast = useToastStore();
 			toast.show(
 				"error",
-				record === undefined ? refusalText(msg) : labeledError(record.label, msg),
+				() => (record === undefined ? refusalText(msg) : labeledError(record.label, msg)),
 				10_000,
 			);
 		}
@@ -552,7 +551,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		// Said when the panel is closed: open, the row says it.
 		if (record.sender && left === 0 && !useFilesPanelStore().shown) {
 			const count = states.placed ?? 0;
-			const host = hostLabelOf(record.hostId);
+			const host = hostNameOf(record.hostId);
 			const directory = record.dir;
 			useToastStore().show(
 				"info",
@@ -561,7 +560,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 						count,
 						transferToastMessages.uploadedOne,
 						transferToastMessages.uploadedMany,
-						{ host, directory },
+						{ host: host(), directory },
 					),
 				6_000,
 				{ label: showTransfersLabel, run: () => showTransfers(record.channelId) },
@@ -716,26 +715,27 @@ export const useTransfersStore = defineStore("transfers", () => {
 		if (fresh.length === 0) return;
 		for (const item of fresh) failedSaid.add(`${record.id}:${item.itemId}`);
 		const first = fresh[0] as UploadItemView;
-		const reason =
+		const host = hostNameOf(record.hostId);
+		const reason = () =>
 			first.reason === undefined
 				? first.relPath
 				: message(language.locale, copy.remoteError, {
 						summary: first.relPath,
 						detail: transferItemError(language.locale, first.code, first.reason),
 					});
-		const what =
+		const what = () =>
 			fresh.length === 1
-				? reason
+				? reason()
 				: message(language.locale, copy.failedFiles, {
 						count: formatCount(language.formatLocale, fresh.length),
 						upload: record.label,
 					});
 		useToastStore().show(
 			"error",
-			message(language.locale, copy.uploadFailed, { host: hostLabelOf(record.hostId), what }),
+			() => message(language.locale, copy.uploadFailed, { host: host(), what: what() }),
 			10_000,
 			{
-				label: message(language.locale, copy.show),
+				label: () => message(language.locale, copy.show),
 				run: () => showTransfers(record.channelId),
 			},
 		);
@@ -1055,7 +1055,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			void start({ ...plan.target, dir: record.dir }, plan.roots, plan.items).then((refused) => {
 				rejoinInFlight.delete(transferId);
 				if (typeof refused === "string") return;
-				useToastStore().show("error", labeledError(record.label, refused), 10_000);
+				useToastStore().show("error", () => labeledError(record.label, refused), 10_000);
 				// Not joined: it waits among the interrupted uploads, for a resume or a drop.
 				const now = recordOf(transferId);
 				if (now !== undefined && !now.sender) {
@@ -1188,9 +1188,10 @@ export const useTransfersStore = defineStore("transfers", () => {
 		if (record === null) return null;
 		if (body === null) {
 			record.resume = null;
+			const unread = record;
 			useToastStore().show(
 				"error",
-				message(language.locale, copy.locateUploadFailed, { upload: record.label }),
+				() => message(language.locale, copy.locateUploadFailed, { upload: unread.label }),
 				8_000,
 			);
 			return null;
@@ -1391,14 +1392,16 @@ export const useTransfersStore = defineStore("transfers", () => {
 		return useHostsStore().hosts.find((host) => host.id === hostId)?.os ?? null;
 	}
 
-	function labelOf(roots: readonly LabelRoot[]): string {
-		if (roots.length === 1 && roots[0] !== undefined)
-			return `${roots[0].name}${roots[0].kind === "directory" ? "/" : ""}`;
-		return countedNotice(
-			roots.length,
-			uploadPreflightMessages.itemOne,
-			uploadPreflightMessages.itemOther,
-		);
+	/** Its one root's name, or how many it has, in the language of the moment it is read. */
+	function labelFor(roots: readonly LabelRoot[]): () => string {
+		const count = roots.length;
+		const [root] = roots;
+		if (count === 1 && root !== undefined) {
+			const name = `${root.name}${root.kind === "directory" ? "/" : ""}`;
+			return () => name;
+		}
+		return () =>
+			countedNotice(count, uploadPreflightMessages.itemOne, uploadPreflightMessages.itemOther);
 	}
 
 	/**

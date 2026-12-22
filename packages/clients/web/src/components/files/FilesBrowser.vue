@@ -495,6 +495,7 @@ const lines = computed(() =>
 		shown: listing.value?.path ?? null,
 		start: listing.value?.start,
 		fallbackProblem: listing.value?.fallbackProblem,
+		fallbackError: listing.value?.fallbackError,
 		hostLabel: props.hostLabel,
 		shell: props.shell,
 		sftpUnavailable: props.sftpUnavailable,

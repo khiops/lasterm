@@ -74,7 +74,7 @@ onUnmounted(() => {
 			<button class="titlebar-btn" :aria-label="copy(windowMessages.minimize)" @click.stop="minimize">
 				<svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor" /></svg>
 			</button>
-			<button class="titlebar-btn" :aria-label="copy(windowMessages.maximize)" @click.stop="toggleMaximize">
+			<button class="titlebar-btn" :aria-label="copy(isMaximized ? windowMessages.restore : windowMessages.maximize)" @click.stop="toggleMaximize">
 				<svg v-if="!isMaximized" width="10" height="10" viewBox="0 0 10 10">
 					<rect x="0.5" y="0.5" width="9" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1" />
 				</svg>

@@ -1,7 +1,17 @@
 import type { LocalizedMessage } from "./messages.js";
 
-/** What a pane's chip says when read out or hovered: its uploads, and what a click does. */
+/** What a pane's chip shows while uploads run, then what it says when read out or hovered: its
+ * uploads, and what a click does. */
 export const transferChipMessages = {
+	progress: [
+		"↑ {count} · {percent} %",
+		"↑ {count} · {percent} %",
+		"↑ {count} · {percent} %",
+		"↑ {count} · {percent} %",
+		"↑ {count} · {percent} %",
+		"↑ {count} · {percent}%",
+		"↑ {count} · {percent}%",
+	],
 	failed: {
 		one: [
 			"{count} upload failed: show in Transfers",
@@ -62,7 +72,7 @@ export const transferChipMessages = {
 			"{count} 件のアップロードが進行中、{percent}%：転送で表示",
 		],
 	},
-} as const satisfies Record<string, Record<string, LocalizedMessage>>;
+} as const satisfies Record<string, LocalizedMessage | Record<string, LocalizedMessage>>;
 
 export const transferMessages = {
 	placed: [

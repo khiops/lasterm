@@ -272,6 +272,7 @@ describe("the folder a panel opens at", () => {
 			path: "/home/me",
 			start: "home",
 			fallbackProblem: "The fallback folder /srv/missing cannot be opened: it does not exist",
+			fallbackError: { path: "/srv/missing", code: "NOT_FOUND" },
 		});
 	});
 
@@ -282,6 +283,7 @@ describe("the folder a panel opens at", () => {
 		expect(listing.fallbackProblem).toMatch(
 			/^The fallback folder \$\{NOWHERE_SET\}\/x cannot be opened: /,
 		);
+		expect(listing.fallbackError).toEqual({ path: "${NOWHERE_SET}/x", code: "UNSUPPORTED_PATH" });
 	});
 
 	it("is the home when the host's variables cannot be read, saying why", async () => {
@@ -294,6 +296,7 @@ describe("the folder a panel opens at", () => {
 			start: "home",
 			fallbackProblem:
 				"The fallback folder ${HOME}/drop cannot be opened: its variables could not be read on the host (no shell)",
+			fallbackError: { path: "${HOME}/drop", code: "VARIABLES_UNREADABLE" },
 		});
 	});
 

@@ -99,7 +99,7 @@ function entryOnWire(entry: FileEntry): Record<string, unknown> {
 	};
 }
 
-/** A listing as the wire carries it; `start` and `fallback_problem` only for one asked without a path. */
+/** A listing as the wire carries it; `start`, `fallback_problem` and `fallback_error` only for one asked without a path. */
 function listingOnWire(listing: FileListing): Record<string, unknown> {
 	return {
 		path: listing.path,
@@ -107,6 +107,7 @@ function listingOnWire(listing: FileListing): Record<string, unknown> {
 		truncated: listing.truncated,
 		...(listing.start !== undefined ? { start: listing.start } : {}),
 		...(listing.fallbackProblem !== undefined ? { fallback_problem: listing.fallbackProblem } : {}),
+		...(listing.fallbackError !== undefined ? { fallback_error: listing.fallbackError } : {}),
 	};
 }
 

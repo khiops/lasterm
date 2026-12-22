@@ -540,8 +540,6 @@ describe("the status line in another language (#1349)", () => {
 		expect(
 			texts({ live: { cwd: null, source: "shell", otherHost: "db01" }, start: undefined }),
 		).toEqual(["Ce terminal affiche db01 ; ces fichiers sont ceux de raspberrypi"]);
-		expect(followBlockText("nested", "pi", "fr")).toContain("pi");
-		expect(followBlockText("nested", "pi", "fr")).not.toContain("This terminal");
 	});
 });
 

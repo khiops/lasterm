@@ -201,7 +201,8 @@ import {
 } from "@lasterm/shared";
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { agentManagerMessages as copy } from "../../../i18n/agent-manager-messages.js";
-import { formatCount, isSingular, type LocalizedMessage, message, sizeUnits } from "../../../i18n/messages.js";
+import { formatSize } from "../../../utils/files-panel.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../../../i18n/messages.js";
 import AgentImportModal from "../AgentImportModal.vue";
 import {
 	agentTargetKey,
@@ -542,17 +543,6 @@ function formatOs(os: HostOs): string {
 	return "Linux";
 }
 
-const sizeNumber = computed(() =>
-	new Intl.NumberFormat(language.formatLocale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-);
-
-function formatBytes(bytes: number): string {
-	const [byteUnit, kiloUnit, megaUnit] = sizeUnits(language.formatLocale);
-	if (bytes < 1024) return `${formatCount(language.formatLocale, bytes)} ${byteUnit}`;
-	if (bytes < 1024 * 1024) return `${sizeNumber.value.format(bytes / 1024)} ${kiloUnit}`;
-	return `${sizeNumber.value.format(bytes / (1024 * 1024))} ${megaUnit}`;
-}
-
 function progressPercent(progress: AgentFetchJob | null): number | null {
 	if (!progress?.total) return null;
 	return Math.max(0, Math.min(100, Math.round((progress.downloaded / progress.total) * 100)));
@@ -565,8 +555,8 @@ function progressStyle(progress: AgentFetchJob | null): Record<string, string> {
 
 function formatProgress(progress: AgentFetchJob | null): string {
 	if (!progress) return "";
-	if (!progress.total) return formatBytes(progress.downloaded);
-	return `${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}`;
+	if (!progress.total) return formatSize(progress.downloaded, language.formatLocale);
+	return `${formatSize(progress.downloaded, language.formatLocale)} / ${formatSize(progress.total, language.formatLocale)}`;
 }
 </script>
 

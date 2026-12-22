@@ -13,8 +13,11 @@ const mocks = vi.hoisted(() => ({ hubFetch: vi.fn() }));
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import type { IWsClient } from "../../services/ws-client.js";
+import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
+import TransferChip from "./TransferChip.vue";
 import TransfersPart from "./TransfersPart.vue";
 
 const AD = "01ARZ3NDEKTSV4RRFFQ69G5FA1";
@@ -123,6 +126,26 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root.remove();
+});
+
+describe("in the display language (#1349)", () => {
+	it("gives the sizes of an upload, and a pane's chip with what it says when hovered", async () => {
+		vi.spyOn(useConfigStore(), "fileTransferEnabled", "get").mockReturnValue(true);
+		const pane = document.createElement("div");
+		document.body.appendChild(pane);
+		const chips = createApp({ render: () => h(TransferChip, { channelId: ON_RPI }) });
+		chips.mount(pane);
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+		const chip = pane.querySelector("button");
+		expect(chip?.textContent?.trim()).toBe("↑ 1 · 50 %");
+		expect(chip?.title).toBe("1 envoi en cours, 50 % : afficher dans Transferts");
+		expect(chip?.getAttribute("aria-label")).toBe(chip?.title);
+		expect(body().textContent).toContain("50 o");
+		expect(body().textContent).not.toMatch(/\d B\b/);
+		chips.unmount();
+		pane.remove();
+	});
 });
 
 describe("the groups", () => {

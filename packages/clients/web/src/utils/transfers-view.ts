@@ -645,7 +645,10 @@ export function chipFor(
 	if (running > 0) {
 		const percent = percentOf({ bytes, acked });
 		return {
-			text: `↑ ${running} · ${percent} %`,
+			text: message(display.locale, transferChipMessages.progress, {
+				count: formatCount(display.formatLocale, running),
+				percent,
+			}),
 			warn: false,
 			label: label("running", running, percent),
 		};

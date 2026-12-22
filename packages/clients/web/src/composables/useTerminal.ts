@@ -16,6 +16,7 @@ import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
+import { formatSize } from "../utils/files-panel.js";
 import { pasteFirstLines, pasteLineCount, pasteWarningAsks } from "../utils/paste-confirm.js";
 import { runtimeException } from "../utils/runtime-error.js";
 import { terminalScrollbarWidth } from "../utils/terminal-scrollbar.js";
@@ -322,8 +323,9 @@ export function useTerminal(
 	 * other gets xterm's own paste.
 	 */
 	/** One of Lasterm's own sentences, with the size it names when it has one. */
-	function say(sentence: LocalizedMessage, limit = ""): string {
-		return message(useDisplayLanguageStore().locale, sentence, { limit });
+	function say(sentence: LocalizedMessage, limit = 0): string {
+		const language = useDisplayLanguageStore();
+		return message(language.locale, sentence, { limit: formatSize(limit, language.formatLocale) });
 	}
 
 	function preparePaste(text: string): PreparedPaste | null {
@@ -336,7 +338,7 @@ export function useTerminal(
 			const unmarked = text.includes("\u001b") ? withoutPasteMarkers(text) : text;
 			const bytes = new TextEncoder().encode(unmarked.replace(/\r?\n/g, "\r"));
 			if (bytes.byteLength > PASTE_MAX_BYTES) {
-				toast.show("warning", () => say(notice.pasteTooLarge, "16 MiB"));
+				toast.show("warning", () => say(notice.pasteTooLarge, PASTE_MAX_BYTES));
 				return null;
 			}
 			return { path: "stream", bytes };
@@ -353,7 +355,7 @@ export function useTerminal(
 				else if (unit === 0x0a && at > 0 && text.charCodeAt(at - 1) === 0x0d) crlfs++;
 			}
 			const tooLarge = () => {
-				toast.show("warning", () => say(notice.pasteTooLarge, "64 KiB"));
+				toast.show("warning", () => say(notice.pasteTooLarge, MAX_INPUT_SIZE));
 				return null;
 			};
 			if (

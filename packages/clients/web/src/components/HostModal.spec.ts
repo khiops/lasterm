@@ -697,7 +697,7 @@ describe("HostModal open while another window changes the hosts (#783)", () => {
 		type("input[placeholder='prod-server']", "pi 2");
 		await nextTick();
 		expect(labelError()?.textContent?.trim()).toBe(
-			"Uniquement des lettres, chiffres, points, tirets et tirets bas",
+			"Uniquement des lettres de A à Z, chiffres, points, tirets et tirets bas",
 		);
 		type("input[placeholder='prod-server']", "pi-2");
 		await nextTick();

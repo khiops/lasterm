@@ -223,6 +223,11 @@ describe("an upload's row", () => {
 			text: "⚠ 2 en échec",
 			label: "2 envois en échec : afficher dans Transferts",
 		});
+		expect(chipFor(list, "r1", french)).toMatchObject({
+			text: "↑ 1 · 64 %",
+			label: "1 envoi en cours, 64 % : afficher dans Transferts",
+		});
+		expect(chipFor(list, "r1", { locale: "ja", formatLocale: "ja-JP" })?.text).toBe("↑ 1 · 64%");
 	});
 
 	it("tells the desktop shell only what this window sends, as its set_uploads_in_progress counts", () => {

@@ -60,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatCount, message, sizeUnits, type LocalizedMessage } from "../i18n/messages.js";
+import { formatCount, message, type LocalizedMessage } from "../i18n/messages.js";
 import { recordingsMessages } from "../i18n/recordings-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { CAST_FILE_MAX_BYTES } from "@lasterm/shared";
@@ -68,6 +68,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { type RecordingRow, useRecordingsStore } from "../stores/recordings.js";
 import { useToastStore } from "../stores/toast.js";
+import { formatSize } from "../utils/files-panel.js";
 import { fileChunks } from "../utils/cast-parse.js";
 import CastPlayer from "./CastPlayer.vue";
 
@@ -78,10 +79,6 @@ const usageText = computed(() => {
 
 const language = useDisplayLanguageStore();
 const copyLanguage = (key: LocalizedMessage) => message(language.locale, key);
-const decimalFormat = computed(() => new Intl.NumberFormat(language.formatLocale, {
-	minimumFractionDigits: 1,
-	maximumFractionDigits: 1,
-}));
 const dateFormat = computed(() => new Intl.DateTimeFormat(language.formatLocale, {
 	dateStyle: "medium",
 	timeStyle: "short",
@@ -121,11 +118,7 @@ onUnmounted(() => {
 });
 
 function size(bytes: number): string {
-	const [byteUnit, kiloUnit, megaUnit, gigaUnit] = sizeUnits(language.formatLocale);
-	if (bytes >= 1024 ** 3) return `${decimalFormat.value.format(bytes / 1024 ** 3)} ${gigaUnit}`;
-	if (bytes >= 1024 ** 2) return `${decimalFormat.value.format(bytes / 1024 ** 2)} ${megaUnit}`;
-	if (bytes >= 1024) return `${formatCount(language.formatLocale, Math.round(bytes / 1024))} ${kiloUnit}`;
-	return `${formatCount(language.formatLocale, bytes)} ${byteUnit}`;
+	return formatSize(bytes, language.formatLocale);
 }
 
 function duration(ms: number): string {

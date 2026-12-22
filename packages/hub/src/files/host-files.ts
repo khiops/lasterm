@@ -62,7 +62,22 @@ export interface FileListing {
 	 * opened: why, for the client to show. It may name the path: never logged.
 	 */
 	readonly fallbackProblem?: string;
+	/** The same as a path and a code, for a client to say in its own language. Never logged. */
+	readonly fallbackError?: FallbackError;
 }
+
+/** Why a fallback folder cannot be opened, and its path as far as it could be expanded. */
+export interface FallbackError {
+	readonly path: string;
+	readonly code: FallbackErrorCode;
+}
+
+export type FallbackErrorCode =
+	| "NOT_FOUND"
+	| "NOT_A_DIRECTORY"
+	| "PERMISSION_DENIED"
+	| "UNSUPPORTED_PATH"
+	| "VARIABLES_UNREADABLE";
 
 /** Which folder a listing asked for without a path is: the fallback the settings name, or the home. */
 export type StartFolder = "fallback" | "home";

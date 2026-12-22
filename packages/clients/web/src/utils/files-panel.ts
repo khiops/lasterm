@@ -26,6 +26,8 @@ import {
 	transferConflictSummaries,
 } from "../i18n/files-options-messages.js";
 import {
+	type FallbackError,
+	fallbackFolderMessages,
 	followBlockMessages,
 	filesStatusMessages as status,
 } from "../i18n/files-status-messages.js";
@@ -477,9 +479,8 @@ const sizeFormatters = new Map<string, Intl.NumberFormat>();
 /** A size as the list shows it: "812 B", "4 KB", "2.1 MB"; "" when the host did not say. */
 export function formatSize(bytes: number | null, formatLocale = "en-US"): string {
 	if (bytes === null) return "";
-	const [byteUnit, ...units] = sizeUnits(formatLocale);
-	if (bytes < 1024) return `${bytes} ${byteUnit}`;
-	let value = bytes / 1024;
+	const units = sizeUnits(formatLocale);
+	let value = bytes;
 	let unit = 0;
 	while (value >= 1024 && unit < units.length - 1) {
 		value /= 1024;
@@ -592,6 +593,8 @@ export interface StatusFacts {
 	readonly start: "fallback" | "home" | undefined;
 	/** Why the fallback folder was not used, as the hub said it. */
 	readonly fallbackProblem: string | undefined;
+	/** The same, for a hub that says it apart from its English sentence. */
+	readonly fallbackError?: FallbackError | undefined;
 	readonly hostLabel: string;
 	/** The terminal's shell, or its foreground program, for what can be said of it. */
 	readonly shell: string | undefined;
@@ -619,6 +622,13 @@ const CMD = /(^|[\\/])cmd(\.exe)?$/i;
  * ("Terminal is in … · Go there"), why it cannot follow it and where it opened instead, a program
  * holding the terminal, a nested session on another host, and a host without SFTP.
  */
+/** Why the fallback folder did not open: the hub's sentence in English, or for an older hub. */
+function fallbackText(problem: string, error: FallbackError | undefined, locale: string): string {
+	return error === undefined || locale === "en-US"
+		? problem
+		: message(locale, fallbackFolderMessages[error.code], { folder: error.path });
+}
+
 export function statusLines(facts: StatusFacts, locale = "en-US"): StatusLine[] {
 	const say = (key: LocalizedMessage, values?: Record<string, string>) =>
 		message(locale, key, values);
@@ -695,7 +705,11 @@ export function statusLines(facts: StatusFacts, locale = "en-US"): StatusLine[] 
 		});
 	}
 	if (facts.fallbackProblem !== undefined) {
-		lines.push({ id: "fallback", text: facts.fallbackProblem, tone: "warn" });
+		lines.push({
+			id: "fallback",
+			text: fallbackText(facts.fallbackProblem, facts.fallbackError, locale),
+			tone: "warn",
+		});
 	}
 	if (facts.sftpUnavailable) {
 		lines.push({ id: "sftp", text: say(status.noSftp), tone: "info" });

@@ -407,6 +407,9 @@ describe("Settings: the scope tabs", () => {
 		expect(texts()).toEqual(["Aucun réglage propre à cet hôte : valeurs héritées affichées"]);
 		await press("ArrowRight");
 		expect(texts()).toContain("Aucun réglage propre à ce terminal : valeurs héritées affichées");
+		// A notice on screen follows a change of language.
+		await useDisplayLanguageStore().choose("en-US");
+		expect(texts().some((text) => text.startsWith("Aucun"))).toBe(false);
 	});
 });
 

@@ -135,13 +135,13 @@ export const filesStatusMessages = {
 export const followBlockMessages = {
 	agent: filesStatusMessages.updateAgent,
 	powershell: [
-		"PowerShell does not tell other programs its directory. Turn on Report its directory in this terminal's launch profile, or add report-directory.ps1 to $PROFILE, to follow it",
-		"PowerShell ne communique pas son dossier courant aux autres programmes. Pour le suivre, activez « Communiquer le dossier courant » dans le profil de lancement de ce terminal, ou ajoutez report-directory.ps1 à $PROFILE",
-		"PowerShell no comunica su directorio actual a otros programas. Para seguirlo, activa «Informar del directorio actual» en el perfil de inicio de este terminal o añade report-directory.ps1 a $PROFILE",
-		"PowerShell meldet sein aktuelles Verzeichnis nicht an andere Programme. Um ihm zu folgen, aktivieren Sie „Aktuelles Verzeichnis melden“ im Startprofil dieses Terminals oder fügen Sie report-directory.ps1 zu $PROFILE hinzu",
-		"O PowerShell não informa seu diretório atual a outros programas. Para segui-lo, ative “Informar o diretório atual” no perfil de inicialização deste terminal ou adicione report-directory.ps1 ao $PROFILE",
-		"PowerShell 不会将当前目录告知其他程序。若要跟随，请在此终端的启动配置中开启“报告当前目录”，或将 report-directory.ps1 添加到 $PROFILE",
-		"PowerShell は現在のディレクトリをほかのプログラムに通知しません。追従するには、この端末の起動プロファイルで「現在のディレクトリを通知」を有効にするか、report-directory.ps1 を $PROFILE に追加してください",
+		"PowerShell does not tell other programs its directory. Turn on Report its directory in this terminal's launch profile (Windows only), or add report-directory.ps1 to $PROFILE, to follow it",
+		"PowerShell ne communique pas son dossier courant aux autres programmes. Pour le suivre, activez « Communiquer le dossier courant » dans le profil de lancement de ce terminal (Windows uniquement), ou ajoutez report-directory.ps1 à $PROFILE",
+		"PowerShell no comunica su directorio actual a otros programas. Para seguirlo, activa «Informar del directorio actual» en el perfil de inicio de este terminal (solo en Windows) o añade report-directory.ps1 a $PROFILE",
+		"PowerShell meldet sein aktuelles Verzeichnis nicht an andere Programme. Um ihm zu folgen, aktivieren Sie „Aktuelles Verzeichnis melden“ im Startprofil dieses Terminals (nur unter Windows) oder fügen Sie report-directory.ps1 zu $PROFILE hinzu",
+		"O PowerShell não informa seu diretório atual a outros programas. Para segui-lo, ative “Informar o diretório atual” no perfil de inicialização deste terminal (somente no Windows) ou adicione report-directory.ps1 ao $PROFILE",
+		"PowerShell 不会将当前目录告知其他程序。若要跟随，请在此终端的启动配置中开启“报告当前目录”（仅限 Windows），或将 report-directory.ps1 添加到 $PROFILE",
+		"PowerShell は現在のディレクトリをほかのプログラムに通知しません。追従するには、この端末の起動プロファイルで「現在のディレクトリを通知」（Windows のみ）を有効にするか、report-directory.ps1 を $PROFILE に追加してください",
 	],
 	wsl: [
 		"WSL does not tell other programs its directory. Have its prompt report it as a Windows path (OSC 9;9, with wslpath -w) to follow it: see Following PowerShell's directory in docs/CONFIG_REFERENCE.md",
@@ -180,3 +180,58 @@ export const followBlockMessages = {
 		"この端末は別のホストのセッション中でした。{host} には直前のディレクトリが表示されています。端末が自身のホストのディレクトリを通知すると、追従を再開します",
 	],
 } satisfies Record<string, LocalizedMessage>;
+
+/** Why the folder set for unknown directories did not open, by the hub's code. */
+export const fallbackFolderMessages = {
+	NOT_FOUND: [
+		"The fallback folder {folder} cannot be opened: it does not exist",
+		"Impossible d’ouvrir le dossier d’envoi {folder} : il n’existe pas",
+		"No se puede abrir la carpeta de destino {folder}: no existe",
+		"Der Upload-Ordner {folder} kann nicht geöffnet werden: Er existiert nicht",
+		"Não é possível abrir a pasta de destino {folder}: ela não existe",
+		"无法打开上传文件夹 {folder}：该文件夹不存在",
+		"アップロード先フォルダー {folder} を開けません：存在しません",
+	],
+	NOT_A_DIRECTORY: [
+		"The fallback folder {folder} cannot be opened: it is not a folder",
+		"Impossible d’ouvrir le dossier d’envoi {folder} : ce n’est pas un dossier",
+		"No se puede abrir la carpeta de destino {folder}: no es una carpeta",
+		"Der Upload-Ordner {folder} kann nicht geöffnet werden: Es ist kein Ordner",
+		"Não é possível abrir a pasta de destino {folder}: não é uma pasta",
+		"无法打开上传文件夹 {folder}：它不是文件夹",
+		"アップロード先フォルダー {folder} を開けません：フォルダーではありません",
+	],
+	PERMISSION_DENIED: [
+		"The fallback folder {folder} cannot be opened: permission denied",
+		"Impossible d’ouvrir le dossier d’envoi {folder} : accès refusé",
+		"No se puede abrir la carpeta de destino {folder}: permiso denegado",
+		"Der Upload-Ordner {folder} kann nicht geöffnet werden: Zugriff verweigert",
+		"Não é possível abrir a pasta de destino {folder}: permissão negada",
+		"无法打开上传文件夹 {folder}：权限不足",
+		"アップロード先フォルダー {folder} を開けません：アクセスが拒否されました",
+	],
+	UNSUPPORTED_PATH: [
+		"The fallback folder {folder} cannot be opened: this path cannot be used on the host",
+		"Impossible d’ouvrir le dossier d’envoi {folder} : ce chemin n’est pas utilisable sur l’hôte",
+		"No se puede abrir la carpeta de destino {folder}: esta ruta no se puede usar en el host",
+		"Der Upload-Ordner {folder} kann nicht geöffnet werden: Dieser Pfad ist auf dem Host nicht verwendbar",
+		"Não é possível abrir a pasta de destino {folder}: este caminho não pode ser usado no host",
+		"无法打开上传文件夹 {folder}：主机无法使用此路径",
+		"アップロード先フォルダー {folder} を開けません：このパスはホストで使用できません",
+	],
+	VARIABLES_UNREADABLE: [
+		"The fallback folder {folder} cannot be opened: its variables could not be read on the host",
+		"Impossible d’ouvrir le dossier d’envoi {folder} : ses variables n’ont pas pu être lues sur l’hôte",
+		"No se puede abrir la carpeta de destino {folder}: no se pudieron leer sus variables en el host",
+		"Der Upload-Ordner {folder} kann nicht geöffnet werden: Seine Variablen konnten auf dem Host nicht gelesen werden",
+		"Não é possível abrir a pasta de destino {folder}: não foi possível ler suas variáveis no host",
+		"无法打开上传文件夹 {folder}：无法读取主机上的相关变量",
+		"アップロード先フォルダー {folder} を開けません：ホスト上の変数を読み取れませんでした",
+	],
+} satisfies Record<string, LocalizedMessage>;
+
+/** What the hub says of that folder: its path, and one of the codes above. */
+export interface FallbackError {
+	readonly path: string;
+	readonly code: keyof typeof fallbackFolderMessages;
+}

@@ -380,10 +380,11 @@ watch(
 		if (scope === 'global') return;
 		if (!settingsStore.cascade) return;
 		if (hasNoScopeOverrides(scope)) {
-			const text =
+			const host = hostName.value;
+			const text = () =>
 				scope === 'host'
 					? message(language.locale, settingsMessages.noHostOverrides, {
-							host: hostName.value ?? copy(terminalMessages.thisHost),
+							host: host ?? copy(terminalMessages.thisHost),
 						})
 					: copy(settingsMessages.noTerminalOverrides);
 			toastStore.show('info', text, 3000);

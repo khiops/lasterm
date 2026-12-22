@@ -186,9 +186,9 @@ describe("a terminal whose input was dropped (#767)", () => {
 
 		hub.hear({ type: "INPUT_DROPPED", channelId: "ch-1" });
 
-		expect(xterm.written[0]).toContain(
-			"votre saisie a été perdue : ce terminal n’accepte pas de saisie",
-		);
+		expect(xterm.written).toEqual([
+			"\r\n\u001b[2m── votre saisie a été perdue : ce terminal n’accepte pas de saisie ──\u001b[0m\r\n",
+		]);
 	});
 
 	it("says it each time the hub does: once per gap, as the agent says it", () => {
@@ -604,6 +604,19 @@ describe("terminal reattachment and last output (#927)", () => {
 		const tailOnly = pane();
 		await tailOnly.attachEnded("T", output({ snapshot: null }));
 		expect(xterm.writtenAt[0]).toEqual({ cols: 100, rows: 30 });
+	});
+
+	it("says what an ended terminal's output lost in the display language", async () => {
+		await useDisplayLanguageStore().choose("fr");
+		await pane().attachEnded("T", output({ tail: [], truncated: true }));
+		expect(xterm.events).toContain(
+			"\r\n\u001b[2m── la sortie produite entre cet écran et maintenant a été perdue ──\u001b[0m\r\n",
+		);
+		xterm.events.length = 0;
+		await pane().attachEnded("T", output({ snapshot: null, tail: [], truncated: true }));
+		expect(xterm.events).toContain(
+			"\r\n\u001b[2m── sa dernière sortie était trop longue pour être affichée ──\u001b[0m\r\n",
+		);
 	});
 
 	it("says when an ended terminal's output was too long to send", async () => {

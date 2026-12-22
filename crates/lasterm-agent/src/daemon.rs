@@ -15,6 +15,7 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::away::AwayQueue;
 use crate::batch::{batch_loop, BatchedEvent, ChannelEventSender, Delivery};
+use crate::detail::{self, detail};
 use crate::flow::{Flows, InTransit, Marks};
 use crate::framing::{encode_frame, FrameReader};
 use crate::handler::{handle_message, ConnectionRef, FrameSender, Outgoing, SnapshotSenders};
@@ -84,11 +85,22 @@ async fn teardown_daemon_terminals(pty_manager: &Arc<Mutex<PtyManager>>) -> Dest
             unresolved_channels = 0,
             "daemon terminal teardown complete"
         );
+        detail!(
+            Info,
+            "daemon terminal teardown complete",
+            confirmed_shell_exits = summary.confirmed_shell_exits,
+        );
     } else {
         tracing::warn!(
             confirmed_shell_exits = summary.confirmed_shell_exits,
             unresolved_channels = summary.unresolved.len(),
             "daemon terminal teardown complete with unresolved channels"
+        );
+        detail!(
+            Warn,
+            "daemon terminal teardown complete with unresolved channels",
+            confirmed_shell_exits = summary.confirmed_shell_exits,
+            unresolved_channels = summary.unresolved.len(),
         );
     }
     for unresolved in &summary.unresolved {
@@ -494,6 +506,7 @@ async fn run_daemon_impl_with_manager(
             biased;
             _ = shutdown.requested() => {
                 tracing::info!("daemon shutdown requested; tearing down terminals");
+                detail!(Info, "daemon shutdown requested");
                 // Stop routing new work before teardown can block on a slow
                 // terminal. Existing connection handlers may finish their own
                 // cancellation paths while the manager is swept.
@@ -522,6 +535,7 @@ async fn run_daemon_impl_with_manager(
             Ok((stream, _addr)) => {
                 let connection_id = next_connection_id();
                 tracing::debug!(connection_id, "hub connection accepted");
+                detail!(Debug, "hub connection accepted", connection = connection_id);
 
                 // The connection becomes its hub's current one, replacing that
                 // hub's previous one, only once it has authenticated: see
@@ -656,6 +670,7 @@ async fn run_daemon_impl(
             biased;
             _ = shutdown.requested() => {
                 tracing::info!("daemon shutdown requested");
+                detail!(Info, "daemon shutdown requested");
                 drop(server.take());
                 break Ok(());
             }
@@ -685,6 +700,7 @@ async fn run_daemon_impl(
         }
         let connection_id = next_connection_id();
         tracing::debug!(connection_id, "hub connection accepted (named pipe)");
+        detail!(Debug, "hub connection accepted", connection = connection_id);
 
         // Swap in the next server instance so the pipe name stays open for future clients
         let connected = {
@@ -867,6 +883,7 @@ async fn handshake<R: AsyncRead + Unpin>(
     frames: &mut FrameReader,
     pending: &mut VecDeque<HubToAgent>,
     expected_token: Option<&str>,
+    connection_id: u64,
 ) -> std::io::Result<Result<OwnerId, Refusal>> {
     match tokio::time::timeout(AUTH_TIMEOUT, read_messages(reader, frames, pending)).await {
         Ok(read) => read?,
@@ -875,6 +892,9 @@ async fn handshake<R: AsyncRead + Unpin>(
         }
     }
 
+    if let Some(first) = pending.front() {
+        detail::received(connection_id, first);
+    }
     let (token, hub_key) = match pending.pop_front() {
         Some(HubToAgent::Auth { token, hub_key }) => (token, hub_key),
         // What the frame reader makes of a frame it cannot decode, such as an
@@ -1011,7 +1031,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut read_half, mut write_half) = tokio::io::split(stream);
-    let (frame_tx, mut frame_rx) = mpsc::unbounded_channel::<Outgoing>();
+    let (frame_tx, mut frame_rx) = FrameSender::channel(connection_id);
     let (cancel, _) = watch::channel(false);
     // Dropped with the writer task: what the shutdown waits on (#700).
     let (writer_alive, writer_done) = watch::channel(());
@@ -1074,6 +1094,7 @@ where
         &mut frames,
         &mut pending,
         daemon.expected_token.as_deref(),
+        connection_id,
     )
     .await
     {
@@ -1084,13 +1105,21 @@ where
                 code = refusal.code,
                 "auth handshake refused — dropping connection"
             );
+            detail!(
+                Warn,
+                "authentication refused",
+                connection = connection_id,
+                code = refusal.code,
+            );
             // Said before the connection closes: the writer sends what is
             // queued before it ends, which is once `frame_tx` is dropped here.
             let _ = send_encoded(&frame_tx, &refusal.frame());
+            detail::closed(&frame_tx, "authentication refused");
             return;
         }
         Err(e) => {
             tracing::warn!(connection_id, error = %e, "auth handshake error — dropping connection");
+            detail::closed(&frame_tx, "ended before authentication");
             return;
         }
     };
@@ -1098,6 +1127,12 @@ where
         connection_id,
         owner = owner.short(),
         "auth handshake succeeded"
+    );
+    detail!(
+        Debug,
+        "hub authenticated",
+        connection = connection_id,
+        owner = &owner,
     );
     let displaced = register_active(
         &daemon.routes,
@@ -1144,6 +1179,7 @@ where
     };
     for state in &states {
         if send_encoded(&frame_tx, state).is_err() {
+            detail::closed(&frame_tx, "write failed");
             clear_active_if_ours(&daemon.routes, &owner, &cancel).await;
             return;
         }
@@ -1163,6 +1199,7 @@ where
     .is_err()
     {
         tracing::warn!(connection_id, "CHANNEL_STATE_END send failed (writer gone)");
+        detail::closed(&frame_tx, "write failed");
         clear_active_if_ours(&daemon.routes, &owner, &cancel).await;
         return;
     }
@@ -1172,10 +1209,17 @@ where
     // read beyond AUTH goes first. ---
     let mut cancel_rx = cancel.subscribe();
     let mut buf = vec![0u8; 8192];
-    'connection: loop {
+    let reason = 'connection: loop {
         while let Some(msg) = pending.pop_front() {
+            detail::received(connection_id, &msg);
             if let Err(e) = dispatch(msg, &daemon, &owner, &frame_tx, &connection).await {
                 tracing::error!("message dispatch error: {}", e);
+                detail!(
+                    Error,
+                    "message not handled",
+                    connection = connection_id,
+                    error = detail::kind(&e),
+                );
                 // What arrived with the message that failed is dropped with it.
                 pending.clear();
             }
@@ -1183,31 +1227,32 @@ where
         tokio::select! {
             _ = cancelled(&mut cancel_rx) => {
                 tracing::debug!(connection_id, "connection displaced by a newer one of its hub");
-                break 'connection;
+                break 'connection "replaced by a newer one";
             }
             result = read_half.read(&mut buf) => {
                 match result {
                     Ok(0) => {
                         tracing::debug!(connection_id, "hub disconnected (EOF)");
-                        break 'connection;
+                        break 'connection "hub disconnected";
                     }
                     Ok(n) => match frames.push(&buf[..n]) {
                         Ok(messages) => pending.extend(messages),
                         Err(e) => {
                             tracing::error!("frame parse error: {}", e);
-                            break 'connection;
+                            break 'connection "frame refused";
                         }
                     },
                     Err(e) => {
                         tracing::error!("read error: {}", e);
-                        break 'connection;
+                        break 'connection "read failed";
                     }
                 }
             }
         }
-    }
+    };
 
     clear_active_if_ours(&daemon.routes, &owner, &cancel).await;
+    detail::closed(&frame_tx, reason);
     // However it ended, what it was pasting is closed for the programs
     // (#1014). A displaced connection's pastes were closed when it was
     // displaced; this finds none of them open.
@@ -1278,6 +1323,11 @@ async fn handle_stop(
             owner = owner.short(),
             "STOP dropped: its connection was displaced"
         );
+        detail!(
+            Info,
+            "stop dropped: its connection was replaced",
+            connection = connection_id,
+        );
         return;
     }
     let others = mgr.held_by_others(owner);
@@ -1288,6 +1338,12 @@ async fn handle_stop(
             owner = owner.short(),
             other_owner_channels = others,
             "STOP refused: other hubs hold terminals on this agent"
+        );
+        detail!(
+            Info,
+            "stop refused: other hubs hold terminals on this agent",
+            connection = connection_id,
+            other_owner_channels = others,
         );
         let _ = send_encoded(frame_tx, &stop_refusal(others));
         return;
@@ -1307,6 +1363,12 @@ async fn handle_stop(
         force,
         other_owner_channels = others,
         "STOP accepted: shutting the daemon down"
+    );
+    detail!(
+        Info,
+        "stop accepted: shutting the daemon down",
+        connection = connection_id,
+        other_owner_channels = others,
     );
     daemon.shutdown.request();
 }
@@ -1464,6 +1526,13 @@ async fn register_active(
             owner = owner.short(),
             "a newer connection of this hub replaces its previous one"
         );
+        detail!(
+            Info,
+            "a newer connection of this hub replaces its previous one",
+            connection = connection_id,
+            replaced_connection = old.connection_id,
+            owner = owner,
+        );
         // Tell it before cutting it. A hub that is simply cancelled cannot tell
         // "I am no longer the one driving these terminals" from "these
         // terminals stopped answering", and writes into a socket nothing reads.
@@ -1493,6 +1562,13 @@ async fn register_active(
             queued = frames.len(),
             dropped_bytes,
             "sending what this hub's terminals said while it was away"
+        );
+        detail!(
+            Debug,
+            "sending what this hub's terminals said while it was away",
+            connection = connection_id,
+            queued = frames.len(),
+            dropped_bytes = dropped_bytes,
         );
         for frame in frames {
             let charge = flow.queue(connection_id, frame.len());
@@ -2680,7 +2756,7 @@ mod tests {
 
     async fn incumbent(daemon: &DaemonShared, owner: &OwnerId, connection_id: u64) -> Incumbent {
         let (cancel, cancelled) = watch::channel(false);
-        let (frame_tx, frames) = mpsc::unbounded_channel::<Outgoing>();
+        let (frame_tx, frames) = FrameSender::channel(connection_id);
         register_active(
             &daemon.routes,
             owner,
@@ -2940,6 +3016,117 @@ mod tests {
         );
     }
 
+    /// A LOG_DETAIL already read from a connection that a newer one of the
+    /// same hub replaces before it is taken changes nothing: neither an `off`
+    /// the newer one's `debug`, nor a `debug` the newer one's `off` (#1339).
+    #[tokio::test]
+    async fn a_log_detail_whose_connection_is_replaced_before_it_is_taken_is_dropped() {
+        use crate::detail::Level;
+        use crate::protocol::{LogDetail, RemainingMs};
+
+        crate::detail::install(None);
+        let on = LogDetail::Debug {
+            remaining_ms: RemainingMs::try_from(60_000).unwrap(),
+        };
+        let off = LogDetail::Off {};
+        for (key, old_wish, new_wish, in_force) in [
+            ("detail-off", off, on, Some(Level::Debug)),
+            ("detail-on", on, off, None),
+        ] {
+            let daemon = in_memory_daemon(None);
+            let hub = OwnerId::from_hub_key(key);
+            let (mut old, old_handler) = connect_in_memory(&daemon, &auth("", key), 11).await;
+            frames_until_type(&mut old, "CHANNEL_STATE_END").await;
+            let (channel_id, _) = daemon
+                .pty_manager
+                .lock()
+                .await
+                .spawn(
+                    hub.clone(),
+                    None,
+                    if cfg!(windows) { "cmd.exe" } else { "/bin/sh" },
+                    &[],
+                    None,
+                    None,
+                    80,
+                    24,
+                )
+                .await
+                .expect("spawn a terminal");
+
+            // The CWD_QUERY waits for the lock held here, and the wish read
+            // with it waits behind.
+            let senders = daemon.cmd_senders.lock().await;
+            let mut both = encode_frame(&HubToAgent::CwdQuery { channel_id }).unwrap();
+            both.extend(encode_frame(&HubToAgent::LogDetail(old_wish)).unwrap());
+            old.write_all(&both).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let (mut new, _new_handler) = connect_in_memory(&daemon, &auth("", key), 12).await;
+            frames_until_type(&mut new, "CHANNEL_STATE_END").await;
+            for message in [
+                HubToAgent::LogDetail(new_wish),
+                HubToAgent::Heartbeat { ts: "taken".into() },
+            ] {
+                new.write_all(&encode_frame(&message).unwrap())
+                    .await
+                    .unwrap();
+            }
+            frames_until_type(&mut new, "HEARTBEAT_ACK").await;
+            assert_eq!(crate::detail::wish_of(&hub), in_force, "{key}");
+            drop(senders);
+
+            // Its loop has gone through both once its connection closes.
+            tokio::time::timeout(Duration::from_secs(5), old_handler)
+                .await
+                .expect("the replaced connection ends")
+                .unwrap();
+            assert_eq!(crate::detail::wish_of(&hub), in_force, "{key}");
+            daemon.pty_manager.lock().await.destroy_all().await;
+        }
+    }
+
+    /// Before AUTH, a LOG_DETAIL is refused as any other message, and the hub
+    /// it would come from has no wish; past it, the same bytes take effect
+    /// (#1339).
+    #[tokio::test]
+    async fn a_log_detail_before_auth_is_refused_and_changes_no_wish() {
+        use crate::detail::Level;
+        use crate::protocol::{LogDetail, RemainingMs};
+
+        crate::detail::install(None);
+        let hub = OwnerId::from_hub_key("detail-before-auth");
+        let wish = LogDetail::Trace {
+            remaining_ms: RemainingMs::try_from(60_000).unwrap(),
+        };
+        let refusal = |first: HubToAgent| async move {
+            let daemon = in_memory_daemon(None);
+            let (mut client, handler) = connect_in_memory(&daemon, &first, 21).await;
+            let frames = frames_until_closed(&mut client).await;
+            handler.await.unwrap();
+            assert!(daemon.routes.lock().await.connections.is_empty());
+            frames[1..].to_vec()
+        };
+        let refused = refusal(HubToAgent::LogDetail(wish)).await;
+        assert_eq!(refused[0]["code"], "AUTH_REQUIRED");
+        assert_eq!(refused, refusal(heartbeat("2026-01-01T00:00:00Z")).await);
+        assert_eq!(crate::detail::wish_of(&hub), None);
+
+        let daemon = in_memory_daemon(None);
+        let (mut client, _handler) =
+            connect_in_memory(&daemon, &auth("", "detail-before-auth"), 22).await;
+        for message in [
+            HubToAgent::LogDetail(wish),
+            heartbeat("2026-01-01T00:00:00Z"),
+        ] {
+            client
+                .write_all(&encode_frame(&message).unwrap())
+                .await
+                .unwrap();
+        }
+        frames_until_type(&mut client, "HEARTBEAT_ACK").await;
+        assert_eq!(crate::detail::wish_of(&hub), Some(Level::Trace));
+    }
+
     /// The writer of the connection a STOP came on, blocked: the shutdown
     /// waits for it within its bound, and the hub then reads STOP_ACCEPTED
     /// whole (#700).
@@ -3129,7 +3316,7 @@ mod tests {
         let mut stream = std::io::Cursor::new(bytes);
         let mut frames = FrameReader::new();
         let mut pending = VecDeque::new();
-        let result = handshake(&mut stream, &mut frames, &mut pending, expected_token).await;
+        let result = handshake(&mut stream, &mut frames, &mut pending, expected_token, 0).await;
         (result, pending)
     }
 
@@ -3256,7 +3443,7 @@ mod tests {
             let mut frames = FrameReader::new();
             let mut pending = VecDeque::new();
             let started = tokio::time::Instant::now();
-            let result = handshake(&mut server, &mut frames, &mut pending, token).await;
+            let result = handshake(&mut server, &mut frames, &mut pending, token, 0).await;
             assert_eq!(refused(result), "AUTH_REQUIRED", "{token:?}");
             assert_eq!(started.elapsed(), AUTH_TIMEOUT, "{token:?}");
         }

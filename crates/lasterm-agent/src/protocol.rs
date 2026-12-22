@@ -13,6 +13,10 @@ pub enum AgentToHub {
         available_shells: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         default_shell: Option<String>,
+        /// The folder of this agent's log files, detailed ones included
+        /// (#1339). Absent when it cannot be told.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        logs_dir: Option<String>,
     },
     #[serde(rename = "SPAWN_OK")]
     SpawnOk {
@@ -318,6 +322,9 @@ pub enum HubToAgent {
         #[serde(default)]
         force: bool,
     },
+    /// What this hub wants recorded in detail (`log-detail`, #1339).
+    #[serde(rename = "LOG_DETAIL")]
+    LogDetail(LogDetail),
     #[serde(rename = "ERROR")]
     Error {
         code: String,
@@ -325,6 +332,38 @@ pub enum HubToAgent {
         #[serde(default)]
         channel_id: Option<String>,
     },
+}
+
+/// A LOG_DETAIL: a level and how long it lasts, or nothing any more. Any other
+/// level, time or field is refused with the whole message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "level", rename_all = "lowercase", deny_unknown_fields)]
+pub enum LogDetail {
+    Off {},
+    Debug { remaining_ms: RemainingMs },
+    Trace { remaining_ms: RemainingMs },
+}
+
+/// How long a LOG_DETAIL lasts: 1 ms to 24 hours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u64")]
+pub struct RemainingMs(u64);
+
+impl RemainingMs {
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl TryFrom<u64> for RemainingMs {
+    type Error = &'static str;
+
+    fn try_from(ms: u64) -> Result<Self, Self::Error> {
+        match ms {
+            1..=86_400_000 => Ok(Self(ms)),
+            _ => Err("remaining_ms is not from 1 to 86,400,000"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -497,6 +536,52 @@ mod tests {
             hub_frame(serde_json::json!({ "type": "STOP", "force": false })),
             HubToAgent::Stop { force: false }
         ));
+    }
+
+    /// Mutation: a time cut to its range, or a field not known ignored.
+    #[test]
+    fn a_log_detail_is_a_level_and_its_time_and_nothing_else() {
+        let decode = |fields: serde_json::Value| {
+            let mut message = fields;
+            message["type"] = "LOG_DETAIL".into();
+            let bytes = rmp_serde::to_vec_named(&message).unwrap();
+            match rmp_serde::from_slice(&bytes) {
+                Ok(HubToAgent::LogDetail(wish)) => Some(wish),
+                Ok(other) => panic!("{other:?}"),
+                Err(_) => None,
+            }
+        };
+        assert_eq!(
+            decode(serde_json::json!({ "level": "off" })),
+            Some(LogDetail::Off {})
+        );
+        assert_eq!(
+            decode(serde_json::json!({ "level": "debug", "remaining_ms": 1 })),
+            Some(LogDetail::Debug {
+                remaining_ms: RemainingMs(1)
+            })
+        );
+        assert_eq!(
+            decode(serde_json::json!({ "level": "trace", "remaining_ms": 86_400_000 })),
+            Some(LogDetail::Trace {
+                remaining_ms: RemainingMs(86_400_000)
+            })
+        );
+        for refused in [
+            serde_json::json!({}),
+            serde_json::json!({ "level": "info", "remaining_ms": 1 }),
+            serde_json::json!({ "level": "debug" }),
+            serde_json::json!({ "level": "debug", "remaining_ms": 0 }),
+            serde_json::json!({ "level": "debug", "remaining_ms": -1 }),
+            serde_json::json!({ "level": "debug", "remaining_ms": 86_400_001 }),
+            serde_json::json!({ "level": "debug", "remaining_ms": 1.5 }),
+            serde_json::json!({ "level": "debug", "remaining_ms": "1" }),
+            serde_json::json!({ "level": "off", "remaining_ms": 1 }),
+            serde_json::json!({ "level": "off", "extra": 1 }),
+            serde_json::json!({ "level": "debug", "remaining_ms": 1, "extra": 1 }),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
     }
 
     /// The count is a field the hub reads first, on the refusal only. Every

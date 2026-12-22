@@ -1145,7 +1145,7 @@ async fn a_displaced_connections_frames_are_dropped() {
     // A connection of the same hub, displaced, dispatching what it had read.
     let (displace, displaced) = tokio::sync::watch::channel(true);
     let stale = crate::handler::ConnectionRef::daemon(1, displaced);
-    let (frame_tx, _frames) = tokio::sync::mpsc::unbounded_channel();
+    let (frame_tx, _frames) = crate::handler::FrameSender::channel(0);
     for msg in [
         paste_chunk(&terminal.channel_id, 7, 1, b"STALE", false),
         paste_chunk(&terminal.channel_id, 3, 0, b"STALE", true),

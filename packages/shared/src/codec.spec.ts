@@ -1,3 +1,4 @@
+import { decode } from "@msgpack/msgpack";
 import { describe, expect, it } from "vitest";
 import { decodeMessage, encodeMessage, toCamelCase, toSnakeCase } from "./codec.js";
 import type { ProtocolMessage } from "./protocol.js";
@@ -115,6 +116,29 @@ describe("encodeMessage / decodeMessage round-trip", () => {
 		};
 		const decoded = decodeMessage(encodeMessage(msg));
 		expect(decoded).toEqual(msg);
+	});
+
+	it("round-trips an agent's logs folder and the LOG_DETAIL a hub sends", () => {
+		const hello: ProtocolMessage = {
+			type: "HELLO",
+			version: 1,
+			agentVersion: "0.30.0",
+			capabilities: ["log-detail"],
+			logsDir: "/home/user/.local/state/lasterm/logs",
+		};
+		expect(decode(encodeMessage(hello))).toMatchObject({
+			logs_dir: "/home/user/.local/state/lasterm/logs",
+		});
+		expect(decodeMessage(encodeMessage(hello))).toEqual(hello);
+
+		const on: ProtocolMessage = { type: "LOG_DETAIL", level: "debug", remainingMs: 86_400_000 };
+		expect(decode(encodeMessage(on))).toEqual({
+			type: "LOG_DETAIL",
+			level: "debug",
+			remaining_ms: 86_400_000,
+		});
+		const off: ProtocolMessage = { type: "LOG_DETAIL", level: "off" };
+		expect(decode(encodeMessage(off))).toEqual({ type: "LOG_DETAIL", level: "off" });
 	});
 
 	it("round-trips an OUTPUT message preserving Uint8Array data", () => {

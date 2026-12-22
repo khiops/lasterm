@@ -102,6 +102,7 @@ Universal PTY manager. Runs locally (a detached daemon) or remotely (via SSH). S
   - `record does not match a live process`: the record is malformed, names another endpoint, or names a live process that is not the recorded one (a reused pid, another executable). Nothing is done and the record stays: only the system's word that the recorded process ended removes one.
   - `still running at the bound`: asked, and still there 10 s later.
 - Daemon log: one file per UTC day with something logged, `logs/agent-daemon.YYYY-MM-DD.jsonl` in the state directory, never renamed. `--log-files-kept` (7 by default, 0 keeps all) says how many are kept; older ones are deleted when the daemon starts and when a new day's file starts (STORAGE.md § 12.1, #646).
+- Detailed logging: while a hub asks for it, an agent writes `logs/agent-detail.*.jsonl` beside that log, 48 MB at most, without being restarted and whatever its `--log-level` (PROTOCOL.md § 3.23, STORAGE.md § 12.2, #1339).
 
 **Process model (local — daemon):**
 ```

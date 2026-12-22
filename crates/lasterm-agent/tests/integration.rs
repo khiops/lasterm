@@ -2758,3 +2758,1335 @@ async fn windows_idle_daemon_kept_by_a_terminal() {
         "the terminal is not in the channel state: {state:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Detailed logging, which a hub turns on and off (#1339)
+// ---------------------------------------------------------------------------
+
+/// A hub's end of an agent: its frames are read as they come, so that nothing
+/// a test does not look at holds the agent back.
+struct Hub {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    frames: std::sync::Arc<std::sync::Mutex<Vec<rmpv::Value>>>,
+    /// Reading stops while it is false.
+    reading: tokio::sync::watch::Sender<bool>,
+}
+
+impl Hub {
+    fn over(mut child: Child) -> Self {
+        let stdin = child.stdin.take();
+        let mut stdout = child.stdout.take().expect("the agent's stdout is piped");
+        let frames = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (reading, mut may_read) = tokio::sync::watch::channel(true);
+        let read = std::sync::Arc::clone(&frames);
+        tokio::spawn(async move {
+            loop {
+                if may_read.wait_for(|reading| *reading).await.is_err() {
+                    return;
+                }
+                let mut len = [0u8; 4];
+                if stdout.read_exact(&mut len).await.is_err() {
+                    return;
+                }
+                let mut payload = vec![0u8; u32::from_le_bytes(len) as usize];
+                if stdout.read_exact(&mut payload).await.is_err() {
+                    return;
+                }
+                let frame = rmp_serde::from_slice(&payload).expect("decode msgpack frame");
+                read.lock().unwrap().push(frame);
+            }
+        });
+        Self {
+            child,
+            stdin,
+            frames,
+            reading,
+        }
+    }
+
+    /// A hub of `key` on the fixture's daemon, past AUTH.
+    async fn on_daemon(fixture: &StopFixture, key: &str) -> Self {
+        let mut hub = Self::over(spawn_relay(fixture, &["--wait", "10000"]));
+        hub.send(vec![
+            ("type", sv("AUTH")),
+            ("token", sv("")),
+            ("hub_key", sv(key)),
+        ])
+        .await;
+        hub.until("its channel list", |frame| {
+            frame["type"].as_str() == Some("CHANNEL_STATE_END")
+        })
+        .await;
+        hub
+    }
+
+    async fn send(&mut self, message: Vec<(&str, rmpv::Value)>) {
+        write_frame(self.stdin.as_mut().unwrap(), &msgmap(message)).await;
+    }
+
+    async fn wish(&mut self, level: &str, remaining_ms: i64) {
+        self.send(vec![
+            ("type", sv("LOG_DETAIL")),
+            ("level", sv(level)),
+            ("remaining_ms", iv(remaining_ms)),
+        ])
+        .await;
+        self.settled().await;
+    }
+
+    async fn off(&mut self) {
+        self.send(vec![("type", sv("LOG_DETAIL")), ("level", sv("off"))])
+            .await;
+        self.settled().await;
+    }
+
+    /// Wait until the agent has dealt with everything sent so far.
+    async fn settled(&mut self) {
+        static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let ts = format!(
+            "settled-{}",
+            ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        self.send(vec![("type", sv("HEARTBEAT")), ("ts", sv(&ts))])
+            .await;
+        self.until("a heartbeat's answer", |frame| {
+            frame["type"].as_str() == Some("HEARTBEAT_ACK") && frame["ts"].as_str() == Some(&ts)
+        })
+        .await;
+    }
+
+    async fn until(&self, what: &str, found: impl Fn(&rmpv::Value) -> bool) -> rmpv::Value {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(frame) = self
+                .frames
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|frame| found(frame))
+            {
+                return frame.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {what}; got {:?}",
+                self.types()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn types(&self) -> Vec<String> {
+        let frames = self.frames.lock().unwrap();
+        frames
+            .iter()
+            .filter_map(|frame| frame["type"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// Start `shell` as `channel` with `more` in the SPAWN.
+    async fn spawn(&mut self, channel: &str, shell: &str, more: Vec<(&str, rmpv::Value)>) {
+        let mut message = vec![
+            ("type", sv("SPAWN")),
+            ("request_id", sv(&new_id())),
+            ("channel_id", sv(channel)),
+            ("shell", sv(shell)),
+            ("cols", iv(100)),
+            ("rows", iv(30)),
+            ("env_mode", sv("inherit")),
+        ];
+        message.extend(more);
+        self.send(message).await;
+    }
+
+    async fn terminal(&mut self) -> String {
+        let channel = new_id();
+        self.spawn(&channel, test_shell().0, Vec::new()).await;
+        self.until("SPAWN_OK", |frame| {
+            frame["type"].as_str() == Some("SPAWN_OK")
+                && frame["channel_id"].as_str() == Some(&channel)
+        })
+        .await;
+        channel
+    }
+
+    async fn input(&mut self, channel: &str, data: &[u8]) {
+        self.send(vec![
+            ("type", sv("INPUT")),
+            ("channel_id", sv(channel)),
+            ("data", rmpv::Value::Binary(data.to_vec())),
+        ])
+        .await;
+    }
+
+    async fn line(&mut self, channel: &str, line: &str) {
+        self.input(channel, format!("{line}\r").as_bytes()).await;
+    }
+
+    /// The frames and bytes `channel` printed, as this hub got them.
+    fn output(&self, channel: &str) -> (u64, u64) {
+        let frames = self.frames.lock().unwrap();
+        let data = frames.iter().filter_map(|frame| output_of(frame, channel));
+        data.fold((0, 0), |(count, bytes), data| {
+            (count + 1, bytes + data.len() as u64)
+        })
+    }
+
+    fn printed(&self, channel: &str) -> String {
+        let frames = self.frames.lock().unwrap();
+        let data: Vec<u8> = frames
+            .iter()
+            .filter_map(|frame| output_of(frame, channel))
+            .flatten()
+            .copied()
+            .collect();
+        String::from_utf8_lossy(&data).into_owned()
+    }
+
+    async fn prints(&self, channel: &str, text: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !self.printed(channel).contains(text) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{text} was not printed: {:?}",
+                self.printed(channel)
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Wait until `channel` has printed nothing for a second.
+    async fn quiet(&self, channel: &str) {
+        let mut last = self.output(channel);
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let now = self.output(channel);
+            if now == last {
+                return;
+            }
+            last = now;
+        }
+    }
+
+    /// Close the connection.
+    async fn leave(mut self) {
+        drop(self.stdin.take());
+        let _ = tokio::time::timeout(Duration::from_secs(10), self.child.wait()).await;
+    }
+}
+
+fn output_of<'a>(frame: &'a rmpv::Value, channel: &str) -> Option<&'a [u8]> {
+    (frame["type"].as_str() == Some("OUTPUT") && frame["channel_id"].as_str() == Some(channel))
+        .then(|| frame["data"].as_slice().expect("OUTPUT carries bytes"))
+}
+
+/// A hub's id for a request or a terminal.
+fn new_id() -> String {
+    ulid::Ulid::generate().to_string()
+}
+
+/// A command that sets a variable of the shell, and one that prints it between
+/// `<` and `>`: only the same shell can answer the second.
+fn remember_and_recall() -> (&'static str, &'static str) {
+    if cfg!(windows) {
+        ("set KEPT=same-shell", "echo ^<%KEPT%^>")
+    } else {
+        ("KEPT=same-shell", "echo \"<$KEPT>\"")
+    }
+}
+
+impl StopFixture {
+    fn logs(&self) -> std::path::PathBuf {
+        self.dir.join("lasterm").join("logs")
+    }
+
+    fn files(&self, prefix: &str) -> Vec<std::path::PathBuf> {
+        let mut files: Vec<_> = std::fs::read_dir(self.logs())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                name.starts_with(prefix) && name.ends_with(".jsonl")
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn detail_text(&self) -> String {
+        let files = self.files("agent-detail.");
+        files
+            .iter()
+            .map(|file| std::fs::read_to_string(file).expect("read a detail file"))
+            .collect()
+    }
+
+    /// The lines of the detail files, oldest first.
+    fn detail(&self) -> Vec<DetailLine> {
+        let text = self.detail_text();
+        // A line still being written has no line feed yet.
+        let whole = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
+        whole
+            .lines()
+            .map(|line| DetailLine(serde_json::from_str(line).expect("a JSON line")))
+            .collect()
+    }
+
+    async fn detail_with(&self, what: &str, found: impl Fn(&DetailLine) -> bool) -> DetailLine {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(line) = self.detail().into_iter().find(|line| found(line)) {
+                return line;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no line in the detail: {what}; it holds\n{}",
+                self.detail_text()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    fn usual(&self) -> String {
+        let files = self.files("agent-daemon.");
+        files
+            .iter()
+            .map(|file| std::fs::read_to_string(file).expect("read the daemon's log"))
+            .collect()
+    }
+
+    fn daemon_with(&self, args: &[&str], rust_log: Option<&str>) -> DaemonGuard {
+        let mut command = self.agent("--daemon");
+        command
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::inherit());
+        match rust_log {
+            Some(filter) => command.env("RUST_LOG", filter),
+            None => command.env_remove("RUST_LOG"),
+        };
+        DaemonGuard(command.spawn().expect("spawn daemon"))
+    }
+
+    async fn end(self, mut daemon: DaemonGuard) {
+        let _ = daemon.kill().await;
+        self.remove();
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DetailLine(serde_json::Value);
+
+impl DetailLine {
+    fn message(&self) -> &str {
+        self.0["fields"]["message"].as_str().unwrap()
+    }
+
+    fn level(&self) -> &str {
+        self.0["level"].as_str().unwrap()
+    }
+
+    fn kind(&self) -> &str {
+        self.0["fields"]["type"].as_str().unwrap_or_default()
+    }
+
+    fn is_about(&self, channel: &str) -> bool {
+        self.0["fields"]["channel_id"].as_str() == Some(channel)
+    }
+
+    fn number(&self, field: &str) -> u64 {
+        self.0["fields"][field].as_u64().unwrap_or_default()
+    }
+
+    /// When it was logged, in milliseconds of its UTC day.
+    fn at(&self) -> i64 {
+        let time = &self.0["timestamp"].as_str().unwrap()[11..23];
+        let part = |from: usize, to: usize| time[from..to].parse::<i64>().unwrap();
+        ((part(0, 2) * 60 + part(3, 5)) * 60 + part(6, 8)) * 1000 + part(9, 12)
+    }
+
+    fn is_count(&self, kind: &str, channel: &str) -> bool {
+        self.message().starts_with("messages ") && self.kind() == kind && self.is_about(channel)
+    }
+}
+
+/// Milliseconds from `from` to `to`, across midnight too.
+fn elapsed(from: &DetailLine, to: &DetailLine) -> i64 {
+    (to.at() - from.at()).rem_euclid(24 * 3600 * 1000)
+}
+
+/// The messages and bytes the OUTPUT lines of `channel` count, together.
+fn counted_output(lines: &[DetailLine], channel: &str) -> (u64, u64) {
+    let counts = lines.iter().filter(|line| line.is_count("OUTPUT", channel));
+    counts.fold((0, 0), |(messages, bytes), line| {
+        (
+            messages + line.number("count"),
+            bytes + line.number("bytes"),
+        )
+    })
+}
+
+/// Wait until the detail counts what `expected` gives, and no more.
+async fn output_counted(fixture: &StopFixture, channel: &str, expected: (u64, u64)) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while counted_output(&fixture.detail(), channel) != expected {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "counted {:?}, received {expected:?}; the detail holds\n{}",
+            counted_output(&fixture.detail(), channel),
+            fixture.detail_text()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Whether `name` is exactly
+/// `agent-detail.<8 digits>T<9 digits>Z.<pid>.<number>.jsonl`.
+fn is_detail_name(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('.').collect();
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let [kind, time, pid, number, suffix] = parts[..] else {
+        return false;
+    };
+    kind == "agent-detail"
+        && suffix == "jsonl"
+        && digits(pid)
+        && digits(number)
+        && time.len() == 19
+        && digits(&time[..8])
+        && &time[8..9] == "T"
+        && digits(&time[9..18])
+        && time.ends_with('Z')
+}
+
+/// Its own files are JSON Lines whatever the format of the usual log.
+#[tokio::test]
+async fn log_detail_starts_and_stops_on_a_running_daemon() {
+    let fixture = StopFixture::new("detail-daemon");
+    let daemon = fixture.daemon_with(&["--format", "text"], None);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    let hello = hub.frames.lock().unwrap()[0].clone();
+    assert_eq!(hello["logs_dir"].as_str(), fixture.logs().to_str());
+    let capabilities = hello["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&sv("log-detail")), "{hello}");
+
+    let (remember, recall) = remember_and_recall();
+    let channel = hub.terminal().await;
+    hub.line(&channel, remember).await;
+    hub.quiet(&channel).await;
+    assert!(fixture.files("agent-detail.").is_empty());
+
+    hub.wish("debug", 60_000).await;
+    hub.line(&channel, recall).await;
+    hub.prints(&channel, "<same-shell>").await;
+    let line = fixture
+        .detail_with("the input", |line| line.kind() == "INPUT")
+        .await;
+    assert_eq!(line.level(), "DEBUG");
+    for file in fixture.files("agent-detail.") {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        assert!(is_detail_name(name), "{name}");
+    }
+
+    // The same process, as a connection that comes after is told.
+    let list = |hub: &Hub| {
+        let frames = hub.frames.lock().unwrap();
+        frames
+            .iter()
+            .find(|frame| frame["type"].as_str() == Some("AGENT_CHANNEL_STATE"))
+            .map(|frame| frame["pid"].as_u64().unwrap())
+    };
+    let mut hub = {
+        hub.leave().await;
+        Hub::on_daemon(&fixture, "hub-a").await
+    };
+    let pid = list(&hub).expect("the terminal lives on");
+    hub.line(&channel, recall).await;
+    hub.prints(&channel, "<same-shell>").await;
+    hub.quiet(&channel).await;
+    hub.off().await;
+    let ended = fixture.detail_text();
+    hub.frames
+        .lock()
+        .unwrap()
+        .retain(|frame| frame["type"].as_str() != Some("OUTPUT"));
+    hub.line(&channel, recall).await;
+    hub.prints(&channel, "<same-shell>").await;
+    hub.quiet(&channel).await;
+    hub.leave().await;
+    let hub = Hub::on_daemon(&fixture, "hub-a").await;
+    assert_eq!(list(&hub), Some(pid));
+    // What was queued at the end is written within the second `quiet` took.
+    let after = fixture.detail_text();
+    assert!(after.starts_with(&ended));
+    let last = fixture.detail();
+    assert!(
+        last[last.len() - 1].message().starts_with("messages "),
+        "a line after the last counts: {after}"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fixture.detail_text(), after);
+    fixture.end(daemon).await;
+}
+
+#[tokio::test]
+async fn log_detail_on_stdio_writes_files_not_stderr() {
+    let fixture = StopFixture::new("detail-stdio");
+    let mut agent = fixture
+        .agent("--stdio")
+        .env_remove("RUST_LOG")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn the agent on stdio");
+    let mut stderr = agent.stderr.take().unwrap();
+    let said = tokio::spawn(async move {
+        let mut said = String::new();
+        stderr.read_to_string(&mut said).await.unwrap();
+        said
+    });
+    let mut hub = Hub::over(agent);
+    let hello = hub
+        .until("HELLO", |frame| frame["type"].as_str() == Some("HELLO"))
+        .await;
+    assert_eq!(hello["logs_dir"].as_str(), fixture.logs().to_str());
+
+    let (remember, recall) = remember_and_recall();
+    let channel = hub.terminal().await;
+    hub.line(&channel, remember).await;
+    hub.wish("debug", 60_000).await;
+    hub.line(&channel, recall).await;
+    hub.prints(&channel, "<same-shell>").await;
+    fixture
+        .detail_with("the input", |line| {
+            line.kind() == "INPUT" && line.level() == "DEBUG"
+        })
+        .await;
+
+    hub.quiet(&channel).await;
+    hub.off().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ended = fixture.detail_text();
+    hub.frames.lock().unwrap().clear();
+    hub.line(&channel, recall).await;
+    hub.prints(&channel, "<same-shell>").await;
+    hub.leave().await;
+    assert_eq!(fixture.detail_text(), ended);
+    let said = said.await.unwrap();
+    assert!(said.contains("SPAWN received"), "nothing on stderr: {said}");
+    assert!(!said.contains("\"DEBUG\""), "{said}");
+    fixture.remove();
+}
+
+/// A command that prints about once a second until its terminal ends.
+fn print_all_along() -> &'static str {
+    if cfg!(windows) {
+        "ping -t 127.0.0.1"
+    } else {
+        "while :; do echo again; sleep 1; done"
+    }
+}
+
+#[tokio::test]
+async fn log_detail_ends_without_its_hub() {
+    let fixture = StopFixture::new("detail-ends");
+    let daemon = fixture.daemon_with(&[], None);
+    let mut asking = Hub::on_daemon(&fixture, "hub-a").await;
+    let mut other = Hub::on_daemon(&fixture, "hub-b").await;
+    asking.wish("debug", 6_000).await;
+    asking.leave().await;
+
+    let during = other.terminal().await;
+    other.line(&during, print_all_along()).await;
+    let started = fixture
+        .detail_with("the start", |line| {
+            line.message() == "detailed logging started"
+        })
+        .await;
+    fixture
+        .detail_with("the other hub's terminal", |line| {
+            line.message() == "terminal started" && line.is_about(&during)
+        })
+        .await;
+    let counted = fixture
+        .detail_with("its output, at the end", |line| {
+            line.is_count("OUTPUT", &during)
+        })
+        .await;
+    assert!((5_900..=6_100).contains(&elapsed(&started, &counted)));
+
+    let after = other.terminal().await;
+    other.line(&after, print_all_along()).await;
+    let seen = other.output(&during);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(other.output(&during).0 > seen.0, "it no longer prints");
+    let lines = fixture.detail();
+    assert!(!lines.iter().any(|line| line.is_about(&after)));
+    for line in &lines {
+        assert!(elapsed(&started, line) <= 6_100, "after the end: {line:?}");
+    }
+    fixture.end(daemon).await;
+}
+
+#[tokio::test]
+async fn a_repeated_request_carries_on() {
+    let fixture = StopFixture::new("detail-renewed");
+    let daemon = fixture.daemon_with(&[], None);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    hub.wish("debug", 3_000).await;
+    tokio::time::sleep(Duration::from_millis(2_000)).await;
+    hub.wish("debug", 3_000).await;
+    tokio::time::sleep(Duration::from_millis(1_800)).await;
+    let past_the_first = hub.terminal().await;
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    let past_the_second = hub.terminal().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let lines = fixture.detail();
+    let started = |channel: &str| {
+        lines
+            .iter()
+            .any(|line| line.message() == "terminal started" && line.is_about(channel))
+    };
+    assert!(started(&past_the_first), "{}", fixture.detail_text());
+    assert!(!started(&past_the_second), "{}", fixture.detail_text());
+    // One recording, not two.
+    let starts = lines
+        .iter()
+        .filter(|line| line.message() == "detailed logging started");
+    assert_eq!(starts.count(), 1);
+    fixture.end(daemon).await;
+}
+
+/// The case of a replaced connection is beside the daemon's STOP one
+/// (`daemon.rs`).
+#[tokio::test]
+async fn the_most_detailed_wish_of_two_hubs_wins() {
+    let fixture = StopFixture::new("detail-two-hubs");
+    let daemon = fixture.daemon_with(&[], None);
+    let mut a = Hub::on_daemon(&fixture, "hub-a").await;
+    let mut b = Hub::on_daemon(&fixture, "hub-b").await;
+    let received = |lines: &[DetailLine]| {
+        let wishes = lines.iter().filter(|line| line.kind() == "LOG_DETAIL");
+        wishes.filter(|line| line.level() == "DEBUG").count()
+    };
+    let taken = |lines: &[DetailLine]| {
+        let traces = lines.iter().filter(|line| line.level() == "TRACE");
+        traces
+            .filter(|line| line.message() == "detailed logging request taken")
+            .count()
+    };
+    let written = || async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        fixture.detail()
+    };
+
+    b.wish("debug", 60_000).await;
+    let lines = written().await;
+    assert_eq!((received(&lines), taken(&lines)), (1, 0));
+    a.wish("trace", 60_000).await;
+    b.wish("debug", 60_000).await;
+    b.wish("debug", 60_000).await;
+    let lines = written().await;
+    assert_eq!((received(&lines), taken(&lines)), (4, 3));
+
+    let channel = b.terminal().await;
+    b.quiet(&channel).await;
+    let before = b.output(&channel);
+    assert!(before.0 > 0);
+    a.off().await;
+    // A's own off is judged by B's wish.
+    let lines = written().await;
+    assert_eq!((received(&lines), taken(&lines)), (5, 3));
+    b.wish("debug", 60_000).await;
+    let lines = written().await;
+    assert_eq!((received(&lines), taken(&lines)), (6, 3));
+    // The count under way is not written by A's off, but at its 10 seconds.
+    assert_eq!(counted_output(&lines, &channel), (0, 0));
+    let count = fixture
+        .detail_with("the count", |line| line.is_count("OUTPUT", &channel))
+        .await;
+    assert!((10_000..11_500).contains(&count.number("over_ms")));
+
+    // A trace wish that ends by itself leaves the debug one.
+    a.wish("trace", 1_000).await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    b.wish("debug", 60_000).await;
+    let lines = written().await;
+    assert_eq!((received(&lines), taken(&lines)), (8, 4));
+
+    b.off().await;
+    let ended = written().await.len();
+    b.line(&channel, remember_and_recall().1).await;
+    a.settled().await;
+    b.quiet(&channel).await;
+    assert_eq!(fixture.detail().len(), ended);
+    fixture.end(daemon).await;
+}
+
+#[tokio::test]
+async fn a_terminal_outlives_a_detail_that_cannot_be_written() {
+    const LOST: &str = "detailed logging is losing lines";
+    // First a detail that cannot be written, then a write that does not
+    // return: another program holds what the agent waits for.
+    for stuck in [false, true] {
+        let fixture = StopFixture::new("detail-unwritable");
+        std::fs::create_dir_all(fixture.logs()).unwrap();
+        let lock = fixture.logs().join("agent-detail.lock");
+        let held = if stuck {
+            let file = std::fs::File::create(&lock).unwrap();
+            file.lock().unwrap();
+            Some(file)
+        } else {
+            std::fs::create_dir(&lock).unwrap();
+            None
+        };
+        let daemon = fixture.daemon_with(&["--log-level", "error"], None);
+        let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+        hub.wish("debug", 60_000).await;
+        let (remember, recall) = remember_and_recall();
+        let channel = hub.terminal().await;
+        hub.line(&channel, remember).await;
+        hub.line(&channel, recall).await;
+        hub.prints(&channel, "<same-shell>").await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while !fixture.usual().contains(LOST) {
+            assert!(tokio::time::Instant::now() < deadline, "stuck: {stuck}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        hub.frames.lock().unwrap().clear();
+        hub.line(&channel, recall).await;
+        hub.prints(&channel, "<same-shell>").await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let usual = fixture.usual();
+        assert_eq!(usual.matches(LOST).count(), 1, "{usual}");
+        assert!(usual.contains("\"ERROR\""), "{usual}");
+        assert!(fixture.files("agent-detail.").is_empty());
+        drop(held);
+        fixture.end(daemon).await;
+    }
+}
+
+/// Make `channel` print the 5 MB of `file`, and return once it has.
+async fn print_file(hub: &mut Hub, channel: &str, file: &std::path::Path, marker: &str) {
+    let (print, end) = if cfg!(windows) {
+        ("type", format!("echo ^<{marker}^>"))
+    } else {
+        ("cat", format!("echo \"<{marker}\"\">\""))
+    };
+    let separator = if cfg!(windows) { "&" } else { ";" };
+    hub.line(
+        channel,
+        &format!("{print} \"{}\" {separator} {end}", file.display()),
+    )
+    .await;
+    hub.prints(channel, &format!("<{marker}>")).await;
+    hub.quiet(channel).await;
+}
+
+#[tokio::test]
+async fn output_is_counted_not_listed() {
+    let fixture = StopFixture::new("detail-output");
+    let daemon = fixture.daemon_with(&[], None);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    let file = fixture.dir.join("five-megabytes.txt");
+    std::fs::write(&file, format!("{}\r\n", "x".repeat(78)).repeat(62_500)).unwrap();
+    hub.wish("debug", 120_000).await;
+    let channel = hub.terminal().await;
+    let begun = tokio::time::Instant::now();
+    print_file(&mut hub, &channel, &file, "first").await;
+    for _ in 0..3 {
+        hub.send(vec![
+            ("type", sv("SNAPSHOT_REQ")),
+            ("channel_id", sv(&channel)),
+        ])
+        .await;
+    }
+    tokio::time::sleep_until(begun + Duration::from_secs(15)).await;
+    print_file(&mut hub, &channel, &file, "second").await;
+    assert!(
+        counted_output(&fixture.detail(), &channel).0 > 0,
+        "no line before the terminal ends"
+    );
+
+    hub.line(&channel, "exit").await;
+    hub.until("CHANNEL_EXIT", |frame| {
+        frame["type"].as_str() == Some("CHANNEL_EXIT")
+    })
+    .await;
+    // Written when the terminal ends, not once their 10 seconds are over.
+    let received = hub.output(&channel);
+    assert!(received.1 > 5_000_000, "it printed {received:?}");
+    let exit = fixture
+        .detail_with("the exit", |line| line.kind() == "CHANNEL_EXIT")
+        .await;
+    output_counted(&fixture, &channel, received).await;
+
+    let lines = fixture.detail();
+    let counts: Vec<&DetailLine> = lines
+        .iter()
+        .filter(|line| line.is_count("OUTPUT", &channel))
+        .collect();
+    let last = counts.len() - 1;
+    for pair in counts[..last].windows(2) {
+        assert!(elapsed(pair[0], pair[1]) >= 10_000, "{pair:?}");
+    }
+    assert!(elapsed(&exit, counts[last]) < 1_000);
+    assert!(lines
+        .iter()
+        .all(|line| line.kind() != "OUTPUT" || line.message() == "messages sent"));
+    let snapshots = |kind: &str| -> u64 {
+        let counts = lines.iter().filter(|line| line.is_count(kind, &channel));
+        counts.map(|line| line.number("count")).sum()
+    };
+    assert_eq!(snapshots("SNAPSHOT_REQ"), 3);
+    assert_eq!(snapshots("SNAPSHOT_RES"), 3);
+    let held_back: Vec<&DetailLine> = lines
+        .iter()
+        .filter(|line| line.message().starts_with("output held back"))
+        .collect();
+    for pair in held_back.windows(2) {
+        assert!(elapsed(pair[0], pair[1]) >= 10_000, "{pair:?}");
+    }
+    fixture.end(daemon).await;
+}
+
+/// An open count is written when recording is turned off and when the
+/// connection closes; what is printed while the hub is away counts once, on its
+/// next connection.
+#[tokio::test]
+async fn an_open_output_count_is_written_at_every_end() {
+    let fixture = StopFixture::new("detail-open-counts");
+    let daemon = fixture.daemon_with(&[], None);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    let channel = hub.terminal().await;
+    hub.quiet(&channel).await;
+    let recall = remember_and_recall().1;
+
+    let unrecorded = hub.output(&channel);
+    hub.wish("debug", 60_000).await;
+    hub.line(&channel, recall).await;
+    hub.quiet(&channel).await;
+    let all = hub.output(&channel);
+    let first = (all.0 - unrecorded.0, all.1 - unrecorded.1);
+    assert!(first.0 > 0);
+    hub.off().await;
+    output_counted(&fixture, &channel, first).await;
+
+    // Not recorded, so not in what comes after either.
+    hub.line(&channel, recall).await;
+    hub.quiet(&channel).await;
+    let unrecorded = hub.output(&channel);
+    hub.wish("debug", 60_000).await;
+    let away = if cfg!(windows) {
+        "ping -n 4 127.0.0.1 >nul & echo ^<away^>"
+    } else {
+        "sleep 3; echo \"<away\"\">\""
+    };
+    hub.line(&channel, away).await;
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    let all = hub.output(&channel);
+    let second = (
+        first.0 + all.0 - unrecorded.0,
+        first.1 + all.1 - unrecorded.1,
+    );
+    assert!(second.0 > first.0);
+    hub.leave().await;
+    output_counted(&fixture, &channel, second).await;
+    // As it closes, not once their 10 seconds are over.
+    let lines = fixture.detail();
+    let closed = lines
+        .iter()
+        .find(|line| line.message() == "connection closed")
+        .unwrap();
+    let last = lines
+        .iter()
+        .rfind(|line| line.is_count("OUTPUT", &channel))
+        .unwrap();
+    assert!(elapsed(closed, last) < 1_000, "{closed:?} {last:?}");
+
+    // Kept meanwhile, and not counted yet.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(counted_output(&fixture.detail(), &channel), second);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    hub.prints(&channel, "<away>").await;
+    hub.quiet(&channel).await;
+    let handed = hub.output(&channel);
+    hub.off().await;
+    output_counted(
+        &fixture,
+        &channel,
+        (second.0 + handed.0, second.1 + handed.1),
+    )
+    .await;
+    fixture.end(daemon).await;
+}
+
+#[tokio::test]
+async fn typing_leaves_one_line() {
+    let fixture = StopFixture::new("detail-typing");
+    let daemon = fixture.daemon_with(&[], Some("trace"));
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    let typed = hub.terminal().await;
+    hub.quiet(&typed).await;
+    hub.wish("trace", 120_000).await;
+    for _ in 0..20 {
+        hub.input(&typed, b"k").await;
+    }
+    hub.off().await;
+    hub.wish("trace", 120_000).await;
+    hub.input(&typed, b"k").await;
+    hub.settled().await;
+
+    // A paste cancelled midway.
+    let pasted = hub.terminal().await;
+    for seq in 0..4 {
+        hub.send(vec![
+            ("type", sv("PASTE")),
+            ("channel_id", sv(&pasted)),
+            ("paste_id", iv(7_654_321)),
+            ("seq", iv(seq)),
+            ("data", rmpv::Value::Binary(vec![b'p'; 50_000])),
+            ("last", rmpv::Value::Boolean(false)),
+        ])
+        .await;
+    }
+    hub.send(vec![
+        ("type", sv("PASTE_CANCEL")),
+        ("channel_id", sv(&pasted)),
+        ("paste_id", iv(7_654_321)),
+    ])
+    .await;
+    hub.until("PASTE_CLOSED", |frame| {
+        frame["type"].as_str() == Some("PASTE_CLOSED")
+    })
+    .await;
+
+    // A terminal that takes no input: on Unix a program that does not read; on
+    // Windows, one whose output the hub does not read (`daemon_input_tests.rs`).
+    let stuck = hub.terminal().await;
+    if cfg!(windows) {
+        let file = fixture.dir.join("much.txt");
+        std::fs::write(&file, format!("{}\r\n", "x".repeat(78)).repeat(250_000)).unwrap();
+        hub.quiet(&stuck).await;
+        hub.reading.send_replace(false);
+        hub.line(&stuck, &format!("type \"{}\"", file.display()))
+            .await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    } else {
+        hub.line(&stuck, "exec sleep 600").await;
+        hub.quiet(&stuck).await;
+    }
+    let refused = "terminal takes no input";
+    let block = vec![b'z'; 32 * 1024];
+    let mut sent = 0;
+    while !fixture.usual().contains(refused) {
+        assert!(sent < 1_000, "the terminal takes everything");
+        hub.input(&stuck, &block).await;
+        sent += 1;
+    }
+    for _ in 0..20 {
+        hub.input(&stuck, b"k").await;
+    }
+    hub.reading.send_replace(true);
+    hub.settled().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let lines = fixture.detail();
+    let about = |channel: &str, kind: &str| -> Vec<&DetailLine> {
+        lines
+            .iter()
+            .filter(|line| line.is_about(channel) && line.kind() == kind)
+            .collect()
+    };
+    let spaced = |channel: &str, kind: &str, code: Option<&str>| {
+        let found = about(channel, kind);
+        assert!(!found.is_empty(), "no {kind} line");
+        for pair in found.windows(2) {
+            assert!(elapsed(pair[0], pair[1]) >= 10_000, "{pair:?}");
+        }
+        for line in found {
+            // Nothing but which terminal and which type.
+            let mut expected = serde_json::json!({
+                "message": line.message(), "channel_id": channel, "type": kind,
+            });
+            if let Some(code) = code {
+                expected["code"] = code.into();
+            }
+            assert_eq!(line.0["fields"], expected);
+        }
+    };
+    assert_eq!(about(&typed, "INPUT").len(), 1);
+    spaced(&typed, "INPUT", None);
+    for kind in ["PASTE", "PASTE_CANCEL", "PASTE_CLOSED"] {
+        spaced(&pasted, kind, None);
+    }
+    if !about(&pasted, "PASTE_ACK").is_empty() {
+        spaced(&pasted, "PASTE_ACK", None);
+    }
+    spaced(&stuck, "INPUT", None);
+    spaced(&stuck, "ERROR", Some("INPUT_DROPPED"));
+
+    let usual = fixture.usual();
+    assert_eq!(usual.matches(refused).count(), 1);
+    for word in ["INPUT", "PASTE", "7654321", "50000"] {
+        assert!(!usual.contains(word), "{word} in the usual log");
+    }
+    // The usual log is at TRACE, and says so of other messages.
+    assert!(usual.contains("RESIZE") || usual.contains("HEARTBEAT"));
+    fixture.end(daemon).await;
+}
+
+#[tokio::test]
+async fn an_invalid_log_detail_changes_nothing() {
+    let fixture = StopFixture::new("detail-invalid");
+    let daemon = fixture.daemon_with(&[], None);
+    let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+    hub.wish("trace", 60_000).await;
+    let invalid = [
+        vec![],
+        vec![("level", sv("verbose")), ("remaining_ms", iv(1_000))],
+        vec![("level", sv("debug"))],
+        vec![("level", sv("debug")), ("remaining_ms", rmpv::Value::Nil)],
+        vec![("level", sv("debug")), ("remaining_ms", iv(0))],
+        vec![("level", sv("debug")), ("remaining_ms", iv(-1))],
+        vec![("level", sv("debug")), ("remaining_ms", iv(86_400_001))],
+        vec![
+            ("level", sv("debug")),
+            ("remaining_ms", rmpv::Value::F64(1.5)),
+        ],
+        vec![("level", sv("off")), ("remaining_ms", iv(1_000))],
+        vec![("level", sv("off")), ("extra", iv(1))],
+        vec![("level", sv("trace")), ("level", sv("off"))],
+        vec![
+            ("level", sv("debug")),
+            ("remaining_ms", iv(1_000)),
+            ("remaining_ms", iv(2_000)),
+        ],
+        vec![
+            ("level", sv("debug")),
+            ("remaining_ms", iv(1_000)),
+            ("extra", iv(1)),
+        ],
+    ];
+    for (index, fields) in invalid.into_iter().enumerate() {
+        hub.frames.lock().unwrap().clear();
+        let shown = format!("{fields:?}");
+        let mut message = vec![("type", sv("LOG_DETAIL"))];
+        message.extend(fields);
+        hub.send(message).await;
+        hub.settled().await;
+        let refused = hub.frames.lock().unwrap().iter().any(|frame| {
+            frame["type"].as_str() == Some("ERROR")
+                && frame["code"].as_str() == Some("INVALID_MESSAGE")
+        });
+        assert!(refused, "taken: {shown}");
+        // Still recording, and at trace: the wish in force is the first one.
+        let channel = hub.terminal().await;
+        fixture
+            .detail_with(&shown, |line| {
+                line.message() == "terminal started" && line.is_about(&channel)
+            })
+            .await;
+        let taken = |lines: Vec<DetailLine>| {
+            let traces = lines.into_iter().filter(|line| line.level() == "TRACE");
+            traces.count()
+        };
+        assert_eq!(taken(fixture.detail()), 1 + index, "{shown}");
+        let mut other = Hub::on_daemon(&fixture, "hub-b").await;
+        other.wish("debug", 86_400_000).await;
+        other.leave().await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(taken(fixture.detail()), 2 + index, "{shown}");
+    }
+    fixture.end(daemon).await;
+}
+
+/// The usual log keeps its own level, and the detail does not follow it.
+#[tokio::test]
+async fn the_detail_and_the_usual_log_each_have_a_level() {
+    for level in ["warn", "error", "debug"] {
+        let fixture = StopFixture::new("detail-level");
+        let daemon = fixture.daemon_with(&["--log-level", level], None);
+        let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
+        hub.wish("debug", 60_000).await;
+        hub.terminal().await;
+        let line = fixture
+            .detail_with("the SPAWN", |line| line.kind() == "SPAWN")
+            .await;
+        assert_eq!(line.level(), "DEBUG");
+        assert_eq!(
+            fixture.usual().contains("\"DEBUG\""),
+            level == "debug",
+            "at {level}: {}",
+            fixture.usual()
+        );
+        fixture.end(daemon).await;
+    }
+}
+
+/// Every form a text takes in a log that lets it through: itself, and the bytes
+/// a message carries, as an array or as an object with numbers as keys.
+fn forms_of(marker: &str) -> [String; 4] {
+    let bytes = marker.as_bytes();
+    let array: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    let object: Vec<String> = bytes
+        .iter()
+        .enumerate()
+        .map(|(index, byte)| format!("\"{index}\":{byte}"))
+        .collect();
+    [
+        marker.to_owned(),
+        array.join(","),
+        array.join(", "),
+        object.join(","),
+    ]
+}
+
+#[tokio::test]
+async fn no_content_in_the_most_detailed_log() {
+    const STARTED: &str = "qzstartedqz";
+    const TYPED: &str = "qztypedqz";
+    const FAILED: &str = "qzfailedqz";
+    const PEER: &str = "qzpeerqz";
+    const FOLDER: &str = "qzfolderqz";
+    const SHELLS: &str = "qzshellsqz";
+
+    let fixture = StopFixture::new("detail-content");
+    // A shell the agent offers, from a folder with a marker in its name.
+    let offered = fixture.dir.join(SHELLS);
+    std::fs::create_dir(&offered).unwrap();
+    let mut command = fixture.agent("--daemon");
+    let offered_shell = if cfg!(windows) {
+        let system = std::env::var("SystemRoot").unwrap();
+        let shell = offered.join("powershell.exe");
+        std::fs::copy(format!(r"{system}\System32\cmd.exe"), &shell).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(offered.clone())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        );
+        command.env("PATH", path.unwrap());
+        shell
+    } else {
+        let shell = offered.join("sh");
+        std::fs::copy("/bin/sh", &shell).unwrap();
+        command.env("SHELL", &shell);
+        shell
+    };
+    let daemon = DaemonGuard(
+        command
+            .env("RUST_LOG", "trace")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::inherit())
+            .spawn()
+            .expect("spawn daemon"),
+    );
+    let mut watching = Hub::on_daemon(&fixture, "hub-a").await;
+    watching.wish("trace", 120_000).await;
+    // Its HELLO comes while the first one's wish is in force.
+    let mut hub = Hub::on_daemon(&fixture, "hub-b").await;
+    let hello = hub.frames.lock().unwrap()[0].to_string();
+    assert!(hello.contains(SHELLS), "{hello}");
+
+    let folder = fixture.dir.join(FOLDER);
+    std::fs::create_dir(&folder).unwrap();
+    let program = folder.join(if cfg!(windows) { "shell.exe" } else { "shell" });
+    if cfg!(windows) {
+        let system = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(format!(r"{system}\System32\cmd.exe"), &program).unwrap();
+    } else {
+        std::fs::copy("/bin/sh", &program).unwrap();
+    }
+    let directory = fixture.dir.join(STARTED);
+    std::fs::create_dir(&directory).unwrap();
+    // The title and the notification, as escape sequences a program prints.
+    let escapes = fixture.dir.join("escapes.txt");
+    std::fs::write(
+        &escapes,
+        format!("\x1b]2;{STARTED}\x07\x1b]9;{STARTED}\x07{TYPED}\r\n"),
+    )
+    .unwrap();
+    let channel = new_id();
+    let arguments = if cfg!(windows) {
+        vec![sv("/K"), sv("rem"), sv(STARTED)]
+    } else {
+        vec![sv("-i"), sv("-s"), sv(STARTED)]
+    };
+    hub.spawn(
+        &channel,
+        program.to_str().unwrap(),
+        vec![
+            ("args", rmpv::Value::Array(arguments)),
+            ("cwd", sv(directory.to_str().unwrap())),
+            ("env", msgmap(vec![(STARTED, sv(STARTED))])),
+        ],
+    )
+    .await;
+    hub.until("SPAWN_OK", |frame| {
+        frame["type"].as_str() == Some("SPAWN_OK")
+    })
+    .await;
+    if cfg!(windows) {
+        // `cmd` keeps no title a program printed once that program is over.
+        hub.line(&channel, &format!("title {STARTED}")).await;
+    }
+    let print = if cfg!(windows) { "type" } else { "cat" };
+    hub.line(&channel, &format!("{print} \"{}\"", escapes.display()))
+        .await;
+    let carries = |frame: &rmpv::Value, kind: &str, marker: &str| {
+        frame["type"].as_str() == Some(kind) && frame.to_string().contains(marker)
+    };
+    hub.until("the title", |frame| carries(frame, "TITLE_CHANGE", STARTED))
+        .await;
+    hub.until("the notification", |frame| {
+        carries(frame, "NOTIFICATION", STARTED)
+    })
+    .await;
+    hub.input(&channel, TYPED.as_bytes()).await;
+    hub.send(vec![
+        ("type", sv("PASTE")),
+        ("channel_id", sv(&channel)),
+        ("paste_id", iv(1)),
+        ("seq", iv(0)),
+        ("data", rmpv::Value::Binary(TYPED.as_bytes().to_vec())),
+        ("last", rmpv::Value::Boolean(true)),
+    ])
+    .await;
+    hub.prints(&channel, TYPED).await;
+    hub.until("PASTE_ACK", |frame| {
+        frame["type"].as_str() == Some("PASTE_ACK")
+    })
+    .await;
+
+    // An elevation secret, and a start that fails.
+    hub.spawn(
+        &new_id(),
+        test_shell().0,
+        vec![
+            ("elevated", rmpv::Value::Boolean(true)),
+            ("elevation_method", sv("custom")),
+            ("elevation_secret", sv(STARTED)),
+            (
+                "custom_command",
+                sv(&format!("no-such-command --password {STARTED}")),
+            ),
+        ],
+    )
+    .await;
+    hub.until("SPAWN_ERR", |frame| {
+        frame["type"].as_str() == Some("SPAWN_ERR")
+    })
+    .await;
+    hub.spawn(
+        &new_id(),
+        test_shell().0,
+        vec![(
+            "cwd",
+            sv(fixture.dir.join(FAILED).join("gone").to_str().unwrap()),
+        )],
+    )
+    .await;
+    // Each failed start says so in a LOG, which comes after its SPAWN_ERR.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while hub.types().iter().filter(|kind| *kind == "LOG").count() < 2 {
+        assert!(tokio::time::Instant::now() < deadline, "{:?}", hub.types());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Free text both ways: the agent's ERROR quotes the id it was given.
+    hub.send(vec![
+        ("type", sv("ERROR")),
+        ("code", sv(PEER)),
+        ("message", sv(PEER)),
+        ("channel_id", sv(PEER)),
+    ])
+    .await;
+    hub.input(PEER, b"k").await;
+    hub.until("an ERROR about it", |frame| carries(frame, "ERROR", PEER))
+        .await;
+    hub.off().await;
+    watching.off().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // A line for each of these messages, so that an absent one proves nothing.
+    let lines = fixture.detail();
+    let has = |message: &str, kind: &str| {
+        lines
+            .iter()
+            .any(|line| line.message() == message && line.kind() == kind)
+    };
+    for (message, kinds) in [
+        (
+            "message received",
+            &["AUTH", "SPAWN", "INPUT", "PASTE", "ERROR"][..],
+        ),
+        (
+            "message sent",
+            &[
+                "HELLO",
+                "SPAWN_OK",
+                "SPAWN_ERR",
+                "PASTE_ACK",
+                "ERROR",
+                "LOG",
+            ][..],
+        ),
+        (
+            "messages sent",
+            &["OUTPUT", "TITLE_CHANGE", "NOTIFICATION"][..],
+        ),
+    ] {
+        for kind in kinds {
+            assert!(has(message, kind), "no {kind}: {}", fixture.detail_text());
+        }
+    }
+    let shells = &lines.iter().find(|line| line.kind() == "HELLO").unwrap().0["fields"]["shells"];
+    let shell = offered_shell.file_name().unwrap().to_str().unwrap();
+    assert!(
+        shells.as_array().unwrap().contains(&shell.into()),
+        "{shells}"
+    );
+    let failed = lines
+        .iter()
+        .filter(|line| line.message() == "terminal not started");
+    let codes: Vec<&serde_json::Value> = failed.map(|line| &line.0["fields"]["code"]).collect();
+    assert_eq!(codes.len(), 2, "{codes:?}");
+
+    let detail = fixture.detail_text();
+    for marker in [STARTED, TYPED, FAILED, PEER, FOLDER, SHELLS] {
+        for form in forms_of(marker) {
+            assert!(!detail.contains(&form), "{form} in the detail");
+        }
+    }
+    let usual = fixture.usual();
+    assert!(usual.contains("SPAWN_OK"), "{usual}");
+    let failed = usual
+        .lines()
+        .find(|line| line.contains("SPAWN_ERR"))
+        .expect("the usual log says a start failed");
+    let failed: serde_json::Value = serde_json::from_str(failed).unwrap();
+    // Its code, without the system's text.
+    assert_eq!(
+        failed["fields"],
+        serde_json::json!({
+            "message": "SPAWN_ERR — PTY creation failed",
+            "program": "custom elevation command",
+            "code": "SHELL_NOT_FOUND",
+        })
+    );
+    for marker in [FAILED, FOLDER] {
+        for form in forms_of(marker) {
+            assert!(!usual.contains(&form), "{form} in the usual log");
+        }
+    }
+    hub.leave().await;
+    fixture.end(daemon).await;
+}

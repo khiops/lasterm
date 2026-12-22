@@ -7,6 +7,16 @@ heading, with a pointer to the section that replaced it. A section without one i
 
 ---
 
+## AGENT-LOG-DETAIL — a hub turns an agent's detailed logging on without restarting it (#1339, 2026-12-22)
+
+- **A message, not a launch option.** An agent holds terminals, and restarting one to change its log level ends them. LOG_DETAIL (PROTOCOL.md § 3.23) changes it while it runs.
+- **It ends by itself.** Each request says how long it holds, 24 hours at most, so an agent whose hub is gone stops. The hub that wants more says it again.
+- **Its own files, its own lines.** The usual log keeps its level, its files and their bound. The detail has 48 MB per folder, bounded in bytes over every agent writing there, since agents on stdio come and go. Its lines are built from what may be written rather than filtered from the usual ones, which carry the texts other programs send.
+- **Typing leaves no measure.** One line in 10 seconds per terminal, with no number: even a count per 10 seconds would tell how fast someone types.
+- **A terminal never waits for it.** Lines go through a bounded queue to a thread of their own; when it is full, or the disk refuses, they are lost and the usual log says so once.
+- **Not covered here.** The hub's side, which asks, and the switches in Settings.
+
+
 ## EXPLORER-OPEN-IN — File Explorer's "Open in lasterm" opens a local terminal (#1236, #1237)
 
 - **Where.** The installed x64 package registers "Open in lasterm" in Windows 11's compact menu for folders, folder backgrounds and, from Windows 11 22H2, fixed and removable drive roots. The drive verb uses its own COM class via `desktop10:ItemType`. Earlier Explorer versions retain the `desktop5` folder registrations. Both classes run in the package's STA COM surrogate. The title follows the Windows display language. An unavailable drive may still be offered and shows a refusal when clicked. The selected-drive action requires a selection, while a folder background uses the view's location. Mapped network and optical drive roots are excluded from the drive verb. Two packages of different identities installed side by side are unsupported because they register the same CLSIDs.

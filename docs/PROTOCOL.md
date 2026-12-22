@@ -41,7 +41,10 @@ All messages (hub↔agent and hub↔UI) use the same framing:
 No command decodes frames: the `decode` subcommand an earlier draft showed here was never built,
 and `lasterm --help` lists what exists (SPEC.md § 3.3). At `[logging] level = "debug"` the agent
 logs a one-line summary of each message a hub sends it: its type and a channel id's first
-characters, never the bytes it carries.
+characters, never the bytes it carries. It logs none for INPUT, PASTE and PASTE_CANCEL, at any
+level: a line per key would record when and how fast someone types.
+
+An agent that says `"log-detail"` can be asked for more while it runs, with LOG_DETAIL (§ 3.23).
 
 ## 2. Transport Layers
 
@@ -126,10 +129,12 @@ First message, sent immediately on start.
   version: 1,
   agent_version: "0.12.0",
   capabilities: ["multiplex", "resize", "snapshot", "launch-profiles", "env-modes", "cwd",
-                 "input-modes", "paste-stream", "files"],
+                 "input-modes", "paste-stream", "files", "log-detail"],
                             // a daemon adds "hub-identity"
   available_shells?: string[],  // the shells the agent found on its host
   default_shell?: string,       // the shell it starts when a SPAWN names none (below)
+  logs_dir?: string,            // the folder of its log files on its own machine (STORAGE.md § 12);
+                                // absent when it cannot tell it
   visual_hints?: {              // declared, never sent: no agent sends hints (SPEC.md § 4.4)
     badge?: { text: string, color: string },
     theme_overlay?: Record<string, string>
@@ -163,7 +168,7 @@ agent's default. A default profile the user set (`PUT /api/hosts/:id/profiles/:p
 replaced, and a profile the user hid is never marked (#800). The host's default profile is what a
 new terminal starts there, the local host's as an SSH host's (§ 4.4, #802).
 
-**Capabilities.** The hub logs the list, and gates on it `adapts_input`, which follows `"input-modes"` (§ 4.2), `streams_paste` and its PASTE relay, which follow `"paste-stream"` (§ 3.21, § 4.21), and how it reads the end of a STOP, which follows `"stop-accepted"` (§ 3.17): every agent it can meet has the others but `"hub-identity"` and `"stop-accepted"`, which only daemons say, and `"stop-accepted"` only daemons released with it. `"multiplex"` means agent supports multiple channels per process; `"snapshot"`, that it answers SNAPSHOT_REQ; `"resize"`, that it takes RESIZE. `"launch-profiles"` means an agent that takes SPAWN's elevation fields. `"env-modes"` means an agent that builds each terminal's environment itself from SPAWN's `env_mode`, `env_unset` and `login_shell` (§ 3.2), and answers ENV_QUERY (§ 3.18). `"cwd"` means an agent that sends CWD_CHANGE and answers CWD_QUERY (§ 3.20). `"files"` means an agent that answers FILES_LIST and FILES_STAT (§ 3.22): the hub lists and stats a host's files through it, and through its own ways only without it (§ 6, Host Files). `"input-modes"` means an agent that sends the terminal's input modes and alternate screen with each snapshot (§ 3.3) and writes paste markers and cursor keys in its program's form (§ 3.4); the hub tells the UI so with `adapts_input` (§ 4.2, § 4.4). `"paste-stream"` means an agent that takes a paste as PASTE chunks, acknowledges each once its terminal took it, and writes and closes its markers itself (§ 3.21); the hub tells the UI so with `streams_paste`. `"hub-identity"` means a daemon that serves several hubs at once, each owning its own channels, requires AUTH (§ 3.1b) and understands STOP (§ 3.17). `"stop-accepted"`, said by a daemon only, means it answers a STOP it takes with STOP_ACCEPTED before its connection ends (§ 3.17, #700): the hub reads a close after STOP as the stop only after it.
+**Capabilities.** The hub logs the list, and gates on it `adapts_input`, which follows `"input-modes"` (§ 4.2), `streams_paste` and its PASTE relay, which follow `"paste-stream"` (§ 3.21, § 4.21), and how it reads the end of a STOP, which follows `"stop-accepted"` (§ 3.17): every agent it can meet has the others but `"hub-identity"` and `"stop-accepted"`, which only daemons say, and `"stop-accepted"` only daemons released with it. `"multiplex"` means agent supports multiple channels per process; `"snapshot"`, that it answers SNAPSHOT_REQ; `"resize"`, that it takes RESIZE. `"launch-profiles"` means an agent that takes SPAWN's elevation fields. `"env-modes"` means an agent that builds each terminal's environment itself from SPAWN's `env_mode`, `env_unset` and `login_shell` (§ 3.2), and answers ENV_QUERY (§ 3.18). `"cwd"` means an agent that sends CWD_CHANGE and answers CWD_QUERY (§ 3.20). `"files"` means an agent that answers FILES_LIST and FILES_STAT (§ 3.22): the hub lists and stats a host's files through it, and through its own ways only without it (§ 6, Host Files). `"input-modes"` means an agent that sends the terminal's input modes and alternate screen with each snapshot (§ 3.3) and writes paste markers and cursor keys in its program's form (§ 3.4); the hub tells the UI so with `adapts_input` (§ 4.2, § 4.4). `"paste-stream"` means an agent that takes a paste as PASTE chunks, acknowledges each once its terminal took it, and writes and closes its markers itself (§ 3.21); the hub tells the UI so with `streams_paste`. `"hub-identity"` means a daemon that serves several hubs at once, each owning its own channels, requires AUTH (§ 3.1b) and understands STOP (§ 3.17). `"stop-accepted"`, said by a daemon only, means it answers a STOP it takes with STOP_ACCEPTED before its connection ends (§ 3.17, #700): the hub reads a close after STOP as the stop only after it. `"log-detail"` means an agent that takes LOG_DETAIL (§ 3.23); one that does not say it answers that message with an ERROR.
 
 ### 3.1b AUTH (Hub → Agent, daemon mode)
 
@@ -975,6 +980,29 @@ answer.
   runs to its end, and the hub ignores its frames.
 - **Logs.** A path, a name, an owner or a group is the user's: the agent logs a request by its type
   alone, and its answer by counts (frames, entries), at `debug`.
+
+### 3.23 LOG_DETAIL (Hub → Agent, `log-detail`)
+
+```typescript
+{ type: "LOG_DETAIL", level: "debug" | "trace", remaining_ms: number }
+{ type: "LOG_DETAIL", level: "off" }
+```
+
+Turns the agent's detailed logging on or off while it runs, its terminals untouched (#1339). What it
+then writes, and where, is in STORAGE.md § 12.2. No hub sends it yet.
+
+- **Values.** `remaining_ms` is a whole number from 1 to 86,400,000 (24 hours). Anything else, a
+  field this message does not have included, gets `ERROR { code: "INVALID_MESSAGE" }` and changes
+  nothing. A valid one has no answer. Before AUTH, a daemon refuses it as any other message
+  (§ 3.1b).
+- **A wish per hub.** The agent keeps the last one of each hub: the owner AUTH names, or, on stdio,
+  its only connection. It holds until that hub says `off`, or until `remaining_ms` have passed since
+  the agent took it, whether the hub is still connected or not. That time runs on while the computer
+  sleeps, and setting the clock does not move it. Wishes end with the process.
+- **The most detailed wish in force** decides the level the agent records at. Recording starts when
+  there was none, and ends when none is left.
+- **A replaced connection.** Only the connection in force for a hub changes its wish: a LOG_DETAIL
+  of one that a newer connection of the same hub replaced is dropped.
 
 ## 4. Message Types — Hub ↔ UI (WS)
 

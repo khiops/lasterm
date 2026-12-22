@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::detail::detail;
 use crate::framing::encode_frame;
 use crate::handler::{FrameSender, Outgoing};
 use crate::protocol::AgentToHub;
@@ -197,6 +198,12 @@ fn answer(request: Request, out: &mut Sender, dispatch: &tracing::Dispatch) {
         frames = out.sent.0,
         entries = out.sent.1,
         "file request answered"
+    );
+    detail!(
+        Debug,
+        "file request answered",
+        frames = out.sent.0,
+        entries = out.sent.1,
     );
 }
 
@@ -1079,7 +1086,7 @@ mod tests {
 
     /// Every frame answering `message`, up to its `done` or its FILES_ERR.
     async fn answer_of(message: HubToAgent) -> Vec<Value> {
-        let (frame_tx, mut frames) = mpsc::unbounded_channel();
+        let (frame_tx, mut frames) = FrameSender::channel(0);
         ask(message, frame_tx).await;
         let mut answer = Vec::new();
         loop {
@@ -1705,7 +1712,7 @@ mod tests {
             .acquire_many_owned(REQUESTS_AT_ONCE as u32)
             .await
             .unwrap();
-        let (frame_tx, mut frames) = mpsc::unbounded_channel();
+        let (frame_tx, mut frames) = FrameSender::channel(0);
         tokio::time::timeout(
             Duration::from_secs(1),
             ask(list(&folder.path(), false), frame_tx),
@@ -1729,7 +1736,7 @@ mod tests {
         for index in 0..5_000 {
             std::fs::write(folder.join(&format!("f{index:04}")), "").unwrap();
         }
-        let (frame_tx, mut frames) = mpsc::unbounded_channel();
+        let (frame_tx, mut frames) = FrameSender::channel(0);
         ask(list(&folder.path(), false), frame_tx).await;
         let first = next(&mut frames).await;
         let second = next(&mut frames).await;
@@ -1751,8 +1758,8 @@ mod tests {
             std::fs::write(folder.join("f"), "").unwrap();
         }
         let file = small[0].join("f").to_string_lossy().into_owned();
-        let (one_tx, mut one) = mpsc::unbounded_channel();
-        let (two_tx, mut two) = mpsc::unbounded_channel();
+        let (one_tx, mut one) = FrameSender::channel(0);
+        let (two_tx, mut two) = FrameSender::channel(0);
         ask(list(&small[0].path(), false), one_tx.clone()).await;
         ask(stat(&file), two_tx.clone()).await;
         ask(stat(&file), one_tx.clone()).await;
@@ -1792,7 +1799,7 @@ mod tests {
     #[tokio::test]
     async fn ends_a_listing_whose_read_fails_midway() {
         let _serial = SERIAL.lock().await;
-        let (frame_tx, mut frames) = mpsc::unbounded_channel();
+        let (frame_tx, mut frames) = FrameSender::channel(0);
         let handle = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
             let mut out = Sender::new(frame_tx, None, handle);

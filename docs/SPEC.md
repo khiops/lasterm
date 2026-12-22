@@ -589,7 +589,8 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   `requestPermission({ mode: "read" })` on every kept root before anything is awaited, never deciding
   from `queryPermission`, and waits for the answer at most 15 s; refused or unanswered, the row says
   "Drop the files again to finish" (a re-drop joins the upload). Granted, every file not placed is
-  read again and compared with its kept size and `lastModified`: one gone, or unreadable, is left out
+  read again and compared with the size and date the hub holds for it (the kept ones when the hub
+  gives no date): one gone, or unreadable, is left out
   and said; one that changed waits for "Send again from the start" or "Skip". Then one
   TRANSFER_RESUME for all of them names those files (`files`), and the hub reaches their hosts one
   at a time, asking a passphrase or a host key in this window; a question cancelled leaves the row

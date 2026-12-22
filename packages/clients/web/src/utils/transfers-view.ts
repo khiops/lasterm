@@ -56,7 +56,7 @@ export interface UploadItemView {
 	readonly existing?: TransferExisting | null | undefined;
 	/** A folder where a file goes, or the reverse: only Keep both or Skip. */
 	readonly typeClash?: boolean | undefined;
-	/** Its new file's last modification, for the conflict card. */
+	/** The last modification of the file sent, for the conflict card and for a resume. */
 	readonly mtime?: number | undefined;
 }
 

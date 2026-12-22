@@ -164,7 +164,10 @@ describe("reading the files again", () => {
 			keptItem(7, "photos/gone/deeper.jpg", 5),
 			keptItem(8, "notes.md", 3, 1),
 		];
-		const found = await findKeptFiles({ upload, items }, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+		const found = await findKeptFiles(
+			{ upload, items },
+			[1, 2, 3, 4, 5, 6, 7, 8, 9].map((itemId) => ({ itemId, size: 0 })),
+		);
 		expect(found.same.map((f) => f.itemId)).toEqual([1, 6, 8]);
 		expect(found.same.find((f) => f.itemId === 6)?.file.name).toBe("deep.jpg");
 		expect(found.changed).toEqual([
@@ -193,7 +196,11 @@ describe("reading the files again", () => {
 			savedAt: WHEN,
 			roots: [{ name: "d", kind: "directory", handle: folder("d", { "slow.bin": "pending" }) }],
 		};
-		const found = findKeptFiles({ upload, items: [keptItem(1, "d/slow.bin", 1)] }, [1], 5_000);
+		const found = findKeptFiles(
+			{ upload, items: [keptItem(1, "d/slow.bin", 1)] },
+			[{ itemId: 1, size: 1 }],
+			5_000,
+		);
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect((await found).unreadable).toEqual([1]);
 	});

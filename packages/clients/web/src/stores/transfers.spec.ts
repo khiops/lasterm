@@ -1356,6 +1356,49 @@ describe("resuming after a crash or a restart", () => {
 		expect(resumes()).toHaveLength(2);
 	});
 
+	it.each([
+		["goes on without asking when it is the version the hub is receiving", WHEN + 5_000, null],
+		["asks when it is the version first sent, of the same size", WHEN, "changed"],
+	])("after a changed file was sent again, a second resume %s", async (_, lastModified, phase) => {
+		const photos = photosHandle(
+			{
+				"b.jpg": keptFile("b.jpg", 10, lastModified),
+				"c.jpg": keptFile("c.jpg", 10),
+			},
+			async () => "granted",
+		);
+		// What was kept is the first version, of WHEN; the hub is receiving the next one.
+		keep(T1, photos.handle);
+		const body = described(T1);
+		hubHolds({
+			...body,
+			items: body.items.map((item) =>
+				item.item_id === 2 ? { ...item, mtime: WHEN + 5_000 } : item,
+			),
+		});
+		await started({ id: T1 });
+		transfers().resumeUploads([T1]);
+		await flush();
+		if (phase === null) {
+			expect(resumes()).toEqual([
+				expect.objectContaining({ type: "TRANSFER_RESUME", transferIds: [T1] }),
+			]);
+			expect(resumes()[0]).not.toHaveProperty("files");
+			return;
+		}
+		expect(resumes()).toEqual([]);
+		expect(transfers().interrupted[0]?.resume).toMatchObject({
+			phase,
+			files: [
+				{
+					itemId: 2,
+					was: { size: 10, lastModified: WHEN + 5_000 },
+					now: { size: 10, lastModified: WHEN },
+				},
+			],
+		});
+	});
+
 	it("does not start the first drop again once a resume sent a changed file anew", async () => {
 		await startPhotos();
 		const photos = photosHandle(

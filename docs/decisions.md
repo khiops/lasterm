@@ -334,7 +334,8 @@ NODE-SQLITE (#893).
   restored handle, which takes its user a moment, and the desktop answers at once (UPLOADS-DESKTOP).
   Past it, the row falls back to a drop, which joins the upload, rather than hanging.
 - **A file is checked before any byte moves, and a changed one is never sent silently.** A handle
-  follows the path, not the file, so its size and `lastModified` are compared with what was kept.
+  follows the path, not the file, so its size and `lastModified` are compared with the version
+  the hub is receiving, or with what was kept when the hub gives no date.
   A gone or unreadable file is left out and said. A changed one waits for "Send again from the
   start" or "Skip", and the upload's resume with it; the other uploads of a Resume all go on.
   Sending it again needs the hub to take its new size and time: `TRANSFER_RESUME` gained `files`,

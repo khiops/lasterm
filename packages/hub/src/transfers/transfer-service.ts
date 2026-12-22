@@ -50,7 +50,7 @@ import {
 	VerifyFailed,
 } from "../files/upload-backend.js";
 import type { TransferItemRecord, TransferRecord, TransfersDAL } from "../storage/transfers-dal.js";
-import { buildUploadTree, isWholeNumber, type TreeItem } from "./upload-tree.js";
+import { buildUploadTree, isWholeNumber, type TreeItem, treeSignature } from "./upload-tree.js";
 
 /**
  * How long the changes of an upload gather before they are said in one
@@ -235,7 +235,8 @@ interface Upload {
 	readonly verify: boolean;
 	/** The device that started it: an ended terminal's upload is its alone. */
 	readonly tokenId: string | null;
-	readonly signature: string;
+	/** Its tree as it is now: a file sent again as it changed changes it (`takeUp`). */
+	signature: string;
 	readonly items: Item[];
 	readonly order: number[];
 	/** Per folder (by id), and for the whole upload: its files' counts and bytes. */
@@ -275,8 +276,8 @@ interface Upload {
 	stale: boolean;
 	/** Whether meta.db has its rows. */
 	stored: boolean;
-	/** Its state and reason as meta.db last had them. */
-	recorded: { state: TransferUploadState; reason: string | null } | null;
+	/** Its state, reason and signature as meta.db last had them. */
+	recorded: { state: TransferUploadState; reason: string | null; signature: string } | null;
 	/** Its state and reason as TRANSFER_STATE last said them. */
 	said: { state: TransferUploadState; reason: string | null } | null;
 }
@@ -1063,6 +1064,7 @@ export class TransferService {
 				rel_path: item.relPath,
 				kind: item.kind,
 				size: item.kind === "file" ? item.size : null,
+				...(item.mtime !== null ? { mtime: item.mtime } : {}),
 				state: item.state,
 				...(item.kind === "file" ? { acked: item.acked } : {}),
 				...(item.outcome !== null ? { outcome: item.outcome } : {}),
@@ -2192,12 +2194,19 @@ export class TransferService {
 						item.persistedAcked = item.acked;
 						this.unsavedAcks.get(upload.id)?.delete(itemId);
 					}
-					const now = { state: this.uploadState(upload), reason: upload.reason };
+					const now = {
+						state: this.uploadState(upload),
+						reason: upload.reason,
+						signature: upload.signature,
+					};
+					if (upload.recorded?.signature !== now.signature) {
+						store.setSignature(upload.id, now.signature);
+					}
 					if (!sameState(upload.recorded, now)) {
 						store.setState(upload.id, now.state, now.reason, iso);
-						upload.recorded = now;
 						upload.changedAt = at;
 					}
+					upload.recorded = now;
 				}
 			});
 		} catch {
@@ -2236,7 +2245,7 @@ export class TransferService {
 			return;
 		}
 		upload.stored = true;
-		upload.recorded = { state, reason: null };
+		upload.recorded = { state, reason: null, signature: upload.signature };
 		for (const item of upload.items) item.persistedAcked = item.acked;
 	}
 
@@ -2389,6 +2398,7 @@ export class TransferService {
 		upload.recorded = {
 			state: record.state as TransferUploadState,
 			reason: record.reason,
+			signature: record.signature,
 		};
 		upload.said = { state: "interrupted", reason: upload.reason };
 		if (this.isSettled(upload)) {
@@ -2448,6 +2458,8 @@ export class TransferService {
 		try {
 			const backend = await this.backendOf(upload);
 			for (const file of files) this.changedFile(upload, backend, file);
+			// The same drop again joins it as it is now.
+			if (files.length > 0) upload.signature = treeSignature(upload.items);
 			const kept = upload.items.filter(
 				(item) =>
 					item.kind === "file" &&

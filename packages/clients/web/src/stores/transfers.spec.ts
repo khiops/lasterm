@@ -7,11 +7,13 @@
  */
 import type { ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createApp } from "vue";
 
 const mocks = vi.hoisted(() => ({ hubFetch: vi.fn() }));
 vi.mock("../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
+import UploadConfirm from "../components/files/UploadConfirm.vue";
 import type { IWsClient } from "../services/ws-client.js";
 import type { DesktopBridge } from "../utils/desktop-uploads.js";
 import type { HandleStore, KeptItem, KeptUpload } from "../utils/upload-handles.js";
@@ -588,6 +590,7 @@ describe("a re-drop after a reload", () => {
 							rel_path: "docs/a.txt",
 							kind: "file",
 							size: 3,
+							mtime: 1_700_000_000_000,
 							state: "interrupted",
 							acked: 1,
 						},
@@ -639,6 +642,7 @@ describe("a re-drop after a reload", () => {
 			rel_path,
 			kind: "file",
 			size: 3,
+			mtime: 1_700_000_000_000,
 			state: "interrupted",
 			acked: 1,
 		});
@@ -674,9 +678,108 @@ describe("a re-drop after a reload", () => {
 			rootFromDirectoryHandle(folder("notes", [["b.txt", 3]])),
 		]);
 		await flush();
-		expect(transfers().pending?.joins?.()).toBe("2 items");
+		expect(transfers().pendingJoins).toBe("2 items");
 		await useDisplayLanguageStore().choose("fr");
-		expect(transfers().pending?.joins?.()).toBe("2 éléments");
+		expect(transfers().pendingJoins).toBe("2 éléments");
+	});
+
+	/** An upload of `docs/a.txt` to /srv/kept, as the hub describes it to a window that reloaded. */
+	async function listed(upload: { state: string; mtime: number }): Promise<void> {
+		const totals = { files: 1, bytes: 3, acked: 1, states: { [upload.state]: 1 } };
+		mocks.hubFetch.mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					transfer_id: T1,
+					channel_id: C1,
+					host_id: HOST,
+					dir: "/srv/kept",
+					state: upload.state,
+					totals,
+					items: [
+						{ item_id: 0, rel_path: "docs", kind: "dir", size: null, state: "placed" },
+						{
+							item_id: 1,
+							rel_path: "docs/a.txt",
+							kind: "file",
+							size: 3,
+							mtime: upload.mtime,
+							state: upload.state === "running" ? "sending" : upload.state,
+							acked: 1,
+						},
+					],
+				}),
+			),
+		);
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			items: [],
+			folders: [],
+			totals,
+		});
+		await flush();
+		expect(transfers().uploads[0]).toMatchObject({ id: T1, dir: "/srv/kept" });
+	}
+
+	/** The card over the pane, for the same folder dropped on a terminal in /home/pi. */
+	async function droppedAgain(): Promise<{ says: () => string; choose: (dir: string) => void }> {
+		const root = document.createElement("div");
+		document.body.appendChild(root);
+		const app = createApp(UploadConfirm, { place: "pane", paneId: "p1" });
+		app.mount(root);
+		onTestFinished(() => {
+			app.unmount();
+			root.remove();
+		});
+		void transfers().begin(target({ confirm: true }), [
+			rootFromDirectoryHandle(folder("docs", [["a.txt", 3]])),
+		]);
+		await flush();
+		const press = (label: string) => {
+			const button = [...root.querySelectorAll("button")].find(
+				(each) => each.textContent?.trim() === label,
+			);
+			if (button === undefined) throw new Error(`no ${label} button`);
+			button.click();
+		};
+		return {
+			says: () => root.textContent ?? "",
+			choose: async (dir: string) => {
+				press("Choose folder…");
+				await flush();
+				const input = root.querySelector<HTMLInputElement>('input[type="text"]');
+				if (input === null) throw new Error("no folder to type");
+				input.value = dir;
+				input.dispatchEvent(new Event("input"));
+				press("Use this folder");
+				await flush();
+			},
+		};
+	}
+
+	const RESUMES = "This finishes the interrupted upload of docs/";
+
+	it("promises to finish the interrupted upload only while the drop goes to its folder", async () => {
+		await listed({ state: "interrupted", mtime: 1_700_000_000_000 });
+		const card = await droppedAgain();
+		expect(card.says()).toContain("› /srv/kept");
+		expect(card.says()).toContain(RESUMES);
+		await card.choose("/srv/other");
+		expect(card.says()).toContain("› /srv/other");
+		expect(card.says()).not.toContain(RESUMES);
+		await card.choose("/srv/kept");
+		expect(card.says()).toContain(RESUMES);
+	});
+
+	it.each([
+		["a file has another date, its size unchanged", "interrupted", 1_699_999_999_000],
+		["another window sends it", "running", 1_700_000_000_000],
+	])("goes to the terminal's folder, promising nothing, when %s", async (_, state, mtime) => {
+		await listed({ state, mtime });
+		const card = await droppedAgain();
+		expect(card.says()).toContain("› /home/pi");
+		expect(card.says()).not.toContain("interrupted upload");
 	});
 });
 

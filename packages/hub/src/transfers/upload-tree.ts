@@ -207,12 +207,15 @@ export function buildUploadTree(raw: unknown, style: PathStyle, dir: string): Up
 	const order = [...items]
 		.sort((a, b) => depth(a) - depth(b) || a.id - b.id)
 		.map((item) => item.id);
-	const signature = createHash("sha256")
-		.update(
-			JSON.stringify(
-				[...parsed].sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0)),
-			),
-		)
-		.digest("hex");
-	return { ok: true, items, order, files, bytes, signature };
+	return { ok: true, items, order, files, bytes, signature: treeSignature(parsed) };
+}
+
+/** What two uploads of the same tree share, in whatever order: paths, kinds, sizes and times. */
+export function treeSignature(
+	items: readonly Pick<TreeItem, "relPath" | "kind" | "size" | "mtime">[],
+): string {
+	const sorted = items
+		.map(({ relPath, kind, size, mtime }) => ({ relPath, kind, size, mtime }))
+		.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+	return createHash("sha256").update(JSON.stringify(sorted)).digest("hex");
 }

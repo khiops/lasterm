@@ -173,8 +173,24 @@ export interface PendingUpload {
 	error: StartRefusal | null;
 	/** The count takes long enough to show. */
 	slow: boolean;
-	/** The interrupted upload of the same tree it finishes, by its name; null for a new one. */
-	joins: (() => string) | null;
+}
+
+/** What tells one tree from another, of a drop or of an upload. */
+type TreeEntry = {
+	readonly relPath: string;
+	readonly kind: "file" | "dir";
+	readonly size?: number;
+	readonly mtime?: number | undefined;
+};
+
+/** A tree as text, the same whatever the order of its items. */
+function treeText(items: readonly TreeEntry[]): string {
+	return items
+		.map(({ relPath, kind, size, mtime }) =>
+			JSON.stringify(kind === "dir" ? [relPath, kind] : [relPath, kind, size ?? 0, mtime ?? null]),
+		)
+		.sort()
+		.join("\n");
 }
 
 /** What the window holds of an upload: the view, and how it is kept up. */
@@ -837,6 +853,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			relPath: String(raw.rel_path ?? ""),
 			kind: raw.kind === "dir" ? "dir" : "file",
 			size: typeof raw.size === "number" ? raw.size : 0,
+			mtime: typeof raw.mtime === "number" ? raw.mtime : undefined,
 			state: String(raw.state) as TransferItemState,
 			acked: typeof raw.acked === "number" ? raw.acked : 0,
 			outcome:
@@ -1405,33 +1422,40 @@ export const useTransfersStore = defineStore("transfers", () => {
 	}
 
 	/**
-	 * An upload of this tree to this host that no window sends now, with files still to place: one
-	 * this window lists after a reload, which a re-drop finishes. Compared by relative paths, kinds
-	 * and sizes; the hub compares the times too.
+	 * An upload of this tree to this host (and to `dir`, when given) that no window sends now, with
+	 * files still to place: one this window lists after a reload, which a re-drop finishes. Compared
+	 * as the hub does to join it (PROTOCOL.md § 4.19): relative paths, kinds, sizes and times.
 	 */
 	function interruptedLike(
 		hostId: string,
-		items: readonly { relPath: string; kind: "file" | "dir"; size?: number }[],
+		items: readonly TreeEntry[],
+		dir?: string,
 	): UploadRecord | undefined {
-		const signature = (list: readonly { relPath: string; kind: string; size?: number }[]) =>
-			list
-				.map(
-					(item) =>
-						`${item.relPath}\u0000${item.kind}\u0000${item.kind === "dir" ? 0 : (item.size ?? 0)}`,
-				)
-				.sort()
-				.join("\u0001");
-		const wanted = signature(items);
-		return records.value.find(
-			(record) =>
-				!record.sender &&
-				record.hostId === hostId &&
-				record.items.some(
+		let wanted: string | null = null;
+		return records.value.find((record) => {
+			if (
+				record.state !== "interrupted" ||
+				record.sender ||
+				record.hostId !== hostId ||
+				(dir !== undefined && record.dir !== dir) ||
+				record.items.length !== items.length ||
+				!record.items.some(
 					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
-				) &&
-				signature(record.items) === wanted,
-		);
+				)
+			) {
+				return false;
+			}
+			wanted ??= treeText(items);
+			return treeText(record.items) === wanted;
+		});
 	}
+
+	/** The interrupted upload the pending one finishes where it goes now, by its name; null for a new one. */
+	const pendingJoins = computed<string | null>(() => {
+		const p = pending.value;
+		if (p === null || p.walk === null) return null;
+		return interruptedLike(p.target.hostId, p.walk.items, p.target.dir)?.label ?? null;
+	});
 
 	/**
 	 * Upload what was dropped or picked to `target`: counted first, with Cancel; then confirmed,
@@ -1454,7 +1478,6 @@ export const useTransfersStore = defineStore("transfers", () => {
 			problems: [],
 			error: null,
 			slow: false,
-			joins: null,
 		};
 		const slowTimer = setTimeout(() => {
 			if (pending.value?.id === id) pending.value.slow = true;
@@ -1476,7 +1499,6 @@ export const useTransfersStore = defineStore("transfers", () => {
 		const kept = interruptedLike(target.hostId, walk.items);
 		if (kept !== undefined) {
 			current.target = { ...current.target, dir: kept.dir, origin: "folder" };
-			current.joins = () => kept.label;
 		}
 		current.problems =
 			hostOsOf(target.hostId) === "windows"
@@ -1868,6 +1890,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		begin,
 		cancelPending,
 		confirmPending,
+		pendingJoins,
 		retargetPending,
 		retry,
 		cancel,

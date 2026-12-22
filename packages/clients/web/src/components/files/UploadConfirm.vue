@@ -27,8 +27,8 @@
 		</template>
 		<template v-else>
 			<p class="files-card__text">{{ summary }}</p>
-			<p v-if="p.joins !== null" class="files-card__text">
-				{{ t(copy.resume, { upload: p.joins() }) }}
+			<p v-if="transfers.pendingJoins !== null" class="files-card__text">
+				{{ t(copy.resume, { upload: transfers.pendingJoins }) }}
 			</p>
 			<p v-if="limit !== null" class="files-card__text upload-confirm__warn" role="alert">{{ limit }}</p>
 			<p v-if="transfers.pendingError !== null" class="files-card__text upload-confirm__warn" role="alert">{{ transfers.pendingError }}</p>

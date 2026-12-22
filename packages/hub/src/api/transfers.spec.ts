@@ -356,6 +356,7 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			expect.objectContaining({
 				item_id: 1,
 				rel_path: "sub/data.bin",
+				mtime: 1_700_000_000_000,
 				state: "placed",
 				acked: data.length,
 				verification: "size",

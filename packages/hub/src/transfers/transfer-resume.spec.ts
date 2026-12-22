@@ -548,6 +548,40 @@ describe("what the resuming window found of its files (#837)", () => {
 		expect(skipped).toEqual({ state: "skipped", reason: "no longer on the device that sent it" });
 	});
 
+	it("is joined by a drop of its files as they are now, after a hub restart too, and not as they were", async () => {
+		const kind = LOCAL_BACKEND;
+		const h = await hostOf(kind);
+		const dbs = openTestDatabases();
+		cleanups.push(() => dbs.close());
+		addHost(dbs, kind);
+		const before = keptOn(h, kind, dbs);
+		const transferId = await leftUpload(before, h);
+		const now = content("changed", 150_000);
+		await before.service.resume(AGAIN, {
+			type: "TRANSFER_RESUME",
+			transferIds: [transferId],
+			files: [
+				{ transferId, itemId: 0, action: "restart", size: now.length, mtime: MTIME + 60_000 },
+			],
+		});
+		await waitState(before, transferId, "x.bin", "sending");
+		before.service.clientGone(AGAIN.clientId);
+		await waitState(before, transferId, "x.bin", "interrupted");
+		await before.service.shutdown();
+
+		const after = keptOn(h, kind, dbs);
+		after.service.restore();
+		expect(after.service.describe(transferId)?.items).toMatchObject([
+			{ rel_path: "x.bin", size: 150_000, mtime: MTIME + 60_000 },
+		]);
+		const old = await startUpload(after, h.dir, [file("x.bin", content("x", 200_000))]);
+		expect(old.accepted).toMatchObject({ joined: false });
+		const same = await startUpload(after, h.dir, [
+			{ ...file("x.bin", now), mtime: MTIME + 60_000 },
+		]);
+		expect(same).toMatchObject({ transferId, accepted: { joined: true } });
+	});
+
 	it("refuses files that are not as the protocol says, and resumes nothing", async () => {
 		const kind = LOCAL_BACKEND;
 		const h = await hostOf(kind);

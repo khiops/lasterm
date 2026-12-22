@@ -50,7 +50,7 @@ import {
 	VerifyFailed,
 } from "../files/upload-backend.js";
 import type { TransferItemRecord, TransferRecord, TransfersDAL } from "../storage/transfers-dal.js";
-import { buildUploadTree, isWholeNumber, type TreeItem } from "./upload-tree.js";
+import { buildUploadTree, isWholeNumber, type TreeItem, treeSignature } from "./upload-tree.js";
 
 /**
  * How long the changes of an upload gather before they are said in one
@@ -235,7 +235,8 @@ interface Upload {
 	readonly verify: boolean;
 	/** The device that started it: an ended terminal's upload is its alone. */
 	readonly tokenId: string | null;
-	readonly signature: string;
+	/** Its tree as it is now: a file sent again as it changed changes it (`takeUp`). */
+	signature: string;
 	readonly items: Item[];
 	readonly order: number[];
 	/** Per folder (by id), and for the whole upload: its files' counts and bytes. */
@@ -551,7 +552,7 @@ export class TransferService {
 				return refuse(tree.code, tree.message, tree.names ? { names: tree.names } : {});
 			}
 
-			const kept = this.joinable(hostId, dir, tree.signature);
+			const kept = this.joinable(hostId, dir, tree.signature, requester.tokenId);
 			if (kept !== null) {
 				backend.release();
 				backend = null;
@@ -1341,21 +1342,61 @@ export class TransferService {
 	}
 
 	/** An upload of the same tree to the same folder that no window sends any more. */
-	private joinable(hostId: string, dir: string, signature: string): Upload | null {
-		for (const upload of this.uploads.values()) {
-			if (
+	private joinable(
+		hostId: string,
+		dir: string,
+		signature: string,
+		tokenId: string | null,
+	): Upload | null {
+		return (
+			this.leftUploads(hostId, signature, tokenId).find((upload) => upload.dir === dir) ?? null
+		);
+	}
+
+	/** The uploads of a tree to a host that this device's windows left with files still to send. */
+	private leftUploads(hostId: string, signature: string, tokenId: string | null): Upload[] {
+		return [...this.uploads.values()].filter(
+			(upload) =>
 				upload.source === null &&
 				upload.hostId === hostId &&
-				upload.dir === dir &&
+				// Its bytes are taken from its own device alone (`receive`).
+				upload.tokenId === tokenId &&
 				upload.signature === signature &&
 				upload.items.some(
 					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
-				)
-			) {
-				return upload;
-			}
+				),
+		);
+	}
+
+	/**
+	 * What a drop would go on with, before it starts: the upload a TRANSFER_START of `items` to
+	 * `dir` joins (`here`), or else an interrupted one of the same tree to another folder of the
+	 * terminal's host. Nothing changes.
+	 */
+	wouldJoin(
+		tokenId: string | null,
+		channelId: string,
+		dir: string,
+		items: unknown,
+	): { transferId: string; dir: string; here: boolean } | null {
+		let hostId: string;
+		try {
+			hostId = this.deps.files.channelHost(channelId).hostId;
+		} catch (error) {
+			if (error instanceof ChannelNotFound) return null;
+			throw error;
 		}
-		return null;
+		// Only its signature is read, which no host's rules on names change.
+		const tree = buildUploadTree(items, "posix", "/");
+		if (!tree.ok) return null;
+		const left = this.leftUploads(hostId, tree.signature, tokenId);
+		const here = left.find((upload) => {
+			const asked = normaliseHostPath(dir, upload.style);
+			return asked.ok && asked.path === upload.dir;
+		});
+		const found = here ?? left.find((upload) => this.uploadState(upload) === "interrupted");
+		if (found === undefined) return null;
+		return { transferId: found.id, dir: found.dir, here: found === here };
 	}
 
 	/**
@@ -2372,7 +2413,8 @@ export class TransferService {
 					: "ask",
 				verify: record.verify,
 				tokenId: record.tokenId,
-				signature: record.signature,
+				// Of its rows as they are: a file sent again as it changed changed them since the drop.
+				signature: treeSignature(items),
 				order,
 				createdAt: record.createdAt,
 			},
@@ -2448,6 +2490,10 @@ export class TransferService {
 		try {
 			const backend = await this.backendOf(upload);
 			for (const file of files) this.changedFile(upload, backend, file);
+			// The same drop again joins it as it is now.
+			if (files.some((file) => file.action === "restart")) {
+				upload.signature = treeSignature(upload.items);
+			}
 			const kept = upload.items.filter(
 				(item) =>
 					item.kind === "file" &&

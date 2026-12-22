@@ -570,7 +570,9 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   8 s apart), then the file is cancelled at the hub, so that it holds no place, and a Retry sends it
   again. The loop waits on the hub's answers, not on timers, so a hidden window keeps uploading. A
   window whose connection came back starts the same tree again, which joins what it was sending; a
-  re-drop after a reload joins the same way (PROTOCOL.md § 4.19). A window learns of an upload it does
+  re-drop after a reload joins the same way (PROTOCOL.md § 4.19): the window asks the hub which upload
+  the drop goes on with (`POST /api/transfers/would-join`), takes its folder, and says so in the card
+  as long as the drop goes there. A window learns of an upload it does
   not send from its messages and from `GET /api/transfers?channel_id=` for each terminal it comes to
   show, and reads it whole (`GET /api/transfers/:id`).
 - **Keeping handles** (`utils/upload-handles.ts`). The File System Access handles of a drop or a pick

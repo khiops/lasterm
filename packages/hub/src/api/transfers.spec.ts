@@ -266,8 +266,18 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 		expect((await wouldJoin(h, drop)).json()).toEqual({
 			upload: { transfer_id: transferId, dir: h.dest, here: true },
 		});
-		const other = { ...drop, items: [{ rel_path: "big.bin", kind: "file", size: 1 }] };
-		expect((await wouldJoin(h, other)).json()).toEqual({ upload: null });
+		// Dropped elsewhere: that upload, in its own folder.
+		const elsewhere = { ...drop, dir: `${h.dest}/elsewhere` };
+		expect((await wouldJoin(h, elsewhere)).json()).toEqual({
+			upload: { transfer_id: transferId, dir: h.dest, here: false },
+		});
+		for (const other of [
+			{ rel_path: "big.bin", kind: "file", size: 1 },
+			{ rel_path: "big.bin", kind: "file", size: data.length, mtime: 1_700_000_000_000 },
+			{ rel_path: "other.bin", kind: "file", size: data.length },
+		]) {
+			expect((await wouldJoin(h, { ...drop, items: [other] })).json()).toEqual({ upload: null });
+		}
 		for (const wrong of [
 			{ ...drop, channel_id: "x" },
 			{ ...drop, dir: "" },

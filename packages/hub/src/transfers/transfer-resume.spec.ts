@@ -606,6 +606,11 @@ describe("what the resuming window found of its files (#837)", () => {
 				s.service.shutdown();
 				continue;
 			}
+			// Its drop of the same files to the same folder is an upload of its own.
+			const theirs = await startUpload(s, h.dir, tree, "ask", READER);
+			expect(theirs.accepted).toMatchObject({ joined: false });
+			await waitState(s, theirs.transferId, "d/x.bin", "sending");
+			await s.service.receive(READER, theirs.transferId, 0, 0, now.subarray(0, 50_000));
 			const same = await startUpload(s, h.dir, tree, "ask", AGAIN);
 			expect(same).toMatchObject({ transferId, accepted: { joined: true } });
 			await sendFile(s, transferId, "d/x.bin", now, 64 * 1024, AGAIN);

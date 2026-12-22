@@ -760,7 +760,50 @@ describe("a re-drop after a reload", () => {
 			state: "running",
 		});
 		await flush();
+		expect(card.says()).toContain("› /srv/kept/");
 		expect(card.says()).not.toContain(RESUMES);
+	});
+
+	it("promises nothing any more once the hub refused the start", async () => {
+		await listed(kept);
+		const card = await droppedAgain();
+		await card.press("Upload");
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId: started().requestId,
+			code: "NOT_A_DIRECTORY",
+			message: "The destination is not a folder",
+		});
+		await flush();
+		expect(card.says()).toContain("The destination is not a folder");
+		expect(card.says()).not.toContain(RESUMES);
+	});
+
+	it("promises nothing any more once another window placed every file", async () => {
+		await listed(kept);
+		const card = await droppedAgain();
+		expect(card.says()).toContain(RESUMES);
+		const totals = { files: 1, bytes: 3, acked: 3, states: { placed: 1 } };
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			items: [{ itemId: 1, state: "placed", acked: 3 }],
+			folders: [],
+			totals,
+		});
+		await flush();
+		expect(card.says()).toContain("› /srv/kept");
+		expect(card.says()).not.toContain(RESUMES);
+	});
+
+	it("stays usable where it was dropped when the hub cannot be asked", async () => {
+		await listed(() => {
+			throw new Error("no answer");
+		});
+		const card = await droppedAgain();
+		await card.press("Upload");
+		expect(started().dir).toBe("/home/pi");
 	});
 
 	it("goes to the terminal's folder, promising nothing, when the hub would join no upload", async () => {
@@ -782,6 +825,28 @@ describe("a re-drop after a reload", () => {
 			]),
 		]);
 		expect(asked[0]?.items.map((item) => item.rel_path)).toEqual(["docs", "docs/a.txt"]);
+	});
+
+	it("stays in the terminal's folder when, in the other one, Windows would take another tree", async () => {
+		useHostsStore().hosts = [{ id: HOST, label: "AD", os: "windows" } as never];
+		const long = `C:\\${"d".repeat(200)}`;
+		const name = `${"n".repeat(80)}.txt`;
+		// Too long under the terminal's folder only: the tree is a.txt there, both files in C:\kept.
+		await listed(({ dir, items }) =>
+			items.length === 2 ? { transfer_id: T1, dir: "C:\\kept", here: dir === "C:\\kept" } : null,
+		);
+		void transfers().begin(target({ dir: long, confirm: true }), [
+			rootFromDirectoryHandle(
+				folder("docs", [
+					["a.txt", 3],
+					[name, 3],
+				]),
+			),
+		]);
+		await flush();
+		expect(transfers().pending?.target.dir).toBe(long);
+		expect(transfers().pending?.problems.map((each) => each.relPath)).toEqual([`docs/${name}`]);
+		expect(transfers().pendingJoins).toBeNull();
 	});
 });
 
@@ -1276,6 +1341,54 @@ describe("resuming after a crash or a restart", () => {
 		transfers().resumeUploads([T1]);
 		await flush();
 		expect(resumes()).toHaveLength(2);
+	});
+
+	it("does not start the first drop again once a resume sent a changed file anew", async () => {
+		await startPhotos();
+		const photos = photosHandle(
+			{
+				"a.jpg": keptFile("a.jpg", 10),
+				"b.jpg": keptFile("b.jpg", 12, WHEN + 5_000),
+				"c.jpg": keptFile("c.jpg", 10),
+			},
+			async () => "granted",
+		);
+		keep(T1, photos.handle);
+		hubHolds(described(T1));
+		socket.drop();
+		transfers().rejoin();
+		await flush();
+		const starts = () => socket.sent.filter((msg) => msg.type === "TRANSFER_START");
+		const again = starts()[1];
+		if (again?.type !== "TRANSFER_START") throw new Error("no rejoin");
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId: again.requestId,
+			code: "HOST_NOT_CONNECTED",
+			message: "This terminal's host could not be connected",
+		});
+		await flush();
+		transfers().resumeUploads([T1]);
+		await flush();
+		transfers().answerChanged(T1, 2, "restart");
+		expect(resumes()).toHaveLength(1);
+		socket.hear({ type: "TRANSFER_STATE", transferId: T1, channelId: C1, state: "running" });
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			items: [{ itemId: 2, state: "sending", acked: 0 }],
+			folders: [],
+			totals: { files: 3, bytes: 32, acked: 10, states: { placed: 1, sending: 1, queued: 1 } },
+		});
+		await flush();
+		expect(transfers().uploads[0]).toMatchObject({ id: T1, state: "running", sender: true });
+		socket.drop();
+		transfers().rejoin();
+		await flush();
+		// It waits for a click: the tree first dropped is no longer the upload's.
+		expect(starts()).toHaveLength(2);
+		expect(transfers().interrupted[0]).toMatchObject({ id: T1, sender: false });
 	});
 
 	it("lets go of handles the hub no longer lists once they are 7 days old, and of no other", async () => {

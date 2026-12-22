@@ -1302,6 +1302,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 					mtime: lastModified,
 				});
 				reading.set(changed.itemId, { root: 0, pathInRoot: "", file: changed.file });
+				// The tree dropped is no longer the upload's: a lost connection leaves it to a resume.
+				plans.delete(transferId);
 				setItem(record, changed.itemId, { size, acked: 0, mtime: lastModified });
 			}
 			sources.set(transferId, reading);
@@ -1412,6 +1414,13 @@ export const useTransfersStore = defineStore("transfers", () => {
 		);
 	}
 
+	/** Whether an upload has files still to send. */
+	function filesLeft(record: UploadRecord): boolean {
+		return record.items.some(
+			(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
+		);
+	}
+
 	/**
 	 * The upload a drop goes on with, as the hub says it (PROTOCOL.md § 6): the one its start would
 	 * join, or an interrupted one of the same tree to another folder. Asked only when this window
@@ -1421,12 +1430,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		p: PendingUpload,
 	): Promise<{ transferId: string; dir: string; here: boolean } | null> {
 		const left = records.value.some(
-			(record) =>
-				!record.sender &&
-				record.hostId === p.target.hostId &&
-				record.items.some(
-					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
-				),
+			(record) => !record.sender && record.hostId === p.target.hostId && filesLeft(record),
 		);
 		if (!left) return null;
 		try {
@@ -1456,11 +1460,16 @@ export const useTransfersStore = defineStore("transfers", () => {
 		}
 	}
 
-	/** The upload the pending one goes on with, by its name; null for a new one. */
+	/**
+	 * The upload the pending one goes on with, by its name; null for a new one, for one that another
+	 * window took up or finished meanwhile, and once the start was refused.
+	 */
 	const pendingJoins = computed<string | null>(() => {
-		const joins = pending.value?.joins ?? null;
-		const record = joins === null ? undefined : recordOf(joins);
-		return record === undefined || record.state === "running" ? null : record.label;
+		const p = pending.value;
+		if (p === null || p.joins === null || p.error !== null) return null;
+		const record = recordOf(p.joins);
+		if (record === undefined || record.state === "running" || !filesLeft(record)) return null;
+		return record.label;
 	});
 
 	/**
@@ -1508,15 +1517,24 @@ export const useTransfersStore = defineStore("transfers", () => {
 		current.problems = nameProblems();
 		// The same tree as an upload no window sends any more (a reload lost its files): it goes to
 		// that upload's folder, which the hub then joins (PROTOCOL.md § 4.19).
-		const kept = await wouldJoin(current);
+		let kept = await wouldJoin(current);
 		if (pending.value?.id !== id) return;
-		if (kept !== null) {
-			if (!kept.here) {
-				current.target = { ...current.target, dir: kept.dir, origin: "folder" };
-				current.problems = nameProblems();
+		if (kept !== null && !kept.here) {
+			const { target: dropped, problems } = current;
+			current.target = { ...dropped, dir: kept.dir, origin: "folder" };
+			current.problems = nameProblems();
+			// A shorter or longer folder leaves other names out: another tree, asked about again.
+			if (current.problems.length !== problems.length) {
+				kept = await wouldJoin(current);
+				if (pending.value?.id !== id) return;
+				if (!kept?.here) {
+					kept = null;
+					current.target = dropped;
+					current.problems = problems;
+				}
 			}
-			current.joins = kept.transferId;
 		}
+		current.joins = kept?.transferId ?? null;
 		current.phase = "ready";
 		if (!pendingShown.value) await confirmPending();
 	}

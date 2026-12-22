@@ -1,10 +1,15 @@
-import { ErrorCode, isValidUlid, TRANSFER_CHUNK_MAX_BYTES } from "@lasterm/shared";
+import {
+	ErrorCode,
+	isValidUlid,
+	TRANSFER_CHUNK_MAX_BYTES,
+	TRANSFER_MAX_ITEMS,
+} from "@lasterm/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { TransferRequestError, type TransferService } from "../transfers/transfer-service.js";
 import { CLIENT_ID_HEADER } from "./files.js";
 
-/** Room for the largest tree an upload can hold (`TRANSFER_MAX_ITEMS`), with ordinary paths. */
-const WOULD_JOIN_MAX_BYTES = 64 * 1024 * 1024;
+/** Room, as JSON, for any TRANSFER_START the WebSocket takes (100 MiB a message). */
+const WOULD_JOIN_MAX_BYTES = 128 * 1024 * 1024;
 
 export interface TransferRouteDeps {
 	readonly transfers: Pick<TransferService, "receive" | "listFor" | "describe" | "wouldJoin">;
@@ -165,8 +170,13 @@ export function registerTransferRoutes(server: FastifyInstance, deps: TransferRo
 					"dir must be an absolute path of at most 4096 characters",
 				);
 			}
-			if (!Array.isArray(items)) {
-				return refuse(reply, 400, "VALIDATION_ERROR", "items must be a list");
+			if (!Array.isArray(items) || items.length > TRANSFER_MAX_ITEMS) {
+				return refuse(
+					reply,
+					400,
+					"VALIDATION_ERROR",
+					`items must be a list of at most ${TRANSFER_MAX_ITEMS}`,
+				);
 			}
 			const found = deps.transfers.wouldJoin(
 				request.authTokenId,

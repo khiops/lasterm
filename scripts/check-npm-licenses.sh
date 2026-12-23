@@ -28,7 +28,7 @@ ALLOWED=(
 
 # stderr is left untouched so pnpm warnings/errors land in the CI log without
 # polluting the captured JSON.
-json=$(pnpm licenses list --prod --json) || {
+json=$(pnpm -r licenses list --prod --json) || {
 	echo "pnpm licenses list failed" >&2
 	exit 1
 }

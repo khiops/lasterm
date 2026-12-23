@@ -39,7 +39,7 @@ updates:
         patterns: ["*"]
 
   # No npm entry. Dependabot's npm updater supports pnpm up to v10
-  # (dependabot-core#14794, open), and package.json pins pnpm@12.4.1 — pnpm 11
+  # (dependabot-core#14794, open), and package.json pins pnpm@12.10.0 — pnpm 11
   # and later are what read the settings and `allowBuilds` policy in
   # pnpm-workspace.yaml, so downgrading to suit the updater is not on the table.
   # A weekly npm entry here would promise updates it cannot produce, and the two

@@ -888,6 +888,8 @@ nothing. What goes into a log, and what never does, is in CLAUDE.md (Logging) an
 | `hub.log` (the desktop's application data directory) | What the desktop's hub printed | Moves to `hub.log.old` at 10 MB |
 | `logs/channels/` | Nothing: a hub started through `main.ts` makes the directory, and no hub writes a channel log into it (SPEC.md § 7) | — |
 | `logs/agent-daemon.YYYY-MM-DD.jsonl` | An agent daemon, one file per UTC day it logs something | The `[logging] agent_files_kept` most recent files are kept (7 by default, `0` keeps all); older ones are deleted (below) |
+| `logs/agent-detail.<UTC time>.<pid>.<number>.jsonl` | An agent, daemon or stdio, while a hub asks it for detailed logging | 48,000,000 bytes over all the agents that write in the folder; the oldest finished file goes first (§ 12.2) |
+| `logs/agent-detail.lock` | Nothing: agents take turns through it to make room (§ 12.2) | Empty |
 | `agent-daemon.log` | What an agent daemon printed outside its log: a refused start, a panic, `systemd-run`'s complaint on a remote host | Not bounded. Every launch appends to it |
 
 On a remote host the agent daemon's files are under that host's state directory
@@ -909,3 +911,35 @@ fast as it runs.
   deletion) is said in a warning in the log, and tried again on the next of those occasions.
 - **Never renamed.** Nothing moves a file aside: a rename that is refused would leave the daemon
   appending to a full file, which is the growth this replaced.
+
+### 12.2 An agent's detailed logging (#1339)
+
+While a hub asks for it (LOG_DETAIL, PROTOCOL.md § 3.23), an agent also writes what it does to files
+of its own, `logs/agent-detail.20261222T132754713Z.4711.1.jsonl`: JSON Lines whatever `--format`
+says, each `{ timestamp, level, fields: { message, … } }`. Its usual log keeps its files and level.
+
+**What is in them.** The messages both ways by type, ids, sizes, counts, durations, versions, error
+codes, and the steps of a connection. SECURITY.md § 7.2 says what never is.
+
+- **Counted, not listed:** OUTPUT, HEARTBEAT, SNAPSHOT_REQ and SNAPSHOT_RES, RESIZE, BELL,
+  TITLE_CHANGE, PROCESS_TITLE, NOTIFICATION and CWD_CHANGE, per terminal and type (HEARTBEAT and
+  its answer per connection): at most one line per 10 seconds, with how many, and for OUTPUT how
+  many bytes the terminal printed. A terminal that ends, a connection that closes and the end of
+  recording write the counts under way.
+- **Typing** (INPUT, the PASTE messages, input refused): one line, then none for that terminal and
+  type for 10 seconds, with no number, size or sequence.
+- A count says what the agent read from its connection, or gave to it, while it recorded, not what
+  arrived at the other end.
+  What a terminal prints while its hub is away counts when it is handed to the next connection.
+
+**Their room.** 48,000,000 bytes in a folder, whatever the number of agents.
+
+- A file holds at most 1,000,000 bytes, and its whole size is counted while its agent writes it.
+- To make room, the oldest file goes first, by the time in its name. A new file's time is later than
+  the latest one there, so that a clock set back does not make it the oldest.
+- Only a regular file with exactly such a name, that no agent is writing any more, is deleted.
+- Agents that share a folder make room one at a time, through `agent-detail.lock`.
+- A disk that refuses both a line and the removal of its part written leaves that part as the end of
+  the file.
+- When there is no room, or a file cannot be written, the new lines are lost, and the usual log says
+  so once: a terminal never waits for them.

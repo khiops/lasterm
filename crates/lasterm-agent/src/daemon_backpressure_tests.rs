@@ -440,7 +440,7 @@ async fn last_number_on_screen(daemon: &DaemonShared, channel_id: &str) -> usize
     let Some(reader) = daemon.cmd_senders.lock().await.get(channel_id).cloned() else {
         return LINES;
     };
-    let (to, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let (to, mut replies) = crate::handler::FrameSender::channel(0);
     let (taken, _taken) = oneshot::channel();
     reader
         .send(ChannelCommand::Snapshot(SnapshotRequest {

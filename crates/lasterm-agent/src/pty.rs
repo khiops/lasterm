@@ -7,6 +7,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::batch::Voice;
+use crate::detail::{self, detail, id};
 use crate::input::{wake_record_for, InputQueue, INPUT_QUEUE_BYTES};
 use crate::input_modes::InputModeCell;
 use crate::owner::OwnerId;
@@ -971,31 +972,69 @@ pub(crate) fn log_teardown_outcome(outcome: TeardownOutcome, site: &'static str)
             pid,
             status,
         } => {
-            tracing::info!(%site, %channel_id, pid, ?status, "terminal workload exited after tree teardown")
+            tracing::info!(%site, %channel_id, pid, ?status, "terminal workload exited after tree teardown");
+            detail!(
+                Info,
+                "terminal workload exited after tree teardown",
+                site = site,
+                channel_id = id(&channel_id),
+                pid = pid,
+            );
         }
         TeardownOutcome::SignalledButUnconfirmed {
             channel_id,
             pid,
             reason: UnconfirmedTeardown::WaitFailed(error),
         } => {
-            tracing::warn!(%site, %channel_id, pid, %error, "terminal workload was signalled but its exit was not confirmed")
+            tracing::warn!(%site, %channel_id, pid, %error, "terminal workload was signalled but its exit was not confirmed");
+            detail!(
+                Warn,
+                "terminal workload was signalled but its exit was not confirmed",
+                site = site,
+                channel_id = id(&channel_id),
+                pid = pid,
+                error = detail::kind(&error),
+            );
         }
         TeardownOutcome::SignalledButUnconfirmed {
             channel_id,
             pid,
             reason: UnconfirmedTeardown::TimedOut { timeout },
         } => {
-            tracing::warn!(%site, %channel_id, pid, ?timeout, "terminal workload was signalled but its exit was not confirmed before the timeout")
+            tracing::warn!(%site, %channel_id, pid, ?timeout, "terminal workload was signalled but its exit was not confirmed before the timeout");
+            detail!(
+                Warn,
+                "terminal workload was signalled but its exit was not confirmed before the timeout",
+                site = site,
+                channel_id = id(&channel_id),
+                pid = pid,
+                timeout_ms = timeout.as_millis() as u64,
+            );
         }
         TeardownOutcome::SignallingFailed {
             channel_id,
             pid,
             error,
         } => {
-            tracing::warn!(%site, %channel_id, pid, %error, "failed to signal terminal workload; it may still be running")
+            tracing::warn!(%site, %channel_id, pid, %error, "failed to signal terminal workload; it may still be running");
+            detail!(
+                Warn,
+                "failed to signal terminal workload; it may still be running",
+                site = site,
+                channel_id = id(&channel_id),
+                pid = pid,
+                error = detail::kind(&error),
+            );
         }
         TeardownOutcome::AlreadyExited { channel_id, pid } => {
-            tracing::info!(%site, %channel_id, pid, "terminal workload had already exited before tree teardown")
+            tracing::info!(%site, %channel_id, pid, "terminal workload had already exited before tree teardown");
+            detail!(
+                Info,
+                "terminal workload had already exited before tree teardown",
+                site = site,
+                channel_id = id(&channel_id),
+                pid = pid,
+            );
         }
     }
 }
@@ -1302,7 +1341,7 @@ mod tests {
         use std::sync::Arc;
         use std::time::{Duration, Instant};
 
-        use tokio::sync::{mpsc, Mutex};
+        use tokio::sync::Mutex;
 
         use super::*;
         use crate::batch::ChannelEventSender;
@@ -1561,7 +1600,7 @@ mod tests {
                 let mut guard = manager.lock().await;
                 spawn_background_workload(&mut guard, "destroy-message-tree".to_string()).await
             };
-            let (frame_tx, _frame_rx) = mpsc::unbounded_channel();
+            let (frame_tx, _frame_rx) = crate::handler::FrameSender::channel(0);
             let (channel_events, _channel_events_rx) =
                 ChannelEventSender::new(crate::flow::Flows::default());
             let cmd_senders: SnapshotSenders = Arc::new(Mutex::new(HashMap::new()));

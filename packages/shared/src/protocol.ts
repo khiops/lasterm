@@ -59,6 +59,11 @@ export interface HelloMessage {
 	};
 	availableShells?: string[];
 	defaultShell?: string;
+	/**
+	 * The folder the agent keeps its log files in, on its own machine (#1339).
+	 * Absent from an older agent, and from one that has no such folder.
+	 */
+	logsDir?: string;
 }
 
 /**
@@ -455,6 +460,20 @@ export interface AgentStopMessage {
 	type: "STOP";
 	force: boolean;
 }
+
+/** The longest time one LOG_DETAIL can ask for: 24 hours, in milliseconds. */
+export const LOG_DETAIL_MAX_MS = 86_400_000;
+
+/**
+ * Hub → Agent (`log-detail`, #1339): what this hub wants of the agent's
+ * detailed logging from now on, in place of what it asked before. `remainingMs`
+ * is a whole number from 1 to `LOG_DETAIL_MAX_MS`; past it the wish ends by
+ * itself. No answer: a value out of range gets the ERROR of any message that
+ * cannot be read, and changes nothing.
+ */
+export type AgentLogDetailMessage =
+	| { type: "LOG_DETAIL"; level: "off" }
+	| { type: "LOG_DETAIL"; level: "debug" | "trace"; remainingMs: number };
 
 /** Agent → Hub: terminal title changed (OSC 0/2) */
 export interface AgentTitleChangeMessage {
@@ -1340,6 +1359,7 @@ export type AgentMessage =
 export type HubToAgentMessage =
 	| AgentAuthMessage
 	| AgentStopMessage
+	| AgentLogDetailMessage
 	| AgentSpawnMessage
 	| AgentEnvQueryMessage
 	| AgentFilesListMessage
@@ -1455,6 +1475,7 @@ export type ProtocolMessage =
 	| HeartbeatAckMessage
 	| AgentAuthMessage
 	| AgentStopMessage
+	| AgentLogDetailMessage
 	| AgentEnvQueryMessage
 	| AgentEnvMessage
 	| AgentFilesListMessage

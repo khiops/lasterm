@@ -49,6 +49,14 @@ pub fn daemon_log_dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// The folder of this agent's log files, or `None` when it cannot be told. Not
+/// created: HELLO names it, and an agent on stdio may never write there.
+pub fn logs_dir() -> Option<PathBuf> {
+    lasterm_dir(DirKind::State)
+        .ok()
+        .map(|dir| log_dir_under(&dir))
+}
+
 fn log_dir_under(state_dir: &Path) -> PathBuf {
     state_dir.join("logs")
 }

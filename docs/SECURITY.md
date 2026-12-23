@@ -792,6 +792,9 @@ use is recorded again, with the number that were not.
 - Asset tokens, and every other query value (#511)
 - Environment variables, names and values, at any level, in the hub and in the agent (#576): the
   agent logs the mode and how many variables a SPAWN sets or removes, never which
+- Typing, in the agent: no line per INPUT or PASTE message, nor its size, at any level
+- The folder of a terminal's program, in the agent: its file name only; of a failed start, the error
+  code only, not the system's text
 
 A request URL reaches a line only through the request serializer of
 `packages/hub/src/logging/request-log.ts`, which keeps its path and the names of its query
@@ -799,6 +802,13 @@ parameters, and writes `[redacted]` for each value. Fastify also composes a few 
 raw URL itself, so every line then passes a last filter that redacts `asset_token` wherever it
 appears. Request headers are never logged: the one error that carries them, Node's report of a
 request it could not parse, is logged without the raw bytes it holds.
+
+An agent's detailed logging (STORAGE.md § 12.2) adds to this list a terminal's arguments, working
+directory, title and notifications. This holds by construction, in `crates/lasterm-agent/src/detail.rs`: a field takes a
+number, a word written in the agent's own code, or a text through a function that reduces it (an id with
+the shape of a ULID, a file name, one of the known error codes), and nothing else compiles. Free text the hub sent, such
+as an ERROR's, is written as a known code or as `other`. A hub that can turn it on already owns
+terminals of that agent's account.
 
 For the events of § 7.1 this holds by construction, in `packages/hub/src/logging/security-log.ts`.
 Each event is a method whose parameter names every field it can carry, and the record is built from

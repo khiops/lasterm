@@ -5,6 +5,8 @@ mod color_veto;
 mod cwd;
 mod daemon;
 mod detach;
+mod detail;
+mod detail_files;
 mod elevation;
 mod environment;
 mod expand;
@@ -321,6 +323,9 @@ async fn run(stripped: Vec<&'static str>) -> std::io::Result<()> {
         std::process::exit(1);
     }
 
+    // From here on, a hub can turn detailed logging on (#1339).
+    detail::install(logging::logs_dir());
+
     if cli.daemon {
         // Resolve socket path — platform-specific default when not provided via --socket
         let socket = match cli.socket {
@@ -505,17 +510,17 @@ async fn run(stripped: Vec<&'static str>) -> std::io::Result<()> {
                             },
                             None => 0,
                         };
-                        std::process::exit(
+                        exit(
                             daemon_process_exit_status(&result).max(identity_cleanup_status),
                         );
                     }
                     Ok(Err(error)) => {
                         tracing::error!(%error, "daemon failed before clean shutdown could be confirmed");
-                        std::process::exit(1);
+                        exit(1);
                     }
                     Err(error) => {
                         tracing::error!(%error, "daemon task failed before terminal teardown could be confirmed");
-                        std::process::exit(1);
+                        exit(1);
                     }
                 }
             }
@@ -535,6 +540,7 @@ async fn run(stripped: Vec<&'static str>) -> std::io::Result<()> {
                     }
                 };
                 // A forced path interrupted confirmation, so it cannot report success.
+                // Nor does it wait for detailed logging: its time is over.
                 std::process::exit(status);
             }
         }
@@ -544,9 +550,16 @@ async fn run(stripped: Vec<&'static str>) -> std::io::Result<()> {
         #[cfg(windows)]
         protect_stdio_handles();
 
-        let summary = handler::run_stdio().await?;
-        std::process::exit(handler::stdio_exit_status(&summary));
+        let ended = handler::run_stdio().await;
+        detail::finish();
+        std::process::exit(handler::stdio_exit_status(&ended?));
     }
+}
+
+/// End the process, once what detailed logging has still to write is written.
+fn exit(status: i32) -> ! {
+    detail::finish();
+    std::process::exit(status)
 }
 
 fn default_socket_path() -> std::io::Result<String> {
@@ -643,18 +656,7 @@ fn init_tracing(config: LoggingConfig, daemon: bool) -> std::io::Result<()> {
         // Before the subscriber exists: what it could not delete is said once
         // it does.
         let not_deleted = log.prune();
-        match config.format {
-            LogFormat::Jsonl => tracing_subscriber::fmt()
-                .with_env_filter(env_filter(config.level))
-                .json()
-                .with_writer(log)
-                .init(),
-            LogFormat::Text => tracing_subscriber::fmt()
-                .with_env_filter(env_filter(config.level))
-                .with_target(false)
-                .with_writer(log)
-                .init(),
-        }
+        subscribe(config, log);
         tracing::info!(
             log_dir = %log_dir.display(),
             files_kept = config.files_kept,
@@ -662,20 +664,35 @@ fn init_tracing(config: LoggingConfig, daemon: bool) -> std::io::Result<()> {
         );
         logging::warn_not_deleted(&not_deleted);
     } else {
-        match config.format {
-            LogFormat::Jsonl => tracing_subscriber::fmt()
-                .with_env_filter(env_filter(config.level))
-                .json()
-                .with_writer(std::io::stderr)
-                .init(),
-            LogFormat::Text => tracing_subscriber::fmt()
-                .with_env_filter(env_filter(config.level))
-                .with_target(false)
-                .with_writer(std::io::stderr)
-                .init(),
-        }
+        subscribe(config, std::io::stderr);
     }
     Ok(())
+}
+
+/// Send the usual log to `writer`, at the level and in the format asked for.
+/// Detailed logging has a level and files of its own (`detail.rs`): the one
+/// thing it takes from here is what the terminal library says on Windows.
+fn subscribe<W>(config: LoggingConfig, writer: W)
+where
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
+    use tracing_subscriber::prelude::*;
+
+    let filter = env_filter(config.level);
+    let usual = tracing_subscriber::fmt::layer().with_writer(writer);
+    let usual = match config.format {
+        LogFormat::Jsonl => usual.json().with_filter(filter).boxed(),
+        LogFormat::Text => usual.with_target(false).with_filter(filter).boxed(),
+    };
+    let subscriber = tracing_subscriber::registry().with(usual);
+    #[cfg(windows)]
+    let subscriber = subscriber.with(
+        detail::LaunchLines.with_filter(
+            tracing_subscriber::filter::Targets::new()
+                .with_target("async_xpty::windows::spawn", tracing::Level::DEBUG),
+        ),
+    );
+    subscriber.init();
 }
 
 fn env_filter(level: LogLevel) -> tracing_subscriber::EnvFilter {

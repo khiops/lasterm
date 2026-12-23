@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -9,6 +10,7 @@ use crate::batch::{
     ReaderEvents, ReplyFrame,
 };
 use crate::cwd::{CwdTracker, ProcessRead};
+use crate::detail::{self, detail, id};
 use crate::environment::{self, EnvMode, Platform};
 use crate::expand::expand_vars;
 use crate::flow::{Flow, Flows, InTransit, Queued};
@@ -76,6 +78,8 @@ const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 /// permits the same way, which bounds what it leaves queued (#1201).
 pub(crate) struct Outgoing {
     pub(crate) frame: Vec<u8>,
+    /// What a hub can repeat that this ERROR refuses, for detailed logging.
+    pub(crate) refusal_of: Option<&'static str>,
     _charge: Option<Queued>,
     _permits: Vec<tokio::sync::OwnedSemaphorePermit>,
 }
@@ -85,6 +89,7 @@ impl Outgoing {
     pub(crate) fn reply(frame: Vec<u8>) -> Self {
         Self {
             frame,
+            refusal_of: None,
             _charge: None,
             _permits: Vec::new(),
         }
@@ -94,6 +99,7 @@ impl Outgoing {
     pub(crate) fn holding(frame: Vec<u8>, permits: Vec<tokio::sync::OwnedSemaphorePermit>) -> Self {
         Self {
             frame,
+            refusal_of: None,
             _charge: None,
             _permits: permits,
         }
@@ -105,6 +111,7 @@ impl Outgoing {
         Self {
             _charge: charge.map(|charge| charge.queue_for(connection, len)),
             frame,
+            refusal_of: None,
             _permits: Vec::new(),
         }
     }
@@ -113,6 +120,7 @@ impl Outgoing {
     pub(crate) fn queued(frame: Vec<u8>, charge: Queued) -> Self {
         Self {
             frame,
+            refusal_of: None,
             _charge: Some(charge),
             _permits: Vec::new(),
         }
@@ -126,7 +134,45 @@ impl Outgoing {
 
 /// Frame sender — encodes messages to bytes, delivers to writer task.
 /// Using a channel as the write abstraction allows sharing across stdio and daemon modes.
-pub(crate) type FrameSender = mpsc::UnboundedSender<Outgoing>;
+///
+/// Every frame an agent gives a connection goes through [`FrameSender::send`],
+/// which is where detailed logging counts it (#1339).
+#[derive(Clone)]
+pub(crate) struct FrameSender {
+    tx: mpsc::UnboundedSender<Outgoing>,
+    connection: u64,
+    /// The connection has closed: what is still sent on it reaches nobody.
+    closed: Arc<AtomicBool>,
+}
+
+impl FrameSender {
+    /// The sender of `connection`'s frames, and what its writer reads.
+    pub(crate) fn channel(connection: u64) -> (Self, mpsc::UnboundedReceiver<Outgoing>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let sender = Self {
+            tx,
+            connection,
+            closed: Arc::default(),
+        };
+        (sender, rx)
+    }
+
+    pub(crate) fn send(&self, out: Outgoing) -> Result<(), mpsc::error::SendError<Outgoing>> {
+        detail::sending(self, out, |out| self.tx.send(out))
+    }
+
+    pub(crate) fn connection(&self) -> u64 {
+        self.connection
+    }
+
+    pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+}
 
 /// The one connection of stdio mode, as its hub's flow knows it.
 const STDIO_CONNECTION: u64 = 0;
@@ -214,7 +260,7 @@ pub async fn run_stdio() -> std::io::Result<DestroyAllSummary> {
     // 1. Build a FrameSender — frames go to a channel, writer task drains to stdout
     let stdout_raw = tokio::io::stdout();
     let stdout = Arc::new(Mutex::new(stdout_raw));
-    let (frame_tx, mut frame_rx) = mpsc::unbounded_channel::<Outgoing>();
+    let (frame_tx, mut frame_rx) = FrameSender::channel(STDIO_CONNECTION);
 
     // 2. Spawn stdout writer task. A frame's charge is released once it is
     // written, which is what lets the terminals be read again (#553).
@@ -280,10 +326,13 @@ pub async fn run_stdio() -> std::io::Result<DestroyAllSummary> {
         let n = stdin.read(&mut buf).await?;
         if n == 0 {
             tracing::info!("stdin EOF, shutting down");
+            detail!(Info, "input ended, shutting down");
             break;
         }
-        let messages = reader.push(&buf[..n])?;
-        for msg in messages {
+        let mut messages = std::collections::VecDeque::from(reader.push(&buf[..n])?);
+        detail::read(STDIO_CONNECTION, &messages);
+        while let Some(msg) = messages.pop_front() {
+            let switch = matches!(msg, crate::protocol::HubToAgent::LogDetail(_));
             handle_message(
                 msg,
                 &owner,
@@ -294,6 +343,9 @@ pub async fn run_stdio() -> std::io::Result<DestroyAllSummary> {
                 Arc::clone(&cmd_senders),
             )
             .await?;
+            if switch {
+                detail::read(STDIO_CONNECTION, &messages);
+            }
         }
     }
 
@@ -307,11 +359,22 @@ async fn teardown_stdio_terminals(pty_manager: &Arc<Mutex<PtyManager>>) -> Destr
             confirmed_shell_exits = teardown.confirmed_shell_exits,
             "terminal shutdown complete"
         );
+        detail!(
+            Info,
+            "terminal shutdown complete",
+            confirmed_shell_exits = teardown.confirmed_shell_exits,
+        );
     } else {
         tracing::warn!(
             confirmed_shell_exits = teardown.confirmed_shell_exits,
             unresolved = ?teardown.unresolved,
             "terminal shutdown could not confirm every shell"
+        );
+        detail!(
+            Warn,
+            "terminal shutdown could not confirm every shell",
+            confirmed_shell_exits = teardown.confirmed_shell_exits,
+            unresolved_channels = teardown.unresolved.len(),
         );
     }
 
@@ -350,6 +413,8 @@ pub(crate) fn build_hello(daemon: bool) -> AgentToHub {
         "paste-stream".into(),
         // Answers FILES_LIST and FILES_STAT (#1201).
         "files".into(),
+        // Takes LOG_DETAIL (#1339).
+        "log-detail".into(),
     ];
     if daemon {
         capabilities.push("hub-identity".into());
@@ -367,6 +432,8 @@ pub(crate) fn build_hello(daemon: bool) -> AgentToHub {
         capabilities,
         available_shells: Some(available_shells),
         default_shell: Some(default_shell),
+        logs_dir: crate::logging::logs_dir()
+            .and_then(|dir| dir.into_os_string().into_string().ok()),
     }
 }
 
@@ -416,33 +483,19 @@ async fn visible_to(
         .is_some()
 }
 
-/// Dispatch a single message from the hub.
-///
-/// `owner` is the hub the message came from. A channel is visible only to the
-/// hub that spawned it: INPUT, RESIZE, DESTROY, ATTACH and SNAPSHOT_REQ about
-/// another hub's channel are answered as for one that does not exist. In stdio
-/// mode the single connection is the `stdio` owner, and owns everything it
-/// spawns.
-pub(crate) async fn handle_message(
-    msg: crate::protocol::HubToAgent,
-    owner: &OwnerId,
-    connection: &ConnectionRef,
-    pty_manager: Arc<Mutex<PtyManager>>,
-    frame_tx: FrameSender,
-    channel_events: ChannelEventSender,
-    cmd_senders: SnapshotSenders,
-) -> std::io::Result<()> {
+/// A message in the usual log: its type, and what of it may be read there.
+fn summary(message: &crate::protocol::HubToAgent) -> String {
     use crate::protocol::HubToAgent;
 
-    let summary = match &msg {
+    match message {
         HubToAgent::Heartbeat { .. } => "HEARTBEAT".to_string(),
         HubToAgent::Spawn {
             shell, cols, rows, ..
-        } => format!("SPAWN shell={:?} {}x{}", shell, cols, rows),
-        HubToAgent::Input { channel_id, data } => format!(
-            "INPUT ch={} {} bytes",
-            &channel_id[..8.min(channel_id.len())],
-            data.len()
+        } => format!(
+            "SPAWN shell={:?} {}x{}",
+            shell.as_deref().map(detail::program_name),
+            cols,
+            rows
         ),
         HubToAgent::Resize {
             channel_id,
@@ -474,26 +527,42 @@ pub(crate) async fn handle_message(
         HubToAgent::Stop { force } => format!("STOP force={force}"),
         // Its code and message are the sender's text (#1215).
         HubToAgent::Error { .. } => "ERROR".to_string(),
-        HubToAgent::Paste {
-            channel_id,
-            paste_id,
-            seq,
-            data,
-            last,
-        } => format!(
-            "PASTE ch={} id={paste_id} seq={seq} {} bytes last={last}",
-            &channel_id[..8.min(channel_id.len())],
-            data.len()
-        ),
-        HubToAgent::PasteCancel {
-            channel_id,
-            paste_id,
-        } => format!(
-            "PASTE_CANCEL ch={} id={paste_id}",
-            &channel_id[..8.min(channel_id.len())]
-        ),
+        HubToAgent::LogDetail(wish) => format!("LOG_DETAIL {wish:?}"),
+        HubToAgent::Input { .. } => "INPUT".to_string(),
+        HubToAgent::Paste { .. } => "PASTE".to_string(),
+        HubToAgent::PasteCancel { .. } => "PASTE_CANCEL".to_string(),
+    }
+}
+
+/// Dispatch a single message from the hub.
+///
+/// `owner` is the hub the message came from. A channel is visible only to the
+/// hub that spawned it: INPUT, RESIZE, DESTROY, ATTACH and SNAPSHOT_REQ about
+/// another hub's channel are answered as for one that does not exist. In stdio
+/// mode the single connection is the `stdio` owner, and owns everything it
+/// spawns.
+pub(crate) async fn handle_message(
+    msg: crate::protocol::HubToAgent,
+    owner: &OwnerId,
+    connection: &ConnectionRef,
+    pty_manager: Arc<Mutex<PtyManager>>,
+    frame_tx: FrameSender,
+    channel_events: ChannelEventSender,
+    cmd_senders: SnapshotSenders,
+) -> std::io::Result<()> {
+    use crate::protocol::HubToAgent;
+
+    let summary = match &msg {
+        // Typing has no line, at any level: one per message would say when and
+        // how fast, and a size how much (#1339).
+        HubToAgent::Input { .. } | HubToAgent::Paste { .. } | HubToAgent::PasteCancel { .. } => {
+            None
+        }
+        message => Some(summary(message)),
     };
-    tracing::debug!(msg = %summary, owner = owner.short(), "hub message received");
+    if let Some(summary) = summary {
+        tracing::debug!(msg = %summary, owner = owner.short(), "hub message received");
+    }
 
     match msg {
         HubToAgent::Heartbeat { ts } => {
@@ -598,7 +667,6 @@ pub(crate) async fn handle_message(
                 // connection's pastes under: keys it had read but not yet
                 // dispatched must not land in the new connection's paste.
                 if connection.is_displaced() {
-                    tracing::debug!(channel_id = %channel_id, "INPUT dropped: connection displaced");
                     return Ok(());
                 }
                 mgr.owned_by(&channel_id, owner).map(|channel| {
@@ -609,21 +677,23 @@ pub(crate) async fn handle_message(
                 })
             };
             match offered {
-                None => send_frame(&frame_tx, &channel_not_found(channel_id, None))?,
+                None => refuse(
+                    &frame_tx,
+                    detail::TYPING,
+                    &channel_not_found(channel_id, None),
+                )?,
                 Some(Offer::Overflowed) => {
+                    detail::input_refused(&channel_id);
                     tracing::warn!(
                         channel_id = %channel_id,
                         owner = owner.short(),
                         "terminal takes no input: its input is dropped until it takes what is queued"
                     );
-                    send_frame(&frame_tx, &input_dropped(channel_id))?;
+                    refuse(&frame_tx, detail::TYPING, &input_dropped(channel_id))?;
                 }
-                Some(Offer::Dropped) => {
-                    tracing::debug!(channel_id = %channel_id, "INPUT dropped: queue still full");
-                }
-                Some(Offer::Closed) => {
-                    tracing::debug!(channel_id = %channel_id, "INPUT dropped: terminal gone");
-                }
+                // Without a line of its own in the usual log: one per message
+                // refused is one per key (#1339).
+                Some(Offer::Dropped | Offer::Closed) => detail::input_refused(&channel_id),
                 Some(Offer::Queued) => {}
             }
         }
@@ -639,7 +709,6 @@ pub(crate) async fn handle_message(
             let offered = {
                 let mgr = pty_manager.lock().await;
                 if connection.is_displaced() {
-                    tracing::debug!(channel_id = %channel_id, "PASTE dropped: connection displaced");
                     return Ok(());
                 }
                 mgr.owned_by(&channel_id, owner).map(|channel| {
@@ -656,7 +725,11 @@ pub(crate) async fn handle_message(
                 })
             };
             match offered {
-                None => send_frame(&frame_tx, &channel_not_found(channel_id, None))?,
+                None => refuse(
+                    &frame_tx,
+                    detail::TYPING,
+                    &channel_not_found(channel_id, None),
+                )?,
                 Some(PasteOffer::Unknown) => send_frame(
                     &frame_tx,
                     &AgentToHub::PasteClosed {
@@ -710,7 +783,7 @@ pub(crate) async fn handle_message(
                     let _ = tx.send(ChannelCommand::Resize(cols, rows));
                 }
             } else {
-                send_frame(&frame_tx, &channel_not_found(channel_id, None))?;
+                refuse(&frame_tx, "RESIZE", &channel_not_found(channel_id, None))?;
             }
         }
 
@@ -727,6 +800,12 @@ pub(crate) async fn handle_message(
                             let confirmation =
                                 TeardownConfirmation::new(channel_id.clone(), pid, process);
                             tracing::info!(%channel_id, pid, "signalled channel for destruction");
+                            detail!(
+                                Info,
+                                "signalled channel for destruction",
+                                channel_id = id(&channel_id),
+                                pid = pid,
+                            );
                             Some(confirmation)
                         }
                         Ok(TeardownStart::AlreadyExited(outcome)) => {
@@ -771,16 +850,24 @@ pub(crate) async fn handle_message(
             if let Some(tx) = tx_opt {
                 match ask_reader(&tx, SnapshotReply::Snapshot, &frame_tx).await {
                     Asked::Taken => {}
-                    Asked::Dropped => tracing::warn!(
-                        "SNAPSHOT_REQ: reader task dropped the request for channel: {}",
-                        channel_id
-                    ),
+                    Asked::Dropped => {
+                        tracing::warn!(
+                            "SNAPSHOT_REQ: reader task dropped the request for channel: {}",
+                            channel_id
+                        );
+                        snapshot_not_given(&channel_id, "the terminal is ending");
+                    }
                     Asked::Gone => {
-                        tracing::warn!("SNAPSHOT_REQ: reader task gone for channel: {}", channel_id)
+                        tracing::warn!(
+                            "SNAPSHOT_REQ: reader task gone for channel: {}",
+                            channel_id
+                        );
+                        snapshot_not_given(&channel_id, "the terminal has ended");
                     }
                 }
             } else {
                 tracing::warn!("SNAPSHOT_REQ for unknown channel: {}", channel_id);
+                snapshot_not_given(&channel_id, "unknown channel");
             }
         }
 
@@ -862,6 +949,8 @@ pub(crate) async fn handle_message(
             // out-of-order — ignore it silently (the connection was already accepted).
             tracing::warn!("received AUTH message outside of handshake — ignoring");
         }
+
+        HubToAgent::LogDetail(wish) => detail::wish(owner, connection, wish),
 
         HubToAgent::Stop { .. } => {
             // A daemon answers STOP before it gets here. Stdio has nothing to
@@ -988,7 +1077,7 @@ async fn handle_spawn(
     tracing::info!(
         request_id = %request_id,
         owner = owner.short(),
-        shell = ?shell,
+        shell = ?shell.as_deref().map(detail::program_name),
         cwd_given = cwd.is_some(),
         cols = cols,
         rows = rows,
@@ -1022,6 +1111,10 @@ async fn handle_spawn(
     });
 
     // Determine effective program + args (may be wrapped by elevation)
+    // The command a user wrote for "custom" may hold arguments: neither log
+    // takes it for a program's name.
+    let custom_elevation =
+        elevated.unwrap_or(false) && elevation_method.as_deref() == Some("custom");
     let (effective_program, effective_args, extra_env, cleanup_path) = if elevated.unwrap_or(false)
     {
         use crate::elevation::{
@@ -1098,6 +1191,12 @@ async fn handle_spawn(
             std::collections::HashMap::new(),
             None,
         )
+    };
+
+    let logged_program = if custom_elevation {
+        "custom elevation command"
+    } else {
+        detail::program_name(&effective_program)
     };
 
     // The whole environment, elevation's variables last: the PTY starts from
@@ -1203,9 +1302,17 @@ async fn handle_spawn(
                 tracing::info!(
                     channel_id = %ch_id,
                     pid = pty_pid,
-                    program = %effective_program,
+                    program = %logged_program,
                     arg_count = effective_args.len(),
                     "SPAWN_OK — PTY created"
+                );
+                detail!(
+                    Info,
+                    "terminal started",
+                    channel_id = id(&ch_id),
+                    pid = pty_pid,
+                    program = detail::program(logged_program),
+                    arg_count = effective_args.len(),
                 );
 
                 spawn_reader_task(
@@ -1239,12 +1346,20 @@ async fn handle_spawn(
         }
 
         Err(e) => {
+            // Its code, and not its text, which is the system's to word
+            // (#1339).
+            let code = map_spawn_error(&e);
             tracing::error!(
-                program = %effective_program,
-                error = %e,
+                program = %logged_program,
+                code,
                 "SPAWN_ERR — PTY creation failed"
             );
-            let code = map_spawn_error(&e);
+            detail!(
+                Error,
+                "terminal not started",
+                program = detail::program(logged_program),
+                code = code,
+            );
             // Send SpawnErr first so the hub can act on it immediately
             send_frame(
                 &frame_tx,
@@ -1328,6 +1443,19 @@ fn spawn_reader_task(
                                 _ => "unexpected".to_string(),
                             };
                             tracing::debug!(channel_id = %channel_id, reason = %reason, "PTY reader EOF");
+                            match &read_result {
+                                Err(e) => detail!(
+                                    Debug,
+                                    "terminal output ended on an error",
+                                    channel_id = id(&channel_id),
+                                    error = detail::kind(e),
+                                ),
+                                Ok(_) => detail!(
+                                    Debug,
+                                    "terminal output ended",
+                                    channel_id = id(&channel_id),
+                                ),
+                            }
                             // What waited for the end of a sequence goes now,
                             // as one more read (#954).
                             let rest = output.finish();
@@ -1371,6 +1499,13 @@ fn spawn_reader_task(
                                     channel_id = %channel_id,
                                     pending = flow.pending(),
                                     "output held back until the hub's connection drains"
+                                );
+                                detail::tell(
+                                    detail::Level::Debug,
+                                    "output held back",
+                                    &channel_id,
+                                    "output held back until the hub's connection drains",
+                                    vec![("pending", flow.pending().into())],
                                 );
                             }
                         }
@@ -1478,6 +1613,13 @@ fn spawn_reader_task(
             exit_code = exit_code,
             signal = ?signal,
             "PTY process exited"
+        );
+        detail!(
+            Info,
+            "terminal process exited",
+            channel_id = id(&channel_id),
+            pid = pty_pid,
+            exit_code = exit_code,
         );
 
         let msg = exit_message(
@@ -1852,6 +1994,7 @@ fn answer_snapshot(
         // longer has.
         Err(e) => {
             tracing::warn!(channel_id = %channel_id, error = %e, "snapshot reply not encoded");
+            snapshot_not_given(channel_id, "not encoded");
             // Unless destroyed while it rendered (#1121).
             if !channel_events.silenced() {
                 let _ = request.taken.send(());
@@ -1905,6 +2048,25 @@ fn paste_report(
     })
 }
 
+/// Send the ERROR that refuses what a hub can repeat, a key or a RESIZE, saying
+/// which: detailed logging lists one, then none for a while.
+fn refuse(tx: &FrameSender, of: &'static str, error: &AgentToHub) -> std::io::Result<()> {
+    let mut out = Outgoing::reply(encode_frame(error)?);
+    out.refusal_of = Some(of);
+    let _ = tx.send(out);
+    Ok(())
+}
+
+fn snapshot_not_given(channel_id: &str, reason: &'static str) {
+    detail::tell(
+        detail::Level::Warn,
+        "snapshot not given",
+        channel_id,
+        "snapshot not given",
+        vec![("reason", reason.into())],
+    );
+}
+
 pub(crate) fn send_frame(tx: &FrameSender, msg: &AgentToHub) -> std::io::Result<()> {
     let frame = encode_frame(msg)?;
     // SendError means receiver dropped — treat as EOF, not a hard error
@@ -1915,9 +2077,13 @@ pub(crate) fn send_frame(tx: &FrameSender, msg: &AgentToHub) -> std::io::Result<
 /// Returns current time as ISO 8601 with millisecond precision (UTC).
 /// Returns current time as ISO 8601 with millisecond precision (UTC).
 pub(crate) fn iso_now() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    iso(std::time::SystemTime::now())
+}
+
+/// `moment` as ISO 8601 with millisecond precision (UTC).
+pub(crate) fn iso(moment: std::time::SystemTime) -> String {
+    let d = moment
+        .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = d.as_secs();
     let millis = d.subsec_millis();
@@ -2049,7 +2215,7 @@ pub(crate) mod stdio_tests {
     #[tokio::test]
     async fn stdio_answers_stop_with_an_error() {
         let manager = Arc::new(Mutex::new(PtyManager::new()));
-        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, mut frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
 
         handle_message(
@@ -2076,7 +2242,7 @@ pub(crate) mod stdio_tests {
         manager: &Arc<Mutex<PtyManager>>,
         senders: &SnapshotSenders,
     ) -> Vec<serde_json::Value> {
-        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, mut frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
         handle_message(
             msg,
@@ -2178,7 +2344,7 @@ pub(crate) mod stdio_tests {
         manager: &Arc<Mutex<PtyManager>>,
         senders: &SnapshotSenders,
     ) -> mpsc::UnboundedReceiver<ChannelEvent> {
-        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, mut frame_rx) = FrameSender::channel(0);
         let (channel_events, channel_events_rx) = ChannelEventSender::new(Flows::default());
         handle_spawn(
             "spawn-1".into(),
@@ -2577,7 +2743,7 @@ pub(crate) mod stdio_tests {
         let (channel_events, mut events) = ChannelEventSender::new(Flows::default());
         let voice = Arc::new(Voice::default());
         let reader = ReaderEvents::new(channel_events, Arc::clone(&voice));
-        let (to, mut replies) = mpsc::unbounded_channel();
+        let (to, mut replies) = FrameSender::channel(0);
         let (taken, taken_rx) = oneshot::channel();
 
         answer_snapshot(
@@ -2640,7 +2806,7 @@ pub(crate) mod stdio_tests {
         let voice = Arc::new(Voice::default());
         voice.silence();
         let reader = ReaderEvents::new(channel_events, voice);
-        let (to, mut replies) = mpsc::unbounded_channel();
+        let (to, mut replies) = FrameSender::channel(0);
         let (taken, taken_rx) = oneshot::channel();
 
         answer_snapshot(
@@ -2827,7 +2993,7 @@ pub(crate) mod stdio_tests {
         let manager = Arc::new(Mutex::new(PtyManager::new()));
         let senders: SnapshotSenders = Arc::new(Mutex::new(HashMap::new()));
         let mut events = start_terminal_in("destroyed", None, &manager, &senders).await;
-        let (frame_tx, _frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, _frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
         handle_message(
             crate::protocol::HubToAgent::Destroy {
@@ -3255,7 +3421,7 @@ pub(crate) mod stdio_tests {
 
     #[tokio::test]
     async fn env_query_answers_with_the_base_for_that_mode_and_the_identity() {
-        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, mut frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
 
         handle_message(
@@ -3478,7 +3644,7 @@ pub(crate) mod stdio_tests {
         let dispatch = tracing::Dispatch::new(subscriber);
         let _subscriber = tracing::dispatcher::set_default(&dispatch);
         let manager = Arc::new(Mutex::new(PtyManager::new()));
-        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, mut frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
 
         let result = handle_spawn(
@@ -3686,7 +3852,7 @@ pub(crate) mod stdio_tests {
             "the agent has {removed}, so only a cleared spawn can lack it"
         );
         let manager = Arc::new(Mutex::new(PtyManager::new()));
-        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, mut frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
 
         handle_spawn(
@@ -3778,7 +3944,7 @@ mod tests {
         let channel_id = "destroy-retry";
         spawn_channel(&manager, channel_id).await;
         manager.lock().await.fail_next_teardown_signal();
-        let (frame_tx, _frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, _frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
         let senders = Arc::new(Mutex::new(HashMap::new()));
 
@@ -3833,7 +3999,7 @@ mod tests {
     async fn spawn_swept_during_reader_registration_sends_spawn_error() {
         let manager = Arc::new(Mutex::new(PtyManager::new()));
         manager.lock().await.sweep_next_reader_lookup();
-        let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
+        let (frame_tx, mut frame_rx) = FrameSender::channel(0);
         let (channel_events, _channel_events_rx) = ChannelEventSender::new(Flows::default());
         let senders = Arc::new(Mutex::new(HashMap::new()));
 

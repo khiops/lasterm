@@ -423,14 +423,19 @@ describe("a host that is deleted, converted or duplicated (A9g)", () => {
 	});
 
 	it("a deletion refused for a live terminal, or a change refused, leaves it on", async () => {
-		const { hub, host } = await connected();
+		const { home, hub, host, agent } = await connected();
 		await hub.turn(host.id, true);
+		await until("the wish", () => agent.wishes().length === 2);
 		await (await hub.window()).spawn(host.id);
+		const before = rows(home);
+		expect(before).toHaveLength(1);
 		expect((await hub.request("DELETE", `/api/hosts/${host.id}`)).statusCode).toBe(409);
 		expect(
 			(await hub.request("PUT", `/api/hosts/${host.id}`, { type: "local", label: "" })).statusCode,
 		).toBe(400);
 		expect((await hub.machine(host.id)).on).toBe(true);
+		expect(rows(home)).toEqual(before);
+		expect(await wishesAfter(hub, agent, 2)).toEqual([]);
 	});
 
 	it("changed into a local one: no state, no request, and no line of what it still carries", async () => {
@@ -587,6 +592,9 @@ describe("config.toml asks for detail (A11)", () => {
 		expect(agent.wishes()).toEqual([{ level: "trace", remainingMs: 86_400_000 }]);
 		await advance(60_000);
 		await until("again", () => agent.wishes().length >= 2);
+		const asked = agent.wishes().length;
+		await advance(60_000);
+		await until("and again", () => agent.wishes().length > asked);
 		expect(agent.wishes().at(-1)).toEqual({ level: "trace", remainingMs: 86_400_000 });
 
 		const early = (await hub.request("POST", `/api/hosts/${host.id}/duplicate`)).json().id;
@@ -678,6 +686,18 @@ describe("config.toml asks for detail (A11)", () => {
 		expect((await hub.state()).byHand).toBe("trace");
 		expect((await hub.turn(null, false)).byHand).toBe(null);
 		expect(home.config()).toBe(windows(quiet));
+	});
+
+	it.each([
+		["LF", "\n"],
+		["CRLF", "\r\n"],
+	])("a file with %s whose last line has no end keeps it so", async (_what, end) => {
+		const text = (level: string) =>
+			["# mine", "[logging]", `level = "${level}"`, 'format = "jsonl"'].join(end);
+		const home = homeWith(text("trace"));
+		const hub = await home.start();
+		expect((await hub.turn(null, false)).byHand).toBe(null);
+		expect(home.config()).toBe(text("info"));
 	});
 
 	it("a file with both kinds of line ends keeps each", async () => {
@@ -798,6 +818,17 @@ describe("config.toml asks for detail (A11)", () => {
 			expect((await hub.turn(null, false)).byHand).toBe(null);
 			expect(home.config()).toBe('[logging]\nlevel = "info"\n');
 			expect(readFileSync(file, "utf8")).toBe(byHand("trace"));
+		});
+
+		it.each([
+			["the release's", "", byHand("trace")],
+			["the dev one", byHand("trace"), ""],
+		])("reads %s with Windows line ends", async (_what, own, inherited) => {
+			const windows = (text: string) => text.replaceAll("\n", "\r\n");
+			const home = homeWith(windows(own));
+			release(home, windows(inherited));
+			const hub = await home.start();
+			expect((await hub.state()).byHand).toBe("trace");
 		});
 
 		it("an error when the release's can no longer be read", async () => {
@@ -1014,19 +1045,17 @@ describe("what a connected agent changes in the answer", () => {
 		const hub = await homeWith().start();
 		const host = await hub.addHost("box", box.port);
 		const windows = [await hub.window(), await hub.window()];
-		/** What the window told least often has heard. */
+		/** How many times each window was told. */
 		const told = () =>
-			Math.min(
-				...windows.map(
-					({ heard }) =>
-						heard.filter((m) => m.type === "CONFIG_CHANGED" && m.scope === "logging").length,
-				),
+			windows.map(
+				({ heard }) =>
+					heard.filter((m) => m.type === "CONFIG_CHANGED" && m.scope === "logging").length,
 			);
 		const more = async (what: string, act: () => unknown) => {
 			await settle();
 			const before = told();
 			await act();
-			await until(what, () => told() > before);
+			await until(what, () => told().every((times, i) => times > (before[i] as number)));
 		};
 		await more("a switch", () => hub.turn(host.id, true));
 		await more("a host that connects", () => hub.connect(host, box));
@@ -1144,11 +1173,13 @@ describe("refuses", () => {
 	] as const;
 
 	it("every route without a token", async () => {
-		const hub = await homeWith().start();
+		const home = homeWith();
+		const hub = await home.start();
 		for (const [method, url] of ROUTES) {
 			const answer = await hub.server.inject({ method, url, payload: { on: true } });
 			expect(answer.statusCode).toBe(401);
 		}
+		expect(rows(home)).toEqual([]);
 		expect((await hub.machine("local")).on).toBe(false);
 	});
 

@@ -967,8 +967,8 @@ when the hub died or the disk failed while it was written.
   listed, counted, or, for typing, told once per 10 seconds. A count holds what the hub read, or gave
   to the connection, its own queue included. Then the steps of each connection, numbered in
   `connection`: `started`, `ssh_ready`, `agent_deployed`, `agent_started`, `hello`, `adopted`,
-  `closed`, and `failed` with a `category`; a password or a key refused, then asked for again, is a
-  `failed` followed by another `started`. Then what else the hub says at INFO, WARN and ERROR about a
+  `closed`, and `failed` with a `category`; a password or a key refused and asked for again is a
+  `failed`, then another `started` if the host is tried again. Then what else the hub says at INFO, WARN and ERROR about a
   host, its terminals and their recordings: the message, and the terminal's id alone.
 - **Their room.** 48,000,000 bytes in the folder, apart from the agents' files: 1,000,000 bytes a file,
   the oldest going first, and only regular files with exactly such a name. One hub at a time writes

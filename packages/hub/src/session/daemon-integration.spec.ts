@@ -838,6 +838,7 @@ describe("the hub's detailed logging", () => {
 			const at = ofIt().findIndex(({ step }) => step === "failed" || step === "closed");
 			expect(ofIt()[at]).toMatchObject({ lvl: "warn", step: "failed", category: "network" });
 			const after = ofIt().slice(at + 1);
+			expect(after).toContainEqual(expect.objectContaining({ type: "OUTPUT", bytes: 5 }));
 			expect(after.map(({ msg }) => /^messages (sent|received)$/.test(msg))).not.toContain(false);
 			expect(home.lines().map(({ msg }) => msg)).not.toContainEqual(
 				expect.stringMatching(/agent (closed|error)$/),
@@ -1095,6 +1096,10 @@ describe("the hub's detailed logging", () => {
 			// One for each start, the failed one included.
 			expect(lines.filter(({ type }) => type === "SPAWN")).toHaveLength(
 				agent.got.filter(({ type }) => type === "SPAWN").length,
+			);
+			expect(lines.filter(({ type }) => type === "SPAWN_ERR")).toHaveLength(
+				// Elevation is refused once before the question, on the hub's machine.
+				kind === "local" ? 2 : 1,
 			);
 			const types = new Set(lines.map(({ type }) => type));
 			expect([...types]).toEqual(

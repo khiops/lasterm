@@ -547,21 +547,24 @@ function setTomlKey(toml: string, section: string, key: string, value: unknown):
 	return keepLineEnds(toml, edit(toml, path, value === null ? undefined : value));
 }
 
-/** The editor ends every line with LF: give each line that it left alone its own end back. */
+/**
+ * The editor ends every line with LF, the last one too: give each line that it
+ * left alone its own end back, or none.
+ */
 function keepLineEnds(before: string, edited: string): string {
-	if (!before.includes("\r\n")) return edited;
 	const old = before.split(/(?<=\n)/);
 	const now = edited.split(/(?<=\n)/);
-	const same = (a: string | undefined, b: string | undefined) =>
-		a !== undefined && b !== undefined && a.replace(/\r?\n$/, "\n") === b.replace(/\r?\n$/, "\n");
+	const lf = (line: string | undefined) => line?.replace(/\r?\n$/, "\n");
+	const bare = (line: string | undefined) => line?.replace(/\r?\n$/, "");
+	const most = Math.min(old.length, now.length);
 	let start = 0;
-	while (same(old[start], now[start])) start += 1;
+	while (start < most && lf(old[start]) === lf(now[start])) start += 1;
 	let tail = 0;
-	const most = Math.min(old.length, now.length) - start;
-	while (tail < most && same(old.at(-1 - tail), now.at(-1 - tail))) tail += 1;
+	while (tail < most - start && bare(old.at(-1 - tail)) === bare(now.at(-1 - tail))) tail += 1;
+	const end = before.includes("\r\n") ? "\r\n" : "\n";
 	return [
 		...old.slice(0, start),
-		...now.slice(start, now.length - tail).map((line) => line.replace(/\r?\n$/, "\r\n")),
+		...now.slice(start, now.length - tail).map((line) => line.replace(/\r?\n$/, end)),
 		...old.slice(old.length - tail),
 	].join("");
 }

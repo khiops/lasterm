@@ -353,6 +353,7 @@ describe("detail stays within its bound", () => {
 		await write(files, numbered(0, 20));
 		const before = ours();
 		const written = bytes();
+		expect(text()).toContain(numbered(0, 1)[0]);
 		expect(written).toBeLessThanOrEqual(1_000);
 		expect(losses).toBe(1);
 
@@ -412,9 +413,7 @@ describe("detail stays within its bound", () => {
 		for (const line of numbered(0, 10)) files.write(line);
 		await files.flush(5_000);
 		expect(losses).toBe(1);
-		// Those that fitted are there, whole and in order; the last is not.
-		const [first, second] = numbered(0, 2);
-		expect(text().startsWith(`${first}\n${second}\n`)).toBe(true);
-		expect(text()).not.toContain(numbered(9, 10)[0]);
+		// The one being written and the two that fitted behind it, and no other.
+		expect(text()).toBe(`${numbered(0, 3).join("\n")}\n`);
 	});
 });

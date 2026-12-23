@@ -7,9 +7,9 @@ import { crc32, createDeflateRaw } from "node:zlib";
  * known of a file before it is read, and nothing of it is kept: what waits for
  * the reader is one file's compressor.
  *
- * The directory of the archive is its last part, and what makes it open. When a
- * file cannot be read to its end, or a limit is passed, the stream fails before
- * writing it.
+ * The directory of the archive is its last part, and the record that ends it is
+ * what makes it open. When a file cannot be read to its end, or a limit is
+ * passed, the stream fails before writing that record.
  */
 
 /** A file for an archive. Its bytes are read once, before the next file is asked for. */

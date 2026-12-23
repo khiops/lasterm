@@ -7,7 +7,7 @@ export const filesColumnMessages = {
 	modified: [
 		"Modified",
 		"Modifié",
-		"Modificación",
+		"Modificado",
 		"Geändert",
 		"Modificação",
 		"修改时间",

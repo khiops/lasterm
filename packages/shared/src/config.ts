@@ -121,7 +121,7 @@ export interface PanesConfig {
 }
 
 export interface ChannelsConfig {
-	/** Name for the ungrouped channels bucket. Default: "General" */
+	/** Name for the ungrouped channels bucket. Unset: "General" in the display language */
 	defaultGroupName?: string;
 	/** Auto-assign new channels to a group. Default: "none" */
 	autoGroup?: "none" | "first";

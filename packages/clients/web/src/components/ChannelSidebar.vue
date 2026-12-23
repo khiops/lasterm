@@ -219,7 +219,7 @@ const hasDeadChannels = computed(() =>
 const generalGroup = computed<ChannelGroup>(() => ({
 	id: "__general__",
 	hostId: activeHostId.value ?? "",
-	name: configStore.uiConfig?.channels?.defaultGroupName ?? t("general"),
+	name: configStore.uiConfig?.channels?.defaultGroupName || t("general"),
 	sortOrder: -1,
 	collapsed: generalCollapsed.value,
 	createdAt: "",

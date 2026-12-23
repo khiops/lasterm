@@ -706,8 +706,13 @@ describe("Settings › Logs: the download of a machine's logs", () => {
 		await press("h2", refused("AGENT_TOO_OLD"));
 		const older = "Its agent is older: available once that agent is updated.";
 		expect([alerts(file("h1")), alerts(file("h2"))]).toEqual([["No logs yet."], [older]]);
-		await press("h2", ticket());
+		mocks.hubFetch.mockClear();
+		await press("h2", json({ ticket: "T2", expires_in: 60, name: "web01.zip" }));
 		expect([alerts(file("h1")), alerts(file("h2"))]).toEqual([["No logs yet."], []]);
+		expect(asked()).toEqual([TICKET_ASKED.replace("/h1/", "/h2/")]);
+		expect(went).toEqual([
+			["https://hub.test/api/logs/machines/h2/content?ticket=T2", "web01.zip"],
+		]);
 	});
 
 	it("asks the desktop for no transfer before its dialog closed", async () => {

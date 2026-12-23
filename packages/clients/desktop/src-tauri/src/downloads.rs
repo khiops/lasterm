@@ -1243,9 +1243,11 @@ Connection: close
 
     #[test]
     fn a_response_without_a_length_is_kept_only_when_it_ended_normally() {
-        let whole = format!("{CHUNKED}3\r\nPK1\r\n3\r\n2ZI\r\n0\r\n\r\n");
+        // The shortest ZIP that opens: one that holds nothing.
+        let zip = format!("PK\x05\x06{}", "\0".repeat(18));
         // Every byte of the archive, and the connection closed before the last chunk.
-        let cut = format!("{CHUNKED}3\r\nPK1\r\n3\r\n2ZI\r\n");
+        let cut = format!("{CHUNKED}4\r\n{}\r\n12\r\n{}\r\n", &zip[..4], &zip[4..]);
+        let whole = format!("{cut}0\r\n\r\n");
         let run = |answer: &str, unknown_length: bool, stays: bool| {
             let dir = temp_dir("chunked");
             let job = FileJob {
@@ -1261,7 +1263,7 @@ Connection: close
 
         let (outcome, dir) = run(&whole, true, true);
         assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
-        assert_eq!(read(&dir.join("logs.zip")), b"PK12ZI");
+        assert_eq!(read(&dir.join("logs.zip")), zip.as_bytes());
         assert_eq!(entries(&dir), vec!["logs.zip"]);
 
         let (outcome, dir) = run(&cut, true, false);

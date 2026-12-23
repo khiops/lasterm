@@ -903,7 +903,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				expect(status).toBe("live");
 				expect(await archive(restarted, entry.id)).toEqual({ [DAILY]: "told\n" });
 
-				// Still no copy of the hub's own: an ordinary connection takes that program unasked.
+				// Still no copy of the hub's own: that daemon is reached again, its program unasked.
 				const disconnect = async () => {
 					const closed = await restarted.request("POST", `/api/hosts/${entry.id}/disconnect`);
 					expect(closed.statusCode, closed.body).toBe(200);
@@ -933,6 +933,36 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			} finally {
 				restore();
 			}
+		});
+
+		it("the hash the deployer gives is kept, and given back to it at the next connection", async () => {
+			const { deployAgentIfNeeded } = await import("../session/agent-deployer.js");
+			const deploy = vi.mocked(deployAgentIfNeeded);
+			const host = await newHost();
+			const hub = await home.start();
+			const entry = await hub.addHost("pi", host.server.port);
+			hub.trust(entry.id);
+			// A first install, on a host of which nothing is known.
+			expect(home.dal.getHost(entry.id)).toMatchObject({ os: null, arch: null });
+			const installed = "a".repeat(64);
+			deploy.mockClear();
+			deploy.mockImplementationOnce(async (_client, _host, options) => {
+				options.onAgentPinned?.(options.hostId, installed);
+				return {
+					deployed: true,
+					remoteMatchesHubVersionCache: false,
+					remotePath: host.program,
+					os: windows ? "windows" : "linux",
+					arch: "x64",
+				};
+			});
+			await hub.connect(entry, host);
+			await hub.stop();
+			await (await home.start()).connect(entry, host);
+			expect(deploy.mock.calls.map(([, , options]) => options.pinnedSha256 ?? null)).toEqual([
+				null,
+				installed,
+			]);
 		});
 
 		it("the program now at the path the connection used", async () => {

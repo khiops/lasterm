@@ -351,8 +351,8 @@ was then, otherwise without replacing (a hard link, or an exclusive copy where h
 unsupported); a name taken meanwhile keeps the partial and says so. The page hears
 `download-progress` and `download-ended`, never the bytes. A browser hands the content route's
 ticketed URL to its own download manager. A cancel ends a wait for the hub within a moment;
-a write to the disk under way finishes first, and once the file is being placed, the download
-completes. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
+a write to the disk under way finishes first, and once the file is being placed, it can no longer be
+cancelled. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
 answer alone may come without a length, and is placed only once it ended normally. Until downloads
 are recorded, a quit or crash during a download leaves its partial beside the target.
 

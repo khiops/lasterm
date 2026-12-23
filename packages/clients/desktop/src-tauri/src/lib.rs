@@ -6571,6 +6571,15 @@ async fn download_hub_file_to(
     app: tauri::AppHandle,
     request: DownloadFileRequest,
 ) -> Result<(), String> {
+    start_download(app, request, read_hub_auth_token)
+}
+
+/// Check `request`, then fetch and write it on a thread of its own.
+fn start_download<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: DownloadFileRequest,
+    token: impl Fn() -> Result<Option<String>, String>,
+) -> Result<(), String> {
     let name = checked_rel_path(&request.rel_path)?.to_string();
     let root = download_root(&request.root_id)?;
     let existing_at_dialog = match &root.existing {
@@ -6578,7 +6587,7 @@ async fn download_hub_file_to(
         _ => None,
     };
     let (client, url) = download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT)?;
-    let token = read_hub_auth_token()?.ok_or_else(|| "no hub token".to_string())?;
+    let token = token()?.ok_or_else(|| "no hub token".to_string())?;
     let unknown_length = request.wanted.has_no_length();
     let key = (request.download_id, request.item_id);
     let cancel = claim_download(key.clone())?;
@@ -8304,6 +8313,13 @@ mod tests {
 
     impl TestTlsPeer {
         fn start(key_pair: &rcgen::KeyPair) -> Self {
+            Self::answering(
+                key_pair,
+                b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+        }
+
+        fn answering(key_pair: &rcgen::KeyPair, answer: &'static [u8]) -> Self {
             use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
             use rustls::{ServerConfig, ServerConnection, StreamOwned};
             use std::io::{Read, Write};
@@ -8343,8 +8359,7 @@ mod tests {
                 let answered = received.is_some();
                 received_http_request_sender.send(received).unwrap();
                 if answered {
-                    tls.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                        .unwrap();
+                    tls.write_all(answer).unwrap();
                     tls.flush().unwrap();
                 }
                 let_the_client_close_first(&mut tls.sock);
@@ -8673,6 +8688,85 @@ mod tests {
                 .unwrap();
             assert!(error.starts_with("INVALID_HOST"), "{refused}: {error}");
         }
+    }
+
+    #[test]
+    fn a_download_asked_by_the_page_goes_from_its_route_to_the_chosen_folder() {
+        use tauri::Listener;
+        let _guard = hub_connection_test_guard();
+        let logs = serde_json::json!({ "machine_id": "01K1339HOST000000000000001" });
+        let file = serde_json::json!({ "host_id": "01K840HOST0000000000000001", "path": "/x" });
+        // The hub gives the same answer to both, without a length.
+        for (item, wanted, route, outcome, saved) in [
+            (
+                "logs",
+                logs,
+                "GET /api/logs/machines/01K1339HOST000000000000001/content HTTP/1.1",
+                "done",
+                Some(b"PK1".to_vec()),
+            ),
+            (
+                "file",
+                file,
+                "GET /api/hosts/01K840HOST0000000000000001/files/content?path=%2Fx HTTP/1.1",
+                "failed",
+                None,
+            ),
+        ] {
+            let key_pair = rcgen::KeyPair::generate().unwrap();
+            let peer = TestTlsPeer::answering(
+                &key_pair,
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nPK1\r\n0\r\n\r\n",
+            );
+            let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
+            let dir = tempfile_dir(item);
+            let root_id = format!("R1339-{item}");
+            download_roots().lock().unwrap().insert(
+                root_id.clone(),
+                DownloadRoot {
+                    dir: dir.clone(),
+                    existing: None,
+                },
+            );
+            let mut asked = serde_json::json!({
+                "download_id": "d1339", "item_id": item, "root_id": root_id,
+                "rel_path": "saved", "port": peer.port
+            });
+            asked
+                .as_object_mut()
+                .unwrap()
+                .extend(wanted.as_object().unwrap().clone());
+            let app = tauri::test::mock_app();
+            let (told, ended) = std::sync::mpsc::channel();
+            app.listen("download-ended", move |event| {
+                let _ = told.send(event.payload().to_string());
+            });
+            start_download(
+                app.handle().clone(),
+                serde_json::from_value(asked).unwrap(),
+                || Ok(Some("THE-BEARER".into())),
+            )
+            .unwrap();
+            let end = ended.recv_timeout(downloads::IDLE_LIMIT).unwrap();
+            let end: serde_json::Value = serde_json::from_str(&end).unwrap();
+            assert_eq!(end["outcome"], outcome, "{end}");
+            let head = peer.assert_http_request();
+            assert_eq!(head.lines().next(), Some(route));
+            assert!(
+                head.lines()
+                    .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")),
+                "{item}: no bearer"
+            );
+            assert_eq!(std::fs::read(dir.join("saved")).ok(), saved, "{item}");
+            download_roots().lock().unwrap().remove(&root_id);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    fn tempfile_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lasterm-1339-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]

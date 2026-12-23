@@ -125,7 +125,7 @@ export class SharedSftp {
 		if (this.opening !== null) return this.opening;
 		const opening = openSftp(this.client).then((session) => {
 			this.session = session;
-			void session.endedSignal.then(() => {
+			session.onEnd.add(() => {
 				if (this.session === session) this.session = null;
 			});
 			return session;

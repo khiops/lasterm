@@ -17,6 +17,11 @@ zh: 通过跳板主机连接 SSH 主机。
 ja: 踏み台ホスト経由で SSH ホストに接続できます。
 ```
 
+Write for someone who does not program and reads the Store page: say what changes for them,
+in the interface's own words. Name no library, protocol or internal case. A dependency
+update, or a fix few people would notice, gets no fragment: the GitHub release lists it.
+Changes on the same subject share one line.
+
 Fragments released before 0.29.1 hold `en` and `fr` only; they stay as they are.
 
 A release sends one bullet per file added since the previous release, in file-name

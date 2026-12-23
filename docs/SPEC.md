@@ -350,8 +350,9 @@ over the target only when the dialog asked about replacing it and the target is 
 was then, otherwise without replacing (a hard link, or an exclusive copy where hard links are
 unsupported); a name taken meanwhile keeps the partial and says so. The page hears
 `download-progress` and `download-ended`, never the bytes. A browser hands the content route's
-ticketed URL to its own download manager. A cancel ends the download within a moment, even while it
-waits for the hub. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
+ticketed URL to its own download manager. A cancel ends a wait for the hub within a moment;
+a write to the disk under way finishes first, and once the file is being placed, the download
+completes. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
 answer alone may come without a length, and is placed only once it ended normally. Until downloads
 are recorded, a quit or crash during a download leaves its partial beside the target.
 
@@ -865,8 +866,8 @@ fetch path enforces.
 binary found **already present on the remote host** still goes through the deployer's TOFU/verification gate
 (`AGENT_BINARY_REJECTED`/`UNTRUSTED`) when the hub has no copy of its own; with one, it uploads that copy,
 or finds it already there, without asking, by design. The deployer keeps the hash of that copy for the host,
-and later takes that exact binary without asking, even once the hub no longer has the copy (SECURITY.md
-§ 3.3c). (Agent fetch + version-aware deploy: see #77.)
+and later takes that exact binary without asking when the hub has no copy and none to download. A packaged
+hub that cannot download the copy it lacks refuses the connection (SECURITY.md § 3.3c). (Agent fetch + version-aware deploy: see #77.)
 
 ## 4. Entity Model
 

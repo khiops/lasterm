@@ -903,9 +903,19 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				expect(status).toBe("live");
 				expect(await archive(restarted, entry.id)).toEqual({ [DAILY]: "told\n" });
 
-				// Another program there, and still no copy of the hub's own: it asks.
-				const closed = await restarted.request("POST", `/api/hosts/${entry.id}/disconnect`);
-				expect(closed.statusCode, closed.body).toBe(200);
+				// Still no copy of the hub's own: an ordinary connection takes that program unasked.
+				const disconnect = async () => {
+					const closed = await restarted.request("POST", `/api/hosts/${entry.id}/disconnect`);
+					expect(closed.statusCode, closed.body).toBe(200);
+				};
+				await disconnect();
+				const same = await restarted.request("POST", `/api/hosts/${entry.id}/connect`);
+				expect(same.statusCode, same.body).toBeLessThan(300);
+				await until("connected", async () => (await restarted.machine(entry.id)).agentConnected);
+				expect(window.heard.map(({ type }) => type)).not.toContain("AGENT_BINARY_VERIFY");
+
+				// Another program there: it asks.
+				await disconnect();
 				const other = Buffer.concat([fs.readFileSync(host.program), Buffer.from("another")]);
 				fs.writeFileSync(host.program, other, { mode: 0o755 });
 				const again = restarted.request("POST", `/api/hosts/${entry.id}/connect`);

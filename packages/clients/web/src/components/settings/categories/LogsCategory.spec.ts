@@ -704,6 +704,8 @@ describe("Settings › Logs: the download of a machine's logs", () => {
 		await mountHosts();
 		await press("h1", refused("NO_LOGS"));
 		await press("h2", refused("AGENT_TOO_OLD"));
+		const older = "Its agent is older: available once that agent is updated.";
+		expect([alerts(file("h1")), alerts(file("h2"))]).toEqual([["No logs yet."], [older]]);
 		await press("h2", ticket());
 		expect([alerts(file("h1")), alerts(file("h2"))]).toEqual([["No logs yet."], []]);
 	});

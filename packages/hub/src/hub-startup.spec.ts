@@ -914,9 +914,8 @@ describe("a shipped hub records detail (#1339)", () => {
 		],
 	] as const)("started by main.ts at %s", async (name, expected, detail) => {
 		const ran = await run(level(name), { logging: true });
-		expect([...ran.usual].filter((line) => expected.includes(line as never)).sort()).toEqual(
-			[...expected].sort(),
-		);
+		const watched = ["warn a warning", "info security: hub start", "info hub started"];
+		expect(ran.usual.filter((line) => watched.includes(line)).sort()).toEqual([...expected].sort());
 		expect(ran.usual.filter((line) => line.startsWith("debug"))).toEqual([]);
 		expect(ran.detail).toEqual(detail);
 	});

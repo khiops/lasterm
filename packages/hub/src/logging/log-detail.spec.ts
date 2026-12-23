@@ -1034,7 +1034,7 @@ describe("the folder of the hub's own logs", () => {
 		// As with `output = "stderr"`, when no file was ever written there.
 		rmSync(usual, { recursive: true, force: true });
 		expect((await hub.machine("local")).logsDir).toBe(expected);
-		mkdirSync(usual, { recursive: true });
+		mkdirSync(join(real, "logs"), { recursive: true });
 		expect((await hub.machine("local")).logsDir).toBe(expected);
 	});
 });

@@ -932,7 +932,7 @@ mod tests {
         pending: Arc<AtomicUsize>,
         taken: Arc<Mutex<Vec<u8>>>,
         /// When it last took a write.
-        taken_at: Arc<Mutex<Option<std::time::Instant>>>,
+        taken_at: Arc<Mutex<Option<tokio::time::Instant>>>,
     }
 
     impl Gate {
@@ -992,7 +992,7 @@ mod tests {
                     .is_ok();
             if permitted {
                 self.taken.lock().unwrap().extend_from_slice(buf);
-                *self.taken_at.lock().unwrap() = Some(std::time::Instant::now());
+                *self.taken_at.lock().unwrap() = Some(tokio::time::Instant::now());
                 return Poll::Ready(Ok(buf.len()));
             }
             self.pending.fetch_add(1, Ordering::SeqCst);
@@ -1177,7 +1177,7 @@ mod tests {
 
     /// PS5 bracketed: the write started finishes, nothing more of the paste
     /// goes out, then its end marker.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancel_finishes_the_write_started_and_closes_the_paste() {
         let (pty, queue, events) = paste_cut_after_one_write(true).await;
         assert!(queue.cancel_paste(CONN, 5));
@@ -1199,7 +1199,7 @@ mod tests {
     }
 
     /// PS5 not bracketed: the same writes, no marker.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancel_without_bracketing_writes_no_marker() {
         let (pty, queue, events) = paste_cut_after_one_write(false).await;
         assert!(queue.cancel_paste(CONN, 5));
@@ -1220,7 +1220,7 @@ mod tests {
     }
 
     /// PS5 before the start marker: nothing of the paste, no marker.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_paste_cancelled_before_its_start_writes_nothing() {
         let pty = Gate::default();
         let queue = waking(&pty);
@@ -1521,6 +1521,8 @@ mod tests {
     /// Stands for the wake record: any bytes no input here holds.
     const REC: &[u8] = b"{wake}";
 
+    /// Its tests run on a paused clock: the record goes out 50 ms after a write,
+    /// and a slow machine must not use them up between two steps of a test.
     fn waking(pty: &Gate) -> InputQueue {
         InputQueue::start_waking("gate", pty.clone(), 1 << 20, Some(REC))
     }
@@ -1548,7 +1550,7 @@ mod tests {
 
     /// AC1, AC1b, AC5: after a cancelled paste, the next INPUT is followed by
     /// the record, in a write of its own, counted nowhere.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_input_after_an_end_marker_is_followed_by_the_wake_record() {
         let pty = Gate::default();
         let queue = waking(&pty);
@@ -1588,7 +1590,7 @@ mod tests {
     }
 
     /// AC2: a paste ended by its last chunk too.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_follows_the_input_after_a_normal_end_too() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1603,7 +1605,7 @@ mod tests {
     }
 
     /// AC2b: an INPUT whose last write is an end marker alone sets the flag.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_follows_the_input_after_an_input_ending_with_the_marker() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1614,7 +1616,7 @@ mod tests {
     }
 
     /// AC2c: never right after an INPUT that ends with the marker itself.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_is_not_after_an_input_ending_with_the_marker() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1626,7 +1628,7 @@ mod tests {
     }
 
     /// AC2d: the marker judged on the INPUT's bytes, not its last write.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_sees_a_marker_across_a_chunk_boundary() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1639,7 +1641,7 @@ mod tests {
 
     /// AC2e: a marker inside an INPUT, not at its end, neither sets the flag
     /// nor withholds the record.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_ignores_a_marker_inside_an_input() {
         let inside = cat(&[PASTE_START, b"b", PASTE_END, b"x"]);
         let pty = Gate::opened();
@@ -1661,7 +1663,7 @@ mod tests {
     }
 
     /// AC3: once per end marker, and again after the next one.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_follows_the_input_only_once() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1679,7 +1681,7 @@ mod tests {
     }
 
     /// AC4: no end marker, no record.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_is_never_without_an_end_marker() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1689,7 +1691,7 @@ mod tests {
     }
 
     /// AC4b: after the whole INPUT, not its first write.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_follows_the_whole_input() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1702,7 +1704,7 @@ mod tests {
     }
 
     /// AC4c: never while a paste is in the queue, whenever it came.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_is_never_inside_a_paste() {
         // A paste open when the INPUT comes; the record waits for its end.
         let pty = Gate::opened();
@@ -1827,7 +1829,7 @@ mod tests {
 
     /// AC1e: what comes during the 50 ms wait does not change the decision,
     /// and a queue dropped meanwhile writes no record.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_survives_events_during_the_wait() {
         // A paste offered during the wait: queued behind the record.
         let (pty, queue) = x_taken_record_waiting().await;
@@ -1884,7 +1886,7 @@ mod tests {
     }
 
     /// AC4d: never after a cut character.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_is_never_after_a_cut_character() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -1899,7 +1901,7 @@ mod tests {
     }
 
     /// AC4e: after a whole character of 2, 3 or 4 bytes; not after a cut one.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_follows_a_whole_character() {
         for whole in [
             &[0xC3, 0xA9][..],
@@ -1931,7 +1933,7 @@ mod tests {
     }
 
     /// AC1c: entries the writer skips leave the flag as it is.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_wake_record_is_kept_across_skipped_entries() {
         // A cancel that skips the rest of the paste's data and its end.
         let (pty, queue, events) = paste_cut_after_one_write(true).await;
@@ -1971,7 +1973,7 @@ mod tests {
     /// A cancelled paste's end marker with nothing after it is followed by
     /// the record once the queue has stayed empty for 50 ms, in a write of
     /// its own.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_lone_end_marker_is_followed_by_the_wake_record() {
         let pty = Gate::default();
         let queue = waking(&pty);
@@ -1997,7 +1999,7 @@ mod tests {
 
     /// A paste ended by its last chunk too: its end marker is a write of its
     /// own.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_lone_end_marker_after_a_normal_end_is_followed_by_the_wake_record() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -2012,7 +2014,7 @@ mod tests {
 
     /// Once per marker: an idle queue gets no second record, and the next
     /// INPUT is still followed by its own.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_lone_end_marker_gets_the_record_once_and_the_next_input_its_own() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -2026,7 +2028,7 @@ mod tests {
 
     /// An INPUT ending with an end marker, with nothing after it, gets the
     /// record too.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_input_ending_with_the_marker_is_followed_by_the_record_when_idle() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -2037,7 +2039,7 @@ mod tests {
 
     /// Not while a paste is in the queue: an end marker followed by a paste
     /// that has written nothing yet.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_lone_end_marker_gets_no_record_while_a_paste_is_in_the_queue() {
         let pty = Gate::opened();
         let queue = waking(&pty);
@@ -2118,7 +2120,7 @@ mod tests {
 
     /// Entries that write nothing, such as empty INPUTs, do not put the
     /// record off: it follows 50 ms after the marker.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn entries_that_write_nothing_do_not_put_off_the_record() {
         let pty = Gate::opened();
         let queue = waking(&pty);

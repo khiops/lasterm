@@ -9,6 +9,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { ExecFileBackend } from "./exec-files.js";
@@ -103,6 +105,30 @@ describe.each(UPLOAD_BACKENDS.filter((kind) => kind.runs))("an upload over $name
 			expect(readFileSync(h.local(target))).toEqual(data);
 			expect(Math.round(statSync(h.local(target)).mtimeMs / 1000)).toBe(MTIME / 1000);
 			expect(existsSync(h.local(temp))).toBe(false);
+		}));
+
+	it("lets go of each chunk once it is written (#1372)", () =>
+		use(async (h) => {
+			setFlagsFromString("--expose-gc");
+			const collect = runInNewContext("gc") as () => void;
+			const chunk = 1_000_000;
+			const count = 24;
+			const sink = await h.backend.open(h.at("large.partial"), options(chunk * count));
+			const chunks: WeakRef<Buffer>[] = [];
+			for (let i = 0; i < count; i++) {
+				const data = Buffer.alloc(chunk, i);
+				chunks.push(new WeakRef(data));
+				await sink.write(data, i * chunk);
+			}
+			let held = count;
+			for (let round = 0; round < 20 && held > 2; round++) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				collect();
+				held = chunks.filter((ref) => ref.deref() !== undefined).length;
+			}
+			await sink.abort();
+			// The last one or two may still be on their way out.
+			expect(held).toBeLessThanOrEqual(2);
 		}));
 
 	it("cuts a temporary to the bytes its host acknowledged, then appends from there (#860)", () =>

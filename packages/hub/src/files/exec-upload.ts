@@ -326,6 +326,9 @@ function streamCommand(client: SshClient, command: string): Promise<StreamedComm
 			const done = new Promise<StdinExecResult>((resolveDone) => {
 				settle = resolveDone;
 			});
+			// Told when it ends. A write takes its own away once it is over: added to
+			// `done` instead, each would keep its chunk until the command ends (#1372).
+			const onEnd = new Set<() => void>();
 			stream.on("data", (chunk: Buffer) => stdout.push(chunk));
 			stream.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
 			stream.on("exit", (code: unknown) => {
@@ -340,6 +343,7 @@ function streamCommand(client: SshClient, command: string): Promise<StreamedComm
 					stderr: Buffer.concat(stderr).toString("utf8"),
 					exitCode,
 				});
+				for (const tell of [...onEnd]) tell();
 			});
 			const close = (): void => {
 				try {
@@ -355,7 +359,16 @@ function streamCommand(client: SshClient, command: string): Promise<StreamedComm
 							rejectWrite(new UploadInterrupted("The command on the host ended"));
 							return;
 						}
+						const over = (): void => {
+							clearTimeout(stall);
+							onEnd.delete(interrupted);
+						};
+						const interrupted = (): void => {
+							over();
+							rejectWrite(new UploadInterrupted("The command on the host ended"));
+						};
 						const stall = setTimeout(() => {
+							over();
 							close();
 							rejectWrite(
 								new UploadInterrupted(
@@ -363,12 +376,9 @@ function streamCommand(client: SshClient, command: string): Promise<StreamedComm
 								),
 							);
 						}, WRITE_STALL_MS);
-						void done.then(() => {
-							clearTimeout(stall);
-							rejectWrite(new UploadInterrupted("The command on the host ended"));
-						});
+						onEnd.add(interrupted);
 						stream.write(data, (error) => {
-							clearTimeout(stall);
+							over();
 							if (error) rejectWrite(new UploadInterrupted(describeError(error), { cause: error }));
 							else resolveWrite();
 						});

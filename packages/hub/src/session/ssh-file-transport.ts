@@ -116,7 +116,12 @@ export function exitFailure(exitCode: number | null, stderr: string): Error {
 export type SftpSession = {
 	readonly channel: SFTPWrapper;
 	ended: boolean;
-	readonly endedSignal: Promise<void>;
+	/**
+	 * Called once when the channel ends. Whoever adds one for a single request
+	 * takes it away once that is answered: a channel outlives thousands of
+	 * them, and each may carry a chunk of a file (#1372).
+	 */
+	readonly onEnd: Set<() => void>;
 };
 
 /**
@@ -130,17 +135,12 @@ export function openSftp(client: SshClient): Promise<SftpSession> {
 				reject(err);
 				return;
 			}
-			let signalEnd!: () => void;
-			const session: SftpSession = {
-				channel,
-				ended: false,
-				endedSignal: new Promise<void>((resolve) => {
-					signalEnd = resolve;
-				}),
-			};
+			const session: SftpSession = { channel, ended: false, onEnd: new Set() };
 			const ended = () => {
 				session.ended = true;
-				signalEnd();
+				const told = [...session.onEnd];
+				session.onEnd.clear();
+				for (const tell of told) tell();
 			};
 			channel.on("end", ended);
 			channel.on("close", ended);
@@ -168,6 +168,11 @@ export async function sftpRequest<T>(
 ): Promise<T> {
 	if (session.ended) throw sftpClosed();
 	let requestError: unknown;
+	let onEnd!: () => void;
+	const ended = new Promise<never>((_resolve, reject) => {
+		onEnd = () => reject(sftpClosed(requestError));
+	});
+	session.onEnd.add(onEnd);
 	const result = new Promise<T>((resolve, reject) => {
 		try {
 			request((error, value) => {
@@ -184,17 +189,14 @@ export async function sftpRequest<T>(
 		}
 	});
 	try {
-		const value = await Promise.race([
-			result,
-			session.endedSignal.then(() => {
-				throw sftpClosed(requestError);
-			}),
-		]);
+		const value = await Promise.race([result, ended]);
 		if (session.ended && advisory) throw sftpClosed(requestError);
 		return value;
 	} catch (error) {
 		if (session.ended) throw sftpClosed(requestError ?? error);
 		throw error;
+	} finally {
+		session.onEnd.delete(onEnd);
 	}
 }
 

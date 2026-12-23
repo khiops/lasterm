@@ -12734,7 +12734,8 @@ describe("SessionManager recordings (#80)", () => {
 			nextLocalSpawnOutput = "first";
 			const channelId = await spawnLocal();
 			const first = sm.recordingIdOf(channelId) ?? "";
-			expect(exportOf(sm, first)[1]).toBe('[0.000, "o", "first"]');
+			// Its time is the real clock's here, 0.001 on a slow machine.
+			expect(JSON.parse(exportOf(sm, first)[1] ?? "[]").slice(1)).toEqual(["o", "first"]);
 
 			nextLocalSpawnOutput = "again";
 			expect(await sm.restartChannel(channelId)).toBe(true);

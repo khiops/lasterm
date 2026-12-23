@@ -5,8 +5,6 @@ import {
 	DEFAULT_FILES_COLUMN_WIDTHS,
 	DEFAULT_FILES_COLUMNS,
 	DEFAULT_TRANSFER_PANEL_WIDTH,
-	EXPERIMENTAL_CONFIG_KEYS,
-	type ExperimentalConfig,
 	TRANSFER_CONFIG_KEYS,
 	TRANSFER_PROFILE_KEYS,
 	TRANSFER_PROFILE_VALIDATORS,
@@ -330,7 +328,7 @@ export const DEFAULT_LAYOUT_CONFIG: LayoutConfig = {
 	filesOwnerWidth: DEFAULT_FILES_COLUMN_WIDTHS.owner,
 };
 
-/** UI behavioral configuration (from [ui], [tabs], [panes], [channels], [startup], [title], [search], [layout], [keyboard], [transfer] and [experimental] in config.toml). */
+/** UI behavioral configuration (from [ui], [tabs], [panes], [channels], [startup], [title], [search], [layout], [keyboard] and [transfer] in config.toml). */
 export interface UiConfig {
 	/** What to do when a channel dies: "close" the tab or keep it "readonly". Default: "readonly". */
 	onChannelDead: "close" | "readonly";
@@ -352,8 +350,6 @@ export interface UiConfig {
 	keyboard: KeyboardConfig;
 	/** The files panel (#835). */
 	transfer: TransferConfig;
-	/** The switches of features not finished yet (#835). */
-	experimental: ExperimentalConfig;
 }
 
 // ─── Agent environment endpoint response ─────────────────────────────────────
@@ -475,7 +471,6 @@ export const UI_CONFIG_SECTIONS = [
 	"layout",
 	"keyboard",
 	"transfer",
-	"experimental",
 ] as const;
 
 /** Per-section key whitelists — derived from the TypeScript interfaces above. */
@@ -531,7 +526,6 @@ export const UI_SECTION_KEYS: Record<string, readonly string[]> = {
 	layout: LAYOUT_CONFIG_KEYS,
 	keyboard: KEYBOARD_CONFIG_KEYS,
 	transfer: TRANSFER_CONFIG_KEYS,
-	experimental: EXPERIMENTAL_CONFIG_KEYS,
 };
 
 export interface ElevationConfig {

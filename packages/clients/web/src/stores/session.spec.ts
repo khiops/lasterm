@@ -612,7 +612,6 @@ describe("useSessionStore — the writer's files panel", () => {
 		say({ type: "FILES_PANEL", channelId: CH, open: false });
 
 		// This window takes the lock and opens its panel there: the hub hears it on this socket.
-		useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 		panel.setChannelsInTabs(new Set([CH]));
 		panel.setFocused(CH);
 		say({ type: "WRITE_LOCK", channelId: CH, holder: "client-1" });

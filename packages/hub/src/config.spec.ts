@@ -1506,7 +1506,7 @@ describe("extractUiConfig — keyboard section", () => {
 	});
 });
 
-// ─── [transfer] and [experimental] (#835) ────────────────────────────────────
+// ─── [transfer] (#835) ───────────────────────────────────────────────────────
 
 describe("extractUiConfig — transfer section", () => {
 	it("has the files panel on the right, two transfers at once, by default", () => {
@@ -1540,21 +1540,6 @@ describe("extractUiConfig — transfer section", () => {
 			maxConcurrent: 2,
 			showHidden: false,
 		});
-	});
-});
-
-describe("extractUiConfig — experimental section", () => {
-	it("keeps file transfer off by default", () => {
-		expect(extractUiConfig({}).experimental).toEqual({ fileTransfer: false });
-	});
-
-	it("parses file_transfer, a boolean only", () => {
-		expect(
-			extractUiConfig({ experimental: { file_transfer: true } }).experimental.fileTransfer,
-		).toBe(true);
-		expect(
-			extractUiConfig({ experimental: { file_transfer: "on" } }).experimental.fileTransfer,
-		).toBe(false);
 	});
 });
 

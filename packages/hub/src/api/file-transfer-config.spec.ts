@@ -5,7 +5,7 @@
  * in, and the scoped write "Always do this", the files panel and an upload's
  * conflict step share (`planProfileWrite`), made against the real routes.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type CascadeResponse,
@@ -134,11 +134,10 @@ describe("file transfer's keys round-trip", () => {
 		expect(fresh.getGlobalTerminalOverrides()).toEqual(terminal);
 	});
 
-	it("[transfer], [layout] and [experimental], through PUT /api/config/ui and config.toml", async () => {
+	it("[transfer] and [layout], through PUT /api/config/ui and config.toml", async () => {
 		await send("PUT", "/api/config/ui", {
 			transfer: { panelSide: "left", openOnDrag: false, maxConcurrent: 3, showHidden: true },
 			layout: { transferPanelWidth: 420 },
-			experimental: { fileTransfer: true },
 		});
 
 		const toml = configToml();
@@ -147,11 +146,9 @@ describe("file transfer's keys round-trip", () => {
 		expect(toml).toMatch(/\[transfer\][^[]*max_concurrent = 3/);
 		expect(toml).toMatch(/\[transfer\][^[]*show_hidden = true/);
 		expect(toml).toMatch(/\[layout\][^[]*transfer_panel_width = 420/);
-		expect(toml).toMatch(/\[experimental\][^[]*file_transfer = true/);
 
-		const expected: Pick<UiConfig, "transfer" | "experimental"> = {
+		const expected: Pick<UiConfig, "transfer"> = {
 			transfer: { panelSide: "left", openOnDrag: false, maxConcurrent: 3, showHidden: true },
-			experimental: { fileTransfer: true },
 		};
 		const served = (await server.inject({ method: "GET", url: "/api/config/ui" })).json<UiConfig>();
 		expect(served).toMatchObject(expected);
@@ -159,6 +156,22 @@ describe("file transfer's keys round-trip", () => {
 		const fresh = loadUiConfig(configDir);
 		expect(fresh).toMatchObject(expected);
 		expect(fresh.layout.transferPanelWidth).toBe(420);
+	});
+
+	it("without the [experimental] switch of an older config.toml, neither served nor taken back", async () => {
+		const old = "[experimental]\nfile_transfer = false\n";
+		writeFileSync(join(configDir, "config.toml"), old);
+		expect(loadUiConfig(configDir)).not.toHaveProperty("experimental");
+		const served = await server.inject({ method: "GET", url: "/api/config/ui" });
+		expect(served.json()).not.toHaveProperty("experimental");
+
+		const refused = await server.inject({
+			method: "PUT",
+			url: "/api/config/ui",
+			payload: { experimental: { fileTransfer: true } },
+		});
+		expect(refused.statusCode).toBe(400);
+		expect(configToml()).toBe(old);
 	});
 
 	it("the terminal keys, through a host's and a terminal's profile PATCH", async () => {

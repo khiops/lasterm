@@ -1042,6 +1042,36 @@ describe("TerminalPane takes what it draws with when it changes", () => {
 		});
 	});
 
+	it("says the drop setting unknown until its profile is read, so that no drop slips past an off", async () => {
+		xterm.profile = { transferDrop: "off" };
+		xterm.profileRead = false;
+		await openLive();
+		const transfers = useTransfersStore();
+		expect(transfers.settingsFor(T).drop).toBeNull();
+		const hover = (reason: "ended" | "loading", channelId: string = T) =>
+			transfers.setDropHover({
+				paneId: "p1",
+				channelId,
+				place: "pane",
+				folder: null,
+				decision: { kind: "refuse", reason },
+				count: 1,
+				dir: null,
+				origin: "terminal",
+			});
+		hover("ended");
+		await settle();
+		hover("loading", U);
+		await settle();
+		expect(transfers.settingsFor(T).drop).toBeNull();
+
+		// Files held over it have the profile read again.
+		hover("loading");
+		await settle();
+
+		expect(transfers.settingsFor(T).drop).toBe("off");
+	});
+
 	it("takes the font and scrollback of its profile when they change", async () => {
 		await openLive();
 

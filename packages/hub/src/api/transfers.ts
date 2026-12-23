@@ -1,9 +1,4 @@
-import {
-	ErrorCode,
-	isValidUlid,
-	TRANSFER_CHUNK_MAX_BYTES,
-	TRANSFER_MAX_ITEMS,
-} from "@lasterm/shared";
+import { isValidUlid, TRANSFER_CHUNK_MAX_BYTES, TRANSFER_MAX_ITEMS } from "@lasterm/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { TransferRequestError, type TransferService } from "../transfers/transfer-service.js";
 import { CLIENT_ID_HEADER } from "./files.js";
@@ -13,8 +8,6 @@ const WOULD_JOIN_MAX_BYTES = 128 * 1024 * 1024;
 
 export interface TransferRouteDeps {
 	readonly transfers: Pick<TransferService, "receive" | "listFor" | "describe" | "wouldJoin">;
-	/** `[experimental] file_transfer`, read at each request. */
-	enabled(): boolean;
 	/** The token the socket `clientId` authenticated with; undefined for no socket of this hub. */
 	clientToken(clientId: string): string | null | undefined;
 }
@@ -42,7 +35,7 @@ function readOffset(value: unknown): number | null {
 /**
  * Uploads (#833): a file's bytes, chunk by chunk, from the window that started
  * its upload, and what an upload is at, for a client that attached after it
- * started. Every route waits behind `[experimental] file_transfer`.
+ * started.
  *
  * The chunks come on the REST connection rather than the WebSocket, so that a
  * window's terminal output is never queued behind them, and each is answered
@@ -55,14 +48,6 @@ function readOffset(value: unknown): number | null {
  * a chunk is the user's, and its route runs once a megabyte.
  */
 export function registerTransferRoutes(server: FastifyInstance, deps: TransferRouteDeps): void {
-	const disabled = (reply: FastifyReply) =>
-		refuse(
-			reply,
-			404,
-			ErrorCode.FILE_TRANSFER_DISABLED,
-			"File transfer is off: [experimental] file_transfer",
-		);
-
 	server.register(async (scope) => {
 		scope.addContentTypeParser(
 			"application/octet-stream",
@@ -74,7 +59,6 @@ export function registerTransferRoutes(server: FastifyInstance, deps: TransferRo
 			"/api/transfers/:id/items/:item",
 			{ bodyLimit: TRANSFER_CHUNK_MAX_BYTES },
 			async (request, reply) => {
-				if (!deps.enabled()) return disabled(reply);
 				const { id } = request.params;
 				if (!isValidUlid(id)) return refuse(reply, 400, "VALIDATION_ERROR", "Invalid transfer ID");
 				if (!/^\d{1,9}$/.test(request.params.item)) {
@@ -133,7 +117,6 @@ export function registerTransferRoutes(server: FastifyInstance, deps: TransferRo
 	server.get<{ Querystring: { channel_id?: unknown } }>(
 		"/api/transfers",
 		async (request, reply) => {
-			if (!deps.enabled()) return disabled(reply);
 			const channelId = request.query.channel_id;
 			// Each says whether it is from the asking window's device, which alone may resume it (#837).
 			const viewer = request.authTokenId;
@@ -157,7 +140,6 @@ export function registerTransferRoutes(server: FastifyInstance, deps: TransferRo
 		"/api/transfers/would-join",
 		{ bodyLimit: WOULD_JOIN_MAX_BYTES },
 		async (request, reply) => {
-			if (!deps.enabled()) return disabled(reply);
 			const { channel_id, dir, items } = (request.body ?? {}) as Record<string, unknown>;
 			if (!isValidUlid(channel_id)) {
 				return refuse(reply, 400, "VALIDATION_ERROR", "channel_id must be a terminal's id");
@@ -194,7 +176,6 @@ export function registerTransferRoutes(server: FastifyInstance, deps: TransferRo
 	);
 
 	server.get<{ Params: { id: string } }>("/api/transfers/:id", async (request, reply) => {
-		if (!deps.enabled()) return disabled(reply);
 		const found = isValidUlid(request.params.id)
 			? deps.transfers.describe(request.params.id, request.authTokenId)
 			: null;

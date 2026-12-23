@@ -72,9 +72,10 @@ const EXPIRY_CHECK_MS = 60 * 60_000;
 
 /**
  * How old a temporary that no record knows must be before the sweep removes
- * it: one younger may be another hub's, still being written.
+ * it: one younger may be another hub's, being written or interrupted, which
+ * keeps it for `TRANSFER_EXPIRY_MS`. The day more is for the clocks.
  */
-export const SWEEP_MIN_AGE_MS = 60 * 60_000;
+export const SWEEP_MIN_AGE_MS = TRANSFER_EXPIRY_MS + 24 * 60 * 60_000;
 
 /** A temporary of this hub's naming, as `tempPathFor` names one: `.name.<16 hex>.partial`. */
 const TEMP_NAME = /^\..+\.[0-9a-f]{16}\.partial$/;
@@ -151,12 +152,6 @@ export interface TransferDeps {
 	readonly store?: TransfersDAL | null;
 	/** The type of a host the hub knows (`local`, `ssh`); null for one it no longer does. */
 	hostType?(hostId: string): string | null;
-	/**
-	 * `[experimental] file_transfer`, read each time: what the service does of
-	 * itself on a host (removing what Discard and the expiry left, resuming
-	 * after a dropped link) waits behind it, as every request does. On by default.
-	 */
-	enabled?(): boolean;
 	/** The time, in milliseconds since the epoch; `Date.now` by default. */
 	now?(): number;
 	/**
@@ -422,8 +417,8 @@ function existingOf(json: string | null, name: string): FileEntry | null {
  * window's TRANSFER_RESUME takes it up again: nothing reaches a remote host
  * by itself. Discard and the 7-day expiry remove what an upload left on its
  * host, at once or at the host's next connection; the start of an upload
- * sweeps the folders it lists of temporaries no record knows, older than an
- * hour.
+ * sweeps the folders it lists of temporaries no record knows, older than
+ * `SWEEP_MIN_AGE_MS`.
  *
  * Nothing here logs: a path or a name is the user's.
  */
@@ -455,10 +450,6 @@ export class TransferService {
 
 	private now(): number {
 		return this.deps.now?.() ?? Date.now();
-	}
-
-	private isEnabled(): boolean {
-		return this.deps.enabled?.() ?? true;
 	}
 
 	// ─── Holding a host's connection ────────────────────────────────────────
@@ -832,17 +823,16 @@ export class TransferService {
 	 * hub restarted from never does: it waits for a window's resume.
 	 */
 	hostConnected(hostId: string): void {
-		if (this.stopped || !this.isEnabled()) return;
+		if (this.stopped) return;
 		const hostType = this.deps.hostType?.(hostId) ?? "ssh";
 		void this.atConnection(hostId, hostType).then(() => this.resumeDropped(hostId));
 	}
 
 	/**
 	 * The interrupted uploads, as STATE_SYNC lists them to a window of
-	 * `viewerTokenId`; none while the switch is off.
+	 * `viewerTokenId`.
 	 */
 	interruptedUploads(viewerTokenId: string | null = null): TransferSyncEntry[] {
-		if (!this.isEnabled()) return [];
 		const entries: TransferSyncEntry[] = [];
 		for (const upload of this.uploads.values()) {
 			if (this.uploadState(upload) !== "interrupted") continue;
@@ -918,7 +908,7 @@ export class TransferService {
 					.map((pending) => pending.hostId),
 			);
 			// The local host is always there: what it has to remove goes now.
-			if (this.isEnabled()) for (const hostId of local) void this.atConnection(hostId, "local");
+			for (const hostId of local) void this.atConnection(hostId, "local");
 		}
 		if (this.expiryTimer === null && !this.stopped) {
 			this.expiryTimer = setInterval(() => this.expire(), EXPIRY_CHECK_MS);
@@ -942,7 +932,6 @@ export class TransferService {
 				reach.set(upload.hostId, upload.hostType);
 			}
 		}
-		if (!this.isEnabled()) return;
 		for (const [hostId, hostType] of reach) void this.atConnection(hostId, hostType);
 	}
 

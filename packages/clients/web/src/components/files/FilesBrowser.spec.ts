@@ -995,8 +995,8 @@ describe("Download… (#840)", () => {
 			new Response(
 				JSON.stringify({
 					error: {
-						code: "FILE_TRANSFER_DISABLED",
-						message: "File transfer is off: [experimental] file_transfer",
+						code: "SOME_REFUSAL",
+						message: "The hub said no",
 					},
 				}),
 				{ status: 404 },
@@ -1007,13 +1007,11 @@ describe("Download… (#840)", () => {
 		downloadButton().click();
 		await settle();
 		const alert = document.querySelector('[role="alert"]');
-		expect(alert?.textContent?.trim()).toBe(
-			"report.txt could not be downloaded: File transfer is off: [experimental] file_transfer",
-		);
+		expect(alert?.textContent?.trim()).toBe("report.txt could not be downloaded: The hub said no");
 		await useDisplayLanguageStore().choose("fr");
 		await nextTick();
 		expect(alert?.textContent?.trim()).toBe(
-			"Impossible de télécharger report.txt : File transfer is off: [experimental] file_transfer",
+			"Impossible de télécharger report.txt : The hub said no",
 		);
 		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
 	});

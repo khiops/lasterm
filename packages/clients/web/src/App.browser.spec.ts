@@ -99,12 +99,9 @@ describe("the key hints of the window's zones", () => {
 // follows floats over that terminal's pane, below its header, and resizes nothing (#838,
 // utils/files-panel.spec.ts, stores/files-panel-sharing.spec.ts).
 describe("the files panel's form", () => {
-	const ON = { experimental: { fileTransfer: true } };
-
 	it("docks the window's own panel beside the panes, which it narrows", async () => {
 		await mountWindow({
 			channels: [live("T1")],
-			ui: ON,
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
 		const area = box(".pane-area").width;
@@ -121,7 +118,6 @@ describe("the files panel's form", () => {
 	it("floats the writer's panel a reader follows over that terminal's pane, and resizes nothing", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T2"), live("T1", "client-other"), live("T4"), live("T3")],
-			ui: ON,
 			layout: {
 				tabs: [
 					{
@@ -165,7 +161,6 @@ describe("the files panel's form", () => {
 	it("keeps the width its edge is dragged to", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T1")],
-			ui: ON,
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
 		const area = box(".pane-area").width;
@@ -188,7 +183,7 @@ describe("the files panel's form", () => {
 	it("opens at the width it was left at", async () => {
 		await mountWindow({
 			channels: [live("T1")],
-			ui: { ...ON, layout: { transferPanelWidth: 340 } },
+			ui: { layout: { transferPanelWidth: 340 } },
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
 		const area = box(".pane-area").width;
@@ -204,7 +199,6 @@ describe("the files panel's form", () => {
 	it("is dragged past 520 px, up to half of the area", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T1")],
-			ui: ON,
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
 		const body = box(".terminal-body").width;
@@ -233,7 +227,7 @@ describe("the files panel's form", () => {
 	it("moves by 16 px on the arrows from the width it shows, never past the widest", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T1")],
-			ui: { ...ON, layout: { transferPanelWidth: 1000 } },
+			ui: { layout: { transferPanelWidth: 1000 } },
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
 		focusPane("P1");
@@ -260,7 +254,7 @@ describe("the files panel's form", () => {
 	it("clamps a saved width over the widest, and gives it back when the window grows", async () => {
 		const { hub } = await mountWindow({
 			channels: [live("T1")],
-			ui: { ...ON, layout: { transferPanelWidth: 1000 } },
+			ui: { layout: { transferPanelWidth: 1000 } },
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
 		focusPane("P1");
@@ -275,12 +269,9 @@ describe("the files panel's form", () => {
 
 // #1208: the panel fills the tab, in place of the panes, which keep running and keep their size.
 describe("maximizing the files panel", () => {
-	const ON = { experimental: { fileTransfer: true } };
-
 	const open = async () => {
 		const mounted = await mountWindow({
 			channels: [live("T1")],
-			ui: ON,
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
 		focusPane("P1");

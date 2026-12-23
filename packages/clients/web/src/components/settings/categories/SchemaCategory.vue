@@ -224,4 +224,11 @@ function groupHeading(index: number): string | null {
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
 }
+
+/* At the top of the page there is nothing to separate it from. */
+.schema-group:first-child {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: none;
+}
 </style>

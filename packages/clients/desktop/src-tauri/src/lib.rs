@@ -5985,7 +5985,7 @@ fn cancel_desktop_close(attempt_id: u64) {
 // The page tells the shell its uploads on every change (`set_uploads_in_progress`);
 // the rules are in `uploads.rs`, and this carries them out: the question when
 // quitting, the quit that waits, the tray's text. While the page reports none,
-// which it never does with `[experimental] file_transfer` off, nothing here acts.
+// nothing here acts.
 
 /// What the shell knows of the uploads, and the tray text it shows for them.
 /// Never held across a dialog, a main-thread call or a quit.

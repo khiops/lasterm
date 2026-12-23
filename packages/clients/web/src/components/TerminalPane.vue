@@ -13,8 +13,7 @@
 				<span class="pane-rec__dot" aria-hidden="true" />
 				<span>{{ copyLanguage(terminalMessages.recordingIndicator) }}</span>
 			</span>
-			<!-- Its terminal's uploads (#837), then its files (#836), left of the lock; only while
-			     file transfer is on. -->
+			<!-- Its terminal's uploads (#837), then its files (#836), left of the lock. -->
 			<TransferChip :channel-id="effectiveChannelId" />
 			<FilesButton :channel-id="effectiveChannelId" />
 			<WriteLockIndicator :channel-id="effectiveChannelId" :is-dead="isDead || hasEnded || isGone" class="pane-lock" />
@@ -248,16 +247,14 @@
 				</button>
 				<button v-else class="context-menu__item" @click="onStartRecording">{{ copyLanguage(terminalMessages.startRecording) }}</button>
 			</template>
-			<template v-if="configStore.fileTransferEnabled">
-				<hr class="context-menu__divider" />
-				<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
-					<span>{{ copyLanguage(terminalMessages.files) }}</span>
-					<span v-if="shortcutLabel('files.toggle')" class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
-				</button>
-				<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
-					{{ copyLanguage(terminalMessages.uploadHere) }}
-				</button>
-			</template>
+			<hr class="context-menu__divider" />
+			<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
+				<span>{{ copyLanguage(terminalMessages.files) }}</span>
+				<span v-if="shortcutLabel('files.toggle')" class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
+			</button>
+			<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
+				{{ copyLanguage(terminalMessages.uploadHere) }}
+			</button>
 			<hr class="context-menu__divider" />
 			<button class="context-menu__item" @click="onDetachPane">{{ copyLanguage(terminalMessages.detach) }}</button>
 			<button class="context-menu__item context-menu__item--danger" @click="onClosePane">
@@ -500,7 +497,7 @@ const hostThemeName = computed<string | undefined>(() => {
 	}
 });
 
-const { profile: resolvedProfile, resolvedFor } = useResolvedProfile(
+const { profile: resolvedProfile, resolvedFor, reload: reloadProfile } = useResolvedProfile(
 	computed(() => paneHostId.value),
 	computed(() => props.channelId ?? undefined),
 );
@@ -1925,7 +1922,8 @@ watch(
 	() =>
 		[
 			effectiveChannelId.value,
-			resolvedProfile.value.transferDrop,
+			// The defaults stand in until the profile is read: "off" would not be known yet.
+			resolvedFor.value === null ? null : (resolvedProfile.value.transferDrop ?? 'upload'),
 			resolvedProfile.value.transferConfirmDrop,
 			resolvedProfile.value.transferOnConflict,
 			isDead.value || hasEnded.value || isGone.value,
@@ -1937,7 +1935,7 @@ watch(
 		}
 		if (channelId === null) return;
 		transfers.setTerminalSettings(channelId, {
-			drop: drop ?? 'upload',
+			drop,
 			confirmDrop: confirmDrop !== false,
 			onConflict: onConflict ?? 'ask',
 			ended,
@@ -1949,6 +1947,21 @@ onUnmounted(() => {
 	const channelId = effectiveChannelId.value;
 	if (channelId !== null) transfers.setTerminalSettings(channelId, null);
 });
+// A read that failed is not made again by itself: files held over the terminal ask for it. Their
+// drop would not do: a browser may end a refused one without an event that says so.
+watch(
+	() => {
+		const hover = transfers.dropHover;
+		return (
+			hover?.decision.kind === 'refuse' &&
+			hover.decision.reason === 'loading' &&
+			hover.channelId === effectiveChannelId.value
+		);
+	},
+	(refused) => {
+		if (refused) void reloadProfile();
+	},
+);
 
 /** Where the overlay starts: below the header and the banner. */
 const terminalTop = ref(0);

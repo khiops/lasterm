@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({ hubFetch: vi.fn() }));
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import type { IWsClient } from "../../services/ws-client.js";
-import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
@@ -130,7 +129,6 @@ afterEach(() => {
 
 describe("in the display language (#1349)", () => {
 	it("gives the sizes of an upload, and a pane's chip with what it says when hovered", async () => {
-		vi.spyOn(useConfigStore(), "fileTransferEnabled", "get").mockReturnValue(true);
 		const pane = document.createElement("div");
 		document.body.appendChild(pane);
 		const chips = createApp({ render: () => h(TransferChip, { channelId: ON_RPI }) });

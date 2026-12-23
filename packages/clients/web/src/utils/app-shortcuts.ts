@@ -16,7 +16,6 @@ import {
 	APP_SHORTCUTS,
 	type AppActionId,
 	type Chord,
-	type ExperimentalConfig,
 	effectiveShortcut,
 	type ShortcutOverrides,
 	shortcutValue,
@@ -36,36 +35,6 @@ export function readShortcutsFrom(read: () => ShortcutOverrides | null): void {
 export function activeShortcut(id: AppActionId): Chord | null {
 	const map = readOverrides();
 	return map === null ? null : effectiveShortcut(map, id);
-}
-
-/** An experimental switch, by its key in `[experimental]` (#835). */
-export type ExperimentalSwitch = keyof ExperimentalConfig;
-
-/**
- * The actions that wait behind an experimental switch (#835). While it is off, their chord is no
- * shortcut, so a terminal keeps the key as it did before the feature, and nothing lists them:
- * neither the palette, Settings › Keybindings nor the shortcuts overlay.
- */
-export const ACTION_SWITCHES: Readonly<Partial<Record<AppActionId, ExperimentalSwitch>>> = {
-	"files.toggle": "fileTransfer",
-};
-
-/** How the table reads a switch: every one off until told otherwise (`readSwitchesFrom`). */
-let switchIsOn: (name: ExperimentalSwitch) => boolean = () => false;
-
-/**
- * Tell the table how to read the experimental switches. The window hands it its UI config's
- * (App.vue), read at each call: a switch turned on in Settings holds at once, and a computed that
- * asks is told when it changes.
- */
-export function readSwitchesFrom(read: (name: ExperimentalSwitch) => boolean): void {
-	switchIsOn = read;
-}
-
-/** Whether an action is offered now: it waits behind no switch, or its switch is on. */
-export function isActionOffered(id: AppActionId): boolean {
-	const name = ACTION_SWITCHES[id];
-	return name === undefined || switchIsOn(name);
 }
 
 /**
@@ -125,7 +94,6 @@ export function matchingShortcuts(
 ): MatchedShortcut[] {
 	const candidates: MatchedShortcut[] = [];
 	for (const id of Object.keys(APP_SHORTCUTS) as AppActionId[]) {
-		if (!isActionOffered(id)) continue;
 		const chord = overrides === undefined ? activeShortcut(id) : effectiveShortcut(overrides, id);
 		if (chord && matchesChord(ev, chord)) candidates.push({ id, chord });
 		const alias = place === "elsewhere" ? OUTSIDE_TERMINAL_SHORTCUTS[id] : undefined;

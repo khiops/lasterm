@@ -9,7 +9,6 @@ import { onScopeDispose, ref } from "vue";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { useAuthStore } from "./auth.js";
-import { useConfigStore } from "./config.js";
 
 type BindingStatus = "loading" | "ready" | "unavailable" | "unsupported";
 export type BindingWrite =
@@ -51,7 +50,6 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 		const currentRead = ++sequence;
 		const token = useAuthStore().token;
 		if (!token) return;
-		const applyFiles = useConfigStore().beginShortcutFilesRead();
 		try {
 			const response = await hubFetch(`${hubBaseUrl()}/api/config/ui?keybindings=1`, {
 				headers: { Authorization: `Bearer ${token}` },
@@ -67,8 +65,7 @@ export const useKeybindingsStore = defineStore("keybindings", () => {
 			) {
 				throw new Error("Invalid UI configuration response");
 			}
-			const { keybindings: state, experimental } = data;
-			applyFiles(isPlainObject(experimental) && experimental.fileTransfer === true);
+			const { keybindings: state } = data;
 			if (!Object.hasOwn(data, "keybindings")) {
 				snapshot.value = { overrides: {}, diagnostic: null };
 				status.value = "unsupported";

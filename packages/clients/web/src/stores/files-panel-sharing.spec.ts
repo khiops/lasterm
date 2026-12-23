@@ -17,7 +17,6 @@ import { useTerminal } from "../composables/useTerminal.js";
 import type { IWsClient } from "../services/ws-client.js";
 import { filesPanelForm } from "../utils/files-panel.js";
 import { useAuthStore } from "./auth.js";
-import { useConfigStore } from "./config.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { useWriteLockStore } from "./writelock.js";
 
@@ -156,7 +155,6 @@ function fakeHub() {
 function windowOf(opts: { writes: string[]; reads: string[]; focused: string }) {
 	setActivePinia(createPinia());
 	useAuthStore().setClientId(ME);
-	useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 	const locks = useWriteLockStore();
 	for (const id of opts.writes) locks.handleWriteLock(id, ME);
 	for (const id of opts.reads) locks.handleWriteLock(id, OTHER);
@@ -352,7 +350,6 @@ describe("the writer's panel, told to the hub (#838)", () => {
 		// Attaching first: no lock was known before it came.
 		setActivePinia(createPinia());
 		useAuthStore().setClientId(ME);
-		useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 		const panel = useFilesPanelStore();
 		const hub = fakeHub();
 		panel.setWsClient(hub.client);
@@ -373,17 +370,6 @@ describe("the writer's panel, told to the hub (#838)", () => {
 		await nextTick();
 		expect(panel.shown).toBe(true);
 		expect(hub.statements()).toEqual([]);
-	});
-
-	it("says it open nowhere while file transfer is off", async () => {
-		const writer = windowOf({ writes: [A], reads: [], focused: A });
-		writer.panel.openFor(null);
-		await writer.hear(A, true);
-		writer.hub.forget();
-
-		useConfigStore().uiConfig = { onChannelDead: "readonly" };
-		await nextTick();
-		expect(writer.hub.statements()).toEqual([{ type: "FILES_PANEL", channelId: A, open: false }]);
 	});
 });
 

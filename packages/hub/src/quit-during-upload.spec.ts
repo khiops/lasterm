@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { request as requestHttps } from "node:https";
 import { join } from "node:path";
@@ -67,7 +67,6 @@ async function startQuittableHub(): Promise<Hub> {
 	const destination = join(root, "dest");
 	mkdirSync(configDir);
 	mkdirSync(destination);
-	writeFileSync(join(configDir, "config.toml"), "[experimental]\nfile_transfer = true\n");
 	const dbs = openTestDatabases();
 	let server: FastifyInstance | null = null;
 	let exit!: (code: number) => void;

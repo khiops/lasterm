@@ -419,23 +419,6 @@ describe("saveProfileWrite and readProfileLayers", () => {
 	});
 });
 
-// The one check file transfer's parts make (#835): off until the UI config
-// says `[experimental] file_transfer = true`.
-describe("fileTransferEnabled", () => {
-	beforeEach(() => {
-		setActivePinia(createPinia());
-	});
-
-	it("is off until the UI config turns it on, and follows it", () => {
-		const store = useConfigStore();
-		expect(store.fileTransferEnabled).toBe(false);
-		store.uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
-		expect(store.fileTransferEnabled).toBe(true);
-		store.uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: false } };
-		expect(store.fileTransferEnabled).toBe(false);
-	});
-});
-
 // The overlays already waiting in this window follow "Always do this" clicked
 // on another one (#586). They hear it from here, once it is written: nothing
 // is kept, and nothing goes to the hub, so no other window hears it.

@@ -10,8 +10,6 @@ export interface WsTransfers {
 		TransferService,
 		"start" | "resolve" | "retry" | "cancel" | "resume" | "discard"
 	>;
-	/** `[experimental] file_transfer`, read at each message. */
-	enabled(): boolean;
 }
 
 /** Shared context passed to every per-message-type WS handler. */

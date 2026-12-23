@@ -1,6 +1,15 @@
 import type { LocalizedMessage } from "./messages.js";
 
 export const uploadPreflightMessages = {
+	summary: [
+		"{name}: {contents}",
+		"{name} : {contents}",
+		"{name}: {contents}",
+		"{name}: {contents}",
+		"{name}: {contents}",
+		"{name}：{contents}",
+		"{name}：{contents}",
+	],
 	reader: [
 		"Another window writes in this terminal: request write to upload here",
 		"Une autre fenêtre a la main sur ce terminal. Demandez l’accès en écriture pour envoyer des fichiers ici.",
@@ -18,6 +27,15 @@ export const uploadPreflightMessages = {
 		"Este terminal foi encerrado. Não é possível enviar arquivos dele.",
 		"此终端已结束，无法通过它上传文件。",
 		"このターミナルは終了しているため、アップロードできません。",
+	],
+	loading: [
+		"The settings of this terminal are still loading: drop the files again in a moment",
+		"Les réglages de ce terminal sont en cours de chargement. Déposez à nouveau les fichiers dans un instant.",
+		"Los ajustes de este terminal aún se están cargando. Vuelve a soltar los archivos en un momento.",
+		"Die Einstellungen dieses Terminals werden noch geladen. Lege die Dateien gleich noch einmal ab.",
+		"As configurações deste terminal ainda estão sendo carregadas. Solte os arquivos novamente em instantes.",
+		"此终端的设置仍在加载，请稍后重新拖放文件。",
+		"このターミナルの設定を読み込み中です。少し待ってから、もう一度ファイルをドロップしてください。",
 	],
 	off: [
 		"Dropping files on a terminal is off for {host}: use the files panel",

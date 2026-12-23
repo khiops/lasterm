@@ -28,22 +28,20 @@ export interface DropFacts {
 	readonly target: DropTarget;
 	/** The drag carries files (`Files` among its types). */
 	readonly carriesFiles: boolean;
-	/** `[experimental] file_transfer`. */
-	readonly enabled: boolean;
 	/** The terminal the drop is for; null for a pane still spawning. */
 	readonly channelId: string | null;
 	readonly role: DropRole;
-	/** `transfer_drop`, for a drop on the terminal itself. */
-	readonly transferDrop: TransferDrop;
+	/** `transfer_drop`, for a drop on the terminal itself; null while it is not read yet. */
+	readonly transferDrop: TransferDrop | null;
 	/** The terminal ended, was killed, or is gone. */
 	readonly ended: boolean;
 }
 
 /** Why a drop is refused: the cursor says no, and the overlay says why. */
-export type DropRefusal = "reader" | "off" | "ended";
+export type DropRefusal = "reader" | "off" | "ended" | "loading";
 
 export type DropDecision =
-	/** Not ours: a pane moved, a link, file transfer off. The guard refuses it if nothing takes it. */
+	/** Not ours: a pane moved, a link. The guard refuses it if nothing takes it. */
 	| { readonly kind: "ignore" }
 	/** Taken: `preventDefault` on `dragover` and `drop`, `dropEffect = "copy"`. */
 	| { readonly kind: "take" }
@@ -51,17 +49,19 @@ export type DropDecision =
 	| { readonly kind: "refuse"; readonly reason: DropRefusal };
 
 /**
- * Whether a target takes a drag. Only files, only while file transfer is on, only for a
- * terminal: a reader is refused ("Request write" is offered), an ended terminal too, and a drop
+ * Whether a target takes a drag. Only files, only for a terminal: a reader is refused ("Request write" is offered), an ended terminal too, and a drop
  * on the terminal itself when `transfer_drop` is off; the panel's list and folder rows are an
  * explicit gesture, which that setting does not govern.
  */
 export function dropDecision(facts: DropFacts): DropDecision {
-	if (!facts.carriesFiles || !facts.enabled || facts.channelId === null) return { kind: "ignore" };
+	if (!facts.carriesFiles || facts.channelId === null) return { kind: "ignore" };
 	if (facts.ended) return { kind: "refuse", reason: "ended" };
 	if (facts.role === "reader") return { kind: "refuse", reason: "reader" };
 	if (facts.target === "terminal" && facts.transferDrop === "off") {
 		return { kind: "refuse", reason: "off" };
+	}
+	if (facts.target === "terminal" && facts.transferDrop === null) {
+		return { kind: "refuse", reason: "loading" };
 	}
 	return { kind: "take" };
 }
@@ -167,7 +167,10 @@ export function walkSummary(
 		...(deep > 0 ? [plural(deep, copy.depthOne, copy.depthOther, display)] : []),
 		...(unreadable > 0 ? [counted(unreadable, copy.unreadable)] : []),
 	];
-	return `${head}: ${files}${folders}, ${formatSize(counts.bytes, display.formatLocale)}${left.length > 0 ? `; ${left.join(", ")}` : ""}`;
+	return message(display.locale, copy.summary, {
+		name: head,
+		contents: `${files}${folders}, ${formatSize(counts.bytes, display.formatLocale)}${left.length > 0 ? `; ${left.join(", ")}` : ""}`,
+	});
 }
 
 /** "Counting… 12,300 files, 4.1 GB" while the walk goes. */

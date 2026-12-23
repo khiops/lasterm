@@ -25,7 +25,6 @@ function facts(overrides: Partial<DropFacts> = {}): DropFacts {
 	return {
 		target: "terminal",
 		carriesFiles: true,
-		enabled: true,
 		channelId: A,
 		role: "writer",
 		transferDrop: "upload",
@@ -73,12 +72,21 @@ describe("taking or refusing a drop", () => {
 		});
 	});
 
-	it("leaves to the page what is not files, file transfer off, and a pane still spawning", () => {
+	it("refuses a drop on the terminal while its setting is not read yet, never one on the panel", () => {
+		expect(dropDecision(facts({ transferDrop: null }))).toEqual({
+			kind: "refuse",
+			reason: "loading",
+		});
+		expect(dropDecision(facts({ target: "panel", transferDrop: null }))).toEqual({ kind: "take" });
+		expect(dropDecision(facts({ target: "folder", transferDrop: null }))).toEqual({
+			kind: "take",
+		});
+	});
+
+	it("leaves to the page what is not files, and a pane still spawning", () => {
 		// The guard of utils/file-drop-guard.ts refuses those, or a pane move takes its own.
 		expect(dropDecision(facts({ carriesFiles: false }))).toEqual({ kind: "ignore" });
-		expect(dropDecision(facts({ enabled: false }))).toEqual({ kind: "ignore" });
 		expect(dropDecision(facts({ channelId: null }))).toEqual({ kind: "ignore" });
-		expect(dropDecision(facts({ enabled: false, role: "reader" }))).toEqual({ kind: "ignore" });
 	});
 
 	it("tells the role from the write lock: held here, by nobody, or by another window", () => {
@@ -140,6 +148,14 @@ describe("what the confirmation says", () => {
 				[],
 			),
 		).toBe("2 items: 2 files, 2 KB");
+		expect(
+			walkSummary(
+				[{ name: "hello.txt", kind: "file" }],
+				{ files: 1, folders: 0, emptyFolders: 0, hidden: 0, bytes: 16 },
+				[],
+				{ locale: "fr", formatLocale: "fr-FR" },
+			),
+		).toBe("hello.txt\u00a0: 1 fichier, 16 o");
 	});
 
 	it("lists every name a Windows host refuses, case clashes and long paths, before any byte moves", () => {

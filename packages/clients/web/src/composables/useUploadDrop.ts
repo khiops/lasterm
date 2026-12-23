@@ -2,7 +2,6 @@ import { message } from "../i18n/messages.js";
 import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
-import { useConfigStore } from "../stores/config.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import { type UploadTarget, useTransfersStore } from "../stores/transfers.js";
@@ -47,7 +46,6 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 	onDrop: (event: DragEvent) => boolean;
 } {
 	const transfers = useTransfersStore();
-	const configStore = useConfigStore();
 	const channelsStore = useChannelsStore();
 	const writeLockStore = useWriteLockStore();
 	const authStore = useAuthStore();
@@ -65,14 +63,13 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 		return dropDecision({
 			target: s.kind,
 			carriesFiles: carriesFiles(event.dataTransfer?.types),
-			enabled: configStore.fileTransferEnabled,
 			channelId:
 				channelId !== null && channelsStore.channelHostMap.has(channelId) ? channelId : null,
 			role: dropRole(
 				channelId === null ? null : writeLockStore.locks.get(channelId)?.holder,
 				authStore.clientId,
 			),
-			transferDrop: settings?.drop ?? "upload",
+			transferDrop: settings === null ? "upload" : settings.drop,
 			ended:
 				settings?.ended === true ||
 				(channelId !== null && channelsStore.statusOf(channelId) === "dead"),
@@ -123,6 +120,14 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 			: Array.from(items).filter((item) => item.kind === "file").length;
 	}
 
+	/** The settings can be read while files are held over the terminal: the overlay follows. */
+	function sameDecision(a: DropDecision | undefined, b: DropDecision): boolean {
+		return (
+			a?.kind === b.kind &&
+			(a.kind === "refuse" ? a.reason : null) === (b.kind === "refuse" ? b.reason : null)
+		);
+	}
+
 	function mine(): boolean {
 		const hover = transfers.dropHover;
 		const s = spec();
@@ -167,7 +172,8 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 			event.preventDefault();
 			readDestination();
 		}
-		if (!mine()) showHover(decided, itemCount(event));
+		if (!mine() || !sameDecision(transfers.dropHover?.decision, decided))
+			showHover(decided, itemCount(event));
 		return true;
 	}
 

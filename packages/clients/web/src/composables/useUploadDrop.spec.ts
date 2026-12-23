@@ -7,7 +7,6 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
-import { useConfigStore } from "../stores/config.js";
 import { useTransfersStore } from "../stores/transfers.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import { type UploadDropSpec, useUploadDrop } from "./useUploadDrop.js";
@@ -41,10 +40,15 @@ const terminal: UploadDropSpec = {
 
 beforeEach(() => {
 	setActivePinia(createPinia());
-	useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 	useChannelsStore().registerChannelHost(C, H);
 	useAuthStore().setClientId(ME);
 	useWriteLockStore().handleWriteLock(C, ME);
+	useTransfersStore().setTerminalSettings(C, {
+		drop: "upload",
+		confirmDrop: true,
+		onConflict: "ask",
+		ended: false,
+	});
 	// The terminal's directory is known: the drop goes there.
 	vi.spyOn(useTransfersStore(), "terminalDestination").mockResolvedValue({
 		dir: "/home/pi",
@@ -108,18 +112,63 @@ describe("a terminal pane as a drop target", () => {
 		});
 	});
 
-	it("leaves a pane move, a link and file transfer off to the page", () => {
+	it("sends nothing while the terminal's settings are not read, says so, and follows them once read", async () => {
+		const transfers = useTransfersStore();
+		const begin = vi.spyOn(transfers, "begin").mockResolvedValue();
+		const read = (drop: "upload" | "off" | null, ended = false) =>
+			transfers.setTerminalSettings(C, { drop, confirmDrop: true, onConflict: "ask", ended });
+		const target = useUploadDrop(() => terminal);
+		const list = useUploadDrop(() => ({ ...terminal, kind: "panel", paneId: null, dir: "/srv" }));
+		const decide = (drop = target) => drop.decide(dragEvent(["Files"]).event);
+
+		read(null);
+		const { event, dataTransfer } = dragEvent(["Files"]);
+		target.onDragOver(event);
+		expect(event.preventDefault).not.toHaveBeenCalled();
+		expect(dataTransfer.dropEffect).toBe("none");
+		const file = {
+			kind: "file",
+			getAsFile: () => new File(["x"], "a.txt"),
+			webkitGetAsEntry: () => null,
+		};
+		target.onDrop(dragEvent(["Files"], [file]).event);
+		// Long enough for a drop taken to reach `begin`, which it does after reading its files.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(transfers.refusal).toMatchObject({ paneId: "p1", channelId: C, reason: "loading" });
+		expect(begin).not.toHaveBeenCalled();
+		// The panel takes files whatever the terminal's setting is.
+		expect(decide(list)).toEqual({ kind: "take" });
+
+		// Read while the files are held there: the cursor and the overlay follow.
+		target.onDragOver(dragEvent(["Files"]).event);
+		expect(transfers.dropHover?.decision).toEqual({ kind: "refuse", reason: "loading" });
+		read("off");
+		target.onDragOver(dragEvent(["Files"]).event);
+		expect(transfers.dropHover?.decision).toEqual({ kind: "refuse", reason: "off" });
+
+		read(null, true);
+		expect(decide()).toEqual({ kind: "refuse", reason: "ended" });
+		read("off");
+		expect(decide()).toEqual({ kind: "refuse", reason: "off" });
+		read("upload");
+		expect(decide()).toEqual({ kind: "take" });
+	});
+
+	it("refuses a terminal no pane speaks for, as while it moves to another pane", () => {
+		useTransfersStore().setTerminalSettings(C, null);
+		expect(useUploadDrop(() => terminal).decide(dragEvent(["Files"]).event)).toEqual({
+			kind: "refuse",
+			reason: "loading",
+		});
+	});
+
+	it("leaves a pane move and a link to the page", () => {
 		const drop = useUploadDrop(() => terminal);
 		for (const types of [["text/x-lasterm-pane"], ["text/uri-list"]]) {
 			const { event } = dragEvent(types);
 			expect(drop.onDragOver(event)).toBe(false);
 			expect(event.preventDefault).not.toHaveBeenCalled();
 		}
-		useConfigStore().uiConfig = { onChannelDead: "readonly" };
-		const { event } = dragEvent(["Files"]);
-		expect(drop.onDragOver(event)).toBe(false);
-		expect(drop.onDrop(event)).toBe(false);
-		expect(event.preventDefault).not.toHaveBeenCalled();
 	});
 
 	it("reads the drop inside its event, then counts it for its terminal's folder", async () => {

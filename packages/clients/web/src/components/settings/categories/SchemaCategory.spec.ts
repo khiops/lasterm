@@ -1,7 +1,6 @@
 /**
  * Settings › File transfer (#835), mounted with the real settings store and
- * the real schema rows: the experimental switch alone while it is off, at
- * every scope; once on, the upload keys at each scope they apply to, with the
+ * the real schema rows: the upload keys at each scope they apply to, with the
  * override bar and the inheritance of other categories, and the files panel's
  * keys globally.
  */
@@ -9,7 +8,6 @@ import {
 	type CascadeResponse,
 	DEFAULT_APPEARANCE,
 	DEFAULT_ELEVATION_CONFIG,
-	DEFAULT_EXPERIMENTAL_CONFIG,
 	DEFAULT_PROFILE,
 	DEFAULT_SSH_CONFIG,
 	DEFAULT_TRANSFER_CONFIG,
@@ -22,7 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
-import FileTransferCategory from "./FileTransferCategory.vue";
+import SchemaCategory from "./SchemaCategory.vue";
 
 let app: App | null = null;
 let root: HTMLElement;
@@ -36,12 +34,11 @@ afterEach(() => {
 	localStorage.removeItem("lasterm:display-language");
 });
 
-/** A cascade where the host overrides one upload key, and the switch is as given. */
-function cascadeWith(fileTransfer: boolean): CascadeResponse {
+/** A cascade where the host overrides one upload key. */
+function cascade(): CascadeResponse {
 	const host: Partial<TerminalProfile> = { transferOnConflict: "replace" };
 	const ui = {
 		transfer: { ...DEFAULT_TRANSFER_CONFIG },
-		experimental: { ...DEFAULT_EXPERIMENTAL_CONFIG, fileTransfer },
 	} as unknown as UiConfig;
 	return {
 		terminal: {
@@ -53,7 +50,7 @@ function cascadeWith(fileTransfer: boolean): CascadeResponse {
 		},
 		ui: {
 			defaults: ui,
-			global: fileTransfer ? { experimental: { fileTransfer: true } } : {},
+			global: {},
 			resolved: ui,
 		},
 		appearance: DEFAULT_APPEARANCE,
@@ -62,15 +59,15 @@ function cascadeWith(fileTransfer: boolean): CascadeResponse {
 	};
 }
 
-function mount(scope: Scope, fileTransfer: boolean) {
+function mount(scope: Scope) {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const settingsStore = useSettingsStore();
-	settingsStore.cascade = cascadeWith(fileTransfer);
+	settingsStore.cascade = cascade();
 	const update = vi.spyOn(settingsStore, "updateSetting").mockResolvedValue();
 	root = document.createElement("div");
 	document.body.appendChild(root);
-	app = createApp(FileTransferCategory, { scope, hostName: "build-box" });
+	app = createApp(SchemaCategory, { category: "transfer", scope, hostName: "build-box" });
 	app.use(pinia);
 	app.mount(root);
 	return { settingsStore, update };
@@ -106,45 +103,13 @@ const PANEL = [
 	"Show hidden files",
 ];
 
-describe("Settings › File transfer, while the switch is off", () => {
-	it.each(["global", "host", "channel"] as const)(
-		"shows the switch and one line, and nothing else, at %s scope",
-		(scope) => {
-			mount(scope, false);
-			expect(labels()).toEqual(["File transfer"]);
-			expect(root.querySelectorAll('input[role="switch"]')).toHaveLength(1);
-			expect(root.querySelector<HTMLInputElement>('input[role="switch"]')?.checked).toBe(false);
-			expect(root.querySelector(".transfer-off")?.textContent).toMatch(/^\s*Off: /);
-			expect(root.querySelector(".experimental-badge")?.textContent).toBe("Experimental");
-		},
-	);
-
-	it("turns it on for every host, whatever the scope shown", async () => {
-		const { update } = mount("host", false);
-		const toggle = root.querySelector<HTMLInputElement>('input[role="switch"]');
-		if (toggle === null) throw new Error("no switch");
-		toggle.checked = true;
-		toggle.dispatchEvent(new Event("change"));
-		await nextTick();
-		expect(update).toHaveBeenCalledExactlyOnceWith(
-			"global",
-			"ui",
-			"experimental.fileTransfer",
-			true,
-		);
-		// The switch is global: no override bar, no reset, at host scope.
-		expect(row("File transfer").querySelector(".override-bar")).toBeNull();
-		expect(row("File transfer").querySelector(".reset-button")).toBeNull();
-	});
-});
-
-describe("Settings › File transfer, once the switch is on", () => {
+describe("Settings › File transfer", () => {
 	it("shows localized host settings and keeps the configured path and conflict value verbatim", async () => {
-		const { update } = mount("host", true);
+		const { update } = mount("host");
 		await useDisplayLanguageStore().choose("fr");
 		await nextTick();
 
-		expect(headings()).toEqual(["Transfert de fichiers", "Envois"]);
+		expect(headings()).toEqual(["Envois"]);
 		const conflict = row("Lorsqu’un fichier existe déjà").querySelector("select");
 		expect(conflict?.selectedOptions[0]?.textContent?.trim()).toBe("Le remplacer");
 		expect(conflict?.value).toBe("replace");
@@ -169,16 +134,15 @@ describe("Settings › File transfer, once the switch is on", () => {
 	});
 
 	it("shows the upload keys and the panel's at global scope", () => {
-		mount("global", true);
-		expect(root.querySelector(".transfer-off")).toBeNull();
-		expect(labels()).toEqual(["File transfer", ...UPLOADS, ...HOST_ONLY, ...PANEL]);
-		expect(headings()).toEqual(["File transfer", "Uploads", "Panel"]);
+		mount("global");
+		expect(labels()).toEqual([...UPLOADS, ...HOST_ONLY, ...PANEL]);
+		expect(headings()).toEqual(["Uploads", "Panel"]);
 	});
 
 	it("shows every upload key at host scope, with the override and what is inherited", () => {
-		mount("host", true);
-		expect(labels()).toEqual(["File transfer", ...UPLOADS, ...HOST_ONLY]);
-		expect(headings()).toEqual(["File transfer", "Uploads"]);
+		mount("host");
+		expect(labels()).toEqual([...UPLOADS, ...HOST_ONLY]);
+		expect(headings()).toEqual(["Uploads"]);
 
 		const overridden = row("When a file already exists");
 		expect(overridden.querySelector(".override-bar")).not.toBeNull();
@@ -193,15 +157,15 @@ describe("Settings › File transfer, once the switch is on", () => {
 	});
 
 	it("leaves the host's keys out at a terminal's scope", () => {
-		mount("channel", true);
-		expect(labels()).toEqual(["File transfer", ...UPLOADS]);
+		mount("channel");
+		expect(labels()).toEqual([...UPLOADS]);
 		expect(
 			row("When a file already exists").querySelector(".setting-inherited")?.textContent,
 		).toMatch(/\(inherited: replace\s+— from Host: build-box\s*\)/);
 	});
 
 	it("writes an upload key at the scope shown, and a panel key globally", async () => {
-		const { update } = mount("host", true);
+		const { update } = mount("host");
 		const select = row("When a file already exists").querySelector("select");
 		if (select === null) throw new Error("no select");
 		select.value = "skip";
@@ -211,7 +175,7 @@ describe("Settings › File transfer, once the switch is on", () => {
 
 		app?.unmount();
 		root.remove();
-		const global = mount("global", true);
+		const global = mount("global");
 		const side = row("Panel side").querySelector("select");
 		if (side === null) throw new Error("no select");
 		side.value = "left";

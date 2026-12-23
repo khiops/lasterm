@@ -60,7 +60,6 @@ beforeEach(() => {
 			{ status: 200, headers: { "Content-Type": "application/json" } },
 		);
 	});
-	useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 	useHostsStore().hosts = [
 		{
 			id: NAS,

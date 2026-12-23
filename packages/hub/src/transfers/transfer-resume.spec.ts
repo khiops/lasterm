@@ -42,7 +42,7 @@ import {
 	waitFor,
 	waitState,
 } from "./transfer-service.fixture.js";
-import { ACKED_PERSIST_BYTES, ACKED_PERSIST_MS, SWEEP_MIN_AGE_MS } from "./transfer-service.js";
+import { ACKED_PERSIST_BYTES, ACKED_PERSIST_MS } from "./transfer-service.js";
 
 const MTIME = 1_700_000_000_000;
 const DAY_MS = 24 * 60 * 60_000;
@@ -881,7 +881,7 @@ describe("the 7-day expiry", () => {
 describe.each([LOCAL_BACKEND, sftpBackend("posix", ["hardlink@openssh.com"])])(
 	"the sweep, over $name",
 	(kind) => {
-		it("removes only the temporaries of its naming that no record knows and that are over an hour old", async () => {
+		it("removes only the temporaries of its naming that no record knows and that are over 8 days old", async () => {
 			const h = await hostOf(kind);
 			const s = serviceOn(h, kind);
 			cleanups.push(() => s.service.shutdown());
@@ -894,8 +894,9 @@ describe.each([LOCAL_BACKEND, sftpBackend("posix", ["hardlink@openssh.com"])])(
 			const [knownTemp] = temporaries(h);
 			if (knownTemp === undefined) throw new Error("no temporary");
 
-			const old = (Date.now() - SWEEP_MIN_AGE_MS - 60_000) / 1000;
-			const recent = (Date.now() - SWEEP_MIN_AGE_MS + 5 * 60_000) / 1000;
+			const old = (Date.now() - 8 * 24 * 60 * 60_000 - 60_000) / 1000;
+			// Another hub keeps an interrupted upload for 7 days.
+			const recent = (Date.now() - 7 * 24 * 60 * 60_000 - 60_000) / 1000;
 			const put = (name: string, at: number, folder = false) => {
 				const path = join(h.local(h.dir), name);
 				if (folder) mkdirSync(path);

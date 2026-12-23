@@ -88,9 +88,6 @@ export const UI_VALUE_VALIDATORS: Record<string, Record<string, (v: unknown) => 
 		keyHints: (v) => typeof v === "boolean",
 	},
 	transfer: { ...TRANSFER_CONFIG_VALIDATORS },
-	experimental: {
-		fileTransfer: (v) => typeof v === "boolean",
-	},
 };
 
 /**

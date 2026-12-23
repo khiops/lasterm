@@ -153,8 +153,6 @@ export const ErrorCode = {
 	 * counted; its rows are deleted with the host (#910).
 	 */
 	TRANSFERS_RUNNING: "TRANSFERS_RUNNING",
-	/** WS TRANSFER_* and the transfer routes: `[experimental] file_transfer` is off (#835). */
-	FILE_TRANSFER_DISABLED: "FILE_TRANSFER_DISABLED",
 	/** REST: neither the machine nor the hub has a log to give about it (#1339). */
 	NO_LOGS: "NO_LOGS",
 	/** REST: the agent installed on the host does not know how to give its logs (#1339). */

@@ -125,6 +125,7 @@ import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
 import { useProfilesStore } from "./stores/profiles.js";
 import { useToastStore } from "./stores/toast.js";
+import { useTransfersStore } from "./stores/transfers.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
 import { CONFIRMATIONS } from "./utils/confirmations.js";
 import { OPEN_FOLDER_TOKEN_KEY } from "./utils/desktop-open-folder.js";
@@ -1884,7 +1885,7 @@ describe("the window's shortcuts", () => {
 		["zone.next", "F6", { ctrl: true }],
 		["zone.previous", "F6", { ctrl: true, shift: true }],
 	] as const)("keeps the chord of %s from the shell", async (_id, key, mods) => {
-		const { hub } = await oneTerminal({ ui: { experimental: { fileTransfer: true } } });
+		const { hub } = await oneTerminal();
 		focusPane("P1");
 
 		await press(key, mods);
@@ -2049,7 +2050,7 @@ describe("each action of the shortcut table, on its chord", () => {
 			expect(zoneWithKeyboard()).toBe("tabs");
 		},
 		"files.toggle": async () => {
-			await oneTerminal({ ui: { experimental: { fileTransfer: true } } });
+			await oneTerminal();
 			focusPane("P1");
 			await press("E", { ctrl: true, shift: true });
 			expect(document.getElementById("files-panel")).not.toBeNull();
@@ -2483,15 +2484,13 @@ describe("the keyboard among tabs, panes and zones", () => {
 // its state in stores/files-panel.spec.ts, and the panel itself in components/files/*.spec.ts;
 // whether it docks or floats, in App.browser.spec.ts; here, how the window holds it.
 describe("the files panel in the window", () => {
-	const ON = { experimental: { fileTransfer: true } };
 	const panel = () => document.getElementById("files-panel");
 	const part = () =>
 		document.activeElement?.closest("[data-files-part]")?.getAttribute("data-files-part") ?? null;
 
-	it("shows the panel it was left open in once file transfer is on", async () => {
+	it("shows the panel it was left open in", async () => {
 		await mountWindow({
 			channels: [live("T1")],
-			ui: ON,
 			storage: { "lasterm:files:open": "true" },
 			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
 		});
@@ -2499,36 +2498,11 @@ describe("the files panel in the window", () => {
 		expect(panel()).not.toBeNull();
 	});
 
-	it("shows no files panel while file transfer is off, whatever it was left as", async () => {
-		await mountWindow({
-			channels: [live("T1")],
-			storage: { "lasterm:files:open": "true" },
-			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
-		});
-
-		expect(panel()).toBeNull();
-	});
-
-	// The shortcut table reads the switch from the UI config: off, the chord is the terminal's, as
-	// it was before the panel (xterm itself sends nothing for Ctrl+Shift+E).
-	it("leaves Ctrl+Shift+E to the terminal while file transfer is off", async () => {
-		await oneTerminal();
-		focusPane("P1");
-
-		const event = await press("E", { ctrl: true, shift: true });
-
-		expect(event.defaultPrevented).toBe(false);
-		expect(panel()).toBeNull();
-	});
-
-	it("refreshes Files availability and its assigned chord after missing both changes", async () => {
+	it("follows the chord assigned to Files while the window was disconnected", async () => {
 		const { hub } = await oneTerminal({ ui: { keybindings: { overrides: {}, diagnostic: null } } });
-		focusPane("P1");
-		expect((await press("E", { ctrl: true, shift: true })).defaultPrevented).toBe(false);
 		hub.drop();
 		hub.answers.set("GET /api/config/ui", () => json({}, 503));
 		hub.answers.set("GET /api/config/ui?keybindings=1", () => json(hub.ui));
-		hub.ui.experimental = { fileTransfer: true };
 		hub.ui.keybindings = { overrides: { "files.toggle": "alt+j" }, diagnostic: null };
 		await hub.reconnect();
 		await settle();
@@ -2541,7 +2515,7 @@ describe("the files panel in the window", () => {
 
 	// The panes and the panel share the row under the tab bar; the panes keep their zone.
 	it("shows the panel below the tab bar, beside the panes", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 
 		await press("E", { ctrl: true, shift: true });
@@ -2553,7 +2527,7 @@ describe("the files panel in the window", () => {
 	});
 
 	it("opens on Ctrl+Shift+E with the keyboard in its Files part", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 
 		await press("E", { ctrl: true, shift: true });
@@ -2563,7 +2537,7 @@ describe("the files panel in the window", () => {
 
 	// With the keyboard in it, the chord closes it back to the pane.
 	it("closes on Ctrl+Shift+E from inside it, and the keyboard goes back to the pane", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 
@@ -2575,7 +2549,7 @@ describe("the files panel in the window", () => {
 
 	// Open, the chord takes the keyboard into it.
 	it("takes the keyboard into the open panel on Ctrl+Shift+E from a pane", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 		focusPane("P1");
@@ -2587,15 +2561,29 @@ describe("the files panel in the window", () => {
 	});
 
 	it("opens from the palette's Files row with the keyboard in it", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 
 		await runPaletteRow("Files: Show panel");
 
 		expect(part()).toBe("files");
 	});
 
+	it("picks files for the focused terminal from the palette's upload row", async () => {
+		await oneTerminal();
+		const pick = vi.spyOn(useTransfersStore(), "pickAndUpload").mockResolvedValue();
+
+		await runPaletteRow("Files: Upload to this terminal's directory…");
+
+		expect(pick).toHaveBeenCalledExactlyOnceWith("files", {
+			channelId: "T1",
+			paneId: "P1",
+			dir: null,
+			place: "pane",
+		});
+	});
+
 	it("closes from its own close button, and the keyboard goes back to the pane", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 
@@ -2608,7 +2596,6 @@ describe("the files panel in the window", () => {
 	it("attaches the panel to the terminal of the focused pane", async () => {
 		await mountWindow({
 			channels: [live("T1"), live("T2")],
-			ui: ON,
 			layout: {
 				tabs: [
 					{
@@ -2632,7 +2619,6 @@ describe("the files panel in the window", () => {
 	it("says there is no terminal while an empty pane has the focus", async () => {
 		await mountWindow({
 			channels: [live("T1")],
-			ui: ON,
 			layout: {
 				tabs: [
 					{ id: "TAB1", root: split("vertical", term("T1", "P1"), vacant("V1")), activePane: "V1" },
@@ -2650,7 +2636,6 @@ describe("the files panel in the window", () => {
 	it("focuses the pane of the terminal a pane's Files button names", async () => {
 		await mountWindow({
 			channels: [live("T1"), live("T2")],
-			ui: ON,
 			layout: {
 				tabs: [
 					{
@@ -2671,7 +2656,7 @@ describe("the files panel in the window", () => {
 
 	// F6 inside the panel goes from Files to Transfers before it leaves it.
 	it("moves F6 from the panel's Files part to its Transfers part, then out of it", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 
@@ -2683,7 +2668,7 @@ describe("the files panel in the window", () => {
 	});
 
 	it("moves Shift+F6 from the panel's Transfers part back to its Files part", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 		await press("F6", { ctrl: true });
@@ -2696,7 +2681,7 @@ describe("the files panel in the window", () => {
 
 	// The panel's zone comes where it sits: on the left, before the panes.
 	it("puts the panel in the F6 order where it sits", async () => {
-		await oneTerminal({ ui: { ...ON, transfer: { panelSide: "left" } } });
+		await oneTerminal({ ui: { transfer: { panelSide: "left" } } });
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 		document.querySelector<HTMLElement>('.tab-bar [role="tab"]')?.focus();
@@ -2707,7 +2692,7 @@ describe("the files panel in the window", () => {
 	});
 
 	it("goes back to the pane on Esc in the panel", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 
@@ -2719,7 +2704,7 @@ describe("the files panel in the window", () => {
 
 	// A question that Esc cancels keeps its Esc: the panel's "Keep this for".
 	it("leaves Esc to a question of the panel that Esc cancels", async () => {
-		await oneTerminal({ ui: ON });
+		await oneTerminal();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 		const toggle = panel()?.querySelector<HTMLElement>(".files-options__toggle");
@@ -4595,7 +4580,6 @@ describe("the settings the window reads", () => {
 	const toasts = () =>
 		[...document.querySelectorAll(".toast-item .toast-text")].map((el) => el.textContent?.trim());
 	const panel = () => document.getElementById("files-panel");
-	const ON = { experimental: { fileTransfer: true } };
 	const tabsT1T2T3 = (ui?: Record<string, unknown>) =>
 		mountWindow({
 			channels: [live("T1"), live("T2"), live("T3")],
@@ -4734,7 +4718,7 @@ describe("the settings the window reads", () => {
 		}
 
 		it("keeps the files panel closed when files are dragged in with it set to false", async () => {
-			await oneTerminal({ ui: { ...ON, transfer: { openOnDrag: false } } });
+			await oneTerminal({ ui: { transfer: { openOnDrag: false } } });
 
 			await dragFilesIn();
 
@@ -4742,7 +4726,7 @@ describe("the settings the window reads", () => {
 		});
 
 		it("opens the files panel when files are dragged in, by default", async () => {
-			await oneTerminal({ ui: ON });
+			await oneTerminal();
 
 			await dragFilesIn();
 
@@ -4756,7 +4740,7 @@ describe("the settings the window reads", () => {
 			[...(panel()?.classList ?? [])].filter((name) => name.startsWith("files-panel--"));
 
 		it("docks the panel on the left when set to left", async () => {
-			await oneTerminal({ ui: { ...ON, transfer: { panelSide: "left" } } });
+			await oneTerminal({ ui: { transfer: { panelSide: "left" } } });
 			focusPane("P1");
 			await press("E", { ctrl: true, shift: true });
 
@@ -4765,7 +4749,7 @@ describe("the settings the window reads", () => {
 		});
 
 		it("docks the panel on the right when set to right", async () => {
-			await oneTerminal({ ui: { ...ON, transfer: { panelSide: "right" } } });
+			await oneTerminal({ ui: { transfer: { panelSide: "right" } } });
 			focusPane("P1");
 			await press("E", { ctrl: true, shift: true });
 

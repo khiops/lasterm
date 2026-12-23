@@ -1619,7 +1619,6 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 		});
 
 		it("is no file's ticket, for one host too", async () => {
-			fs.writeFileSync(home.configFile, "[experimental]\nfile_transfer = true\n");
 			const { hub, host, entry } = await withHost();
 			const base = `/api/hosts/${entry.id}/files`;
 			const file = await hub.request("POST", `${base}/content-ticket`, {
@@ -1638,8 +1637,6 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 		});
 
 		it("is no file's ticket, and is counted apart from them", async () => {
-			// The files' routes are there only with the setting; the logs' own without it.
-			fs.writeFileSync(home.configFile, "[experimental]\nfile_transfer = true\n");
 			const hub = await home.start();
 			hubFiles({ "hub.jsonl": "now\n" });
 			const file = path.join(home.dir, "file.txt");

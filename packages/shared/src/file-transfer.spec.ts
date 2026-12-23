@@ -9,13 +9,10 @@ import {
 	UI_SECTION_KEYS,
 } from "./config.js";
 import {
-	DEFAULT_EXPERIMENTAL_CONFIG,
 	DEFAULT_TRANSFER_CONFIG,
-	EXPERIMENTAL_CONFIG_KEYS,
 	HOST_ONLY_PROFILE_KEYS,
 	isFilesColumns,
 	isFilesColumnWidth,
-	isFileTransferEnabled,
 	isTransferPanelWidth,
 	parseFilesColumns,
 	TRANSFER_CONFIG_KEYS,
@@ -57,12 +54,6 @@ describe("file transfer's keys", () => {
 	it("keep the files panel's width in [layout], 300 px by default", () => {
 		expect(LAYOUT_CONFIG_KEYS).toContain("transferPanelWidth");
 		expect(DEFAULT_LAYOUT_CONFIG.transferPanelWidth).toBe(300);
-	});
-
-	it("wait behind [experimental] file_transfer, off by default", () => {
-		expect(UI_CONFIG_SECTIONS).toContain("experimental");
-		expect(UI_SECTION_KEYS.experimental).toEqual(EXPERIMENTAL_CONFIG_KEYS);
-		expect(DEFAULT_EXPERIMENTAL_CONFIG).toEqual({ fileTransfer: false });
 	});
 });
 
@@ -155,22 +146,6 @@ describe("isTransferPanelWidth", () => {
 
 	it.each([239, 4097, 300.5, "300", 0])("refuses %j", (width) => {
 		expect(isTransferPanelWidth(width)).toBe(false);
-	});
-});
-
-// ─── The switch ──────────────────────────────────────────────────────────────
-
-describe("isFileTransferEnabled", () => {
-	it("is on only when the UI config says true", () => {
-		expect(isFileTransferEnabled({ experimental: { fileTransfer: true } })).toBe(true);
-	});
-
-	it("is off by default, and for anything short of true", () => {
-		expect(isFileTransferEnabled(undefined)).toBe(false);
-		expect(isFileTransferEnabled(null)).toBe(false);
-		expect(isFileTransferEnabled({})).toBe(false);
-		expect(isFileTransferEnabled({ experimental: DEFAULT_EXPERIMENTAL_CONFIG })).toBe(false);
-		expect(isFileTransferEnabled({ experimental: {} })).toBe(false);
 	});
 });
 

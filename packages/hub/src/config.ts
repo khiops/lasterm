@@ -39,7 +39,6 @@ import {
 	DEFAULT_AGENT_CONFIG,
 	DEFAULT_APPEARANCE,
 	DEFAULT_ELEVATION_CONFIG,
-	DEFAULT_EXPERIMENTAL_CONFIG,
 	DEFAULT_LAYOUT_CONFIG,
 	DEFAULT_PROFILE,
 	DEFAULT_SSH_CONFIG,
@@ -269,7 +268,6 @@ export const DEFAULT_UI_CONFIG: UiConfig = {
 	layout: { ...DEFAULT_LAYOUT_CONFIG },
 	keyboard: { ...DEFAULT_KEYBOARD_CONFIG },
 	transfer: { ...DEFAULT_TRANSFER_CONFIG },
-	experimental: { ...DEFAULT_EXPERIMENTAL_CONFIG },
 };
 
 /**
@@ -288,7 +286,6 @@ export function extractUiConfig(parsed: TOML.JsonMap): UiConfig {
 		layout: { ...DEFAULT_LAYOUT_CONFIG },
 		keyboard: { ...DEFAULT_KEYBOARD_CONFIG },
 		transfer: { ...DEFAULT_TRANSFER_CONFIG },
-		experimental: { ...DEFAULT_EXPERIMENTAL_CONFIG },
 	};
 
 	// ── [ui] section ────────────────────────────────────────────────────
@@ -476,15 +473,6 @@ export function extractUiConfig(parsed: TOML.JsonMap): UiConfig {
 		for (const key of TRANSFER_CONFIG_KEYS) {
 			const value = raw[camelToSnake(key)];
 			if (TRANSFER_CONFIG_VALIDATORS[key](value)) transfer[key] = value;
-		}
-	}
-
-	// ── [experimental] section (#835) ───────────────────────────────────
-	const experimentalSection = parsed.experimental;
-	if (experimentalSection != null && typeof experimentalSection === "object") {
-		const raw = experimentalSection as Record<string, unknown>;
-		if (typeof raw.file_transfer === "boolean") {
-			config.experimental.fileTransfer = raw.file_transfer;
 		}
 	}
 

@@ -194,15 +194,6 @@ const remoteErrors = {
 		"文件访问失败",
 		"ファイルにアクセスできませんでした",
 	],
-	FILE_TRANSFER_DISABLED: [
-		"File transfer is disabled",
-		"Les transferts de fichiers sont désactivés",
-		"La transferencia de archivos está desactivada",
-		"Dateiübertragung ist deaktiviert",
-		"A transferência de arquivos está desativada",
-		"文件传输已禁用",
-		"ファイル転送は無効です",
-	],
 	HOST_NOT_CONNECTED: [
 		"The host is not connected",
 		"L’hôte n’est pas connecté",

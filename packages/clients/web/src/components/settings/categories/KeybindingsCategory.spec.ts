@@ -11,7 +11,6 @@ import {
 	APP_SHORTCUTS,
 	type AppActionId,
 	outsideTerminalKeys,
-	readSwitchesFrom,
 	shortcutKeys,
 } from "../../../utils/app-shortcuts.js";
 import KeybindingsCategory from "./KeybindingsCategory.vue";
@@ -23,7 +22,6 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root?.remove();
-	readSwitchesFrom(() => false);
 	vi.doUnmock("../../../utils/app-shortcuts.js");
 	vi.resetModules();
 	document.documentElement.removeAttribute("lang");
@@ -118,7 +116,6 @@ describe("Settings › Keybindings", () => {
 	};
 
 	it("shows every shortcut of the table, with the keys the table gives it", () => {
-		readSwitchesFrom(() => true);
 		const rows = mountRows();
 		for (const id of Object.keys(APP_SHORTCUTS) as AppActionId[]) {
 			const [group, label] = SHOWN[id];
@@ -169,26 +166,12 @@ describe("Settings › Keybindings", () => {
 		overlay.close();
 	});
 
-	// The files panel waits behind file transfer's switch (#835, #836), and its chord with it.
-	it("shows the files panel's chord only while file transfer is on", () => {
-		readSwitchesFrom(() => false);
-		expect(mountRows().some((row) => row.label === "Files Panel")).toBe(false);
-		app?.unmount();
-		root.remove();
-		readSwitchesFrom((name) => name === "fileTransfer");
-		expect(mountRows().find((row) => row.label === "Files Panel")).toMatchObject({
-			group: "Files",
-			keys: ["Ctrl", "Shift", "E"],
-		});
-	});
-
 	// The page reads each action's name and chord from the table rather than writing them again:
 	// over a table that names and binds every action otherwise, it shows what that table says.
 	it("names the actions and shows their chords as the table does, whatever it says", async () => {
 		vi.resetModules();
 		vi.doMock("../../../utils/app-shortcuts.js", async (importOriginal) => {
 			const table = await importOriginal<typeof import("../../../utils/app-shortcuts.js")>();
-			table.readSwitchesFrom(() => true);
 			const ids = Object.keys(table.APP_SHORTCUT_NAMES) as AppActionId[];
 			return {
 				...table,
@@ -209,7 +192,6 @@ describe("Settings › Keybindings", () => {
 
 	// Settings › Keybindings listed Ctrl+T, Ctrl+W, Ctrl+\ and Ctrl+- that nothing handled (#631).
 	it("shows no chord but the table's and the keys inside an area", () => {
-		readSwitchesFrom(() => true);
 		const handled = new Set(
 			(Object.keys(APP_SHORTCUTS) as AppActionId[]).map((id) => shortcutKeys(id).join("+")),
 		);

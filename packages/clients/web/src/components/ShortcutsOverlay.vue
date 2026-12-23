@@ -85,7 +85,6 @@ import { useDisplayLanguageStore } from "../stores/display-language.js";
 import {
 	filterShortcutGroups,
 	localizedShortcutGroups,
-	offeredShortcutGroups,
 } from "../utils/key-hints.js";
 import KeyHints from "./KeyHints.vue";
 
@@ -99,7 +98,7 @@ const query = ref("");
 
 // An action behind a switch that is off (the files panel's, #835) is not listed.
 const shownGroups = computed(() =>
-	filterShortcutGroups(offeredShortcutGroups(localizedShortcutGroups(language.locale)), query.value, language.locale),
+	filterShortcutGroups(localizedShortcutGroups(language.locale), query.value, language.locale),
 );
 
 // Each opening starts from the whole list.

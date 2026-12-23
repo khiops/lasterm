@@ -75,11 +75,6 @@
 										v-else-if="settingsStore.activeCategory === 'environment'"
 										:scope="settingsStore.activeScope"
 									/>
-									<FileTransferCategory
-										v-else-if="settingsStore.activeCategory === 'transfer'"
-										:scope="settingsStore.activeScope"
-										v-bind="hostName !== undefined ? { hostName } : {}"
-									/>
 									<ElevationCategory
 										v-else-if="settingsStore.activeCategory === 'elevation'"
 										:scope="settingsStore.activeScope"
@@ -152,7 +147,6 @@ import DesktopCategory from './categories/DesktopCategory.vue';
 import ConfirmationsCategory from './categories/ConfirmationsCategory.vue';
 import ElevationCategory from './categories/ElevationCategory.vue';
 import EnvironmentCategory from './categories/EnvironmentCategory.vue';
-import FileTransferCategory from './categories/FileTransferCategory.vue';
 import KeybindingsCategory from './categories/KeybindingsCategory.vue';
 import LogsCategory from './categories/LogsCategory.vue';
 import SchemaCategory from './categories/SchemaCategory.vue';

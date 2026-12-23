@@ -560,14 +560,12 @@ import { hubFetch } from './utils/hub-fetch.js';
 import { type ReplaceAgentResponse, replaceAgentQuestion, replaceAgentWithConsent } from './utils/replace-agent.js';
 import {
 	type AppActionId,
-	isActionOffered,
 	isDefaultShortcut,
 	keyboardPlaceOf,
 	matchingShortcuts,
 	type PaneDirection,
 	paneMoveOf,
 	readShortcutsFrom,
-	readSwitchesFrom,
 	runsInModalDialog,
 	tabNumberOf,
 } from './utils/app-shortcuts.js';
@@ -745,16 +743,12 @@ provide(
 
 // ─── The files panel (#836) ──────────────────────────────────────────────────
 
-// The shortcut table reads the experimental switches from the UI config: the files panel's
-// chord is no shortcut, and is listed nowhere, while file transfer is off (#835).
-readSwitchesFrom((name) => configStore.uiConfig.experimental?.[name] === true);
-
 const filesPanel = useFilesPanelStore();
 /**
- * Everything of the panel waits behind file transfer's switch. On a terminal this window reads,
- * it shows as its reader chose there, following the writer's by default (#838).
+ * On a terminal this window reads, the panel shows as its reader chose there, following the
+ * writer's by default (#838).
  */
-const filesPanelShown = computed(() => configStore.fileTransferEnabled && filesPanel.shown);
+const filesPanelShown = computed(() => filesPanel.shown);
 const filesPanelSide = computed<'left' | 'right'>(() =>
 	configStore.uiConfig.transfer?.panelSide === 'left' ? 'left' : 'right',
 );
@@ -858,7 +852,7 @@ watch(
 );
 // The uploads of the terminals shown, once the hub can be asked: a reload's, the writer's.
 watch(
-	() => configStore.fileTransferEnabled && sessionStore.authenticated,
+	() => sessionStore.authenticated,
 	(ready) => {
 		if (ready) transfers.readShownChannels();
 	},
@@ -874,7 +868,7 @@ let stopTransferGuards: (() => void) | null = null;
 function onWindowDragEnter(event: DragEvent): void {
 	if (!event.dataTransfer?.types.includes('Files')) return;
 	const channelId = focusedTerminal.value;
-	if (!configStore.fileTransferEnabled || filesPanel.shown || channelId === null) return;
+	if (filesPanel.shown || channelId === null) return;
 	if (configStore.uiConfig.transfer?.openOnDrag === false) return;
 	// A terminal this window only reads takes no drop: a drag there leaves its reader's choice
 	// of panel (#838) as it was.
@@ -968,7 +962,6 @@ function keyboardInFilesPanel(): boolean {
  * keyboard goes into it; with the keyboard in it already, it closes, back to the pane.
  */
 function toggleFilesPanel(): void {
-	if (!configStore.fileTransferEnabled) return;
 	if (filesPanel.shown && keyboardInFilesPanel()) closeFilesPanel();
 	else filesPanel.openFor(null, { keyboard: true });
 }
@@ -1090,11 +1083,11 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 			break;
 		// "Files: Show panel": on the focused terminal, with the keyboard in it (#836).
 		case 'action:files-show':
-			if (configStore.fileTransferEnabled) filesPanel.openFor(null, { keyboard: true });
+			filesPanel.openFor(null, { keyboard: true });
 			break;
 		// "Files: Upload to this terminal's directory…": the picker, without a drag (#837).
 		case 'action:files-upload':
-			if (configStore.fileTransferEnabled && focusedTerminal.value !== null) {
+			if (focusedTerminal.value !== null) {
 				void transfers.pickAndUpload('files', {
 					channelId: focusedTerminal.value,
 					paneId: focusedPaneId.value,
@@ -2148,7 +2141,7 @@ function onShortcutContextChange(): void {
 }
 
 watch(() => keybindingsStore.snapshot, () => shortcutPresses.bindingsChanged(), { flush: 'sync' });
-watch([showSettings, commandPalette.isOpen, shortcutsOverlay.isOpen, sshPortsHost, () => isActionOffered('files.toggle')],
+watch([showSettings, commandPalette.isOpen, shortcutsOverlay.isOpen, sshPortsHost],
 	onShortcutContextChange, { flush: 'sync' });
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,

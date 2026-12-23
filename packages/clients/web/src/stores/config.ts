@@ -2,9 +2,7 @@ import {
 	type CascadeResponse,
 	type ChannelsConfig,
 	DEFAULT_PROFILE,
-	type ExperimentalConfig,
 	type FontFamily,
-	isFileTransferEnabled,
 	type KeyboardConfig,
 	type LayoutConfig,
 	type NotificationConfig,
@@ -22,7 +20,7 @@ import {
 	type TransferConfig,
 } from "@lasterm/shared";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import { type AssetHandle, acquireAsset, parseAssetPath } from "../utils/asset-holder.js";
 import type { AlwaysChoice } from "../utils/exit-action.js";
 import { hubFetch } from "../utils/hub-fetch.js";
@@ -138,7 +136,6 @@ interface UiConfig {
 	layout?: LayoutConfig;
 	keyboard?: KeyboardConfig;
 	transfer?: TransferConfig;
-	experimental?: ExperimentalConfig;
 }
 
 /** The UI sections `saveUiSettings` writes. */
@@ -161,38 +158,6 @@ export const useConfigStore = defineStore("config", () => {
 	 * say nothing of `tabs.scope` (#1236).
 	 */
 	const uiConfigLoaded = ref(false);
-	let filesReadSequence = 0;
-	let filesAppliedSequence = 0;
-
-	function trackFilesRead(): () => boolean {
-		const sequence = ++filesReadSequence;
-		return () => {
-			if (sequence < filesAppliedSequence) return false;
-			filesAppliedSequence = sequence;
-			return true;
-		};
-	}
-
-	// Shortcut reads carry this switch too. They do not finish the ordinary
-	// preferences load that gates work such as desktop folder opening.
-	function beginShortcutFilesRead(): (enabled: boolean) => void {
-		const accept = trackFilesRead();
-		return (fileTransfer) => {
-			if (!accept() || fileTransfer === isFileTransferEnabled(uiConfig.value)) return;
-			uiConfig.value = {
-				...uiConfig.value,
-				experimental: { ...uiConfig.value.experimental, fileTransfer },
-			};
-		};
-	}
-
-	/**
-	 * File transfer is on (`[experimental] file_transfer`, #835): what the drop
-	 * on a terminal and the files panel check before anything (#836, #837).
-	 * Off until the UI config is read, and until someone turns it on.
-	 */
-	const fileTransferEnabled = computed(() => isFileTransferEnabled(uiConfig.value));
-
 	// ─── Profile change event bus ─────────────────────────────────────────
 	const profileChangeListeners = new Set<ProfileChangeListener>();
 
@@ -296,17 +261,12 @@ export const useConfigStore = defineStore("config", () => {
 		const authStore = useAuthStore();
 		// Not paired yet: there is nothing to authenticate with, and a request would be refused.
 		if (authStore.token === null) return;
-		const acceptFiles = trackFilesRead();
 		try {
 			const resp = await hubFetch(`${hubBaseUrl()}/api/config/ui`, {
 				headers: { Authorization: `Bearer ${authStore.token}` },
 			});
 			if (resp.ok) {
 				const settings: UiConfig = await resp.json();
-				if (!acceptFiles()) {
-					const fileTransfer = isFileTransferEnabled(uiConfig.value);
-					settings.experimental = { ...settings.experimental, fileTransfer };
-				}
 				uiConfig.value = settings;
 				uiConfigLoaded.value = true;
 			}
@@ -514,12 +474,10 @@ export const useConfigStore = defineStore("config", () => {
 		loaded,
 		uiConfig,
 		uiConfigLoaded,
-		fileTransferEnabled,
 		loadFonts,
 		loadSystemFonts,
 		loadProfile,
 		loadUiConfig,
-		beginShortcutFilesRead,
 		saveUiSettings,
 		readProfileLayers,
 		readCascade,

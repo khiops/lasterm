@@ -392,7 +392,7 @@ NODE-SQLITE (#893).
 - **The page reports, the shell decides.** The page sends its uploads on every change
   (`set_uploads_in_progress`, async per #824), counted from 1 per document so that calls run out of
   order cannot leave a stale count; the rules are plain state in `src-tauri/src/uploads.rs`, tested
-  without a window. While the page reports nothing, as with `[experimental] file_transfer` off,
+  without a window. While the page reports nothing,
   every quit and the tray are as before.
 - **The question is native.** Quitting is the shell's, and the page may be hidden or stuck when it
   is asked; the other quit question ("other clients connected") is native too. Every quit path goes
@@ -442,9 +442,10 @@ NODE-SQLITE (#893).
 - **Discard removes by recorded path; the sweep by name, age and ignorance.** Discard and the
   7-day expiry remove exactly the temporaries their record names, at once or, for a host away, at
   its next connection, the record kept as `discarded` until then. The sweep at an upload's start
-  removes only what matches the hub's naming, is a file, is older than an hour and that no record
-  knows: what a hub that died before writing its record left. The hour is there for another hub
-  writing to the same folder, whose temporaries no record of this one knows; a temporary whose bytes
+  removes only what matches the hub's naming, is a file, is older than 8 days and that no record
+  knows: what a hub that died before writing its record left. The 8 days are there for another hub
+  uploading to the same folder, whose temporaries no record of this one knows, and which keeps those
+  of an interrupted upload for 7 days; a temporary whose bytes
   are all there carries the file's own time, so a second hub's upload waiting on a conflict there
   can look old. That case was accepted: it needs two hubs uploading into one folder, one of them
   leaving a conflict unanswered.
@@ -498,13 +499,13 @@ NODE-SQLITE (#893).
 
 ---
 
-## FILE-TRANSFER-SETTINGS — upload keys cascade to the terminal, and the whole feature waits behind an experimental switch (#835, 2026-11-06)
+## FILE-TRANSFER-SETTINGS — upload keys cascade to the terminal (#835, 2026-11-06)
 
 - What differs by host goes in the terminal profile, the only cascade with host and terminal layers, as `when_ended` did: `transfer_drop`, `transfer_confirm_drop`, `transfer_on_conflict` and `transfer_follow_cwd` at every scope; `transfer_fallback_dir` and `transfer_verify` globally or per host only, since they are about the host's file system and its SSH server, not a shell on it. A terminal's profile refuses those two.
 - What is about the window goes in a global `[transfer]` section (the files panel's side, opening on a drag, transfers at once, hidden files), and its width in `[layout] transfer_panel_width`, as the sidebar's.
 - Every value is checked where it is written, by tables in `@lasterm/shared` (`file-transfer.ts`) that the routes and `config.toml`'s reader share: a value a route refuses is not read from the file either, and the default holds.
 - One scoped write, `planProfileWrite`: a key set for a host or globally, then the overrides nearer to one terminal dropped so that it holds there. "Always do this" (#574) moved onto it; the files panel's options (#836) and an upload's conflict step (#837) use it. It returns what it would drop, from the layers given, so that a caller can say so before writing.
-- **The experimental switch.** `[experimental] file_transfer`, off by default, gates the whole feature until upload (#837) lands, so that no release shows half of it. A section of its own rather than a key of `[transfer]`: a switch there goes when its feature is done, and nothing reads a key left behind, where an `enabled` among the feature's settings would read as a lasting off switch. `isFileTransferEnabled` is the one check every part makes. While it is off, Settings › File transfer shows the switch and one line.
+- **No switch (2026-12-23).** The feature shipped unfinished behind `[experimental] file_transfer`, off by default. Uploads (#837), their resume (#860) and the panel (#836) being done, the switch and its section are gone and file transfer is on for everyone; a key left behind in `config.toml` is not read. `transfer_drop = "off"` is what keeps a terminal from sending dropped files.
 - Settings can be opened at a category, a scope, a host and a terminal of the caller's (`openAt`), which the files panel's gear needs; the sidebar's selection is left as it is, and closing forgets the place.
 
 ---

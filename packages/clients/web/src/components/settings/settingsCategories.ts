@@ -12,7 +12,6 @@ export const ALL_CATEGORIES: CategoryDef[] = [
 	{ id: "wallpaper", scopes: ["global", "host", "channel"] },
 	{ id: "terminal", scopes: ["global", "host", "channel"] },
 	{ id: "environment", scopes: ["global", "host", "channel"] },
-	// Only its experimental switch until that is on (#835).
 	{ id: "transfer", scopes: ["global", "host", "channel"] },
 	{ id: "tabs", scopes: ["global"] },
 	{ id: "confirmations", scopes: ["global"] },

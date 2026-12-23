@@ -1183,14 +1183,6 @@ describe("the usual log at warn or error (A11k)", () => {
 
 // ─── The API ──────────────────────────────────────────────────────────────────
 
-describe("switches do not need file transfer", () => {
-	it("work with [experimental] file_transfer off", async () => {
-		const hub = await homeWith("[experimental]\nfile_transfer = false\n").start();
-		expect((await hub.turn("local", true)).machines[0]?.on).toBe(true);
-		expect((await hub.turn(null, false)).machines[0]?.on).toBe(false);
-	});
-});
-
 describe("refuses", () => {
 	const ROUTES = [
 		["GET", "/api/logging"],

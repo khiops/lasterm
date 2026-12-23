@@ -36,8 +36,6 @@ const TICKS_AT_EPOCH = 621_355_968_000_000_000n;
 export interface FileContentDeps {
 	readonly files: Pick<HostFilesService, "openForRead" | "downloadTarget" | "hostOf">;
 	readonly tickets: DownloadTickets;
-	/** `[experimental] file_transfer`, read at each request. */
-	enabled(): boolean;
 	/** Count an open download response on a host until the returned function is called (#840 H13). */
 	responseOpen(hostId: string): () => void;
 }
@@ -236,14 +234,6 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 		return refuse(reply, 500, "FILE_ACCESS_FAILED", "The download failed unexpectedly");
 	};
 
-	const disabled = (reply: FastifyReply): FastifyReply =>
-		refuse(
-			reply,
-			404,
-			ErrorCode.FILE_TRANSFER_DISABLED,
-			"File transfer is off: [experimental] file_transfer",
-		);
-
 	const readPathQuery = (request: FastifyRequest): string | { error: string } => {
 		const path = (request.query as { path?: unknown } | null)?.path;
 		if (typeof path !== "string" || path === "") return { error: "path is required, once." };
@@ -258,7 +248,6 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 		reply: FastifyReply,
 		target: DownloadTarget,
 	): Promise<FastifyReply> => {
-		if (!deps.enabled()) return disabled(reply);
 		let path: string;
 		const grant = request.downloadGrant ?? null;
 		if (grant !== null && grant.kind === "file") {
@@ -396,7 +385,6 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 		reply: FastifyReply,
 		target: DownloadTarget,
 	): Promise<FastifyReply> => {
-		if (!deps.enabled()) return disabled(reply);
 		const body = request.body as { path?: unknown } | null;
 		const path = body?.path;
 		if (typeof path !== "string" || path === "" || path.length > MAX_PATH_LENGTH) {

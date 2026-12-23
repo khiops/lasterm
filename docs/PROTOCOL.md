@@ -1443,8 +1443,7 @@ Sent immediately after `AUTH_OK`. Full snapshot of all active sessions and chann
   // whose connection ran its terminals has none left. Absent when there are none.
   user_disconnected_hosts?: string[],
   // The uploads the hub holds as interrupted (§ 4.19, #860): a restart's, a window's that
-  // left, a connection's closed on purpose. Absent when there are none, and while
-  // [experimental] file_transfer is off.
+  // left, a connection's closed on purpose. Absent when there are none.
   transfers?: Array<{
     transfer_id: string, channel_id: string, host_id: string,
     dir: string,                    // normalised for the host
@@ -1937,8 +1936,7 @@ one of its own writes was under way.
 
 Sending files to the host a terminal runs on. Everything but the bytes goes over the WebSocket;
 the bytes go over REST, chunk by chunk (§ 6, Transfers), so that a window's terminal output is
-never queued behind them. Every message waits behind `[experimental] file_transfer`: while it is
-off, each is answered `TRANSFER_ERROR` `FILE_TRANSFER_DISABLED`, and nothing is done. An upload is
+never queued behind them. An upload is
 bound to its host and its destination folder from its start, and outlives the terminal it started
 from: the terminal ending, or being killed, stops nothing.
 
@@ -2238,9 +2236,10 @@ hold less than the record says: that file starts again.
 changed, as Discard does, looked at when the hub starts and every hour; its temporaries are removed
 when its host is next reached. When an upload starts, the hub removes from each folder of the
 destination it lists the temporaries of its naming (`.<name>.<16 hex>.partial`, files only) that no
-record knows and that are older than an hour: what a hub that died before writing its record left.
-A temporary a record knows is never swept, nor anything younger, nor a name of another shape; the
-hour leaves alone what another hub may still be writing there.
+record knows and that are older than 8 days: what a hub that died before writing its record left.
+A temporary a record knows is never swept, nor anything younger, nor a name of another shape. The
+age is the file's own time on the host. Another hub's temporaries are unknown here: the 8 days spare
+those written lately, not one that carries an older time.
 
 **Retirement and updates.** An interrupted upload holds no connection: an outdated remote daemon
 may be retired (§ 3.17, #805), and the hub updated, while one waits, its record kept. A resume
@@ -2914,8 +2913,7 @@ deployment asks it (`uname -sm`, then the Windows architecture).
 #### Downloads
 
 A file of the host a terminal runs on, as a download (#840), for any authenticated client, a reader
-of the terminal included; the write lock plays no part. Every route waits behind
-`[experimental] file_transfer`, and answers 404 `FILE_TRANSFER_DISABLED` while it is off.
+of the terminal included; the write lock plays no part.
 
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
@@ -2973,8 +2971,7 @@ naming "1 download", until it is told to stop it (`force`, `stop_transfers`).
 
 #### Transfers
 
-Uploads (#833, § 4.19): a file's bytes, and what an upload is at. Every route waits behind
-`[experimental] file_transfer`, and answers 404 `FILE_TRANSFER_DISABLED` while it is off.
+Uploads (#833, § 4.19): a file's bytes, and what an upload is at.
 
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
@@ -3031,7 +3028,7 @@ hub drops its record; an interrupted one stays across restarts until it is resum
 | GET | `/api/config/ui` | ● | UI behavioral config |
 | GET | `/api/config/cascade` | ● | Full 4-layer cascade, the merged result included (query: `?host_id=X&channel_id=Y`) |
 | PUT | `/api/config/global` | ● | `{ terminal: {...} }` → `{ ok }`. A `null` inside `terminal.env` is a removal, written `false` in `config.toml` (which has no null) and read back as `null`. A file-transfer value outside its table (CONFIG_REFERENCE.md `[terminal]`) 400 `INVALID_VALUE`, and nothing is written |
-| PUT | `/api/config/ui` | ● | `{ <section>: { <key>: value } }` → `{ ok }`. A key the section does not have 400 `VALIDATION_ERROR`, a value its rule refuses 400 `INVALID_VALUE`. `transfer` and `experimental` are sections (#835) |
+| PUT | `/api/config/ui` | ● | `{ <section>: { <key>: value } }` → `{ ok }`. A key the section does not have 400 `VALIDATION_ERROR`, a value its rule refuses 400 `INVALID_VALUE`. `transfer` is a section (#835) |
 | PUT | `/api/config/appearance` | ● | `{ theme?, autoSwitch?, ... }` → `{ ok }` |
 | GET | `/api/config/elevation` | ● | Current elevation config |
 | PUT | `/api/config/elevation` | ● | `{ methodLinux?, methodDarwin?, ... }` → `{ ok }`. A method the OS does not have, or an empty custom command, 400 `INVALID_VALUE` |

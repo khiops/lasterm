@@ -56,28 +56,21 @@ async function serverOn(root: string, dbs: DatabaseManager): Promise<FastifyInst
 }
 
 /** Stop the hub, its windows with it, and start another on the same meta.db (#860). */
-async function restartHub(h: Hub, fileTransfer = true): Promise<void> {
+async function restartHub(h: Hub): Promise<void> {
 	for (const socket of h.sockets.splice(0)) socket.terminate();
 	await h.server.close();
-	writeFileSync(
-		join(h.root, "config", "config.toml"),
-		`[experimental]\nfile_transfer = ${fileTransfer}\n`,
-	);
 	h.server = await serverOn(h.root, h.dbs);
 }
 
-/** A hub with a terminal on its local host, file transfer on or off. */
-async function startHub(fileTransfer: boolean): Promise<Hub> {
+/** A hub with a terminal on its local host, and `config` as its config.toml. */
+async function startHub(config = ""): Promise<Hub> {
 	const root = makeTempDir("lasterm-transfer-route-");
 	const configDir = join(root, "config");
 	const destination = join(root, "dest");
 	const { mkdirSync } = await import("node:fs");
 	mkdirSync(configDir);
 	mkdirSync(destination);
-	writeFileSync(
-		join(configDir, "config.toml"),
-		`[experimental]\nfile_transfer = ${fileTransfer}\n`,
-	);
+	writeFileSync(join(configDir, "config.toml"), config);
 	const dbs = openTestDatabases();
 	const server = await serverOn(root, dbs);
 	const dal = new MetaDAL(dbs.meta);
@@ -156,8 +149,8 @@ function wouldJoin(h: Hub, payload: Record<string, unknown>) {
 }
 
 describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
-	it("wait behind [experimental] file_transfer: every message and route is refused while it is off", async () => {
-		const h = await startHub(false);
+	it("need no setting, and pay no heed to the [experimental] file_transfer = false of an older config.toml", async () => {
+		const h = await startHub("[experimental]\nfile_transfer = false\n");
 		const writer = await window(h);
 		send(writer.socket, {
 			type: "TRANSFER_START",
@@ -167,34 +160,20 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			items: [{ relPath: "x", kind: "file", size: 1 }],
 			onConflict: "ask",
 		});
-		expect(await heard(writer.seen, (m) => m.type === "TRANSFER_ERROR")).toMatchObject({
+		expect(await heard(writer.seen, (m) => m.type === "TRANSFER_ACCEPTED")).toMatchObject({
 			requestId: "r1",
-			code: "FILE_TRANSFER_DISABLED",
 		});
-		const transferId = "01K833TRAN0000000000000001";
-		const chunk = await put(h, transferId, 0, 0, Buffer.from("x"), writer.id);
-		expect(chunk.statusCode).toBe(404);
-		expect(chunk.json().error.code).toBe("FILE_TRANSFER_DISABLED");
 		const listed = await h.server.inject({
 			method: "GET",
 			url: `/api/transfers?channel_id=${CHANNEL}`,
 			headers: bearer,
 		});
-		expect(listed.statusCode).toBe(404);
-		const asked = await wouldJoin(h, { channel_id: CHANNEL, dir: h.dest, items: [] });
-		expect(asked.statusCode).toBe(404);
-		expect(asked.json().error.code).toBe("FILE_TRANSFER_DISABLED");
-		for (const type of ["TRANSFER_RESUME", "TRANSFER_DISCARD"]) {
-			send(writer.socket, { type, transferIds: [transferId] });
-			expect(
-				await heard(writer.seen, (m) => m.type === "TRANSFER_ERROR" && m.transferId === transferId),
-			).toMatchObject({ code: "FILE_TRANSFER_DISABLED" });
-			writer.seen.length = 0;
-		}
+		expect(listed.statusCode).toBe(200);
+		expect(listed.json().transfers).toHaveLength(1);
 	});
 
 	it("survive a hub restart: the next hub lists the upload interrupted, and a window resumes it where the host's bytes end (#860)", async () => {
-		const h = await startHub(true);
+		const h = await startHub();
 		const writer = await window(h);
 		const data = Buffer.alloc(2_500_000);
 		for (let i = 0; i < data.length; i++) data[i] = (i * 31) & 0xff;
@@ -219,15 +198,7 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			200,
 		);
 
-		// Stopped; with the switch off, the next hub says nothing of it.
-		await restartHub(h, false);
-		const away = await window(h);
-		const quiet = (await heard(away.seen, (m) => m.type === "STATE_SYNC")) as {
-			transfers?: unknown;
-		};
-		expect(quiet.transfers).toBeUndefined();
-
-		await restartHub(h, true);
+		await restartHub(h);
 		const again = await window(h);
 		const sync = await heard(again.seen, (m) => m.type === "STATE_SYNC");
 		expect(sync.transfers).toEqual([
@@ -309,7 +280,7 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 	});
 
 	it("start over the socket, take each chunk over REST once the host holds it, and say it to every window", async () => {
-		const h = await startHub(true);
+		const h = await startHub();
 		const writer = await window(h);
 		const reader = await window(h);
 		const data = Buffer.alloc(2_500_000, 7);
@@ -409,7 +380,7 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 	});
 
 	it("sends as many files at once as Settings › max concurrent says (#937)", async () => {
-		const h = await startHub(true);
+		const h = await startHub();
 		const writer = await window(h);
 		// Set the way Settings sets it: a PUT of the UI section. The default is 2.
 		const set = await h.server.inject({
@@ -448,7 +419,7 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 	});
 
 	it("refuse a start from a window that does not hold the write lock", async () => {
-		const h = await startHub(true);
+		const h = await startHub();
 		const writer = await window(h);
 		const reader = await window(h);
 		// Not attached, it hears no WRITE_LOCK: the PONG says its claim was handled.

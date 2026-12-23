@@ -7,7 +7,6 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
-import { useConfigStore } from "../stores/config.js";
 import { useTransfersStore } from "../stores/transfers.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import { type UploadDropSpec, useUploadDrop } from "./useUploadDrop.js";
@@ -41,7 +40,6 @@ const terminal: UploadDropSpec = {
 
 beforeEach(() => {
 	setActivePinia(createPinia());
-	useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 	useChannelsStore().registerChannelHost(C, H);
 	useAuthStore().setClientId(ME);
 	useWriteLockStore().handleWriteLock(C, ME);
@@ -108,18 +106,13 @@ describe("a terminal pane as a drop target", () => {
 		});
 	});
 
-	it("leaves a pane move, a link and file transfer off to the page", () => {
+	it("leaves a pane move and a link to the page", () => {
 		const drop = useUploadDrop(() => terminal);
 		for (const types of [["text/x-lasterm-pane"], ["text/uri-list"]]) {
 			const { event } = dragEvent(types);
 			expect(drop.onDragOver(event)).toBe(false);
 			expect(event.preventDefault).not.toHaveBeenCalled();
 		}
-		useConfigStore().uiConfig = { onChannelDead: "readonly" };
-		const { event } = dragEvent(["Files"]);
-		expect(drop.onDragOver(event)).toBe(false);
-		expect(drop.onDrop(event)).toBe(false);
-		expect(event.preventDefault).not.toHaveBeenCalled();
 	});
 
 	it("reads the drop inside its event, then counts it for its terminal's folder", async () => {

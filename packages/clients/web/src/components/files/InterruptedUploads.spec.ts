@@ -15,7 +15,6 @@ vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import type { IWsClient } from "../../services/ws-client.js";
 import { useAuthStore } from "../../stores/auth.js";
-import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
@@ -115,7 +114,6 @@ beforeEach(async () => {
 	requestPermission = vi.fn(() => new Promise<string>(() => undefined));
 	useHostsStore().hosts = [host(AD, "AD")];
 	useAuthStore().clientId = ME;
-	useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 	const handlers = new Map<string, ((msg: unknown) => void)[]>();
 	const client = {
 		isConnected: true,

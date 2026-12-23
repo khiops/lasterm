@@ -2,36 +2,6 @@ import type { TransferOnConflict } from "@lasterm/shared";
 import type { ScopedOptionKey } from "../utils/files-panel.js";
 import type { LocalizedMessage } from "./messages.js";
 
-export const transferGateMessages = {
-	experimental: [
-		"Experimental",
-		"Expérimental",
-		"Experimental",
-		"Experimentell",
-		"Experimental",
-		"实验性",
-		"試験的",
-	],
-	description: [
-		"Send files to a host by dropping them on its terminal, with a panel to follow them. Not finished yet. For every host.",
-		"Déposez des fichiers sur un terminal pour les envoyer à son hôte et suivez le transfert dans un panneau. Cette fonction est encore en cours de développement. Elle s’applique à tous les hôtes.",
-		"Suelta archivos en un terminal para enviarlos a su host. Puedes seguir la transferencia en un panel. La función aún está en desarrollo y se aplica a todos los hosts.",
-		"Legen Sie Dateien auf einem Terminal ab, um sie an dessen Host zu senden. Die Übertragung lässt sich in einem Bereich verfolgen. Diese Funktion ist noch in Entwicklung und gilt für alle Hosts.",
-		"Solte arquivos no terminal para enviá-los ao host e acompanhe a transferência em um painel. O recurso ainda está em desenvolvimento e vale para todos os hosts.",
-		"将文件拖放到终端即可发送到对应主机，并可在面板中跟踪传输。功能仍在开发中，适用于所有主机。",
-		"ファイルを端末にドロップしてホストへ送信し、パネルで進捗を確認できます。開発中の機能で、すべてのホストに適用されます。",
-	],
-	off: [
-		"Off: dropping files on a terminal sends nothing. Turn it on to choose how files reach a host.",
-		"Désactivé : déposer des fichiers sur un terminal ne les envoie pas. Activez le transfert pour choisir comment les fichiers sont envoyés à l’hôte.",
-		"Desactivado: soltar archivos en un terminal no los envía. Activa la transferencia para elegir cómo llegan al host.",
-		"Aus: Beim Ablegen von Dateien auf einem Terminal wird nichts gesendet. Aktivieren Sie die Übertragung, um festzulegen, wie Dateien zum Host gelangen.",
-		"Desativado: soltar arquivos no terminal não os envia. Ative a transferência para escolher como os arquivos chegam ao host.",
-		"已关闭：将文件拖放到终端不会发送文件。启用传输后可选择文件如何发送到主机。",
-		"無効：端末にファイルをドロップしても送信されません。有効にすると、ホストへのファイルの送り方を選べます。",
-	],
-} satisfies Record<string, LocalizedMessage>;
-
 export const scopedOptionMessages = {
 	transferOnConflict: [
 		"When a file already exists",

@@ -9,8 +9,7 @@
 //! - **The tray says how they go**, in its tooltip and in the first line of its
 //!   menu (Linux shows no tray tooltips): [`tray_text`], changed at most once a
 //!   second by [`TrayTextThrottle`].
-//! - **Nothing else.** While the page reports no upload, which is always the
-//!   case while `[experimental] file_transfer` is off, every quit proceeds as it
+//! - **Nothing else.** While the page reports no upload, every quit proceeds as it
 //!   did, and the tray keeps its "Lasterm" and its menu.
 //!
 //! Everything here is plain state, so that the rules are testable without a
@@ -496,8 +495,6 @@ mod tests {
 
     #[test]
     fn a_quit_with_no_upload_reported_asks_nothing() {
-        // The page never reports while file transfer is off: every quit is as
-        // it was.
         let mut gate = QuitGate::default();
         assert_eq!(gate.request(Ending::Quit), Start::Proceed);
         assert_eq!(gate.request(Ending::Restart), Start::Proceed);

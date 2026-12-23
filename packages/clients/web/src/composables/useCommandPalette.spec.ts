@@ -1,12 +1,11 @@
 import type { Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ref } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { type HostVisibleProfile, useProfilesStore } from "../stores/profiles.js";
-import { type AppActionId, readSwitchesFrom, shortcutLabel } from "../utils/app-shortcuts.js";
+import { type AppActionId, shortcutLabel } from "../utils/app-shortcuts.js";
 import {
 	arrangeForDisplay,
 	fuzzyMatch,
@@ -227,8 +226,12 @@ describe("useCommandPalette", () => {
 			const palette = useCommandPalette();
 			palette.search("split");
 
-			const actionResults = palette.results.value.filter((r) => r.type === "action");
-			expect(actionResults).toHaveLength(2); // Split Right + Split Down
+			// The letters in a row come before those merely in order ("Files: Upload to…").
+			expect(palette.results.value.filter((r) => r.type === "action").map((r) => r.id)).toEqual([
+				"action:split-right",
+				"action:split-down",
+				"action:files-upload",
+			]);
 		});
 
 		it("returns empty results when no items match", () => {
@@ -261,20 +264,21 @@ describe("useCommandPalette", () => {
 
 		it("moveDown wraps around to the beginning", () => {
 			const palette = useCommandPalette();
-			palette.search("split"); // 2 results: Split Right + Split Down
+			palette.search("split");
 			const count = palette.results.value.length;
-			expect(count).toBe(2);
+			expect(count).toBe(3);
 
 			palette.moveDown(); // index 1
+			palette.moveDown(); // index 2
 			palette.moveDown(); // wraps to 0
 			expect(palette.selectedIndex.value).toBe(0);
 		});
 
 		it("moveUp wraps around to the end", () => {
 			const palette = useCommandPalette();
-			palette.search("split"); // 2 results
+			palette.search("split");
 			const count = palette.results.value.length;
-			expect(count).toBe(2);
+			expect(count).toBe(3);
 
 			// selectedIndex starts at 0, moveUp wraps to last
 			palette.moveUp();
@@ -555,26 +559,17 @@ describe("useCommandPalette", () => {
 		});
 
 		// The files panel (#836): App.vue opens it on the focused terminal (App.spec.ts), as
-		// Ctrl+Shift+E does, and only while file transfer is on (#835).
-		it("offer Files: Show panel, with its chord, only while file transfer is on", () => {
+		// Ctrl+Shift+E does.
+		it("offer Files: Show panel, with its chord", () => {
 			const palette = useCommandPalette();
 			const handler = vi.fn();
 			palette.onExternalAction.value = handler;
-			// Read as the window reads it: reactively, from the UI config.
-			const fileTransfer = ref(false);
-			readSwitchesFrom((name) => name === "fileTransfer" && fileTransfer.value);
-			try {
-				palette.search(">files");
-				expect(palette.results.value.find((r) => r.id === "action:files-show")).toBeUndefined();
-				fileTransfer.value = true;
-				const item = palette.results.value.find((r) => r.id === "action:files-show");
-				expect([item?.label, item?.shortcut]).toEqual(["Files: Show panel", "Ctrl+Shift+E"]);
-				if (item === undefined) throw new Error("Files: Show panel is not offered");
-				palette.execute(item);
-				expect(handler).toHaveBeenCalledExactlyOnceWith("action:files-show");
-			} finally {
-				readSwitchesFrom(() => false);
-			}
+			palette.search(">files");
+			const item = palette.results.value.find((r) => r.id === "action:files-show");
+			expect([item?.label, item?.shortcut]).toEqual(["Files: Show panel", "Ctrl+Shift+E"]);
+			if (item === undefined) throw new Error("Files: Show panel is not offered");
+			palette.execute(item);
+			expect(handler).toHaveBeenCalledExactlyOnceWith("action:files-show");
 		});
 
 		// The keyboard shortcuts overlay (#639): App.vue opens it (App.spec.ts), as Ctrl+/ does.

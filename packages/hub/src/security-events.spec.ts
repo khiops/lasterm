@@ -1002,13 +1002,8 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 				maxSizeMb: 50,
 			});
 			const root = fs.mkdtempSync(path.join(os.tmpdir(), "lasterm-files-log-"));
-			// Downloads wait behind the flag (#840).
 			const configDir = path.join(root, "config");
 			fs.mkdirSync(configDir);
-			fs.writeFileSync(
-				path.join(configDir, "config.toml"),
-				"[experimental]\nfile_transfer = true\n",
-			);
 			const hub = await createServer({
 				tls: getTestTls(),
 				logger: { level: "trace", destination: serverLog.destination },
@@ -1279,7 +1274,6 @@ describe("an upload's paths, names and chunks leave no trace in the logs (#833)"
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lasterm-upload-log-"));
 		const configDir = path.join(root, "config");
 		fs.mkdirSync(configDir);
-		fs.writeFileSync(path.join(configDir, "config.toml"), "[experimental]\nfile_transfer = true\n");
 		const dest = path.join(root, destName);
 		fs.mkdirSync(dest);
 		fs.writeFileSync(path.join(dest, takenName), "theirs");
@@ -1422,7 +1416,6 @@ describe("an upload's paths, names and chunks leave no trace in the logs (#833)"
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lasterm-kept-log-"));
 		const configDir = path.join(root, "config");
 		fs.mkdirSync(configDir);
-		fs.writeFileSync(path.join(configDir, "config.toml"), "[experimental]\nfile_transfer = true\n");
 		const dest = path.join(root, destName);
 		fs.mkdirSync(dest);
 		// What a hub that died before writing its record left: swept at the next start there.

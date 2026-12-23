@@ -21,7 +21,6 @@ import {
 	APP_SHORTCUT_NAMES,
 	APP_SHORTCUTS,
 	type AppActionId,
-	isActionOffered,
 	outsideTerminalKeys,
 	shortcutKeys,
 } from "./app-shortcuts.js";
@@ -331,17 +330,6 @@ function searchTextOf(group: ShortcutGroup, row: ShortcutRow, locale: string): s
 				: `${row.chord.join("+")} ${row.outsideTerminal.join("+")} ${message(locale, shortcutMessages.outside)}`
 			: keyHintText(row.hints, locale);
 	return `${group.name} ${row.name} ${keys}`.toLowerCase();
-}
-
-/**
- * The groups without the actions offered only behind a switch that is off (#835,
- * `isActionOffered`): the files panel's chord is not listed while file transfer is.
- */
-export function offeredShortcutGroups(groups: readonly ShortcutGroup[]): readonly ShortcutGroup[] {
-	return groups.map((group) => ({
-		name: group.name,
-		rows: group.rows.filter((row) => row.kind !== "chord" || isActionOffered(row.id)),
-	}));
 }
 
 /**

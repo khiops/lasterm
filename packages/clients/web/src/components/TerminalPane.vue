@@ -13,8 +13,7 @@
 				<span class="pane-rec__dot" aria-hidden="true" />
 				<span>{{ copyLanguage(terminalMessages.recordingIndicator) }}</span>
 			</span>
-			<!-- Its terminal's uploads (#837), then its files (#836), left of the lock; only while
-			     file transfer is on. -->
+			<!-- Its terminal's uploads (#837), then its files (#836), left of the lock. -->
 			<TransferChip :channel-id="effectiveChannelId" />
 			<FilesButton :channel-id="effectiveChannelId" />
 			<WriteLockIndicator :channel-id="effectiveChannelId" :is-dead="isDead || hasEnded || isGone" class="pane-lock" />
@@ -248,16 +247,14 @@
 				</button>
 				<button v-else class="context-menu__item" @click="onStartRecording">{{ copyLanguage(terminalMessages.startRecording) }}</button>
 			</template>
-			<template v-if="configStore.fileTransferEnabled">
-				<hr class="context-menu__divider" />
-				<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
-					<span>{{ copyLanguage(terminalMessages.files) }}</span>
-					<span v-if="shortcutLabel('files.toggle')" class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
-				</button>
-				<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
-					{{ copyLanguage(terminalMessages.uploadHere) }}
-				</button>
-			</template>
+			<hr class="context-menu__divider" />
+			<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
+				<span>{{ copyLanguage(terminalMessages.files) }}</span>
+				<span v-if="shortcutLabel('files.toggle')" class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
+			</button>
+			<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
+				{{ copyLanguage(terminalMessages.uploadHere) }}
+			</button>
 			<hr class="context-menu__divider" />
 			<button class="context-menu__item" @click="onDetachPane">{{ copyLanguage(terminalMessages.detach) }}</button>
 			<button class="context-menu__item context-menu__item--danger" @click="onClosePane">

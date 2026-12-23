@@ -141,7 +141,6 @@ beforeEach(() => {
 	});
 	mocks.hubFetch.mockReset();
 	mocks.hubFetch.mockResolvedValue(new Response("{}", { status: 503 }));
-	useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 	useHostsStore().hosts = [host(RPI, "raspberrypi", CAUTION), host(AD, "AD")];
 	const channels = useChannelsStore();
 	channels.registerChannelHost(ON_RPI, RPI);
@@ -565,7 +564,6 @@ describe("the panel's settings", () => {
 	it("lists hidden files when transfer.showHidden is true", async () => {
 		useConfigStore().uiConfig = {
 			onChannelDead: "readonly",
-			experimental: { fileTransfer: true },
 			transfer: { showHidden: true },
 		} as never;
 		await mountPanel();

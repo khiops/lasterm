@@ -19,7 +19,6 @@ import {
 	writerStatements,
 } from "../utils/files-panel.js";
 import { useAuthStore } from "./auth.js";
-import { useConfigStore } from "./config.js";
 import { useWriteLockStore } from "./writelock.js";
 
 /**
@@ -158,7 +157,6 @@ export function liveCwdOf(fields: Readonly<Record<string, unknown>>): LiveCwd | 
 export const useFilesPanelStore = defineStore("filesPanel", () => {
 	const writeLock = useWriteLockStore();
 	const auth = useAuthStore();
-	const config = useConfigStore();
 
 	/** Whether this window holds the write lock of `channelId`: its panel there is its own. */
 	function writes(channelId: string): boolean {
@@ -325,13 +323,13 @@ export const useFilesPanelStore = defineStore("filesPanel", () => {
 	/**
 	 * For each terminal this window writes, whether its own panel is open on it, where the hub has
 	 * it otherwise: a panel opened or closed, moved from one terminal to another, or a lock that
-	 * came to this window. With file transfer off, the panel is open nowhere.
+	 * came to this window.
 	 */
 	const statements = computed(() =>
 		writerStatements({
 			written: [...writeLock.locks.keys()].filter(writes),
 			attached: attachedChannelId.value,
-			ownOpen: config.fileTransferEnabled && open.value,
+			ownOpen: open.value,
 			hubOpen: writerOpenOn,
 		}),
 	);

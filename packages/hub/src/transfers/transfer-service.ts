@@ -151,12 +151,6 @@ export interface TransferDeps {
 	readonly store?: TransfersDAL | null;
 	/** The type of a host the hub knows (`local`, `ssh`); null for one it no longer does. */
 	hostType?(hostId: string): string | null;
-	/**
-	 * `[experimental] file_transfer`, read each time: what the service does of
-	 * itself on a host (removing what Discard and the expiry left, resuming
-	 * after a dropped link) waits behind it, as every request does. On by default.
-	 */
-	enabled?(): boolean;
 	/** The time, in milliseconds since the epoch; `Date.now` by default. */
 	now?(): number;
 	/**
@@ -455,10 +449,6 @@ export class TransferService {
 
 	private now(): number {
 		return this.deps.now?.() ?? Date.now();
-	}
-
-	private isEnabled(): boolean {
-		return this.deps.enabled?.() ?? true;
 	}
 
 	// ─── Holding a host's connection ────────────────────────────────────────
@@ -832,17 +822,16 @@ export class TransferService {
 	 * hub restarted from never does: it waits for a window's resume.
 	 */
 	hostConnected(hostId: string): void {
-		if (this.stopped || !this.isEnabled()) return;
+		if (this.stopped) return;
 		const hostType = this.deps.hostType?.(hostId) ?? "ssh";
 		void this.atConnection(hostId, hostType).then(() => this.resumeDropped(hostId));
 	}
 
 	/**
 	 * The interrupted uploads, as STATE_SYNC lists them to a window of
-	 * `viewerTokenId`; none while the switch is off.
+	 * `viewerTokenId`.
 	 */
 	interruptedUploads(viewerTokenId: string | null = null): TransferSyncEntry[] {
-		if (!this.isEnabled()) return [];
 		const entries: TransferSyncEntry[] = [];
 		for (const upload of this.uploads.values()) {
 			if (this.uploadState(upload) !== "interrupted") continue;
@@ -918,7 +907,7 @@ export class TransferService {
 					.map((pending) => pending.hostId),
 			);
 			// The local host is always there: what it has to remove goes now.
-			if (this.isEnabled()) for (const hostId of local) void this.atConnection(hostId, "local");
+			for (const hostId of local) void this.atConnection(hostId, "local");
 		}
 		if (this.expiryTimer === null && !this.stopped) {
 			this.expiryTimer = setInterval(() => this.expire(), EXPIRY_CHECK_MS);
@@ -942,7 +931,6 @@ export class TransferService {
 				reach.set(upload.hostId, upload.hostType);
 			}
 		}
-		if (!this.isEnabled()) return;
 		for (const [hostId, hostType] of reach) void this.atConnection(hostId, hostType);
 	}
 

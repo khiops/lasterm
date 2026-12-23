@@ -421,9 +421,7 @@ export const settingsSchema: SettingDefinition[] = [
 	},
 
 	// ─── File transfer category (#835) ─────────────────────────────────
-	// Shown only while `[experimental] file_transfer` is on: FileTransferCategory
-	// shows the switch alone until then. Terminal-profile keys, cascaded like
-	// the font; the last two are the host's and are never set per terminal.
+	// Terminal-profile keys, cascaded like the font; the last two are the host's and are never set per terminal.
 	{
 		key: "transferDrop",
 		label: "Files dropped on a terminal",

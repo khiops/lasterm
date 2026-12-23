@@ -1041,7 +1041,6 @@ describe("resuming after a crash or a restart", () => {
 		useConfigStore().uiConfig = {
 			onChannelDead: "readonly",
 			transfer: { maxConcurrent: 2 },
-			experimental: { fileTransfer: true },
 		};
 	});
 

@@ -34,7 +34,6 @@ vi.mock("../../composables/useTerminal.js", async () => {
 });
 
 import { useChannelsStore } from "../../stores/channels.js";
-import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useSessionStore } from "../../stores/session.js";
@@ -59,7 +58,6 @@ const button = (): HTMLButtonElement | null => root.querySelector("button.files-
 beforeEach(() => {
 	localStorage.clear();
 	setActivePinia(createPinia());
-	useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 	const store = useFilesPanelStore();
 	store.setChannelsInTabs(new Set([A, B]));
 	store.setFocused(A);
@@ -104,12 +102,8 @@ describe("a pane's folder button", () => {
 		expect(button()?.getAttribute("aria-pressed")).toBe("false");
 	});
 
-	it("is not there while file transfer is off, nor on a pane with no terminal yet", async () => {
-		useConfigStore().uiConfig = { onChannelDead: "readonly" };
+	it("is not there on a pane with no terminal yet", async () => {
 		mountButton(A);
-		await nextTick();
-		expect(button()).toBeNull();
-		useConfigStore().uiConfig = { onChannelDead: "readonly", experimental: { fileTransfer: true } };
 		await nextTick();
 		expect(button()).not.toBeNull();
 		app?.unmount();
@@ -171,7 +165,7 @@ describe("the pane's entry points", () => {
 		expect([panel.open, panel.paneRequest?.channelId]).toEqual([true, A]);
 	});
 
-	it("offers Files in the pane's menu while file transfer is on, the keyboard going into the panel", async () => {
+	it("offers Files in the pane's menu, the keyboard going into the panel", async () => {
 		const pane = await mountPane();
 		const panel = useFilesPanelStore();
 		const asked = panel.keyboardRequests;
@@ -181,10 +175,5 @@ describe("the pane's entry points", () => {
 		await nextTick();
 		expect([panel.open, panel.paneRequest?.channelId]).toEqual([true, A]);
 		expect(panel.keyboardRequests).toBe(asked + 1);
-
-		panel.close();
-		useConfigStore().uiConfig = { onChannelDead: "readonly" };
-		await nextTick();
-		expect(files(await menu(pane))).toBeUndefined();
 	});
 });

@@ -498,10 +498,7 @@
 		"transferConflictSummaries.ask": "",
 		"transferConflictSummaries.keep_both": "@transferConflictLabels.keep_both",
 		"transferConflictSummaries.replace": "",
-		"transferConflictSummaries.skip": "",
-		"transferGateMessages.description": "",
-		"transferGateMessages.experimental": "",
-		"transferGateMessages.off": ""
+		"transferConflictSummaries.skip": ""
 	},
 	"files-panel-messages.ts": {
 		"filesPanelMessages.close": "",
@@ -1738,7 +1735,6 @@
 		"remoteErrors.ALREADY_EXISTS": "",
 		"remoteErrors.CHANNEL_NOT_FOUND": "",
 		"remoteErrors.FILE_ACCESS_FAILED": "",
-		"remoteErrors.FILE_TRANSFER_DISABLED": "",
 		"remoteErrors.HOST_NOT_CONNECTED": "",
 		"remoteErrors.INSUFFICIENT_SPACE": "",
 		"remoteErrors.INVALID_ITEMS": "",

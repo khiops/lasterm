@@ -641,7 +641,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 				{ label: showTransfersLabel, run: () => showTransfers(null) },
 			);
 		}
-		if (entries !== undefined || useConfigStore().fileTransferEnabled) void forgetStaleHandles();
+		void forgetStaleHandles();
 	}
 
 	let interruptedSaid = false;
@@ -777,8 +777,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		client.on("TRANSFER_STATE", (msg) => {
 			if (msg.type === "TRANSFER_STATE") onState(msg);
 		});
-		// What a restart, or a window that left, interrupted: offered for a resume (#837). The hub
-		// lists them only while `[experimental] file_transfer` is on.
+		// What a restart, or a window that left, interrupted: offered for a resume (#837).
 		client.on("STATE_SYNC", (msg) => {
 			if (msg.type === "STATE_SYNC") takeInterrupted(msg.transfers);
 		});
@@ -909,7 +908,6 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	/** The uploads from a terminal this window comes to show, as the hub holds them. */
 	async function readChannel(channelId: string): Promise<void> {
-		if (!useConfigStore().fileTransferEnabled) return;
 		try {
 			const body = (await readJson(
 				`/api/transfers?channel_id=${encodeURIComponent(channelId)}`,

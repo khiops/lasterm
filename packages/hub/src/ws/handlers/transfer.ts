@@ -1,13 +1,11 @@
 import type {
 	TransferCancelMessage,
 	TransferDiscardMessage,
-	TransferErrorMessage,
 	TransferResolveMessage,
 	TransferResumeMessage,
 	TransferRetryMessage,
 	TransferStartMessage,
 } from "@lasterm/shared";
-import { ErrorCode } from "@lasterm/shared";
 import type { WsHandlerContext } from "./types.js";
 
 export type TransferMessage =
@@ -18,40 +16,17 @@ export type TransferMessage =
 	| TransferResumeMessage
 	| TransferDiscardMessage;
 
-/** The upload a refusal names: a start's request, one upload's id, or the first of several. */
-function refusalTarget(msg: TransferMessage): Partial<TransferErrorMessage> {
-	switch (msg.type) {
-		case "TRANSFER_START":
-			return { requestId: typeof msg.requestId === "string" ? msg.requestId : "" };
-		case "TRANSFER_RESUME":
-		case "TRANSFER_DISCARD": {
-			const first = Array.isArray(msg.transferIds) ? msg.transferIds[0] : undefined;
-			return { transferId: typeof first === "string" ? first : "" };
-		}
-		default:
-			return { transferId: typeof msg.transferId === "string" ? msg.transferId : "" };
-	}
-}
-
 /**
  * TRANSFER_START, _RESOLVE, _RETRY and _CANCEL (#833), _RESUME and _DISCARD
  * (#860): handed to the transfer service, which checks the write lock as
- * INPUT does and answers. Refused at once while `[experimental]
- * file_transfer` is off.
+ * INPUT does and answers.
  *
  * Nothing is logged: the messages hold paths and names, which are the user's.
  */
 export function handleTransfer(msg: TransferMessage, ctx: WsHandlerContext): void {
 	const transfers = ctx.transfers;
-	if (transfers === undefined || !transfers.enabled()) {
-		ctx.client.send({
-			type: "TRANSFER_ERROR",
-			...refusalTarget(msg),
-			code: ErrorCode.FILE_TRANSFER_DISABLED,
-			message: "File transfer is off: [experimental] file_transfer",
-		} satisfies TransferErrorMessage);
-		return;
-	}
+	// Only routes registered without a transfer service lack it; the hub always has one.
+	if (transfers === undefined) return;
 	const requester = { clientId: ctx.clientId, tokenId: ctx.tokenId };
 	const failed = (error: unknown) => {
 		ctx.log.error(

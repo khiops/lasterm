@@ -25,7 +25,6 @@ function facts(overrides: Partial<DropFacts> = {}): DropFacts {
 	return {
 		target: "terminal",
 		carriesFiles: true,
-		enabled: true,
 		channelId: A,
 		role: "writer",
 		transferDrop: "upload",
@@ -73,12 +72,10 @@ describe("taking or refusing a drop", () => {
 		});
 	});
 
-	it("leaves to the page what is not files, file transfer off, and a pane still spawning", () => {
+	it("leaves to the page what is not files, and a pane still spawning", () => {
 		// The guard of utils/file-drop-guard.ts refuses those, or a pane move takes its own.
 		expect(dropDecision(facts({ carriesFiles: false }))).toEqual({ kind: "ignore" });
-		expect(dropDecision(facts({ enabled: false }))).toEqual({ kind: "ignore" });
 		expect(dropDecision(facts({ channelId: null }))).toEqual({ kind: "ignore" });
-		expect(dropDecision(facts({ enabled: false, role: "reader" }))).toEqual({ kind: "ignore" });
 	});
 
 	it("tells the role from the write lock: held here, by nobody, or by another window", () => {

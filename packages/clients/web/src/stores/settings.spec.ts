@@ -81,7 +81,6 @@ function makeCascade(overrides?: Partial<CascadeResponse>): CascadeResponse {
 				},
 				keyboard: { keyHints: true },
 				transfer: { panelSide: "right", openOnDrag: true, maxConcurrent: 2, showHidden: false },
-				experimental: { fileTransfer: false },
 			},
 			global: {
 				tabs: { closeButton: false },
@@ -122,7 +121,6 @@ function makeCascade(overrides?: Partial<CascadeResponse>): CascadeResponse {
 				},
 				keyboard: { keyHints: true },
 				transfer: { panelSide: "right", openOnDrag: true, maxConcurrent: 2, showHidden: false },
-				experimental: { fileTransfer: false },
 			},
 		},
 		appearance: {

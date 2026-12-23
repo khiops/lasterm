@@ -134,11 +134,10 @@ describe("file transfer's keys round-trip", () => {
 		expect(fresh.getGlobalTerminalOverrides()).toEqual(terminal);
 	});
 
-	it("[transfer], [layout] and [experimental], through PUT /api/config/ui and config.toml", async () => {
+	it("[transfer] and [layout], through PUT /api/config/ui and config.toml", async () => {
 		await send("PUT", "/api/config/ui", {
 			transfer: { panelSide: "left", openOnDrag: false, maxConcurrent: 3, showHidden: true },
 			layout: { transferPanelWidth: 420 },
-			experimental: { fileTransfer: true },
 		});
 
 		const toml = configToml();
@@ -147,11 +146,9 @@ describe("file transfer's keys round-trip", () => {
 		expect(toml).toMatch(/\[transfer\][^[]*max_concurrent = 3/);
 		expect(toml).toMatch(/\[transfer\][^[]*show_hidden = true/);
 		expect(toml).toMatch(/\[layout\][^[]*transfer_panel_width = 420/);
-		expect(toml).toMatch(/\[experimental\][^[]*file_transfer = true/);
 
-		const expected: Pick<UiConfig, "transfer" | "experimental"> = {
+		const expected: Pick<UiConfig, "transfer"> = {
 			transfer: { panelSide: "left", openOnDrag: false, maxConcurrent: 3, showHidden: true },
-			experimental: { fileTransfer: true },
 		};
 		const served = (await server.inject({ method: "GET", url: "/api/config/ui" })).json<UiConfig>();
 		expect(served).toMatchObject(expected);

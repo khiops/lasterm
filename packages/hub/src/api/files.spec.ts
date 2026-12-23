@@ -532,15 +532,11 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 	let localHostId: string;
 	const style = process.platform === "win32" ? "windows" : "posix";
 
-	async function start(fileTransfer: boolean, corsOrigins?: string[]): Promise<void> {
+	async function start(corsOrigins?: string[]): Promise<void> {
 		dbs = openTestDatabases();
 		root = makeTempDir("lasterm-download-route-");
 		mkdirSync(join(root, "config"));
 		mkdirSync(join(root, "files"));
-		writeFileSync(
-			join(root, "config", "config.toml"),
-			`[experimental]\nfile_transfer = ${fileTransfer}\n`,
-		);
 		server = await createServer({
 			tls: getTestTls(),
 			logger: false,
@@ -588,7 +584,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 	};
 
 	it("a reader downloads", async () => {
-		await start(true);
+		await start();
 		writeFileSync(join(root, "files", "report.txt"), "the report");
 		// No window, no write lock, no client id: only the bearer.
 		const response = await download(at("report.txt"));
@@ -596,16 +592,8 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 		expect(response.body).toBe("the report");
 	});
 
-	it("content waits behind the flag", async () => {
-		await start(false);
-		writeFileSync(join(root, "files", "report.txt"), "the report");
-		const response = await download(at("report.txt"));
-		expect(response.statusCode).toBe(404);
-		expect(response.json().error.code).toBe("FILE_TRANSFER_DISABLED");
-	});
-
 	it("content refuses unsupported paths", async () => {
-		await start(true);
+		await start();
 		const refused =
 			style === "windows"
 				? ["relative\\x", "C:\\a\\..\\b", "C:\\%USERPROFILE%\\x"]
@@ -624,7 +612,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 	});
 
 	it("content on an unknown channel or host", async () => {
-		await start(true);
+		await start();
 		const channel = await server.inject({
 			method: "GET",
 			url: `/api/channels/01K840CHAN0000000000000099/files/content?path=${encodeURIComponent(at("x"))}`,
@@ -658,7 +646,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 	});
 
 	it("content disposition of unusual names", async () => {
-		await start(true);
+		await start();
 		const names: Array<[string, string, string]> = [
 			[
 				"rapport été.pdf",
@@ -687,7 +675,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 	});
 
 	it("download tickets", async () => {
-		await start(true);
+		await start();
 		writeFileSync(join(root, "files", "p.txt"), "P");
 		writeFileSync(join(root, "files", "q.txt"), "Q");
 		const plain = (url: string) => server.inject({ method: "GET", url });
@@ -779,7 +767,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 	});
 
 	it("an open download holds its host in the session manager", async () => {
-		await start(true);
+		await start();
 		writeFileSync(join(root, "files", "big.bin"), Buffer.alloc(1024 * 1024, 1));
 		const released: string[] = [];
 		const opened = vi
@@ -813,7 +801,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 	});
 
 	it("content cors", async () => {
-		await start(true, ["https://other.example"]);
+		await start(["https://other.example"]);
 		const preflight = await server.inject({
 			method: "OPTIONS",
 			url: `/api/channels/${CHANNEL}/files/content?path=x`,

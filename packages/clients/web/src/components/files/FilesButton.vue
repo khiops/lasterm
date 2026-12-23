@@ -1,6 +1,6 @@
 <template>
 	<!-- A pane's way to its files (#836): left of the write-lock indicator, pressed while the
-	     panel shows this pane's terminal. Only while file transfer is on (#835). -->
+	     panel shows this pane's terminal. -->
 	<button
 		v-if="shown"
 		type="button"
@@ -24,7 +24,6 @@
 import { computed } from "vue";
 import { filesPanelMessages } from "../../i18n/files-panel-messages.js";
 import { message } from "../../i18n/messages.js";
-import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { shortcutLabel } from "../../utils/app-shortcuts.js";
@@ -35,11 +34,10 @@ const props = defineProps<{
 	channelId: string | null;
 }>();
 
-const configStore = useConfigStore();
 const filesPanel = useFilesPanelStore();
 const language = useDisplayLanguageStore();
 
-const shown = computed(() => configStore.fileTransferEnabled && props.channelId !== null);
+const shown = computed(() => props.channelId !== null);
 const pressed = computed(() => filesPanel.isOpenOn(props.channelId));
 const label = computed(() => {
 	const shortcut = shortcutLabel("files.toggle");

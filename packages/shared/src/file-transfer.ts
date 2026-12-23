@@ -1,11 +1,9 @@
 // File transfer's settings (#835, part of #721): the terminal-profile keys
 // about files dropped on a terminal, cascaded like the font; the window's
-// `[transfer]` section; the files panel's width in `[layout]`; and the
-// experimental switch the whole feature waits behind, off until upload (#837)
-// lands so that no release shows half of it.
+// `[transfer]` section; and the files panel's width in `[layout]`.
 //
 // Shared because the hub validates what it stores with these rules, and the
-// client reads the same defaults and asks the same switch.
+// client reads the same defaults.
 
 // ─── Terminal-profile keys ([terminal], a host's profile, a terminal's) ──────
 
@@ -198,38 +196,4 @@ export function isFilesColumnWidth(value: unknown): value is number {
 		value >= FILES_COLUMN_WIDTH_MIN &&
 		value <= FILES_COLUMN_WIDTH_MAX
 	);
-}
-
-// ─── [experimental]: features not finished yet, off by default ───────────────
-
-/**
- * `[experimental]` in config.toml: a switch per feature that ships unfinished,
- * off by default. A switch goes when its feature is done, and the feature with
- * it is then simply on: nothing reads a key left behind.
- */
-export interface ExperimentalConfig {
-	/**
-	 * File transfer (#721): dropping files on a terminal to send them to its
-	 * host, the files panel, and their settings. Off until upload (#837)
-	 * lands. Default: false
-	 */
-	fileTransfer?: boolean;
-}
-
-export const DEFAULT_EXPERIMENTAL_CONFIG: Required<ExperimentalConfig> = {
-	fileTransfer: false,
-};
-
-export const EXPERIMENTAL_CONFIG_KEYS = ["fileTransfer"] as const;
-
-/**
- * Whether file transfer is on: the one check every part of it makes — the
- * drop on a terminal, the files panel, their routes — before doing anything.
- * Given the UI config as the hub serves it (`GET /api/config/ui`), or as the
- * client holds it; anything short of an explicit `true` is off.
- */
-export function isFileTransferEnabled(
-	ui: { experimental?: ExperimentalConfig | undefined } | null | undefined,
-): boolean {
-	return ui?.experimental?.fileTransfer === true;
 }

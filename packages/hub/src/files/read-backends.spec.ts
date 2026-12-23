@@ -81,7 +81,6 @@ async function serverFor(files: HostFilesService): Promise<FastifyInstance> {
 	registerFileContentRoutes(server, {
 		files,
 		tickets: new DownloadTickets(),
-		enabled: () => true,
 		responseOpen: () => {
 			holding++;
 			let released = false;
@@ -650,7 +649,6 @@ describe("a download's read side, cases of one backend (#840)", () => {
 			registerFileContentRoutes(server, {
 				files,
 				tickets: new DownloadTickets(),
-				enabled: () => true,
 				responseOpen: () => () => {},
 			});
 			await server.listen({ port: 0, host: "127.0.0.1" });

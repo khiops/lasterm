@@ -272,8 +272,7 @@ Local daemon, single process, binds to 127.0.0.1.
 **Uploads** (`packages/hub/src/transfers/`, the backends' writing side in `files/*-upload.ts`, #833):
 - Sends files to the host a terminal runs on: started, answered, retried and cancelled over the
   WebSocket (`TRANSFER_*`, PROTOCOL.md § 4.19), the bytes over REST one chunk at a time
-  (`PUT /api/transfers/:id/items/:item`), so that terminal output never waits behind them. Waits
-  behind `[experimental] file_transfer`
+  (`PUT /api/transfers/:id/items/:item`), so that terminal output never waits behind them
 - An upload is bound to its host and destination folder from its start, and outlives its terminal.
   Folders are items, created from the destination down before what is in them; the whole tree's
   names are checked first (Windows names and path lengths included), so nothing is half sent for a
@@ -359,8 +358,7 @@ are recorded, a quit or crash during a download leaves its partial beside the ta
 **Quitting the desktop while uploads run (#837, decisions.md UPLOADS-DESKTOP).** The page tells the
 shell, on every change, the uploads this window sends: `set_uploads_in_progress({ seq, inProgress,
 waiting, failed, percent })`, an async command (#824); `seq` counts up from 1 per document, and a
-report not above the last is dropped. While none is in progress, which is always the case with
-`[experimental] file_transfer` off, nothing below acts.
+report not above the last is dropped. While none is in progress, nothing below acts.
 - **Every quit asks**: the tray's Quit, Quit completely (from the close question or under that close
   preference), and the restart a window background asks for. The window comes back if it was in the
   tray, and a native question says "2 uploads in progress": **Quit and resume later** (the default:
@@ -407,7 +405,7 @@ Vue 3 SPA built with Vite. Served by hub in production, dev server in developmen
 - `SettingsPanel` — settings at global, host and terminal scope (terminal, environment, appearance, keybindings, agents…)
 - `ShortcutsOverlay` — Ctrl+/ by default, every active shortcut and the keys inside each area, with a search field
 - `KeyHintStrip` — one line naming the keys that work where the keyboard is: at the bottom of Settings, and under the rail and the list
-- `FilesPanel` — the files of the focused terminal's host, beside the panes, and the window's transfers below them (#836, behind `[experimental] file_transfer`; below)
+- `FilesPanel` — the files of the focused terminal's host, beside the panes, and the window's transfers below them (#836; below)
 - `TitleBar` — the UI's version and build; the window controls in the desktop app
 
 **Keyboard shortcuts:** Default chords follow Windows Terminal and are held in a shared table keyed
@@ -430,12 +428,9 @@ the app's actions, from the table; it shows for the keyboard only, is hidden fro
 Settings › Appearance turns it off (`[keyboard] key_hints`). Ctrl+/ opens by default an overlay listing every
 shortcut of the table and the keys inside each area, from the same source, with a search field; the
 palette's Keyboard Shortcuts row and Settings › Keybindings open it too (decisions.md KEYBOARD-NAV).
-An action may wait behind an experimental switch (`ACTION_SWITCHES`): while the switch is off its
-chord is no shortcut, so a terminal keeps the key, and the palette, Settings › Keybindings and the
-overlay leave it out. The Files Panel shortcut (`files.toggle`, Ctrl+Shift+E by default) waits behind `[experimental] file_transfer`.
+The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
 
-**Files panel (#836, part of #721).** Everything below waits behind `[experimental] file_transfer`
-(`fileTransferEnabled`): off, no pane shows its folder button and nothing of the panel is drawn.
+**Files panel (#836, part of #721).**
 - **Place.** One per window, below the tab bar beside the panes, on `[transfer] panel_side` (right by
   default), `[layout] transfer_panel_width` wide (at least 240 px and at most half of the area the panes and
   the panel share, its edge dragged or moved with the arrows when focused, a double click back to 300;
@@ -529,15 +524,14 @@ overlay leave it out. The Files Panel shortcut (`files.toggle`, Ctrl+Shift+E by 
   window: width, pin, follow state, the folder browsed, the selection, Options expanded; only whether
   the writer's panel is open on a terminal is shared (above).
 
-**Uploads (#837, part of #721).** Behind `[experimental] file_transfer` as the panel is; the hub's
-side is PROTOCOL.md § 4.19. The window's uploads live in `stores/transfers.ts`, not in a pane, so
+**Uploads (#837, part of #721).** The hub's side is PROTOCOL.md § 4.19. The window's uploads live in `stores/transfers.ts`, not in a pane, so
 closing a pane or a tab, or the terminal ending, stops none of them.
 - **Drop targets.** A terminal pane: its wrapper in `PaneLayout.vue` has a file branch beside its
   pane-move zones (`useUploadDrop`), which prevents `dragover` and `drop` only for files it will take,
   and sets `dropEffect = "none"` for those it refuses: a reader (another window holds the write lock;
   "Request write" is offered where the drag was let go), an ended terminal, and `transfer_drop = "off"`.
   The panel's list (the folder shown) and a folder row (that folder) take files whatever
-  `transfer_drop` says. Anything else (a pane moved, a link, file transfer off) is left to the page,
+  `transfer_drop` says. Anything else (a pane moved, a link) is left to the page,
   where `utils/file-drop-guard.ts` refuses what nothing takes. While files are dragged over a terminal,
   an overlay over its terminal area, below the header and the banner, names the destination, host
   first ("Drop 3 items to upload to raspberrypi › /home/pi — this terminal's directory"), with a warning
@@ -1526,9 +1520,7 @@ The environment a terminal is spawned with cascades through the same layers, and
 | `env` | `env` | map of name → value or `null` | `{}` | This scope's **changes** to that start, never a snapshot of the result. A value sets the variable; `null` removes it, whether an outer scope set it or the agent would have passed it on (`false` in `config.toml`, which has no null). Merged key by key down the layers: a host changes what the global scope set, a channel both, and the same name set closer wins, either way. The hub resolves the layers into values and removals and sends them in SPAWN as `env` and `env_unset`; a launch profile's own `env`, then the spawn request's, are applied over them. On a Windows host names compare without case. Stored in the clear in `meta.db` and `config.toml`, like every other profile value: not a place for secrets. Reaches the terminals spawned after it and the ones restarted, never the ones already running. |
 
 File transfer's keys (#835, part of #721) cascade through the same layers, save two that stop at
-the host. All of them wait behind `[experimental] file_transfer`, off by default until upload
-(#837) is whole, its resume after a restart included; `isFileTransferEnabled` (`@lasterm/shared`)
-is the one check each part makes:
+the host:
 
 | TOML key | Profile key | Values | Default | Scopes | Notes |
 |----------|-------------|--------|---------|--------|-------|

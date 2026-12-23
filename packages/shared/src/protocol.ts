@@ -1012,7 +1012,7 @@ export interface StateSyncMessage {
 	/**
 	 * The uploads the hub holds as interrupted, those a hub restart left
 	 * included (#860), for a window to offer to resume or discard. Absent when
-	 * there are none, and while `[experimental] file_transfer` is off.
+	 * there are none.
 	 */
 	transfers?: TransferSyncEntry[];
 	/**

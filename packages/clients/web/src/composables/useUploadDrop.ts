@@ -2,7 +2,6 @@ import { message } from "../i18n/messages.js";
 import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
-import { useConfigStore } from "../stores/config.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import { type UploadTarget, useTransfersStore } from "../stores/transfers.js";
@@ -47,7 +46,6 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 	onDrop: (event: DragEvent) => boolean;
 } {
 	const transfers = useTransfersStore();
-	const configStore = useConfigStore();
 	const channelsStore = useChannelsStore();
 	const writeLockStore = useWriteLockStore();
 	const authStore = useAuthStore();
@@ -65,7 +63,6 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 		return dropDecision({
 			target: s.kind,
 			carriesFiles: carriesFiles(event.dataTransfer?.types),
-			enabled: configStore.fileTransferEnabled,
 			channelId:
 				channelId !== null && channelsStore.channelHostMap.has(channelId) ? channelId : null,
 			role: dropRole(

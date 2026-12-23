@@ -3,11 +3,7 @@ import * as path from "node:path";
 import cors from "@fastify/cors";
 import fastifyHelmet from "@fastify/helmet";
 import websocket from "@fastify/websocket";
-import {
-	DEFAULT_TRANSFER_CONFIG,
-	isFileTransferEnabled,
-	MAX_WALLPAPER_SIZE,
-} from "@lasterm/shared";
+import { DEFAULT_TRANSFER_CONFIG, MAX_WALLPAPER_SIZE } from "@lasterm/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import Fastify from "fastify";
 import { registerAgentRoutes } from "./api/agents.js";
@@ -612,7 +608,6 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		};
 		let routesForTransfers: WsRoutes | null = null;
 		const metaDb = options.dbManager.meta;
-		const fileTransferEnabled = () => isFileTransferEnabled(configResolver.uiConfig);
 		const transfers = new TransferService({
 			files: hostFiles,
 			mayWrite: (channelId, clientId) => routesForTransfers?.mayWrite(channelId, clientId) ?? false,
@@ -635,7 +630,6 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			// Kept in meta.db, so that a restart, a crash or an update loses none (#860).
 			store: new TransfersDAL(options.dbManager.meta),
 			hostType: (hostId) => metaDal.getHost(hostId)?.type ?? null,
-			enabled: fileTransferEnabled,
 			// Where another device's upload can be resumed from, as its credential is named (#837).
 			deviceLabel: (tokenId) =>
 				listTokens(metaDb).find((token) => token.id === tokenId)?.label ?? null,
@@ -656,7 +650,6 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			{
 				transfers: {
 					service: transfers,
-					enabled: fileTransferEnabled,
 					clientGone: (clientId) => transfers.clientGone(clientId),
 					lockChanged: (channelId) => transfers.lockChanged(channelId),
 				},
@@ -698,12 +691,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		registerFileContentRoutes(server, {
 			files: hostFiles,
 			tickets: downloadTickets,
-			enabled: fileTransferEnabled,
 			responseOpen: (hostId) => activeSessionManager.downloadOpened(hostId),
 		});
 		registerTransferRoutes(server, {
 			transfers,
-			enabled: fileTransferEnabled,
 			clientToken: (clientId) => wsRoutes.clientToken(clientId),
 		});
 		registerGroupRoutes(server, metaDal);

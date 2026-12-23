@@ -905,6 +905,7 @@
 		"logsMessages.files": "",
 		"logsMessages.filesKept": "",
 		"logsMessages.filesKeptHelp": "",
+		"logsMessages.filesKeptReadFailed": "{detail}",
 		"logsMessages.hubComputer": "",
 		"logsMessages.loading": "",
 		"logsMessages.noEnd": "",

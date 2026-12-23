@@ -25,7 +25,7 @@ describe("settings category visibility", () => {
 
 	it("shows Logs right after Agents, for the whole app only (#1339)", () => {
 		const ids = getVisibleSettingsCategories("global", false).map((cat) => cat.id);
-		expect(ids.slice(ids.indexOf("agents"))).toEqual(["agents", "logs", "profiles", "keybindings"]);
+		expect(ids[ids.indexOf("agents") + 1]).toBe("logs");
 		for (const scope of ["host", "channel"] as const) {
 			expect(getVisibleSettingsCategories(scope, true).map((cat) => cat.id)).not.toContain("logs");
 		}

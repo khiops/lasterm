@@ -10,6 +10,9 @@ import { useAuthStore } from "./auth.js";
 /** The hub's own computer, among the machines. The others are remote hosts, by id. */
 export const LOCAL_MACHINE = "local";
 
+/** The key of `switchErrors` for what was asked of every machine. */
+export const EVERY_MACHINE = "";
+
 /** One machine, as `GET /api/logging` gives it (PROTOCOL.md § 6). */
 export interface MachineLogging {
 	id: string;
@@ -37,14 +40,16 @@ export const useLoggingStore = defineStore("logging", () => {
 	const state = shallowRef<LoggingState | null>(null);
 	/** Why the last read, or the last switch, did not go through. */
 	const readError = ref<string | null>(null);
-	const switchError = ref<string | null>(null);
+	/** By machine, or under `EVERY_MACHINE` for a switch of them all. */
+	const switchErrors = ref<Readonly<Record<string, string>>>({});
 
 	let shownBy = 0;
-	/** The requests, in the order they were sent, and the one `state` comes from. */
+	/** The requests, in the order they were sent: the one `state` comes from, the last failed read. */
 	let sent = 0;
 	let shown = 0;
-	/** The last switch asked for: the only one whose refusal is still of use. */
-	let lastSwitch = 0;
+	let readFailed = 0;
+	/** The last switch asked of each machine: the only one whose refusal is still of use. */
+	const lastSwitch = new Map<string, number>();
 
 	/**
 	 * Send one request and show its answer, unless one sent later was shown first.
@@ -69,7 +74,7 @@ export const useLoggingStore = defineStore("logging", () => {
 			if (turn > shown) {
 				shown = turn;
 				state.value = answer;
-				readError.value = null;
+				if (turn > readFailed) readError.value = null;
 			}
 			return null;
 		} catch (error) {
@@ -80,21 +85,31 @@ export const useLoggingStore = defineStore("logging", () => {
 	async function read(): Promise<void> {
 		const turn = sent + 1;
 		const failure = await ask("");
-		if (failure === null || turn <= shown) return;
-		// Nor an older state over the failure, as if it had been read since.
-		shown = turn;
+		// It keeps no state out: one asked for earlier can still come, newer than the one shown.
+		if (failure === null || turn <= shown || turn <= readFailed) return;
+		readFailed = turn;
 		readError.value = failure;
 	}
 
 	/** Turn one machine on or off, or every one. True once the hub did it. */
 	async function turn(on: boolean, machine?: string): Promise<boolean> {
-		switchError.value = null;
-		const asked = ++lastSwitch;
+		const target = machine ?? EVERY_MACHINE;
+		if (target === EVERY_MACHINE) {
+			lastSwitch.clear();
+			switchErrors.value = {};
+		} else {
+			const { [target]: _, ...others } = switchErrors.value;
+			switchErrors.value = others;
+		}
+		const asked = sent + 1;
+		lastSwitch.set(target, asked);
 		const failure = await ask(
 			machine === undefined ? "" : `/machines/${encodeURIComponent(machine)}`,
 			{ method: "PUT", body: JSON.stringify({ on }) },
 		);
-		if (asked === lastSwitch) switchError.value = failure;
+		if (failure !== null && lastSwitch.get(target) === asked) {
+			switchErrors.value = { ...switchErrors.value, [target]: failure };
+		}
 		return failure === null;
 	}
 
@@ -109,10 +124,10 @@ export const useLoggingStore = defineStore("logging", () => {
 		if (shownBy > 0) return;
 		// No answer still on its way is shown: the next page reads its own.
 		shown = ++sent;
-		lastSwitch++;
+		lastSwitch.clear();
 		state.value = null;
 		readError.value = null;
-		switchError.value = null;
+		switchErrors.value = {};
 	}
 
 	/** The hub said it changed, or the connection that would have said so is back. */
@@ -120,5 +135,5 @@ export const useLoggingStore = defineStore("logging", () => {
 		if (shownBy > 0) void read();
 	}
 
-	return { state, readError, switchError, read, turn, show, hide, changed };
+	return { state, readError, switchErrors, read, turn, show, hide, changed };
 });

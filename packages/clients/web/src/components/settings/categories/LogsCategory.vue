@@ -42,8 +42,8 @@
 					</button>
 					<span class="note" role="status">{{ countText }}</span>
 				</div>
-				<p v-if="store.switchError !== null" class="logs-error" role="alert">
-					{{ text(copy.switchFailed, { detail: store.switchError }) }}
+				<p v-if="EVERY_MACHINE in store.switchErrors" class="logs-error" role="alert">
+					{{ text(copy.switchFailed, { detail: store.switchErrors[EVERY_MACHINE] ?? "" }) }}
 				</p>
 
 				<ul class="machines" :aria-labelledby="titleId">
@@ -59,6 +59,9 @@
 									<WithFile :text="stateText(row)" />
 								</p>
 							</div>
+							<p v-if="row.id in store.switchErrors" class="logs-error" role="alert">
+								{{ text(copy.switchFailed, { detail: store.switchErrors[row.id] ?? "" }) }}
+							</p>
 						</div>
 						<SettingControl
 							type="toggle"
@@ -111,11 +114,17 @@
 					:max="MAX_AGENT_LOG_FILES_KEPT"
 					step="1"
 					aria-describedby="agent-log-files-kept-help"
-					:value="filesKept"
-					:disabled="readingFilesKept || savingFilesKept"
+					:value="filesKept ?? ''"
+					:disabled="filesKept === null || savingFilesKept"
 					@change="saveFilesKept"
 				/>
 			</div>
+			<p v-if="filesKeptUnread !== null" class="logs-error" role="alert">
+				<span>{{ text(copy.filesKeptReadFailed, { detail: filesKeptUnread }) }}</span>
+				<button class="logs-button" type="button" @click="readFilesKept">
+					{{ text(copy.retry) }}
+				</button>
+			</p>
 			<p v-if="filesKeptErrorText" class="logs-error" role="alert">{{ filesKeptErrorText }}</p>
 		</section>
 	</div>
@@ -123,7 +132,6 @@
 
 <script setup lang="ts">
 import {
-	DEFAULT_AGENT_LOG_FILES_KEPT,
 	isAgentLogFilesKept,
 	type LoggingSettings,
 	MAX_AGENT_LOG_FILES_KEPT,
@@ -135,9 +143,10 @@ import { formatCount, type LocalizedMessage, message } from "../../../i18n/messa
 import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useHostsStore } from "../../../stores/hosts.js";
-import { LOCAL_MACHINE, type MachineLogging, useLoggingStore } from "../../../stores/logging.js";
+import { EVERY_MACHINE, LOCAL_MACHINE, type MachineLogging, useLoggingStore } from "../../../stores/logging.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { hubBaseUrl, isTauriRuntime } from "../../../utils/hub-url.js";
+import { hubRefusal } from "../../../utils/hub-answer.js";
 import { runtimeDiagnostic } from "../../../utils/runtime-error.js";
 import HostBadge from "../../HostBadge.vue";
 import SettingControl from "../SettingControl.vue";
@@ -177,15 +186,14 @@ const countText = computed(() => {
 
 /** The machines in the order of the rail, this computer first. */
 const rows = computed(() => {
-	const order = new Map(hostsStore.hosts.map((host, index) => [host.id, index]));
+	const known = new Map(hostsStore.hosts.map((host, index) => [host.id, { host, index }]));
+	const localHost = hostsStore.hosts.find((host) => host.type === "local");
 	const place = (id: string): number =>
-		id === LOCAL_MACHINE ? -1 : (order.get(id) ?? order.size);
+		id === LOCAL_MACHINE ? -1 : (known.get(id)?.index ?? known.size);
 	return (state.value?.machines ?? [])
 		.map((machine) => {
 			const local = machine.id === LOCAL_MACHINE;
-			const host = hostsStore.hosts.find((known) =>
-				local ? known.type === "local" : known.id === machine.id,
-			);
+			const host = local ? localHost : known.get(machine.id)?.host;
 			const name = local
 				? text(runsInTauri ? copy.thisComputer : copy.hubComputer)
 				: (host?.label ?? machine.id);
@@ -258,9 +266,9 @@ async function openFolder(): Promise<void> {
 
 // ─── Log files kept (#646) ───────────────────────────────────────────────────
 
-const filesKept = ref(DEFAULT_AGENT_LOG_FILES_KEPT);
-/** Until the hub answered, the number shown is no answer of its own to change. */
-const readingFilesKept = ref(true);
+/** Null until the hub gave it: a number of the page's own would pass for the one in force. */
+const filesKept = ref<number | null>(null);
+const filesKeptUnread = ref<string | null>(null);
 const savingFilesKept = ref(false);
 const filesKeptError = ref<{ invalid: true } | { status: number } | { reason: unknown } | null>(null);
 const filesKeptErrorText = computed(() => {
@@ -284,19 +292,17 @@ async function loggingConfigFetch(init?: RequestInit): Promise<Response> {
 	});
 }
 
-onMounted(async () => {
+async function readFilesKept(): Promise<void> {
+	filesKeptUnread.value = null;
 	try {
 		const response = await loggingConfigFetch();
-		if (response.ok) {
-			const settings = (await response.json()) as Partial<LoggingSettings>;
-			if (isAgentLogFilesKept(settings.agentFilesKept)) filesKept.value = settings.agentFilesKept;
-		}
-	} catch {
-		// The default shown is the hub's own default: it says what applies.
-	} finally {
-		readingFilesKept.value = false;
+		if (response.ok) filesKept.value = ((await response.json()) as LoggingSettings).agentFilesKept;
+		else filesKeptUnread.value = (await hubRefusal(response)).message;
+	} catch (error) {
+		filesKeptUnread.value = runtimeDiagnostic(error).detail ?? "";
 	}
-});
+}
+onMounted(readFilesKept);
 
 async function saveFilesKept(event: Event): Promise<void> {
 	const input = event.target as HTMLInputElement;
@@ -304,7 +310,7 @@ async function saveFilesKept(event: Event): Promise<void> {
 	filesKeptError.value = null;
 	if (!isAgentLogFilesKept(wanted)) {
 		filesKeptError.value = { invalid: true };
-		input.value = String(filesKept.value);
+		input.value = String(filesKept.value ?? "");
 		return;
 	}
 	if (wanted === filesKept.value) return;
@@ -324,8 +330,6 @@ async function saveFilesKept(event: Event): Promise<void> {
 	} finally {
 		savingFilesKept.value = false;
 	}
-	// A field that silently kept a value it never saved would be read as saved.
-	input.value = String(filesKept.value);
 }
 </script>
 

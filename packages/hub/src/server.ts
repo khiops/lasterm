@@ -596,7 +596,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		});
 		ticketHostOf = (param, value) => {
 			if (param === "machineId") {
-				return value === LOCAL_MACHINE || metaDal.getHost(value)?.type === "ssh" ? value : null;
+				if (value === LOCAL_MACHINE) return value;
+				try {
+					return metaDal.getHost(value)?.type === "ssh" ? value : null;
+				} catch {
+					// The store cannot say: the ticket's token is judged, then the route looks again.
+					return value;
+				}
 			}
 			try {
 				return hostFiles.hostOf(param === "id" ? { channelId: value } : { hostId: value }).hostId;

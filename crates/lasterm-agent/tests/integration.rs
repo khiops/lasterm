@@ -4439,7 +4439,8 @@ impl StopFixture {
             .env("APPDATA", &self.dir)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
         command
     }
 
@@ -4447,8 +4448,8 @@ impl StopFixture {
         read_export(&mut self.export()).await
     }
 
-    /// Every name under the fixture's folder, with its size.
-    fn everything(&self) -> Vec<(std::path::PathBuf, u64)> {
+    /// Every name under the fixture's folder, with what a file holds.
+    fn everything(&self) -> Vec<(std::path::PathBuf, Vec<u8>)> {
         let mut found = Vec::new();
         let mut folders = vec![self.dir.clone()];
         while let Some(folder) = folders.pop() {
@@ -4460,9 +4461,9 @@ impl StopFixture {
                 found.push((
                     entry.path(),
                     if metadata.is_file() {
-                        metadata.len()
+                        std::fs::read(entry.path()).unwrap()
                     } else {
-                        0
+                        Vec::new()
                     },
                 ));
             }
@@ -4488,9 +4489,9 @@ async fn export_held(fixture: &StopFixture, meanwhile: impl FnOnce()) -> Export 
     let mut child = fixture.export().spawn().expect("run the export");
     let mut stdout = child.stdout.take().unwrap();
     let mut output = vec![0; 100];
-    stdout
-        .read_exact(&mut output)
+    tokio::time::timeout(Duration::from_secs(20), stdout.read_exact(&mut output))
         .await
+        .expect("the export begins in time")
         .expect("the export begins");
     meanwhile();
     tokio::time::timeout(Duration::from_secs(20), stdout.read_to_end(&mut output))

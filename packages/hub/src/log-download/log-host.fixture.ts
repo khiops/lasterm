@@ -78,6 +78,7 @@ export class LogHost {
 			hostKey: HOST_KEY,
 			acceptKeys: true,
 			execEnv: env,
+			execCwd: dir,
 			...(windows && { shell: "cmd" as const }),
 			...(options.prelude !== undefined && { prelude: options.prelude }),
 			answer: (command, stream) => held.host?.answer(plainCommand(command), stream) ?? false,
@@ -150,6 +151,19 @@ export function readZip(zip: Buffer): Record<string, string> {
 		const local = zip.readUInt32LE(at + 42);
 		if (zip.readUInt32LE(local) !== 0x04034b50) throw new Error("no local header");
 		const start = local + 30 + zip.readUInt16LE(local + 26);
+		// What a reader of the stream goes by says the same as the directory.
+		const said = [zip.subarray(local + 6, local + 10), zip.toString("utf8", local + 30, start)];
+		if (!zip.subarray(at + 8, at + 12).equals(said[0] as Buffer) || said[1] !== name) {
+			throw new Error(`${name}: its local header differs`);
+		}
+		if (
+			zip.readUInt32LE(start + compressed) !== 0x08074b50 ||
+			!zip
+				.subarray(start + compressed + 4, start + compressed + 16)
+				.equals(zip.subarray(at + 16, at + 28))
+		) {
+			throw new Error(`${name}: its descriptor differs`);
+		}
 		const bytes = inflateRawSync(zip.subarray(start, start + compressed));
 		if (crc32(bytes) !== zip.readUInt32LE(at + 16)) throw new Error(`${name}: checksum`);
 		if (bytes.length !== zip.readUInt32LE(at + 24)) throw new Error(`${name}: size`);

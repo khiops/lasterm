@@ -153,6 +153,7 @@ export async function* zipStream(
 		directory += entry.length;
 		yield entry;
 	}
-	within(offset + directory, "an archive's size");
-	yield endOfDirectory(written.length, directory, offset);
+	const end = endOfDirectory(written.length, directory, offset);
+	within(offset + directory + end.length, "an archive's size");
+	yield end;
 }

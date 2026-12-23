@@ -323,7 +323,8 @@ function fileRecords(output: CommandOutput): {
 				after(record);
 				return;
 			}
-			if (Number(length) > DATA_BYTES) throw unreadable("the agent's program gave no record");
+			if (Number(length) < 1 || Number(length) > DATA_BYTES)
+				throw unreadable("the agent's program gave no record");
 			for await (const chunk of output.bytes(Number(length))) {
 				last = chunk.at(-1);
 				yield chunk;

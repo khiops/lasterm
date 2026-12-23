@@ -122,6 +122,8 @@ export interface SftpServerOptions {
 	rewriteStdout?: (stdout: Buffer) => Buffer;
 	/** The environment exec requests run with, as an account's would; this process's by default. */
 	execEnv?: NodeJS.ProcessEnv;
+	/** The folder exec requests start in, as an account's home; this process's by default. */
+	execCwd?: string;
 	/**
 	 * The OpenSSH extensions the server offers (#833); none by default. With
 	 * `hardlink@openssh.com`, a link refuses a name that exists, as link(2);
@@ -295,6 +297,7 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 									windowsVerbatimArguments: true,
 									windowsHide: true,
 									...(options.execEnv !== undefined ? { env: options.execEnv } : {}),
+									...(options.execCwd !== undefined ? { cwd: options.execCwd } : {}),
 								})
 							: // In a session of its own, as sshd starts a command (#868): a signal to
 								// the command's process group, from it or from anything it starts,
@@ -302,6 +305,7 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 								spawn("/bin/sh", ["-c", info.command], {
 									detached: true,
 									...(options.execEnv !== undefined ? { env: options.execEnv } : {}),
+									...(options.execCwd !== undefined ? { cwd: options.execCwd } : {}),
 								});
 					const running = { command: info.command, sent: 0 };
 					children.set(child, running);

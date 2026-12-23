@@ -107,8 +107,9 @@ export function registerLogDownloadRoutes(server: FastifyInstance, deps: LogDown
 	}
 
 	/**
-	 * Begin the archive of `machineId`, or say why there is none. What it opens
-	 * and runs lasts until its end or until `signal`, read or not.
+	 * Begin the archive of `machineId`, or say why there is none. The files it
+	 * opens and the program it runs last until its end or until `signal`, read or
+	 * not; a check of which program to run ends by itself.
 	 */
 	const begin = async (machineId: string, signal: AbortSignal): Promise<Begun | Refusal> => {
 		let label = "this-computer";
@@ -174,17 +175,19 @@ export function registerLogDownloadRoutes(server: FastifyInstance, deps: LogDown
 		async (request, reply) => {
 			const { machineId } = request.params;
 			const left = new AbortController();
-			const release =
-				deps.host(machineId)?.type === "ssh" ? deps.responseOpen(machineId) : () => {};
+			let release = (): void => {};
 			const finish = (): void => {
 				release();
 				left.abort();
 			};
 			reply.raw.once("close", finish);
-			// A client that left before the listener: nothing else would say so.
-			if (reply.raw.destroyed) finish();
 			let begun: Begun | Refusal;
 			try {
+				if (machineId !== LOCAL_MACHINE && deps.host(machineId)?.type === "ssh") {
+					release = deps.responseOpen(machineId);
+				}
+				// A client that left before the listener: nothing else would say so.
+				if (reply.raw.destroyed) finish();
 				begun = await begin(machineId, left.signal);
 			} catch (error) {
 				finish();

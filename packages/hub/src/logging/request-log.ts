@@ -74,8 +74,16 @@ function serializeError(error: unknown): unknown {
 	return serialized;
 }
 
+/** `name` as a URL may write it: each character itself, or percent-encoded. */
+function spelled(name: string): string {
+	return [...name].map((c) => `(?:${c}|%${c.charCodeAt(0).toString(16)})`).join("");
+}
+
 /** An asset token or a download ticket as it appears in any URL, whoever composed the line. */
-const SECRET_VALUE_RE = new RegExp(`((?:${ASSET_TOKEN_QUERY_PARAM}|ticket)=)[^&\\s"'\\\\#]+`, "g");
+const SECRET_VALUE_RE = new RegExp(
+	`((?:${spelled(ASSET_TOKEN_QUERY_PARAM)}|${spelled("ticket")})=)[^&\\s"'\\\\#]+`,
+	"gi",
+);
 
 /**
  * The last pass over each line before it is written. The serializers above
@@ -86,9 +94,7 @@ const SECRET_VALUE_RE = new RegExp(`((?:${ASSET_TOKEN_QUERY_PARAM}|ticket)=)[^&\
  * absent from every line, whoever wrote it.
  */
 export function withholdSecretsFromLine(line: string): string {
-	return line.includes(`${ASSET_TOKEN_QUERY_PARAM}=`) || line.includes("ticket=")
-		? line.replace(SECRET_VALUE_RE, `$1${REDACTED}`)
-		: line;
+	return line.replace(SECRET_VALUE_RE, `$1${REDACTED}`);
 }
 
 /** Where a server's log lines go, and from which level. */

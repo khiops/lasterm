@@ -18,7 +18,6 @@ import {
 	type ProtocolMessage,
 } from "@lasterm/shared";
 import ssh2, { Client, type ClientChannel, type ConnectConfig, type SyncHostVerifier } from "ssh2";
-import { logsDirOf } from "../logging/log-detail.js";
 import { fingerprintOf } from "../ssh/fingerprint.js";
 import { findHostKeyRevocation } from "../ssh/known-hosts.js";
 import { identityAgentIsNone } from "../ssh/ssh-config-parser.js";
@@ -531,6 +530,11 @@ export class SshAgent extends AgentConnection {
 	 * on PATH, or a connection that failed before the deploy.
 	 */
 	remoteAgentPath: string | null = null;
+	/**
+	 * The installed program that carried this connection to its daemon, checked
+	 * against this hub's own copy: nothing is kept of that check for the host.
+	 */
+	private relayAgentPath: string | null = null;
 	authenticatedPeer: SshDaemonPeer | undefined;
 
 	/**
@@ -631,10 +635,12 @@ export class SshAgent extends AgentConnection {
 				});
 			}
 			try {
-				return await openRelay(
+				const stream = await openRelay(
 					client,
 					relayCommand(agent.path, endpoint, os, waitMs, this.remoteDaemonChannel),
 				);
+				if (agent.localCopy) this.relayAgentPath = agent.path;
+				return stream;
 			} catch (err) {
 				if (err instanceof RelayFailed && err.predates && !agent.localCopy) {
 					throw new RelayFailed(
@@ -1693,11 +1699,13 @@ export class SshAgent extends AgentConnection {
 	 */
 	async logExportCommand(client: Client, keptSha256: string | null): Promise<string | null> {
 		const os = this.remoteOs ?? this.host.os;
-		const folder = logsDirOf(this.helloMessage?.logsDir);
+		// As the agent named it: one a page would not show is still its folder.
+		const folder = this.helloMessage?.logsDir || null;
 		// An agent on stdio is started without a channel.
 		const channel = this.reachedThrough === "stdio" ? "release" : this.remoteDaemonChannel;
 		const program =
 			this.remoteAgentPath ??
+			this.relayAgentPath ??
 			(this.deployOptions === undefined
 				? "lasterm-agent"
 				: await this.vouchedAgent(client, os, keptSha256));

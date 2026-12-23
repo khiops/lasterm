@@ -10,6 +10,7 @@ import Fastify from "fastify";
 import type { ServerChannel } from "ssh2";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createToken, revokeToken } from "../auth.js";
+import { HUB_VERSION } from "../build-version.js";
 import {
 	connected,
 	contentUrl,
@@ -33,6 +34,7 @@ import {
 	until,
 	type Window,
 } from "../logging/log-detail.fixture.js";
+import { usePlatformDirs } from "../platform-dirs.fixture.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { registerLogRoutes } from "./logs.js";
 import { parsePagination } from "./pagination.js";
@@ -654,13 +656,14 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			].join(""),
 			"hub-detail.20261221T101112131Z.77.2.jsonl": `{"hostId":"${other}"}\n`,
 		});
+		// This computer's day, which is not the one in UTC east or west of it.
+		vi.setSystemTime(
+			new Date(2026, 2, 4, new Date(2026, 2, 4).getTimezoneOffset() > 0 ? 23 : 0, 30),
+		);
 		const response = await hub.request("GET", contentUrl(entry.id));
+		vi.useRealTimers();
 		expect(readZip(response.rawPayload)).toEqual({ [HUB_DETAIL]: mine.join("") });
-		const now = new Date();
-		const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-			.map((part) => String(part).padStart(2, "0"))
-			.join("-");
-		expect(response.headers["content-disposition"]).toContain(`"lasterm-logs-pi-${day}.zip"`);
+		expect(response.headers["content-disposition"]).toContain('"lasterm-logs-pi-2026-03-04.zip"');
 		expect(response.headers["content-type"]).toBe("application/zip");
 	});
 
@@ -708,7 +711,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				allow();
 			}
 		}
-		expect(Object.keys(await archive(hub, "local"))).toEqual([DAILY, "hub.jsonl"]);
+		expect(await archive(hub, "local")).toEqual({ [DAILY]: "daily\n", "hub.jsonl": "now\n" });
 	});
 
 	it("hub_files_end_at_a_line", async () => {
@@ -836,6 +839,27 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			expect(fetched).not.toHaveBeenCalled();
 		});
 
+		it("nothing deployed nor kept: the program checked against the hub's own copy", async () => {
+			const restore = usePlatformDirs({ state: path.join(home.dir, "state") });
+			try {
+				const { getBinaryCacheDir } = await import("../session/agent-deployer.js");
+				const { host, hub, entry } = await reached();
+				host.write({ [DAILY]: "told\n" });
+				fs.mkdirSync(getBinaryCacheDir(), { recursive: true, mode: 0o700 });
+				const name = `lasterm-agent-${windows ? "windows" : "linux"}-x64-${HUB_VERSION}${windows ? ".exe" : ""}`;
+				fs.copyFileSync(host.program, path.join(getBinaryCacheDir(), name));
+				home.dal.updateHostAgentSha256(entry.id, null);
+				const response = await hub.request("POST", `/api/hosts/${entry.id}/connect`, {
+					daemon_only: true,
+				});
+				expect(response.statusCode, response.body).toBeLessThan(300);
+				await until("connected", async () => (await hub.machine(entry.id)).agentConnected);
+				expect(await archive(hub, entry.id)).toEqual({ [DAILY]: "told\n" });
+			} finally {
+				restore();
+			}
+		});
+
 		it("the program now at the path the connection used", async () => {
 			const { hub, host, entry } = await hubWithHost();
 			host.write({ [DAILY]: "told\n" });
@@ -852,7 +876,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			host.write({ [DAILY]: hexLines(MUCH, randomBytes) });
 			const second = path.join(host.dir, "second");
 			host.write({ [DAILY_2]: "second\n" }, second);
-			expect((await hub.request("POST", ticketUrl(entry.id))).statusCode).toBe(200);
+			const { ticket } = (await hub.request("POST", ticketUrl(entry.id))).json();
 			await until("the ticket's program has ended", () => host.exporting().length === 0);
 			const reading = await (await download(hub, entry.id)).answer;
 			await reading.some();
@@ -868,7 +892,8 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			expect(whole).toBe(false);
 			expect(() => readZip(bytes)).toThrow();
 			expect(bytes.includes(DAILY_2)).toBe(false);
-			expect(await archive(hub, entry.id)).toEqual({ [DAILY_2]: "second\n" });
+			const later = await hub.server.inject(`${contentUrl(entry.id)}?ticket=${ticket}`);
+			expect(readZip(later.rawPayload)).toEqual({ [DAILY_2]: "second\n" });
 		});
 	});
 
@@ -894,23 +919,19 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 
 	it("a_folder_is_data", async () => {
 		const names = windows
-			? ["with a space & echo %PATH% ^& x", "-dash"]
-			: ["with a space \"'$(touch ran)`touch ran` %PATH% & x", "-dash"];
+			? ["with a space & mkdir ran & echo %PATH% ^& x", "-dash"]
+			: ["with a space \"'$(touch ran)`touch ran` %PATH% & x", "a\ttab\nand a line", "-dash"];
 		const { hub, host, entry } = await hubWithHost();
 		for (const name of names) {
-			// A folder that starts with a dash is relative: the command's own directory is this one's.
-			const folder = name === "-dash" ? name : path.join(host.dir, name);
+			const folder = path.join(host.dir, name);
 			host.write({ [DAILY]: `${name}\n` }, folder);
-			try {
-				host.options.agent.logsDir = folder;
-				await hub.request("POST", `/api/hosts/${entry.id}/disconnect`);
-				await hub.connect(entry, host);
-				expect(await archive(hub, entry.id)).toEqual({ [DAILY]: `${name}\n` });
-			} finally {
-				fs.rmSync(folder, { recursive: true, force: true });
-			}
+			// One that starts with a dash is relative to where the host's commands start.
+			host.options.agent.logsDir = name === "-dash" ? name : folder;
+			await hub.request("POST", `/api/hosts/${entry.id}/disconnect`);
+			await hub.connect(entry, host);
+			expect(await archive(hub, entry.id)).toEqual({ [DAILY]: `${name}\n` });
 		}
-		expect(fs.existsSync("ran")).toBe(false);
+		expect(fs.existsSync(path.join(host.dir, "ran"))).toBe(false);
 	});
 
 	describe("a_failure_midway_is_no_archive", () => {
@@ -942,6 +963,28 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				expect(() => readZip(bytes)).toThrow();
 			} finally {
 				ZIP_LIMITS[limit] = before;
+			}
+		});
+
+		it("the format's limit on an archive, its last record included", async () => {
+			const hub = await home.start();
+			hubFiles({
+				[DAILY]: hexLines(100_000, randomBytes),
+				"hub.jsonl": hexLines(100_000, randomBytes),
+			});
+			const whole = (await hub.request("GET", contentUrl("local"))).rawPayload;
+			expect(Object.keys(readZip(whole))).toHaveLength(2);
+			const before = ZIP_LIMITS.bytes;
+			try {
+				ZIP_LIMITS.bytes = whole.length;
+				const fits = await (await (await download(hub, "local")).answer).rest();
+				expect(fits.whole).toBe(true);
+				ZIP_LIMITS.bytes = whole.length - 1;
+				const past = await (await (await download(hub, "local")).answer).rest();
+				expect(past.whole).toBe(false);
+				expect(() => readZip(past.bytes)).toThrow();
+			} finally {
+				ZIP_LIMITS.bytes = before;
 			}
 		});
 
@@ -1114,6 +1157,8 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 		await until("the program has ended", () => host.exporting().length === 0);
 		await asks("still receiving");
 		expect((await third.rest()).whole).toBe(true);
+		await until("nothing asked once it ended", async () => (await disconnect()).statusCode < 300);
+		await hub.connect(entry, host);
 
 		fs.rmSync(path.join(home.logsDir, HUB_DETAIL));
 		fs.rmSync(host.logsDir, { recursive: true });
@@ -1122,20 +1167,23 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 	});
 
 	describe("refusals", () => {
+		type Answer = Awaited<ReturnType<TestHub["request"]>>;
+		function isRefusal(response: Answer, status: number, expected: string, what?: string) {
+			expect([response.statusCode, code(response)], what).toEqual([status, expected]);
+			expect(response.json(), what).toEqual({
+				error: { code: expected, message: expect.any(String) },
+			});
+			expect(response.headers["content-type"], what).toContain("application/json");
+			expect(response.headers["content-disposition"], what).toBeUndefined();
+			expect(response.headers["cache-control"], what).toBe("no-store");
+		}
 		/** Both routes refuse `machine` so, in JSON, with nothing begun. */
 		async function refusedBoth(hub: TestHub, machine: string, status: number, expected: string) {
 			for (const [method, url] of [
 				["POST", ticketUrl(machine)],
 				["GET", contentUrl(machine)],
 			] as const) {
-				const response = await hub.request(method, url);
-				expect([response.statusCode, code(response)], method).toEqual([status, expected]);
-				expect(response.json(), method).toEqual({
-					error: { code: expected, message: expect.any(String) },
-				});
-				expect(response.headers["content-type"], method).toContain("application/json");
-				expect(response.headers["content-disposition"], method).toBeUndefined();
-				expect(response.headers["cache-control"], method).toBe("no-store");
+				isRefusal(await hub.request(method, url), status, expected, method);
 			}
 		}
 
@@ -1218,8 +1266,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 					await hub.request("POST", `/api/hosts/${entry.id}/connect`);
 					return false;
 				});
-				const response = await hub.request(method, url);
-				expect([response.statusCode, code(response)]).toEqual([409, "HOST_NOT_CONNECTED"]);
+				isRefusal(await hub.request(method, url), 409, "HOST_NOT_CONNECTED", method);
 			}
 		});
 
@@ -1237,7 +1284,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 					["POST", ticketUrl(entry.id)],
 					["GET", contentUrl(entry.id)],
 				] as const) {
-					let response: { statusCode: number; json(): unknown } | undefined;
+					let response: Answer | undefined;
 					void hub.request(method, url).then((answer) => {
 						response = answer;
 					});
@@ -1246,10 +1293,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 					expect(response, "too soon").toBeUndefined();
 					await advance(50_000);
 					await pause(50);
-					expect(response && [response.statusCode, code(response)]).toEqual([
-						502,
-						"LOGS_UNREADABLE",
-					]);
+					isRefusal(response as unknown as Answer, 502, "LOGS_UNREADABLE", method);
 				}
 			}
 		});
@@ -1258,6 +1302,8 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			["a foreign name later", "file hub.jsonl\ndata 2\nx\n"],
 			["a name twice", `file ${DAILY}\ndata 2\nx\n`],
 			["a file without a byte", `file ${DAILY_2}\n`],
+			["a record of no byte", `file ${DAILY_2}\ndata 2\nx\ndata 0\n`],
+			["a file it cannot read", `file ${DAILY_2}\ndata 2\nx\nfailed\n`],
 			["a file cut within a line", `file ${DAILY_2}\ndata 3\nx\ny`],
 		])("%s: a ticket is given, the content is cut", async (_what, records) => {
 			const { hub, entry } = await hubWithHost({
@@ -1280,6 +1326,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			const { hub, host, entry } = await hubWithHost();
 			host.write({ [DAILY]: "daily\n" });
 			hubFiles({ "hub.jsonl": "now\n" });
+			const before = host.server.execCommands.length;
 			const opened = vi.spyOn((fs as unknown as { default: typeof fs }).default, "openSync");
 			for (const machine of [entry.id, "local"]) {
 				const response = await hub.server.inject({
@@ -1289,7 +1336,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				});
 				expect(response.statusCode, machine).toBe(404);
 			}
-			expect(host.exports).toEqual([]);
+			expect(host.server.execCommands).toHaveLength(before);
 			expect(opened.mock.calls.filter(([file]) => String(file).includes("hub.jsonl"))).toEqual([]);
 		});
 
@@ -1350,18 +1397,27 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			hubFiles({ "hub.jsonl": "now\n" });
 			const ticket = await ask(hub, entry.id);
 			await refused(hub, host, "local", ticket);
+			const other = await connected(hub, "other", host);
+			await refused(hub, host, other.id, ticket);
 			const response = await use(hub, entry.id, ticket);
 			expect(readZip(response.rawPayload)).toEqual({ [DAILY]: "daily\n" });
 			expect(response.headers["cache-control"]).toBe("no-store");
 			await refused(hub, host, entry.id, ticket);
 			const bearer = { authorization: `Bearer ${TOKEN}` };
-			expect((await use(hub, entry.id, ticket, bearer)).statusCode).toBe(200);
+			const again = await use(hub, entry.id, ticket, bearer);
+			expect(readZip(again.rawPayload)).toEqual({ [DAILY]: "daily\n" });
+			expect(again.headers["cache-control"]).toBe("no-store");
 			for (const [method, url] of [
 				["GET", contentUrl(entry.id)],
 				["POST", ticketUrl(entry.id)],
 				["GET", contentUrl("local")],
 			] as const) {
-				expect((await hub.server.inject({ method, url })).statusCode, url).toBe(401);
+				const nobody = await hub.server.inject({ method, url });
+				expect(nobody.statusCode, url).toBe(401);
+				expect(nobody.json(), url).toMatchObject({
+					error: expect.any(String),
+					message: expect.any(String),
+				});
 			}
 
 			const local = await ask(hub, "local");
@@ -1369,9 +1425,13 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				"hub.jsonl": "now\n",
 			});
 
-			const late = await ask(hub, entry.id);
-			setClock(new Date(Date.now() + 61_000).toISOString());
-			await refused(hub, host, entry.id, late);
+			setClock("2026-12-23T10:00:00.000Z");
+			const intime = await ask(hub, "local");
+			const late = await ask(hub, "local");
+			vi.setSystemTime("2026-12-23T10:00:59.900Z");
+			expect((await use(hub, "local", intime)).statusCode).toBe(200);
+			vi.setSystemTime("2026-12-23T10:01:00.000Z");
+			await refused(hub, host, "local", late);
 		});
 
 		it("is worth what its token is worth when it is used", async () => {
@@ -1400,6 +1460,24 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			const served = await use(hub, entry.id, primary);
 			outage.mockRestore();
 			expect(readZip(served.rawPayload)).toEqual({ [DAILY]: "daily\n" });
+		});
+
+		it("with no store at all: the token first, then the logs that need none", async () => {
+			const { hub, host, entry } = await withHost();
+			hubFiles({ "hub.jsonl": "now\n" });
+			const device = createToken(home.dbs.meta, { label: "one", expiresAt: null });
+			const paired = await ask(hub, entry.id, device.token);
+			const outage = vi.spyOn(home.dbs.meta, "prepare").mockImplementation(() => {
+				throw new Error("database is locked");
+			});
+			try {
+				await refused(hub, host, entry.id, paired, [503, "AUTH_UNAVAILABLE"]);
+				expect(await archive(hub, "local")).toEqual({ "hub.jsonl": "now\n" });
+				const remote = await hub.request("GET", contentUrl(entry.id));
+				expect([remote.statusCode, code(remote)]).toEqual([502, "LOGS_UNREADABLE"]);
+			} finally {
+				outage.mockRestore();
+			}
 		});
 
 		it("lets a request go on once its token is revoked", async () => {

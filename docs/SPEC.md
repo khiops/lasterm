@@ -863,9 +863,10 @@ fetch path enforces.
 **Trust model by provenance.** Bundled = build provenance (compiled and shipped together). Fetched = HTTPS
 + `SHA256SUMS` + hardened cache + atomic placement. Manually placed = operator-verified. In all three, a
 binary found **already present on the remote host** still goes through the deployer's TOFU/verification gate
-(`AGENT_BINARY_REJECTED`/`UNTRUSTED`); only uploads from the hub's own verified cache bypass that prompt, by
-design. The hub keeps the hash of the copy it uploaded, or found already installed, and later takes that exact
-binary without asking, even once it no longer has the copy (SECURITY.md § 3.3c). (Agent fetch + version-aware deploy: see #77.)
+(`AGENT_BINARY_REJECTED`/`UNTRUSTED`) when the hub has no copy of its own; with one, it uploads that copy,
+or finds it already there, without asking, by design. The deployer keeps the hash of that copy for the host,
+and later takes that exact binary without asking, even once the hub no longer has the copy (SECURITY.md
+§ 3.3c). (Agent fetch + version-aware deploy: see #77.)
 
 ## 4. Entity Model
 

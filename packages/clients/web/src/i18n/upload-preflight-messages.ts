@@ -1,6 +1,15 @@
 import type { LocalizedMessage } from "./messages.js";
 
 export const uploadPreflightMessages = {
+	summary: [
+		"{name}: {contents}",
+		"{name} : {contents}",
+		"{name}: {contents}",
+		"{name}: {contents}",
+		"{name}: {contents}",
+		"{name}：{contents}",
+		"{name}：{contents}",
+	],
 	reader: [
 		"Another window writes in this terminal: request write to upload here",
 		"Une autre fenêtre a la main sur ce terminal. Demandez l’accès en écriture pour envoyer des fichiers ici.",

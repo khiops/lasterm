@@ -137,6 +137,14 @@ describe("what the confirmation says", () => {
 				[],
 			),
 		).toBe("2 items: 2 files, 2 KB");
+		expect(
+			walkSummary(
+				[{ name: "hello.txt", kind: "file" }],
+				{ files: 1, folders: 0, emptyFolders: 0, hidden: 0, bytes: 16 },
+				[],
+				{ locale: "fr", formatLocale: "fr-FR" },
+			),
+		).toBe("hello.txt : 1 fichier, 16 o");
 	});
 
 	it("lists every name a Windows host refuses, case clashes and long paths, before any byte moves", () => {

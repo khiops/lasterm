@@ -164,7 +164,10 @@ export function walkSummary(
 		...(deep > 0 ? [plural(deep, copy.depthOne, copy.depthOther, display)] : []),
 		...(unreadable > 0 ? [counted(unreadable, copy.unreadable)] : []),
 	];
-	return `${head}: ${files}${folders}, ${formatSize(counts.bytes, display.formatLocale)}${left.length > 0 ? `; ${left.join(", ")}` : ""}`;
+	return message(display.locale, copy.summary, {
+		name: head,
+		contents: `${files}${folders}, ${formatSize(counts.bytes, display.formatLocale)}${left.length > 0 ? `; ${left.join(", ")}` : ""}`,
+	});
 }
 
 /** "Counting… 12,300 files, 4.1 GB" while the walk goes. */

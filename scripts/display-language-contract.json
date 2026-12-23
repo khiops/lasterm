@@ -1926,6 +1926,7 @@
 		"uploadPreflightMessages.suffixPanel": "",
 		"uploadPreflightMessages.suffixStart": "",
 		"uploadPreflightMessages.suffixTerminal": "",
+		"uploadPreflightMessages.summary": "{contents},{name}",
 		"uploadPreflightMessages.terminal": "",
 		"uploadPreflightMessages.thisHost": "",
 		"uploadPreflightMessages.unreadable": "{count}",

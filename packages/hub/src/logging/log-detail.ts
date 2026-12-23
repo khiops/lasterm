@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import path from "node:path";
 import { LOG_DETAIL_MAX_MS, type ProtocolMessage } from "@lasterm/shared";
 import type { LogDetailDAL, LogDetailRow } from "../storage/log-detail-dal.js";
 import type { DetailFiles } from "./detail-files.js";
@@ -348,7 +350,7 @@ export class LogDetail {
 			agentConnected: connected,
 			logsDir:
 				machine === LOCAL_MACHINE
-					? this.options.logsDir
+					? realFolder(this.options.logsDir)
 					: logsDirOf(agents[0]?.agent.helloMessage?.logsDir),
 		};
 	}
@@ -471,4 +473,22 @@ function takesLogDetail(agent: DetailAgent): boolean {
 function logsDirOf(given: unknown): string | null {
 	if (typeof given !== "string" || given === "" || given.length > LOGS_DIR_CHARS) return null;
 	return /\p{Cc}/u.test(given) ? null : given;
+}
+
+/**
+ * Where a folder really is, one not created yet included. Windows keeps what a
+ * Store app creates under AppData in its package's own folder, and shows it to that
+ * app alone under the usual path, where nobody else would find it.
+ */
+function realFolder(folder: string): string {
+	try {
+		return realpathSync.native(folder);
+	} catch {
+		// Not created yet: its parent, the hub's state directory, exists.
+	}
+	try {
+		return path.join(realpathSync.native(path.dirname(folder)), path.basename(folder));
+	} catch {
+		return folder;
+	}
 }

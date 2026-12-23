@@ -285,7 +285,7 @@ export class HubHome {
 	}
 
 	/** Start a hub. Its local agent is the daemon at `[agent] socket_path`. */
-	async start(options: { hubLogger?: HubLogger } = {}): Promise<TestHub> {
+	async start(options: { hubLogger?: HubLogger; logsDir?: string } = {}): Promise<TestHub> {
 		const server = await createServer({
 			tls: getTestTls(),
 			logger: false,

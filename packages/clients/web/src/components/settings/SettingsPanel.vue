@@ -88,6 +88,9 @@
 										v-else-if="settingsStore.activeCategory === 'agents'"
 										:desktop-version="desktopVersion"
 									/>
+									<LogsCategory
+										v-else-if="settingsStore.activeCategory === 'logs'"
+									/>
 									<DesktopCategory
 										v-else-if="settingsStore.activeCategory === 'desktop'"
 									/>
@@ -151,6 +154,7 @@ import ElevationCategory from './categories/ElevationCategory.vue';
 import EnvironmentCategory from './categories/EnvironmentCategory.vue';
 import FileTransferCategory from './categories/FileTransferCategory.vue';
 import KeybindingsCategory from './categories/KeybindingsCategory.vue';
+import LogsCategory from './categories/LogsCategory.vue';
 import SchemaCategory from './categories/SchemaCategory.vue';
 import WallpaperCategory from './categories/WallpaperCategory.vue';
 import ProfilesSettings from './ProfilesSettings.vue';

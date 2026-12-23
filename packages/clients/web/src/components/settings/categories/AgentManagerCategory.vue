@@ -21,32 +21,6 @@
 		<section class="agent-section">
 			<div class="section-heading">
 				<div>
-					<h3 class="section-title">{{ text(copy.logs) }}</h3>
-					<p class="section-note">{{ text(copy.retention) }}</p>
-				</div>
-			</div>
-
-			<div class="files-kept-row">
-				<label for="agent-log-files-kept">{{ text(copy.filesKept) }}</label>
-				<input
-					id="agent-log-files-kept"
-					class="files-kept-input"
-					type="number"
-					min="0"
-					:max="MAX_AGENT_LOG_FILES_KEPT"
-					step="1"
-					:value="filesKept"
-					:disabled="savingFilesKept"
-					@change="saveFilesKept"
-				/>
-				<span class="daemon-note">{{ text(copy.fileLimit) }}</span>
-			</div>
-			<p v-if="filesKeptErrorText" class="agent-warning">{{ filesKeptErrorText }}</p>
-		</section>
-
-		<section class="agent-section">
-			<div class="section-heading">
-				<div>
 					<h3 class="section-title">{{ text(copy.agents) }}</h3>
 					<p class="section-note">{{ text(copy.cachedForTargets) }}</p>
 				</div>
@@ -191,14 +165,7 @@
 </template>
 
 <script setup lang="ts">
-import {
-	DEFAULT_AGENT_LOG_FILES_KEPT,
-	type HostArch,
-	type HostOs,
-	isAgentLogFilesKept,
-	type LoggingSettings,
-	MAX_AGENT_LOG_FILES_KEPT,
-} from "@lasterm/shared";
+import type { HostArch, HostOs } from "@lasterm/shared";
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { agentManagerMessages as copy } from "../../../i18n/agent-manager-messages.js";
 import { formatSize } from "../../../utils/files-panel.js";
@@ -309,70 +276,6 @@ watch(remoteDaemon, async (wanted) => {
 		savingDaemon.value = false;
 	}
 });
-
-// ─── Agent logs (#646) ───────────────────────────────────────────────────────
-
-const filesKept = ref(DEFAULT_AGENT_LOG_FILES_KEPT);
-const savingFilesKept = ref(false);
-const filesKeptError = ref<{ invalid: true } | { reason: unknown } | null>(null);
-const filesKeptErrorText = computed(() => {
-	const error = filesKeptError.value;
-	if (!error) return null;
-	return "invalid" in error
-		? text(copy.wholeNumber, { max: formatCount(language.formatLocale, MAX_AGENT_LOG_FILES_KEPT) })
-		: saveErrorText(error.reason);
-});
-
-async function loggingConfigFetch(init?: RequestInit): Promise<Response> {
-	return hubFetch(`${hubBaseUrl()}/api/config/logging`, {
-		...init,
-		headers: {
-			"Content-Type": "application/json",
-			Authorization: `Bearer ${useAuthStore().token ?? ""}`,
-			...(init?.headers ?? {}),
-		},
-	});
-}
-
-onMounted(async () => {
-	try {
-		const response = await loggingConfigFetch();
-		if (response.ok) {
-			const settings = (await response.json()) as Partial<LoggingSettings>;
-			if (isAgentLogFilesKept(settings.agentFilesKept)) filesKept.value = settings.agentFilesKept;
-		}
-	} catch {
-		// The default shown is the hub's own default: it says what applies.
-	}
-});
-
-async function saveFilesKept(event: Event): Promise<void> {
-	const input = event.target as HTMLInputElement;
-	const wanted = input.value.trim() === "" ? Number.NaN : Number(input.value);
-	filesKeptError.value = null;
-	if (!isAgentLogFilesKept(wanted)) {
-		filesKeptError.value = { invalid: true };
-		input.value = String(filesKept.value);
-		return;
-	}
-	if (wanted === filesKept.value) return;
-	savingFilesKept.value = true;
-	try {
-		const response = await loggingConfigFetch({
-			method: "PUT",
-			body: JSON.stringify({ agentFilesKept: wanted }),
-		});
-		if (!response.ok) throw new HubStatusError(response.status);
-		const saved = (await response.json()) as LoggingSettings;
-		filesKept.value = saved.agentFilesKept;
-	} catch (error) {
-		// A field that silently kept a value it never saved would be read as saved.
-		filesKeptError.value = { reason: error };
-		input.value = String(filesKept.value);
-	} finally {
-		savingFilesKept.value = false;
-	}
-}
 
 const toastStore = useToastStore();
 
@@ -782,38 +685,6 @@ function formatProgress(progress: AgentFetchJob | null): string {
 	margin-top: 4px;
 	color: var(--nt-text-secondary);
 	font-size: 12px;
-}
-
-.files-kept-row {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 8px;
-	font-size: 13px;
-}
-
-.files-kept-row .daemon-note {
-	margin-top: 0;
-}
-
-.files-kept-input {
-	width: 80px;
-	padding: 4px 8px;
-	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-input-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-}
-
-.files-kept-input:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
-}
-
-.files-kept-input:disabled {
-	opacity: 0.5;
 }
 
 .status-badge--cached {

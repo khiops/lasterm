@@ -16,6 +16,8 @@ heading, with a pointer to the section that replaced it. A section without one i
 - **A line per machine or none.** Each line about a remote host has its `hostId`, so that one host's log can be taken out of the file without another's.
 - **Stored first, applied after.** A switch whose state cannot be stored changes nothing. An end that cannot be stored still ends.
 - **Any client may switch it.** One that authenticates can already open a terminal on the same machines.
+- **One page, no reminder elsewhere.** Settings › Logs shows one switch per machine, with its exact end, and nothing outside it says that detail is on. It holds nothing a terminal shows, and ends by itself, unless `config.toml` asked for it: the page then says that there is no end.
+- **The folder is the real one.** Windows keeps what a Store app creates under AppData in its package's folder, which File Explorer does not see under the usual path. The hub answers its folder's real path, and the desktop opens the one it works out itself, with no path from the page: a remote machine's text can never be opened.
 
 ## AGENT-LOG-DETAIL — a hub turns an agent's detailed logging on without restarting it (#1339, 2026-12-22)
 
@@ -580,7 +582,7 @@ HUB-ADDONS-BESIDE (#889); the rest holds.
 - **A count, not an age.** The `[logging] agent_files_kept` most recent files are kept, 7 by default (a week of activity covers "it started on Monday"), `0` keeping all, as OpenRGB's `file_count_limit`. Days without activity have no file, so a quiet daemon keeps a longer history in as many files. The cap counts files, not bytes: at INFO the daemon logs its lifecycle and little else, and it is the level that bounds a day.
 - **Pruned by the daemon**, when it starts and when a new day's file starts, by the date in the names: only `agent-daemon.YYYY-MM-DD.jsonl` regular files. `tracing-appender`'s own `max_log_files` is not used: it goes by creation time, counts any file with the prefix and the suffix, and reports on stderr. A file that cannot be deleted is a warning in the log, tried again at the next occasion; the warning written from inside a write goes through a short-lived thread, so the log never re-enters itself.
 - **The old file** `agent-daemon.jsonl` is left alone, as anything in `logs/` that is not a daily file. Only daemons that were never released wrote it, so the pruning that once dated it by its last write went before the first release.
-- **A setting, passed at launch.** Settings › Agents › Agent logs writes it (`PUT /api/config/logging`). The hub reads it when it starts a daemon, local or remote, and passes `--log-files-kept`; one already running keeps its count. A remote binary gets it unasked, as the local one does: before the first release, a remote binary was asked first (`--help`), as for `--idle-timeout`, because a build of main could deploy a release older than the option; every agent a hub can now deploy knows both.
+- **A setting, passed at launch.** Settings › Logs writes it (`PUT /api/config/logging`). The hub reads it when it starts a daemon, local or remote, and passes `--log-files-kept`; one already running keeps its count. A remote binary gets it unasked, as the local one does: before the first release, a remote binary was asked first (`--help`), as for `--idle-timeout`, because a build of main could deploy a release older than the option; every agent a hub can now deploy knows both.
 
 ---
 

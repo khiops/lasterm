@@ -26,6 +26,7 @@ import { useFilesPanelStore } from "./files-panel.js";
 import { useHostVerifyStore } from "./host-verify.js";
 import { useHostsStore } from "./hosts.js";
 import { useKeybindingsStore } from "./keybindings.js";
+import { useLoggingStore } from "./logging.js";
 import { useNotificationStore } from "./notifications.js";
 import { useRecordingsStore } from "./recordings.js";
 import { useThemeStore } from "./theme.js";
@@ -254,6 +255,7 @@ export const useSessionStore = defineStore("session", () => {
 					useKeybindingsStore().connected();
 					// A start or end missed while the socket was down, on any host (#80).
 					void useRecordingsStore().refresh();
+					useLoggingStore().changed();
 					resolve();
 				}
 			});
@@ -374,8 +376,10 @@ export const useSessionStore = defineStore("session", () => {
 				void useThemeStore().reloadAppearance();
 				return;
 			}
-			// No terminal profile: nothing here shows it yet.
-			if (msg.scope === "logging") return;
+			if (msg.scope === "logging") {
+				useLoggingStore().changed();
+				return;
+			}
 			if (msg.scope === "global") void configStore.loadProfile();
 			configStore.emitProfileChange({
 				scope: msg.scope,

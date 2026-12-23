@@ -3138,7 +3138,8 @@ invalid TOML, the line, never its content.
     state: "not_connected" | "older_agent" | "until" | "no_end" | "exception" | "ended" | null,
     date: string | null,               // ISO 8601: its end while on, when it ended for "ended"
     agent_connected: boolean,
-    logs_dir: string | null            // this hub's own, or the one the agent connected now gave
+    logs_dir: string | null            // this hub's own, as it really is on disk (SPEC.md § 7), or
+                                       // the one the agent connected now gave
   }[]
 }
 ```

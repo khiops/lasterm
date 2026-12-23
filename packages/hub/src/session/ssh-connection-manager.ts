@@ -1,4 +1,5 @@
 import { sshAddress, targetRoute } from "../ssh-route.js";
+import { diagnose } from "./diagnose.js";
 import { openJumpRoute } from "./jump-connection.js";
 
 /**
@@ -338,7 +339,7 @@ export class SshConnectionManager {
 
 		// promptCtx resolves null on timeout (clearContext / send failure).
 		if (result === null) {
-			this.ctx.hubLogger?.log("warn", "ssh-connection: HOST_VERIFY timeout, rejecting", {
+			diagnose(this.ctx, "warn", "ssh-connection: HOST_VERIFY timeout, rejecting", {
 				hostId,
 				hostname,
 			});
@@ -480,7 +481,8 @@ export class SshConnectionManager {
 
 			// promptCtx resolves null on timeout (clearContext / send failure).
 			if (result === null) {
-				this.ctx.hubLogger?.log("warn", "ssh-connection: AGENT_BINARY_VERIFY timeout, rejecting", {
+				diagnose(this.ctx, "warn", "ssh-connection: AGENT_BINARY_VERIFY timeout, rejecting", {
+					hostId,
 					hostname,
 				});
 				return "reject";
@@ -556,7 +558,7 @@ export class SshConnectionManager {
 			try {
 				this.broadcaster.updateSessionStatus(hostId, sessionId, "disconnected");
 			} catch (error) {
-				this.ctx.hubLogger?.log("warn", "Could not save the session at the reconnect deadline", {
+				diagnose(this.ctx, "warn", "Could not save the session at the reconnect deadline", {
 					hostId,
 					message: String(error),
 				});
@@ -678,6 +680,7 @@ export class SshConnectionManager {
 				);
 				if (route.kind === "refused") {
 					console.error(`[lasterm-ssh] cannot reconnect ${hostId}: ${route.message}`);
+					this.ctx.logDetail?.recorder.refused(hostId, "jump_host");
 					throw new Error(route.message);
 				}
 
@@ -710,6 +713,7 @@ export class SshConnectionManager {
 					false,
 					selection,
 				);
+				sshAgent.detail = this.ctx.logDetail?.recorder.connection(host.id) ?? null;
 				const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
 				const storedFp = this.ctx.metaDal.getHostFingerprint(hostId, hostKey);
 				const sessionFp =

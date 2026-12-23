@@ -9,6 +9,7 @@ import {
 	PROTOCOL_VERSION,
 	type ProtocolMessage,
 } from "@lasterm/shared";
+import type { ConnectionDetail } from "../logging/detail-recorder.js";
 
 /**
  * Abstract base class for communicating with a lasterm agent (local or remote SSH).
@@ -23,6 +24,9 @@ import {
 export abstract class AgentConnection extends EventEmitter {
 	protected reader = new FrameReader();
 	protected ready = false;
+
+	/** What detailed logging says of this connection (#1339); null where nothing does. */
+	detail: ConnectionDetail | null = null;
 
 	/** The HELLO message received during handshake (available after "ready"). */
 	helloMessage: HelloMessage | undefined;
@@ -75,6 +79,7 @@ export abstract class AgentConnection extends EventEmitter {
 
 	constructor() {
 		super();
+		this.on("close", () => this.detail?.closed());
 		this.on("message", (msg: ProtocolMessage) => {
 			if (msg.type !== "CHANNEL_EXIT" || this.exitedSinceList === undefined) return;
 			const channelId = (msg as { channelId?: unknown }).channelId;
@@ -113,6 +118,7 @@ export abstract class AgentConnection extends EventEmitter {
 						states.delete(channelId);
 					}
 				} else if (msg.type === "ERROR" && isAuthRefusal(msg)) {
+					this.detail?.failed("agent_refused_hub");
 					settle(() => reject(new AgentRefusedHub((msg as { message?: string }).message ?? "")));
 				} else if (msg.type === "CHANNEL_STATE_END") {
 					const others = (msg as ChannelStateEndMessage).otherOwnerChannels;
@@ -171,6 +177,9 @@ export abstract class AgentConnection extends EventEmitter {
 	/** Close the agent connection. */
 	abstract close(): Promise<void>;
 
+	/** Whether everything given to this connection has left. */
+	abstract get idle(): boolean;
+
 	/** Whether the underlying transport is still active. */
 	abstract get connected(): boolean;
 
@@ -211,6 +220,8 @@ export abstract class AgentConnection extends EventEmitter {
 				this.closeOnMalformedFrame(msg);
 				return;
 			}
+			// Once each, as it is read, whoever takes it from here.
+			this.detail?.received(msg);
 			if (msg.type === "HELLO" && !this.ready) {
 				if (msg.version !== PROTOCOL_VERSION) {
 					this.emit(
@@ -243,6 +254,7 @@ export abstract class AgentConnection extends EventEmitter {
 				: "a payload that is not a protocol message";
 		const error = new Error(`${this.describeAgent()} sent a malformed frame: ${what}`);
 		this.malformedFrame = error;
+		this.detail?.failed("malformed_frame");
 		this.logWarning(`${error.message}; closing the connection`);
 		// Whoever drives this connection hears it. Emitted with no listener, an
 		// "error" would throw, the very thing this is here to prevent.

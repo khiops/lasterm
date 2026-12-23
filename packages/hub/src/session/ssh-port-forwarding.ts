@@ -54,21 +54,21 @@ export class SshPortForwarding {
 		private readonly meta: MetaDAL,
 		private readonly currentAgent: (hostId: string) => SshAgent | null,
 		private readonly routeNotice: (hostId: string, label: string) => void,
-		private readonly runtimeError: () => void,
+		private readonly runtimeError: (hostId: string) => void,
 	) {}
 
 	routeForAuthorization(host: Host): string | null {
 		try {
 			return savedForwardingRoute(host, this.meta);
 		} catch {
-			this.runtimeError();
+			this.runtimeError(host.id);
 			return null;
 		}
 	}
 
 	accept(hostId: string, agent: SshAgent, requestedRoute: string | null): void {
 		if (this.closed || this.currentAgent(hostId) !== agent) return;
-		this.run(() => {
+		this.run(hostId, () => {
 			const view = this.context(hostId);
 			// A dial may have completed after its saved route changed.
 			if (
@@ -80,7 +80,7 @@ export class SshPortForwarding {
 				try {
 					this.meta.sshPorts.authorizeExisting(hostId, requestedRoute);
 				} catch {
-					this.runtimeError();
+					this.runtimeError(hostId);
 				}
 			}
 			const previous = this.accepted.get(hostId);
@@ -107,7 +107,7 @@ export class SshPortForwarding {
 
 	hostsChanged(): void {
 		for (const [hostId, transport] of this.accepted) {
-			this.run(() => {
+			this.run(hostId, () => {
 				const host = this.meta.getHost(hostId);
 				if (!host) {
 					this.release(hostId, transport.agent);
@@ -296,7 +296,7 @@ export class SshPortForwarding {
 			server.listen(rule.local_port, "127.0.0.1");
 		} catch {
 			if (!abort.signal.aborted) binding.status = "listen_failed";
-			this.runtimeError();
+			this.runtimeError(binding.rule.host_id);
 		}
 	}
 
@@ -362,11 +362,11 @@ export class SshPortForwarding {
 		});
 	}
 
-	private run(action: () => void): void {
+	private run(hostId: string, action: () => void): void {
 		try {
 			action();
 		} catch {
-			this.runtimeError();
+			this.runtimeError(hostId);
 		}
 	}
 }

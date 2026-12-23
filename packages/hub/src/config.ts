@@ -68,6 +68,7 @@ import { KeybindingError, loadKeybindings, writeKeybinding } from "./config-keyb
 import {
 	configFilePath,
 	readConfigTable,
+	readConfigTableStrictly,
 	readOverlay,
 	readsSharedConfig,
 } from "./config-sources.js";
@@ -543,7 +544,29 @@ function setTomlKey(toml: string, section: string, key: string, value: unknown):
 	const snakeSection = section.split(".").map(camelToSnake).join(".");
 	const path = `${snakeSection}.${camelToSnake(key)}`;
 	// null = remove key (pass undefined to toml-edit)
-	return edit(toml, path, value === null ? undefined : value);
+	return keepLineEnds(toml, edit(toml, path, value === null ? undefined : value));
+}
+
+/**
+ * The editor ends every line with LF, the last one too: give each line that it
+ * left alone its own end back, or none.
+ */
+function keepLineEnds(before: string, edited: string): string {
+	const old = before.split(/(?<=\n)/);
+	const now = edited.split(/(?<=\n)/);
+	const lf = (line: string | undefined) => line?.replace(/\r?\n$/, "\n");
+	const bare = (line: string | undefined) => line?.replace(/\r?\n$/, "");
+	const most = Math.min(old.length, now.length);
+	let start = 0;
+	while (start < most && lf(old[start]) === lf(now[start])) start += 1;
+	let tail = 0;
+	while (tail < most - start && bare(old.at(-1 - tail)) === bare(now.at(-1 - tail))) tail += 1;
+	const end = before.includes("\r\n") ? "\r\n" : "\n";
+	return [
+		...old.slice(0, start),
+		...now.slice(start, now.length - tail).map((line) => line.replace(/\r?\n$/, end)),
+		...old.slice(old.length - tail),
+	].join("");
 }
 
 // ─── Appearance config extraction ────────────────────────────────────────────
@@ -1112,9 +1135,10 @@ export class ConfigResolver {
 
 	/**
 	 * Rewrite config.toml through `change`, which receives its text ("" when
-	 * there is none), then reload. One write, however many keys it changes.
+	 * there is none), then reload. One write, however many keys it changes; none
+	 * when it gives null.
 	 */
-	private editConfigFile(change: (toml: string) => string): void {
+	private editConfigFile(change: (toml: string) => string | null): void {
 		if (!this._configDir) {
 			throw new Error("ConfigResolver: configDir not set — call loadFromFile() first");
 		}
@@ -1131,18 +1155,39 @@ export class ConfigResolver {
 			tomlString = readFileSync(configPath, "utf8");
 		}
 
-		tomlString = change(tomlString);
+		const changed = change(tomlString);
+		if (changed === null) return;
 
 		// Ensure the config directory exists (may not exist on first run or in CI)
 		mkdirSync(this._configDir, { recursive: true });
 
 		// Atomic write: write to temp, then rename
 		const tmpPath = `${configPath}.tmp`;
-		writeFileSync(tmpPath, tomlString, "utf8");
+		writeFileSync(tmpPath, changed, "utf8");
 		replaceFileSync(tmpPath, configPath);
 
 		// Reload to update in-memory state
 		this.loadFromFile(this._configDir, false);
+	}
+
+	/**
+	 * Make `[logging] level` stop asking for detail at the next start (#1339). The
+	 * file is written only if it asks for it, and must be seen not to afterwards.
+	 */
+	stopAskingForDetail(): void {
+		if (!this._configDir) {
+			throw new Error("ConfigResolver: configDir not set — call loadFromFile() first");
+		}
+		const configDir = this._configDir;
+		const asks = (ownText?: string): boolean => {
+			const { level } = extractLogConfig(readConfigTableStrictly(configDir, ownText));
+			return level === "debug" || level === "trace";
+		};
+		// Decided on the content being edited: a level saved meanwhile is kept.
+		this.editConfigFile((toml) =>
+			asks(toml) ? setTomlKey(toml, "logging", "level", "info") : null,
+		);
+		if (asks()) throw new Error("config.toml still asks for detailed logging after it was edited");
 	}
 
 	keybindings: ShortcutSnapshot = { overrides: {}, diagnostic: null };

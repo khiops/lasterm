@@ -61,12 +61,12 @@ describe("openTestDatabases", () => {
 		expect(fk).toBe(1);
 	});
 
-	it("meta.db: schema_version is 33 after migration", () => {
+	it("meta.db: schema_version is 34 after migration", () => {
 		dbs = openTestDatabases();
 		const row = dbs.meta.prepare("SELECT MAX(version) as v FROM schema_version").get() as {
 			v: number;
 		};
-		expect(row.v).toBe(33);
+		expect(row.v).toBe(34);
 	});
 
 	it("spool.db: schema_version is 2 after migration", () => {
@@ -126,7 +126,7 @@ describe("openTestDatabases", () => {
 		expect(table?.name).toBe("chunks");
 	});
 
-	it("migration runner is idempotent (running twice produces same schema_version = 33)", () => {
+	it("migration runner is idempotent (running twice produces same schema_version = 34)", () => {
 		// First open
 		const dbs1 = openTestDatabases();
 		const v1 = (
@@ -141,8 +141,8 @@ describe("openTestDatabases", () => {
 		).v;
 		dbs2.close();
 
-		expect(v1).toBe(33);
-		expect(v2).toBe(33);
+		expect(v1).toBe(34);
+		expect(v2).toBe(34);
 	});
 
 	it("close() closes memory databases synchronously and returns a promise", async () => {
@@ -384,6 +384,7 @@ describe("meta.db and its baseline", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		expect(tables(dbs.meta)).toEqual([
 			"auth_tokens",
@@ -394,6 +395,7 @@ describe("meta.db and its baseline", () => {
 			"host_launch_profiles",
 			"hosts",
 			"launch_profiles",
+			"log_detail_machines",
 			"pair_rate_limits",
 			"pairing_codes",
 			"schema_version",
@@ -497,12 +499,14 @@ describe("meta.db and its baseline", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		expect(tables(dbs.meta)).toEqual([
 			"channels",
 			"host_launch_profiles",
 			"hosts",
 			"launch_profiles",
+			"log_detail_machines",
 			"schema_version",
 			"ssh_daemon_endpoints",
 			"ssh_detached_terminals",
@@ -653,6 +657,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		// What a connection reads, and compares with fingerprintOf(key) as it is.
 		expect(dal.getHostFingerprint("T", routeOf("T"))).toBe(fingerprintOf(target));
@@ -694,6 +699,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		expect(pins(dbs.meta)).toEqual([]);
 	});
@@ -720,6 +726,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		expect(pins(dbs.meta)).toEqual(migrated);
 
@@ -811,6 +818,7 @@ describe("meta.db migration 023: the agent's default shell in a column of its ow
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		const row = (
 			id: string,
@@ -865,6 +873,7 @@ describe("meta.db migration 023: the agent's default shell in a column of its ow
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		expect(shells(dbs.meta)).toEqual(chosen);
 	});
@@ -949,6 +958,7 @@ describe("meta.db migration 024: a launch profile override says whether the user
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		expect(overrides(dbs.meta)).toEqual([
 			{
@@ -1042,6 +1052,7 @@ describe("meta.db migration 025: a launch profile can have its PowerShell report
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		expect(
 			dbs.meta.prepare("SELECT id, report_directory, updated_at FROM launch_profiles").all(),
@@ -1232,9 +1243,11 @@ describe("meta.db migration 026: the uploads' tables", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		const after = contents(dbs.meta);
 		expect(Object.keys(after).filter((table) => !(table in before))).toEqual([
+			"log_detail_machines",
 			"ssh_daemon_endpoints",
 			"ssh_detached_terminals",
 			"ssh_port_authority",
@@ -1356,6 +1369,7 @@ describe("meta.db migration 026: the uploads' tables", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		const meta = new MetaDAL(dbs.meta);
 		expect(meta.getHost("H")?.label).toBe("pi");
@@ -1436,6 +1450,7 @@ describe("meta.db migration 027", () => {
 			{ version: 31 },
 			{ version: 32 },
 			{ version: 33 },
+			{ version: 34 },
 		]);
 		const methods = ["agent", "key", "agent", "agent", "password", "agent", null];
 		expect(hosts(dbs.meta)).toEqual(

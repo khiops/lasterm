@@ -1,4 +1,5 @@
 import { sameSshTarget, sshAddress, targetRoute } from "../ssh-route.js";
+import { diagnose, noteDetail } from "./diagnose.js";
 import { agentAdaptsInput, agentStreamsPaste } from "./input-modes.js";
 import { PasteRelay } from "./paste-relay.js";
 /**
@@ -60,8 +61,11 @@ import {
 import { terminalsText, transfersText } from "../api/host-connection.js";
 import { HUB_VERSION } from "../build-version.js";
 import type { ConfigResolver, GcConfig } from "../config.js";
+import { DetailFiles } from "../logging/detail-files.js";
+import { programName } from "../logging/detail-values.js";
 import type { HubLogger } from "../logging/hub-logger.js";
 import type { LoggerRegistry } from "../logging/index.js";
+import { LogDetail } from "../logging/log-detail.js";
 import { discardingSecurityLog, type SecurityLog } from "../logging/security-log.js";
 import {
 	findKnownHostKeys,
@@ -69,6 +73,7 @@ import {
 	readUserKnownHosts,
 } from "../ssh/known-hosts.js";
 import type { DatabaseManager } from "../storage/db.js";
+import { LogDetailDAL } from "../storage/log-detail-dal.js";
 import { MetaDAL } from "../storage/meta.js";
 import { RecordingsDAL } from "../storage/recordings.js";
 import type { SshDaemonEndpoint } from "../storage/sessions-dal.js";
@@ -462,7 +467,7 @@ export class SessionManager {
 		configResolver?: ConfigResolver,
 		hubLogger?: HubLogger,
 		loggerRegistry?: LoggerRegistry,
-		_logsDir?: string,
+		logsDir?: string,
 		securityLog?: SecurityLog,
 	) {
 		const metaDal = new MetaDAL(dbManager.meta);
@@ -623,6 +628,7 @@ export class SessionManager {
 			configResolver: configResolver ?? null,
 			loggerRegistry: loggerRegistry ?? null,
 			hubLogger: hubLogger ?? null,
+			logDetail: null,
 			// createServer always passes the hub's; only a manager built on its own,
 			// as tests do, records nothing.
 			security: securityLog ?? discardingSecurityLog(),
@@ -646,7 +652,7 @@ export class SessionManager {
 					hostId,
 					message: `SSH ports for ${label} stopped after its SSH route changed. Connect or reconnect the host to resume them.`,
 				}),
-			() => this.ctx.hubLogger?.log("warn", "Could not update SSH ports"),
+			(hostId) => diagnose(this.ctx, "warn", "Could not update SSH ports", { hostId }),
 		);
 		this.lifecycle = new ChannelLifecycleManager(ctx, this.broadcaster);
 		this.agentMgr = new AgentConnectionManager(ctx, this.broadcaster, this.lifecycle);
@@ -721,6 +727,7 @@ export class SessionManager {
 			);
 			if (route.kind === "refused") {
 				console.error(`[lasterm-ssh] cannot reconnect ${hostId}: ${route.message}`);
+				ctx.logDetail?.recorder.refused(hostId, "jump_host");
 				return false;
 			}
 
@@ -773,6 +780,7 @@ export class SessionManager {
 					false,
 					selection,
 				);
+				sshAgent.detail = ctx.logDetail?.recorder.connection(host.id) ?? null;
 
 				const hostKey = targetRoute(host, (id) => sshAddress(ctx.metaDal.getHost(id)));
 				const storedFp = ctx.metaDal.getHostFingerprint(hostId, hostKey);
@@ -836,9 +844,10 @@ export class SessionManager {
 			wallNow: () => new Date(),
 			capBytes: (gcConfig?.recordingMaxTotalMb ?? 1024) * 1024 * 1024,
 			broadcast: (msg) => this.broadcaster.broadcastToAllClients(msg),
-			log: (level, msg, fields) => {
+			log: (level, msg, detail, channelId, fields) => {
 				if (hubLogger) hubLogger.log(level, msg, fields);
-				else if (level !== "debug") console.warn(msg);
+				else console.warn(msg);
+				noteDetail(ctx, level, detail, undefined, channelId);
 			},
 			sendAttach: (hostId, channelId, requestId) => {
 				const agent = ctx.agents.get(hostId);
@@ -854,6 +863,27 @@ export class SessionManager {
 				void this.gc.purgeRecordings(ids);
 			},
 		});
+		if (logsDir !== undefined && configResolver !== undefined) {
+			ctx.logDetail = new LogDetail({
+				dal: new LogDetailDAL(dbManager.meta),
+				files: new DetailFiles(logsDir, {
+					onLoss: () => {
+						// The hub's own output, which every way of starting it has. Not a
+						// log file: that folder is what fails.
+						console.error(
+							"[lasterm] ERROR detailed logging: lines are being lost, their files cannot be written",
+						);
+					},
+				}),
+				logsDir,
+				hubVersion: HUB_VERSION,
+				level: configResolver.logConfig.level,
+				quietConfig: () => configResolver.stopAskingForDetail(),
+				isCurrent: (hostId, agent) => agents.get(hostId) === agent,
+				announce: () =>
+					this.broadcaster.broadcastToAllClients({ type: "CONFIG_CHANGED", scope: "logging" }),
+			});
+		}
 		// Before any channel is adopted: rows a crash left open, deletions a stop cut short.
 		ctx.recorder.recoverAtStart();
 		this.gc.start();
@@ -928,12 +958,14 @@ export class SessionManager {
 		this.ctx.recorder?.shutdown();
 		this.gc.stop();
 		await this.sshPorts.shutdown();
+		const closing = [...this.ctx.agents];
 		const agentCloseResults = await Promise.allSettled(
-			[...this.ctx.agents.values()].map((agent) => closeAgentWithTimeout(agent)),
+			closing.map(([, agent]) => closeAgentWithTimeout(agent)),
 		);
-		for (const result of agentCloseResults) {
+		for (const [i, result] of agentCloseResults.entries()) {
 			if (result.status === "rejected") {
-				this.ctx.hubLogger?.log("warn", "agent close failed during shutdown", {
+				diagnose(this.ctx, "warn", "agent close failed during shutdown", {
+					hostId: (closing[i] as (typeof closing)[number])[0],
 					err: result.reason instanceof Error ? result.reason.message : String(result.reason),
 				});
 			}
@@ -942,9 +974,15 @@ export class SessionManager {
 		this.ctx.clients.clear();
 		this.ctx.channels.clear();
 		this.ctx.sessions.clear();
+		await this.ctx.logDetail?.close();
 	}
 
 	// ─── DAL accessors ────────────────────────────────────────────────────────
+
+	/** Detailed logging, per machine (#1339); null without a logs folder. */
+	get logDetail(): LogDetail | null {
+		return this.ctx.logDetail;
+	}
 
 	setPrimaryToken(token: string): void {
 		this.ctx.primaryToken = token;
@@ -1398,7 +1436,8 @@ export class SessionManager {
 			relayFirst: (reached) =>
 				socketForwardingRefusedForRoute(reached, this.ctx.socketForwardingRefusals),
 			onAgentUpdated: (hid, { besideRunningDaemon }) => {
-				this.ctx.hubLogger?.log(
+				diagnose(
+					this.ctx,
 					"info",
 					"session-manager: remote agent re-uploaded after SHA256 mismatch",
 					{ hostId: hid, hostname: sshHostname, besideRunningDaemon },
@@ -1534,7 +1573,7 @@ export class SessionManager {
 							: live !== undefined
 								? "it is still running"
 								: "it is already starting";
-				this.ctx.hubLogger?.log("warn", "handleSpawn: refusing to reuse that channel", {
+				diagnose(this.ctx, "warn", "handleSpawn: refusing to reuse that channel", {
 					channelId: msg.reuseChannelId,
 					reason,
 				});
@@ -1602,7 +1641,7 @@ export class SessionManager {
 		this.ctx.hubLogger?.log("debug", "handleSpawn: resolvedHostId", { hostId });
 		const resolvedHost = this.ctx.metaDal.getHost(hostId);
 		if (!resolvedHost) {
-			this.ctx.hubLogger?.log("warn", "handleSpawn: host not found", { hostId });
+			diagnose(this.ctx, "warn", "handleSpawn: host not found", { hostId });
 			const errorMsg: ErrorMessage = {
 				type: "ERROR",
 				code: "HOST_NOT_FOUND",
@@ -1674,7 +1713,7 @@ export class SessionManager {
 		// on it, and reaches it again.
 		if (this.ctx.userDisconnectedHosts.has(hostId)) {
 			if (msg.automatic === true) {
-				this.ctx.hubLogger?.log("info", "handleSpawn: host disconnected by its user, refused", {
+				diagnose(this.ctx, "info", "handleSpawn: host disconnected by its user, refused", {
 					hostId,
 				});
 				client.send(
@@ -1696,7 +1735,7 @@ export class SessionManager {
 		// the terminal did not fail, its host is away (#605).
 		const reconnecting = hostReconnecting(this.ctx, hostId);
 		if (reconnecting !== null) {
-			this.ctx.hubLogger?.log("info", "handleSpawn: host is away, refused", {
+			diagnose(this.ctx, "info", "handleSpawn: host is away, refused", {
 				hostId,
 				hostStatus: reconnecting,
 			});
@@ -2291,7 +2330,8 @@ export class SessionManager {
 				// ── Elevation checks ──────────────────────────────────────────────────
 				if (resolvedElevated) {
 					if (host.type === "ssh") {
-						this.ctx.hubLogger?.log(
+						diagnose(
+							this.ctx,
 							"warn",
 							"ERR-04: elevation not supported over SSH, spawning without elevation",
 							{ hostId },
@@ -2503,7 +2543,7 @@ export class SessionManager {
 				// ── Non-elevated spawn ─────────────────────────────────────────────────
 				this.ctx.hubLogger?.log("debug", "handleSpawn: sending non-elevated SPAWN", {
 					requestId: baseSpawnMsg.requestId,
-					shell: baseSpawnMsg.shell,
+					shell: baseSpawnMsg.shell === undefined ? undefined : programName(baseSpawnMsg.shell),
 				});
 				const spawnResult = await this.lifecycle.sendSpawnAndWait({
 					agent: readyAgent,
@@ -2886,7 +2926,7 @@ export class SessionManager {
 				}),
 			};
 		} catch (err) {
-			this.ctx.hubLogger?.log("warn", "could not read an ended terminal's last output", {
+			diagnose(this.ctx, "warn", "could not read an ended terminal's last output", {
 				channelId,
 				code: (err as { code?: unknown } | null)?.code ?? "unknown",
 			});
@@ -3274,6 +3314,9 @@ export class SessionManager {
 		agent: SshAgent,
 		requestedRoute: string | null = null,
 	): void {
+		// Every accepted SSH connection comes through here, after its agent said
+		// which terminals it holds.
+		this.ctx.logDetail?.adopted(hostId, agent);
 		// Inventory can start an automatic retirement just before the connection is
 		// accepted. A refused stop keeps this transport. Recheck ownership after it
 		// settles, so a kept agent can accept ports and a retired one is ignored.
@@ -3408,7 +3451,7 @@ export class SessionManager {
 				updated = this.ctx.metaDal.updateHost(hostId, { sshRemoteDaemon: false });
 				if (!updated) throw new Error("Host disappeared while saving its setting.");
 			} catch (cause) {
-				this.ctx.hubLogger?.log("error", "stop-keeping: setting write failed", {
+				diagnose(this.ctx, "error", "stop-keeping: setting write failed", {
 					hostId,
 					cause: String(cause),
 				});
@@ -3866,7 +3909,7 @@ export class SessionManager {
 			try {
 				this.broadcaster.announceSessionState(hostId);
 			} catch (err) {
-				this.ctx.hubLogger?.log("warn", "session-manager: session state not announced", {
+				diagnose(this.ctx, "warn", "session-manager: session state not announced", {
 					hostId,
 					code: (err as { code?: unknown } | null)?.code ?? "unknown",
 				});
@@ -3989,7 +4032,7 @@ export class SessionManager {
 		try {
 			await this.agentMgr.reconnectDaemon(hostId, sessionId);
 		} catch (error) {
-			this.ctx.hubLogger?.log("warn", "session-manager: the current local agent did not start", {
+			diagnose(this.ctx, "warn", "session-manager: the current local agent did not start", {
 				hostId,
 				message: error instanceof Error ? error.message : String(error),
 			});
@@ -4149,7 +4192,7 @@ export class SessionManager {
 		const expected =
 			error instanceof SshDaemonInventoryError || error instanceof SshTargetChangedError;
 		if (!expected) {
-			this.ctx.hubLogger?.log("warn", "Could not finish connecting to the daemon", {
+			diagnose(this.ctx, "warn", "Could not finish connecting to the daemon", {
 				hostId,
 				message: error instanceof Error ? error.message : String(error),
 			});
@@ -4264,7 +4307,7 @@ export class SessionManager {
 		} else {
 			this.endHostSession(hostId, "stopped");
 		}
-		this.ctx.hubLogger?.log("info", "session-manager: host disconnected by its user", {
+		diagnose(this.ctx, "info", "session-manager: host disconnected by its user", {
 			hostId,
 			ended: ending,
 		});
@@ -4342,6 +4385,7 @@ export class SessionManager {
 				this.ctx.metaDal.deleteCascadeForHost(hostId);
 				this.ctx.metaDal.deleteHost(hostId);
 			})();
+			this.ctx.logDetail?.hostsChanged();
 		} finally {
 			this.ctx.stoppingAgents.delete(hostId);
 		}
@@ -4351,7 +4395,7 @@ export class SessionManager {
 		}
 		this.ctx.trustedAgentSha256.delete(hostId);
 		this.ctx.trustedOnceFingerprints.delete(hostId);
-		this.ctx.hubLogger?.log("info", "session-manager: host deleted", {
+		diagnose(this.ctx, "info", "session-manager: host deleted", {
 			hostId,
 			ended: terminals.length - unreachable,
 			unreachable,
@@ -4927,7 +4971,7 @@ export class SessionManager {
 			clearContext(this.ctx, acq.id);
 			return true;
 		} catch (err) {
-			this.ctx.hubLogger?.log("warn", "session-manager: connecting a host on request failed", {
+			diagnose(this.ctx, "warn", "session-manager: connecting a host on request failed", {
 				hostId,
 				message: err instanceof Error ? err.message : String(err),
 			});
@@ -4942,7 +4986,7 @@ export class SessionManager {
 					this.ctx.metaDal.updateHost(hostId, { sshRemoteDaemon: host.sshRemoteDaemon ?? null });
 					daemonOnly?.onHostStored?.();
 				} catch (cause) {
-					this.ctx.hubLogger?.log("error", "daemon-only connect: setting not put back", {
+					diagnose(this.ctx, "error", "daemon-only connect: setting not put back", {
 						hostId,
 						cause: String(cause),
 					});
@@ -4954,7 +4998,7 @@ export class SessionManager {
 						this.settleFailedConnect(hostId, session, neverConnected);
 					}
 				} catch (cause) {
-					this.ctx.hubLogger?.log("error", "Could not save the session after a failed connection", {
+					diagnose(this.ctx, "error", "Could not save the session after a failed connection", {
 						hostId,
 						cause: String(cause),
 					});
@@ -5031,7 +5075,7 @@ export class SessionManager {
 		try {
 			stored = this.ctx.metaDal.updateHost(hostId, { sshRemoteDaemon: true });
 		} catch (cause) {
-			this.ctx.hubLogger?.log("error", "daemon-only connect: setting write failed", {
+			diagnose(this.ctx, "error", "daemon-only connect: setting write failed", {
 				hostId,
 				cause: String(cause),
 			});
@@ -5324,6 +5368,7 @@ export class SessionManager {
 			this.ctx.configResolver?.sshConfig?.trustKnownHosts === true,
 		);
 		if (route.kind === "refused") {
+			this.ctx.logDetail?.recorder.refused(hostId, "jump_host");
 			client.send({
 				type: "ERROR",
 				code: "SSH_JUMP_UNUSABLE",
@@ -5465,6 +5510,7 @@ export class SessionManager {
 			askAboutRelayBinary,
 			selection,
 		);
+		sshAgent.detail = this.ctx.logDetail?.recorder.connection(host.id) ?? null;
 
 		console.error(`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label}`);
 		try {
@@ -5679,6 +5725,7 @@ export class SessionManager {
 						askAboutRelayBinary,
 						selection,
 					);
+					agent.detail = this.ctx.logDetail?.recorder.connection(host.id) ?? null;
 					console.error(`[lasterm-ssh] creating SshAgent for host ${host.id} (retry)`);
 					console.error(
 						`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label} (retry)`,

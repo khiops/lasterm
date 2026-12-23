@@ -15,8 +15,14 @@ export class SendQueue {
 	private draining = false;
 	private stream: Writable | null = null;
 	private readonly label: string;
+	/** It said that it drops frames, and has not emptied since. */
+	private dropping = false;
 
-	constructor(label: string) {
+	/** @param onDropping - Told once each time frames start to be dropped. */
+	constructor(
+		label: string,
+		private readonly onDropping: () => void = () => {},
+	) {
 		this.label = label;
 	}
 
@@ -51,6 +57,7 @@ export class SendQueue {
 	/** Clear the queue and detach from the stream. */
 	clear(): void {
 		this.queue.length = 0;
+		this.dropping = false;
 		this.draining = false;
 		this.stream = null;
 	}
@@ -65,6 +72,11 @@ export class SendQueue {
 		return this.draining;
 	}
 
+	/** Whether everything sent has left, the stream's own buffer included. */
+	get idle(): boolean {
+		return !this.draining && this.queue.length === 0 && !this.stream?.writableLength;
+	}
+
 	/** Read-only view of queued frames (useful for tests and diagnostics). */
 	get frames(): readonly Buffer[] {
 		return this.queue;
@@ -74,7 +86,11 @@ export class SendQueue {
 
 	private enqueue(frame: Buffer): void {
 		if (this.queue.length >= MAX_QUEUE_SIZE) {
-			if (this.queue.length === MAX_QUEUE_SIZE) {
+			// Once until it has emptied: keys take this queue too, and a line for each
+			// would tell when they were typed.
+			if (!this.dropping) {
+				this.dropping = true;
+				this.onDropping();
 				process.stderr.write(
 					`[${this.label}] send queue reached ${MAX_QUEUE_SIZE} messages, dropping oldest\n`,
 				);
@@ -95,5 +111,6 @@ export class SendQueue {
 			}
 			frame = this.queue.shift();
 		}
+		this.dropping = false;
 	}
 }

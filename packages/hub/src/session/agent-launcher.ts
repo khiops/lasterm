@@ -14,6 +14,7 @@ import {
 import { lastermDir } from "@lasterm/shared/dist/platform-dirs.js";
 import { detectSea } from "@lasterm/shared/dist/sea-addon-loader.js";
 import { createOwnerOnlyDirectory } from "../auth.js";
+import type { ConnectionDetail } from "../logging/detail-recorder.js";
 import type { HubLogger } from "../logging/hub-logger.js";
 import { resolveAgentBinaryPath } from "../sea-agent-resolver.js";
 import { LastermAgent } from "./lasterm-agent.js";
@@ -185,6 +186,7 @@ export async function connectOrLaunch(
 	hubLogger?: HubLogger,
 	assertRunning: () => void = () => {},
 	endpoint: LocalAgentEndpointOptions = {},
+	detail: ConnectionDetail | null = null,
 ): Promise<LastermAgent> {
 	const agentPath = agentBinaryPath ?? resolveAgentPath();
 
@@ -212,7 +214,7 @@ export async function connectOrLaunch(
 	// allowed to enter *any* recovery path, particularly endpoint deletion.
 	try {
 		assertRunning();
-		const connected = await LastermAgent.connectLocal(socketPath, hubLogger, endpoint);
+		const connected = await LastermAgent.connectLocal(socketPath, hubLogger, endpoint, detail);
 		// Do not hand a post-quit connection back to a caller which could adopt it.
 		try {
 			assertRunning();
@@ -236,12 +238,13 @@ export async function connectOrLaunch(
 	// Spawn daemon
 	assertRunning();
 	const daemonLogPath = launchDaemon(agentPath, socketPath, config);
+	detail?.step("agent_started");
 
 	// Connect by polling the real agent handshake rather than a throwaway
 	// socket probe: the connection that proves the daemon ready is the one this
 	// hub keeps. The daemon makes a connection active, displacing the previous
 	// one, only once it has authenticated (#127).
-	const connected = await connectWhenReady(socketPath, daemonLogPath, hubLogger, endpoint);
+	const connected = await connectWhenReady(socketPath, daemonLogPath, hubLogger, endpoint, detail);
 	try {
 		assertRunning();
 	} catch (err) {
@@ -374,13 +377,14 @@ async function connectWhenReady(
 	daemonLogPath?: string,
 	hubLogger?: HubLogger,
 	endpoint: LocalAgentEndpointOptions = {},
+	detail: ConnectionDetail | null = null,
 ): Promise<LastermAgent> {
 	const deadline = Date.now() + AGENT_SOCKET_TIMEOUT;
 	let lastErr: unknown;
 
 	while (Date.now() < deadline) {
 		try {
-			return await LastermAgent.connectLocal(socketPath, hubLogger, endpoint);
+			return await LastermAgent.connectLocal(socketPath, hubLogger, endpoint, detail);
 		} catch (err) {
 			lastErr = err;
 			if (err instanceof LocalAgentEndpointError) throw err;

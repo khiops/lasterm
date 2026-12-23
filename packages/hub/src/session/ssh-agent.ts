@@ -44,6 +44,7 @@ import {
 import { AskAgainError } from "./ask-again.js";
 import { AuthCancelledError } from "./auth-cancelled.js";
 import { connectTimeoutMsFor } from "./connect-timeout.js";
+import { AgentDeploymentFailed, failureCategory, timedOut } from "./connection-failure.js";
 import { HelloSeeker } from "./hello-seeker.js";
 import { openJumpRoute } from "./jump-connection.js";
 import {
@@ -484,7 +485,7 @@ export class SshAgent extends AgentConnection {
 	lastJumpFingerprint: string | null = null;
 	private channel: ClientChannel | null = null;
 	private channelOpen = false;
-	private readonly sendQueue = new SendQueue("ssh-agent");
+	private readonly sendQueue = new SendQueue("ssh-agent", () => this.detail?.dropping());
 	/**
 	 * Populated by the hostVerifier closure during a connect attempt.
 	 * Accessible after start() resolves or rejects so callers can inspect mismatch state.
@@ -914,6 +915,28 @@ export class SshAgent extends AgentConnection {
 		signal?: AbortSignal,
 		jump?: ResolvedJump,
 	): Promise<{ hello: HelloMessage; keyVerification: HostKeyVerification }> {
+		this.detail?.step("started");
+		try {
+			return await this.reach(storedFingerprint, sessionTrustedFingerprint, signal, jump);
+		} catch (err) {
+			const { tofu, mismatch, revoked } = this.lastKeyVerification;
+			this.detail?.failed(
+				signal?.aborted
+					? "aborted"
+					: tofu || mismatch || revoked
+						? "host_key"
+						: failureCategory(err, this.authenticatedPeer ? "agent_unreachable" : "network"),
+			);
+			throw err;
+		}
+	}
+
+	private async reach(
+		storedFingerprint: string | null | undefined,
+		sessionTrustedFingerprint: string | null | undefined,
+		signal: AbortSignal | undefined,
+		jump: ResolvedJump | undefined,
+	): Promise<{ hello: HelloMessage; keyVerification: HostKeyVerification }> {
 		this.deployedThisSession = false;
 		this.remoteMatchesHubVersionCache = false;
 		this.reachedRunningDaemon = false;
@@ -1003,11 +1026,13 @@ export class SshAgent extends AgentConnection {
 				);
 			} catch (err) {
 				if (!(err instanceof AskAgainError)) throw err;
+				this.detail?.refusedOnce("authentication");
 				this.cleanup();
 				await err.askAgain();
 				if (signal?.aborted) {
 					throw Object.assign(new Error("SSH connect aborted"), { name: "AbortError" });
 				}
+				this.detail?.step("started");
 			}
 		}
 	}
@@ -1154,6 +1179,7 @@ export class SshAgent extends AgentConnection {
 						// The hub is ending it: whatever goes wrong on the way out is not
 						// a loss.
 						if (this.closedByHub) return;
+						this.detail?.failed(failureCategory(err, "network"));
 						// The close that follows is what ends the session and reconnects
 						// the host; only here is it known why, so it is said here, once.
 						console.error(
@@ -1232,6 +1258,7 @@ export class SshAgent extends AgentConnection {
 				client.on("ready", () => {
 					authenticated = true;
 					console.error("[lasterm-ssh] SSH ready");
+					this.detail?.step("ssh_ready");
 					this.keySigner = keySignerOf(connectConfig);
 					// SEC-014: zero credentials immediately after successful auth
 					if (connectConfig.password) connectConfig.password = "";
@@ -1312,7 +1339,7 @@ export class SshAgent extends AgentConnection {
 							helloTimeout = setTimeout(() => {
 								// Still a bound on reaching the agent at all, well past the
 								// daemon's own deadline so that its diagnosis comes first.
-								const error = new Error("The remote agent could not be reached");
+								const error = timedOut(new Error("The remote agent could not be reached"));
 								if (this.interruptRelayStaging !== undefined) {
 									// Stop the upload without closing the connection its cleanup needs.
 									this.interruptRelayStaging(error);
@@ -1327,7 +1354,7 @@ export class SshAgent extends AgentConnection {
 							clearTimeout(helloTimeout);
 							helloTimeout = setTimeout(() => {
 								this.cleanup();
-								rejectOnce(beforeHello("Agent HELLO timeout"));
+								rejectOnce(timedOut(beforeHello("Agent HELLO timeout")));
 							}, helloTimeoutMs);
 						};
 
@@ -1345,6 +1372,11 @@ export class SshAgent extends AgentConnection {
 										onError(why(err));
 										return;
 									}
+									// Read, and dropped: nobody else reads it, and once full it would
+									// hold back the terminals of the same channel (#1339).
+									stream.stderr.on("error", () => {});
+									stream.stderr.resume();
+									this.detail?.step("agent_started");
 									onStream(stream);
 								});
 							};
@@ -1382,6 +1414,7 @@ export class SshAgent extends AgentConnection {
 									this.remoteDaemonPaths = attachment.paths;
 									this.reachedThrough = attachment.reachedThrough;
 									this.reachedRunningDaemon = !attachment.started;
+									if (attachment.started) this.detail?.step("agent_started");
 									if (attachment.refusalProven) {
 										this.socketForwardingRefused = true;
 										this.deployOptions?.onSocketForwardingRefused?.(this.host);
@@ -1546,6 +1579,7 @@ export class SshAgent extends AgentConnection {
 									`[lasterm-ssh] deploy result: remotePath=${result.remotePath} os=${result.os ?? "unknown"} arch=${result.arch ?? "unknown"}`,
 								);
 								console.error("[lasterm-ssh] exec lasterm-agent...");
+								if (result.deployed) this.detail?.step("agent_deployed");
 								this.remoteAgentPath = result.remotePath;
 								runAgent(
 									buildAgentCommandForDeployResult(result, this.loggingConfig),
@@ -1586,7 +1620,7 @@ export class SshAgent extends AgentConnection {
 									`[ssh-agent] auto-deploy failed for host ${this.host.id}: ${deployErrMsg}`,
 								);
 								this.cleanup();
-								rejectOnce(new Error(`Agent deployment failed: ${deployErrMsg}`));
+								rejectOnce(new AgentDeploymentFailed(deployErrMsg));
 							});
 					} else {
 						void sftpProbe.then(async () => {
@@ -1625,6 +1659,7 @@ export class SshAgent extends AgentConnection {
 		if (!this.channel || !this.channelOpen) {
 			throw new Error("SSH agent not connected");
 		}
+		this.detail?.sent(msg);
 		this.sendQueue.send(Buffer.from(encodeFrame(msg)));
 	}
 
@@ -1706,6 +1741,10 @@ export class SshAgent extends AgentConnection {
 
 	get connected(): boolean {
 		return this.client !== null && this.channelOpen;
+	}
+
+	get idle(): boolean {
+		return this.sendQueue.idle;
 	}
 
 	/**

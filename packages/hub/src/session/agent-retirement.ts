@@ -13,10 +13,12 @@
  * kept (#127). A daemon newer than this hub, or as new, is never touched: two
  * hubs of different versions can share the local one.
  */
+
 import { HUB_VERSION } from "../build-version.js";
 import type { AgentConnection } from "./agent-connection.js";
 import { inventoryFacts } from "./daemon-inventory.js";
 import { type DaemonStopOutcome, requestDaemonStop } from "./daemon-stop.js";
+import { diagnose } from "./diagnose.js";
 import type { SharedSessionContext } from "./session-context.js";
 
 /** A version as semver orders it; null for what is not one. */
@@ -266,7 +268,7 @@ export class AgentRetirement {
 		this.underWay.set(hostId, retirement);
 		void this.retire(hostId, agent, detached)
 			.catch((error: unknown): RetirementOutcome => {
-				this.ctx.hubLogger?.log("warn", "agent-retirement: failed", {
+				diagnose(this.ctx, "warn", "agent-retirement: failed", {
 					hostId,
 					message: error instanceof Error ? error.message : String(error),
 				});
@@ -287,7 +289,7 @@ export class AgentRetirement {
 		detached: boolean,
 	): Promise<RetirementOutcome> {
 		const running = agent.helloMessage?.agentVersion ?? "";
-		this.ctx.hubLogger?.log("info", "agent-retirement: stopping an agent older than this hub", {
+		diagnose(this.ctx, "info", "agent-retirement: stopping an agent older than this hub", {
 			hostId,
 			agentVersion: running,
 			hubVersion: HUB_VERSION,
@@ -311,7 +313,7 @@ export class AgentRetirement {
 		if (outcome.kind === "unconfirmed") this.host.reconnectIfDropped?.(hostId);
 
 		if (outcome.kind !== "retired") {
-			this.ctx.hubLogger?.log("info", "agent-retirement: the agent is kept", {
+			diagnose(this.ctx, "info", "agent-retirement: the agent is kept", {
 				hostId,
 				agentVersion: running,
 				...(outcome.kind === "refused"
@@ -327,7 +329,7 @@ export class AgentRetirement {
 		if (agent.usedRemoteDaemon) {
 			this.ctx.metaDal.sessions.forgetSshDaemonEndpoint(hostId);
 		}
-		this.ctx.hubLogger?.log("info", "agent-retirement: the agent stopped", {
+		diagnose(this.ctx, "info", "agent-retirement: the agent stopped", {
 			hostId,
 			agentVersion: running,
 		});

@@ -496,7 +496,7 @@ export function formatSize(bytes: number | null, formatLocale = "en-US"): string
 	return `${shown} ${units[unit]}`;
 }
 
-/** When an entry was modified, as the list shows it: the time today, else the day, with the year when not this one. */
+/** When an entry was modified, as the list shows it: the time today, else the day, else the date with its year. */
 export function formatModified(iso: string | null, now: Date, formatLocale?: string): string {
 	if (iso === null) return "";
 	const at = new Date(iso);
@@ -504,11 +504,13 @@ export function formatModified(iso: string | null, now: Date, formatLocale?: str
 	if (at.toDateString() === now.toDateString()) {
 		return at.toLocaleTimeString(formatLocale, { hour: "2-digit", minute: "2-digit" });
 	}
-	return at.toLocaleDateString(formatLocale, {
-		month: "short",
-		day: "numeric",
-		...(at.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
-	});
+	return at.toLocaleDateString(
+		formatLocale,
+		at.getFullYear() === now.getFullYear()
+			? { month: "short", day: "numeric" }
+			: // In digits: with the month's name, most languages outgrow the column.
+				{ year: "numeric", month: "2-digit", day: "2-digit" },
+	);
 }
 
 /**

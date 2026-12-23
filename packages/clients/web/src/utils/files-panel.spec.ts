@@ -14,6 +14,7 @@ import {
 	followBlockText,
 	formatAttributes,
 	formatMode,
+	formatModified,
 	formatSize,
 	joinPath,
 	optionSource,
@@ -879,5 +880,25 @@ describe("the columns a list shows (#1209)", () => {
 	it("before the list is measured, shows the chosen Size and Modified only", () => {
 		expect(shownColumns(all, widths, null)).toEqual(["size", "modified"]);
 		expect(shownColumns(["mode", "owner"], widths, null)).toEqual([]);
+	});
+});
+
+describe("when an entry was modified", () => {
+	const now = new Date(2026, 11, 23, 21, 0);
+	const at = (...parts: [number, number, number, number, number]) =>
+		new Date(...parts).toISOString();
+
+	// The column is 64 pixels wide: "28 de nov. de 2025" was cut off before its year.
+	it.each([
+		["en-US", "Nov 28", "11/28/2025"],
+		["fr-FR", "28 nov.", "28/11/2025"],
+		["es-ES", "28 nov", "28/11/2025"],
+		["de-DE", "28. Nov.", "28.11.2025"],
+		["pt-BR", "28 de nov.", "28/11/2025"],
+		["zh-CN", "11月28日", "2025/11/28"],
+		["ja-JP", "11月28日", "2025/11/28"],
+	])("gives %s the day this year, and the date in digits before", (locale, thisYear, before) => {
+		expect(formatModified(at(2026, 10, 28, 18, 10), now, locale)).toBe(thisYear);
+		expect(formatModified(at(2025, 10, 28, 18, 10), now, locale)).toBe(before);
 	});
 });

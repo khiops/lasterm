@@ -112,7 +112,7 @@
 					step="1"
 					aria-describedby="agent-log-files-kept-help"
 					:value="filesKept"
-					:disabled="savingFilesKept"
+					:disabled="readingFilesKept || savingFilesKept"
 					@change="saveFilesKept"
 				/>
 			</div>
@@ -259,6 +259,8 @@ async function openFolder(): Promise<void> {
 // ─── Log files kept (#646) ───────────────────────────────────────────────────
 
 const filesKept = ref(DEFAULT_AGENT_LOG_FILES_KEPT);
+/** Until the hub answered, the number shown is no answer of its own to change. */
+const readingFilesKept = ref(true);
 const savingFilesKept = ref(false);
 const filesKeptError = ref<{ invalid: true } | { status: number } | { reason: unknown } | null>(null);
 const filesKeptErrorText = computed(() => {
@@ -291,6 +293,8 @@ onMounted(async () => {
 		}
 	} catch {
 		// The default shown is the hub's own default: it says what applies.
+	} finally {
+		readingFilesKept.value = false;
 	}
 });
 

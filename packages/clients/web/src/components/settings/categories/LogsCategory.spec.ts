@@ -238,6 +238,30 @@ describe("Settings › Logs: the switches", () => {
 		);
 	});
 
+	it("says nothing of a refusal once another switch went through, or the page was left", async () => {
+		await mount();
+		const refusal = () => json({ error: { code: "LOGGING_NOT_CHANGED", message: "refused" } }, 500);
+		let refuse: (response: Response) => void = () => {};
+		const held = () => new Promise<Response>((resolve) => (refuse = resolve));
+		mocks.hubFetch.mockImplementationOnce(held);
+		toggle("local")?.click();
+		button("Turn on everywhere")?.click();
+		await flush();
+		refuse(refusal());
+		await flush();
+		expect(root.querySelector('[role="alert"]')).toBe(null);
+		mocks.hubFetch.mockImplementationOnce(held);
+		toggle("local")?.click();
+		const store = useLoggingStore();
+		app?.unmount();
+		app = null;
+		store.show();
+		refuse(refusal());
+		await flush();
+		expect(store.switchError).toBe(null);
+		store.hide();
+	});
+
 	it("turns every machine on or off, each button active when it has something to do", async () => {
 		hub.machines.push(machine("h1", { agent_connected: false }));
 		await mount([host("h1", "raspberrypi")]);
@@ -305,6 +329,21 @@ describe("Settings › Logs: the log files", () => {
 		expect(words(file("h1")?.querySelector("code"))).toBe("/var/<b>logs</b>");
 		expect(words(file("h2")?.querySelector(".machine-text"))).toBe("h2Not connected.");
 		expect(words(file("h3")?.querySelector(".machine-text"))).toBe("h3");
+	});
+
+	it("takes no number of files kept before the hub gave the one in force", async () => {
+		let answer: (response: Response) => void = () => {};
+		mocks.hubFetch.mockImplementation(async (url: string) =>
+			url.endsWith("/api/config/logging")
+				? new Promise<Response>((resolve) => (answer = resolve))
+				: json(hub),
+		);
+		await mount();
+		const field = root.querySelector<HTMLInputElement>("#agent-log-files-kept");
+		expect(field?.disabled).toBe(true);
+		answer(json({ agentFilesKept: 12 }));
+		await flush();
+		expect([field?.disabled, field?.value]).toEqual([false, "12"]);
 	});
 
 	it("saves the number of files kept, 0 included, and shows it when read again", async () => {
@@ -411,6 +450,23 @@ describe("Settings › Logs: following the hub", () => {
 		answers[0]?.(json({ by_hand: null, machines: [machine("local")] }));
 		await flush();
 		expect(toggle("local")?.checked).toBe(true);
+	});
+
+	it("keeps saying that the last read failed when an older answer comes in after it", async () => {
+		await mount();
+		let release: (response: Response) => void = () => {};
+		mocks.hubFetch
+			.mockImplementationOnce(() => new Promise<Response>((resolve) => (release = resolve)))
+			.mockImplementationOnce(async () => {
+				throw new Error("no answer");
+			});
+		useLoggingStore().changed();
+		useLoggingStore().changed();
+		await flush();
+		release(json({ by_hand: null, machines: [machine("local", { on: true, state: "no_end" })] }));
+		await flush();
+		expect(toggle("local")?.checked).toBe(false);
+		expect(button("Try again")).toBeDefined();
 	});
 
 	it("says a read failed and reads again on demand", async () => {

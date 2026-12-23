@@ -43,6 +43,8 @@ export const useLoggingStore = defineStore("logging", () => {
 	/** The requests, in the order they were sent, and the one `state` comes from. */
 	let sent = 0;
 	let shown = 0;
+	/** The last switch asked for: the only one whose refusal is still of use. */
+	let lastSwitch = 0;
 
 	/**
 	 * Send one request and show its answer, unless one sent later was shown first.
@@ -78,17 +80,21 @@ export const useLoggingStore = defineStore("logging", () => {
 	async function read(): Promise<void> {
 		const turn = sent + 1;
 		const failure = await ask("");
-		if (failure !== null && turn > shown) readError.value = failure;
+		if (failure === null || turn <= shown) return;
+		// Nor an older state over the failure, as if it had been read since.
+		shown = turn;
+		readError.value = failure;
 	}
 
 	/** Turn one machine on or off, or every one. True once the hub did it. */
 	async function turn(on: boolean, machine?: string): Promise<boolean> {
 		switchError.value = null;
+		const asked = ++lastSwitch;
 		const failure = await ask(
 			machine === undefined ? "" : `/machines/${encodeURIComponent(machine)}`,
 			{ method: "PUT", body: JSON.stringify({ on }) },
 		);
-		if (shownBy > 0) switchError.value = failure;
+		if (asked === lastSwitch) switchError.value = failure;
 		return failure === null;
 	}
 
@@ -103,6 +109,7 @@ export const useLoggingStore = defineStore("logging", () => {
 		if (shownBy > 0) return;
 		// No answer still on its way is shown: the next page reads its own.
 		shown = ++sent;
+		lastSwitch++;
 		state.value = null;
 		readError.value = null;
 		switchError.value = null;

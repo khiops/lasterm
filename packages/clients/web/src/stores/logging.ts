@@ -35,32 +35,33 @@ export interface LoggingState {
  * Detailed logging, as the hub says it is (#1339). Nothing is decided here: each
  * answer of the hub is its whole state, and it is read again whenever the hub says
  * it changed, for as long as a page shows it.
+ *
+ * One request at a time, in the order asked: each answer is then newer than the one
+ * shown, and the page ends on the latest state.
  */
 export const useLoggingStore = defineStore("logging", () => {
 	const state = shallowRef<LoggingState | null>(null);
-	/** Why the last read, or the last switch, did not go through. */
+	/** Why the last read did not go through, until an answer is shown. */
 	const readError = ref<string | null>(null);
 	/** By machine, or under `EVERY_MACHINE` for a switch of them all. */
 	const switchErrors = ref<Readonly<Record<string, string>>>({});
 
 	let shownBy = 0;
-	/** The requests, in the order they were sent: the one `state` comes from, the last failed read. */
-	let sent = 0;
-	let shown = 0;
-	let readFailed = 0;
+	/** How often the last page closed: what was asked before shows nothing after. */
+	let closed = 0;
+	/** The last request asked for. It never rejects, so the next one always gets its turn. */
+	let last: Promise<unknown> = Promise.resolve();
+	/** A read waits its turn: it will see every change made until it is sent. */
+	let readWaits = false;
 	/** The last switch asked of each machine: the only one whose refusal is still of use. */
-	const lastSwitch = new Map<string, number>();
+	const lastSwitch = new Map<string, symbol>();
 
-	/**
-	 * Send one request and show its answer, unless one sent later was shown first.
-	 * A change the hub makes after answering is told to every window, so a request
-	 * sent later always follows, and the page ends on the latest state.
-	 */
-	async function ask(
-		path: string,
+	/** Send one request and show its answer. Null, or why there is none. */
+	async function send(
+		page: number,
+		path = "",
 		init?: { method: string; body: string },
 	): Promise<string | null> {
-		const turn = ++sent;
 		try {
 			const response = await hubFetch(`${hubBaseUrl()}/api/logging${path}`, {
 				...init,
@@ -68,13 +69,15 @@ export const useLoggingStore = defineStore("logging", () => {
 					Authorization: `Bearer ${useAuthStore().token ?? ""}`,
 					...(init ? { "Content-Type": "application/json" } : {}),
 				},
+				// One left unanswered would hold up all the others. Above the desktop
+				// relay's 25 s native deadline.
+				signal: AbortSignal.timeout(27_000),
 			});
 			if (!response.ok) return (await hubRefusal(response)).message;
 			const answer = toCamelCase(await response.json()) as LoggingState;
-			if (turn > shown) {
-				shown = turn;
+			if (page === closed) {
 				state.value = answer;
-				if (turn > readFailed) readError.value = null;
+				readError.value = null;
 			}
 			return null;
 		} catch (error) {
@@ -82,13 +85,16 @@ export const useLoggingStore = defineStore("logging", () => {
 		}
 	}
 
-	async function read(): Promise<void> {
-		const turn = sent + 1;
-		const failure = await ask("");
-		// It keeps no state out: one asked for earlier can still come, newer than the one shown.
-		if (failure === null || turn <= shown || turn <= readFailed) return;
-		readFailed = turn;
-		readError.value = failure;
+	function read(): void {
+		if (readWaits) return;
+		readWaits = true;
+		const page = closed;
+		last = last.then(async () => {
+			if (page !== closed) return;
+			readWaits = false;
+			const failure = await send(page);
+			if (failure !== null && page === closed) readError.value = failure;
+		});
 	}
 
 	/** Turn one machine on or off, or every one. True once the hub did it. */
@@ -101,12 +107,15 @@ export const useLoggingStore = defineStore("logging", () => {
 			const { [target]: _, ...others } = switchErrors.value;
 			switchErrors.value = others;
 		}
-		const asked = sent + 1;
+		const asked = Symbol();
 		lastSwitch.set(target, asked);
-		const failure = await ask(
-			machine === undefined ? "" : `/machines/${encodeURIComponent(machine)}`,
-			{ method: "PUT", body: JSON.stringify({ on }) },
+		const page = closed;
+		const path = machine === undefined ? "" : `/machines/${encodeURIComponent(machine)}`;
+		const answered = last.then(() =>
+			send(page, path, { method: "PUT", body: JSON.stringify({ on }) }),
 		);
+		last = answered;
+		const failure = await answered;
 		if (failure !== null && lastSwitch.get(target) === asked) {
 			switchErrors.value = { ...switchErrors.value, [target]: failure };
 		}
@@ -116,14 +125,14 @@ export const useLoggingStore = defineStore("logging", () => {
 	/** A page shows the state from now on, until `hide`. */
 	function show(): void {
 		shownBy++;
-		void read();
+		read();
 	}
 
 	function hide(): void {
 		shownBy--;
 		if (shownBy > 0) return;
-		// No answer still on its way is shown: the next page reads its own.
-		shown = ++sent;
+		closed++;
+		readWaits = false;
 		lastSwitch.clear();
 		state.value = null;
 		readError.value = null;
@@ -132,7 +141,7 @@ export const useLoggingStore = defineStore("logging", () => {
 
 	/** The hub said it changed, or the connection that would have said so is back. */
 	function changed(): void {
-		if (shownBy > 0) void read();
+		if (shownBy > 0) read();
 	}
 
 	return { state, readError, switchErrors, read, turn, show, hide, changed };

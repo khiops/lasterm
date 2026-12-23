@@ -426,10 +426,13 @@ describe("useSessionStore — CONFIG_CHANGED", () => {
 			await vi.advanceTimersByTimeAsync(0);
 			expect(logging.state?.machines[0]?.on).toBe(true);
 
-			// Changed while nothing could say so.
+			// Changed while nothing could say so: the hub tells a window once it is authenticated.
 			ws?.emitDisconnect();
-			on = false;
+			wsHarness.deferAuth = true;
 			ws?.emitReconnect();
+			await vi.advanceTimersByTimeAsync(0);
+			on = false;
+			ws?.emit({ type: "AUTH_OK", clientId: "client-2" });
 			await vi.advanceTimersByTimeAsync(0);
 			expect(logging.state?.machines[0]?.on).toBe(false);
 		} finally {

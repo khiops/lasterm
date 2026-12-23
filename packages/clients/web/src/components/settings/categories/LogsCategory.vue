@@ -99,6 +99,10 @@
 					</button>
 				</li>
 			</ul>
+			<!-- The desktop opens it without the hub's answer. -->
+			<button v-else-if="runsInTauri" class="logs-button" type="button" @click="openFolder">
+				{{ text(copy.openFolder) }}
+			</button>
 			<p v-if="folderError !== null" class="logs-error" role="alert">{{ folderError }}</p>
 
 			<div class="files-kept">
@@ -358,6 +362,10 @@ async function saveFilesKept(event: Event): Promise<void> {
 
 .section-title + .note {
 	margin-top: 4px;
+}
+
+.section-title + .logs-button {
+	margin-top: 10px;
 }
 
 /* The switch says on or off; the light themes' green and yellow are too pale to read. */

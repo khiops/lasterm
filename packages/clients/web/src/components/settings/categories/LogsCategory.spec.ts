@@ -6,6 +6,7 @@ import type { Host } from "@lasterm/shared";
 import { createPinia, getActivePinia, type Pinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
+import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useHostsStore } from "../../../stores/hosts.js";
 import { useLoggingStore } from "../../../stores/logging.js";
@@ -44,6 +45,10 @@ function machine(id: string, fields: Partial<Wire> = {}): Wire {
 /** What the hub answers, changed by the tests as another client would. */
 let hub: { by_hand: string | null; machines: Wire[] };
 let kept: number;
+/** How many of the next requests for the state it leaves waiting for `release`. */
+let held: number;
+let release: ((response: Response) => void)[];
+const TOKEN = "page-token";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 let app: App | null = null;
@@ -70,16 +75,21 @@ async function enter(value: string) {
 	input.dispatchEvent(new Event("change"));
 	await flush();
 }
-/** Hold the next `count` answers of the hub, released one by one, in any order. */
-function hold(count: number): ((response: Response) => void)[] {
-	const release: ((response: Response) => void)[] = [];
-	for (let i = 0; i < count; i++) {
-		mocks.hubFetch.mockImplementationOnce(
-			() => new Promise<Response>((resolve) => release.push(resolve)),
-		);
-	}
-	return release;
+/** Hold the next `count` answers about the state: each request, once sent, adds its own release. */
+function hold(count: number) {
+	held = count;
+	release = [];
 }
+/** The requests about the state sent since the page was mounted. */
+const sent = () =>
+	mocks.hubFetch.mock.calls
+		.map(([url, init]) => `${init?.method ?? "GET"} ${url.replace("https://hub.test", "")}`)
+		.filter((request) => !request.endsWith("/api/config/logging"))
+		.slice(1);
+/** The whole state, this computer its only machine. */
+const only = (fields: Partial<Wire>) =>
+	json({ by_hand: null, machines: [machine("local", fields)] });
+const NO_END = { on: true, state: "no_end" };
 const refusal = (text = "refused") =>
 	json({ error: { code: "LOGGING_NOT_CHANGED", message: text } }, 500);
 const button = (label: string) =>
@@ -95,6 +105,7 @@ function host(id: string, label: string, type: "ssh" | "local" = "ssh"): Host {
 
 async function mount(hosts: Host[] = [], pinia: Pinia = createPinia()) {
 	setActivePinia(pinia);
+	useAuthStore().token = TOKEN;
 	useHostsStore().hosts = hosts;
 	root = document.createElement("div");
 	document.body.appendChild(root);
@@ -102,6 +113,11 @@ async function mount(hosts: Host[] = [], pinia: Pinia = createPinia()) {
 	app.use(pinia);
 	app.mount(root);
 	await flush();
+}
+function close() {
+	app?.unmount();
+	app = null;
+	root.remove();
 }
 
 const ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -113,13 +129,21 @@ const LAST_YEAR = new Date(new Date().getFullYear() - 1, 11, 23, 4, 12);
 beforeEach(() => {
 	hub = { by_hand: null, machines: [machine("local")] };
 	kept = 7;
+	held = 0;
 	mocks.tauri = false;
 	mocks.invoke.mockReset().mockResolvedValue(undefined);
 	mocks.hubFetch.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
 		const path = url.replace("https://hub.test", "");
+		if (new Headers(init?.headers).get("Authorization") !== `Bearer ${TOKEN}`) {
+			return json({ error: { code: "AUTH_REQUIRED", message: "no token" } }, 401);
+		}
 		if (path === "/api/config/logging") {
 			if (init?.method === "PUT") kept = JSON.parse(String(init.body)).agentFilesKept;
 			return json({ agentFilesKept: kept });
+		}
+		if (held > 0) {
+			held--;
+			return new Promise<Response>((resolve) => release.push(resolve));
 		}
 		if (init?.method === "PUT") {
 			const { on } = JSON.parse(String(init.body));
@@ -289,13 +313,13 @@ describe("Settings › Logs: the switches", () => {
 	it("says on each machine's row why it was refused, whatever another one did since", async () => {
 		hub.machines.push(machine("h1"), machine("h2"));
 		await mount([host("h1", "raspberrypi"), host("h2", "web01")]);
-		const release = hold(1);
+		hold(1);
 		toggle("h1")?.click();
 		toggle("h2")?.click();
 		await flush();
-		expect(toggle("h2")?.checked).toBe(true);
 		release[0]?.(refusal());
 		await flush();
+		expect(toggle("h2")?.checked).toBe(true);
 		expect(alerts(row("h1"))).toEqual(["Could not change detailed logging: refused"]);
 		expect(alerts()).toHaveLength(1);
 		// Asked again, and done.
@@ -304,31 +328,58 @@ describe("Settings › Logs: the switches", () => {
 		expect([toggle("h1")?.checked, alerts()]).toEqual([true, []]);
 	});
 
-	it("says nothing of a machine's refusal once every machine was switched since", async () => {
+	it("says nothing of a machine's refusal once every machine was asked since", async () => {
 		await mount();
-		const release = hold(1);
+		hold(1);
 		toggle("local")?.click();
 		button("Turn on everywhere")?.click();
 		await flush();
-		expect([requests().length, toggle("local")?.checked]).toEqual([2, true]);
 		release[0]?.(refusal());
 		await flush();
-		expect(alerts()).toEqual([]);
-		mocks.hubFetch.mockResolvedValueOnce(refusal("cannot be written"));
-		button("Turn off everywhere")?.click();
+		expect([requests().length, toggle("local")?.checked, alerts()]).toEqual([2, true, []]);
+	});
+
+	it("says nothing of a refusal once the same machine was asked again", async () => {
+		await mount();
+		hold(2);
+		toggle("local")?.click();
+		toggle("local")?.click();
 		await flush();
+		release[0]?.(refusal("first"));
+		await flush();
+		expect([release.length, alerts()]).toEqual([2, []]);
+		release[1]?.(refusal("second"));
+		await flush();
+		expect(alerts()).toEqual(["Could not change detailed logging: second"]);
+	});
+
+	it("says why every machine was refused, one switched since or not, until all are asked again", async () => {
+		hub.machines.push(machine("h1"));
+		await mount([host("h1", "raspberrypi")]);
+		hold(1);
+		button("Turn on everywhere")?.click();
+		toggle("h1")?.click();
+		await flush();
+		release[0]?.(refusal("cannot be written"));
+		await flush();
+		expect(toggle("h1")?.checked).toBe(true);
 		expect(alerts()).toEqual(["Could not change detailed logging: cannot be written"]);
+		mocks.hubFetch.mockResolvedValueOnce(refusal());
+		toggle("local")?.click();
+		await flush();
+		expect(alerts()).toHaveLength(2);
+		button("Turn on everywhere")?.click();
+		await flush();
+		expect([count(), alerts()]).toEqual(["On for 2 of 2 machines", []]);
 	});
 
 	it("says nothing on a page opened since of what was refused before", async () => {
 		await mount();
-		const release = hold(1);
+		hold(1);
 		toggle("local")?.click();
 		await flush();
-		expect(requests()).toHaveLength(1);
 		const pinia = getActivePinia();
-		app?.unmount();
-		root.remove();
+		close();
 		await mount([], pinia);
 		release[0]?.(refusal());
 		await flush();
@@ -365,6 +416,11 @@ describe("Settings › Logs: the switches", () => {
 		expect(count()).toBe("Off");
 		expect(button("Turn off everywhere")?.disabled).toBe(false);
 		expect(button("Turn on everywhere")?.disabled).toBe(false);
+		expect(root.querySelector(".by-hand")).not.toBe(null);
+		button("Turn off everywhere")?.click();
+		await flush();
+		expect(requests()).toEqual([["https://hub.test/api/logging", '{"on":false}']]);
+		expect(root.querySelector(".by-hand")).toBe(null);
 	});
 
 	it("counts one machine of one", async () => {
@@ -392,9 +448,32 @@ describe("Settings › Logs: the log files", () => {
 		);
 	});
 
+	it("opens the folder in the desktop before the hub answered, and offers it once", async () => {
+		mocks.tauri = true;
+		hold(1);
+		await mount();
+		const offered = () =>
+			[...root.querySelectorAll("button")].filter((el) => words(el) === "Open logs folder");
+		expect([row("local"), offered().length]).toEqual([null, 1]);
+		offered()[0]?.click();
+		await flush();
+		expect(mocks.invoke.mock.calls).toEqual([["open_logs_folder"]]);
+		release[0]?.(refusal("no answer"));
+		await flush();
+		expect([alerts().length, offered().length]).toEqual([1, 1]);
+		button("Try again")?.click();
+		await flush();
+		expect(offered()).toEqual([file("local")?.querySelector("button")]);
+	});
+
 	it("offers no folder to open in a browser", async () => {
 		hub.machines = [machine("local", { logs_dir: "C:\\logs" })];
+		hold(1);
 		await mount();
+		expect(button("Open logs folder")).toBeUndefined();
+		release[0]?.(json(hub));
+		await flush();
+		expect(file("local")).not.toBe(null);
 		expect(button("Open logs folder")).toBeUndefined();
 	});
 
@@ -454,7 +533,7 @@ describe("Settings › Logs: the log files", () => {
 		await enter("-1");
 		expect(field()?.value).toBe("0");
 		expect(requests()).toHaveLength(1);
-		expect(words(root.querySelector('[role="alert"]'))).toMatch(/^A whole number from 0 to /);
+		expect(alerts()).toEqual(["A whole number from 0 to 3,650."]);
 	});
 });
 
@@ -535,55 +614,157 @@ describe("Settings › Logs: following the hub", () => {
 		expect([row("h1"), file("h1"), count()]).toEqual([null, null, "On for 1 of 1 machine"]);
 	});
 
-	it.each<[string, () => void, () => void]>([
-		["two reads", () => useLoggingStore().changed(), () => useLoggingStore().changed()],
-		["a read, then a switch", () => useLoggingStore().changed(), () => toggle("local")?.click()],
-		["two switches", () => toggle("local")?.click(), () => button("Turn on everywhere")?.click()],
+	const change = () => useLoggingStore().changed();
+	const switchLocal = () => toggle("local")?.click();
+	const switchAll = () => button("Turn on everywhere")?.click();
+	const GET = "GET /api/logging";
+	const PUT_LOCAL = "PUT /api/logging/machines/local";
+	const PUT_ALL = "PUT /api/logging";
+	it.each<[string, () => void, () => void, string[]]>([
+		["a read during a read", change, change, [GET, GET]],
+		["a switch during a read", change, switchLocal, [GET, PUT_LOCAL]],
+		["a read during a switch", switchLocal, change, [PUT_LOCAL, GET]],
+		["a switch during a switch", switchLocal, switchAll, [PUT_LOCAL, PUT_ALL]],
 	])(
-		"ends on the latest state, whatever order the answers come in: %s",
-		async (_name, first, second) => {
+		"asks one thing at a time and ends on the last answer: %s",
+		async (_name, first, second, expected) => {
 			await mount();
-			const before = mocks.hubFetch.mock.calls.length;
-			const release = hold(2);
+			hold(2);
 			first();
+			await flush();
 			second();
-			expect(mocks.hubFetch.mock.calls.length).toBe(before + 2);
-			const on = machine("local", { on: true, state: "no_end" });
-			release[1]?.(json({ by_hand: null, machines: [on] }));
 			await flush();
-			release[0]?.(json({ by_hand: null, machines: [machine("local")] }));
+			expect(sent()).toEqual(expected.slice(0, 1));
+			expect(toggle("local")?.checked).toBe(false);
+			release[0]?.(only(NO_END));
 			await flush();
-			expect(toggle("local")?.checked).toBe(true);
+			expect(sent()).toEqual(expected);
+			expect(stateOf("local")).toBe("On, with no end time");
+			release[1]?.(only({ state: "exception" }));
+			await flush();
+			expect(stateOf("local")).toBe("Off here, whatever config.toml says.");
+			expect(sent()).toEqual(expected);
 		},
 	);
 
-	it("shows what a switch did although the read sent after it failed, and says that one did", async () => {
+	it("reads once more for all that changed during a read", async () => {
 		await mount();
-		const release = hold(2);
-		toggle("local")?.click();
-		useLoggingStore().changed();
-		release[1]?.(refusal("no answer"));
+		hold(1);
+		change();
 		await flush();
-		const on = machine("local", { on: true, state: "no_end" });
-		release[0]?.(json({ by_hand: null, machines: [on] }));
+		change();
+		change();
+		change();
+		await flush();
+		expect(sent()).toEqual([GET]);
+		hub.machines = [machine("local", NO_END)];
+		// Handled by the hub before the change.
+		release[0]?.(only({}));
+		await flush();
+		expect([sent(), stateOf("local")]).toEqual([[GET, GET], "On, with no end time"]);
+	});
+
+	it("keeps what a switch did when the read after it fails, and says so until an answer", async () => {
+		await mount();
+		hold(2);
+		switchLocal();
+		change();
+		await flush();
+		release[0]?.(only(NO_END));
+		await flush();
+		release[1]?.(refusal("no answer"));
 		await flush();
 		expect(toggle("local")?.checked).toBe(true);
 		expect(alerts()).toEqual(["Could not read the state of detailed logging: no answerTry again"]);
+		// A switch's answer is the whole state too.
+		switchLocal();
+		await flush();
+		expect([toggle("local")?.checked, alerts()]).toEqual([false, []]);
 	});
 
-	it("says a read failed and reads again on demand", async () => {
+	it("goes on with the next request when one is never answered", async () => {
+		await mount();
+		const deadline = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+		mocks.hubFetch.mockImplementationOnce(
+			(_url: string, init: RequestInit) =>
+				new Promise((_, reject) => {
+					init.signal?.addEventListener("abort", () => reject(new Error("timed out")));
+				}),
+		);
+		change();
+		switchLocal();
+		await flush();
+		expect([sent(), timeout.mock.calls]).toEqual([[GET], [[27_000]]]);
+		deadline.abort();
+		await flush();
+		timeout.mockRestore();
+		expect([sent(), toggle("local")?.checked]).toEqual([[GET, PUT_LOCAL], true]);
+	});
+
+	it("still sends the switches asked before the page closed, and no read", async () => {
+		await mount();
+		hold(1);
+		change();
+		await flush();
+		change();
+		switchLocal();
+		switchAll();
+		close();
+		release[0]?.(only({}));
+		await flush();
+		expect(sent()).toEqual([GET, PUT_LOCAL, PUT_ALL]);
+	});
+
+	it("shows a page opened later its own read only", async () => {
+		await mount();
+		hold(3);
+		change();
+		await flush();
+		change();
+		switchLocal();
+		const pinia = getActivePinia();
+		close();
+		await mount([], pinia);
+		change();
+		release[0]?.(only(NO_END));
+		await flush();
+		expect([sent(), row("local")]).toEqual([[GET, PUT_LOCAL], null]);
+		release[1]?.(only(NO_END));
+		await flush();
+		expect([sent(), row("local")]).toEqual([[GET, PUT_LOCAL, GET], null]);
+		release[2]?.(only({ state: "exception" }));
+		await flush();
+		expect(stateOf("local")).toBe("Off here, whatever config.toml says.");
+		expect(sent()).toEqual([GET, PUT_LOCAL, GET]);
+	});
+
+	it("says nothing on a page opened later of a read that failed before", async () => {
+		await mount();
+		hold(2);
+		change();
+		await flush();
+		const pinia = getActivePinia();
+		close();
+		await mount([], pinia);
+		release[0]?.(refusal());
+		await flush();
+		expect([release.length, alerts()]).toEqual([2, []]);
+	});
+
+	it("says a read failed, keeps the rows it had and reads again on demand", async () => {
+		await mount();
 		mocks.hubFetch.mockImplementationOnce(async () => {
 			throw new Error("no answer");
 		});
-		await mount();
-		expect(words(root.querySelector('[role="alert"] span'))).toBe(
-			"Could not read the state of detailed logging: no answer",
-		);
-		expect(row("local")).toBe(null);
+		change();
+		await flush();
+		expect(alerts()).toEqual(["Could not read the state of detailed logging: no answerTry again"]);
+		expect(toggle("local")?.checked).toBe(false);
+		hub.machines = [machine("local", NO_END)];
 		button("Try again")?.click();
 		await flush();
-		expect(row("local")).not.toBe(null);
-		expect(root.querySelector('[role="alert"]')).toBe(null);
+		expect([toggle("local")?.checked, alerts()]).toEqual([true, []]);
 	});
 
 	it("asks the hub nothing once the page is closed", async () => {

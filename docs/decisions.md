@@ -16,7 +16,7 @@ heading, with a pointer to the section that replaced it. A section without one i
 - **A line per machine or none.** Each line about a remote host has its `hostId`, so that one host's log can be taken out of the file without another's.
 - **Stored first, applied after.** A switch whose state cannot be stored changes nothing. An end that cannot be stored still ends.
 - **Any client may switch it.** One that authenticates can already open a terminal on the same machines.
-- **One page, no reminder elsewhere.** Settings › Logs shows one switch per machine, with an exact end, and nothing outside it says that detail is on: it ends by itself and holds nothing a terminal shows.
+- **One page, no reminder elsewhere.** Settings › Logs shows one switch per machine, with its exact end, and nothing outside it says that detail is on. It holds nothing a terminal shows, and ends by itself, unless `config.toml` asked for it: the page then says that there is no end.
 - **The folder is the real one.** Windows keeps what a Store app creates under AppData in its package's folder, which File Explorer does not see under the usual path. The hub answers its folder's real path, and the desktop opens the one it works out itself, with no path from the page: a remote machine's text can never be opened.
 
 ## AGENT-LOG-DETAIL — a hub turns an agent's detailed logging on without restarting it (#1339, 2026-12-22)

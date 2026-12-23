@@ -139,7 +139,7 @@ export class LogDetail {
 		this.looking = setInterval(() => this.lookAndRenew(), LOOK_EVERY_MS).unref();
 	}
 
-	/** One line about a host, local or remote, or about the hub itself. */
+	/** One line about a host, local or remote, or, with null, about the hub itself. */
 	note(
 		hostId: string | null,
 		level: DetailLevel,
@@ -179,7 +179,8 @@ export class LogDetail {
 		const changing = machines.filter((machine) => !on || !this.isOn(machine));
 		if (changing.length === 0) return;
 		const wereOn = changing.filter((machine) => this.isOn(machine));
-		const rows = changing.map((machine) => this.switched(machine, on));
+		const endsAt = on && this.byHand === null ? this.dayFromNow() : null;
+		const rows = changing.map((machine) => this.switched(machine, on, endsAt));
 		this.options.dal.save(rows);
 		for (const row of rows) {
 			this.rows.set(row.machineId, row);
@@ -191,18 +192,10 @@ export class LogDetail {
 		this.announce();
 	}
 
-	private switched(machine: string, on: boolean): LogDetailRow {
+	private switched(machine: string, on: boolean, endsAt: number | null): LogDetailRow {
 		const row = this.row(machine);
-		if (on) {
-			const endsAt = this.byHand === null ? this.dayFromNow() : null;
-			return { ...row, endsAt, endedAt: null, excepted: false };
-		}
-		return {
-			...row,
-			endsAt: null,
-			endedAt: null,
-			excepted: row.excepted || this.byHand !== null,
-		};
+		const excepted = !on && (row.excepted || this.byHand !== null);
+		return { ...row, endsAt, endedAt: null, excepted };
 	}
 
 	/**

@@ -966,7 +966,8 @@ For each machine it is turned on for (SPEC.md § 6.2), the hub writes what it do
   listed, counted, or, for typing, told once per 10 seconds. A count holds what the hub read, or gave
   to the connection, its own queue included. Then the steps of each connection, numbered in
   `connection`: `started`, `ssh_ready`, `agent_deployed`, `agent_started`, `hello`, `adopted`,
-  `closed`, and `failed` with a `category`.
+  `closed`, and `failed` with a `category`. Then what the hub says at INFO, WARN and ERROR about a
+  host, its connection, its terminals and their recordings: the message, and the terminal's id alone.
 - **Their room.** 48,000,000 bytes in the folder, apart from the agents' files: 1,000,000 bytes a file,
   the oldest going first, and only regular files with exactly such a name. One hub at a time writes
   there, the one that holds the state directory's lock.

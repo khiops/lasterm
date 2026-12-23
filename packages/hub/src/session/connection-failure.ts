@@ -13,6 +13,11 @@ export class AgentDeploymentFailed extends Error {
 	}
 }
 
+/** Mark an error of a wait of this hub's own as one. */
+export function timedOut(error: Error): Error {
+	return Object.assign(error, { code: "ETIMEDOUT" });
+}
+
 const NETWORK_CODES: ReadonlySet<unknown> = new Set([
 	"EAI_AGAIN",
 	"ECONNREFUSED",

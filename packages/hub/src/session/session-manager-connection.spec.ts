@@ -1775,16 +1775,31 @@ describe("detailed logging and a connection being taken over (#1339)", () => {
 		await until("its session is over", () => !h.ctx.sessions.has(h.host.id));
 	});
 
-	it("launches a remote daemon at info while the hub is at trace", async () => {
+	it("its host is not deleted meanwhile, and stays on", async () => {
+		const { h, settle } = await takenOver();
+		expect(h.sm.deleteHost(h.host.id)).toMatchObject({ kind: "refused", code: "HOST_BUSY" });
+		h.remote.releaseList();
+		await settle();
+		await until("the wish", () => h.remote.wishes.length > 0);
+		expect(h.remote.wishes).toEqual(["debug"]);
+	});
+
+	it.each([
+		["trace", "info"],
+		["warn", "warn"],
+		["error", "error"],
+	] as const)("with the hub at %s, launches a remote daemon at %s", async (level, launched) => {
 		const h = await hubWith({ daemon: true, stored: true, os: "linux", logDetail: true });
-		h.ctx.agentConfig = { ...h.ctx.agentConfig, logLevel: "trace" };
+		h.ctx.agentConfig = { ...h.ctx.agentConfig, logLevel: level };
 		h.remote.daemonSocket = "silent";
 		const connect = h.sm.connectHost(h.host.id, { clientId: h.window.id });
 		if (connect.kind !== "connecting") throw new Error(connect.kind);
 		await connect.done.catch(() => {});
 		const launches = h.remote.execs.filter((command) => /--daemon/.test(command));
 		expect(launches.length).toBeGreaterThan(0);
-		for (const command of launches) expect(command).toMatch(/--log-level '?info'?/);
+		for (const command of launches) {
+			expect(command).toMatch(new RegExp(`--log-level '?${launched}'?( |$)`));
+		}
 	});
 
 	const detailOf = (h: Harness): Record<string, unknown>[] => {
@@ -1806,6 +1821,15 @@ describe("detailed logging and a connection being taken over (#1339)", () => {
 			expect.objectContaining({ hostId: h.host.id, category: "agent_refused_hub" }),
 		]);
 		expect(h.remote.wishes).toEqual([]);
+	});
+
+	it("says why one that left before its list was not taken up", async () => {
+		const { h, settle } = await takenOver();
+		h.remote.listStream?.end();
+		await settle().catch(() => {});
+		const ends = () => detailOf(h).filter(({ step }) => step === "failed" || step === "closed");
+		await until("its end", () => ends().length > 0);
+		expect(ends()).toEqual([expect.objectContaining({ step: "failed", category: "inventory" })]);
 	});
 
 	it("says that a daemon never listed its terminals", async () => {

@@ -54,7 +54,6 @@ export class DetailFiles {
 	private readonly queue: (string | typeof FINISH)[] = [];
 	private queuedBytes = 0;
 	private writer: Promise<void> | null = null;
-	private busySince = 0;
 	private current: CurrentFile | null = null;
 	private nextNumber = 1;
 	private lossSaid = false;
@@ -80,9 +79,6 @@ export class DetailFiles {
 		if (size > this.fileBytes || this.queuedBytes + size > this.queueBytes) {
 			this.lost();
 			return;
-		}
-		if (this.writer !== null && performance.now() - this.busySince > WRITE_STUCK_AFTER_MS) {
-			this.lost();
 		}
 		this.queue.push(text);
 		this.queuedBytes += size;
@@ -115,16 +111,18 @@ export class DetailFiles {
 
 	private start(): void {
 		if (this.writer !== null) return;
-		this.busySince = performance.now();
-		this.writer = this.empty().finally(() => {
+		const stuck = setTimeout(() => this.lost(), WRITE_STUCK_AFTER_MS).unref();
+		this.writer = this.empty(stuck).finally(() => {
+			clearTimeout(stuck);
 			this.writer = null;
 			if (this.queue.length > 0) this.start();
 		});
 	}
 
-	private async empty(): Promise<void> {
+	/** `stuck` goes off when one step takes too long. */
+	private async empty(stuck: NodeJS.Timeout): Promise<void> {
 		while (this.queue.length > 0) {
-			this.busySince = performance.now();
+			stuck.refresh();
 			if (this.queue[0] === FINISH) {
 				this.queue.shift();
 				await this.closeCurrent();
@@ -167,8 +165,9 @@ export class DetailFiles {
 		try {
 			await writeAt(handle, Buffer.from(text), written);
 		} catch (error) {
-			// Part of it may be there: only whole lines stay. A file that cannot be
-			// cut back is finished as it is, and the next line starts another.
+			// Part of it may be there: cut back to whole lines. A file that cannot be
+			// is finished as it is, a part of a line at its end, and the next line
+			// starts another.
 			try {
 				await handle.truncate(written);
 			} catch {

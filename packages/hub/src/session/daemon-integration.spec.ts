@@ -1,6 +1,7 @@
 import net from "node:net";
 import { encodeFrame, generateId, PROTOCOL_VERSION, type ProtocolMessage } from "@lasterm/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HubLogger } from "../logging/hub-logger.js";
 import {
 	type AgentEnd,
 	type AgentOptions,
@@ -10,6 +11,7 @@ import {
 	HubHome,
 	localDaemon,
 	pause,
+	type SshHost,
 	setClock,
 	sshHost,
 	type TestHub,
@@ -401,12 +403,20 @@ describe("the hub's detailed logging", () => {
 		drop: () => void;
 	}
 
-	async function local(options: AgentOptions = {}, config = ""): Promise<Bench> {
+	/** `verbose`: its usual log is at its most detailed, on its own output. */
+	async function local(options: AgentOptions = {}, config = "", verbose = false): Promise<Bench> {
 		const end = await localDaemon(options);
 		cleanups.push(() => end.close());
 		const home = new HubHome(`[agent]\nsocket_path = '${end.path}'\n${config}`);
 		cleanups.push(() => home.close());
-		const hub = await home.start();
+		const hubLogger = new HubLogger(home.logsDir, {
+			level: "trace",
+			format: "jsonl",
+			output: "stderr",
+			maxAgeDays: 30,
+			maxSizeMb: 50,
+		});
+		const hub = await home.start(verbose ? { hubLogger } : {});
 		const window = await hub.window();
 		await window.spawn(home.localHostId);
 		const agent = end.agents.at(-1) as FakeAgent;
@@ -465,6 +475,19 @@ describe("the hub's detailed logging", () => {
 				expect(total(lines, "count")).toBe(1_001);
 				expect(total(lines, "bytes")).toBe(10_003);
 				expect(lines.every((line) => line.channelId === channelId)).toBe(true);
+				// Every one but the last comes 10 s after the one before.
+				const times = [ON_AT, ...lines.slice(0, -1).map(({ ts }) => String(ts))].map(Date.parse);
+				for (const [i, at] of times.slice(1).entries()) {
+					expect(at - (times[i] as number)).toBeGreaterThanOrEqual(10_000);
+				}
+				// Asked for by the hub as output goes on, and counted too.
+				const asked = agent.got.filter(({ type }) => type === "SNAPSHOT_REQ").length;
+				expect(asked).toBeGreaterThan(0);
+				await hub.turn(machine, false);
+				await until("the snapshots", () => total(counts(home, "SNAPSHOT_REQ"), "count") === asked);
+				expect(
+					home.lines().filter((l) => l.type === "SNAPSHOT_REQ" && l.msg === "message sent"),
+				).toEqual([]);
 				expect(
 					home.lines().filter((l) => l.type === "OUTPUT" && l.msg === "message received"),
 				).toEqual([]);
@@ -533,6 +556,33 @@ describe("the hub's detailed logging", () => {
 			expect(counts(home, "OUTPUT")[1]).toMatchObject({ count: 2, bytes: 8 });
 		});
 
+		it("counts what a terminal printed while its hub was away", async () => {
+			const it = await local();
+			const { home, hub, window, end, hostId } = it;
+			const channelId = await window.spawn(hostId);
+			await hub.turn("local", true);
+			end.options = {
+				held: [channelId],
+				answer: (message, agent) => {
+					if (message.type === "AUTH") {
+						for (let i = 0; i < 4; i += 1) agent.output(channelId, "away");
+					}
+					return false;
+				},
+			};
+			it.drop();
+			for (let i = 0; i < 60 && end.agents.length < 2; i += 1) await advance(1_000);
+			await until(
+				"what it printed",
+				() => counts(home, "OUTPUT").length > 0 || heard(it, "OUTPUT") === 4,
+			);
+			await hub.turn("local", false);
+			await until("its count", () => counts(home, "OUTPUT").length > 0);
+			expect(counts(home, "OUTPUT")).toEqual([
+				expect.objectContaining({ channelId, count: 4, bytes: 16 }),
+			]);
+		});
+
 		it("the connection closing writes the count so far", async () => {
 			const it = await remote();
 			const { home, hub, agent, window, hostId, machine } = it;
@@ -564,11 +614,16 @@ describe("the hub's detailed logging", () => {
 		});
 
 		it("one per 10 s, across an off and an on, without a number or a size", async () => {
-			const { home, hub, agent, window, hostId } = await local();
+			const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+			const { home, hub, agent, window, hostId } = await local({}, "", true);
 			const channelId = await window.spawn(hostId);
 			await hub.turn("local", true);
+			expect(stderr).toHaveBeenCalled();
+			stderr.mockClear();
 			for (let i = 0; i < 20; i += 1) window.send(key(channelId));
 			await until("20 keys", () => keys(agent) === 20);
+			// The usual log at its most detailed has nothing of them.
+			expect(stderr.mock.calls).toEqual([]);
 			await hub.turn("local", false);
 			await hub.turn("local", true);
 			window.send(key(channelId));
@@ -595,7 +650,8 @@ describe("the hub's detailed logging", () => {
 					}
 					if (message.type === "PASTE_CANCEL") {
 						const { channelId, pasteId } = message;
-						agent.send({ type: "PASTE_CLOSED", channelId, pasteId, reason: "cancelled" });
+						const reason = "cancelled" as const;
+						agent.send({ type: "PASTE_CLOSED", channelId, pasteId, reason, written: 24 });
 					}
 					return false;
 				},
@@ -631,24 +687,45 @@ describe("the hub's detailed logging", () => {
 		it.each(["INPUT_DROPPED", "CHANNEL_NOT_FOUND"])(
 			"keys refused with %s: one line of the refusal",
 			async (code) => {
-				const { home, hub, agent, window, hostId } = await local({
-					answer: (message, agent) => {
-						if (message.type !== "INPUT") return false;
-						const { channelId } = message;
-						agent.send({ type: "ERROR", code, message: "no", channelId } as ProtocolMessage);
-						return true;
-					},
-				});
+				const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+				const answer: AgentOptions["answer"] = (message, agent) => {
+					if (message.type !== "INPUT") return false;
+					const { channelId } = message;
+					agent.send({ type: "ERROR", code, message: "no", channelId } as ProtocolMessage);
+					return true;
+				};
+				const { home, hub, agent, window, hostId } = await local({ answer }, "", true);
 				const channelId = await window.spawn(hostId);
 				await hub.turn("local", true);
+				stderr.mockClear();
 				for (let i = 0; i < 21; i += 1) window.send(key(channelId));
 				await until("21 keys", () => keys(agent) === 21);
 				await pause(100);
 				expect(home.lines().filter(({ type }) => type === "ERROR")).toEqual([
 					{ ...only("ERROR", channelId, "received"), code },
 				]);
+				expect(stderr.mock.calls).toEqual([]);
 			},
 		);
+
+		it("a terminal that is gone, said to a request, is listed each time", async () => {
+			const { home, hub, agent, window, hostId } = await local();
+			const channelId = await window.spawn(hostId);
+			await hub.turn("local", true);
+			const requests = [generateId(), generateId()];
+			for (const requestId of requests) {
+				agent.send({
+					type: "ERROR",
+					code: "CHANNEL_NOT_FOUND",
+					message: "no",
+					channelId,
+					requestId,
+				} as ProtocolMessage);
+			}
+			const errors = () => home.lines().filter(({ type }) => type === "ERROR");
+			await until("both", () => errors().length === 2);
+			expect(errors().map(({ requestId }) => requestId)).toEqual(requests);
+		});
 
 		it("20 keys to a queue that is full: one line on the hub's own output", async () => {
 			const { home, hub, agent, window, hostId } = await local();
@@ -668,7 +745,91 @@ describe("the hub's detailed logging", () => {
 			expect(
 				home.lines().filter(({ msg }) => msg === "send queue full, dropping messages"),
 			).toHaveLength(1);
+
+			// Once it has emptied, the next time is said too.
 			agent.stream.resume();
+			window.send(key(channelId, "caught up"));
+			await until("all of them", () => {
+				const last = agent.got.at(-1) as { data?: Uint8Array } | undefined;
+				return last?.data?.byteLength === 9;
+			});
+			agent.stream.pause();
+			for (let i = 0; i < 32; i += 1) window.send(key(channelId, "f".repeat(60_000)));
+			for (let i = 0; i < 1_020; i += 1) window.send(key(channelId));
+			await until(
+				"it is said again",
+				() => home.lines().filter(({ msg }) => msg.startsWith("send queue full")).length === 2,
+			);
+			agent.stream.resume();
+		});
+	});
+
+	describe("a warning of the hub, with no log given to it", () => {
+		it("a recording that fails: on its output, and in the detail of its machine", async () => {
+			const { home, hub, window, agent, hostId } = await remote();
+			const channelId = await window.spawn(hostId);
+			await hub.turn(hostId, true);
+			const started = await hub.request("POST", `/api/channels/${channelId}/recording`);
+			expect(started.statusCode).toBe(201);
+			home.dbs.spool.exec("ALTER TABLE recordings RENAME TO recordings_away");
+			agent.send({ type: "CHANNEL_EXIT", channelId, exitCode: 0 } as ProtocolMessage);
+			const said = () => home.lines().filter(({ msg }) => msg === "recording operation failed");
+			await until("the line", () => said().length > 0);
+			expect(said()[0]).toEqual({
+				ts: expect.any(String),
+				lvl: "warn",
+				msg: "recording operation failed",
+				hostId,
+				channelId,
+			});
+			expect(vi.mocked(console.warn).mock.calls.map(([text]) => String(text))).toContainEqual(
+				expect.stringContaining(`for channel ${channelId}`),
+			);
+		});
+
+		it("a recording that a hub that died left open: said by the next one, as its own", async () => {
+			const { home, hub, window, hostId } = await remote();
+			await hub.turn("local", true);
+			const channelId = await window.spawn(hostId);
+			const started = await hub.request("POST", `/api/channels/${channelId}/recording`);
+			expect(started.statusCode).toBe(201);
+			await home.start();
+			const said = () => home.lines().filter(({ msg }) => msg === "recordings left open ended");
+			await until("the line", () => said().length > 0);
+			expect(said()).toEqual([
+				{ ts: expect.any(String), lvl: "info", msg: "recordings left open ended" },
+			]);
+		});
+
+		it("a HELLO whose shells are not a list stops nothing", async () => {
+			const { hub } = await local({ availableShells: 7 as never }, "", true);
+			expect(await hub.machine("local")).toMatchObject({ agentConnected: true });
+		});
+
+		it("a broken frame of the local agent: on its output, and why it failed", async () => {
+			const { home, hub, agent } = await local();
+			await hub.turn("local", true);
+			agent.stream.write(Buffer.from([0xff, 0xff, 0xff, 0x7f, 0]));
+			await until("the failure", () => home.lines().some(({ step }) => step === "failed"));
+			expect(home.lines().find(({ step }) => step === "failed")).toMatchObject({
+				category: "malformed_frame",
+			});
+			const printed = [console.warn, console.error].flatMap((method) =>
+				vi.mocked(method).mock.calls.map(([text]) => String(text)),
+			);
+			expect(printed).toContainEqual(expect.stringContaining("closing the connection"));
+		});
+
+		it("a lost network: its category, and not only that it closed", async () => {
+			const { home, hub, end, hostId } = await remote();
+			await hub.turn(hostId, true);
+			(end as SshHost).cut();
+			await until("the end", () =>
+				home.lines().some(({ step }) => step === "failed" || step === "closed"),
+			);
+			expect(home.lines().find(({ step }) => step === "failed" || step === "closed")).toMatchObject(
+				{ lvl: "warn", step: "failed", category: "network" },
+			);
 		});
 	});
 
@@ -828,7 +989,25 @@ describe("the hub's detailed logging", () => {
 				expect(carried, name).toContain(MARKS[name as keyof typeof MARKS]);
 			}
 			if (kind === "local") expect(carried).toContain(MARKS.secret);
+			for (const name of ["errorCode", "logLevel", "spawnText", "notification", "reported"]) {
+				expect(carried, name).toContain(MARKS[name as keyof typeof MARKS]);
+			}
+			// The hub did take them: it handed these to the window.
+			for (const name of ["printed", "title", "process", "notification"]) {
+				expect(plain(window.heard), name).toContain(MARKS[name as keyof typeof MARKS]);
+			}
 			const lines = home.lines();
+			expect(lines.flatMap((line) => (line.type === "ERROR" ? [line.channelId] : []))).toEqual([
+				channelId,
+				undefined,
+			]);
+			// What the hub itself says of the failed start: its words, and no field.
+			expect(lines.find(({ msg }) => msg === "channel-lifecycle: SPAWN_ERR received")).toEqual({
+				ts: expect.any(String),
+				lvl: "warn",
+				msg: "channel-lifecycle: SPAWN_ERR received",
+				...(kind === "remote" && { hostId }),
+			});
 			const types = new Set(lines.map(({ type }) => type));
 			expect([...types]).toEqual(
 				expect.arrayContaining([
@@ -885,6 +1064,7 @@ describe("the hub's detailed logging", () => {
 			for (let i = 0; i < 60 && end.agents.length < 2; i += 1) await advance(1_000);
 			const again = end.agents[1] as FakeAgent;
 			await until("the wish again", () => again.wishes().length > 0);
+			expect(again.wishes()[0]).toEqual({ level: "debug", remainingMs: expect.any(Number) });
 			const left = again.wishes()[0]?.remainingMs as number;
 			expect(left).toBeGreaterThan(22 * 3_600_000 - 90_000);
 			expect(left).toBeLessThanOrEqual(22 * 3_600_000);
@@ -896,12 +1076,36 @@ describe("the hub's detailed logging", () => {
 			await until("the wish", () => it.agent.wishes().at(-1)?.level === "debug");
 			await it.hub.stop();
 			it.end.options = { held: [] };
-			const next = await it.home.start();
-			await (await next.window()).spawn(it.hostId);
+			await it.home.start();
+			// Nobody asks it for a terminal: the hub finds it by itself.
+			await until("found", () => it.end.agents.at(-1) !== it.agent);
 			const again = it.end.agents.at(-1) as FakeAgent;
-			expect(again).not.toBe(it.agent);
 			await until("the wish again", () => again.wishes().length > 0);
 			expect(again.wishes()[0]).toEqual({ level: "debug", remainingMs: expect.any(Number) });
+		});
+
+		it("on for 24 hours: asked again every minute, with the time left", async () => {
+			setClock(ON_AT);
+			const { hub, agent, hostId } = await remote();
+			await hub.turn(hostId, true);
+			await until("the wish", () => agent.wishes().length === 2);
+			await advance(120_000);
+			await until("again, twice", () => agent.wishes().length >= 4);
+			const last = agent.wishes().at(-1);
+			expect(last?.level).toBe("debug");
+			expect(last?.remainingMs).toBeLessThan(86_400_000);
+			expect(last?.remainingMs).toBeGreaterThan(86_400_000 - 120_000);
+		});
+
+		it("an older local agent is sent nothing, and its row says so", async () => {
+			const { hub, agent, window, hostId } = await local({
+				capabilities: ["multiplex", "resize", "snapshot"],
+			});
+			await hub.turn("local", true);
+			await pause(200);
+			expect(agent.wishes()).toEqual([]);
+			expect(await hub.machine("local")).toMatchObject({ on: true, state: "older_agent" });
+			await expect(window.spawn(hostId)).resolves.toEqual(expect.any(String));
 		});
 
 		it("turned off while away: the row says nothing, and the agent is sent off", async () => {
@@ -931,9 +1135,12 @@ describe("the hub's detailed logging", () => {
 			await until("off, at first", () => agent.wishes().length === 1);
 			agent.stream.pause();
 			// More than the system takes by itself, so that what follows waits.
-			for (let i = 0; i < 5; i += 1) window.send(key(channelId, "f".repeat(60_000)));
-			for (let i = 0; i < waiting - 6; i += 1) window.send(key(channelId, "k"));
-			window.send(key(channelId, "last"));
+			const texts = [
+				...Array.from({ length: 5 }, (_, i) => `${i}`.padEnd(60_000, "f")),
+				...Array.from({ length: Math.max(waiting - 6, 0) }, (_, i) => `k${i}`),
+				"last",
+			];
+			for (const text of texts) window.send(key(channelId, text));
 			window.send({ type: "PING" } as ProtocolMessage);
 			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
 			await hub.turn("local", true);
@@ -946,8 +1153,25 @@ describe("the hub's detailed logging", () => {
 			await until("the wish", () => agent.wishes().length === 2);
 			expect(agent.wishes()[1]).toEqual({ level: "debug", remainingMs: expect.any(Number) });
 			expect(agent.got.at(-1)?.type).toBe("LOG_DETAIL");
-			expect(agent.got.filter(({ type }) => type === "INPUT")).toHaveLength(Math.max(waiting, 6));
-			expect(agent.got.at(-2)).toMatchObject({ type: "INPUT", channelId });
+			const taken = agent.got.flatMap((message) =>
+				message.type === "INPUT" ? [new TextDecoder().decode(message.data)] : [],
+			);
+			// Each one, unchanged and in order; compared short, for a readable failure.
+			const short = (list: string[]) => list.map((text) => `${text.slice(0, 6)} ${text.length}`);
+			expect(short(taken)).toEqual(short(texts));
+
+			// And off, the same, to an agent that records.
+			agent.stream.pause();
+			for (let i = 0; i < 6; i += 1) window.send(key(channelId, "f".repeat(60_000)));
+			const pongs = () => window.heard.filter(({ type }) => type === "PONG").length;
+			window.send({ type: "PING" } as ProtocolMessage);
+			await until("all taken again", () => pongs() === 2);
+			await hub.turn("local", false);
+			await pause(300);
+			expect(agent.wishes()).toHaveLength(2);
+			agent.stream.resume();
+			await until("off", () => agent.wishes().length === 3);
+			expect(agent.wishes()[2]).toEqual({ level: "off" });
 		});
 
 		it("on then off while keys wait: off alone is sent", async () => {

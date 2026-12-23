@@ -544,7 +544,9 @@ function setTomlKey(toml: string, section: string, key: string, value: unknown):
 	const snakeSection = section.split(".").map(camelToSnake).join(".");
 	const path = `${snakeSection}.${camelToSnake(key)}`;
 	// null = remove key (pass undefined to toml-edit)
-	return edit(toml, path, value === null ? undefined : value);
+	const edited = edit(toml, path, value === null ? undefined : value);
+	// The editor ends every line with LF.
+	return toml.includes("\r\n") ? edited.replace(/\r?\n/g, "\r\n") : edited;
 }
 
 // ─── Appearance config extraction ────────────────────────────────────────────

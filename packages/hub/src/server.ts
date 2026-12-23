@@ -55,7 +55,7 @@ import {
 import { DownloadTickets } from "./files/download-tickets.js";
 import { HostFilesService } from "./files/host-files-service.js";
 import { startFolderSettings } from "./files/start-folder.js";
-import { programName } from "./logging/detail-values.js";
+import { programName, programs, word } from "./logging/detail-values.js";
 import type { HubLogger } from "./logging/hub-logger.js";
 import type { LoggerRegistry } from "./logging/index.js";
 import {
@@ -535,12 +535,20 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 							},
 							"auto-detected and created launch profiles for available shells",
 						);
+						activeSessionManager.logDetail?.note(null, "info", word("launch profiles created"), {
+							shells: programs(result.profiles.map((p) => p.shell)),
+						});
 					}
 				})
 				// The probes now outlast the moment they were started in: a hub
 				// stopped meanwhile has closed the database they write to.
 				.catch((err: unknown) => {
 					server.log.warn({ err }, "shell discovery did not complete");
+					activeSessionManager.logDetail?.note(
+						null,
+						"warn",
+						word("shell discovery did not complete"),
+					);
 				});
 		}
 

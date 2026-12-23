@@ -44,7 +44,7 @@ import {
 import { AskAgainError } from "./ask-again.js";
 import { AuthCancelledError } from "./auth-cancelled.js";
 import { connectTimeoutMsFor } from "./connect-timeout.js";
-import { AgentDeploymentFailed, failureCategory } from "./connection-failure.js";
+import { AgentDeploymentFailed, failureCategory, timedOut } from "./connection-failure.js";
 import { HelloSeeker } from "./hello-seeker.js";
 import { openJumpRoute } from "./jump-connection.js";
 import {
@@ -1177,6 +1177,7 @@ export class SshAgent extends AgentConnection {
 						// The hub is ending it: whatever goes wrong on the way out is not
 						// a loss.
 						if (this.closedByHub) return;
+						this.detail?.failed(failureCategory(err, "network"));
 						// The close that follows is what ends the session and reconnects
 						// the host; only here is it known why, so it is said here, once.
 						console.error(
@@ -1336,7 +1337,7 @@ export class SshAgent extends AgentConnection {
 							helloTimeout = setTimeout(() => {
 								// Still a bound on reaching the agent at all, well past the
 								// daemon's own deadline so that its diagnosis comes first.
-								const error = new Error("The remote agent could not be reached");
+								const error = timedOut(new Error("The remote agent could not be reached"));
 								if (this.interruptRelayStaging !== undefined) {
 									// Stop the upload without closing the connection its cleanup needs.
 									this.interruptRelayStaging(error);
@@ -1351,7 +1352,7 @@ export class SshAgent extends AgentConnection {
 							clearTimeout(helloTimeout);
 							helloTimeout = setTimeout(() => {
 								this.cleanup();
-								rejectOnce(beforeHello("Agent HELLO timeout"));
+								rejectOnce(timedOut(beforeHello("Agent HELLO timeout")));
 							}, helloTimeoutMs);
 						};
 

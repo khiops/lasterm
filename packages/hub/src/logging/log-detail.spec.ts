@@ -1,4 +1,4 @@
-import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import type { Host, ProtocolMessage } from "@lasterm/shared";
@@ -138,12 +138,21 @@ describe("a line belongs to its machine", () => {
 	}
 
 	it("a remote host's alone while it alone is on, from started to adopted", async () => {
+		// The first host to connect gets its agent now.
+		vi.mocked(deployAgentIfNeeded).mockResolvedValueOnce({
+			deployed: true,
+			remoteMatchesHubVersionCache: true,
+			remotePath: "lasterm-agent",
+			os: "linux",
+			arch: "x64",
+		} as never);
 		const { boxHost, ids, lines } = await three("box");
 
 		expect(lines.filter(({ hostId }) => hostId !== boxHost.id)).toEqual([]);
 		expect(lines.flatMap(({ msg, step }) => (msg === "connection step" ? [step] : []))).toEqual([
 			"started",
 			"ssh_ready",
+			"agent_deployed",
 			"agent_started",
 			"hello",
 			"adopted",
@@ -198,7 +207,7 @@ describe("a line belongs to its machine", () => {
 			step: "failed",
 			category: "authentication",
 		});
-		expect(home.lines().map(({ step }) => step)).toEqual([undefined, "started", "failed"]);
+		expect(home.lines().flatMap(({ step }) => (step ? [step] : []))).toEqual(["started", "failed"]);
 		expect(home.text()).not.toContain("methods failed");
 	});
 
@@ -210,8 +219,9 @@ describe("a line belongs to its machine", () => {
 		expect((await hub.request("PUT", `/api/hosts/${host.id}`, way)).statusCode).toBe(200);
 		await hub.turn(host.id, true);
 		await hub.request("POST", `/api/hosts/${host.id}/connect`);
-		await until("the failure", () => home.lines().length === 3);
-		expect(home.lines().slice(1)).toEqual([
+		const steps = () => home.lines().filter(({ step }) => step !== undefined);
+		await until("the failure", () => steps().length === 2);
+		expect(steps()).toEqual([
 			expect.objectContaining({ hostId: host.id, step: "started" }),
 			expect.objectContaining({ hostId: host.id, step: "failed", category: "jump_host" }),
 		]);
@@ -255,6 +265,10 @@ describe("when it ends (A9)", () => {
 		await first.stop();
 		vi.setSystemTime("2026-12-24T09:00:00.000Z");
 		const second = await home.start();
+		// Before anybody asks.
+		expect(rows(home)).toEqual([
+			{ machine_id: "local", ends_at: null, ended_at: Date.parse(ENDS_AT), excepted: 0 },
+		]);
 		expect(await second.machine("local")).toMatchObject({
 			on: false,
 			state: "ended",
@@ -352,6 +366,19 @@ describe("when it ends (A9)", () => {
 		]);
 	});
 
+	it("on everywhere gives every machine one end, whatever the time it takes", async () => {
+		const hub = await homeWith().start();
+		for (const label of ["a", "b", "c", "d"]) await hub.addHost(label);
+		let now = Date.parse(ON_AT);
+		vi.spyOn(Date, "now").mockImplementation(() => {
+			now += 20_000;
+			return now;
+		});
+		const { machines } = await hub.turn(null, true);
+		expect(machines).toHaveLength(5);
+		expect(new Set(machines.map(({ date }) => date)).size).toBe(1);
+	});
+
 	it("everywhere off turns every machine off", async () => {
 		const hub = await homeWith().start();
 		await hub.addHost("box");
@@ -388,6 +415,7 @@ describe("a host that is deleted, converted or duplicated (A9g)", () => {
 		expect((await hub.request("DELETE", `/api/hosts/${host.id}`)).statusCode).toBe(204);
 
 		expect(rows(home)).toEqual([]);
+		await until("its connection closed", () => agent.closed);
 		expect((await hub.state()).machines.map(({ id }) => id)).toEqual(["local"]);
 		expect(await wishesAfter(hub, agent, 2)).toEqual([]);
 	});
@@ -491,26 +519,35 @@ describe("a state that cannot be stored (A9h)", () => {
 
 		await hub.turn(null, true);
 		await until("the wish", () => agent.wishes().length === 2);
+		const stored = rows(home);
 		failStoring(home, "(SELECT count(*) FROM log_detail_machines WHERE ends_at IS NULL) = 1");
 		expect((await hub.request("PUT", "/api/logging", { on: false })).statusCode).toBe(500);
 		expect((await hub.state()).machines.map(({ on }) => on)).toEqual([true, true]);
+		expect(rows(home)).toEqual(stored);
 		await settle();
 		expect(agent.wishes()).toHaveLength(2);
 	});
 
 	it("an end: off all the same, and stored once it can be", async () => {
 		setClock(ON_AT);
-		const home = homeWith();
-		const hub = await home.start();
-		await hub.turn("local", true);
+		const { home, hub, host, agent } = await connected();
+		const window = await hub.window();
+		const channelId = await window.spawn(host.id);
+		await hub.turn(host.id, true);
+		await until("the wish", () => agent.wishes().length === 2);
+		const before = (await hub.lines()).length;
 		const heal = failStoring(home);
 		vi.setSystemTime("2026-12-24T05:00:00.000Z");
-		expect(await hub.machine("local")).toMatchObject({ on: false, state: "ended", date: ENDS_AT });
+		agent.output(channelId, "after its end");
+		await until("the output", () => window.heard.some(({ type }) => type === "OUTPUT"));
+		await until("off", () => agent.wishes().at(-1)?.level === "off");
+		expect(home.lines()).toHaveLength(before);
+		expect(await hub.machine(host.id)).toMatchObject({ on: false, state: "ended", date: ENDS_AT });
 		expect(rows(home)).toEqual([expect.objectContaining({ ends_at: Date.parse(ENDS_AT) })]);
 		heal();
 		await advance(60_000);
 		expect(rows(home)).toEqual([
-			{ machine_id: "local", ends_at: null, ended_at: Date.parse(ENDS_AT), excepted: 0 },
+			{ machine_id: host.id, ends_at: null, ended_at: Date.parse(ENDS_AT), excepted: 0 },
 		]);
 	});
 
@@ -543,7 +580,7 @@ describe("config.toml asks for detail (A11)", () => {
 
 	it("every machine is on without end, a duplicated host too, and its agent is asked again every minute", async () => {
 		setClock(ON_AT);
-		const { hub, host, agent } = await connected(byHand("trace"));
+		const { home, hub, host, agent } = await connected(byHand("trace"));
 		await until("the wish", () => agent.wishes().length === 1);
 		expect(agent.wishes()).toEqual([{ level: "trace", remainingMs: 86_400_000 }]);
 		await advance(60_000);
@@ -551,6 +588,16 @@ describe("config.toml asks for detail (A11)", () => {
 		expect(agent.wishes().at(-1)).toEqual({ level: "trace", remainingMs: 86_400_000 });
 
 		await hub.turn(host.id, false);
+		const window = await hub.window();
+		const ofIt = () => home.lines().filter(({ hostId }) => hostId === host.id);
+		await until("off", () => agent.wishes().at(-1)?.level === "off");
+		await settle();
+		const before = ofIt().length;
+		expect(before).toBeGreaterThan(0);
+		agent.output(await window.spawn(host.id), "not recorded");
+		await until("the output", () => window.heard.some(({ type }) => type === "OUTPUT"));
+		await settle();
+		expect(ofIt()).toHaveLength(before);
 		const copy = (await hub.request("POST", `/api/hosts/${host.id}/duplicate`)).json().id;
 		const { byHand: level, machines } = await hub.state();
 		expect(level).toBe("trace");
@@ -589,6 +636,9 @@ describe("config.toml asks for detail (A11)", () => {
 		await before.turn(null, true);
 		await before.stop();
 		vi.setSystemTime("2026-12-24T09:00:00.000Z");
+		const ended = await home.start();
+		expect((await ended.state()).machines.map(({ state }) => state)).toEqual(["ended", "ended"]);
+		await ended.stop();
 		writeFileSync(home.configFile, byHand("trace"));
 		const hub = await home.start();
 		if (exceptions) {
@@ -607,6 +657,16 @@ describe("config.toml asks for detail (A11)", () => {
 		writeFileSync(home.configFile, byHand("trace"));
 		const again = await home.start();
 		expect((await again.state()).machines.map(({ on }) => on)).toEqual([true, true]);
+	});
+
+	it("a file with Windows line ends keeps them", async () => {
+		const windows = (text: string) => text.replaceAll("\n", "\r\n");
+		// Without a comment: with these line ends, the TOML reader refuses one.
+		const home = homeWith(windows('[logging]\nlevel = "trace"\nformat = "jsonl"\n'));
+		const hub = await home.start();
+		expect((await hub.state()).byHand).toBe("trace");
+		expect((await hub.turn(null, false)).byHand).toBe(null);
+		expect(home.config()).toBe(windows('[logging]\nlevel = "info"\nformat = "jsonl"\n'));
 	});
 
 	it("keeps each machine's own end and exception under it", async () => {
@@ -681,6 +741,7 @@ describe("config.toml asks for detail (A11)", () => {
 				rmSync(home.configFile);
 				mkdirSync(home.configFile);
 			});
+			expect(statSync(home.configFile).isDirectory()).toBe(true);
 		});
 
 		it("invalid TOML, saying where and never what", async () => {
@@ -728,6 +789,7 @@ describe("config.toml asks for detail (A11)", () => {
 			mkdirSync(file);
 			expect((await hub.request("PUT", "/api/logging", { on: false })).statusCode).toBe(500);
 			expect(await hub.state()).toEqual(before);
+			expect(statSync(file).isDirectory()).toBe(true);
 			expect(home.config()).toBe("");
 		});
 
@@ -741,30 +803,47 @@ describe("config.toml asks for detail (A11)", () => {
 				() => ++readings === 2,
 				() => writeFileSync(home.configFile, byHand("warn")),
 			);
-			expect((await hub.turn(null, false)).byHand).toBe(null);
-			expect(readings).toBe(2);
+			const { byHand: level, machines } = await hub.turn(null, false);
+			expect(level).toBe(null);
+			expect(machines.map(({ on }) => on)).toEqual([false]);
+			// It was saved in between, and not before the first reading.
+			expect(readings).toBeGreaterThanOrEqual(2);
 			expect(home.config()).toBe(byHand("warn"));
 		});
 
-		it("an error when the release's becomes invalid once the dev file was written", async () => {
-			const home = homeWith("");
-			const file = release(home, byHand("trace"));
-			const hub = await home.start();
-			const before = await hub.state();
-			beforeReading(
-				file,
-				() => home.config() !== "",
-				() => writeFileSync(file, "= broken"),
-			);
-			const answer = await hub.request("PUT", "/api/logging", { on: false });
-			expect(answer.statusCode).toBe(500);
-			expect(answer.json().error.message).toContain(`${file} is unavailable: TOML syntax error`);
-			expect(await hub.state()).toEqual(before);
-			writeFileSync(file, byHand("trace"));
-			expect((await hub.turn(null, false)).byHand).toBe(null);
-			expect(home.config()).toBe('[logging]\nlevel = "info"\n');
-			expect(readFileSync(file, "utf8")).toBe(byHand("trace"));
-		});
+		it.each([
+			["invalid", (file: string) => writeFileSync(file, "= broken"), "TOML syntax error"],
+			[
+				"not readable",
+				(file: string) => {
+					rmSync(file);
+					mkdirSync(file);
+				},
+				"",
+			],
+		])(
+			"an error when the release's becomes %s once the dev file was written",
+			async (_what, spoil, why) => {
+				const home = homeWith("");
+				const file = release(home, byHand("trace"));
+				const hub = await home.start();
+				const before = await hub.state();
+				beforeReading(
+					file,
+					() => home.config() !== "",
+					() => spoil(file),
+				);
+				const answer = await hub.request("PUT", "/api/logging", { on: false });
+				expect(answer.statusCode).toBe(500);
+				expect(answer.json().error.message).toContain(`${file} is unavailable: ${why}`);
+				expect(await hub.state()).toEqual(before);
+				rmSync(file, { recursive: true });
+				writeFileSync(file, byHand("trace"));
+				expect((await hub.turn(null, false)).byHand).toBe(null);
+				expect(home.config()).toBe('[logging]\nlevel = "info"\n');
+				expect(readFileSync(file, "utf8")).toBe(byHand("trace"));
+			},
+		);
 	});
 
 	it.each(["warn", "loud"])(
@@ -843,25 +922,29 @@ describe("config.toml asks for detail (A11)", () => {
 		expect(home.config()).toBe(`${quiet}# edited since\n`);
 	});
 
-	it("asking for it again after a failure: the file says info once more", async () => {
+	it("a file that asks for it again once it was written: an error, then the file says info", async () => {
 		const home = homeWith(byHand("trace"));
 		const hub = await home.start();
-		await hub.turn("local", false);
-		const heal = failStoring(home);
+		const before = await hub.state();
+		beforeReading(
+			home.configFile,
+			() => home.config() === quiet,
+			() => writeFileSync(home.configFile, byHand("trace")),
+		);
 		expect((await hub.request("PUT", "/api/logging", { on: false })).statusCode).toBe(500);
-		writeFileSync(home.configFile, byHand("trace"));
-		heal();
+		expect(await hub.state()).toEqual(before);
+		expect(home.config()).toBe(byHand("trace"));
 		expect((await hub.turn(null, false)).byHand).toBe(null);
 		expect(home.config()).toBe(quiet);
 	});
 
-	it("stopped after the file was written: the next start follows the file", async () => {
+	it("gone after the file was written: the next start follows the file", async () => {
 		const home = homeWith(byHand("trace"));
 		const hub = await home.start();
 		await hub.turn("local", false);
 		const heal = failStoring(home);
 		await hub.request("PUT", "/api/logging", { on: false });
-		await hub.stop();
+		// As one that was killed, it closes nothing before the next one starts.
 		heal();
 		const next = await home.start();
 		expect(await next.state()).toMatchObject({ byHand: null, machines: [{ on: false }] });
@@ -1036,10 +1119,13 @@ describe("refuses", () => {
 		["no JSON", "{on"],
 		["no body", undefined],
 	])("%s on both PUT routes", async (_what, payload) => {
-		const hub = await homeWith().start();
+		const home = homeWith();
+		const hub = await home.start();
+		const box = await hub.addHost("box");
 		await hub.turn("local", true);
 		const before = await hub.state();
-		for (const url of ["/api/logging", "/api/logging/machines/local"]) {
+		const stored = rows(home);
+		for (const url of ["/api/logging", `/api/logging/machines/${box.id}`]) {
 			const answer = await hub.server.inject({
 				method: "PUT",
 				url,
@@ -1053,6 +1139,7 @@ describe("refuses", () => {
 			expect(answer.json().error.code).toBe("VALIDATION_ERROR");
 		}
 		expect(await hub.state()).toEqual(before);
+		expect(rows(home)).toEqual(stored);
 	});
 
 	it("an unknown machine, and the id of a local host's entry", async () => {
@@ -1064,5 +1151,6 @@ describe("refuses", () => {
 			expect(answer.json().error.code).toBe("NOT_FOUND");
 		}
 		expect((await hub.state()).machines.map(({ on }) => on)).toEqual([false]);
+		expect(rows(home)).toEqual([]);
 	});
 });

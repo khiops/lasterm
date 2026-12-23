@@ -1,5 +1,6 @@
 import type { ProtocolMessage, RecordingStateMessage, SnapshotData } from "@lasterm/shared";
 import { generateId, RECORDING_MAX_BYTES, recordingFileName } from "@lasterm/shared";
+import { type Admitted, word } from "../logging/detail-values.js";
 import type { RecordingEndReason, RecordingRow, RecordingsDAL } from "../storage/recordings.js";
 
 /** A block is written once this much output is buffered, or a second after the first event. */
@@ -101,7 +102,14 @@ export interface RecorderDeps {
 	/** Per-recording export limit; RECORDING_MAX_BYTES unless a test sets it. */
 	recordingMaxBytes?: number;
 	broadcast(msg: RecordingStateMessage): void;
-	log(level: "info" | "warn" | "debug", msg: string, fields?: Record<string, unknown>): void;
+	/** `detail` is what detailed logging says of it (#1339). */
+	log(
+		level: "info" | "warn",
+		msg: string,
+		detail: Admitted,
+		channelId?: string,
+		fields?: Record<string, unknown>,
+	): void;
 	/** Send the agent `ATTACH {channelId, requestId}`; false when no agent is connected. */
 	sendAttach(hostId: string, channelId: string, requestId: string): boolean;
 	/** Whether the host's connected agent reported the hub's own version. */
@@ -219,7 +227,13 @@ export class SessionRecorder {
 		try {
 			const ended = this.deps.dal.endAllOpen("crashed", this.deps.wallNow().toISOString());
 			if (ended > 0)
-				this.deps.log("info", "recorder: recordings left open ended", { count: ended });
+				this.deps.log(
+					"info",
+					"recorder: recordings left open ended",
+					word("recordings left open ended"),
+					undefined,
+					{ count: ended },
+				);
 		} catch (err) {
 			this.logFailure("end-crashed", "*", err);
 		}
@@ -301,6 +315,8 @@ export class SessionRecorder {
 			this.deps.log(
 				"info",
 				`[lasterm-recording] not started for channel ${input.channelId}: storage cap reached`,
+				word("recording not started: storage cap reached"),
+				input.channelId,
 			);
 			this.deps.broadcast({
 				type: "RECORDING_STATE",
@@ -657,6 +673,8 @@ export class SessionRecorder {
 			this.deps.log(
 				"warn",
 				`[lasterm-recording] write failed (${typeof code === "string" ? code : "no code"}), dropped ${dropped} bytes for recording ${active.id}`,
+				word("recording not written"),
+				active.channelId,
 			);
 			try {
 				this.deps.dal.setUnmarkedLost(active.id, active.lost);
@@ -905,6 +923,8 @@ export class SessionRecorder {
 		this.deps.log(
 			"warn",
 			`[lasterm-recording] ${operation} failed (${typeof code === "string" ? code : "no code"}) for channel ${channelId}`,
+			word("recording operation failed"),
+			channelId === "*" ? undefined : channelId,
 		);
 	}
 }

@@ -79,7 +79,8 @@ const UNKNOWN: readonly [Admitted, Shown] = [word("other"), "listed"];
 /**
  * Whether a message says that something is typed: no log may have a line for
  * each (SECURITY.md § 7.2). An agent answers each INPUT to a terminal that is
- * gone, or whose queue is full, with an ERROR naming that terminal.
+ * gone, or whose queue is full, with an ERROR naming that terminal; one with a
+ * request id answers a request.
  */
 export function tellsOfTyping(message: ProtocolMessage): boolean {
 	return TYPES.get(message.type)?.[1] === "typing" || isRefusal(message);
@@ -87,9 +88,10 @@ export function tellsOfTyping(message: ProtocolMessage): boolean {
 
 function isRefusal(message: ProtocolMessage): boolean {
 	if (message.type !== "ERROR") return false;
-	const { code: refusal, channelId } = message as ErrorMessage;
+	const { code: refusal, channelId, requestId } = message as ErrorMessage;
 	return (
 		channelId !== undefined &&
+		requestId === undefined &&
 		(refusal === ErrorCode.INPUT_DROPPED || refusal === ErrorCode.CHANNEL_NOT_FOUND)
 	);
 }
@@ -261,6 +263,7 @@ export class DetailRecorder {
 export class ConnectionDetail {
 	private readonly counts = new Map<string, Count>();
 	private sawHello = false;
+	private adopted = false;
 	private over = false;
 
 	constructor(
@@ -271,6 +274,7 @@ export class ConnectionDetail {
 	) {}
 
 	step(step: ConnectionStep, fields: DetailFields = {}): void {
+		if (step === "adopted") this.adopted = true;
 		this.note("debug", word("connection step"), { step: word<ConnectionStep>(step), ...fields });
 	}
 
@@ -283,10 +287,17 @@ export class ConnectionDetail {
 		});
 	}
 
-	/** Its transport ended. Before HELLO, who opened it says how it failed. */
+	/**
+	 * Its transport ended. Before HELLO, who opened it says how it failed; and
+	 * until it is adopted, who waits for what its agent holds is heard first.
+	 */
 	closed(): void {
 		if (this.over || !this.sawHello) return;
-		this.end("info", { step: word<"closed">("closed") });
+		const end = () => {
+			if (!this.over) this.end("info", { step: word<"closed">("closed") });
+		};
+		if (this.adopted) end();
+		else setImmediate(end);
 	}
 
 	/** Messages started to be dropped, its queue being full. */

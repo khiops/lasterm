@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type { LogConfig } from "@lasterm/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
-import { DETAIL_FOLDER_BYTES, DetailFiles, type DetailFilesOptions } from "./detail-files.js";
+import { DetailFiles, type DetailFilesOptions } from "./detail-files.js";
 import { HubLogger } from "./hub-logger.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -236,9 +236,16 @@ describe("detail stays within its bound", () => {
 		made.push(files);
 		return files;
 	};
-	/** With the bounds that ship. */
-	const shipped = (): DetailFiles =>
-		filesOf({ folderBytes: DETAIL_FOLDER_BYTES, fileBytes: 1_000_000 });
+	/** Made as the hub makes it, with the bounds that ship. */
+	const shipped = (): DetailFiles => {
+		const files = new DetailFiles(dir, {
+			onLoss: () => {
+				losses += 1;
+			},
+		});
+		made.push(files);
+		return files;
+	};
 	/** One line at a time, so that each goes to the disk by itself. */
 	async function write(files: DetailFiles, lines: readonly string[]): Promise<void> {
 		for (const line of lines) {
@@ -298,6 +305,16 @@ describe("detail stays within its bound", () => {
 		const link = path.join(dir, "hub-detail.20200101T000000000Z.1.1.jsonl");
 		// A junction needs no right on Windows.
 		fs.symlinkSync(os.tmpdir(), link, "junction");
+		const elsewhere = path.join(dir, "elsewhere.txt");
+		fs.writeFileSync(elsewhere, "e".repeat(5_000));
+		const fileLink = path.join(dir, "hub-detail.20200101T000000001Z.1.1.jsonl");
+		try {
+			fs.symlinkSync(elsewhere, fileLink, "file");
+		} catch (error) {
+			// Windows gives that right to developers only.
+			if (process.platform !== "win32") throw error;
+			fs.symlinkSync(os.tmpdir(), fileLink, "junction");
+		}
 		const witness = path.join(dir, "hub-detail.20200102T000000000Z.1.1.jsonl");
 		fs.writeFileSync(witness, "z".repeat(900));
 
@@ -305,6 +322,7 @@ describe("detail stays within its bound", () => {
 
 		for (const name of kept) expect(fs.statSync(path.join(dir, name)).size).toBe(5_000);
 		expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(fs.lstatSync(fileLink).isSymbolicLink()).toBe(true);
 		expect(fs.existsSync(witness)).toBe(false);
 		expect(text().length).toBeGreaterThan(500);
 	});
@@ -354,6 +372,25 @@ describe("detail stays within its bound", () => {
 		await files.flush(5_000);
 		await write(files, numbered(20, 22));
 		expect(losses).toBe(2);
+	});
+
+	it("says a loss when the disk has not answered for 5 seconds, with nothing more to write", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fs.writeFileSync(path.join(dir, "hub-detail.20200101T000000000Z.1.1.jsonl"), "z".repeat(900));
+		let answer: (() => void) | undefined;
+		const files = filesOf({
+			remove: () =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		});
+		files.write("one line");
+		while (answer === undefined) await new Promise((resolve) => setImmediate(resolve));
+		vi.advanceTimersByTime(4_000);
+		expect(losses).toBe(0);
+		vi.advanceTimersByTime(2_000);
+		expect(losses).toBe(1);
+		answer();
 	});
 
 	it("starts another file when the current one was deleted under it", async () => {

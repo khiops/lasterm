@@ -835,7 +835,12 @@ describe("a shipped hub records detail (#1339)", () => {
 					.map((line) => JSON.parse(line) as Record<string, unknown>)
 			: [];
 
-	async function run(config: string, options: { logging?: boolean }) {
+	const TOKEN = "a".repeat(64);
+	async function run(
+		config: string,
+		options: { logging?: boolean },
+		act: (server: FastifyInstance) => Promise<unknown> = async () => {},
+	) {
 		const dbs = openTestDatabases();
 		const stateDir = makeTempDir("lasterm-shipped-");
 		writeFileSync(join(stateDir, "config.toml"), config);
@@ -853,7 +858,7 @@ describe("a shipped hub records detail (#1339)", () => {
 					getStateDir: () => stateDir,
 					getConfigDir: () => stateDir,
 					acquireHubLock: () => null as never,
-					initAuth: () => randomBytes(32).toString("hex"),
+					initAuth: () => TOKEN,
 					createOwnerToken: () => "owner-token",
 					resolveHubTlsIdentity: () => TEST_TLS_IDENTITY,
 					openDatabases: () => dbs,
@@ -875,6 +880,7 @@ describe("a shipped hub records detail (#1339)", () => {
 					deleteRuntime: () => false,
 				},
 			);
+			await act(server as FastifyInstance);
 			await server?.close();
 			const logs = join(stateDir, "logs");
 			return {
@@ -895,6 +901,21 @@ describe("a shipped hub records detail (#1339)", () => {
 		const { usual, detail } = await run(level("trace"), {});
 		expect(detail).toEqual(["detailed logging on"]);
 		expect(usual).toEqual(["info security: hub start"]);
+	});
+
+	it("turned on by its switch: the same", async () => {
+		const { usual, detail } = await run(level("info"), {}, async (server) => {
+			const answer = await server.inject({
+				method: "PUT",
+				url: "/api/logging",
+				headers: { authorization: `Bearer ${TOKEN}` },
+				payload: { on: true },
+			});
+			expect(answer.statusCode).toBe(200);
+		});
+		expect(detail).toEqual(["detailed logging on"]);
+		expect(usual).toContain("info security: hub start");
+		expect(usual.filter((line) => !line.startsWith("info security: "))).toEqual([]);
 	});
 
 	it("with its security events on stderr when `output` says so", async () => {

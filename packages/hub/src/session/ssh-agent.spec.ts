@@ -1357,7 +1357,10 @@ describe("SshAgent", () => {
 		agents.push(agent);
 
 		// SshAgent uses 5 s HELLO timeout — give 6 s for the test.
-		await expect(agent.start(fp)).rejects.toThrow("Agent HELLO timeout");
+		await expect(agent.start(fp)).rejects.toMatchObject({
+			message: expect.stringContaining("Agent HELLO timeout"),
+			code: "ETIMEDOUT",
+		});
 	}, 6_000);
 
 	// A PowerShell starts a Windows agent, after the account's profile when the

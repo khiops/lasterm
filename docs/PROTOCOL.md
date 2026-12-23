@@ -992,10 +992,11 @@ Turns the agent's detailed logging on or off while it runs, its terminals untouc
 then writes, and where, is in STORAGE.md § 12.2. Which machines are on, and until when, is in SPEC.md
 § 6.2.
 
-- **When the hub sends it.** Once it accepts a connection for use, after CHANNEL_STATE_END, `off`
-  included; at each change; and at least every minute while the machine is on, with the time left. It
-  waits until nothing else waits to leave on that connection, and then sends the state of that moment
-  alone. An agent that does not say `"log-detail"` is sent nothing.
+- **When the hub sends it.** Once it accepts a connection for use, `off` included, and for a daemon
+  after it asked what the daemon holds; at each change; and at least every minute while the machine is
+  on, with the time left. It waits until the connection has taken everything given to it before, and
+  then sends the state of that moment alone. An agent that does not say `"log-detail"` is sent
+  nothing.
 
 - **Values.** `remaining_ms` is a whole number from 1 to 86,400,000 (24 hours). Anything else, a
   field this message does not have included, gets `ERROR { code: "INVALID_MESSAGE" }` and changes

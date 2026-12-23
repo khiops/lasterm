@@ -198,13 +198,16 @@ export interface SshHost extends AgentEnd {
 	/** The commands the hub ran there. */
 	readonly commands: string[];
 	refusesSignIn: boolean;
-	/** Cut every connection, as a lost network does. */
+	/** End every connection, as a host that shuts down does. */
 	drop(): void;
+	/** Cut every connection without a word, as a lost network does. */
+	cut(): void;
 }
 
 /** An SSH server whose agent runs on stdio. */
 export async function sshHost(options: AgentOptions = {}): Promise<SshHost> {
 	const ends = new Set<{ end(): void }>();
+	const sockets = new Set<net.Socket>();
 	const host = {
 		agents: [] as FakeAgent[],
 		options,
@@ -213,6 +216,9 @@ export async function sshHost(options: AgentOptions = {}): Promise<SshHost> {
 		refusesSignIn: false,
 		drop: () => {
 			for (const connection of ends) connection.end();
+		},
+		cut: () => {
+			for (const socket of sockets) socket.resetAndDestroy();
 		},
 		close: async () => {},
 	};
@@ -235,6 +241,11 @@ export async function sshHost(options: AgentOptions = {}): Promise<SshHost> {
 				});
 			});
 		});
+	});
+	// Its own TCP server underneath, which ssh2 types as an emitter only.
+	(server as unknown as { _srv: net.Server })._srv.on("connection", (socket) => {
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
 	host.port = (server.address() as net.AddressInfo).port;

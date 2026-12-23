@@ -27,13 +27,14 @@ import type {
 } from "@lasterm/shared";
 import { DEFAULT_CHANNEL_NAME, ErrorCode, generateId, getSocketPath } from "@lasterm/shared";
 import { HUB_VERSION } from "../build-version.js";
-import { programName } from "../logging/detail-values.js";
+import { programs } from "../logging/detail-values.js";
 import { sameSshTarget } from "../ssh-route.js";
 import type { AgentConnection } from "./agent-connection.js";
 import { connectOrLaunch } from "./agent-launcher.js";
 import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
 import { failureCategory } from "./connection-failure.js";
 import { daemonAuthFrame } from "./daemon-auth.js";
+import { diagnose } from "./diagnose.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { assertQuitFence, captureQuitFence, type QuitFence } from "./quit-fence.js";
 import { hostKeepsDaemon } from "./remote-daemon.js";
@@ -152,7 +153,7 @@ export class AgentConnectionManager {
 
 		const error = new AgentVersionMismatchError(helloMsg.agentVersion, HUB_VERSION);
 		agent.detail?.failed("agent_version");
-		this.ctx.hubLogger?.log("warn", "agent-connection-manager: deployed agent version mismatch", {
+		diagnose(this.ctx, "warn", "agent-connection-manager: deployed agent version mismatch", {
 			hostId,
 			sessionId,
 			code: error.code,
@@ -186,7 +187,7 @@ export class AgentConnectionManager {
 			hostId,
 			agentVersion: helloMsg.agentVersion,
 			capabilities: helloMsg.capabilities,
-			availableShells: helloMsg.availableShells?.map(programName),
+			availableShells: programs(helloMsg.availableShells),
 		});
 		// After a deploy, a version that disagrees means the binary is not the
 		// one this hub meant to put there: stop. Not when the agent answering is
@@ -329,14 +330,10 @@ export class AgentConnectionManager {
 				// above — and the hub does not go and connect: reaching this host
 				// can need a password, and at startup there is nobody to ask.
 				// Selecting the host is what reconnects, and what adopts them.
-				this.ctx.hubLogger?.log(
-					"info",
-					"agent-connection-manager: leaving remote channels orphan",
-					{
-						hostId,
-						count: channels.length,
-					},
-				);
+				diagnose(this.ctx, "info", "agent-connection-manager: leaving remote channels orphan", {
+					hostId,
+					count: channels.length,
+				});
 			} else {
 				// SSH hosts on stdio: the agent was a child of the connection, and
 				// the connection is gone. The PTYs went with it — this is not the
@@ -582,11 +579,8 @@ export class AgentConnectionManager {
 				msg.channelId !== undefined
 			) {
 				// The windows showing that terminal say so in it: what was typed
-				// went nowhere. Once per gap, as the agent says it (#740, #767).
-				this.ctx.hubLogger?.log("debug", "agent-connection-manager: input dropped", {
-					hostId,
-					channelId: msg.channelId,
-				});
+				// went nowhere. Once per gap, as the agent says it (#740, #767). No
+				// log of its own: it would tell when something was typed (#1339).
 				this.broadcaster.broadcastToChannel(msg.channelId, {
 					type: "INPUT_DROPPED",
 					channelId: msg.channelId,
@@ -630,7 +624,7 @@ export class AgentConnectionManager {
 		}
 
 		agent.on("error", (err: Error) => {
-			this.ctx.hubLogger?.log("warn", "agent-connection-manager: agent error", {
+			diagnose(this.ctx, "warn", "agent-connection-manager: agent error", {
 				hostId,
 				message: err.message,
 			});
@@ -641,7 +635,7 @@ export class AgentConnectionManager {
 
 		agent.on("close", () => {
 			this.ctx.logDetail?.left(agent);
-			this.ctx.hubLogger?.log("info", "agent-connection-manager: agent closed", { hostId });
+			diagnose(this.ctx, "info", "agent-connection-manager: agent closed", { hostId });
 			// Current or replaced, the pastes it took end for their windows (#1014).
 			this.ctx.pastes?.agentGone(agent);
 			if (this.ctx.quitState === "QUITTING" && this.ctx.stoppingAgents.has(hostId)) return;
@@ -699,7 +693,7 @@ export class AgentConnectionManager {
 		try {
 			this.broadcaster.updateSessionStatus(hostId, sessionId, "disconnected");
 		} catch (err) {
-			this.ctx.hubLogger?.log("warn", "agent-connection-manager: disconnected status not written", {
+			diagnose(this.ctx, "warn", "agent-connection-manager: disconnected status not written", {
 				hostId,
 				code: (err as { code?: unknown } | null)?.code ?? "unknown",
 			});
@@ -866,7 +860,7 @@ export class AgentConnectionManager {
 			this.ctx.commits.adoptAgent(quitEpoch, hostId, agent);
 			this.ctx.logDetail?.adopted(hostId, agent);
 			this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
-			this.ctx.hubLogger?.log("info", "agent-connection-manager: agent active", { hostId });
+			diagnose(this.ctx, "info", "agent-connection-manager: agent active", { hostId });
 			// A daemon an older hub started, and that holds nothing of this hub's,
 			// is replaced with the agent beside this hub (#805). A start that is
 			// waiting for this agent waits for that too.
@@ -881,7 +875,7 @@ export class AgentConnectionManager {
 				}
 				agent.close();
 			}
-			this.ctx.hubLogger?.log("warn", "agent-connection-manager: daemon attach failed", {
+			diagnose(this.ctx, "warn", "agent-connection-manager: daemon attach failed", {
 				hostId,
 				message: err instanceof Error ? err.message : String(err),
 			});

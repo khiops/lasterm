@@ -109,7 +109,7 @@ dependencies = [
 [[package]]
 name = "async-xpty"
 version = "1.0.0"
-source = "git+https://github.com/khiops/async-xpty?rev=3781e010f0eb41b670cce61691796d5565ac88f6#3781e010f0eb41b670cce61691796d5565ac88f6"
+source = "git+https://github.com/khiops/async-xpty?rev=4e0b50398bf2c07a6c9a442ee4ebb2cbcb6dadf0#4e0b50398bf2c07a6c9a442ee4ebb2cbcb6dadf0"
 dependencies = [
  "libc",
  "nix",

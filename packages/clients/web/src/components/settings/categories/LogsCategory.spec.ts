@@ -372,6 +372,31 @@ describe("Settings › Logs: following the hub", () => {
 		).toEqual(["On for 2 of 2 machines", pc, "raspberrypi"]);
 	});
 
+	it("shows a host that connects, one that leaves and one made local", async () => {
+		const date = END.toISOString();
+		const on = { on: true, date };
+		const away = { ...on, state: "not_connected", agent_connected: false };
+		hub.machines.push(machine("h1", away));
+		await mount([host("h1", "raspberrypi")]);
+		const shown = () => [stateOf("h1"), words(file("h1")?.querySelector(".note"))];
+		const waiting = "Not connected: starts when it connects. Ends Dec 23, 04:12 AM.";
+		expect(shown()).toEqual([waiting, "Not connected."]);
+		hub.machines[1] = machine("h1", { ...on, state: "until", logs_dir: "/home/pi/logs" });
+		useLoggingStore().changed();
+		await flush();
+		expect(shown()).toEqual(["On until Dec 23, 04:12 AM", "/home/pi/logs"]);
+		hub.machines[1] = machine("h1", away);
+		useLoggingStore().changed();
+		await flush();
+		expect(shown()).toEqual([waiting, "Not connected."]);
+		expect(count()).toBe("On for 1 of 2 machines");
+		hub.machines.pop();
+		useHostsStore().hosts = [host("h1", "raspberrypi", "local")];
+		useLoggingStore().changed();
+		await flush();
+		expect([row("h1"), file("h1"), count()]).toEqual([null, null, "Off"]);
+	});
+
 	it("ends on the latest state, whatever order the answers come in", async () => {
 		await mount();
 		const answers: ((response: Response) => void)[] = [];

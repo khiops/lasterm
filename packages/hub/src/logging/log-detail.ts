@@ -177,6 +177,7 @@ export class LogDetail {
 
 	private apply(machines: readonly string[], on: boolean): void {
 		const changing = machines.filter((machine) => !on || !this.isOn(machine));
+		if (changing.length === 0) return;
 		const wereOn = changing.filter((machine) => this.isOn(machine));
 		const rows = changing.map((machine) => this.switched(machine, on));
 		this.options.dal.save(rows);
@@ -256,6 +257,7 @@ export class LogDetail {
 		if (Date.now() < row.endsAt) return true;
 		this.rows.set(machine, { ...row, endsAt: null, endedAt: row.endsAt });
 		this.unstored.add(machine);
+		this.store();
 		this.ended([machine]);
 		this.tell([machine]);
 		this.announce();
@@ -281,6 +283,11 @@ export class LogDetail {
 				}
 			}
 		}
+		this.store();
+	}
+
+	/** Store what was found and is not kept yet: a hub that dies must not forget an end. */
+	private store(): void {
 		if (this.unstored.size === 0) return;
 		try {
 			this.options.dal.save([...this.unstored].map((machine) => this.row(machine)));

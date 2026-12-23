@@ -126,7 +126,8 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 			statSync(candidate);
 		} catch (error) {
 			if (isAbsent(error)) continue;
-			if (strict) throw new Error(`Shared config cannot be read: ${describeConfigError(error)}`);
+			if (strict)
+				throw new Error(`Shared config ${candidate} cannot be read: ${describeConfigError(error)}`);
 			warnOnce(
 				"shared",
 				`the shared config ${candidate} cannot be read, ignored: ${describeConfigError(error)}`,
@@ -142,7 +143,8 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 			const parsed = TOML.parse(strict ? normalizeShortcutToml(text) : text);
 			return withoutSharedSocketPath(parsed);
 		} catch (error) {
-			if (strict) throw new Error(`Shared config is unavailable: ${describeConfigError(error)}`);
+			if (strict)
+				throw new Error(`Shared config ${candidate} is unavailable: ${describeConfigError(error)}`);
 			warnOnce(
 				"shared",
 				`the shared config ${candidate} is not used: ${describeConfigError(error)}`,

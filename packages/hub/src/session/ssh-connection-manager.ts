@@ -678,6 +678,7 @@ export class SshConnectionManager {
 				);
 				if (route.kind === "refused") {
 					console.error(`[lasterm-ssh] cannot reconnect ${hostId}: ${route.message}`);
+					this.ctx.logDetail?.recorder.refused(hostId, "jump_host");
 					throw new Error(route.message);
 				}
 

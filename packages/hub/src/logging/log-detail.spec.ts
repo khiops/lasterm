@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import type { Host } from "@lasterm/shared";
+import type { Host, ProtocolMessage } from "@lasterm/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePlatformDirs } from "../platform-dirs.fixture.js";
 import { deployAgentIfNeeded } from "../session/agent-deployer.js";
@@ -200,6 +201,21 @@ describe("a line belongs to its machine", () => {
 		expect(home.lines().map(({ step }) => step)).toEqual([undefined, "started", "failed"]);
 		expect(home.text()).not.toContain("methods failed");
 	});
+
+	it("a host whose way through another is refused: started, then failed", async () => {
+		const home = homeWith();
+		const hub = await home.start();
+		const host = await hub.addHost("box");
+		const way = { ssh_proxy_host_id: home.localHostId };
+		expect((await hub.request("PUT", `/api/hosts/${host.id}`, way)).statusCode).toBe(200);
+		await hub.turn(host.id, true);
+		await hub.request("POST", `/api/hosts/${host.id}/connect`);
+		await until("the failure", () => home.lines().length === 3);
+		expect(home.lines().slice(1)).toEqual([
+			expect.objectContaining({ hostId: host.id, step: "started" }),
+			expect.objectContaining({ hostId: host.id, step: "failed", category: "jump_host" }),
+		]);
+	});
 });
 
 // ─── The end ──────────────────────────────────────────────────────────────────
@@ -315,6 +331,10 @@ describe("when it ends (A9)", () => {
 		vi.setSystemTime("2026-12-24T04:12:01.000Z");
 		agent.output(channelId, "x");
 		await until("the output", () => window.heard.some(({ type }) => type === "OUTPUT"));
+		// Kept at once: a hub that dies now does not start again with it on.
+		expect(rows(home)).toEqual([
+			expect.objectContaining({ ends_at: null, ended_at: Date.parse(ENDS_AT) }),
+		]);
 		vi.setSystemTime("2026-12-24T03:00:00.000Z");
 		expect((await hub.machine(host.id)).on).toBe(false);
 		expect(home.lines().length).toBe(before);
@@ -394,11 +414,16 @@ describe("a host that is deleted, converted or duplicated (A9g)", () => {
 		await settle();
 		const before = home.lines().length;
 
+		// One that is listed, and one that is counted until This computer is off.
+		agent.send({
+			type: "LOG",
+			channelId,
+			level: "info",
+			msg: "still here",
+		} as unknown as ProtocolMessage);
 		agent.output(channelId, "still here");
 		await until("its output", () => window.heard.some(({ type }) => type === "OUTPUT"));
-		vi.useFakeTimers({ toFake: ["setTimeout", "performance"] });
-		await advance(20_000);
-		vi.useRealTimers();
+		await hub.turn("local", false);
 		await settle();
 		expect(home.lines().slice(before)).toEqual([]);
 		expect(rows(home).map((row) => (row as { machine_id: string }).machine_id)).toEqual(["local"]);
@@ -492,6 +517,9 @@ describe("a state that cannot be stored (A9h)", () => {
 			on: true,
 			date: "2026-12-25T05:00:00.000Z",
 		});
+		expect(rows(home)).toEqual([
+			expect.objectContaining({ ends_at: Date.parse("2026-12-25T05:00:00.000Z") }),
+		]);
 	});
 });
 
@@ -689,6 +717,41 @@ describe("config.toml asks for detail (A11)", () => {
 			expect(await hub.state()).toEqual(before);
 			expect(home.config()).toBe("");
 		});
+
+		it("a level saved as warn between a first reading and the edit is kept", async () => {
+			const home = homeWith(byHand("trace"));
+			release(home, "");
+			const hub = await home.start();
+			let readings = 0;
+			beforeReading(
+				home.configFile,
+				() => ++readings === 2,
+				() => writeFileSync(home.configFile, byHand("warn")),
+			);
+			expect((await hub.turn(null, false)).byHand).toBe(null);
+			expect(readings).toBe(2);
+			expect(home.config()).toBe(byHand("warn"));
+		});
+
+		it("an error when the release's becomes invalid once the dev file was written", async () => {
+			const home = homeWith("");
+			const file = release(home, byHand("trace"));
+			const hub = await home.start();
+			const before = await hub.state();
+			beforeReading(
+				file,
+				() => home.config() !== "",
+				() => writeFileSync(file, "= broken"),
+			);
+			const answer = await hub.request("PUT", "/api/logging", { on: false });
+			expect(answer.statusCode).toBe(500);
+			expect(answer.json().error.message).toContain(`${file} is unavailable: TOML syntax error`);
+			expect(await hub.state()).toEqual(before);
+			writeFileSync(file, byHand("trace"));
+			expect((await hub.turn(null, false)).byHand).toBe(null);
+			expect(home.config()).toBe('[logging]\nlevel = "info"\n');
+			expect(readFileSync(file, "utf8")).toBe(byHand("trace"));
+		});
 	});
 
 	it.each(["warn", "loud"])(
@@ -699,6 +762,54 @@ describe("config.toml asks for detail (A11)", () => {
 			writeFileSync(home.configFile, byHand(level));
 			expect((await hub.turn(null, false)).byHand).toBe(null);
 			expect(home.config()).toBe(byHand(level));
+		},
+	);
+
+	/** Do something right before the hub reads this file, the first time `when` says so. */
+	function beforeReading(file: string, when: () => boolean, act: () => void): void {
+		const read = fs.readFileSync;
+		let armed = true;
+		fs.readFileSync = ((...args: Parameters<typeof read>) => {
+			if (armed && args[0] === file) {
+				armed = false;
+				if (when()) act();
+				else armed = true;
+			}
+			return read(...args);
+		}) as typeof read;
+		syncBuiltinESMExports();
+		cleanups.push(() => {
+			fs.readFileSync = read;
+			syncBuiltinESMExports();
+		});
+	}
+
+	it.each([
+		["invalid", (file: string) => writeFileSync(file, "= broken")],
+		[
+			"not readable",
+			(file: string) => {
+				rmSync(file);
+				mkdirSync(file);
+			},
+		],
+	])(
+		"the file %s once it was written: an error, and asking again completes it",
+		async (_what, spoil) => {
+			const home = homeWith(byHand("trace"));
+			const hub = await home.start();
+			const before = await hub.state();
+			beforeReading(
+				home.configFile,
+				() => home.config() === quiet,
+				() => spoil(home.configFile),
+			);
+			expect((await hub.request("PUT", "/api/logging", { on: false })).statusCode).toBe(500);
+			expect(await hub.state()).toEqual(before);
+			rmSync(home.configFile, { recursive: true });
+			writeFileSync(home.configFile, quiet);
+			expect((await hub.turn(null, false)).machines[0]?.on).toBe(false);
+			expect(home.config()).toBe(quiet);
 		},
 	);
 

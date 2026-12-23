@@ -471,12 +471,17 @@ describe("the hub's detailed logging", () => {
 			},
 		);
 
-		it("counts snapshots and resizes, a resize its queue dropped included", async () => {
+		it("counts snapshots and resizes, those its full queue dropped included", async () => {
 			const { home, hub, agent, window, hostId } = await local();
 			const channelId = await window.spawn(hostId);
 			await hub.turn("local", true);
+			vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 			agent.stream.pause();
-			for (let i = 0; i < 40; i += 1) {
+			// More than a pipe or a socket takes by itself, then a queue's worth and 40.
+			for (let i = 0; i < 32; i += 1) {
+				window.send({ type: "INPUT", channelId, data: new Uint8Array(60_000) } as ProtocolMessage);
+			}
+			for (let i = 0; i < 1_040; i += 1) {
 				window.send({ type: "RESIZE", channelId, cols: 80 + (i % 2), rows: 24 } as ProtocolMessage);
 			}
 			for (let i = 0; i < 3; i += 1) {
@@ -487,13 +492,20 @@ describe("the hub's detailed logging", () => {
 					lastSeq: 0,
 				} as ProtocolMessage);
 			}
+			window.send({ type: "PING" } as ProtocolMessage);
+			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
 			await pause(100);
 			await advance(11_000);
 			await until("counts", () => counts(home, "SNAPSHOT_RES").length > 0);
 			expect(total(counts(home, "SNAPSHOT_RES"), "count")).toBe(3);
 			expect(counts(home, "RESIZE")).toHaveLength(1);
+			expect(total(counts(home, "RESIZE"), "count")).toBe(1_040);
 			expect(home.lines().filter((line) => line.msg === "message received")).toEqual([]);
 			agent.stream.resume();
+			await until("the last resize", () =>
+				agent.got.some((m) => m.type === "RESIZE" && (m as { cols: number }).cols === 81),
+			);
+			expect(agent.got.filter(({ type }) => type === "RESIZE").length).toBeLessThan(1_040);
 		});
 
 		it("turned off, then on again: the count so far, then nothing, then from zero", async () => {

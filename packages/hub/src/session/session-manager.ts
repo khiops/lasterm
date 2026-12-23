@@ -726,6 +726,7 @@ export class SessionManager {
 			);
 			if (route.kind === "refused") {
 				console.error(`[lasterm-ssh] cannot reconnect ${hostId}: ${route.message}`);
+				ctx.logDetail?.recorder.refused(hostId, "jump_host");
 				return false;
 			}
 
@@ -5360,6 +5361,7 @@ export class SessionManager {
 			this.ctx.configResolver?.sshConfig?.trustKnownHosts === true,
 		);
 		if (route.kind === "refused") {
+			this.ctx.logDetail?.recorder.refused(hostId, "jump_host");
 			client.send({
 				type: "ERROR",
 				code: "SSH_JUMP_UNUSABLE",

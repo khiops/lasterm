@@ -162,6 +162,13 @@ export class DetailRecorder {
 		return new ConnectionDetail(this, this.lastConnection, hostId);
 	}
 
+	/** A connection to a remote host given up before it was tried. */
+	refused(hostId: string, category: FailureCategory): void {
+		const connection = this.connection(hostId);
+		connection.step("started");
+		connection.failed(category);
+	}
+
 	/** The machine the lines about this host, or about the hub's own computer, go to. */
 	machineOf(hostId: string | null): string | null {
 		return hostId === null ? LOCAL_MACHINE : this.sink.remoteMachine(hostId);

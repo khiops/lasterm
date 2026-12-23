@@ -1904,7 +1904,7 @@ daemon already running there still answers until it is replaced (§ 4.7, `outdat
 Sent to every client once configuration is written, so each reads that scope again (#479):
 `PUT /api/config/ui` (`ui`), `PUT /api/config/appearance` and every theme write (`appearance`),
 `PUT /api/config/global` (`global`), and `PATCH` of a host's or a channel's profile (§ 6).
-`logging` says that what `GET /api/logging` answers changed: a switch, an end, a host added, removed
+`logging` says that what `GET /api/logging` answers may have changed: a switch, an end, a host added, removed
 or changed, a connection to an agent taken up or lost. Changes that come together are one message.
 
 ### 4.18 HOSTS_CHANGED (Hub → UI)

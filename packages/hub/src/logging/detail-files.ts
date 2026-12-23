@@ -38,7 +38,7 @@ interface FoundFile {
 const FINISH = Symbol("finish");
 
 /**
- * The files the hub's detailed logging goes to (#1339, STORAGE.md § 12.2):
+ * The files the hub's detailed logging goes to (#1339, STORAGE.md § 12.3):
  * `hub-detail.<UTC time>.<pid>.<number>.jsonl`, bounded in bytes over the folder.
  * No file is ever renamed, and no other name is counted or deleted.
  *

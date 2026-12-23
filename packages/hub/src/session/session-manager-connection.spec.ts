@@ -10,7 +10,7 @@ import { sshAddress, targetRoute } from "../ssh-route.js";
 
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
@@ -1786,6 +1786,37 @@ describe("detailed logging and a connection being taken over (#1339)", () => {
 		expect(launches.length).toBeGreaterThan(0);
 		for (const command of launches) expect(command).toMatch(/--log-level '?info'?/);
 	});
+
+	const detailOf = (h: Harness): Record<string, unknown>[] => {
+		const logsDir = h.sm.logDetail?.state().machines[0]?.logsDir as string;
+		return readdirSync(logsDir)
+			.filter((name) => name.startsWith("hub-detail."))
+			.flatMap((name) => readFileSync(join(logsDir, name), "utf8").trim().split("\n"))
+			.map((line) => JSON.parse(line));
+	};
+
+	it("says why a daemon that refuses this hub was not taken up", async () => {
+		const { h, settle } = await takenOver();
+		h.remote.refusesAuth = true;
+		h.remote.releaseList();
+		await settle().catch(() => {});
+		const failures = () => detailOf(h).filter(({ step }) => step === "failed");
+		await until("the failure", () => failures().length > 0);
+		expect(failures()).toEqual([
+			expect.objectContaining({ hostId: h.host.id, category: "agent_refused_hub" }),
+		]);
+		expect(h.remote.wishes).toEqual([]);
+	});
+
+	it("says that a daemon never listed its terminals", async () => {
+		const { h, settle } = await takenOver();
+		await settle().catch(() => {});
+		await until("the line", () =>
+			detailOf(h).some(
+				({ msg, hostId }) => msg === "its terminals are not known" && hostId === h.host.id,
+			),
+		);
+	}, 15_000);
 
 	it("sends nothing to a connection given up before its list ended", async () => {
 		const { h, settle } = await takenOver();

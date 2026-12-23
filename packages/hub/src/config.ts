@@ -1161,8 +1161,7 @@ export class ConfigResolver {
 			const { level } = extractLogConfig(readConfigTableStrictly(configDir, ownText));
 			return level === "debug" || level === "trace";
 		};
-		if (!asks()) return;
-		// Decided again on the content being edited: it may have been saved since.
+		// Decided on the content being edited: a level saved meanwhile is kept.
 		this.editConfigFile((toml) =>
 			asks(toml) ? setTomlKey(toml, "logging", "level", "info") : null,
 		);

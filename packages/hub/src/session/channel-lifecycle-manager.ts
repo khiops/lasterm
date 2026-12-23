@@ -1974,6 +1974,7 @@ export class ChannelLifecycleManager {
 			// Reachable, and it will not say what it holds. Most likely it wants a
 			// token: a remote running its own hub has an auth.json of its own, and
 			// this hub does not have that token.
+			agent.detail?.note("warn", word("its terminals are not known"), {});
 			console.error(
 				`[lasterm-ssh] the remote daemon did not report its terminals: ${
 					stateErr instanceof Error ? stateErr.message : String(stateErr)

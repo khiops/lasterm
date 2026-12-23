@@ -989,7 +989,13 @@ answer.
 ```
 
 Turns the agent's detailed logging on or off while it runs, its terminals untouched (#1339). What it
-then writes, and where, is in STORAGE.md § 12.2. No hub sends it yet.
+then writes, and where, is in STORAGE.md § 12.2. Which machines are on, and until when, is in SPEC.md
+§ 6.2.
+
+- **When the hub sends it.** Once it accepts a connection for use, after CHANNEL_STATE_END, `off`
+  included; at each change; and at least every minute while the machine is on, with the time left. It
+  waits until nothing else waits to leave on that connection, and then sends the state of that moment
+  alone. An agent that does not say `"log-detail"` is sent nothing.
 
 - **Values.** `remaining_ms` is a whole number from 1 to 86,400,000 (24 hours). Anything else, a
   field this message does not have included, gets `ERROR { code: "INVALID_MESSAGE" }` and changes
@@ -1889,7 +1895,7 @@ daemon already running there still answers until it is replaced (§ 4.7, `outdat
 ```typescript
 {
   type: "CONFIG_CHANGED",
-  scope: "ui" | "appearance" | "global" | "host" | "channel",
+  scope: "ui" | "appearance" | "global" | "host" | "channel" | "logging",
   host_id?: string,     // scope "host"
   channel_id?: string   // scope "channel"
 }
@@ -1898,6 +1904,8 @@ daemon already running there still answers until it is replaced (§ 4.7, `outdat
 Sent to every client once configuration is written, so each reads that scope again (#479):
 `PUT /api/config/ui` (`ui`), `PUT /api/config/appearance` and every theme write (`appearance`),
 `PUT /api/config/global` (`global`), and `PATCH` of a host's or a channel's profile (§ 6).
+`logging` says that what `GET /api/logging` answers changed: a switch, an end, a host added, removed
+or changed, a connection to an agent taken up or lost. Changes that come together are one message.
 
 ### 4.18 HOSTS_CHANGED (Hub → UI)
 
@@ -3103,6 +3111,41 @@ hub drops its record; an interrupted one stays across restarts until it is resum
 | DELETE | `/api/recordings/:id` | Bearer | Discard it (ended first if open): `204`, hidden at once, its blocks deleted in bounded batches (STORAGE.md § 4.3). `404 RECORDING_NOT_FOUND` |
 
 `GET /api/channels` rows carry `recording_id`, the terminal's open recording or null.
+
+#### Detailed logging (#1339)
+
+What it is, and when it ends, is in SPEC.md § 6.2. Any client that authenticates may switch it.
+
+| Method | Path | Auth | Body / Notes |
+|--------|------|------|--------------|
+| GET | `/api/logging` | ● | The state (below) |
+| PUT | `/api/logging/machines/:machineId` | ● | `{ on }` → the new state. `machineId` is `local`, the hub's own computer, or the id of a remote host; any other, a local host's id included, 404 `NOT_FOUND` |
+| PUT | `/api/logging` | ● | `{ on }` → the new state, for every machine |
+
+The body is exactly `{ "on": true }` or `{ "on": false }`; anything else, an empty body included, is
+400 `VALIDATION_ERROR` and changes nothing. A state that cannot be stored, or a `config.toml` that
+cannot be read or written when turning everything off would change it, is 500 `LOGGING_NOT_CHANGED`:
+the state in force is as it was, and asking again completes it. The message names the file and, for
+invalid TOML, the line, never its content.
+
+```typescript
+{
+  by_hand: "debug" | "trace" | null,   // config.toml's level when the hub started, if it asks for detail
+  machines: {
+    id: string,                        // "local" first, then the remote hosts by id
+    on: boolean,
+    state: "not_connected" | "older_agent" | "until" | "no_end" | "exception" | "ended" | null,
+    date: string | null,               // ISO 8601: its end while on, when it ended for "ended"
+    agent_connected: boolean,
+    logs_dir: string | null            // this hub's own, or the one the agent connected now gave
+  }[]
+}
+```
+
+`state` is the first that applies. On: `not_connected` (a remote host whose agent is not connected),
+`older_agent` (its agent has not the capability), `until` a date, `no_end`. Off: `exception` (off
+although `config.toml` asks for detail), `ended` by itself, or null. `logs_dir` is another machine's
+text: show it as text.
 
 #### Logs
 

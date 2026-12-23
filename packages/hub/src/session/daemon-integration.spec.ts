@@ -1,9 +1,50 @@
 import net from "node:net";
-import { encodeFrame, PROTOCOL_VERSION, type ProtocolMessage } from "@lasterm/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { encodeFrame, generateId, PROTOCOL_VERSION, type ProtocolMessage } from "@lasterm/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	type AgentEnd,
+	type AgentOptions,
+	advance,
+	type DetailLine,
+	type FakeAgent,
+	HubHome,
+	localDaemon,
+	pause,
+	setClock,
+	sshHost,
+	type TestHub,
+	until,
+	type Window,
+} from "../logging/log-detail.fixture.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { getTestSocketPath } from "./test-socket-path.js";
+
+// The remote host already has its agent.
+vi.mock("./agent-deployer.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./agent-deployer.js")>()),
+	deployAgentIfNeeded: vi.fn().mockResolvedValue({
+		deployed: false,
+		remoteMatchesHubVersionCache: false,
+		remotePath: "lasterm-agent",
+		os: null,
+		arch: null,
+	}),
+}));
+// The hub wants its agent's executable to exist even when a daemon answers.
+vi.mock("./agent-launcher.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./agent-launcher.js")>();
+	return {
+		...actual,
+		connectOrLaunch: ((socket, config, _path, ...rest) =>
+			actual.connectOrLaunch(
+				socket,
+				config,
+				process.execPath,
+				...rest,
+			)) as typeof actual.connectOrLaunch,
+	};
+});
 
 const TEST_TIMEOUT = 10_000;
 
@@ -327,5 +368,597 @@ describe("Daemon integration", () => {
 			},
 			TEST_TIMEOUT,
 		);
+	});
+});
+
+// ─── Detailed logging (#1339) ────────────────────────────────────────────────
+
+const ON_AT = "2026-12-23T04:11:20.000Z";
+const TRACE = '[logging]\nlevel = "trace"\n';
+
+describe("the hub's detailed logging", () => {
+	const cleanups: (() => Promise<void> | void)[] = [];
+	beforeEach(() => {
+		for (const method of ["error", "warn", "log"] as const) {
+			vi.spyOn(console, method).mockImplementation(() => {});
+		}
+	});
+	afterEach(async () => {
+		for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	interface Bench {
+		home: HubHome;
+		hub: TestHub;
+		window: Window;
+		end: AgentEnd;
+		agent: FakeAgent;
+		/** The host as the page names it, and as the detail does. */
+		hostId: string;
+		machine: string;
+		drop: () => void;
+	}
+
+	async function local(options: AgentOptions = {}, config = ""): Promise<Bench> {
+		const end = await localDaemon(options);
+		cleanups.push(() => end.close());
+		const home = new HubHome(`[agent]\nsocket_path = '${end.path}'\n${config}`);
+		cleanups.push(() => home.close());
+		const hub = await home.start();
+		const window = await hub.window();
+		await window.spawn(home.localHostId);
+		const agent = end.agents.at(-1) as FakeAgent;
+		const drop = () => end.agents.at(-1)?.stream.destroy();
+		return { home, hub, window, end, agent, hostId: home.localHostId, machine: "local", drop };
+	}
+
+	async function remote(options: AgentOptions = {}, config = ""): Promise<Bench> {
+		const end = await sshHost(options);
+		cleanups.push(() => end.close());
+		const home = new HubHome(config);
+		cleanups.push(() => home.close());
+		const hub = await home.start();
+		const host = await hub.addHost("box", end.port);
+		const agent = await hub.connect(host, end);
+		const window = await hub.window();
+		const drop = () => end.drop();
+		return { home, hub, window, end, agent, hostId: host.id, machine: host.id, drop };
+	}
+
+	const counts = (home: HubHome, type: string): DetailLine[] =>
+		home.lines().filter((line) => line.type === type && line.msg.startsWith("messages "));
+	const total = (lines: DetailLine[], field: string): number =>
+		lines.reduce((sum, line) => sum + (line[field] as number), 0);
+	const heard = ({ window }: Bench, type: string): number =>
+		window.heard.filter((message) => message.type === type).length;
+
+	describe("output is counted, not listed", () => {
+		beforeEach(() => setClock(ON_AT));
+
+		it.each([
+			["local", local],
+			["remote", remote],
+		] as const)(
+			"heavy output of a %s terminal: a line per 10 s at most, and exact counts",
+			async (_, bench) => {
+				const it = await bench();
+				const { home, hub, agent, window, hostId, machine } = it;
+				await hub.turn(machine, true);
+				const channelId = await window.spawn(hostId);
+				let frames = 0;
+				for (let second = 0; second < 25; second += 1) {
+					for (let i = 0; i < 40; i += 1) agent.output(channelId, "0123456789");
+					frames += 40;
+					await until("the output", () => heard(it, "OUTPUT") === frames);
+					await advance(1_000);
+				}
+				// It has said some of it while the terminal still prints.
+				await until("a first count", () => counts(home, "OUTPUT").length >= 1);
+				agent.output(channelId, "€");
+				agent.send({ type: "CHANNEL_EXIT", channelId, exitCode: 0 } as ProtocolMessage);
+				await until("the last count", () => total(counts(home, "OUTPUT"), "count") >= 1_001);
+
+				const lines = counts(home, "OUTPUT");
+				expect(lines.length).toBeLessThanOrEqual(3);
+				expect(total(lines, "count")).toBe(1_001);
+				expect(total(lines, "bytes")).toBe(10_003);
+				expect(lines.every((line) => line.channelId === channelId)).toBe(true);
+				expect(
+					home.lines().filter((l) => l.type === "OUTPUT" && l.msg === "message received"),
+				).toEqual([]);
+			},
+		);
+
+		it("counts snapshots and resizes, a resize its queue dropped included", async () => {
+			const { home, hub, agent, window, hostId } = await local();
+			const channelId = await window.spawn(hostId);
+			await hub.turn("local", true);
+			agent.stream.pause();
+			for (let i = 0; i < 40; i += 1) {
+				window.send({ type: "RESIZE", channelId, cols: 80 + (i % 2), rows: 24 } as ProtocolMessage);
+			}
+			for (let i = 0; i < 3; i += 1) {
+				agent.send({
+					type: "SNAPSHOT_RES",
+					channelId,
+					snapshot: { serialized: "s", cols: 80, rows: 24, cursorX: 0, cursorY: 0 },
+					lastSeq: 0,
+				} as ProtocolMessage);
+			}
+			await pause(100);
+			await advance(11_000);
+			await until("counts", () => counts(home, "SNAPSHOT_RES").length > 0);
+			expect(total(counts(home, "SNAPSHOT_RES"), "count")).toBe(3);
+			expect(counts(home, "RESIZE")).toHaveLength(1);
+			expect(home.lines().filter((line) => line.msg === "message received")).toEqual([]);
+			agent.stream.resume();
+		});
+
+		it("turned off, then on again: the count so far, then nothing, then from zero", async () => {
+			const it = await remote();
+			const { home, hub, agent, window, hostId, machine } = it;
+			const channelId = await window.spawn(hostId);
+			await hub.turn(machine, true);
+			for (let i = 0; i < 5; i += 1) agent.output(channelId, "abc");
+			await until("five", () => heard(it, "OUTPUT") === 5);
+			await hub.turn(machine, false);
+			await pause(50);
+			expect(counts(home, "OUTPUT")).toEqual([
+				expect.objectContaining({ hostId, count: 5, bytes: 15 }),
+			]);
+			for (let i = 0; i < 7; i += 1) agent.output(channelId, "abc");
+			await until("twelve", () => heard(it, "OUTPUT") === 12);
+			await advance(11_000);
+			expect(counts(home, "OUTPUT")).toHaveLength(1);
+
+			await hub.turn(machine, true);
+			for (let i = 0; i < 2; i += 1) agent.output(channelId, "abcd");
+			await until("fourteen", () => heard(it, "OUTPUT") === 14);
+			await hub.turn(machine, false);
+			await until("the second", () => counts(home, "OUTPUT").length === 2);
+			expect(counts(home, "OUTPUT")[1]).toMatchObject({ count: 2, bytes: 8 });
+		});
+
+		it("the connection closing writes the count so far", async () => {
+			const it = await remote();
+			const { home, hub, agent, window, hostId, machine } = it;
+			const channelId = await window.spawn(hostId);
+			await hub.turn(machine, true);
+			for (let i = 0; i < 5; i += 1) agent.output(channelId, "abc");
+			await until("five", () => heard(it, "OUTPUT") === 5);
+			it.drop();
+			await until("the count", () => counts(home, "OUTPUT").length === 1);
+			expect(counts(home, "OUTPUT")[0]).toMatchObject({ count: 5, bytes: 15 });
+			expect(home.lines().some(({ step }) => step === "closed")).toBe(true);
+		});
+	});
+
+	describe("typing leaves one line, not one per key", () => {
+		beforeEach(() => setClock(ON_AT));
+		const typing = (home: HubHome): DetailLine[] =>
+			home.lines().filter(({ type }) => /^(INPUT|PASTE)/.test(String(type)));
+		const key = (channelId: string, text = "k"): ProtocolMessage =>
+			({ type: "INPUT", channelId, data: new TextEncoder().encode(text) }) as ProtocolMessage;
+		const keys = (agent: FakeAgent): number =>
+			agent.got.filter((message) => message.type === "INPUT").length;
+		const only = (type: string, channelId: string, way = "sent") => ({
+			ts: expect.any(String),
+			lvl: "debug",
+			msg: `message ${way}`,
+			type,
+			channelId,
+		});
+
+		it("one per 10 s, across an off and an on, without a number or a size", async () => {
+			const { home, hub, agent, window, hostId } = await local();
+			const channelId = await window.spawn(hostId);
+			await hub.turn("local", true);
+			for (let i = 0; i < 20; i += 1) window.send(key(channelId));
+			await until("20 keys", () => keys(agent) === 20);
+			await hub.turn("local", false);
+			await hub.turn("local", true);
+			window.send(key(channelId));
+			await until("21 keys", () => keys(agent) === 21);
+			await pause(50);
+			expect(typing(home)).toEqual([only("INPUT", channelId)]);
+
+			await advance(10_100);
+			window.send(key(channelId));
+			window.send(key(channelId));
+			await until("23 keys", () => keys(agent) === 23);
+			await hub.turn("local", false);
+			await pause(50);
+			expect(typing(home)).toEqual([only("INPUT", channelId), only("INPUT", channelId)]);
+		});
+
+		it("a pasted and cancelled text: one line per type", async () => {
+			const { home, hub, agent, window, hostId } = await local({
+				capabilities: ["multiplex", "resize", "snapshot", "log-detail", "paste-stream"],
+				answer: (message, agent) => {
+					if (message.type === "PASTE") {
+						const { channelId, pasteId, seq } = message;
+						agent.send({ type: "PASTE_ACK", channelId, pasteId, seq });
+					}
+					if (message.type === "PASTE_CANCEL") {
+						const { channelId, pasteId } = message;
+						agent.send({ type: "PASTE_CLOSED", channelId, pasteId, reason: "cancelled" });
+					}
+					return false;
+				},
+			});
+			const channelId = await window.spawn(hostId);
+			await hub.turn("local", true);
+			for (let pasteId = 1; pasteId <= 2; pasteId += 1) {
+				for (let seq = 0; seq < 4; seq += 1) {
+					window.send({
+						type: "PASTE",
+						channelId,
+						pasteId,
+						seq,
+						data: new TextEncoder().encode("pasted"),
+						last: false,
+					});
+				}
+				window.send({ type: "PASTE_CANCEL", channelId, pasteId });
+			}
+			await until(
+				"both cancelled",
+				() => agent.got.filter(({ type }) => type === "PASTE_CANCEL").length === 2,
+			);
+			await pause(50);
+			expect(typing(home).sort((a, b) => (String(a.type) < String(b.type) ? -1 : 1))).toEqual([
+				only("PASTE", channelId),
+				only("PASTE_ACK", channelId, "received"),
+				only("PASTE_CANCEL", channelId),
+				only("PASTE_CLOSED", channelId, "received"),
+			]);
+		});
+
+		it.each(["INPUT_DROPPED", "CHANNEL_NOT_FOUND"])(
+			"keys refused with %s: one line of the refusal",
+			async (code) => {
+				const { home, hub, agent, window, hostId } = await local({
+					answer: (message, agent) => {
+						if (message.type !== "INPUT") return false;
+						const { channelId } = message;
+						agent.send({ type: "ERROR", code, message: "no", channelId } as ProtocolMessage);
+						return true;
+					},
+				});
+				const channelId = await window.spawn(hostId);
+				await hub.turn("local", true);
+				for (let i = 0; i < 21; i += 1) window.send(key(channelId));
+				await until("21 keys", () => keys(agent) === 21);
+				await pause(100);
+				expect(home.lines().filter(({ type }) => type === "ERROR")).toEqual([
+					{ ...only("ERROR", channelId, "received"), code },
+				]);
+			},
+		);
+
+		it("20 keys to a queue that is full: one line on the hub's own output", async () => {
+			const { home, hub, agent, window, hostId } = await local();
+			const channelId = await window.spawn(hostId);
+			await hub.turn("local", true);
+			const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+			agent.stream.pause();
+			// More than a pipe or a socket takes by itself, then a queue's worth and 20.
+			for (let i = 0; i < 32; i += 1) window.send(key(channelId, "f".repeat(60_000)));
+			for (let i = 0; i < 1_020; i += 1) window.send(key(channelId));
+			window.send({ type: "PING" } as ProtocolMessage);
+			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
+			await pause(50);
+			const said = stderr.mock.calls.map(([text]) => String(text));
+			expect(said.filter((text) => text.includes("send queue"))).toHaveLength(1);
+			expect(typing(home)).toHaveLength(1);
+			expect(
+				home.lines().filter(({ msg }) => msg === "send queue full, dropping messages"),
+			).toHaveLength(1);
+			agent.stream.resume();
+		});
+	});
+
+	describe("no content in the most detailed log", () => {
+		const MARKS = {
+			argument: "mk-argument-4242",
+			cwd: "mk-cwd-4242",
+			envName: "MK_ENVNAME_4242",
+			envValue: "mk-envvalue-4242",
+			secret: "mk-secret-4242",
+			title: "mk-title-4242",
+			process: "mk-process-4242",
+			notification: "mk-notification-4242",
+			reported: "mk-reported-4242",
+			typed: "mk-typed-4242",
+			pasted: "mk-pasted-4242",
+			printed: "mk-printed-4242",
+			failed: "mk-failed-4242",
+			folder: "mk-folder-4242",
+			windowsShell: "mk-winshell-4242",
+			linuxShell: "mk-linshell-4242",
+			errorCode: "MK_ERRORCODE_4242",
+			errorText: "mk-errortext-4242",
+			spawnText: "mk-spawntext-4242",
+			logText: "mk-logtext-4242",
+			logLevel: "mk-loglevel-4242",
+			snapshot: "mk-snapshot-4242",
+		};
+		/** Every form a line could carry a text in. */
+		const forms = (mark: string): string[] => {
+			const bytes = [...new TextEncoder().encode(mark)];
+			return [
+				mark,
+				bytes.join(","),
+				bytes.map((byte, i) => `"${i}":${byte}`).join(","),
+				Buffer.from(mark).toString("hex"),
+				Buffer.from(mark).toString("base64").replace(/=+$/, "").slice(0, -1),
+			];
+		};
+		const plain = (messages: ProtocolMessage[]): string =>
+			JSON.stringify(messages, (_key, value) =>
+				value instanceof Uint8Array ? new TextDecoder().decode(value) : value,
+			);
+
+		it.each([
+			["local", local],
+			["remote", remote],
+		] as const)("of a %s host's connection", async (kind, bench) => {
+			const said: ProtocolMessage[] = [];
+			const it = await bench(
+				{
+					capabilities: ["multiplex", "resize", "snapshot", "log-detail", "paste-stream"],
+					availableShells: [`C:\\${MARKS.windowsShell}\\pwsh.exe`, `/opt/${MARKS.linuxShell}/fish`],
+					defaultShell: `/opt/${MARKS.linuxShell}/fish`,
+					answer: (message, agent) => {
+						if (message.type !== "SPAWN") return false;
+						const { cwd, elevated, elevationSecret, requestId } = message as unknown as Record<
+							string,
+							string | undefined
+						>;
+						if (cwd?.includes(MARKS.failed)) {
+							const refusal = {
+								type: "SPAWN_ERR",
+								requestId,
+								code: "PTY_SPAWN_FAILED",
+								message: `${MARKS.spawnText} ${cwd}`,
+							} as ProtocolMessage;
+							said.push(refusal);
+							agent.send(refusal);
+							return true;
+						}
+						if (elevated && elevationSecret === undefined) {
+							agent.send({
+								type: "SPAWN_ERR",
+								requestId,
+								code: "ELEVATION_PASSWORD_REQUIRED",
+								message: "password",
+							} as ProtocolMessage);
+							return true;
+						}
+						return false;
+					},
+				},
+				TRACE,
+			);
+			const { home, agent, window, hostId } = it;
+			const shell = `/opt/${MARKS.folder}/bin/tool`;
+			const extra = {
+				shell,
+				args: [`--name=${MARKS.argument}`],
+				cwd: `/home/${MARKS.cwd}`,
+				env: { [MARKS.envName]: MARKS.envValue },
+			};
+			let channelId: string;
+			if (kind === "local") {
+				const starting = window.spawn(hostId, { ...extra, elevated: true });
+				const prompt = () =>
+					window.heard.find(({ type }) => type === "AUTH_PROMPT") as
+						| { promptId: string; deliveryEpoch: number }
+						| undefined;
+				await until("the question", () => prompt() !== undefined);
+				window.send({
+					type: "AUTH_PROMPT_RESPONSE",
+					hostId,
+					secret: MARKS.secret,
+					promptId: prompt()?.promptId as string,
+					deliveryEpoch: prompt()?.deliveryEpoch as number,
+				});
+				channelId = await starting;
+			} else channelId = await window.spawn(hostId, extra);
+			await expect(window.spawn(hostId, { cwd: `/home/${MARKS.failed}` })).rejects.toThrow();
+
+			window.send({ type: "INPUT", channelId, data: new TextEncoder().encode(MARKS.typed) });
+			window.send({
+				type: "PASTE",
+				channelId,
+				pasteId: 1,
+				seq: 0,
+				data: new TextEncoder().encode(MARKS.pasted),
+				last: false,
+			});
+			const messages = [
+				{ type: "TITLE_CHANGE", channelId, title: MARKS.title },
+				{ type: "PROCESS_TITLE", channelId, title: MARKS.process },
+				{ type: "NOTIFICATION", channelId, message: MARKS.notification },
+				{ type: "CWD_CHANGE", channelId, cwd: `/home/${MARKS.reported}` },
+				{ type: "ERROR", channelId, code: MARKS.errorCode, message: MARKS.errorText },
+				{ type: "ERROR", code: MARKS.errorCode, message: MARKS.errorText },
+				{ type: "LOG", channelId, level: MARKS.logLevel, msg: MARKS.logText },
+				{
+					type: "SNAPSHOT_RES",
+					channelId,
+					snapshot: { serialized: MARKS.snapshot, cols: 80, rows: 24, cursorX: 0, cursorY: 0 },
+					lastSeq: 0,
+				},
+			] as unknown as ProtocolMessage[];
+			for (const message of messages) agent.send(message);
+			agent.output(channelId, MARKS.printed);
+			said.push(...messages);
+			await until("the paste", () => agent.got.some(({ type }) => type === "PASTE"));
+			await until("the output", () => heard(it, "OUTPUT") > 0);
+			agent.send({ type: "CHANNEL_EXIT", channelId, exitCode: 0 } as ProtocolMessage);
+			await until("its end", () => home.lines().some(({ type }) => type === "CHANNEL_EXIT"));
+
+			const detail = home.text();
+			for (const [name, mark] of Object.entries(MARKS)) {
+				for (const form of forms(mark)) {
+					expect(detail.includes(form), `${name} as ${form}`).toBe(false);
+				}
+			}
+			// The messages did carry them, and each left its line.
+			const carried = plain([...agent.got, ...said]);
+			for (const name of ["argument", "cwd", "envName", "envValue", "folder", "typed", "pasted"]) {
+				expect(carried, name).toContain(MARKS[name as keyof typeof MARKS]);
+			}
+			for (const name of ["failed", "title", "errorText", "logText", "snapshot"]) {
+				expect(carried, name).toContain(MARKS[name as keyof typeof MARKS]);
+			}
+			if (kind === "local") expect(carried).toContain(MARKS.secret);
+			const lines = home.lines();
+			const types = new Set(lines.map(({ type }) => type));
+			expect([...types]).toEqual(
+				expect.arrayContaining([
+					"HELLO",
+					"SPAWN",
+					"SPAWN_OK",
+					"SPAWN_ERR",
+					"INPUT",
+					"PASTE",
+					"OUTPUT",
+					"TITLE_CHANGE",
+					"PROCESS_TITLE",
+					"NOTIFICATION",
+					"CWD_CHANGE",
+					"SNAPSHOT_RES",
+					"ERROR",
+					"LOG",
+				]),
+			);
+			expect(lines.find(({ type }) => type === "HELLO")).toMatchObject({
+				shells: ["pwsh.exe", "fish"],
+				defaultShell: "fish",
+			});
+			expect(lines.find(({ program }) => program === "tool")).toMatchObject({
+				type: "SPAWN",
+				argCount: 1,
+			});
+			expect(lines.find(({ type }) => type === "ERROR")).toMatchObject({ code: "other" });
+			const ofIt = lines.filter(({ msg }) => /^(message|connection)/.test(msg));
+			expect(ofIt.every(({ hostId: of }) => of === (kind === "local" ? undefined : hostId))).toBe(
+				true,
+			);
+		});
+	});
+
+	describe("a wish reaches its agent", () => {
+		it("turned on while away: with the time left, and again by itself after a lost network", async () => {
+			setClock(ON_AT);
+			const end = await sshHost();
+			cleanups.push(() => end.close());
+			const home = new HubHome();
+			cleanups.push(() => home.close());
+			const hub = await home.start();
+			const host = await hub.addHost("box", end.port);
+			await hub.turn(host.id, true);
+			vi.setSystemTime("2026-12-23T05:12:00.000Z");
+			const agent = await hub.connect(host, end);
+			await until("the wish", () => agent.wishes().length > 0);
+			expect(agent.wishes()).toEqual([{ level: "debug", remainingMs: 23 * 3_600_000 }]);
+
+			await (await hub.window()).spawn(host.id);
+			end.drop();
+			vi.setSystemTime("2026-12-23T06:12:00.000Z");
+			for (let i = 0; i < 60 && end.agents.length < 2; i += 1) await advance(1_000);
+			const again = end.agents[1] as FakeAgent;
+			await until("the wish again", () => again.wishes().length > 0);
+			const left = again.wishes()[0]?.remainingMs as number;
+			expect(left).toBeGreaterThan(22 * 3_600_000 - 90_000);
+			expect(left).toBeLessThanOrEqual(22 * 3_600_000);
+		});
+
+		it("the local agent's daemon, found by a hub that starts", async () => {
+			const it = await local();
+			await it.hub.turn("local", true);
+			await until("the wish", () => it.agent.wishes().at(-1)?.level === "debug");
+			await it.hub.stop();
+			it.end.options = { held: [] };
+			const next = await it.home.start();
+			await (await next.window()).spawn(it.hostId);
+			const again = it.end.agents.at(-1) as FakeAgent;
+			expect(again).not.toBe(it.agent);
+			await until("the wish again", () => again.wishes().length > 0);
+			expect(again.wishes()[0]).toEqual({ level: "debug", remainingMs: expect.any(Number) });
+		});
+
+		it("turned off while away: the row says nothing, and the agent is sent off", async () => {
+			const end = await sshHost();
+			cleanups.push(() => end.close());
+			const home = new HubHome();
+			cleanups.push(() => home.close());
+			const hub = await home.start();
+			const host = await hub.addHost("box", end.port);
+			await hub.turn(host.id, true);
+			await hub.turn(host.id, false);
+			expect(await hub.machine(host.id)).toMatchObject({ on: false, state: null });
+			const agent = await hub.connect(host, end);
+			await until("off", () => agent.wishes().length > 0);
+			expect(agent.wishes()).toEqual([{ level: "off" }]);
+		});
+
+		const key = (channelId: string, text: string): ProtocolMessage =>
+			({ type: "INPUT", channelId, data: new TextEncoder().encode(text) }) as ProtocolMessage;
+
+		it.each([
+			["one key", 1],
+			["a full queue", 1_000],
+		])("with %s waiting to leave, only once they have, and no key is lost", async (_, waiting) => {
+			const { hub, agent, window, hostId } = await local();
+			const channelId = await window.spawn(hostId);
+			await until("off, at first", () => agent.wishes().length === 1);
+			agent.stream.pause();
+			// More than the system takes by itself, so that what follows waits.
+			for (let i = 0; i < 5; i += 1) window.send(key(channelId, "f".repeat(60_000)));
+			for (let i = 0; i < waiting - 6; i += 1) window.send(key(channelId, "k"));
+			window.send(key(channelId, "last"));
+			window.send({ type: "PING" } as ProtocolMessage);
+			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
+			await hub.turn("local", true);
+			await hub.turn("local", false);
+			await hub.turn("local", true);
+			await pause(600);
+			expect(agent.wishes()).toHaveLength(1);
+
+			agent.stream.resume();
+			await until("the wish", () => agent.wishes().length === 2);
+			expect(agent.wishes()[1]).toEqual({ level: "debug", remainingMs: expect.any(Number) });
+			expect(agent.got.at(-1)?.type).toBe("LOG_DETAIL");
+			expect(agent.got.filter(({ type }) => type === "INPUT")).toHaveLength(Math.max(waiting, 6));
+			expect(agent.got.at(-2)).toMatchObject({ type: "INPUT", channelId });
+		});
+
+		it("on then off while keys wait: off alone is sent", async () => {
+			const { hub, agent, window, hostId } = await local();
+			const channelId = await window.spawn(hostId);
+			await until("off, at first", () => agent.wishes().length === 1);
+			agent.stream.pause();
+			for (let i = 0; i < 6; i += 1) window.send(key(channelId, "f".repeat(60_000)));
+			window.send({ type: "PING" } as ProtocolMessage);
+			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
+			await hub.turn("local", true);
+			await pause(300);
+			await hub.turn("local", false);
+			agent.stream.resume();
+			await until("the wish", () => agent.wishes().length === 2);
+			await pause(300);
+			expect(agent.wishes()).toEqual([{ level: "off" }, { level: "off" }]);
+		});
+
+		it("an agent that said it holds a terminal, or none, is told alike", async () => {
+			const it = await local({ held: [generateId()] });
+			await until("off", () => it.agent.wishes().length === 1);
+			expect(it.agent.wishes()).toEqual([{ level: "off" }]);
+		});
 	});
 });

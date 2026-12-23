@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { LogConfig } from "@lasterm/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
+import { DETAIL_FOLDER_BYTES, DetailFiles, type DetailFilesOptions } from "./detail-files.js";
 import { HubLogger } from "./hub-logger.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -121,16 +123,21 @@ describe("HubLogger", () => {
 		expect(lines[1]?.lvl).toBe("error");
 	});
 
-	it("emits debug records when configured at debug level", () => {
-		const logger = new HubLogger(tmpDir, makeConfig({ level: "debug" }));
-		logger.log("debug", "local agent trace", { component: "lasterm-agent" });
+	it.each(["debug", "trace"] as const)(
+		"keeps %s records out of hub.jsonl, and on stderr when configured there (#1339)",
+		(level) => {
+			const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+			const logger = new HubLogger(tmpDir, makeConfig({ level, format: "text", output: "both" }));
+			logger.log(level, "local agent trace", { component: "lasterm-agent" });
+			logger.log("info", "visible info");
 
-		const lines = readLines(path.join(tmpDir, "hub.jsonl"));
-		expect(lines).toHaveLength(1);
-		expect(lines[0]?.lvl).toBe("debug");
-		expect(lines[0]?.msg).toBe("local agent trace");
-		expect(lines[0]?.component).toBe("lasterm-agent");
-	});
+			const lines = readLines(path.join(tmpDir, "hub.jsonl"));
+			expect(lines.map(({ msg }) => msg)).toEqual(["visible info"]);
+			expect(stderrSpy).toHaveBeenCalledWith(
+				expect.stringContaining(`${level.toUpperCase()} local agent trace component=lasterm-agent`),
+			);
+		},
+	);
 
 	it("suppresses debug records when configured at info level", () => {
 		const logger = new HubLogger(tmpDir, makeConfig({ level: "info" }));
@@ -193,5 +200,176 @@ describe("HubLogger", () => {
 		logger.log("info", "init");
 
 		expect(fs.existsSync(path.join(subDir, "hub.jsonl"))).toBe(true);
+	});
+});
+
+// ─── Detailed logging's files (#1339) ─────────────────────────────────────────
+
+describe("detail stays within its bound", () => {
+	let dir: string;
+	let losses: number;
+
+	beforeEach(() => {
+		dir = makeTempDir("lasterm-hub-detail-");
+		losses = 0;
+	});
+	const made: DetailFiles[] = [];
+	afterEach(async () => {
+		vi.useRealTimers();
+		for (const files of made.splice(0)) {
+			files.finish();
+			await files.flush(5_000);
+		}
+		await removeTempDir(dir);
+	});
+
+	const LINE = "x".repeat(99); // 100 bytes with its line break
+	const filesOf = (options: Partial<DetailFilesOptions> = {}): DetailFiles => {
+		const files = new DetailFiles(dir, {
+			onLoss: () => {
+				losses += 1;
+			},
+			folderBytes: 1_000,
+			fileBytes: 250,
+			...options,
+		});
+		made.push(files);
+		return files;
+	};
+	/** With the bounds that ship. */
+	const shipped = (): DetailFiles =>
+		filesOf({ folderBytes: DETAIL_FOLDER_BYTES, fileBytes: 1_000_000 });
+	/** One line at a time, so that each goes to the disk by itself. */
+	async function write(files: DetailFiles, lines: readonly string[]): Promise<void> {
+		for (const line of lines) {
+			files.write(line);
+			await files.flush(5_000);
+		}
+	}
+	const ours = (): string[] =>
+		fs
+			.readdirSync(dir)
+			.filter((name) => /^hub-detail\.\d{8}T\d{9}Z\.\d+\.\d+\.jsonl$/.test(name))
+			.filter((name) => fs.lstatSync(path.join(dir, name)).isFile())
+			.sort();
+	const bytes = (): number =>
+		ours().reduce((sum, name) => sum + fs.statSync(path.join(dir, name)).size, 0);
+	const text = (): string =>
+		ours()
+			.map((name) => fs.readFileSync(path.join(dir, name), "utf8"))
+			.join("");
+	const numbered = (from: number, to: number): string[] =>
+		Array.from({ length: to - from }, (_, i) => String(from + i).padStart(99, "-"));
+
+	it("deletes the oldest files first and keeps the newest line", async () => {
+		const files = filesOf();
+		await write(files, numbered(0, 40));
+
+		expect(bytes()).toBeLessThanOrEqual(1_000);
+		expect(bytes()).toBeGreaterThan(500);
+		expect(text()).toContain(numbered(39, 40)[0]);
+		expect(text()).not.toContain(numbered(0, 1)[0]);
+		expect(losses).toBe(0);
+	});
+
+	it("is 48,000,000 bytes a folder", async () => {
+		for (let i = 0; i < 47; i += 1) {
+			const name = `hub-detail.20260101T0000000${String(i).padStart(2, "0")}Z.1.1.jsonl`;
+			fs.writeFileSync(path.join(dir, name), "");
+			fs.truncateSync(path.join(dir, name), 1_000_000);
+		}
+		await write(shipped(), [LINE]);
+		expect(ours()).toHaveLength(48);
+
+		const oldest = path.join(dir, "hub-detail.20260101T000000000Z.1.1.jsonl");
+		fs.appendFileSync(oldest, "x");
+		await write(shipped(), [LINE]);
+		expect(fs.existsSync(oldest)).toBe(false);
+	});
+
+	it("neither counts nor deletes the agent's files, look-alikes, or a link with its name", async () => {
+		const kept = [
+			"agent-detail.20200101T000000000Z.1.1.jsonl",
+			"hub-detail.notes.jsonl",
+			"hub-detail.20200101T000000000Z.1.1.jsonl.old",
+			"hub.jsonl",
+		];
+		for (const name of kept) fs.writeFileSync(path.join(dir, name), "y".repeat(5_000));
+		const link = path.join(dir, "hub-detail.20200101T000000000Z.1.1.jsonl");
+		// A junction needs no right on Windows.
+		fs.symlinkSync(os.tmpdir(), link, "junction");
+		const witness = path.join(dir, "hub-detail.20200102T000000000Z.1.1.jsonl");
+		fs.writeFileSync(witness, "z".repeat(900));
+
+		await write(filesOf(), numbered(0, 40));
+
+		for (const name of kept) expect(fs.statSync(path.join(dir, name)).size).toBe(5_000);
+		expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(fs.existsSync(witness)).toBe(false);
+		expect(text().length).toBeGreaterThan(500);
+	});
+
+	it("keeps what is written after the clock was set back 3 days, and deletes older files", async () => {
+		vi.useFakeTimers({ now: new Date("2026-12-23T10:00:00.000Z"), toFake: ["Date"] });
+		const files = filesOf();
+		await write(files, numbered(0, 10));
+		vi.setSystemTime("2026-12-20T10:00:00.000Z");
+		await write(files, numbered(10, 18));
+
+		expect(text()).toContain(numbered(17, 18)[0]);
+		expect(text()).toContain(numbered(11, 12)[0]);
+		expect(text()).not.toContain(numbered(0, 1)[0]);
+		expect(bytes()).toBeLessThanOrEqual(1_000);
+	});
+
+	it("writes nothing more while no file can be deleted, says so once, then goes on", async () => {
+		let locked = true;
+		const files = filesOf({
+			remove: async (file) => {
+				if (locked) throw new Error("EBUSY");
+				fs.unlinkSync(file);
+			},
+		});
+		await write(files, numbered(0, 20));
+		const before = ours();
+		const written = bytes();
+		expect(written).toBeLessThanOrEqual(1_000);
+		expect(losses).toBe(1);
+
+		await write(files, numbered(20, 25));
+		expect(ours()).toEqual(before);
+		expect(bytes()).toBe(written);
+		expect(losses).toBe(1);
+
+		locked = false;
+		await write(files, ["room again"]);
+		expect(text()).toContain("room again");
+	});
+
+	it("says a loss once for each time it records", async () => {
+		const files = filesOf({ remove: async () => Promise.reject(new Error("EBUSY")) });
+		await write(files, numbered(0, 20));
+		expect(losses).toBe(1);
+		files.finish();
+		await files.flush(5_000);
+		await write(files, numbered(20, 22));
+		expect(losses).toBe(2);
+	});
+
+	it("starts another file when the current one was deleted under it", async () => {
+		const files = filesOf();
+		await write(files, ["first"]);
+		// Windows keeps the name of a file held open until its last handle closes.
+		fs.unlinkSync(path.join(dir, ours()[0] as string));
+		await write(files, ["second"]);
+		expect(text()).toBe("second\n");
+	});
+
+	it("drops what a slow disk leaves waiting past its bound, and never grows with it", async () => {
+		const files = filesOf({ queueBytes: 250 });
+		for (const line of numbered(0, 10)) files.write(line);
+		await files.flush(5_000);
+		expect(losses).toBe(1);
+		expect(text().split("\n").filter(Boolean).length).toBeLessThan(10);
 	});
 });

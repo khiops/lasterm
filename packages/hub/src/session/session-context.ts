@@ -6,6 +6,7 @@
 
 import type { AgentConfig, ChannelStatus, LiveCwd, SessionStatus } from "@lasterm/shared";
 import type { ConfigResolver } from "../config.js";
+import type { LogDetail } from "../logging/log-detail.js";
 import type { MetaDAL } from "../storage/meta.js";
 import type { SpoolDAL } from "../storage/spool.js";
 import type { AgentConnection } from "./agent-connection.js";
@@ -26,7 +27,14 @@ export function agentLaunchConfig(
 ): AgentConfig {
 	// A partial resolver, as some tests build, has no agent configuration.
 	const current = ctx.configResolver?.agentConfig?.logFilesKept;
-	return current === undefined ? ctx.agentConfig : { ...ctx.agentConfig, logFilesKept: current };
+	const { logLevel } = ctx.agentConfig;
+	return {
+		...ctx.agentConfig,
+		// Detail is asked of a running agent, by LOG_DETAIL, and goes to its own
+		// files (#1339): at these levels its usual log keeps what it ships with.
+		...((logLevel === "debug" || logLevel === "trace") && { logLevel: "info" }),
+		...(current !== undefined && { logFilesKept: current }),
+	};
 }
 
 /**
@@ -372,6 +380,8 @@ export interface SharedSessionContext {
 	loggerRegistry: import("../logging/index.js").LoggerRegistry | null;
 	/** Structured logger for hub operations (injected by SessionManager constructor) */
 	hubLogger: import("../logging/hub-logger.js").HubLogger | null;
+	/** Detailed logging, per machine (#1339). Null without a logs folder, as some tests run. */
+	logDetail: LogDetail | null;
 	/** The security events of SECURITY.md § 7.1; SSH connects and disconnects are recorded here. */
 	security: import("../logging/security-log.js").SecurityLog;
 	/** Primary auth token for daemon agent authentication */

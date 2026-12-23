@@ -60,8 +60,11 @@ import {
 import { terminalsText, transfersText } from "../api/host-connection.js";
 import { HUB_VERSION } from "../build-version.js";
 import type { ConfigResolver, GcConfig } from "../config.js";
+import { DetailFiles } from "../logging/detail-files.js";
+import { programName } from "../logging/detail-values.js";
 import type { HubLogger } from "../logging/hub-logger.js";
 import type { LoggerRegistry } from "../logging/index.js";
+import { LogDetail } from "../logging/log-detail.js";
 import { discardingSecurityLog, type SecurityLog } from "../logging/security-log.js";
 import {
 	findKnownHostKeys,
@@ -69,6 +72,7 @@ import {
 	readUserKnownHosts,
 } from "../ssh/known-hosts.js";
 import type { DatabaseManager } from "../storage/db.js";
+import { LogDetailDAL } from "../storage/log-detail-dal.js";
 import { MetaDAL } from "../storage/meta.js";
 import { RecordingsDAL } from "../storage/recordings.js";
 import type { SshDaemonEndpoint } from "../storage/sessions-dal.js";
@@ -462,7 +466,7 @@ export class SessionManager {
 		configResolver?: ConfigResolver,
 		hubLogger?: HubLogger,
 		loggerRegistry?: LoggerRegistry,
-		_logsDir?: string,
+		logsDir?: string,
 		securityLog?: SecurityLog,
 	) {
 		const metaDal = new MetaDAL(dbManager.meta);
@@ -623,6 +627,7 @@ export class SessionManager {
 			configResolver: configResolver ?? null,
 			loggerRegistry: loggerRegistry ?? null,
 			hubLogger: hubLogger ?? null,
+			logDetail: null,
 			// createServer always passes the hub's; only a manager built on its own,
 			// as tests do, records nothing.
 			security: securityLog ?? discardingSecurityLog(),
@@ -773,6 +778,7 @@ export class SessionManager {
 					false,
 					selection,
 				);
+				sshAgent.detail = ctx.logDetail?.recorder.connection(host.id) ?? null;
 
 				const hostKey = targetRoute(host, (id) => sshAddress(ctx.metaDal.getHost(id)));
 				const storedFp = ctx.metaDal.getHostFingerprint(hostId, hostKey);
@@ -857,6 +863,26 @@ export class SessionManager {
 		// Before any channel is adopted: rows a crash left open, deletions a stop cut short.
 		ctx.recorder.recoverAtStart();
 		this.gc.start();
+		if (logsDir !== undefined && configResolver !== undefined) {
+			ctx.logDetail = new LogDetail({
+				dal: new LogDetailDAL(dbManager.meta),
+				files: new DetailFiles(logsDir, {
+					onLoss: () => {
+						const text = "detailed logging: lines are being lost, their files cannot be written";
+						// The hub's own output, which every way of starting it has.
+						console.error(`[lasterm] ERROR ${text}`);
+						hubLogger?.log("error", text);
+					},
+				}),
+				logsDir,
+				hubVersion: HUB_VERSION,
+				level: configResolver.logConfig.level,
+				quietConfig: () => configResolver.stopAskingForDetail(),
+				isCurrent: (hostId, agent) => agents.get(hostId) === agent,
+				announce: () =>
+					this.broadcaster.broadcastToAllClients({ type: "CONFIG_CHANGED", scope: "logging" }),
+			});
+		}
 	}
 
 	// ─── Lifecycle ────────────────────────────────────────────────────────────
@@ -942,9 +968,15 @@ export class SessionManager {
 		this.ctx.clients.clear();
 		this.ctx.channels.clear();
 		this.ctx.sessions.clear();
+		await this.ctx.logDetail?.close();
 	}
 
 	// ─── DAL accessors ────────────────────────────────────────────────────────
+
+	/** Detailed logging, per machine (#1339); null without a logs folder. */
+	get logDetail(): LogDetail | null {
+		return this.ctx.logDetail;
+	}
 
 	setPrimaryToken(token: string): void {
 		this.ctx.primaryToken = token;
@@ -2503,7 +2535,7 @@ export class SessionManager {
 				// ── Non-elevated spawn ─────────────────────────────────────────────────
 				this.ctx.hubLogger?.log("debug", "handleSpawn: sending non-elevated SPAWN", {
 					requestId: baseSpawnMsg.requestId,
-					shell: baseSpawnMsg.shell,
+					shell: baseSpawnMsg.shell === undefined ? undefined : programName(baseSpawnMsg.shell),
 				});
 				const spawnResult = await this.lifecycle.sendSpawnAndWait({
 					agent: readyAgent,
@@ -3274,6 +3306,9 @@ export class SessionManager {
 		agent: SshAgent,
 		requestedRoute: string | null = null,
 	): void {
+		// Every accepted SSH connection comes through here, after its agent said
+		// which terminals it holds.
+		this.ctx.logDetail?.adopted(hostId, agent);
 		// Inventory can start an automatic retirement just before the connection is
 		// accepted. A refused stop keeps this transport. Recheck ownership after it
 		// settles, so a kept agent can accept ports and a retired one is ignored.
@@ -4342,6 +4377,7 @@ export class SessionManager {
 				this.ctx.metaDal.deleteCascadeForHost(hostId);
 				this.ctx.metaDal.deleteHost(hostId);
 			})();
+			this.ctx.logDetail?.hostsChanged();
 		} finally {
 			this.ctx.stoppingAgents.delete(hostId);
 		}
@@ -5465,6 +5501,7 @@ export class SessionManager {
 			askAboutRelayBinary,
 			selection,
 		);
+		sshAgent.detail = this.ctx.logDetail?.recorder.connection(host.id) ?? null;
 
 		console.error(`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label}`);
 		try {
@@ -5679,6 +5716,7 @@ export class SessionManager {
 						askAboutRelayBinary,
 						selection,
 					);
+					agent.detail = this.ctx.logDetail?.recorder.connection(host.id) ?? null;
 					console.error(`[lasterm-ssh] creating SshAgent for host ${host.id} (retry)`);
 					console.error(
 						`[lasterm-ssh] starting SSH connection to ${host.sshHost ?? host.label} (retry)`,

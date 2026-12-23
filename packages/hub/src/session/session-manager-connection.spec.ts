@@ -219,6 +219,9 @@ interface MockHost {
 	/** The version its agent says in HELLO. */
 	agentVersion: string;
 	protocolVersion?: number;
+	/** Its daemon takes LOG_DETAIL, and what it was sent (#1339). */
+	logDetail: boolean;
+	wishes: string[];
 	authRequests: number;
 	/** How many more socket channels fail before one opens (#701). */
 	rejectsOpens: number;
@@ -270,6 +273,7 @@ function hello(
 	agentVersion = HUB_VERSION,
 	availableShells?: string[],
 	version = PROTOCOL_VERSION,
+	logDetail = false,
 ): Buffer {
 	return Buffer.from(
 		encodeFrame({
@@ -283,6 +287,7 @@ function hello(
 				"resize",
 				...(daemon ? ["hub-identity"] : []),
 				...(daemon && acknowledgesStop ? ["stop-accepted"] : []),
+				...(logDetail ? ["log-detail"] : []),
 			],
 		}),
 	);
@@ -342,6 +347,10 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 					continue;
 				}
 				listHeld(stream, remote);
+				continue;
+			}
+			if (msg.type === "LOG_DETAIL" && remote) {
+				remote.wishes.push(msg.level);
 				continue;
 			}
 			if (msg.type === "STOP" && remote) {
@@ -467,6 +476,7 @@ function serveAgent(stream: Stream, remote?: MockHost, deferSpawnReply = false):
 				remote?.agentVersion,
 				remote?.helloShells,
 				remote?.protocolVersion,
+				remote?.logDetail,
 			),
 		);
 	}
@@ -525,6 +535,8 @@ function mockHost(
 		listStream: null,
 		lastDaemonStream: null,
 		agentVersion: HUB_VERSION,
+		logDetail: false,
+		wishes: [],
 		authRequests: 0,
 		rejectsOpens: 0,
 		spawns: 0,
@@ -948,6 +960,8 @@ async function hubWith(
 		daemonDefault?: boolean;
 		/** The host's stored OS; unknown by default. */
 		os?: "linux" | "darwin" | "windows" | null;
+		/** Keep detailed logs, and give its agent the capability (#1339). */
+		logDetail?: boolean;
 		/** A Windows SSH server that rejects Unix commands during OS detection. */
 		strictWindows?: boolean;
 	} = {
@@ -957,14 +971,28 @@ async function hubWith(
 	const remote = await mockHost(options.daemon, options.refusesForwarding, options.strictWindows);
 	const dbManager = openTestDatabases();
 	const metaDal = new MetaDAL(dbManager.meta);
-	const config = options.daemonDefault === undefined ? undefined : new ConfigResolver(metaDal);
-	if (config !== undefined) {
+	remote.logDetail = options.logDetail === true;
+	const logsDir = options.logDetail ? makeTempDir("lasterm-connection-logs-") : undefined;
+	if (logsDir !== undefined) cleanups.push(() => removeTempDir(logsDir));
+	const config =
+		options.daemonDefault === undefined && !options.logDetail
+			? undefined
+			: new ConfigResolver(metaDal);
+	if (config !== undefined && options.daemonDefault !== undefined) {
 		const configDir = makeTempDir("lasterm-connection-config-");
 		cleanups.push(() => removeTempDir(configDir));
 		config.loadFromFile(configDir);
 		await config.saveGlobalKey("ssh", "remoteDaemon", options.daemonDefault);
 	}
-	const sm = new SessionManager(dbManager, undefined, undefined, config);
+	const sm = new SessionManager(
+		dbManager,
+		undefined,
+		undefined,
+		config,
+		undefined,
+		undefined,
+		logsDir,
+	);
 	const internals = sm as unknown as { ctx: SharedSessionContext; sshMgr: SshConnectionManager };
 	const { ctx } = internals;
 	const host = ctx.metaDal.createHost({
@@ -983,6 +1011,8 @@ async function hubWith(
 			HOST_FINGERPRINT,
 			targetRoute(host, (id) => sshAddress(ctx.metaDal.getHost(id))),
 		);
+
+	sm.logDetail?.hostsChanged();
 
 	if (options.pin !== undefined)
 		dbManager.meta
@@ -1708,6 +1738,65 @@ it("tests the saved SSH destination without changing the listener", async () => 
 	expect((await api.inject({ method: "GET", url })).json()).toEqual([
 		expect.objectContaining({ id, status: "disabled", enabled: false }),
 	]);
+});
+
+describe("detailed logging and a connection being taken over (#1339)", () => {
+	async function takenOver(): Promise<{ h: Harness; settle: () => Promise<unknown> }> {
+		const h = await hubWith({ daemon: true, stored: true, os: "linux", logDetail: true });
+		h.sm.logDetail?.switchMachine(h.host.id, true);
+		h.remote.holdsList = true;
+		const connect = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+		if (connect.kind !== "connecting") throw new Error(connect.kind);
+		await until("the daemon inventory is pending", () => h.remote.listStream !== null);
+		return { h, settle: () => connect.done };
+	}
+	const aWhile = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+	it("asks its agent only once its terminals are known", async () => {
+		const { h, settle } = await takenOver();
+		await aWhile();
+		expect(h.remote.wishes).toEqual([]);
+		h.remote.releaseList();
+		await settle();
+		await until("the wish", () => h.remote.wishes.length > 0);
+		expect(h.remote.wishes).toEqual(["debug"]);
+	});
+
+	it("sends nothing to an agent whose host became a local one meanwhile", async () => {
+		const { h, settle } = await takenOver();
+		h.metaDal.updateHost(h.host.id, { type: "local" });
+		h.sm.logDetail?.hostsChanged();
+		h.remote.releaseList();
+		await settle().catch(() => {});
+		await aWhile();
+		expect(h.remote.wishes).toEqual([]);
+		// Its connection ends as a local host's does, before the databases close.
+		h.remote.dropLinks();
+		await until("its session is over", () => !h.ctx.sessions.has(h.host.id));
+	});
+
+	it("launches a remote daemon at info while the hub is at trace", async () => {
+		const h = await hubWith({ daemon: true, stored: true, os: "linux", logDetail: true });
+		h.ctx.agentConfig = { ...h.ctx.agentConfig, logLevel: "trace" };
+		h.remote.daemonSocket = "silent";
+		const connect = h.sm.connectHost(h.host.id, { clientId: h.window.id });
+		if (connect.kind !== "connecting") throw new Error(connect.kind);
+		await connect.done.catch(() => {});
+		const launches = h.remote.execs.filter((command) => /--daemon/.test(command));
+		expect(launches.length).toBeGreaterThan(0);
+		for (const command of launches) expect(command).toMatch(/--log-level '?info'?/);
+	});
+
+	it("sends nothing to a connection given up before its list ended", async () => {
+		const { h, settle } = await takenOver();
+		h.sm.disconnectHost(h.host.id);
+		h.remote.releaseList();
+		await settle().catch(() => {});
+		h.sm.logDetail?.switchMachine(h.host.id, false);
+		h.sm.logDetail?.switchMachine(h.host.id, true);
+		await aWhile();
+		expect(h.remote.wishes).toEqual([]);
+	});
 });
 
 it("keeps an enabled SSH port waiting while daemon authentication is unresolved", async () => {

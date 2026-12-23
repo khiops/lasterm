@@ -68,6 +68,7 @@ import { KeybindingError, loadKeybindings, writeKeybinding } from "./config-keyb
 import {
 	configFilePath,
 	readConfigTable,
+	readConfigTableStrictly,
 	readOverlay,
 	readsSharedConfig,
 } from "./config-sources.js";
@@ -1112,9 +1113,10 @@ export class ConfigResolver {
 
 	/**
 	 * Rewrite config.toml through `change`, which receives its text ("" when
-	 * there is none), then reload. One write, however many keys it changes.
+	 * there is none), then reload. One write, however many keys it changes; none
+	 * when it gives null.
 	 */
-	private editConfigFile(change: (toml: string) => string): void {
+	private editConfigFile(change: (toml: string) => string | null): void {
 		if (!this._configDir) {
 			throw new Error("ConfigResolver: configDir not set — call loadFromFile() first");
 		}
@@ -1131,18 +1133,40 @@ export class ConfigResolver {
 			tomlString = readFileSync(configPath, "utf8");
 		}
 
-		tomlString = change(tomlString);
+		const changed = change(tomlString);
+		if (changed === null) return;
 
 		// Ensure the config directory exists (may not exist on first run or in CI)
 		mkdirSync(this._configDir, { recursive: true });
 
 		// Atomic write: write to temp, then rename
 		const tmpPath = `${configPath}.tmp`;
-		writeFileSync(tmpPath, tomlString, "utf8");
+		writeFileSync(tmpPath, changed, "utf8");
 		replaceFileSync(tmpPath, configPath);
 
 		// Reload to update in-memory state
 		this.loadFromFile(this._configDir, false);
+	}
+
+	/**
+	 * Make `[logging] level` stop asking for detail at the next start (#1339). The
+	 * file is written only if it asks for it, and must be seen not to afterwards.
+	 */
+	stopAskingForDetail(): void {
+		if (!this._configDir) {
+			throw new Error("ConfigResolver: configDir not set — call loadFromFile() first");
+		}
+		const configDir = this._configDir;
+		const asks = (ownText?: string): boolean => {
+			const { level } = extractLogConfig(readConfigTableStrictly(configDir, ownText));
+			return level === "debug" || level === "trace";
+		};
+		if (!asks()) return;
+		// Decided again on the content being edited: it may have been saved since.
+		this.editConfigFile((toml) =>
+			asks(toml) ? setTomlKey(toml, "logging", "level", "info") : null,
+		);
+		if (asks()) throw new Error("config.toml still asks for detailed logging after it was edited");
 	}
 
 	keybindings: ShortcutSnapshot = { overrides: {}, diagnostic: null };

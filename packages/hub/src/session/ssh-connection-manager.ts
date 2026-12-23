@@ -710,6 +710,7 @@ export class SshConnectionManager {
 					false,
 					selection,
 				);
+				sshAgent.detail = this.ctx.logDetail?.recorder.connection(host.id) ?? null;
 				const hostKey = targetRoute(host, (id) => sshAddress(this.ctx.metaDal.getHost(id)));
 				const storedFp = this.ctx.metaDal.getHostFingerprint(hostId, hostKey);
 				const sessionFp =

@@ -1396,6 +1396,33 @@ describe("SshAgent", () => {
 		Buffer.from([5, 0, 0, 0, 0x81, 0xa1, 0x61, 0xa1, 0x62, 0x40, 0, 0, 0]),
 	]);
 
+	it("a chatty stderr does not block terminals (#1339)", async () => {
+		const half = Buffer.alloc(4_000_000, "e");
+		const { server, port } = await createMockSshServer((stream) => {
+			const { stderr } = stream as unknown as { stderr: NodeJS.WritableStream };
+			// Each part only once the one before has gone: a reader that stops blocks it.
+			stderr.write(half, () => {
+				stream.write(makeHelloFrame());
+				stderr.write(half, () => {
+					stream.write(Buffer.from(encodeFrame({ type: "HEARTBEAT_ACK", ts: "marker" })));
+				});
+			});
+		});
+		servers.push(server);
+
+		const fp = await getServerFingerprint(port);
+		const agent = new SshAgent(makeHost(port));
+		agents.push(agent);
+		const messages: ProtocolMessage[] = [];
+		agent.on("message", (message: ProtocolMessage) => messages.push(message));
+
+		await agent.start(fp);
+		await vi.waitFor(
+			() => expect(messages.at(-1)).toEqual({ type: "HEARTBEAT_ACK", ts: "marker" }),
+			{ timeout: 10_000 },
+		);
+	}, 20_000);
+
 	it("skips what the remote shell printed before the agent's HELLO (#749)", async () => {
 		const hello = makeHelloFrame();
 		const after = Buffer.from(encodeFrame({ type: "HEARTBEAT_ACK", ts: "after" }));

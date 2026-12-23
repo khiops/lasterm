@@ -27,10 +27,12 @@ import type {
 } from "@lasterm/shared";
 import { DEFAULT_CHANNEL_NAME, ErrorCode, generateId, getSocketPath } from "@lasterm/shared";
 import { HUB_VERSION } from "../build-version.js";
+import { programName } from "../logging/detail-values.js";
 import { sameSshTarget } from "../ssh-route.js";
 import type { AgentConnection } from "./agent-connection.js";
 import { connectOrLaunch } from "./agent-launcher.js";
 import type { ChannelLifecycleManager } from "./channel-lifecycle-manager.js";
+import { failureCategory } from "./connection-failure.js";
 import { daemonAuthFrame } from "./daemon-auth.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { assertQuitFence, captureQuitFence, type QuitFence } from "./quit-fence.js";
@@ -149,6 +151,7 @@ export class AgentConnectionManager {
 		if (helloMsg.agentVersion === HUB_VERSION) return null;
 
 		const error = new AgentVersionMismatchError(helloMsg.agentVersion, HUB_VERSION);
+		agent.detail?.failed("agent_version");
 		this.ctx.hubLogger?.log("warn", "agent-connection-manager: deployed agent version mismatch", {
 			hostId,
 			sessionId,
@@ -183,7 +186,7 @@ export class AgentConnectionManager {
 			hostId,
 			agentVersion: helloMsg.agentVersion,
 			capabilities: helloMsg.capabilities,
-			availableShells: helloMsg.availableShells,
+			availableShells: helloMsg.availableShells?.map(programName),
 		});
 		// After a deploy, a version that disagrees means the binary is not the
 		// one this hub meant to put there: stop. Not when the agent answering is
@@ -637,6 +640,7 @@ export class AgentConnectionManager {
 		});
 
 		agent.on("close", () => {
+			this.ctx.logDetail?.left(agent);
 			this.ctx.hubLogger?.log("info", "agent-connection-manager: agent closed", { hostId });
 			// Current or replaced, the pastes it took end for their windows (#1014).
 			this.ctx.pastes?.agentGone(agent);
@@ -811,6 +815,8 @@ export class AgentConnectionManager {
 			sessionId,
 			socketPath,
 		});
+		const detail = this.ctx.logDetail?.recorder.connection(null) ?? null;
+		detail?.step("started");
 		let agent: LastermAgent | null = null;
 		try {
 			agent = await connectOrLaunch(
@@ -819,6 +825,8 @@ export class AgentConnectionManager {
 				undefined,
 				this.ctx.hubLogger ?? undefined,
 				() => assertQuitFence(this.ctx, quitEpoch),
+				undefined,
+				detail,
 			);
 			// A connect which completed after quit began is not adopted.
 			assertQuitFence(this.ctx, quitEpoch);
@@ -856,6 +864,7 @@ export class AgentConnectionManager {
 
 			assertQuitFence(this.ctx, quitEpoch);
 			this.ctx.commits.adoptAgent(quitEpoch, hostId, agent);
+			this.ctx.logDetail?.adopted(hostId, agent);
 			this.broadcaster.updateSessionStatus(hostId, sessionId, "active");
 			this.ctx.hubLogger?.log("info", "agent-connection-manager: agent active", { hostId });
 			// A daemon an older hub started, and that holds nothing of this hub's,
@@ -865,6 +874,7 @@ export class AgentConnectionManager {
 
 			return agent;
 		} catch (err) {
+			detail?.failed(failureCategory(err, "agent_unreachable"));
 			if (agent !== null) {
 				if (this.ctx.agents.get(hostId) === agent) {
 					this.ctx.agents.delete(hostId);

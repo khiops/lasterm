@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { LogConfig } from "@lasterm/shared";
-import { severityForLevel } from "./levels.js";
+import { LOG_SEVERITY, severityForLevel } from "./levels.js";
 
 /**
  * The size a hub log moves aside at. `hub.jsonl` rotates at it, the daemon's
@@ -32,7 +32,10 @@ export class HubLogger {
 
 	log(level: LogConfig["level"], msg: string, extra?: Record<string, unknown>): void {
 		if ((severityForLevel(level) ?? severityForLevel("info") ?? 2) < this.minSeverity) return;
-		this.write(level, msg, extra);
+		// Detail has files of its own (#1339): `hub.jsonl` would move aside sooner for
+		// it, and take the security events with it.
+		const file = (severityForLevel(level) ?? LOG_SEVERITY.info) >= LOG_SEVERITY.info;
+		this.write(level, msg, extra, file);
 	}
 
 	/**
@@ -45,7 +48,12 @@ export class HubLogger {
 		this.write(level, msg, extra);
 	}
 
-	private write(level: LogConfig["level"], msg: string, extra?: Record<string, unknown>): void {
+	private write(
+		level: LogConfig["level"],
+		msg: string,
+		extra?: Record<string, unknown>,
+		file = true,
+	): void {
 		const entry: Record<string, unknown> = {
 			ts: new Date().toISOString(),
 			lvl: level,
@@ -53,7 +61,7 @@ export class HubLogger {
 			...extra,
 		};
 
-		if (this.output === "file" || this.output === "both") {
+		if (file && (this.output === "file" || this.output === "both")) {
 			this.writeFileLine(entry);
 		}
 		if (this.output === "stderr" || this.output === "both") {

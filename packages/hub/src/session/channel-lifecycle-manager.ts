@@ -31,6 +31,7 @@ import {
 	generateId,
 	validateCustomCommand,
 } from "@lasterm/shared";
+import { id, programName, word } from "../logging/detail-values.js";
 import { type AgentConnection, AgentRefusedHub } from "./agent-connection.js";
 import { daemonAuthFrame } from "./daemon-auth.js";
 import { hostDefaultProfile } from "./host-profile-menu.js";
@@ -427,7 +428,7 @@ export class ChannelLifecycleManager {
 		this.ctx.hubLogger?.log("debug", "channel-lifecycle: sendSpawnAndWait entry", {
 			hostId,
 			requestId: spawnMsg.requestId,
-			shell: spawnMsg.shell,
+			shell: spawnMsg.shell === undefined ? undefined : programName(spawnMsg.shell),
 			agentConnected: agent.connected,
 		});
 		if (this.ctx.stoppingAgents.has(hostId)) {
@@ -480,6 +481,9 @@ export class ChannelLifecycleManager {
 				// The connection it went over went down meanwhile: the host is away,
 				// which says nothing about the terminal (#605).
 				const hostStatus = hostAwayDuringSpawn(this.ctx, hostId, agent);
+				agent.detail?.note("error", word("SPAWN not answered in time"), {
+					requestId: id(spawnMsg.requestId),
+				});
 				this.ctx.hubLogger?.log("error", "channel-lifecycle: SPAWN_OK timeout", {
 					requestId: spawnMsg.requestId,
 					timeoutMs: SPAWN_TIMEOUT_MS,
@@ -1900,10 +1904,12 @@ export class ChannelLifecycleManager {
 				} catch (error) {
 					signal?.throwIfAborted();
 					if (error instanceof AgentRefusedHub) this.rejectDaemonAuth(hostId, error);
+					agent.detail?.failed("inventory");
 					throw new SshDaemonInventoryError(error);
 				}
 				signal?.throwIfAborted();
 				if (!agent.connected) {
+					agent.detail?.failed("inventory");
 					throw new SshDaemonInventoryError(
 						new Error("The agent connection closed during inventory"),
 					);

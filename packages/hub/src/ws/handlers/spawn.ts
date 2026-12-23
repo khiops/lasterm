@@ -1,5 +1,6 @@
 import type { UiSpawnMessage } from "@lasterm/shared";
 import { isValidDimensions, isValidEnv, isValidUlid, validateShell } from "@lasterm/shared";
+import { programName } from "../../logging/detail-values.js";
 import { HostUnreachableError } from "../../session/host-reachability.js";
 import { answeringSpawn } from "../../session/session-manager.js";
 import type { WsHandlerContext } from "./types.js";
@@ -8,7 +9,14 @@ export function handleSpawn(msg: UiSpawnMessage, ctx: WsHandlerContext): void {
 	const { clientId, log, sessionManager, writeLockManager } = ctx;
 
 	log.debug(
-		{ hostId: msg.hostId, clientId, shell: msg.shell, cols: msg.cols, rows: msg.rows },
+		{
+			hostId: msg.hostId,
+			clientId,
+			// Not validated yet, and never its folder.
+			shell: typeof msg.shell === "string" ? programName(msg.shell) : undefined,
+			cols: msg.cols,
+			rows: msg.rows,
+		},
 		"spawn-handler: received SPAWN",
 	);
 

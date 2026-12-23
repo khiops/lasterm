@@ -7,6 +7,16 @@ heading, with a pointer to the section that replaced it. A section without one i
 
 ---
 
+## HUB-LOG-DETAIL — detailed logging is switched per machine, and ends by itself (#1339, 2026-12-23)
+
+- **The hub alone decides.** It keeps each machine's end in `meta.db`, tells the agents, and answers the page. An agent applies the last request; the page holds no state.
+- **24 hours, for good.** A machine left on would fill 48 MB again and again for nobody. The end is judged at each line, and one found past stays past, whatever the clock says later.
+- **By hand keeps working.** `[logging] level = "debug"` or `"trace"` in `config.toml` turns every machine on without an end, as it did for the whole log. Its lines go to the detail's own files rather than to `hub.jsonl`, whose 10 MB they could push the security events out of. "Off everywhere" edits the file, since the next start would otherwise turn everything on again.
+- **Launched agents get `info`.** An agent keeps the level it was launched with for days: detail reaches it by LOG_DETAIL alone, which ends.
+- **A line per machine or none.** Each line about a remote host has its `hostId`, so that one host's log can be taken out of the file without another's.
+- **Stored first, applied after.** A switch whose state cannot be stored changes nothing. An end that cannot be stored still ends.
+- **Any client may switch it.** One that authenticates can already open a terminal on the same machines.
+
 ## AGENT-LOG-DETAIL — a hub turns an agent's detailed logging on without restarting it (#1339, 2026-12-22)
 
 - **A message, not a launch option.** An agent holds terminals, and restarting one to change its log level ends them. LOG_DETAIL (PROTOCOL.md § 3.23) changes it while it runs.
@@ -14,7 +24,6 @@ heading, with a pointer to the section that replaced it. A section without one i
 - **Its own files, its own lines.** The usual log keeps its level, its files and their bound. The detail has 48 MB per folder, bounded in bytes over every agent writing there, since agents on stdio come and go. Its lines are built from what may be written rather than filtered from the usual ones, which carry the texts other programs send.
 - **Typing leaves no measure.** One line in 10 seconds per terminal, with no number: even a count per 10 seconds would tell how fast someone types.
 - **A terminal never waits for it.** Lines go through a bounded queue to a thread of their own; when it is full, or the disk refuses, they are lost and the usual log says so once.
-- **Not covered here.** The hub's side, which asks, and the switches in Settings.
 
 
 ## EXPLORER-OPEN-IN — File Explorer's "Open in lasterm" opens a local terminal (#1236, #1237)

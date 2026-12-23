@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TestConnectMessage } from "@lasterm/shared";
+import { DEFAULT_AGENT_CONFIG, type TestConnectMessage } from "@lasterm/shared";
 import { afterAll, afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { AuthCancelledError } from "./auth-cancelled.js";
@@ -610,6 +610,7 @@ describe("SshConnectionManager — reconnect reaches the daemon", () => {
 			trustedAgentSha256: new Map(),
 			trustedOnceFingerprints: new Map(),
 			agents: new Map(),
+			agentConfig: DEFAULT_AGENT_CONFIG,
 			hubLogger: null,
 		} as unknown as SharedSessionContext;
 
@@ -668,6 +669,7 @@ describe("SshConnectionManager — reconnect cache-only promptAuth", () => {
 			trustedAgentSha256: new Map(),
 			trustedOnceFingerprints: new Map(),
 			agents: new Map(),
+			agentConfig: DEFAULT_AGENT_CONFIG,
 			hubLogger: null,
 		} as unknown as SharedSessionContext;
 

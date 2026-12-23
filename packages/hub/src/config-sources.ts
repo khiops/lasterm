@@ -255,6 +255,29 @@ export function readConfigTable(
 	return mergeSharedAndOverlay(readShared(context), overlay.ok ? overlay.value : {});
 }
 
+/**
+ * The configuration as `readConfigTable` gives it, except that a file which exists
+ * and cannot be read or understood is an error. `ownText` stands for the content
+ * of the file in `configDir`, for a caller about to replace it.
+ */
+export function readConfigTableStrictly(
+	configDir: string,
+	ownText?: string,
+	context: ConfigSourceContext = currentContext(),
+): TOML.JsonMap {
+	const file = configFilePath(configDir);
+	let own: TOML.JsonMap;
+	try {
+		own = TOML.parse(ownText ?? readFileSync(file, "utf8"));
+	} catch (error) {
+		if (ownText !== undefined || !isAbsent(error)) {
+			throw new Error(`${file} is unavailable: ${describeConfigError(error)}`);
+		}
+		own = {};
+	}
+	return context.channel === "dev" ? mergeSharedAndOverlay(readShared(context, true), own) : own;
+}
+
 /** Whether this process reads S under O. */
 export function readsSharedConfig(context: ConfigSourceContext = currentContext()): boolean {
 	return context.channel === "dev";

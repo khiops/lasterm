@@ -12081,22 +12081,23 @@ mod tests {
         let root = std::fs::canonicalize(state_dir.path()).unwrap();
         let root = root.to_str().unwrap();
         let root = Path::new(root.strip_prefix(r"\\?\").unwrap_or(root));
-        std::fs::create_dir(root.join("real")).unwrap();
+        let real = root.join("real");
+        std::fs::create_dir(&real).unwrap();
         // Another name of the same folder.
         let alias = root.join("alias");
         #[cfg(windows)]
         assert!(std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
-            .args([&alias, &root.join("real")])
+            .args([&alias, &real])
             .status()
             .unwrap()
             .success());
         #[cfg(unix)]
-        std::os::unix::fs::symlink(root.join("real"), &alias).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
 
         let mut opened = Vec::new();
-        for _ in 0..2 {
-            logs_folder::open_in(&alias, |folder| {
+        for state_dir in [&real, &alias] {
+            logs_folder::open_in(state_dir, |folder| {
                 assert!(folder.is_dir(), "{} was not created", folder.display());
                 opened.push(folder.to_path_buf());
                 Ok(())
@@ -12104,7 +12105,7 @@ mod tests {
             .unwrap();
         }
 
-        let expected = root.join("real").join("logs");
+        let expected = real.join("logs");
         assert_eq!(opened, [expected.clone(), expected.clone()]);
         #[cfg(unix)]
         assert_eq!(std::fs::metadata(&expected).unwrap().mode() & 0o777, 0o700);

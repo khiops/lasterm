@@ -134,6 +134,12 @@ export interface DeployOptions {
 	 * there.
 	 */
 	approvedSha256?: string | null;
+	/**
+	 * Called with the hash of the hub's own copy once the host has that program,
+	 * uploaded now or found there. Without a copy, a later connection accepts
+	 * that program and no other, and a connection that deploys nothing may run
+	 * it for the host's logs (#1339).
+	 */
 	onAgentPinned?: (hostId: string, sha256: string) => void;
 	onAgentUpdated?: (hostId: string) => void;
 	fetchAgentBinary?: AgentBinaryFetcher;
@@ -1250,7 +1256,8 @@ export async function deployAgentIfNeeded(
 			// Compare local vs remote SHA256 — re-upload on mismatch or unknown remote hash
 			const localSha = getLocalSha256(localBinary);
 			if (remoteSha !== null && localSha !== null && remoteSha === localSha) {
-				// Hashes match — nothing to do
+				// Hashes match — nothing to upload
+				onAgentPinned?.(hostId, localSha);
 				return {
 					deployed: false,
 					remoteMatchesHubVersionCache: true,
@@ -1266,11 +1273,7 @@ export async function deployAgentIfNeeded(
 			// someone replaces it (#456, #555, #725).
 			await uploadAgentBinary(client, localBinary, existingPath, os, options.sftp);
 			onAgentUpdated?.(hostId);
-			// Refresh the pin to the newly uploaded binary's hash so the next
-			// reconnect without local cache doesn't trigger another mismatch prompt.
-			if (localSha !== null) {
-				onAgentPinned?.(hostId, localSha);
-			}
+			if (localSha !== null) onAgentPinned?.(hostId, localSha);
 			return {
 				deployed: true,
 				remoteMatchesHubVersionCache: false,
@@ -1318,6 +1321,8 @@ export async function deployAgentIfNeeded(
 
 	// 5. Upload: SFTP where the server offers it, else over an exec channel (#722)
 	await uploadAgentBinary(client, localBinary, remotePath, os, options.sftp);
+	const uploadedSha = getLocalSha256(localBinary);
+	if (uploadedSha !== null) onAgentPinned?.(hostId, uploadedSha);
 
 	return { deployed: true, remoteMatchesHubVersionCache: false, remotePath, os, arch };
 }

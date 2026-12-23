@@ -12,6 +12,7 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	rmSync,
 	symlinkSync,
 	unlink,
 	utimesSync,
@@ -2859,11 +2860,17 @@ describe("deployAgentIfNeeded — agent already present", () => {
 			},
 		});
 
-		const result = await deployAgentIfNeeded(client, { os: "linux", arch: "x64" }, makeOptions());
+		const onAgentPinned = vi.fn();
+		const result = await deployAgentIfNeeded(
+			client,
+			{ os: "linux", arch: "x64" },
+			makeOptions({ onAgentPinned }),
+		);
 
 		expect(result.deployed).toBe(false);
 		expect(result.remoteMatchesHubVersionCache).toBe(true);
 		expect(result.remotePath).toBe(existingPath);
+		expect(onAgentPinned.mock.calls).toEqual([["host-1", localSha]]);
 	});
 
 	it("2. SHA256 mismatch (local cache) → re-upload, onAgentUpdated called", async () => {
@@ -3127,6 +3134,33 @@ describe("deployAgentIfNeeded — agent already present", () => {
 		expect([...files]).toEqual([
 			["/home/user/.local/bin/lasterm-agent", { content: join(cacheDir, binaryName), mode: 0o755 }],
 		]);
+	});
+
+	it("12b. A first install keeps its hash: without a local binary later, that agent alone is taken", async () => {
+		const localBinary = writeCachedAgentBinary("linux", "x64", "installed");
+		const installed = createHash("sha256").update("installed").digest("hex");
+		const onAgentPinned = vi.fn();
+		await deployAgentIfNeeded(
+			makeAgentNotFoundClient(makeMockSftp({ files: new Map() })),
+			{ os: "linux", arch: "x64" },
+			makeOptions({ onAgentPinned }),
+		);
+		expect(onAgentPinned.mock.calls).toEqual([["host-1", installed]]);
+
+		rmSync(localBinary);
+		const pinnedSha256 = onAgentPinned.mock.calls[0]?.[1];
+		const again = (remoteSha: string) =>
+			deployAgentIfNeeded(
+				makeAgentFoundClient(existingPath, remoteSha),
+				{ os: "linux", arch: "x64" },
+				makeOptions({ pinnedSha256, onAgentPinned }),
+			);
+		expect((await again(installed)).deployed).toBe(false);
+		const changed = await again(REMOTE_SHA_DIFFERENT).catch((e: unknown) => e);
+		expect(changed).toBeInstanceOf(AgentBinaryDecisionNeeded);
+		expect((changed as AgentBinaryDecisionNeeded).mismatch).toBe(true);
+		// Finding an agent there keeps nothing: only the hub's own copy vouches.
+		expect(onAgentPinned).toHaveBeenCalledTimes(1);
 	});
 
 	it("fetches a versioned binary on SEA cache miss, then deploys it", async () => {

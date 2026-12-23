@@ -313,6 +313,8 @@ That is only safe because none of them holds anything open while it waits:
 
 **A resumed attempt re-reads the remote binary.** The person answered about the hash they were shown, and a binary that changed while the question was open was never the one anybody approved: the attempt that resumes compares what it finds against the approved hash and asks again if they differ.
 
+**The hub keeps one agent hash per host** (`hosts.agent_sha256`): the one a person approved for good, or that of the hub's own copy once the host has that program, whether the hub installed it, replaced another with it or found it already there (#1339). Without a copy of its own, the hub takes an agent with that exact hash without asking, and asks about any other, unless a person trusted that one until the hub stops. A hub that restarts while the host still holds terminals deploys nothing: for the host's logs, it then runs the installed agent only if it is the hub's own copy or has that hash.
+
 What ends such a wait, since time does not: the answer; the person leaving (their client is gone and no other can route the prompt, so the context is cleared and every prompt it holds resolves); an explicit cancel; the hub quitting. A **reconnect** asks nobody at all — it runs while the person may not be looking — so a binary nothing trusts ends the reconnect rather than deciding for them.
 
 Elevation keeps a bound: its connection is the session the person is already using, not something the question opened.

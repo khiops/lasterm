@@ -31,7 +31,7 @@ getrandom = "0.4"
 reqwest = { version = "0.12", features = ["blocking", "rustls-tls-native-roots"], default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-webpki = "0.103"
-tokio = { version = "1", features = ["io-util", "macros", "net", "sync"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["__rustls-tls", "connect"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 dirs = "7"

@@ -78,16 +78,20 @@
 
 		<section class="logs-section">
 			<h3 :id="`${titleId}-files`" class="section-title">{{ text(copy.files) }}</h3>
+			<p class="note">{{ text(copy.downloadHelp) }}</p>
 
 			<ul v-if="rows.length > 0" class="machines" :aria-labelledby="`${titleId}-files`">
 				<li v-for="row in rows" :key="row.id" :data-files="row.id">
 					<HostBadge :host="row.badge" :size="20" />
 					<div class="machine-text">
-						<b>{{ row.name }}</b>
+						<b :id="`${titleId}-${row.id}-files`">{{ row.name }}</b>
 						<p v-if="row.id !== LOCAL_MACHINE && !row.agentConnected" class="note">
 							{{ text(copy.notConnected) }}
 						</p>
 						<p v-else-if="row.logsDir !== null" class="note"><code>{{ row.logsDir }}</code></p>
+						<p v-if="row.id in downloadFailures" class="logs-error" role="alert">
+							{{ downloadFailures[row.id]?.message }}
+						</p>
 					</div>
 					<button
 						v-if="row.id === LOCAL_MACHINE && runsInTauri"
@@ -96,6 +100,19 @@
 						@click="openFolder"
 					>
 						{{ text(copy.openFolder) }}
+					</button>
+					<!-- While it waits it keeps the keyboard, which a disabled button loses. -->
+					<button
+						v-else
+						:id="`${titleId}-${row.id}-download`"
+						class="logs-button"
+						type="button"
+						:aria-labelledby="`${titleId}-${row.id}-download ${titleId}-${row.id}-files`"
+						:disabled="row.id !== LOCAL_MACHINE && !row.agentConnected"
+						:aria-disabled="downloading.has(row.id) || undefined"
+						@click="download(row.id)"
+					>
+						{{ text(copy.download) }}
 					</button>
 				</li>
 			</ul>
@@ -144,6 +161,7 @@ import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useHostsStore } from "../../../stores/hosts.js";
 import { EVERY_MACHINE, LOCAL_MACHINE, type MachineLogging, useLoggingStore } from "../../../stores/logging.js";
+import { downloadMachineLogs } from "../../../utils/host-download.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { hubBaseUrl, isTauriRuntime } from "../../../utils/hub-url.js";
 import { hubRefusal } from "../../../utils/hub-answer.js";
@@ -272,6 +290,23 @@ async function openFolder(): Promise<void> {
 	} catch (error) {
 		folderError.value = runtimeDiagnostic(error).detail ?? "";
 	}
+}
+
+// ─── The logs of a machine as one ZIP ────────────────────────────────────────
+
+/** The machines asked for their logs, until the hub answered and the desktop's dialog closed. */
+const downloading = ref<ReadonlySet<string>>(new Set());
+/** Why a machine gave none, by its id, until its button is pressed again. */
+const downloadFailures = ref<Readonly<Record<string, { readonly message: string }>>>({});
+
+async function download(id: string): Promise<void> {
+	if (downloading.value.has(id)) return;
+	downloading.value = new Set([...downloading.value, id]);
+	const { [id]: _, ...others } = downloadFailures.value;
+	downloadFailures.value = others;
+	const started = await downloadMachineLogs(id);
+	downloading.value = new Set([...downloading.value].filter((other) => other !== id));
+	if (started.kind === "failed") downloadFailures.value = { ...downloadFailures.value, [id]: started };
 }
 
 // ─── Log files kept (#646) ───────────────────────────────────────────────────
@@ -424,11 +459,12 @@ code {
 	transition: background 0.15s ease;
 }
 
-.logs-button:hover:not(:disabled) {
+.logs-button:hover:not(:disabled, [aria-disabled="true"]) {
 	background: var(--nt-hover);
 }
 
-.logs-button:disabled {
+.logs-button:disabled,
+.logs-button[aria-disabled="true"] {
 	opacity: 0.5;
 	cursor: not-allowed;
 }
@@ -473,6 +509,10 @@ code {
 	font-size: 12px;
 	line-height: 1.4;
 	overflow-wrap: anywhere;
+}
+
+.machine-text .logs-error {
+	margin: 6px 0 0;
 }
 
 .files-kept {

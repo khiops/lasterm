@@ -12,7 +12,9 @@
 //! Nothing here logs a path or a name: they are the user's.
 
 use crate::native_messages as messages;
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
+use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +29,9 @@ pub(crate) const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a download waits for the hub's next bytes before it fails.
 pub(crate) const IDLE_LIMIT: Duration = Duration::from_secs(60);
+
+/// How often a download that waits for the hub looks whether it was cancelled.
+const CANCEL_CHECK: Duration = Duration::from_millis(100);
 
 /// How long the download client waits to connect to the hub.
 pub(crate) const CONNECT_LIMIT: Duration = Duration::from_secs(10);
@@ -235,17 +240,73 @@ pub(crate) trait Source: Read {
     }
 }
 
-impl Source for reqwest::blocking::Response {
+/// The hub's answer to `fetch`. A cancel ends any wait for its bytes, and
+/// dropping it closes the connection: the hub learns at once that nobody reads.
+pub(crate) struct HubResponse<'a> {
+    response: reqwest::Response,
+    /// What came and was not read yet.
+    left: VecDeque<u8>,
+    cancel: &'a AtomicBool,
+}
+
+/// Ask the hub for `url` with the desktop's bearer. None once `cancel` is set.
+pub(crate) fn fetch<'a>(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+    cancel: &'a AtomicBool,
+) -> Option<reqwest::Result<HubResponse<'a>>> {
+    let answer = unless_cancelled(cancel, async {
+        client.get(url).bearer_auth(token).send().await
+    })?;
+    Some(answer.map(|response| HubResponse {
+        response,
+        left: VecDeque::new(),
+        cancel,
+    }))
+}
+
+/// Wait for `work` on the async runtime; None as soon as `cancel` is seen set.
+fn unless_cancelled<T>(cancel: &AtomicBool, work: impl Future<Output = T>) -> Option<T> {
+    tauri::async_runtime::block_on(async {
+        let mut work = std::pin::pin!(work);
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return None;
+            }
+            if let Ok(done) = tokio::time::timeout(CANCEL_CHECK, &mut work).await {
+                return Some(done);
+            }
+        }
+    })
+}
+
+impl Read for HubResponse<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while self.left.is_empty() {
+            match unless_cancelled(self.cancel, self.response.chunk()) {
+                None => return Err(std::io::Error::other("cancelled")),
+                Some(Err(error)) => return Err(std::io::Error::other(error)),
+                Some(Ok(None)) => return Ok(0),
+                Some(Ok(Some(chunk))) => self.left = chunk.to_vec().into(),
+            }
+        }
+        self.left.read(buf)
+    }
+}
+
+impl Source for HubResponse<'_> {
     fn status(&self) -> u16 {
-        reqwest::blocking::Response::status(self).as_u16()
+        self.response.status().as_u16()
     }
 
     fn content_length(&self) -> Option<u64> {
-        reqwest::blocking::Response::content_length(self)
+        self.response.content_length()
     }
 
     fn etag(&self) -> Option<String> {
-        self.headers()
+        self.response
+            .headers()
             .get(reqwest::header::ETAG)
             .and_then(|value| value.to_str().ok())
             .map(str::to_string)
@@ -262,6 +323,9 @@ pub(crate) struct FileJob {
     pub partial: Option<String>,
     /// What the target was when the dialog returned, if anything was there.
     pub existing_at_dialog: Option<Identity>,
+    /// Whether an answer that does not say its length is taken: a machine's logs
+    /// (#1339), made as they are sent. It is whole once it ended normally.
+    pub unknown_length: bool,
 }
 
 /// Write `source` to `job`'s target through its partial, telling `progress`
@@ -271,7 +335,7 @@ pub(crate) fn write_file(
     job: &FileJob,
     mut source: impl Source,
     cancel: &AtomicBool,
-    started: impl FnOnce(Option<String>, u64),
+    started: impl FnOnce(Option<String>, Option<u64>),
     mut progress: impl FnMut(u64, Option<u64>),
     ops: &dyn PlaceOps,
     locale: impl Fn() -> &'static str,
@@ -294,12 +358,13 @@ pub(crate) fn write_file(
         });
         return Outcome::Failed { error, code };
     }
-    let Some(total) = source.content_length() else {
+    let total = source.content_length();
+    if total.is_none() && !job.unknown_length {
         return Outcome::Failed {
             error: messages::DOWNLOAD_MISSING_LENGTH.text(locale()).to_owned(),
             code: None,
         };
-    };
+    }
     started(source.etag(), total);
     let partial_name = job
         .partial
@@ -346,10 +411,11 @@ pub(crate) fn write_file(
         written += read as u64;
         if told.elapsed() >= PROGRESS_EVERY {
             told = Instant::now();
-            progress(written, Some(total));
+            progress(written, total);
         }
     }
-    if written != total {
+    // Without a length, one cut before its end was a read error above.
+    if let Some(total) = total.filter(|total| *total != written) {
         return fail(messages::DOWNLOAD_ENDED_EARLY.with_pair(locale(), written, total));
     }
     if let Err(error) = file.sync_all() {
@@ -470,12 +536,12 @@ pub(crate) fn download_client(
     config: rustls::ClientConfig,
     redirects: reqwest::redirect::Policy,
     idle: Duration,
-) -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
         .no_proxy()
-        // The blocking client applies this to each wait, the connection and
-        // every read of the body: a steady download never meets it.
-        .timeout(idle)
+        // For the answer, then for each read of the body: a steady download
+        // never meets it.
+        .read_timeout(idle)
         .connect_timeout(CONNECT_LIMIT)
         .redirect(redirects)
         .use_preconfigured_tls(config)
@@ -492,7 +558,7 @@ mod tests {
         job: &FileJob,
         source: impl Source,
         cancel: &AtomicBool,
-        started: impl FnOnce(Option<String>, u64),
+        started: impl FnOnce(Option<String>, Option<u64>),
         progress: impl FnMut(u64, Option<u64>),
         ops: &dyn PlaceOps,
     ) -> Outcome {
@@ -563,6 +629,7 @@ mod tests {
             name: name.to_string(),
             partial: None,
             existing_at_dialog: identity_of(&dir.join(name)),
+            unknown_length: false,
         }
     }
 
@@ -797,7 +864,7 @@ mod tests {
             |_, _| {},
             &RealOps,
         );
-        assert_eq!(seen, vec![(None, 3)]);
+        assert_eq!(seen, vec![(None, Some(3))]);
     }
 
     #[test]
@@ -1100,11 +1167,117 @@ Connection: close
         format!("http://{address}/api/channels/01K840CHAN0000000000000001/files/content?path=x")
     }
 
-    fn plain_client(idle: Duration) -> reqwest::blocking::Client {
+    fn plain_client(idle: Duration) -> reqwest::Client {
         let config = rustls::ClientConfig::builder()
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth();
         download_client(config, reqwest::redirect::Policy::none(), idle).unwrap()
+    }
+
+    /// `url` fetched and written as the shell does it.
+    fn download(job: &FileJob, url: &str, idle: Duration, cancel: &AtomicBool) -> Outcome {
+        match fetch(&plain_client(idle), url, "token", cancel) {
+            None => Outcome::Cancelled,
+            Some(Ok(response)) => write_file(job, response, cancel, |_, _| {}, |_, _| {}, &RealOps),
+            Some(Err(error)) => Outcome::Failed {
+                error: error.to_string(),
+                code: None,
+            },
+        }
+    }
+
+    /// A one-request HTTP server that sends `answer`, then closes; or, with
+    /// `events`, tells it when the request came, then once the client closed.
+    fn answering_server(
+        answer: Vec<u8>,
+        events: Option<std::sync::mpsc::Sender<&'static str>>,
+    ) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = socket.read(&mut request);
+            socket.write_all(&answer).unwrap();
+            if let Some(events) = events {
+                let _ = events.send("asked");
+                while matches!(socket.read(&mut request), Ok(read) if read > 0) {}
+                let _ = events.send("closed");
+            }
+        });
+        format!("http://{address}/api/logs/machines/01K1339HOST000000000000001/content")
+    }
+
+    const CHUNKED: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+
+    #[test]
+    fn a_response_without_a_length_is_kept_only_when_it_ended_normally() {
+        let whole = format!("{CHUNKED}3\r\nPK1\r\n3\r\n2ZI\r\n0\r\n\r\n");
+        // Every byte of the archive, and the connection closed before the last chunk.
+        let cut = format!("{CHUNKED}3\r\nPK1\r\n3\r\n2ZI\r\n");
+        let run = |answer: &str, unknown_length: bool, stays: bool| {
+            let dir = temp_dir("chunked");
+            let job = FileJob {
+                unknown_length,
+                ..job(&dir, "logs.zip")
+            };
+            let events = stays.then(|| std::sync::mpsc::channel().0);
+            let url = answering_server(answer.as_bytes().to_vec(), events);
+            let outcome = download(&job, &url, IDLE_LIMIT, &AtomicBool::new(false));
+            (outcome, dir)
+        };
+
+        let (outcome, dir) = run(&whole, true, true);
+        assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+        assert_eq!(read(&dir.join("logs.zip")), b"PK12ZI");
+        assert_eq!(entries(&dir), vec!["logs.zip"]);
+
+        let (outcome, dir) = run(&cut, true, false);
+        assert!(
+            matches!(&outcome, Outcome::Failed { error, code: None } if error.starts_with("The download stopped: ")),
+            "{outcome:?}"
+        );
+        assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
+
+        // A file's answer says its length, or is refused.
+        let (outcome, dir) = run(&whole, false, true);
+        assert_eq!(
+            outcome,
+            Outcome::Failed {
+                error: "The hub did not say how long the file is".into(),
+                code: None,
+            }
+        );
+        assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
+    }
+
+    #[test]
+    fn a_cancel_ends_a_wait_for_the_hub_and_its_connection() {
+        // Nothing yet, then a first piece and nothing more: far from the idle limit.
+        for answer in ["", &format!("{CHUNKED}3\r\nPK1\r\n")] {
+            let dir = temp_dir("cancel-wait");
+            let (tell, events) = std::sync::mpsc::channel();
+            let url = answering_server(answer.as_bytes().to_vec(), Some(tell));
+            let cancel = AtomicBool::new(false);
+            let job = FileJob {
+                unknown_length: true,
+                ..job(&dir, "logs.zip")
+            };
+            let outcome = std::thread::scope(|scope| {
+                let events = &events;
+                let download = scope.spawn(|| download(&job, &url, IDLE_LIMIT, &cancel));
+                assert_eq!(events.recv(), Ok("asked"));
+                // Once the partial is there, the first piece came and the next one is awaited.
+                while !answer.is_empty() && entries(&dir).is_empty() && !download.is_finished() {
+                    std::thread::yield_now();
+                }
+                cancel.store(true, Ordering::SeqCst);
+                download.join().unwrap()
+            });
+            assert_eq!(outcome, Outcome::Cancelled);
+            assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
+            assert_eq!(events.recv_timeout(IDLE_LIMIT / 2), Ok("closed"));
+        }
     }
 
     #[test]
@@ -1112,37 +1285,23 @@ Connection: close
         // Four pieces 400 ms apart: 1.6 s in all, past a 1 s limit on each wait.
         let dir = temp_dir("steady");
         let url = trickling_server(4000, 4, Duration::from_millis(400));
-        let response = plain_client(Duration::from_secs(1))
-            .get(&url)
-            .send()
-            .unwrap();
-        let outcome = write_file(
+        let outcome = download(
             &job(&dir, "f.bin"),
-            response,
+            &url,
+            Duration::from_secs(1),
             &AtomicBool::new(false),
-            |_, _| {},
-            |_, _| {},
-            &RealOps,
         );
         assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
 
         // One piece after 1.5 s of silence: the wait for bytes gives up.
         let dir = temp_dir("idle");
         let url = trickling_server(4000, 1, Duration::from_millis(1500));
-        let outcome = match plain_client(Duration::from_secs(1)).get(&url).send() {
-            Ok(response) => write_file(
-                &job(&dir, "f.bin"),
-                response,
-                &AtomicBool::new(false),
-                |_, _| {},
-                |_, _| {},
-                &RealOps,
-            ),
-            Err(error) => Outcome::Failed {
-                error: error.to_string(),
-                code: None,
-            },
-        };
+        let outcome = download(
+            &job(&dir, "f.bin"),
+            &url,
+            Duration::from_secs(1),
+            &AtomicBool::new(false),
+        );
         assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
         assert!(entries(&dir).is_empty(), "the partial went");
     }

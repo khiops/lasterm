@@ -35,6 +35,7 @@ import {
 	type Window,
 } from "../logging/log-detail.fixture.js";
 import { usePlatformDirs } from "../platform-dirs.fixture.js";
+import { SshAgent } from "../session/ssh-agent.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { registerLogRoutes } from "./logs.js";
 import { parsePagination } from "./pagination.js";
@@ -787,7 +788,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			const sha256 = createHash("sha256").update(fs.readFileSync(host.program)).digest("hex");
 			home.dal.updateHostAgentSha256(entry.id, sha256);
 			home.dal.updateHostOsArch(entry.id, windows ? "windows" : "linux", "x64");
-			return { host, hub, entry };
+			return { host, hub, entry, sha256 };
 		}
 
 		it("the usual one, for an older agent still running that tells none", async () => {
@@ -818,7 +819,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 		});
 
 		it("nothing deployed: the installed program, if the hub knows it", async () => {
-			const { host, hub, entry } = await reached();
+			const { host, hub, entry, sha256 } = await reached();
 			host.write({ [DAILY]: "told\n" });
 			const { deployAgentIfNeeded } = await import("../session/agent-deployer.js");
 			vi.mocked(deployAgentIfNeeded).mockClear();
@@ -828,6 +829,14 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			expect(response.statusCode, response.body).toBeLessThan(300);
 			await until("connected", async () => (await hub.machine(entry.id)).agentConnected);
 			expect(deployAgentIfNeeded).not.toHaveBeenCalled();
+			// The program that carried the connection, whatever is kept for the host since.
+			const asked = vi.spyOn(SshAgent.prototype, "logExportCommand");
+			home.dal.updateHostAgentSha256(entry.id, null);
+			expect(await archive(hub, entry.id)).toEqual({ [DAILY]: "told\n" });
+
+			// As one that a temporary relay carried: it says nothing of the installed one.
+			Object.assign(asked.mock.contexts[0] as object, { relayAgentPath: null });
+			home.dal.updateHostAgentSha256(entry.id, sha256);
 			expect(await archive(hub, entry.id)).toEqual({ [DAILY]: "told\n" });
 
 			const fetched = vi.spyOn(globalThis, "fetch");
@@ -835,7 +844,7 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			const refused = await hub.request("GET", contentUrl(entry.id));
 			expect(refused.statusCode).toBe(502);
 			expect(code(refused)).toBe("LOGS_UNREADABLE");
-			expect(host.exports).toHaveLength(1);
+			expect(host.exports).toHaveLength(2);
 			expect(fetched).not.toHaveBeenCalled();
 		});
 

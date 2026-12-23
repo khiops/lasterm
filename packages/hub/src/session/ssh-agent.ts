@@ -531,8 +531,9 @@ export class SshAgent extends AgentConnection {
 	 */
 	remoteAgentPath: string | null = null;
 	/**
-	 * The installed program that carried this connection to its daemon, checked
-	 * against this hub's own copy: nothing is kept of that check for the host.
+	 * The installed program that carried this connection to its daemon, once
+	 * checked. That check may have left nothing kept for the host: the hub's own
+	 * copy, or an approval for this run, may have vouched for it.
 	 */
 	private relayAgentPath: string | null = null;
 	authenticatedPeer: SshDaemonPeer | undefined;
@@ -639,7 +640,7 @@ export class SshAgent extends AgentConnection {
 					client,
 					relayCommand(agent.path, endpoint, os, waitMs, this.remoteDaemonChannel),
 				);
-				if (agent.localCopy) this.relayAgentPath = agent.path;
+				this.relayAgentPath = agent.path;
 				return stream;
 			} catch (err) {
 				if (err instanceof RelayFailed && err.predates && !agent.localCopy) {

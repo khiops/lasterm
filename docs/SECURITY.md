@@ -800,8 +800,8 @@ use is recorded again, with the number that were not.
 A request URL reaches a line only through the request serializer of
 `packages/hub/src/logging/request-log.ts`, which keeps its path and the names of its query
 parameters, and writes `[redacted]` for each value. Fastify also composes a few messages around the
-raw URL itself, so every line then passes a last filter that redacts the values of `asset_token` and
-`ticket` wherever they appear. Request headers are never logged: the one error that carries them, Node's report of a
+raw URL itself, so every line of that logger then passes a last filter that redacts the values of the
+URL parameters `asset_token` and `ticket`. Request headers are never logged: the one error that carries them, Node's report of a
 request it could not parse, is logged without the raw bytes it holds.
 
 Detailed logging, the hub's and an agent's (STORAGE.md § 12.2 and § 12.3), adds to this list a

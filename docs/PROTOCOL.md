@@ -3175,7 +3175,8 @@ Only regular files are read, never through a link.
 `lasterm-logs-<label>-<YYYY-MM-DD>.zip` (`this-computer` for `local`; the hub's date; what a file name
 cannot hold replaced by `_`), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and no
 `Content-Length`: it is chunked. **A download that could not give everything never ends normally**:
-the connection closes before the last chunk, and the archive has no directory. So does one past what
+the connection closes before the last chunk, and the archive has no directory, which is all that an
+HTTP/1.0 client, to which nothing is chunked, can tell it by. So does one past what
 a ZIP without ZIP64 holds: 4 GiB, or 65,535 files.
 
 **Tickets** are those of "Downloads" above, with these differences: one is for one machine's logs; a

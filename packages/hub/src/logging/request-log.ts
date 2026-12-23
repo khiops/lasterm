@@ -90,8 +90,9 @@ const SECRET_VALUE_RE = new RegExp(
  * cover a URL logged as a request, but Fastify also composes messages around
  * the raw URL itself — a reply sent twice names the URL it was sent on, in the
  * message and in the error — and those are strings no serializer sees. This
- * pass is what makes the asset token, and a download's ticket (#840, #1339),
- * absent from every line, whoever wrote it.
+ * pass withholds the asset token, and a download's ticket (#840, #1339), from
+ * every line of this logger that gives them as a URL's parameter. It knows
+ * neither by its value alone.
  */
 export function withholdSecretsFromLine(line: string): string {
 	return line.replace(SECRET_VALUE_RE, `$1${REDACTED}`);

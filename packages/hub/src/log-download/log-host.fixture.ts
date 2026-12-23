@@ -152,6 +152,9 @@ export function readZip(zip: Buffer): Record<string, string> {
 		if (zip.readUInt32LE(local) !== 0x04034b50) throw new Error("no local header");
 		const start = local + 30 + zip.readUInt16LE(local + 26);
 		// What a reader of the stream goes by says the same as the directory.
+		if (zip.readUInt16LE(at + 10) !== 8 || (zip.readUInt16LE(at + 8) & 8) === 0) {
+			throw new Error(`${name}: not deflated, or with no descriptor`);
+		}
 		const said = [zip.subarray(local + 6, local + 10), zip.toString("utf8", local + 30, start)];
 		if (!zip.subarray(at + 8, at + 12).equals(said[0] as Buffer) || said[1] !== name) {
 			throw new Error(`${name}: its local header differs`);

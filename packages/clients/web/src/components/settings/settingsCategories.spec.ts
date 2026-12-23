@@ -23,6 +23,14 @@ describe("settings category visibility", () => {
 		}
 	});
 
+	it("shows Logs right after Agents, for the whole app only (#1339)", () => {
+		const ids = getVisibleSettingsCategories("global", false).map((cat) => cat.id);
+		expect(ids.slice(ids.indexOf("agents"))).toEqual(["agents", "logs", "profiles", "keybindings"]);
+		for (const scope of ["host", "channel"] as const) {
+			expect(getVisibleSettingsCategories(scope, true).map((cat) => cat.id)).not.toContain("logs");
+		}
+	});
+
 	it("hides the desktop category outside Tauri", () => {
 		const categories = getVisibleSettingsCategories("global", false);
 

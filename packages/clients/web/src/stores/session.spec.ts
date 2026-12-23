@@ -10,6 +10,7 @@ import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { HOSTS_CHANGED_READ_DELAY_MS, useHostsStore } from "./hosts.js";
 import { useKeybindingsStore } from "./keybindings.js";
+import { useLoggingStore } from "./logging.js";
 import { useRecordingsStore } from "./recordings.js";
 import { useSessionStore } from "./session.js";
 import { useThemeStore } from "./theme.js";
@@ -389,6 +390,52 @@ describe("useSessionStore — CONFIG_CHANGED", () => {
 		wsHarness.instances[0]?.emit({ type: "CONFIG_CHANGED", scope: "ui" });
 
 		expect(loadUiConfig).toHaveBeenCalledOnce();
+	});
+
+	it("reads detailed logging again on a change made elsewhere and once a lost connection is back, while a page shows it", async () => {
+		wsHarness.hubBaseUrl = "https://hub.lasterm.test";
+		let on = false;
+		const reads: string[] = [];
+		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			const { pathname } = new URL(String(input));
+			if (pathname !== "/api/logging") return Response.json([]);
+			reads.push(pathname);
+			const local = {
+				id: "local",
+				on,
+				state: null,
+				date: null,
+				agent_connected: true,
+				logs_dir: null,
+			};
+			return Response.json({ by_hand: null, machines: [local] });
+		});
+		try {
+			await useSessionStore().connect();
+			const ws = wsHarness.instances[0];
+			const logging = useLoggingStore();
+			ws?.emit({ type: "CONFIG_CHANGED", scope: "logging" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(reads, "read with no page to show it").toHaveLength(0);
+
+			logging.show();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(logging.state?.machines[0]?.on).toBe(false);
+			on = true;
+			ws?.emit({ type: "CONFIG_CHANGED", scope: "logging" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(logging.state?.machines[0]?.on).toBe(true);
+
+			// Changed while nothing could say so.
+			ws?.emitDisconnect();
+			on = false;
+			ws?.emitReconnect();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(logging.state?.machines[0]?.on).toBe(false);
+		} finally {
+			fetch.mockRestore();
+			wsHarness.hubBaseUrl = null;
+		}
 	});
 
 	it("waits for a read begun after a lost shortcut receipt before making edits available", async () => {

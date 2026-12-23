@@ -48,6 +48,16 @@ describe("Settings › Agents › Keep an agent running on remote hosts", () => 
 	});
 });
 
+describe("Settings › Agents › Agent logs", () => {
+	it("no longer has the log files kept, which Settings › Logs holds (#1339)", async () => {
+		mount();
+		await nextTick();
+		expect(root.querySelector("#agent-log-files-kept")).toBe(null);
+		expect(root.textContent).toContain("Keep an agent running");
+		expect(root.textContent).not.toMatch(/log files/i);
+	});
+});
+
 describe("Settings › Agents › versions that do not match", () => {
 	it("links to the issue that tracks the update path", async () => {
 		mount("0.16.0");

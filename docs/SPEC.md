@@ -1611,6 +1611,7 @@ Every hub writes the security events of SECURITY.md § 7.1 through `HubLogger`, 
 - **By hand**: with `level` at `debug` or `trace` when the hub starts, every machine is on, without an end. One turned off then is an exception, kept until it is turned on. The ends set by switches wait meanwhile, and hold again at a start with another level. Turning every machine off also writes `level = "info"` in `config.toml`, if it still asks for detail.
 - **What it makes happen.** The hub writes what it does for a machine that is on, and asks that machine's agent for the same (LOG_DETAIL, PROTOCOL.md § 3.23): when it starts to use a connection to it, at each change, and at least every minute while it is on. An agent without the capability is asked nothing, and its terminals are untouched.
 - A host that is deleted, or becomes a local one, loses its state. A duplicate starts without one.
+- **Settings › Logs** is where it is switched, for one machine or for all. The page shows what the hub answers, reads it again when the hub says it changed or a lost connection is back, and gives the folder each connected machine writes its logs in. The desktop opens this computer's.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -1652,6 +1653,12 @@ copy under `%LOCALAPPDATA%\Packages\O2CSI.Lasterm_sx7tynvv0nmw4\LocalCache\Roami
 it exists, else `%APPDATA%\lasterm\`), read only, with its own `config.toml` applied on top, key by
 key in each section; its Settings changes go to its own file only, and the release file's
 `[agent] socket_path` is ignored ([CONFIG_REFERENCE.md](CONFIG_REFERENCE.md)).
+
+**Installed from the Store**, on Windows, the state directory may really be
+`%LOCALAPPDATA%\Packages\O2CSI.Lasterm_sx7tynvv0nmw4\LocalCache\Local\lasterm\`: Windows puts there
+what the app creates under `%LOCALAPPDATA%`, and shows it to the app alone under the usual path. A
+`%LOCALAPPDATA%\lasterm` that was there before the app keeps being used. Settings › Logs shows the
+real path of `logs`, and opens it.
 
 ### Directory Contents
 

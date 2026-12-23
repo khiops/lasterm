@@ -8,6 +8,7 @@ mod display_language;
 mod downloads;
 mod explorer_menu;
 pub mod hub_log;
+mod logs_folder;
 mod native_messages;
 mod open_folder;
 mod store_updates;
@@ -6709,6 +6710,15 @@ fn reveal_downloaded(
     Ok(())
 }
 
+/// Open the logs folder of this computer's hub (#1339).
+#[tauri::command]
+fn open_logs_folder(app: tauri::AppHandle) -> Result<(), String> {
+    let failed =
+        |error: String| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(native_locale(&app), error);
+    let state_dir = get_state_dir().map_err(failed)?;
+    logs_folder::open_in(&state_dir, logs_folder::show).map_err(|error| failed(error.to_string()))
+}
+
 #[tauri::command]
 async fn pick_and_read_agent_file(
     app: tauri::AppHandle,
@@ -7413,6 +7423,7 @@ pub fn run() {
                 download_hub_file_to,
                 cancel_hub_download,
                 reveal_downloaded,
+                open_logs_folder,
                 take_open_folder_requests,
                 has_open_folder_requests,
                 explorer_menu::get_explorer_menu_visible,
@@ -12062,6 +12073,38 @@ mod tests {
             .unwrap(),
             directory.join("lasterm-dev")
         );
+    }
+
+    #[test]
+    fn the_logs_folder_opened_exists_and_is_named_as_it_really_is() {
+        let state_dir = instance_test_dir("logs-folder");
+        let mut opened = Vec::new();
+        for _ in 0..2 {
+            logs_folder::open_in(state_dir.path(), |folder| {
+                assert!(folder.is_dir(), "{} was not created", folder.display());
+                opened.push(folder.to_path_buf());
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        // Another name of the same folder than the one it was asked by.
+        let real = std::fs::canonicalize(state_dir.join("logs")).unwrap();
+        let real = real.to_str().unwrap();
+        let expected = PathBuf::from(real.strip_prefix(r"\\?\").unwrap_or(real));
+        assert_eq!(opened, [expected.clone(), expected]);
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::metadata(state_dir.join("logs")).unwrap().mode() & 0o777,
+            0o700
+        );
+    }
+
+    #[test]
+    fn a_logs_folder_that_cannot_be_created_opens_nothing() {
+        let state_dir = instance_test_dir("logs-folder-file");
+        std::fs::write(state_dir.join("logs"), "").unwrap();
+        assert!(logs_folder::open_in(state_dir.path(), |_| panic!("opened")).is_err());
     }
 
     #[test]

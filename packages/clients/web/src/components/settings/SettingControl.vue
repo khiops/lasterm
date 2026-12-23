@@ -53,6 +53,7 @@
 				:checked="Boolean(modelValue)"
 				:disabled="disabled"
 				:aria-labelledby="labelledBy"
+				:aria-describedby="descriptionIds"
 				@change="onToggleChange"
 			/>
 			<span class="toggle-track">
@@ -108,7 +109,7 @@
 </template>
 
 <script setup lang="ts">
-import { inject, ref, useId } from "vue";
+import { computed, inject, ref, useId } from "vue";
 import { message } from "../../i18n/messages.js";
 import { settingsMessages } from "../../i18n/settings-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
@@ -126,6 +127,9 @@ const props = defineProps<{
 	step?: number;
 	disabled?: boolean;
 	placeholder?: string;
+	/** What names the control outside a setting row, and what describes a switch: ids. */
+	labelIds?: string;
+	descriptionIds?: string;
 }>();
 
 const emit = defineEmits<{
@@ -134,8 +138,9 @@ const emit = defineEmits<{
 
 const language = useDisplayLanguageStore();
 
-/** The label of the row the control is in, which names it (#637); none outside a row. */
-const labelledBy = inject(SETTING_ROW_LABEL_ID, undefined);
+/** The label of the row the control is in, which names it (#637); outside a row, its `labelIds`. */
+const rowLabelId = inject(SETTING_ROW_LABEL_ID, undefined);
+const labelledBy = computed(() => props.labelIds ?? rowLabelId);
 const fontTriggerId = `font-trigger-${useId()}`;
 
 function onInput(event: Event): void {

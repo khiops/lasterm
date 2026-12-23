@@ -41,7 +41,7 @@ import { isDisplayableIconImage } from "../utils/host-icon.js";
  */
 const props = withDefaults(
 	defineProps<{
-		host: Host;
+		host: Pick<Host, "label"> & Partial<Pick<Host, "color" | "iconType" | "iconValue">>;
 		status?: HostStatus | null;
 		size?: number;
 	}>(),

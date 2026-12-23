@@ -24,6 +24,7 @@ export const ALL_CATEGORIES: CategoryDef[] = [
 	{ id: "elevation", scopes: ["global"] },
 	{ id: "desktop", scopes: ["global"], desktopOnly: true },
 	{ id: "agents", scopes: ["global"] },
+	{ id: "logs", scopes: ["global"] },
 	{ id: "profiles", scopes: ["global"] },
 	{ id: "keybindings", scopes: ["global"] },
 ];

@@ -49,6 +49,10 @@ vi.mock("./categories/FileTransferCategory.vue", stubCategory);
 vi.mock("./categories/ElevationCategory.vue", stubCategory);
 vi.mock("./categories/AgentManagerCategory.vue", stubCategory);
 vi.mock("./categories/DesktopCategory.vue", stubCategory);
+vi.mock("./categories/LogsCategory.vue", async () => {
+	const { h: render } = await import("vue");
+	return { default: () => render("p", { class: "stub-logs" }, "The Logs page") };
+});
 vi.mock("./categories/ConfirmationsCategory.vue", stubCategory);
 vi.mock("./ProfilesSettings.vue", stubCategory);
 
@@ -140,6 +144,17 @@ describe("Settings: opening and closing", () => {
 		await press("Escape");
 		expect(close).toHaveBeenCalledOnce();
 		expect(document.activeElement).toBe(opener);
+	});
+});
+
+describe("Settings: the Logs page (#1339)", () => {
+	it("opens from its place in the menu, after Agents", async () => {
+		mountPanel({ category: "agents" });
+		await open();
+		await press("ArrowDown");
+		expect(document.activeElement).toBe(menuItem("logs"));
+		expect(menuItem("logs").textContent?.trim()).toBe("Logs");
+		expect(el(".settings-content").textContent?.trim()).toBe("The Logs page");
 	});
 });
 

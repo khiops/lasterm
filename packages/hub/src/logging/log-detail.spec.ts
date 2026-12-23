@@ -1,4 +1,12 @@
-import fs, { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, {
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import type { Host, ProtocolMessage } from "@lasterm/shared";
@@ -1012,6 +1020,24 @@ describe("config.toml asks for detail (A11)", () => {
 });
 
 // ─── The agents ───────────────────────────────────────────────────────────────
+
+describe("the folder of the hub's own logs", () => {
+	it("is where they really are, before anything was logged there and after (D7)", async () => {
+		const home = homeWith();
+		const real = join(home.dir, "package");
+		mkdirSync(real);
+		// As Windows shows a Store app its own folders: under another path than the real one.
+		symlinkSync(real, join(home.dir, "usual"), "junction");
+		const usual = join(home.dir, "usual", "logs");
+		const expected = join(realpathSync.native(real), "logs");
+		const hub = await home.start({ logsDir: usual });
+		// As with `output = "stderr"`, when no file was ever written there.
+		rmSync(usual, { recursive: true, force: true });
+		expect((await hub.machine("local")).logsDir).toBe(expected);
+		mkdirSync(usual, { recursive: true });
+		expect((await hub.machine("local")).logsDir).toBe(expected);
+	});
+});
 
 describe("what a connected agent changes in the answer", () => {
 	it("gives the folder of the agent connected now, as text", async () => {

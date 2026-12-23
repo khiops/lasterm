@@ -442,9 +442,10 @@ NODE-SQLITE (#893).
 - **Discard removes by recorded path; the sweep by name, age and ignorance.** Discard and the
   7-day expiry remove exactly the temporaries their record names, at once or, for a host away, at
   its next connection, the record kept as `discarded` until then. The sweep at an upload's start
-  removes only what matches the hub's naming, is a file, is older than an hour and that no record
-  knows: what a hub that died before writing its record left. The hour is there for another hub
-  writing to the same folder, whose temporaries no record of this one knows; a temporary whose bytes
+  removes only what matches the hub's naming, is a file, is older than 8 days and that no record
+  knows: what a hub that died before writing its record left. The 8 days are there for another hub
+  uploading to the same folder, whose temporaries no record of this one knows, and which keeps those
+  of an interrupted upload for 7 days; a temporary whose bytes
   are all there carries the file's own time, so a second hub's upload waiting on a conflict there
   can look old. That case was accepted: it needs two hubs uploading into one folder, one of them
   leaving a conflict unanswered.

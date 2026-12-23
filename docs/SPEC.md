@@ -301,7 +301,7 @@ Local daemon, single process, binds to 127.0.0.1.
   Each window's uploads stop interrupted, their acknowledged prefix kept, and the hub exits at once
 - `TRANSFER_DISCARD` and a 7-day expiry remove what an upload left on its host, at once or at the
   host's next connection; an upload's start sweeps the folders it lists of temporaries no record
-  knows, older than an hour. Logs no path and no name, and nothing per chunk at INFO
+  knows, older than 8 days. Logs no path and no name, and nothing per chunk at INFO
 
 **Cache Manager:**
 - Write-through: every OUTPUT chunk → spool.db
@@ -529,7 +529,8 @@ closing a pane or a tab, or the terminal ending, stops none of them.
 - **Drop targets.** A terminal pane: its wrapper in `PaneLayout.vue` has a file branch beside its
   pane-move zones (`useUploadDrop`), which prevents `dragover` and `drop` only for files it will take,
   and sets `dropEffect = "none"` for those it refuses: a reader (another window holds the write lock;
-  "Request write" is offered where the drag was let go), an ended terminal, and `transfer_drop = "off"`.
+  "Request write" is offered where the drag was let go), an ended terminal, `transfer_drop = "off"`, and
+  a terminal whose settings are not read yet.
   The panel's list (the folder shown) and a folder row (that folder) take files whatever
   `transfer_drop` says. Anything else (a pane moved, a link) is left to the page,
   where `utils/file-drop-guard.ts` refuses what nothing takes. While files are dragged over a terminal,

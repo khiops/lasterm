@@ -7,6 +7,7 @@ import { shortcutRowMessages } from "../i18n/shortcut-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import { useFilesPanelStore } from "../stores/files-panel.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useProfilesStore } from "../stores/profiles.js";
 import { useWriteLockStore } from "../stores/writelock.js";
@@ -214,6 +215,7 @@ export function useCommandPalette() {
 	const writeLockStore = useWriteLockStore();
 	const _authStore = useAuthStore();
 	const profilesStore = useProfilesStore();
+	const filesPanelStore = useFilesPanelStore();
 	const language = useDisplayLanguageStore();
 	const t = (key: LocalizedMessage) => message(language.locale, key);
 	const hostRows = useHostRows();
@@ -376,13 +378,18 @@ export function useCommandPalette() {
 					icon: "📁",
 					shortcut: shortcutLabel("files.toggle"),
 				},
-				// The picker, to the focused terminal's directory, without a drag (#837).
-				{
-					id: "action:files-upload",
-					label: t(copy.uploadFiles),
-					type: "action",
-					icon: "⬆",
-				},
+				// The picker, to the focused terminal's directory, without a drag (#837): with none,
+				// there is nowhere to send to.
+				...(filesPanelStore.focusedChannelId === null
+					? []
+					: [
+							{
+								id: "action:files-upload",
+								label: t(copy.uploadFiles),
+								type: "action" as const,
+								icon: "⬆",
+							},
+						]),
 			];
 
 			for (const a of actions) {

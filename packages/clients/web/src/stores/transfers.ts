@@ -127,7 +127,8 @@ import { useWriteLockStore } from "./writelock.js";
 
 /** A terminal's file-transfer settings, as its pane resolved them, and whether it ended. */
 export interface TerminalUploadSettings {
-	readonly drop: TransferDrop;
+	/** Null while the terminal's settings are not read yet: a drop on it is refused until then. */
+	readonly drop: TransferDrop | null;
 	readonly confirmDrop: boolean;
 	readonly onConflict: TransferOnConflict;
 	readonly ended: boolean;

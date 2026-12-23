@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import { useFilesPanelStore } from "../stores/files-panel.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { type HostVisibleProfile, useProfilesStore } from "../stores/profiles.js";
 import { type AppActionId, shortcutLabel } from "../utils/app-shortcuts.js";
@@ -226,11 +227,9 @@ describe("useCommandPalette", () => {
 			const palette = useCommandPalette();
 			palette.search("split");
 
-			// The letters in a row come before those merely in order ("Files: Upload to…").
 			expect(palette.results.value.filter((r) => r.type === "action").map((r) => r.id)).toEqual([
 				"action:split-right",
 				"action:split-down",
-				"action:files-upload",
 			]);
 		});
 
@@ -266,10 +265,9 @@ describe("useCommandPalette", () => {
 			const palette = useCommandPalette();
 			palette.search("split");
 			const count = palette.results.value.length;
-			expect(count).toBe(3);
+			expect(count).toBe(2);
 
 			palette.moveDown(); // index 1
-			palette.moveDown(); // index 2
 			palette.moveDown(); // wraps to 0
 			expect(palette.selectedIndex.value).toBe(0);
 		});
@@ -278,7 +276,7 @@ describe("useCommandPalette", () => {
 			const palette = useCommandPalette();
 			palette.search("split");
 			const count = palette.results.value.length;
-			expect(count).toBe(3);
+			expect(count).toBe(2);
 
 			// selectedIndex starts at 0, moveUp wraps to last
 			palette.moveUp();
@@ -570,6 +568,17 @@ describe("useCommandPalette", () => {
 			if (item === undefined) throw new Error("Files: Show panel is not offered");
 			palette.execute(item);
 			expect(handler).toHaveBeenCalledExactlyOnceWith("action:files-show");
+		});
+
+		it("offer the upload to this terminal's directory only while a terminal has the focus", () => {
+			const palette = useCommandPalette();
+			palette.search(">upload to this");
+			expect(palette.results.value).toEqual([]);
+
+			useFilesPanelStore().setFocused("01ARZ3NDEKTSV4RRFFQ69G5FAA");
+			expect(palette.results.value.map((r) => r.label)).toEqual([
+				"Files: Upload to this terminal's directory…",
+			]);
 		});
 
 		// The keyboard shortcuts overlay (#639): App.vue opens it (App.spec.ts), as Ctrl+/ does.

@@ -72,6 +72,17 @@ describe("taking or refusing a drop", () => {
 		});
 	});
 
+	it("refuses a drop on the terminal while its setting is not read yet, never one on the panel", () => {
+		expect(dropDecision(facts({ transferDrop: null }))).toEqual({
+			kind: "refuse",
+			reason: "loading",
+		});
+		expect(dropDecision(facts({ target: "panel", transferDrop: null }))).toEqual({ kind: "take" });
+		expect(dropDecision(facts({ target: "folder", transferDrop: null }))).toEqual({
+			kind: "take",
+		});
+	});
+
 	it("leaves to the page what is not files, and a pane still spawning", () => {
 		// The guard of utils/file-drop-guard.ts refuses those, or a pane move takes its own.
 		expect(dropDecision(facts({ carriesFiles: false }))).toEqual({ kind: "ignore" });
@@ -144,7 +155,7 @@ describe("what the confirmation says", () => {
 				[],
 				{ locale: "fr", formatLocale: "fr-FR" },
 			),
-		).toBe("hello.txt : 1 fichier, 16 o");
+		).toBe("hello.txt\u00a0: 1 fichier, 16 o");
 	});
 
 	it("lists every name a Windows host refuses, case clashes and long paths, before any byte moves", () => {

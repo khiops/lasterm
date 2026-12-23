@@ -31,14 +31,14 @@ export interface DropFacts {
 	/** The terminal the drop is for; null for a pane still spawning. */
 	readonly channelId: string | null;
 	readonly role: DropRole;
-	/** `transfer_drop`, for a drop on the terminal itself. */
-	readonly transferDrop: TransferDrop;
+	/** `transfer_drop`, for a drop on the terminal itself; null while it is not read yet. */
+	readonly transferDrop: TransferDrop | null;
 	/** The terminal ended, was killed, or is gone. */
 	readonly ended: boolean;
 }
 
 /** Why a drop is refused: the cursor says no, and the overlay says why. */
-export type DropRefusal = "reader" | "off" | "ended";
+export type DropRefusal = "reader" | "off" | "ended" | "loading";
 
 export type DropDecision =
 	/** Not ours: a pane moved, a link. The guard refuses it if nothing takes it. */
@@ -59,6 +59,9 @@ export function dropDecision(facts: DropFacts): DropDecision {
 	if (facts.role === "reader") return { kind: "refuse", reason: "reader" };
 	if (facts.target === "terminal" && facts.transferDrop === "off") {
 		return { kind: "refuse", reason: "off" };
+	}
+	if (facts.target === "terminal" && facts.transferDrop === null) {
+		return { kind: "refuse", reason: "loading" };
 	}
 	return { kind: "take" };
 }

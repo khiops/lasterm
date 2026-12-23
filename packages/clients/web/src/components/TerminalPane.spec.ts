@@ -1042,6 +1042,19 @@ describe("TerminalPane takes what it draws with when it changes", () => {
 		});
 	});
 
+	it("says the drop setting unknown until its profile is read, so that no drop slips past an off", async () => {
+		xterm.profile = { transferDrop: "off" };
+		xterm.profileRead = false;
+		await openLive();
+		const transfers = useTransfersStore();
+		expect(transfers.settingsFor(T).drop).toBeNull();
+
+		paneProfile().read();
+		await settle();
+
+		expect(transfers.settingsFor(T).drop).toBe("off");
+	});
+
 	it("takes the font and scrollback of its profile when they change", async () => {
 		await openLive();
 

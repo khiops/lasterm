@@ -1922,7 +1922,8 @@ watch(
 	() =>
 		[
 			effectiveChannelId.value,
-			resolvedProfile.value.transferDrop,
+			// The defaults stand in until the profile is read: "off" would not be known yet.
+			resolvedFor.value === null ? null : (resolvedProfile.value.transferDrop ?? 'upload'),
 			resolvedProfile.value.transferConfirmDrop,
 			resolvedProfile.value.transferOnConflict,
 			isDead.value || hasEnded.value || isGone.value,
@@ -1934,7 +1935,7 @@ watch(
 		}
 		if (channelId === null) return;
 		transfers.setTerminalSettings(channelId, {
-			drop: drop ?? 'upload',
+			drop,
 			confirmDrop: confirmDrop !== false,
 			onConflict: onConflict ?? 'ask',
 			ended,

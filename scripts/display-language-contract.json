@@ -1910,6 +1910,7 @@
 		"uploadPreflightMessages.large": "{files},{size}",
 		"uploadPreflightMessages.linkSkippedOne": "{count}",
 		"uploadPreflightMessages.linkSkippedOther": "{count}",
+		"uploadPreflightMessages.loading": "",
 		"uploadPreflightMessages.more": "{count}",
 		"uploadPreflightMessages.off": "{host}",
 		"uploadPreflightMessages.oneBadName": "{count},{host}",

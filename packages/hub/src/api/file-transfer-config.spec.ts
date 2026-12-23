@@ -5,7 +5,7 @@
  * in, and the scoped write "Always do this", the files panel and an upload's
  * conflict step share (`planProfileWrite`), made against the real routes.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type CascadeResponse,
@@ -156,6 +156,22 @@ describe("file transfer's keys round-trip", () => {
 		const fresh = loadUiConfig(configDir);
 		expect(fresh).toMatchObject(expected);
 		expect(fresh.layout.transferPanelWidth).toBe(420);
+	});
+
+	it("without the [experimental] switch of an older config.toml, neither served nor taken back", async () => {
+		const old = "[experimental]\nfile_transfer = false\n";
+		writeFileSync(join(configDir, "config.toml"), old);
+		expect(loadUiConfig(configDir)).not.toHaveProperty("experimental");
+		const served = await server.inject({ method: "GET", url: "/api/config/ui" });
+		expect(served.json()).not.toHaveProperty("experimental");
+
+		const refused = await server.inject({
+			method: "PUT",
+			url: "/api/config/ui",
+			payload: { experimental: { fileTransfer: true } },
+		});
+		expect(refused.statusCode).toBe(400);
+		expect(configToml()).toBe(old);
 	});
 
 	it("the terminal keys, through a host's and a terminal's profile PATCH", async () => {

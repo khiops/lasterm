@@ -69,7 +69,7 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 				channelId === null ? null : writeLockStore.locks.get(channelId)?.holder,
 				authStore.clientId,
 			),
-			transferDrop: settings?.drop ?? "upload",
+			transferDrop: settings === null ? "upload" : settings.drop,
 			ended:
 				settings?.ended === true ||
 				(channelId !== null && channelsStore.statusOf(channelId) === "dead"),

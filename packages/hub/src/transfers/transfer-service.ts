@@ -72,9 +72,10 @@ const EXPIRY_CHECK_MS = 60 * 60_000;
 
 /**
  * How old a temporary that no record knows must be before the sweep removes
- * it: one younger may be another hub's, still being written.
+ * it: one younger may be another hub's, being written or interrupted, which
+ * keeps it for `TRANSFER_EXPIRY_MS`. The day more is for the clocks.
  */
-export const SWEEP_MIN_AGE_MS = 60 * 60_000;
+export const SWEEP_MIN_AGE_MS = TRANSFER_EXPIRY_MS + 24 * 60 * 60_000;
 
 /** A temporary of this hub's naming, as `tempPathFor` names one: `.name.<16 hex>.partial`. */
 const TEMP_NAME = /^\..+\.[0-9a-f]{16}\.partial$/;

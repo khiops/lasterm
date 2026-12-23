@@ -125,6 +125,7 @@ import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
 import { useProfilesStore } from "./stores/profiles.js";
 import { useToastStore } from "./stores/toast.js";
+import { useTransfersStore } from "./stores/transfers.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
 import { CONFIRMATIONS } from "./utils/confirmations.js";
 import { OPEN_FOLDER_TOKEN_KEY } from "./utils/desktop-open-folder.js";
@@ -2565,6 +2566,20 @@ describe("the files panel in the window", () => {
 		await runPaletteRow("Files: Show panel");
 
 		expect(part()).toBe("files");
+	});
+
+	it("picks files for the focused terminal from the palette's upload row", async () => {
+		await oneTerminal();
+		const pick = vi.spyOn(useTransfersStore(), "pickAndUpload").mockResolvedValue();
+
+		await runPaletteRow("Files: Upload to this terminal's directory…");
+
+		expect(pick).toHaveBeenCalledExactlyOnceWith("files", {
+			channelId: "T1",
+			paneId: "P1",
+			dir: null,
+			place: "pane",
+		});
 	});
 
 	it("closes from its own close button, and the keyboard goes back to the pane", async () => {

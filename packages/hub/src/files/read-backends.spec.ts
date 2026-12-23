@@ -583,15 +583,21 @@ describe("a download's read side, cases of one backend (#840)", () => {
 		harness = await LOCAL.start();
 		const h = harness;
 		writeFileSync(h.local("big.bin"), randomBytes(3 * MiB));
-		h.between(() => new Promise((resolve) => setTimeout(resolve, 400)));
 		await h.server.listen({ port: 0, host: "127.0.0.1" });
+		const left = new Promise<void>((resolve) => {
+			h.server.server.once("connection", (socket) => socket.once("close", () => resolve()));
+		});
 		const port = (h.server.server.address() as AddressInfo).port;
 		const request = get(
 			`http://127.0.0.1:${port}/api/channels/${CHANNEL}/files/content?path=${encodeURIComponent(h.at("big.bin"))}`,
 		);
 		request.on("error", () => {});
-		setTimeout(() => request.destroy(), 100);
-		await vi.waitFor(() => expect(h.closed()).toBe(1), { timeout: 3000 });
+		// The client leaves once the hub is at the file, which opens after the hub saw it go.
+		h.between(async () => {
+			request.destroy();
+			await left;
+		});
+		await vi.waitFor(() => expect(h.closed()).toBe(1), { timeout: 10_000 });
 		expect(h.holding()).toBe(0);
 	});
 

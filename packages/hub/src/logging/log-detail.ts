@@ -110,7 +110,10 @@ export class LogDetail {
 	/** Rows whose end was found past and could not be stored yet. */
 	private readonly unstored = new Set<string>();
 	private remoteHosts = new Set<string>();
-	/** Hosts that were remote and are no more: a connection they still have is nobody's. */
+	/**
+	 * Hosts that were remote and are no more: a connection they still have is
+	 * nobody's. Until the local agent serves them: they are of this computer then.
+	 */
 	private readonly formerHosts = new Set<string>();
 	private readonly adoptedAgents = new Map<DetailAgent, Adopted>();
 	private byHand: "debug" | "trace" | null;
@@ -357,6 +360,7 @@ export class LogDetail {
 	 * the agent is told its machine's state, `off` included.
 	 */
 	adopted(hostId: string, agent: DetailAgent): void {
+		if (agent.detail?.hostId === null) this.formerHosts.delete(hostId);
 		const adopted: Adopted = { hostId, agent, pending: true };
 		if (this.closed || this.adoptedAgents.has(agent) || !this.inForce(adopted)) return;
 		this.adoptedAgents.set(agent, adopted);

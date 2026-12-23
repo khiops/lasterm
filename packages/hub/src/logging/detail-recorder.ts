@@ -278,6 +278,14 @@ export class ConnectionDetail {
 		this.note("debug", word("connection step"), { step: word<ConnectionStep>(step), ...fields });
 	}
 
+	/** An attempt failed, and the person is asked for what the next one needs. */
+	refusedOnce(category: FailureCategory): void {
+		this.note("warn", word("connection step"), {
+			step: word<"failed">("failed"),
+			category: word<FailureCategory>(category),
+		});
+	}
+
 	/** It could not be used. Said once, and nothing says it closed after that. */
 	failed(category: FailureCategory): void {
 		if (this.over) return;
@@ -454,8 +462,8 @@ function fieldsOf(message: ProtocolMessage): DetailFields {
 			argCount: amount(Array.isArray(args) ? args.length : 0),
 			envCount: amount(Object.keys(env ?? {}).length),
 			envUnsetCount: amount(Array.isArray(envUnset) ? envUnset.length : 0),
-			cols: amount(Number(cols)),
-			rows: amount(Number(rows)),
+			cols: amount(cols),
+			rows: amount(rows),
 		};
 	}
 	return common;

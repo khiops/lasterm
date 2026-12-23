@@ -544,9 +544,26 @@ function setTomlKey(toml: string, section: string, key: string, value: unknown):
 	const snakeSection = section.split(".").map(camelToSnake).join(".");
 	const path = `${snakeSection}.${camelToSnake(key)}`;
 	// null = remove key (pass undefined to toml-edit)
-	const edited = edit(toml, path, value === null ? undefined : value);
-	// The editor ends every line with LF.
-	return toml.includes("\r\n") ? edited.replace(/\r?\n/g, "\r\n") : edited;
+	return keepLineEnds(toml, edit(toml, path, value === null ? undefined : value));
+}
+
+/** The editor ends every line with LF: give each line that it left alone its own end back. */
+function keepLineEnds(before: string, edited: string): string {
+	if (!before.includes("\r\n")) return edited;
+	const old = before.split(/(?<=\n)/);
+	const now = edited.split(/(?<=\n)/);
+	const same = (a: string | undefined, b: string | undefined) =>
+		a !== undefined && b !== undefined && a.replace(/\r?\n$/, "\n") === b.replace(/\r?\n$/, "\n");
+	let start = 0;
+	while (same(old[start], now[start])) start += 1;
+	let tail = 0;
+	const most = Math.min(old.length, now.length) - start;
+	while (tail < most && same(old.at(-1 - tail), now.at(-1 - tail))) tail += 1;
+	return [
+		...old.slice(0, start),
+		...now.slice(start, now.length - tail).map((line) => line.replace(/\r?\n$/, "\r\n")),
+		...old.slice(old.length - tail),
+	].join("");
 }
 
 // ─── Appearance config extraction ────────────────────────────────────────────

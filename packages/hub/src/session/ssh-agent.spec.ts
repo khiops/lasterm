@@ -12,6 +12,7 @@ import { ErrorCode, encodeFrame, type ProtocolMessage } from "@lasterm/shared";
 import { Server, type Server as SshServer, utils } from "ssh2";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { HUB_VERSION } from "../build-version.js";
+import { DetailRecorder } from "../logging/detail-recorder.js";
 import { fingerprintOf } from "../ssh/fingerprint.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import {
@@ -1401,13 +1402,20 @@ describe("SshAgent", () => {
 
 	it("a chatty stderr does not block terminals (#1339)", async () => {
 		const half = Buffer.alloc(4_000_000, "e");
+		const printed = {
+			type: "OUTPUT",
+			channelId: "a-terminal",
+			seq: 1,
+			ts: "2026-12-23T00:00:00.000Z",
+			data: new Uint8Array([109, 97, 114, 107]),
+		} as ProtocolMessage;
 		const { server, port } = await createMockSshServer((stream) => {
 			const { stderr } = stream as unknown as { stderr: NodeJS.WritableStream };
 			// Each part only once the one before has gone: a reader that stops blocks it.
 			stderr.write(half, () => {
 				stream.write(makeHelloFrame());
 				stderr.write(half, () => {
-					stream.write(Buffer.from(encodeFrame({ type: "HEARTBEAT_ACK", ts: "marker" })));
+					stream.write(Buffer.from(encodeFrame(printed)));
 				});
 			});
 		});
@@ -1421,7 +1429,12 @@ describe("SshAgent", () => {
 
 		await agent.start(fp);
 		await vi.waitFor(
-			() => expect(messages.at(-1)).toEqual({ type: "HEARTBEAT_ACK", ts: "marker" }),
+			() =>
+				expect(messages.at(-1)).toMatchObject({
+					type: "OUTPUT",
+					channelId: "a-terminal",
+					data: new Uint8Array([109, 97, 114, 107]),
+				}),
 			{ timeout: 10_000 },
 		);
 	}, 20_000);
@@ -2012,8 +2025,24 @@ describe("SshAgent — auth prompting", () => {
 			const host = makeHost(port, { sshAuth: "password", sshUser: "tester" });
 			const agent = new SshAgent(host, promptAuth);
 			agents.push(agent);
+			const lines: string[] = [];
+			agent.detail = new DetailRecorder({
+				remoteMachine: (id) => id,
+				isOn: () => true,
+				write: (line) => lines.push(line),
+			}).connection(host.id);
 
 			const { hello } = await agent.start(fp);
+			const steps = lines.flatMap((line) => {
+				const { step, category } = JSON.parse(line);
+				return step === undefined ? [] : [category === undefined ? step : `${step}: ${category}`];
+			});
+			expect(steps.slice(0, 4)).toEqual([
+				"started",
+				"failed: authentication",
+				"started",
+				"ssh_ready",
+			]);
 			expect(hello.type).toBe("HELLO");
 			expect(agent.connected).toBe(true);
 			expect(promptAuth.mock.calls).toEqual([

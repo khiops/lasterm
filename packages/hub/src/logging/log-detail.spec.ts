@@ -393,6 +393,8 @@ describe("when it ends (A9)", () => {
 	it("turned off by a switch leaves no date, one of an earlier end included", async () => {
 		const hub = await homeWith().start();
 		await hub.turn("local", true);
+		expect((await hub.turn("local", false)).machines[0]).toMatchObject({ state: null, date: null });
+		await hub.turn("local", true);
 		vi.setSystemTime("2026-12-24T05:00:00.000Z");
 		expect((await hub.machine("local")).state).toBe("ended");
 		expect((await hub.turn("local", false)).machines[0]).toMatchObject({ state: null, date: null });
@@ -587,6 +589,13 @@ describe("config.toml asks for detail (A11)", () => {
 		await until("again", () => agent.wishes().length >= 2);
 		expect(agent.wishes().at(-1)).toEqual({ level: "trace", remainingMs: 86_400_000 });
 
+		const early = (await hub.request("POST", `/api/hosts/${host.id}/duplicate`)).json().id;
+		expect(await hub.machine(early)).toMatchObject({
+			on: true,
+			state: "not_connected",
+			date: null,
+		});
+
 		await hub.turn(host.id, false);
 		const window = await hub.window();
 		const ofIt = () => home.lines().filter(({ hostId }) => hostId === host.id);
@@ -623,6 +632,9 @@ describe("config.toml asks for detail (A11)", () => {
 			state: "no_end",
 			date: null,
 		});
+		await second.stop();
+		const third = await home.start();
+		expect(await third.machine("local")).toMatchObject({ on: true, state: "no_end" });
 	});
 
 	it.each([
@@ -661,12 +673,20 @@ describe("config.toml asks for detail (A11)", () => {
 
 	it("a file with Windows line ends keeps them", async () => {
 		const windows = (text: string) => text.replaceAll("\n", "\r\n");
-		// Without a comment: with these line ends, the TOML reader refuses one.
-		const home = homeWith(windows('[logging]\nlevel = "trace"\nformat = "jsonl"\n'));
+		const home = homeWith(windows(byHand("trace")));
 		const hub = await home.start();
 		expect((await hub.state()).byHand).toBe("trace");
 		expect((await hub.turn(null, false)).byHand).toBe(null);
-		expect(home.config()).toBe(windows('[logging]\nlevel = "info"\nformat = "jsonl"\n'));
+		expect(home.config()).toBe(windows(quiet));
+	});
+
+	it("a file with both kinds of line ends keeps each", async () => {
+		const mixed = (level: string) =>
+			`# mine\r\n[ui]\nkey_hints = false\r\n\n[logging]\nlevel = "${level}"\r\n# last\nformat = "jsonl"\r\n`;
+		const home = homeWith(mixed("trace"));
+		const hub = await home.start();
+		expect((await hub.turn(null, false)).byHand).toBe(null);
+		expect(home.config()).toBe(mixed("info"));
 	});
 
 	it("keeps each machine's own end and exception under it", async () => {
@@ -849,11 +869,20 @@ describe("config.toml asks for detail (A11)", () => {
 	it.each(["warn", "loud"])(
 		"a level edited to %s meanwhile is kept, and all are off",
 		async (level) => {
-			const home = homeWith(byHand("trace"));
+			const home = homeWith();
+			const before = await home.start();
+			await before.turn("local", true);
+			await before.stop();
+			writeFileSync(home.configFile, byHand("trace"));
 			const hub = await home.start();
 			writeFileSync(home.configFile, byHand(level));
+			const saved = new Date("2026-01-01T00:00:00.000Z");
+			fs.utimesSync(home.configFile, saved, saved);
 			expect((await hub.turn(null, false)).byHand).toBe(null);
 			expect(home.config()).toBe(byHand(level));
+			// Not written again, even alike; and no end is left of before.
+			expect(statSync(home.configFile).mtimeMs).toBe(saved.getTime());
+			expect(rows(home)).toEqual([]);
 		},
 	);
 
@@ -984,9 +1013,15 @@ describe("what a connected agent changes in the answer", () => {
 		const box = await remote();
 		const hub = await homeWith().start();
 		const host = await hub.addHost("box", box.port);
-		const window = await hub.window();
+		const windows = [await hub.window(), await hub.window()];
+		/** What the window told least often has heard. */
 		const told = () =>
-			window.heard.filter((m) => m.type === "CONFIG_CHANGED" && m.scope === "logging").length;
+			Math.min(
+				...windows.map(
+					({ heard }) =>
+						heard.filter((m) => m.type === "CONFIG_CHANGED" && m.scope === "logging").length,
+				),
+			);
 		const more = async (what: string, act: () => unknown) => {
 			await settle();
 			const before = told();
@@ -996,7 +1031,14 @@ describe("what a connected agent changes in the answer", () => {
 		await more("a switch", () => hub.turn(host.id, true));
 		await more("a host that connects", () => hub.connect(host, box));
 		await more("a host that leaves", () => box.drop());
+		const other = await hub.addHost("other");
+		const gone = await hub.addHost("gone");
 		await more("a host added", () => hub.addHost("new"));
+		await more("a host duplicated", () => hub.request("POST", `/api/hosts/${other.id}/duplicate`));
+		await more("a host changed into a local one", () =>
+			hub.request("PUT", `/api/hosts/${other.id}`, { type: "local" }),
+		);
+		await more("a host deleted", () => hub.request("DELETE", `/api/hosts/${gone.id}`));
 		await more("an end", async () => {
 			setClock(new Date(Date.now() + 25 * HOUR).toISOString());
 			await hub.state();

@@ -958,7 +958,8 @@ codes, and the steps of a connection. SECURITY.md § 7.2 says what never is.
 
 For each machine it is turned on for (SPEC.md § 6.2), the hub writes what it does to
 `logs/hub-detail.20261223T041120000Z.4711.1.jsonl`, whichever entry point started it and whatever
-`[logging] output` says. Each line is `{ ts, lvl, msg, … }`.
+`[logging] output` says. Each line is `{ ts, lvl, msg, … }`; the last line of a file can be cut short,
+when the hub died or the disk failed while it was written.
 
 - **Whose line.** One about a remote host carries its id in `hostId`; one without it is about this
   computer. A line is written only while its machine is on.
@@ -966,8 +967,9 @@ For each machine it is turned on for (SPEC.md § 6.2), the hub writes what it do
   listed, counted, or, for typing, told once per 10 seconds. A count holds what the hub read, or gave
   to the connection, its own queue included. Then the steps of each connection, numbered in
   `connection`: `started`, `ssh_ready`, `agent_deployed`, `agent_started`, `hello`, `adopted`,
-  `closed`, and `failed` with a `category`. Then what the hub says at INFO, WARN and ERROR about a
-  host, its connection, its terminals and their recordings: the message, and the terminal's id alone.
+  `closed`, and `failed` with a `category`; a password or a key refused, then asked for again, is a
+  `failed` followed by another `started`. Then what else the hub says at INFO, WARN and ERROR about a
+  host, its terminals and their recordings: the message, and the terminal's id alone.
 - **Their room.** 48,000,000 bytes in the folder, apart from the agents' files: 1,000,000 bytes a file,
   the oldest going first, and only regular files with exactly such a name. One hub at a time writes
   there, the one that holds the state directory's lock.

@@ -624,10 +624,13 @@ export class AgentConnectionManager {
 		}
 
 		agent.on("error", (err: Error) => {
-			diagnose(this.ctx, "warn", "agent-connection-manager: agent error", {
+			this.ctx.hubLogger?.log("warn", "agent-connection-manager: agent error", {
 				hostId,
 				message: err.message,
 			});
+			// Whatever goes wrong while the hub ends it is not a loss.
+			if (!(agent as { closedByHub?: boolean }).closedByHub)
+				agent.detail?.failed(failureCategory(err, "network"));
 			if (this.ctx.agents.get(hostId) === agent) {
 				agent.close();
 			}
@@ -635,7 +638,8 @@ export class AgentConnectionManager {
 
 		agent.on("close", () => {
 			this.ctx.logDetail?.left(agent);
-			diagnose(this.ctx, "info", "agent-connection-manager: agent closed", { hostId });
+			// In the detail, the connection says itself that it ended, its counts last.
+			this.ctx.hubLogger?.log("info", "agent-connection-manager: agent closed", { hostId });
 			// Current or replaced, the pastes it took end for their windows (#1014).
 			this.ctx.pastes?.agentGone(agent);
 			if (this.ctx.quitState === "QUITTING" && this.ctx.stoppingAgents.has(hostId)) return;

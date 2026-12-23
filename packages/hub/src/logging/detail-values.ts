@@ -48,8 +48,8 @@ export function word<const Word extends string>(
 }
 
 /** A size, a count or a duration, as a whole number. */
-export function amount(value: number): Admitted {
-	return (Number.isFinite(value) ? Math.round(value) : 0) as unknown as Admitted;
+export function amount(value: unknown): Admitted {
+	return (Number.isFinite(value) ? Math.round(value as number) : 0) as unknown as Admitted;
 }
 
 /** An id, when it has the form of the ids this product makes. */

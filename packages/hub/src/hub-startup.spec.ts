@@ -880,8 +880,11 @@ describe("a shipped hub records detail (#1339)", () => {
 					deleteRuntime: () => false,
 				},
 			);
-			await act(server as FastifyInstance);
-			await server?.close();
+			try {
+				await act(server as FastifyInstance);
+			} finally {
+				await server?.close();
+			}
 			const logs = join(stateDir, "logs");
 			return {
 				usual: read(logs, /^hub\.jsonl$/).map(({ lvl, msg }) => `${lvl} ${msg}`),

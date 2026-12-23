@@ -1026,11 +1026,13 @@ export class SshAgent extends AgentConnection {
 				);
 			} catch (err) {
 				if (!(err instanceof AskAgainError)) throw err;
+				this.detail?.refusedOnce("authentication");
 				this.cleanup();
 				await err.askAgain();
 				if (signal?.aborted) {
 					throw Object.assign(new Error("SSH connect aborted"), { name: "AbortError" });
 				}
+				this.detail?.step("started");
 			}
 		}
 	}

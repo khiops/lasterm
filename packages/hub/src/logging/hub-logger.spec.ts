@@ -297,6 +297,8 @@ describe("detail stays within its bound", () => {
 	it("neither counts nor deletes the agent's files, look-alikes, or a link with its name", async () => {
 		const kept = [
 			"agent-detail.20200101T000000000Z.1.1.jsonl",
+			"agent-detail.notes.jsonl",
+			"agent-daemon.20200101T000000000Z.1.1.jsonl",
 			"hub-detail.notes.jsonl",
 			"hub-detail.20200101T000000000Z.1.1.jsonl.old",
 			"hub.jsonl",
@@ -386,11 +388,14 @@ describe("detail stays within its bound", () => {
 		});
 		files.write("one line");
 		while (answer === undefined) await new Promise((resolve) => setImmediate(resolve));
-		vi.advanceTimersByTime(4_000);
-		expect(losses).toBe(0);
-		vi.advanceTimersByTime(2_000);
-		expect(losses).toBe(1);
-		answer();
+		try {
+			vi.advanceTimersByTime(4_000);
+			expect(losses).toBe(0);
+			vi.advanceTimersByTime(2_000);
+			expect(losses).toBe(1);
+		} finally {
+			answer();
+		}
 	});
 
 	it("starts another file when the current one was deleted under it", async () => {
@@ -407,6 +412,9 @@ describe("detail stays within its bound", () => {
 		for (const line of numbered(0, 10)) files.write(line);
 		await files.flush(5_000);
 		expect(losses).toBe(1);
-		expect(text().split("\n").filter(Boolean).length).toBeLessThan(10);
+		// Those that fitted are there, whole and in order; the last is not.
+		const [first, second] = numbered(0, 2);
+		expect(text().startsWith(`${first}\n${second}\n`)).toBe(true);
+		expect(text()).not.toContain(numbered(9, 10)[0]);
 	});
 });

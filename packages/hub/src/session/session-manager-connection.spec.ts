@@ -1786,6 +1786,7 @@ describe("detailed logging and a connection being taken over (#1339)", () => {
 
 	it.each([
 		["trace", "info"],
+		["debug", "info"],
 		["warn", "warn"],
 		["error", "error"],
 	] as const)("with the hub at %s, launches a remote daemon at %s", async (level, launched) => {

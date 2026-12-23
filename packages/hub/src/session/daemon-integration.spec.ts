@@ -820,6 +820,90 @@ describe("the hub's detailed logging", () => {
 			expect(printed).toContainEqual(expect.stringContaining("closing the connection"));
 		});
 
+		it("a lost local agent: its category, and its counts as its last lines", async () => {
+			const connect = vi.spyOn(LastermAgent, "connectLocal");
+			const { home, hub, agent, window, hostId } = await local();
+			await hub.turn("local", true);
+			agent.output(await window.spawn(hostId), "12345");
+			await until("the output", () => window.heard.some(({ type }) => type === "OUTPUT"));
+			const lost = (await connect.mock.results.at(-1)?.value) as unknown as {
+				socket: net.Socket;
+				detail: { number: number };
+			};
+			const connection = lost.detail.number;
+			const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+			lost.socket.destroy(reset);
+			const ofIt = () => home.lines().filter((line) => line.connection === connection);
+			await until("the count", () => ofIt().some(({ type }) => type === "OUTPUT"));
+			const at = ofIt().findIndex(({ step }) => step === "failed" || step === "closed");
+			expect(ofIt()[at]).toMatchObject({ lvl: "warn", step: "failed", category: "network" });
+			const after = ofIt().slice(at + 1);
+			expect(after.map(({ msg }) => /^messages (sent|received)$/.test(msg))).not.toContain(false);
+			expect(home.lines().map(({ msg }) => msg)).not.toContainEqual(
+				expect.stringMatching(/agent (closed|error)$/),
+			);
+		});
+
+		it("a message whose sizes are not numbers stops nothing", async () => {
+			const { home, hub, agent } = await local();
+			await hub.turn("local", true);
+			const cols = { valueOf: 1, toString: 1 };
+			agent.send({ type: "SPAWN", cols, rows: cols } as unknown as ProtocolMessage);
+			const line = () =>
+				home.lines().find(({ msg, type }) => /received/.test(msg) && type === "SPAWN");
+			await until("its line", () => line() !== undefined);
+			expect(line()).toMatchObject({ cols: 0, rows: 0 });
+			expect(agent.closed).toBe(false);
+		});
+
+		it("a terminal that has ended: the line still says whose it was", async () => {
+			const { home, hub, window, agent, hostId } = await remote();
+			const channelId = await window.spawn(hostId);
+			await hub.turn(hostId, true);
+			agent.send({ type: "CHANNEL_EXIT", channelId, exitCode: 0 } as ProtocolMessage);
+			await until("its end", () =>
+				window.heard.some(
+					(message) => message.type === "CHANNEL_STATE" && message.status === "dead",
+				),
+			);
+			await hub.stop();
+			const next = await home.start();
+			const later = await next.window();
+			home.dbs.spool.exec("ALTER TABLE chunks RENAME TO chunks_away");
+			later.send({ type: "ATTACH", channelId, cols: 80, rows: 24 } as unknown as ProtocolMessage);
+			const said = () =>
+				home.lines().filter(({ msg }) => msg.startsWith("could not read an ended"));
+			await until("the line", () => said().length > 0);
+			expect(said()[0]).toEqual({
+				ts: expect.any(String),
+				lvl: "warn",
+				msg: "could not read an ended terminal's last output",
+				hostId,
+				channelId,
+			});
+		});
+
+		it("a host changed into a local one: what fails there next is of this computer", async () => {
+			const { home, hub, window, end } = await local();
+			const host = await hub.addHost("box");
+			const change = await hub.request("PUT", `/api/hosts/${host.id}`, { type: "local" });
+			expect(change.statusCode).toBe(200);
+			await hub.turn("local", true);
+			end.options.answer = (message, agent) => {
+				if (message.type !== "SPAWN") return false;
+				const { requestId } = message as { requestId: string };
+				const code = "PTY_SPAWN_FAILED";
+				agent.send({ type: "SPAWN_ERR", requestId, code, message: "no" } as ProtocolMessage);
+				return true;
+			};
+			await expect(window.spawn(host.id)).rejects.toThrow("not started");
+			const said = () => home.lines().filter(({ msg }) => msg.endsWith("SPAWN_ERR received"));
+			await until("the line", () => said().length > 0);
+			expect(said()).toEqual([
+				{ ts: expect.any(String), lvl: "warn", msg: "channel-lifecycle: SPAWN_ERR received" },
+			]);
+		});
+
 		it("a lost network: its category, and not only that it closed", async () => {
 			const { home, hub, end, hostId } = await remote();
 			await hub.turn(hostId, true);
@@ -1008,6 +1092,10 @@ describe("the hub's detailed logging", () => {
 				msg: "channel-lifecycle: SPAWN_ERR received",
 				...(kind === "remote" && { hostId }),
 			});
+			// One for each start, the failed one included.
+			expect(lines.filter(({ type }) => type === "SPAWN")).toHaveLength(
+				agent.got.filter(({ type }) => type === "SPAWN").length,
+			);
 			const types = new Set(lines.map(({ type }) => type));
 			expect([...types]).toEqual(
 				expect.arrayContaining([
@@ -1061,7 +1149,11 @@ describe("the hub's detailed logging", () => {
 			await (await hub.window()).spawn(host.id);
 			end.drop();
 			vi.setSystemTime("2026-12-23T06:12:00.000Z");
-			for (let i = 0; i < 60 && end.agents.length < 2; i += 1) await advance(1_000);
+			// Its delays pass on the set clock, its sockets work in real time.
+			await until("it is back", async () => {
+				await advance(1_000);
+				return end.agents.length > 1;
+			});
 			const again = end.agents[1] as FakeAgent;
 			await until("the wish again", () => again.wishes().length > 0);
 			expect(again.wishes()[0]).toEqual({ level: "debug", remainingMs: expect.any(Number) });
@@ -1070,18 +1162,33 @@ describe("the hub's detailed logging", () => {
 			expect(left).toBeLessThanOrEqual(22 * 3_600_000);
 		});
 
-		it("the local agent's daemon, found by a hub that starts", async () => {
+		it("the local agent's daemon, found by a hub that starts, then lost: the time left", async () => {
+			setClock(ON_AT);
 			const it = await local();
 			await it.hub.turn("local", true);
 			await until("the wish", () => it.agent.wishes().at(-1)?.level === "debug");
 			await it.hub.stop();
 			it.end.options = { held: [] };
+			vi.setSystemTime("2026-12-23T05:12:00.000Z");
 			await it.home.start();
 			// Nobody asks it for a terminal: the hub finds it by itself.
 			await until("found", () => it.end.agents.at(-1) !== it.agent);
 			const again = it.end.agents.at(-1) as FakeAgent;
 			await until("the wish again", () => again.wishes().length > 0);
-			expect(again.wishes()[0]).toEqual({ level: "debug", remainingMs: expect.any(Number) });
+			expect(again.wishes()[0]).toEqual({ level: "debug", remainingMs: 23 * 3_600_000 });
+
+			const connections = it.end.agents.length;
+			again.stream.destroy();
+			await until("found again", async () => {
+				await advance(1_000);
+				return it.end.agents.length > connections;
+			});
+			const last = it.end.agents.at(-1) as FakeAgent;
+			await until("the wish, a third time", () => last.wishes().length > 0);
+			const left = last.wishes()[0]?.remainingMs as number;
+			expect(last.wishes()[0]?.level).toBe("debug");
+			expect(left).toBeLessThan(23 * 3_600_000);
+			expect(left).toBeGreaterThan(22 * 3_600_000);
 		});
 
 		it("on for 24 hours: asked again every minute, with the time left", async () => {
@@ -1089,6 +1196,8 @@ describe("the hub's detailed logging", () => {
 			const { hub, agent, hostId } = await remote();
 			await hub.turn(hostId, true);
 			await until("the wish", () => agent.wishes().length === 2);
+			// 40 s more to its end, a whole minute, which an agent would refuse.
+			expect(agent.wishes()[1]).toEqual({ level: "debug", remainingMs: 86_400_000 });
 			await advance(120_000);
 			await until("again, twice", () => agent.wishes().length >= 4);
 			const last = agent.wishes().at(-1);
@@ -1098,11 +1207,14 @@ describe("the hub's detailed logging", () => {
 		});
 
 		it("an older local agent is sent nothing, and its row says so", async () => {
+			setClock(ON_AT);
 			const { hub, agent, window, hostId } = await local({
 				capabilities: ["multiplex", "resize", "snapshot"],
 			});
 			await hub.turn("local", true);
-			await pause(200);
+			// Past the time it would be asked again.
+			await advance(90_000);
+			await pause(100);
 			expect(agent.wishes()).toEqual([]);
 			expect(await hub.machine("local")).toMatchObject({ on: true, state: "older_agent" });
 			await expect(window.spawn(hostId)).resolves.toEqual(expect.any(String));
@@ -1172,6 +1284,8 @@ describe("the hub's detailed logging", () => {
 			agent.stream.resume();
 			await until("off", () => agent.wishes().length === 3);
 			expect(agent.wishes()[2]).toEqual({ level: "off" });
+			expect(agent.got.at(-1)?.type).toBe("LOG_DETAIL");
+			expect(agent.got.filter(({ type }) => type === "INPUT")).toHaveLength(texts.length + 6);
 		});
 
 		it("on then off while keys wait: off alone is sent", async () => {

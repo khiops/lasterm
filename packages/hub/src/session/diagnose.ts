@@ -2,7 +2,7 @@ import type { DetailLevel } from "../logging/detail-recorder.js";
 import { type Admitted, id, word } from "../logging/detail-values.js";
 import type { SharedSessionContext } from "./session-context.js";
 
-type Context = Pick<SharedSessionContext, "channels" | "hubLogger" | "logDetail">;
+type Context = Pick<SharedSessionContext, "channels" | "hubLogger" | "logDetail" | "metaDal">;
 type Level = Exclude<DetailLevel, "debug">;
 
 /**
@@ -30,10 +30,24 @@ export function noteDetail(
 	hostId: string | undefined,
 	channelId: string | undefined,
 ): void {
-	const about = hostId ?? (channelId && ctx.channels.get(channelId)?.hostId);
+	if (!ctx.logDetail) return;
+	const about = hostId ?? (channelId && hostOf(ctx, channelId));
 	// Whose line it is, nobody can tell any more.
 	if (!about && channelId !== undefined) return;
-	ctx.logDetail?.note(about || null, level, message, {
+	ctx.logDetail.note(about || null, level, message, {
 		channelId: channelId === undefined ? undefined : id(channelId),
 	});
+}
+
+/** A terminal that ended is no longer among the channels, and is still in the database. */
+function hostOf(ctx: Context, channelId: string): string | undefined {
+	const live = ctx.channels.get(channelId)?.hostId;
+	if (live !== undefined) return live;
+	try {
+		const kept = ctx.metaDal.getChannel(channelId);
+		return kept && ctx.metaDal.getSession(kept.sessionId)?.hostId;
+	} catch {
+		// What is being told can be that the database fails.
+		return undefined;
+	}
 }

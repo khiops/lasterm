@@ -834,6 +834,18 @@ describe("PUT /api/config/ui value validation", () => {
 		expect(read.json<{ tabs: { closeButton: boolean } }>().tabs.closeButton).toBe(false);
 	});
 
+	it("gives no channels.defaultGroupName until one is set, so the page translates its own", async () => {
+		const read = async () => (await server.inject({ url: "/api/config/ui" })).json().channels;
+		expect(await read()).toEqual({ autoGroup: "none" });
+
+		await server.inject({
+			method: "PUT",
+			url: "/api/config/ui",
+			payload: { channels: { defaultGroupName: "Misc" } },
+		});
+		expect(await read()).toEqual({ autoGroup: "none", defaultGroupName: "Misc" });
+	});
+
 	// The markers are a terminal setting (#614): Settings writes them through
 	// PUT /api/config/global, and one sent here would again reach no terminal.
 	it("refuses search.scrollbarMarkers, no longer a UI setting", async () => {

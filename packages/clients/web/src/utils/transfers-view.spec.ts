@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
 	afterFocusMove,
 	buildTree,
+	bytesText,
 	chipFor,
 	conflictActions,
 	conflictScopePlan,
@@ -192,6 +193,29 @@ describe("an upload's row", () => {
 		expect(stateText(countItems(items), { locale: "de", formatLocale: "de-DE" })).toBe(
 			"0 von 3 übertragen, Im Versand: 1, In Prüfung: 1, Wartend: 1",
 		);
+	});
+
+	// One text per count, so its words must hold for one as for many.
+	it.each([
+		["fr", "fr-FR", "0 sur 1 transférés, annulés : 1", "1 en cours", "g · terminés : 1"],
+		["es", "es-ES", "0 de 1 transferidos, cancelados: 1", "1 en curso", "g · completados: 1"],
+		["de", "de-DE", "0 von 1 übertragen, 1 abgebrochen", "Aktiv: 1", "g · 1 abgeschlossen"],
+		["pt-BR", "pt-BR", "0 de 1 transferidos, cancelados: 1", "1 em andamento", "g · concluídos: 1"],
+	] as const)(
+		"counts a single file and a single upload in %s",
+		(locale, formatLocale, ...texts) => {
+			const display = { locale, formatLocale };
+			expect([
+				stateText(countItems([file(0, "a", "cancelled")]), display),
+				transfersCount([running("1", "R", "r1")], display).text,
+				groupSummary("g", [done("1", "R", "r1")], display).text,
+			]).toEqual(texts);
+		},
+	);
+
+	it("gives sizes, not a number of files, in Japanese", () => {
+		const counts = countItems([file(0, "a", "sending", 3 * 1024 * 1024, 1024 * 1024)]);
+		expect(bytesText(counts, 0, { locale: "ja", formatLocale: "ja-JP" })).toBe("1 MB / 3 MB");
 	});
 
 	it("builds its tree, a folder summing what it holds, failures first", () => {

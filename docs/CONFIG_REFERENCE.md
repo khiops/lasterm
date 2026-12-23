@@ -106,7 +106,7 @@ The file-transfer keys are checked where they are written: `PUT /api/config/glob
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| default_group_name | string | `"General"` | Name for ungrouped channels |
+| default_group_name | string | — | Name for ungrouped channels. Unset or empty, it is "General" in the display language |
 | auto_group | `"none"` \| `"first"` | `"none"` | Auto-assign new channels to the first group |
 
 ---

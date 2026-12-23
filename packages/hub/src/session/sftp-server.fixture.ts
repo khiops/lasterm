@@ -1,9 +1,16 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
-import { type Attributes, type Connection, Server, type SFTPWrapper, utils } from "ssh2";
+import {
+	type Attributes,
+	type Connection,
+	Server,
+	type ServerChannel,
+	type SFTPWrapper,
+	utils,
+} from "ssh2";
 
 const { privateKey } = generateKeyPairSync("rsa", {
 	modulusLength: 2048,
@@ -113,8 +120,10 @@ export interface SftpServerOptions {
 	prelude?: string;
 	/** What a command's whole stdout becomes before the client gets it, held until the command ends. */
 	rewriteStdout?: (stdout: Buffer) => Buffer;
-	/** The environment exec requests run with under `/bin/sh`, as an account's would; this process's by default. */
+	/** The environment exec requests run with, as an account's would; this process's by default. */
 	execEnv?: NodeJS.ProcessEnv;
+	/** The folder exec requests start in, as an account's home; this process's by default. */
+	execCwd?: string;
 	/**
 	 * The OpenSSH extensions the server offers (#833); none by default. With
 	 * `hardlink@openssh.com`, a link refuses a name that exists, as link(2);
@@ -136,6 +145,12 @@ export interface SftpServerOptions {
 	onRead?: (bytes: number) => void;
 	/** Told each time a file handle is closed (#840). */
 	onCloseFile?: () => void;
+	/** The server's own key, a new one by default. */
+	hostKey?: string;
+	/** Let any key in too, for a hub that signs in with one. */
+	acceptKeys?: boolean;
+	/** Answers a command on its channel in place of running it, when it returns true (#1339). */
+	answer?: (command: string, stream: ServerChannel) => boolean;
 }
 
 /** A path as the client sent it, mapped on to this machine's; null for one the view does not serve. */
@@ -164,6 +179,16 @@ function pathMap(view: SftpServerOptions["view"]): PathMap {
 			...rest.split(/[\\/]/).filter((part) => part !== ""),
 		);
 	};
+}
+
+/** End a command and all it started. */
+function killTree(child: ChildProcess): void {
+	if (child.pid === undefined) return;
+	if (process.platform === "win32") {
+		spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+	} else {
+		process.kill(-child.pid, "SIGKILL");
+	}
 }
 
 function attrsOf(stat: Stats) {
@@ -197,6 +222,10 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 	closeFirings: () => number;
 	firedRequest: () => string | undefined;
 	sftpClosed: Promise<void>;
+	/** The commands still running there, and how much of their stdout was taken. */
+	running: () => { command: string; sent: () => number; kill: () => void }[];
+	/** End every connection, as a host that shuts down does. */
+	drop: () => void;
 	close: () => Promise<void>;
 }> {
 	const offersSftp = options.sftp ?? true;
@@ -220,9 +249,10 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 	/** OPENs whose file is not open yet: close waits for them, so none outlives the server. */
 	const opening = new Set<Promise<void>>();
 	let closing = false;
+	const children = new Map<ChildProcess, { command: string; sent: number }>();
 	const dirs = new Map<string, { names: string[]; from: string }>();
 	let nextHandle = 0;
-	const server = new Server({ hostKeys: [privateKey] }, (client) => {
+	const server = new Server({ hostKeys: [options.hostKey ?? privateKey] }, (client) => {
 		// OpenSSH writes each packet whole; ssh2's JavaScript ciphers write it in
 		// pieces, and with Nagle on, every answer here waited for the hub's
 		// delayed ACK, a wait no real host adds (#873). The typings leave it out.
@@ -241,6 +271,10 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 					return;
 				}
 			}
+			if (options.acceptKeys === true && context.method === "publickey") {
+				context.accept();
+				return;
+			}
 			context.reject();
 		});
 		client.on("ready", () => {
@@ -256,11 +290,14 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 					// What a command prints after the client closed its channel goes nowhere.
 					stream.on("error", () => {});
 					if (options.prelude !== undefined) stream.write(options.prelude);
+					if (options.answer?.(info.command, stream) === true) return;
 					const child =
 						options.shell === "cmd"
 							? spawn("cmd.exe", ["/c", `"${info.command}"`], {
 									windowsVerbatimArguments: true,
 									windowsHide: true,
+									...(options.execEnv !== undefined ? { env: options.execEnv } : {}),
+									...(options.execCwd !== undefined ? { cwd: options.execCwd } : {}),
 								})
 							: // In a session of its own, as sshd starts a command (#868): a signal to
 								// the command's process group, from it or from anything it starts,
@@ -268,7 +305,14 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 								spawn("/bin/sh", ["-c", info.command], {
 									detached: true,
 									...(options.execEnv !== undefined ? { env: options.execEnv } : {}),
+									...(options.execCwd !== undefined ? { cwd: options.execCwd } : {}),
 								});
+					const running = { command: info.command, sent: 0 };
+					children.set(child, running);
+					child.stdout.on("data", (chunk: Buffer) => {
+						running.sent += chunk.length;
+					});
+					child.on("close", () => children.delete(child));
 					// A command that could not start is said on the channel, as sshd says it.
 					child.on("error", (error) => {
 						stream.stderr.write(`${error.message}\n`);
@@ -276,9 +320,14 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 					// A command that exits without reading all of it closes its stdin under the pipe.
 					child.stdin.on("error", () => {});
 					stream.pipe(child.stdin);
-					// A channel that closes, with its connection or alone, ends the command's
-					// stdin, as sshd closes its pipes: a command that reads until then ends.
-					stream.once("close", () => child.stdin.end());
+					// A channel that closes, with its connection or alone, closes the command's
+					// pipes, as sshd does: a command that reads until then ends, and so does
+					// one that writes.
+					stream.once("close", () => {
+						child.stdin.end();
+						child.stdout.destroy();
+						child.stderr.destroy();
+					});
 					const rewrite = options.rewriteStdout;
 					const held: Buffer[] = [];
 					if (rewrite) child.stdout.on("data", (chunk: Buffer) => held.push(chunk));
@@ -603,6 +652,15 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 		closeFirings: () => closeFirings,
 		firedRequest: () => firedRequest,
 		sftpClosed,
+		running: () =>
+			[...children].map(([child, running]) => ({
+				command: running.command,
+				sent: () => running.sent,
+				kill: () => killTree(child),
+			})),
+		drop: () => {
+			for (const client of clients) client.end();
+		},
 		close: async () => {
 			closing = true;
 			for (const client of clients) client.end();

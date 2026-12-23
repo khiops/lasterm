@@ -789,7 +789,7 @@ use is recorded again, with the number that were not.
   cancelled; #644)
 - Terminal output content (never in logs — goes to spool.db only)
 - Pairing codes (never in logs — only expiry time)
-- Asset tokens, and every other query value (#511)
+- Asset tokens, download tickets, and every other query value (#511)
 - Environment variables, names and values, at any level, in the hub and in the agent (#576): the
   agent logs the mode and how many variables a SPAWN sets or removes, never which
 - Typing: no line per INPUT or PASTE message between the hub and an agent, nor its size, at any level.
@@ -800,8 +800,8 @@ use is recorded again, with the number that were not.
 A request URL reaches a line only through the request serializer of
 `packages/hub/src/logging/request-log.ts`, which keeps its path and the names of its query
 parameters, and writes `[redacted]` for each value. Fastify also composes a few messages around the
-raw URL itself, so every line then passes a last filter that redacts `asset_token` wherever it
-appears. Request headers are never logged: the one error that carries them, Node's report of a
+raw URL itself, so every line of that logger then passes a last filter that redacts the values of the
+URL parameters `asset_token` and `ticket`. Request headers are never logged: the one error that carries them, Node's report of a
 request it could not parse, is logged without the raw bytes it holds.
 
 Detailed logging, the hub's and an agent's (STORAGE.md § 12.2 and § 12.3), adds to this list a
@@ -812,6 +812,14 @@ number, a word written in the program's own code, or a text through a function t
 the shape of a ULID, a file name, one of the known error codes), and nothing else compiles. Free text the other side sent, such
 as an ERROR's, is written as a known code or as `other`. A hub that can turn it on already owns
 terminals of that agent's account.
+
+**Who can download logs (#1339).** Any client that authenticates, for any machine of the hub
+(PROTOCOL.md § 6, "The logs of a machine"). They tell when machines were used and by which programs,
+and the hub's own name its hosts and paired devices; they hold none of what is listed above. A remote
+host's archive holds nothing the hub recorded about another machine. The hub runs the program at
+the path it deployed or started its agent from on that host, or one whose hash it keeps, and takes from its output only an
+agent's log file names, each once. What a host prints on a failure reaches neither an answer nor a
+log.
 
 For the events of § 7.1 this holds by construction, in `packages/hub/src/logging/security-log.ts`.
 Each event is a method whose parameter names every field it can carry, and the record is built from

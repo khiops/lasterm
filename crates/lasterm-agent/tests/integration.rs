@@ -4368,3 +4368,341 @@ async fn no_content_in_the_most_detailed_log() {
     hub.leave().await;
     fixture.end(daemon).await;
 }
+
+// ---------------------------------------------------------------------------
+// --export-logs: the agent's log files, for a hub that downloads them (#1339)
+// ---------------------------------------------------------------------------
+
+/// What `--export-logs` wrote, read as PROTOCOL.md describes it.
+#[derive(Debug, Default, PartialEq)]
+struct Export {
+    files: Vec<(String, Vec<u8>)>,
+    ended: bool,
+    failed: bool,
+}
+
+impl Export {
+    fn read(output: &[u8]) -> Self {
+        let mut rest = output
+            .strip_prefix(b"\0lasterm-export-logs 1\n")
+            .expect("the start mark, first");
+        let mut export = Self::default();
+        while !rest.is_empty() {
+            assert!(
+                !export.ended && !export.failed,
+                "nothing after the last record"
+            );
+            let at = rest.iter().position(|&byte| byte == b'\n').expect("a line");
+            let line = std::str::from_utf8(&rest[..at]).expect("an ASCII record");
+            rest = &rest[at + 1..];
+            match line.split_once(' ') {
+                Some(("file", name)) => export.files.push((name.to_owned(), Vec::new())),
+                Some(("data", length)) => {
+                    let (data, after) = rest.split_at(length.parse().expect("a length"));
+                    export.files.last_mut().expect("a file").1.extend(data);
+                    rest = after;
+                }
+                None if line == "end" => export.ended = true,
+                None if line == "failed" => export.failed = true,
+                _ => panic!("no such record: {line}"),
+            }
+        }
+        export
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.files.iter().map(|(name, _)| name.as_str()).collect()
+    }
+}
+
+const DAILY: &str = "agent-daemon.2026-12-20.jsonl";
+const DETAIL: &str = "agent-detail.20261220T101112131Z.42.1.jsonl";
+
+impl StopFixture {
+    /// The logs folder, created, with `files` in it.
+    fn log_files(&self, files: &[(&str, &[u8])]) -> std::path::PathBuf {
+        let logs = self.logs();
+        std::fs::create_dir_all(&logs).expect("create the logs folder");
+        for (name, bytes) in files {
+            std::fs::write(logs.join(name), bytes).expect("write a log file");
+        }
+        logs
+    }
+
+    fn export(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lasterm-agent"));
+        command
+            .arg("--export-logs")
+            .env("XDG_STATE_HOME", &self.dir)
+            .env("XDG_CONFIG_HOME", &self.dir)
+            .env("LOCALAPPDATA", &self.dir)
+            .env("APPDATA", &self.dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        command
+    }
+
+    async fn exported(&self) -> Export {
+        read_export(&mut self.export()).await
+    }
+
+    /// Every name under the fixture's folder, with what a file holds.
+    fn everything(&self) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        let mut folders = vec![self.dir.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let metadata = entry.path().symlink_metadata().unwrap();
+                if metadata.is_dir() {
+                    folders.push(entry.path());
+                }
+                found.push((
+                    entry.path(),
+                    if metadata.is_file() {
+                        std::fs::read(entry.path()).unwrap()
+                    } else {
+                        Vec::new()
+                    },
+                ));
+            }
+        }
+        found.sort();
+        found
+    }
+}
+
+async fn read_export(command: &mut Command) -> Export {
+    let output = tokio::time::timeout(Duration::from_secs(20), command.output())
+        .await
+        .expect("the export ends by itself")
+        .expect("run the export");
+    let export = Export::read(&output.stdout);
+    assert_eq!(output.status.success(), export.ended, "{export:?}");
+    export
+}
+
+/// Hold the export back once it has begun its first file, much larger than
+/// what the pipe and the program hold; `meanwhile`; then read the rest.
+async fn export_held(fixture: &StopFixture, meanwhile: impl FnOnce()) -> Export {
+    let mut child = fixture.export().spawn().expect("run the export");
+    let mut stdout = child.stdout.take().unwrap();
+    let mut output = vec![0; 100];
+    tokio::time::timeout(Duration::from_secs(20), stdout.read_exact(&mut output))
+        .await
+        .expect("the export begins in time")
+        .expect("the export begins");
+    meanwhile();
+    tokio::time::timeout(Duration::from_secs(20), stdout.read_to_end(&mut output))
+        .await
+        .expect("the export ends by itself")
+        .expect("read the export");
+    child.wait().await.expect("the export ends");
+    Export::read(&output)
+}
+
+/// B3 of #1339: each file ends at the last line end within the size it had
+/// when it was opened, whatever the length of its lines.
+#[tokio::test]
+async fn export_ends_at_a_line() {
+    let fixture = StopFixture::new("export-line");
+    // Longer than the 64 KiB the program reads at a time, twice over.
+    let long = [vec![b'x'; 200_000], b"\r\n".to_vec()].concat();
+    let whole = [b"{\"a\":1}\n".as_slice(), &long].concat();
+    let cut = [whole.as_slice(), &vec![b'y'; 150_000]].concat();
+    fixture.log_files(&[
+        (DAILY, &cut),
+        ("agent-daemon.2026-12-21.jsonl", b"no line end yet"),
+        ("agent-daemon.2026-12-22.jsonl", b""),
+        (DETAIL, b"1\n2\n"),
+    ]);
+    let export = fixture.exported().await;
+    assert!(export.ended);
+    assert_eq!(export.names(), [DAILY, DETAIL]);
+    assert!(export.files[0].1 == whole, "up to its last line end");
+    assert_eq!(export.files[1].1, b"1\n2\n");
+
+    // It grows while it is read: what completes its last line came after.
+    let big = b"0123456789abcde\n".repeat(200_000);
+    let growing = [big.as_slice(), b"half"].concat();
+    let logs = fixture.log_files(&[(DAILY, &growing)]);
+    let export = export_held(&fixture, || {
+        use std::io::Write;
+        let mut file = std::fs::File::options()
+            .append(true)
+            .open(logs.join(DAILY))
+            .unwrap();
+        file.write_all(b" a line\nand more\n").unwrap();
+    })
+    .await;
+    assert!(export.ended);
+    assert!(export.files[0].1 == big, "as it was when it was opened");
+    fixture.remove();
+}
+
+/// B5 of #1339: the exact names, regular files only, and the folder left as it
+/// was, which one that does not exist is too.
+#[tokio::test]
+async fn export_reads_only_its_names() {
+    let fixture = StopFixture::new("export-names");
+    let before = fixture.everything();
+    let nothing = Export {
+        ended: true,
+        ..Export::default()
+    };
+    assert_eq!(fixture.exported().await, nothing);
+    assert_eq!(fixture.everything(), before, "no folder made");
+
+    let logs = fixture.log_files(&[
+        (DAILY, b"daily\n"),
+        ("hub-daemon.log", b"printed\n"),
+        ("hub.jsonl", b"hub\n"),
+        ("hub-detail.20261220T101112131Z.42.1.jsonl", b"hub\n"),
+        ("agent-daemon.2026-12-2.jsonl", b"short\n"),
+        ("agent-daemon.2026-12-20.jsonl.old", b"old\n"),
+        ("agent-detail.20261220T101112131Z.42.jsonl", b"no number\n"),
+        ("agent-detail.lock", b"lock\n"),
+    ]);
+    std::fs::create_dir(logs.join("channels")).unwrap();
+    std::fs::write(logs.join("channels").join(DAILY), b"channel\n").unwrap();
+    std::fs::create_dir(logs.join("agent-daemon.2026-12-21.jsonl")).unwrap();
+    let before = fixture.everything();
+    let export = fixture.exported().await;
+    assert!(export.ended);
+    assert_eq!(export.files, [(DAILY.to_owned(), b"daily\n".to_vec())]);
+    assert_eq!(fixture.everything(), before);
+
+    // Another folder, and the one of the dev channel.
+    let other = fixture.dir.join("-other folder");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join(DETAIL), b"other\n").unwrap();
+    let mut command = fixture.export();
+    command
+        .current_dir(&fixture.dir)
+        .arg("--logs-dir=-other folder");
+    assert_eq!(read_export(&mut command).await.names(), [DETAIL]);
+    let dev = fixture.dir.join("lasterm-dev").join("logs");
+    std::fs::create_dir_all(&dev).unwrap();
+    std::fs::write(dev.join("agent-daemon.2026-12-24.jsonl"), b"dev\n").unwrap();
+    let mut command = fixture.export();
+    command.args(["--channel", "dev"]);
+    let export = read_export(&mut command).await;
+    assert_eq!(export.names(), ["agent-daemon.2026-12-24.jsonl"]);
+    fixture.remove();
+}
+
+/// B5 of #1339: a file gone since it was listed is left out; one that is there
+/// and cannot be read, or a folder that cannot, fails the export.
+#[tokio::test]
+async fn export_tells_a_file_gone_from_one_it_cannot_read() {
+    let fixture = StopFixture::new("export-gone");
+    let second = "agent-daemon.2026-12-21.jsonl";
+    let big = b"0123456789abcde\n".repeat(200_000);
+    let logs = fixture.log_files(&[(DAILY, &big), (second, b"gone\n"), (DETAIL, b"kept\n")]);
+    let export = export_held(&fixture, || {
+        std::fs::remove_file(logs.join(second)).unwrap()
+    })
+    .await;
+    assert!(export.ended);
+    assert_eq!(export.names(), [DAILY, DETAIL]);
+
+    std::fs::write(logs.join(second), b"refused\n").unwrap();
+    let refused = refuse_reading(&logs.join(second));
+    let export = fixture.exported().await;
+    assert!(export.failed && !export.ended);
+    assert_eq!(export.names(), [DAILY]);
+    drop(refused);
+
+    // A folder that is a file cannot be listed, whoever asks.
+    let mut command = fixture.export();
+    command.arg("--logs-dir").arg(logs.join(DAILY));
+    let export = read_export(&mut command).await;
+    assert!(export.failed && export.files.is_empty());
+
+    // Nor is a file gone because nothing can be said of it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&logs, mode(0o600)).unwrap();
+        let export = fixture.exported().await;
+        std::fs::set_permissions(&logs, mode(0o700)).unwrap();
+        assert!(export.failed && export.files.is_empty());
+    }
+    fixture.remove();
+}
+
+/// Make `path` a file nobody can open, until what is returned is dropped.
+#[cfg(windows)]
+fn refuse_reading(path: &std::path::Path) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .map(Some)
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn refuse_reading(path: &std::path::Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        std::fs::File::open(path).is_err(),
+        "this test needs an account that file modes hold back, not root"
+    );
+    None
+}
+
+/// S3 of #1339: a link under an accepted name is not followed, and a FIFO under
+/// one does not hold the export.
+#[tokio::test]
+async fn export_follows_no_link() {
+    let fixture = StopFixture::new("export-link");
+    let outside = fixture.dir.join("outside.txt");
+    std::fs::write(&outside, b"SECRET\n").unwrap();
+    let logs = fixture.log_files(&[(DAILY, b"daily\n")]);
+    let link = logs.join("agent-daemon.2026-12-19.jsonl");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let fifo = std::process::Command::new("mkfifo")
+            .arg(logs.join(DETAIL))
+            .status()
+            .unwrap();
+        assert!(fifo.success());
+    }
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_file(&outside, &link) {
+        // 1314: this account may not make links, and a junction is a folder's.
+        assert_eq!(error.raw_os_error(), Some(1314), "{error}");
+        assert!(std::env::var_os("CI").is_none(), "CI makes links");
+        eprintln!("skipped: this account may not make links");
+        return;
+    }
+    let output = fixture.export().output().await.unwrap();
+    assert!(!holds(&String::from_utf8_lossy(&output.stdout), "SECRET"));
+    let export = Export::read(&output.stdout);
+    assert!(export.ended);
+    assert_eq!(export.files, [(DAILY.to_owned(), b"daily\n".to_vec())]);
+    fixture.remove();
+}
+
+/// L2 of #1339: once nobody reads its output, the export ends.
+#[tokio::test]
+async fn export_ends_when_its_output_is_closed() {
+    let fixture = StopFixture::new("export-closed");
+    fixture.log_files(&[(DAILY, &b"0123456789abcde\n".repeat(200_000))]);
+    let mut child = fixture.export().spawn().expect("run the export");
+    let mut stdout = child.stdout.take().unwrap();
+    stdout.read_exact(&mut [0; 100]).await.expect("it begins");
+    drop(stdout);
+    let status = tokio::time::timeout(Duration::from_secs(20), child.wait())
+        .await
+        .expect("it ends")
+        .unwrap();
+    assert!(!status.success());
+    fixture.remove();
+}

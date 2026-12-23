@@ -284,6 +284,11 @@ fn time_in_name(name: &str) -> Option<u64> {
     format!("{day}{hour}").parse().ok()
 }
 
+/// Whether `name` is a detail file's.
+pub(crate) fn is_detail_file(name: &str) -> bool {
+    time_in_name(name).is_some()
+}
+
 /// A moment in UTC as the digits of a file name: `YYYYMMDDHHMMSSmmm`.
 fn utc_digits(moment: SystemTime) -> u64 {
     crate::handler::iso(moment)

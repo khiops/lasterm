@@ -155,6 +155,12 @@ export const ErrorCode = {
 	TRANSFERS_RUNNING: "TRANSFERS_RUNNING",
 	/** WS TRANSFER_* and the transfer routes: `[experimental] file_transfer` is off (#835). */
 	FILE_TRANSFER_DISABLED: "FILE_TRANSFER_DISABLED",
+	/** REST: neither the machine nor the hub has a log to give about it (#1339). */
+	NO_LOGS: "NO_LOGS",
+	/** REST: the agent installed on the host does not know how to give its logs (#1339). */
+	AGENT_TOO_OLD: "AGENT_TOO_OLD",
+	/** REST: the logs of a machine could not be read (#1339). */
+	LOGS_UNREADABLE: "LOGS_UNREADABLE",
 	/** REST, connect, reconnect, disconnect and POST /api/hosts/:id/agent/stop-keeping: the host is the local one, which has no connection to act on (#648). */
 	NOT_SSH_HOST: "NOT_SSH_HOST",
 	/** REST: the host's agent did not answer in time (#576). */

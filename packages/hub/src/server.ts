@@ -22,6 +22,7 @@ import { registerHostGroupRoutes } from "./api/host-groups.js";
 import { registerHostRoutes } from "./api/hosts.js";
 import { type AnnounceHostsChange, createHostsChangeAnnouncer } from "./api/hosts-changed.js";
 import { registerLaunchProfileRoutes } from "./api/launch-profiles.js";
+import { registerLogDownloadRoutes } from "./api/log-downloads.js";
 import { registerLoggingRoutes } from "./api/logging.js";
 import { registerLogRoutes } from "./api/logs.js";
 import { registerPairRoutes } from "./api/pair.js";
@@ -36,6 +37,7 @@ import { registerWallpaperRoutes } from "./api/wallpapers.js";
 import { getBootAssetToken, requestHasValidAssetToken } from "./asset-token.js";
 import {
 	hashToken,
+	judgeCredential,
 	listTokens,
 	PRIMARY_TOKEN_ID,
 	tokensEqual,
@@ -55,6 +57,7 @@ import {
 import { DownloadTickets } from "./files/download-tickets.js";
 import { HostFilesService } from "./files/host-files-service.js";
 import { startFolderSettings } from "./files/start-folder.js";
+import { LOCAL_MACHINE } from "./logging/detail-recorder.js";
 import { programName, programs, word } from "./logging/detail-values.js";
 import type { HubLogger } from "./logging/hub-logger.js";
 import type { LoggerRegistry } from "./logging/index.js";
@@ -229,7 +232,9 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 	// Download tickets (#840), and how a ticket's route names its host, set
 	// once the host files are built below.
 	const downloadTickets = new DownloadTickets();
-	let ticketHostOf: ((param: "id" | "hostId", value: string) => string | null) | null = null;
+	let ticketHostOf:
+		| ((param: "id" | "hostId" | "machineId", value: string) => string | null)
+		| null = null;
 	endWhatOutlastsTheClose(server);
 
 	// Helmet — sets security-related HTTP response headers
@@ -412,8 +417,24 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 				const grant =
 					hostId === null ? null : downloadTickets.take(ticket, ticketRoute.kind, hostId);
 				if (grant !== null) {
-					request.downloadGrant = grant;
-					return;
+					// A ticket of logs is worth what its token is worth now (#1339).
+					const verdict =
+						typeof grant.tokenHash === "string"
+							? judgeCredential(
+									{ tokenHash: grant.tokenHash },
+									{ store: db, primaryToken, primaryWithoutStore: "accept", log: server.log },
+								)
+							: null;
+					if (verdict?.status === "unavailable") {
+						return reply.code(503).send({
+							error: "AUTH_UNAVAILABLE",
+							message: "The hub cannot check credentials right now",
+						});
+					}
+					if (verdict?.status !== "invalid") {
+						request.downloadGrant = grant;
+						return;
+					}
 				}
 				return reply
 					.code(401)
@@ -574,6 +595,15 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			hostType: (hostId) => metaDal.getHost(hostId)?.type ?? null,
 		});
 		ticketHostOf = (param, value) => {
+			if (param === "machineId") {
+				if (value === LOCAL_MACHINE) return value;
+				try {
+					return metaDal.getHost(value)?.type === "ssh" ? value : null;
+				} catch {
+					// The store cannot say: the ticket's token is judged, then the route looks again.
+					return value;
+				}
+			}
 			try {
 				return hostFiles.hostOf(param === "id" ? { channelId: value } : { hostId: value }).hostId;
 			} catch {
@@ -707,6 +737,14 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		await registerUserSounds(server, configDir);
 		await registerUserWallpapers(server, configDir);
 		await registerLogRoutes(server, logsDir);
+		registerLogDownloadRoutes(server, {
+			logsDir,
+			tickets: downloadTickets,
+			host: (id) => metaDal.getHost(id) ?? null,
+			sshAgent: (hostId) => activeSessionManager.connectedSshAgent(hostId),
+			agentSha256: (hostId) => metaDal.getHostAgentSha256(hostId),
+			responseOpen: (hostId) => activeSessionManager.downloadOpened(hostId),
+		});
 		if (activeSessionManager.logDetail !== null) {
 			registerLoggingRoutes(server, activeSessionManager.logDetail);
 		}

@@ -184,7 +184,7 @@ function pem(): string {
 		privateKeyEncoding: { type: "pkcs1", format: "pem" },
 	}).privateKey;
 }
-const HOST_KEY = pem();
+export const HOST_KEY = pem();
 const CLIENT_KEY = pem();
 const HOST_FINGERPRINT = (() => {
 	const parsed = ssh2.utils.parseKey(HOST_KEY);
@@ -414,7 +414,7 @@ export class TestHub {
 	}
 
 	/** Connect a remote host as its menu does, and wait for its agent. */
-	async connect(host: Host, end: SshHost): Promise<FakeAgent> {
+	async connect(host: Host, end: Pick<AgentEnd, "agents">): Promise<FakeAgent> {
 		const before = end.agents.length;
 		const response = await this.request("POST", `/api/hosts/${host.id}/connect`);
 		if (response.statusCode >= 300) throw new Error(`${response.statusCode} ${response.body}`);

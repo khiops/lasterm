@@ -1019,6 +1019,7 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 				securityLog: log.securityLog,
 				hubLogger,
 				configDir,
+				logsDir: log.dir,
 			});
 			const folder = path.join(root, folderName);
 			fs.mkdirSync(folder);
@@ -1112,6 +1113,27 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 				];
 				expect(downloads).toEqual([200, 206, 404, 200]);
 				expect(`${serverLog.text()}\n${log.text()}`).not.toContain(ticketValue);
+
+				// The logs' own ticket (#1339): used, refused, then in a message somebody
+				// made with the address of the request.
+				hubLogger.log("info", "a line to download");
+				const logTicket = await hub.inject({
+					method: "POST",
+					url: "/api/logs/machines/local/ticket",
+					headers: bearer,
+				});
+				expect(logTicket.statusCode, logTicket.body).toBe(200);
+				const logTicketValue = (logTicket.json() as { ticket: string }).ticket;
+				const logUrl = `/api/logs/machines/local/content?ticket=${logTicketValue}`;
+				const logDownloads = [
+					(await hub.inject({ method: "GET", url: logUrl })).statusCode,
+					(await hub.inject({ method: "GET", url: logUrl })).statusCode,
+				];
+				expect(logDownloads).toEqual([200, 401]);
+				hub.log.debug(new Error(`on ${logUrl}`), `composed on ${logUrl}`);
+				const logged = `${serverLog.text()}\n${log.text()}`;
+				expect(logged).toContain("composed on /api/logs/machines/local/content?ticket=");
+				expect(logged).not.toContain(logTicketValue);
 
 				// The folder a panel opens at (#836): the fallback folder, through a
 				// variable, then one that cannot be opened. Neither the path nor the

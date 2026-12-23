@@ -1,6 +1,6 @@
 /**
  * Builds what the hub specs load and run from the cargo target directory: the
- * two native addons and the TLS test material generator. `pnpm -F @lasterm/hub
+ * two native addons, the TLS test material generator and the agent. `pnpm -F @lasterm/hub
  * test` runs it first. It is the one build the hub test setup accepts; see
  * packages/hub/src/native-build.fixture.ts for why a plain `cargo build` is not.
  *

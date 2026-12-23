@@ -905,6 +905,10 @@ nothing. What goes into a log, and what never does, is in CLAUDE.md (Logging) an
 On a remote host the agent daemon's files are under that host's state directory
 (`$XDG_STATE_HOME/lasterm`, or `~/.local/state/lasterm`), which only that host's user reads.
 
+A client can download the files of `logs/` that an agent or the hub writes, those of a remote host
+included, as one archive (PROTOCOL.md § 6, "The logs of a machine"). It is made as it is sent: neither
+the hub nor the host keeps a copy.
+
 ### 12.1 The agent daemon's log (#646)
 
 A daemon writes one file per day (UTC), named by `tracing-appender`'s daily rotation:

@@ -4,13 +4,18 @@ import * as path from "node:path";
 /** The most every `hub-detail` file of a folder takes together. */
 export const DETAIL_FOLDER_BYTES = 48_000_000;
 /** The most one file takes; what room is made for before it is created. */
-const FILE_BYTES = 1_000_000;
+export const DETAIL_FILE_BYTES = 1_000_000;
 /** The most lines waiting for the disk take. */
 const QUEUE_BYTES = 1024 * 1024;
 /** A write that has not returned after this long is said as a loss. */
 const WRITE_STUCK_AFTER_MS = 5_000;
 
 const FILE_NAME = /^hub-detail\.(\d{8})T(\d{9})Z\.\d+\.\d+\.jsonl$/;
+
+/** Whether `name` is one a detail file of the hub has. */
+export function isHubDetailFile(name: string): boolean {
+	return FILE_NAME.test(name);
+}
 
 export interface DetailFilesOptions {
 	/** Told the first time lines are lost, or may be, since recording began. */
@@ -67,7 +72,7 @@ export class DetailFiles {
 		private readonly options: DetailFilesOptions,
 	) {
 		this.folderBytes = options.folderBytes ?? DETAIL_FOLDER_BYTES;
-		this.fileBytes = options.fileBytes ?? FILE_BYTES;
+		this.fileBytes = options.fileBytes ?? DETAIL_FILE_BYTES;
 		this.queueBytes = options.queueBytes ?? QUEUE_BYTES;
 		this.remove = options.remove ?? unlink;
 	}

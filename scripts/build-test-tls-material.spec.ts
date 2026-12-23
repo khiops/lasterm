@@ -22,6 +22,8 @@ const BUILD = [
 	"lasterm-hub-lock",
 	"-p",
 	"lasterm-tls-identity",
+	"-p",
+	"lasterm-agent",
 	"--features",
 	"lasterm-tls-identity/test-tls-material",
 ];
@@ -40,8 +42,13 @@ const CLEAN = [
 	"lasterm-tls-identity",
 	"-p",
 	"lasterm-hub-lock",
+	"-p",
+	"lasterm-agent",
 ];
 const PROTECTED_FS = "crates/lasterm-protected-fs/src/lib.rs";
+/** The file each crate starts from; the agent alone is a program without a library. */
+const rootOf = (crate: string) =>
+	`crates/${crate}/src/${crate === "lasterm-agent" ? "main" : "lib"}.rs`;
 /** Before any checkout's files were written. */
 const LONG_AGO = new Date("2001-01-01T00:00:00Z");
 
@@ -73,7 +80,7 @@ function release({
 	for (const { artifact, crate } of nativeArtifacts(folder)) {
 		mkdirSync(dirname(artifact), { recursive: true });
 		writeFileSync(artifact, "placeholder, never run");
-		const sources = [PROTECTED_FS, `crates/${crate}/src/lib.rs`].map((source) =>
+		const sources = [PROTECTED_FS, rootOf(crate)].map((source) =>
 			join(listed, source).replaceAll(" ", "\\ "),
 		);
 		writeFileSync(
@@ -91,9 +98,12 @@ function release({
  */
 function otherCheckout(edited?: string): string {
 	const other = join(tempDir(), "other checkout");
-	const sources = ["lasterm-protected-fs", "lasterm-hub-lock", "lasterm-tls-identity"].map(
-		(crate) => `crates/${crate}/src/lib.rs`,
-	);
+	const sources = [
+		"lasterm-protected-fs",
+		"lasterm-hub-lock",
+		"lasterm-tls-identity",
+		"lasterm-agent",
+	].map(rootOf);
 	for (const file of [...sources, ...NATIVE_MANIFESTS]) {
 		const path = join(other, file);
 		mkdirSync(dirname(path), { recursive: true });

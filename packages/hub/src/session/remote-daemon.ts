@@ -645,6 +645,27 @@ export function relayCommand(
 }
 
 /**
+ * The command that writes the logs of an agent on its output (#1339), from
+ * `folder`, or from the usual one of `channel` when the agent named none. The
+ * folder is one argument with its option, so that one starting with a dash is
+ * a folder too.
+ */
+export function logExportCommand(
+	agentPath: string,
+	os: string | null,
+	channel: BuildChannel,
+	folder: string | null,
+): string {
+	const args = [
+		"--export-logs",
+		...(channel === "dev" ? ["--channel", "dev"] : []),
+		...(folder === null ? [] : [`--logs-dir=${folder}`]),
+	];
+	if (os === "windows") return windowsLaunchCommand(agentPath, args);
+	return [agentPath, ...args].map(quotePosix).join(" ");
+}
+
+/**
  * Where a Windows daemon lives, for messages: it listens on the account's
  * default pipe and logs to the agent's own directory, with no `--socket` on
  * either side (#755).

@@ -130,8 +130,8 @@ during the run. Its steps mirror the `lint`, `test` and `build-agent` jobs of
 ### TypeScript test prerequisite
 
 The hub TypeScript specs load the `lasterm-hub-lock` and `lasterm-tls-identity`
-Rust addons, and run the `lasterm-tls-test-material` generator, from the cargo target
-directory; the shared addon-loader spec loads `lasterm-tls-identity` as its real addon. Build them before a root test run, and again after editing a crate, with
+Rust addons, and run the `lasterm-tls-test-material` generator and the `lasterm-agent`
+binary, from the cargo target directory; the shared addon-loader spec loads `lasterm-tls-identity` as its real addon. Build them before a root test run, and again after editing a crate, with
 the same `CARGO_TARGET_DIR` as the tests (`pnpm -F @lasterm/hub test` builds them
 itself):
 
@@ -144,7 +144,7 @@ That is the only build the hub test setup accepts; a plain `cargo build` is refu
 Worktrees that share one `CARGO_TARGET_DIR` also share cargo's record of which
 crates are fresh, and it goes by modification time: after another worktree has
 built, a `cargo build` here can compile nothing and only relabel that worktree's
-artifacts as this checkout's (#544). So the script cleans the four crates first
+artifacts as this checkout's (#544). So the script cleans the crates it builds first
 unless the build it recorded last is intact and matches this checkout, and records
 which checkout built, with a digest of the manifests, `Cargo.lock`,
 `rust-toolchain.toml` and `.cargo/config.toml` it built with. It records nothing when another build wrote

@@ -1,7 +1,7 @@
 import { PassThrough, type Readable, Transform, type TransformCallback } from "node:stream";
 import { ErrorCode, isValidUlid } from "@lasterm/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { DownloadTickets } from "../files/download-tickets.js";
+import type { DownloadTickets, TicketKind } from "../files/download-tickets.js";
 import { FileAccessError } from "../files/host-files.js";
 import {
 	ChannelNotFound,
@@ -440,9 +440,10 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 
 /** The routes a ticket opens, as the router names them (spec H6). */
 export const TICKET_ROUTES: Readonly<
-	Record<string, { kind: "file" | "archive"; param: "id" | "hostId" }>
+	Record<string, { kind: TicketKind; param: "id" | "hostId" | "machineId" }>
 > = {
 	"/api/channels/:id/files/content": { kind: "file", param: "id" },
 	"/api/hosts/:hostId/files/content": { kind: "file", param: "hostId" },
 	"/api/hosts/:hostId/files/archive": { kind: "archive", param: "hostId" },
+	"/api/logs/machines/:machineId/content": { kind: "logs", param: "machineId" },
 };

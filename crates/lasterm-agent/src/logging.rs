@@ -202,6 +202,11 @@ fn day_in_name(name: &str) -> Option<&str> {
     shaped.then_some(day)
 }
 
+/// Whether `name` is one the daily rotation gives a file.
+pub(crate) fn is_log_file(name: &str) -> bool {
+    day_in_name(name).is_some()
+}
+
 /// The files beyond the `keep` most recent, which the pruning deletes; `0`
 /// keeps them all. The most recent is the latest day.
 fn beyond(mut candidates: Vec<Candidate>, keep: u32) -> Vec<String> {

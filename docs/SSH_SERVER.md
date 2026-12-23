@@ -36,7 +36,8 @@ For a detected target with no release asset, provide a compatible agent in the h
   The remote command may already have run. Terminal output and file contents stream separately.
 - **Sessions.** The hub keeps one connection per host and holds up to three session channels on it
   at once: the agent's, a command beside it, and, where SFTP is refused, the refused SFTP request,
-  which stays open. `MaxSessions` must be 3 or more; the default is 10.
+  which stays open. `MaxSessions` must be 3 or more; the default is 10. Each download of the host's
+  logs takes one more while it runs.
 - **Algorithms.** The hub speaks what its SSH library (ssh2 1.17) does: `curve25519-sha256`, ECDH
   over the NIST curves or Diffie-Hellman for the key exchange, and ed25519, ECDSA or RSA
   (`rsa-sha2-256`, `rsa-sha2-512`) host keys. A server limited to the post-quantum exchanges

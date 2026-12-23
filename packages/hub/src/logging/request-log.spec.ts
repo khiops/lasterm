@@ -24,4 +24,13 @@ describe("withholdSecretsFromLine", () => {
 			msg: 'Reply already sent in "/x?a=1&asset_token=[redacted]" route',
 		});
 	});
+
+	it("redacts a download's ticket the same way", () => {
+		expect(withholdSecretsFromLine('{"msg":"on /x?ticket=s3cr3t-_x&a=1 now"}\n')).toBe(
+			'{"msg":"on /x?ticket=[redacted]&a=1 now"}\n',
+		);
+		expect(withholdSecretsFromLine('{"msg":"on /x?%74ic%6Bet=s3cr3t now"}\n')).toBe(
+			'{"msg":"on /x?%74ic%6Bet=[redacted] now"}\n',
+		);
+	});
 });

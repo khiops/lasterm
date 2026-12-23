@@ -367,12 +367,17 @@ export class TestHub {
 			ssh_remote_daemon: false,
 		});
 		if (response.statusCode !== 201) throw new Error(response.body);
+		return this.trust(response.json().id);
+	}
+
+	/** The key at this host's address is the one expected there. */
+	trust(id: string): Host {
 		const { dal } = this.home;
-		const host = dal.getHost(response.json().id) as Host;
+		const host = dal.getHost(id) as Host;
 		dal.updateHostFingerprint(
 			host.id,
 			HOST_FINGERPRINT,
-			targetRoute(host, (id) => sshAddress(dal.getHost(id))),
+			targetRoute(host, (jump) => sshAddress(dal.getHost(jump))),
 		);
 		return host;
 	}

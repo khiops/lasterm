@@ -439,6 +439,19 @@ describe("a host that is deleted, converted or duplicated (A9g)", () => {
 		expect((await hub.machine(host.id)).on).toBe(false);
 	});
 
+	it("given another address: still on, and the agent there is told", async () => {
+		const { hub, host } = await connected();
+		const { date } = (await hub.turn(host.id, true)).machines[1] ?? {};
+		const elsewhere = await remote();
+		const moved = await hub.request("PUT", `/api/hosts/${host.id}`, { ssh_port: elsewhere.port });
+		expect(moved.statusCode).toBe(200);
+		await hub.request("POST", `/api/hosts/${host.id}/disconnect`);
+		const agent = await hub.connect(hub.trust(host.id), elsewhere);
+		await until("told", () => agent.wishes().length === 1);
+		expect(agent.wishes()).toEqual([{ level: "debug", remainingMs: expect.any(Number) }]);
+		expect(await hub.machine(host.id)).toMatchObject({ on: true, state: "until", date });
+	});
+
 	it("duplicated while on: the duplicate is off", async () => {
 		const hub = await homeWith().start();
 		const host = await hub.addHost("box");

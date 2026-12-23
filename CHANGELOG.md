@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.30.0](https://github.com/khiops/lasterm/compare/v0.29.2...v0.30.0) (2026-12-23)
+
+
+### Features
+
+* **agent:** turn detailed logging on and off while running ([#1357](https://github.com/khiops/lasterm/issues/1357)) ([7c2e5a9](https://github.com/khiops/lasterm/commit/7c2e5a9d6811187bb14dd9fc25448a51b46c8aa9)), closes [#1339](https://github.com/khiops/lasterm/issues/1339)
+* **hub:** download the logs of a machine as one archive ([#1366](https://github.com/khiops/lasterm/issues/1366)) ([841e16d](https://github.com/khiops/lasterm/commit/841e16d747df53e20d9db53550268f7c8e1bc412)), closes [#1339](https://github.com/khiops/lasterm/issues/1339)
+* **hub:** turn detailed logging on per machine, for 24 hours ([#1361](https://github.com/khiops/lasterm/issues/1361)) ([5c85f98](https://github.com/khiops/lasterm/commit/5c85f98c41333f1a0b330e5a7f5050deda5b77e2)), closes [#1362](https://github.com/khiops/lasterm/issues/1362) [#1339](https://github.com/khiops/lasterm/issues/1339)
+* **web,desktop:** download a machine's logs from Settings › Logs ([#1368](https://github.com/khiops/lasterm/issues/1368)) ([eaf73ed](https://github.com/khiops/lasterm/commit/eaf73ed55719d806731f87d884773fd781c8785a)), closes [#1339](https://github.com/khiops/lasterm/issues/1339)
+* **web,hub:** turn the files panel and file transfer on for everyone ([#1374](https://github.com/khiops/lasterm/issues/1374)) ([f869c12](https://github.com/khiops/lasterm/commit/f869c128811ce0a4b953aeeebff653b682f40171))
+* **web:** add a Logs page to Settings, with a switch per machine ([#1365](https://github.com/khiops/lasterm/issues/1365)) ([47c093d](https://github.com/khiops/lasterm/commit/47c093d2fae93f9c000af226c2d0c6ad362b1122)), closes [#1339](https://github.com/khiops/lasterm/issues/1339)
+
+
+### Bug Fixes
+
+* **agent:** pass Windows arguments that end with a backslash intact ([#1370](https://github.com/khiops/lasterm/issues/1370)) ([11d3da0](https://github.com/khiops/lasterm/commit/11d3da0f8543e3369ce17c85d584d16bdae59e94))
+* **hub,web:** correct interface texts in the other display languages ([#1369](https://github.com/khiops/lasterm/issues/1369)) ([dad6206](https://github.com/khiops/lasterm/commit/dad62069937f13085c1333883a97fcea969eec92))
+* **hub:** let go of each uploaded chunk once it is written ([#1373](https://github.com/khiops/lasterm/issues/1373)) ([fc60041](https://github.com/khiops/lasterm/commit/fc6004132d41648a7459764451fea967578cf5d1)), closes [#1372](https://github.com/khiops/lasterm/issues/1372)
+* **web:** compare a resumed file with the version the hub is receiving ([#1355](https://github.com/khiops/lasterm/issues/1355)) ([e0f144f](https://github.com/khiops/lasterm/commit/e0f144ffb7b4920857a1b57e990deeded5fafee6)), closes [#1353](https://github.com/khiops/lasterm/issues/1353)
+* **web:** follow the display language for every text and size left in English ([#1351](https://github.com/khiops/lasterm/issues/1351)) ([7b4063a](https://github.com/khiops/lasterm/commit/7b4063ad3c28c22492a84fc580a3538f3afbbe58)), closes [#1349](https://github.com/khiops/lasterm/issues/1349)
+* **web:** promise to resume an upload only when the hub will join it ([#1354](https://github.com/khiops/lasterm/issues/1354)) ([cb7b315](https://github.com/khiops/lasterm/commit/cb7b315fce4c39c9c5099fcb59d1ff6c352a7deb)), closes [#1350](https://github.com/khiops/lasterm/issues/1350)
+* **web:** show the time of a changed file's versions when the day is the same ([#1356](https://github.com/khiops/lasterm/issues/1356)) ([4ea0cb7](https://github.com/khiops/lasterm/commit/4ea0cb7ac98977511b5f1788823bd13088849101))
+
+
+### Tests
+
+* **hub:** check a first output's content, not its millisecond ([#1360](https://github.com/khiops/lasterm/issues/1360)) ([244ea3d](https://github.com/khiops/lasterm/commit/244ea3dcd88d8d84f7a5bd519473d4045bc1d354))
+* stop two tests from failing on a slow machine ([#1367](https://github.com/khiops/lasterm/issues/1367)) ([612517e](https://github.com/khiops/lasterm/commit/612517ead4f0a50ef1a63e064c1f4e7869ebc70d))
+
+
+### Documentation
+
+* **store:** write the What's new for people who do not program ([#1371](https://github.com/khiops/lasterm/issues/1371)) ([40ffa9b](https://github.com/khiops/lasterm/commit/40ffa9b6d8d5afdd2350bb1d3a381ee06b32be22))
+
 ## [0.29.2](https://github.com/khiops/lasterm/compare/v0.29.1...v0.29.2) (2026-12-22)
 
 

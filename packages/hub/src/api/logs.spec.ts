@@ -869,6 +869,102 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 			}
 		});
 
+		it("the hub restarted, a terminal still open there: the program it had checked", async () => {
+			const restore = usePlatformDirs({ state: path.join(home.dir, "state") });
+			try {
+				const deployer = await vi.importActual<typeof import("../session/agent-deployer.js")>(
+					"../session/agent-deployer.js",
+				);
+				const { deployAgentIfNeeded } = await import("../session/agent-deployer.js");
+				const { host, hub, entry } = await reached();
+				host.write({ [DAILY]: "told\n" });
+				const cache = deployer.getBinaryCacheDir();
+				fs.mkdirSync(cache, { recursive: true, mode: 0o700 });
+				const name = `lasterm-agent-${windows ? "windows" : "linux"}-x64-${HUB_VERSION}${windows ? ".exe" : ""}`;
+				fs.copyFileSync(host.program, path.join(cache, name));
+				home.dal.updateHostAgentSha256(entry.id, null);
+				vi.mocked(deployAgentIfNeeded).mockImplementationOnce(deployer.deployAgentIfNeeded);
+				await hub.connect(entry, host);
+				const terminal = await (await hub.window()).spawn(entry.id);
+				await hub.stop();
+				fs.rmSync(path.join(cache, name));
+
+				host.options.agent.held = [terminal];
+				const restarted = await home.start();
+				const window = await restarted.window();
+				vi.mocked(deployAgentIfNeeded).mockClear();
+				const response = await restarted.request("POST", `/api/hosts/${entry.id}/connect`, {
+					daemon_only: true,
+				});
+				expect(response.statusCode, response.body).toBeLessThan(300);
+				await until("connected", async () => (await restarted.machine(entry.id)).agentConnected);
+				expect(deployAgentIfNeeded).not.toHaveBeenCalled();
+				const { status } = (await restarted.request("GET", `/api/channels/${terminal}`)).json();
+				expect(status).toBe("live");
+				expect(await archive(restarted, entry.id)).toEqual({ [DAILY]: "told\n" });
+
+				// Still no copy of the hub's own: that daemon is reached again, its program unasked.
+				const disconnect = async () => {
+					const closed = await restarted.request("POST", `/api/hosts/${entry.id}/disconnect`);
+					expect(closed.statusCode, closed.body).toBe(200);
+				};
+				await disconnect();
+				const same = await restarted.request("POST", `/api/hosts/${entry.id}/connect`);
+				expect(same.statusCode, same.body).toBeLessThan(300);
+				await until("connected", async () => (await restarted.machine(entry.id)).agentConnected);
+				expect(window.heard.map(({ type }) => type)).not.toContain("AGENT_BINARY_VERIFY");
+
+				// Another program there: it asks.
+				await disconnect();
+				const other = Buffer.concat([fs.readFileSync(host.program), Buffer.from("another")]);
+				fs.writeFileSync(host.program, other, { mode: 0o755 });
+				const again = restarted.request("POST", `/api/hosts/${entry.id}/connect`);
+				const question = () =>
+					window.heard.find((message) => message.type === "AGENT_BINARY_VERIFY") as
+						| { remoteSha256: string; mismatch: boolean }
+						| undefined;
+				await until("the question", () => question() !== undefined);
+				expect(question()).toMatchObject({
+					remoteSha256: createHash("sha256").update(other).digest("hex"),
+					mismatch: true,
+				});
+				await restarted.stop();
+				await again;
+			} finally {
+				restore();
+			}
+		});
+
+		it("the hash the deployer gives is kept, and given back to it at the next connection", async () => {
+			const { deployAgentIfNeeded } = await import("../session/agent-deployer.js");
+			const deploy = vi.mocked(deployAgentIfNeeded);
+			const host = await newHost();
+			const hub = await home.start();
+			const entry = await hub.addHost("pi", host.server.port);
+			hub.trust(entry.id);
+			// A first install, on a host of which nothing is known.
+			expect(home.dal.getHost(entry.id)).toMatchObject({ os: null, arch: null });
+			const installed = "a".repeat(64);
+			deploy.mockClear();
+			deploy.mockImplementationOnce(async (_client, _host, options) => {
+				options.onAgentPinned?.(options.hostId, installed);
+				return {
+					deployed: true,
+					remoteMatchesHubVersionCache: false,
+					remotePath: host.program,
+					os: windows ? "windows" : "linux",
+					arch: "x64",
+				};
+			});
+			await hub.connect(entry, host);
+			await hub.stop();
+			await (await home.start()).connect(entry, host);
+			expect(deploy.mock.calls.map(([, , options]) => options.pinnedSha256 ?? null)).toEqual([
+				null,
+				installed,
+			]);
+		});
+
 		it("the program now at the path the connection used", async () => {
 			const { hub, host, entry } = await hubWithHost();
 			host.write({ [DAILY]: "told\n" });

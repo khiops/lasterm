@@ -1,6 +1,6 @@
 /**
  * Settings › Logs (#1339): what each machine's row says, the switches, this
- * computer's folder, and the page following the hub.
+ * computer's folder, the download of a machine's logs, and the page following the hub.
  */
 import type { Host } from "@lasterm/shared";
 import { createPinia, getActivePinia, type Pinia, setActivePinia } from "pinia";
@@ -10,10 +10,21 @@ import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useHostsStore } from "../../../stores/hosts.js";
 import { useLoggingStore } from "../../../stores/logging.js";
+import { useToastStore } from "../../../stores/toast.js";
 import LogsCategory from "./LogsCategory.vue";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), hubFetch: vi.fn(), tauri: false }));
+const mocks = vi.hoisted(() => ({
+	invoke: vi.fn(),
+	listen: vi.fn(),
+	hubFetch: vi.fn(),
+	tauri: false,
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("../../../utils/tauri-runtime.js", async (original) => ({
+	...(await original<object>()),
+	isTauriRuntime: () => mocks.tauri,
+}));
 vi.mock("../../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 vi.mock("../../../utils/hub-url.js", () => ({
 	hubBaseUrl: () => "https://hub.test",
@@ -273,7 +284,7 @@ describe("Settings › Logs: the switches", () => {
 		hub.machines.push(machine("h1"), machine("h2"));
 		await mount([host("h2", "web01"), host("h1", "raspberrypi")]);
 		expect([...root.querySelectorAll("[data-machine] b")].map(words)).toEqual([
-			"Computer running Lasterm",
+			"Hub computer",
 			"web01",
 			"raspberrypi",
 		]);
@@ -437,7 +448,6 @@ describe("Settings › Logs: the log files", () => {
 		hub.machines = [machine("local", { logs_dir: "C:\\logs" }), machine("h1", { logs_dir: "/l" })];
 		await mount([host("h1", "raspberrypi")]);
 		expect(words(row("local")?.querySelector("b"))).toBe("This computer");
-		expect(file("h1")?.querySelector("button")).toBe(null);
 		file("local")?.querySelector("button")?.click();
 		await flush();
 		expect(mocks.invoke.mock.calls).toEqual([["open_logs_folder"]]);
@@ -542,6 +552,263 @@ describe("Settings › Logs: the log files", () => {
 	});
 });
 
+describe("Settings › Logs: the download of a machine's logs", () => {
+	const NAME = "lasterm-logs-raspberrypi-2026-12-23.zip";
+	const REFUSALS: [string, string][] = [
+		["AGENT_TOO_OLD", "Its agent is older: available once that agent is updated."],
+		["NO_LOGS", "No logs yet."],
+		["HOST_NOT_CONNECTED", "Not connected."],
+		["LOGS_UNREADABLE", "The logs could not be read."],
+	];
+	const downloadOf = (id: string) =>
+		[...(file(id)?.querySelectorAll("button") ?? [])].find((el) => words(el) === "Download");
+	const nameOf = (el: Element | undefined) =>
+		(el?.getAttribute("aria-labelledby") ?? "")
+			.split(" ")
+			.map((id) => words(document.getElementById(id)))
+			.join(" ");
+	/** What was asked about the logs of a machine. */
+	const asked = () =>
+		mocks.hubFetch.mock.calls
+			.filter(([url]) => url.includes("/api/logs/"))
+			.map(([url, init]) => `${init?.method ?? "GET"} ${url} ${init?.headers?.Authorization}`);
+	const TICKET_ASKED = `POST https://hub.test/api/logs/machines/h1/ticket Bearer ${TOKEN}`;
+	const ticket = () => json({ ticket: "T/1", expires_in: 60, name: NAME });
+	const refused = (code: string) => json({ error: { code, message: "the hub's words" } }, 409);
+	/** The addresses a browser was sent to. */
+	let went: [string, string][];
+	/** What the shell tells the page, by event. */
+	let events: Map<string, (event: { payload: unknown }) => void>;
+	const commands = () => mocks.invoke.mock.calls.map(([command]) => command);
+	/** The events the page stopped listening to. */
+	let left: string[];
+	const toasts = () => useToastStore().messages.map((shown) => shown.text);
+
+	beforeEach(() => {
+		hub.machines.push(machine("h1"), machine("h2"));
+		went = [];
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+			this: HTMLAnchorElement,
+		) {
+			went.push([this.href, this.download]);
+		});
+		events = new Map();
+		left = [];
+		mocks.listen.mockReset().mockImplementation(async (name, handler) => {
+			events.set(name, handler);
+			return () => left.push(name);
+		});
+		mocks.invoke.mockImplementation(async (command: string) =>
+			command === "pick_download_target"
+				? { outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "mine.zip" }
+				: null,
+		);
+	});
+	afterEach(() => vi.restoreAllMocks());
+
+	const mountHosts = () => mount([host("h1", "raspberrypi"), host("h2", "web01")]);
+	async function press(id: string, answer: Response) {
+		mocks.hubFetch.mockResolvedValueOnce(answer);
+		downloadOf(id)?.click();
+		await flush();
+	}
+
+	it("offers it on connected hosts, each button named for its machine", async () => {
+		hub.machines.push(machine("h3", { agent_connected: false }));
+		await mount([host("h1", "raspberrypi"), host("h2", "web01"), host("h3", "away")]);
+		expect(["h1", "h2", "h3"].map((id) => downloadOf(id)?.disabled)).toEqual([false, false, true]);
+		expect(["h1", "h2"].map((id) => nameOf(downloadOf(id)))).toEqual([
+			"Download raspberrypi",
+			"Download web01",
+		]);
+	});
+
+	it("offers the hub computer's in a browser, not in the desktop", async () => {
+		hub.machines = [machine("local", { agent_connected: false })];
+		await mount();
+		expect([downloadOf("local")?.disabled, nameOf(downloadOf("local"))]).toEqual([
+			false,
+			"Download Hub computer",
+		]);
+		close();
+		mocks.tauri = true;
+		await mount();
+		expect(downloadOf("local")).toBeUndefined();
+	});
+
+	it("says what becomes of a download, in the chosen language", async () => {
+		await mount();
+		const note = () => words(root.querySelectorAll(".section-title + .note")[1]);
+		expect(note()).toBe("A download goes straight to this device. Nothing is kept on the way.");
+		await useDisplayLanguageStore().choose("fr");
+		await nextTick();
+		expect(note()).toBe(
+			"Un téléchargement arrive directement sur cet appareil. Rien n’est conservé en chemin.",
+		);
+	});
+
+	it("sends a browser to the ticketed address, asked once while the answer is awaited", async () => {
+		await mountHosts();
+		let answer: (response: Response) => void = () => {};
+		mocks.hubFetch.mockImplementationOnce(
+			() => new Promise<Response>((resolve) => (answer = resolve)),
+		);
+		downloadOf("h1")?.focus();
+		downloadOf("h1")?.click();
+		await nextTick();
+		downloadOf("h1")?.click();
+		await flush();
+		expect([asked(), went]).toEqual([[TICKET_ASKED], []]);
+		expect(["h1", "h2"].map((id) => downloadOf(id)?.getAttribute("aria-disabled") ?? null)).toEqual(
+			["true", null],
+		);
+		answer(ticket());
+		await flush();
+		expect(went).toEqual([["https://hub.test/api/logs/machines/h1/content?ticket=T%2F1", NAME]]);
+		expect(downloadOf("h1")?.getAttribute("aria-disabled")).toBe(null);
+		expect(document.activeElement).toBe(downloadOf("h1"));
+		expect(commands()).toEqual([]);
+	});
+
+	it("sends a browser to the hub computer's", async () => {
+		hub.machines = [machine("local")];
+		await mount();
+		await press("local", json({ ticket: "T2", expires_in: 60, name: "here.zip" }));
+		expect(went).toEqual([
+			["https://hub.test/api/logs/machines/local/content?ticket=T2", "here.zip"],
+		]);
+	});
+
+	it("keeps what was asked while the page is closed and opened again", async () => {
+		const pinia = createPinia();
+		const hosts = [host("h1", "raspberrypi")];
+		await mount(hosts, pinia);
+		let answer: (response: Response) => void = () => {};
+		mocks.hubFetch.mockImplementationOnce(
+			() => new Promise<Response>((resolve) => (answer = resolve)),
+		);
+		downloadOf("h1")?.click();
+		await nextTick();
+		close();
+		await mount(hosts, pinia);
+		expect(downloadOf("h1")?.getAttribute("aria-disabled")).toBe("true");
+		downloadOf("h1")?.click();
+		await flush();
+		expect(asked()).toEqual([TICKET_ASKED]);
+		answer(refused("NO_LOGS"));
+		await flush();
+		expect(alerts(file("h1"))).toEqual(["No logs yet."]);
+	});
+
+	it("forgets a refusal at the next click on its own row alone", async () => {
+		await mountHosts();
+		await press("h1", refused("NO_LOGS"));
+		await press("h2", refused("AGENT_TOO_OLD"));
+		const older = "Its agent is older: available once that agent is updated.";
+		expect([alerts(file("h1")), alerts(file("h2"))]).toEqual([["No logs yet."], [older]]);
+		mocks.hubFetch.mockClear();
+		await press("h2", json({ ticket: "T2", expires_in: 60, name: "web01.zip" }));
+		expect([alerts(file("h1")), alerts(file("h2"))]).toEqual([["No logs yet."], []]);
+		expect(asked()).toEqual([TICKET_ASKED.replace("/h1/", "/h2/")]);
+		expect(went).toEqual([
+			["https://hub.test/api/logs/machines/h2/content?ticket=T2", "web01.zip"],
+		]);
+	});
+
+	it("asks the desktop for no transfer before its dialog closed", async () => {
+		mocks.tauri = true;
+		await mountHosts();
+		let choose: (target: unknown) => void = () => {};
+		mocks.invoke.mockImplementationOnce(() => new Promise((resolve) => (choose = resolve)));
+		await press("h1", ticket());
+		expect(commands()).toEqual(["pick_download_target"]);
+		choose({ outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "mine.zip" });
+		await flush();
+		expect(commands()).toEqual(["pick_download_target", "download_hub_file_to"]);
+	});
+
+	it.each(REFUSALS)("says %s on the machine's row, until its next click", async (code, said) => {
+		for (const tauri of [false, true]) {
+			mocks.tauri = tauri;
+			await mountHosts();
+			await press("h1", refused(code));
+			expect([alerts(file("h1")), alerts()]).toEqual([[said], [said]]);
+			// No dialog, and no download.
+			expect([went, commands()]).toEqual([[], []]);
+			mocks.hubFetch.mockImplementationOnce(() => new Promise<Response>(() => {}));
+			downloadOf("h1")?.click();
+			await nextTick();
+			expect(alerts()).toEqual([]);
+			close();
+		}
+	});
+
+	it.each<[string, () => Promise<Response>]>([
+		["no answer", () => Promise.reject(new Error("offline"))],
+		["the access check", async () => json({ error: "UNAUTHORIZED", message: "x" }, 401)],
+	])("says the logs could not be read for any other failure: %s", async (_name, answer) => {
+		await mountHosts();
+		mocks.hubFetch.mockImplementationOnce(answer);
+		downloadOf("h1")?.click();
+		await flush();
+		expect(alerts(file("h1"))).toEqual(["The logs could not be read."]);
+		expect(went).toEqual([]);
+	});
+
+	it("saves through the desktop's dialog, then counts the bytes without a percentage", async () => {
+		mocks.tauri = true;
+		await mountHosts();
+		await press("h1", ticket());
+		expect(asked()).toEqual([TICKET_ASKED]);
+		expect(mocks.invoke.mock.calls[0]).toEqual(["pick_download_target", { name: NAME }]);
+		const [command, { request }] = mocks.invoke.mock.calls[1] ?? [];
+		expect(command).toBe("download_hub_file_to");
+		// The machine's id: neither an address nor the ticket.
+		expect(request).toEqual({
+			download_id: request.download_id,
+			item_id: "1",
+			root_id: "R",
+			rel_path: "mine.zip",
+			machine_id: "h1",
+			port: 443,
+		});
+		const mine = { download_id: request.download_id, item_id: "1" };
+		events.get("download-progress")?.({ payload: { ...mine, written: 1536, total: null } });
+		expect(toasts()).toEqual(["Downloading mine.zip · 1.5 KB"]);
+		const shown = useToastStore().messages[0];
+		expect(shown?.action?.label).toBe("Cancel");
+		useToastStore().act(shown?.id ?? -1);
+		expect(mocks.invoke.mock.calls[2]).toEqual([
+			"cancel_hub_download",
+			{ downloadId: request.download_id, itemId: "1" },
+		]);
+		expect(left).toEqual([]);
+		events.get("download-ended")?.({ payload: { ...mine, outcome: "cancelled" } });
+		expect([toasts(), alerts(), went]).toEqual([[], [], []]);
+		expect([...left].sort()).toEqual(["download-ended", "download-progress"]);
+	});
+
+	it.each([...REFUSALS, ["UNAUTHORIZED", "The logs could not be read."]])(
+		"says %s in the toast when it comes after the dialog",
+		async (code, said) => {
+			mocks.tauri = true;
+			await mountHosts();
+			await press("h1", ticket());
+			const { request } = mocks.invoke.mock.calls[1]?.[1] ?? {};
+			events.get("download-ended")?.({
+				payload: {
+					download_id: request.download_id,
+					item_id: "1",
+					outcome: "failed",
+					code,
+					error: "the hub's words",
+				},
+			});
+			expect([toasts(), alerts(file("h1"))]).toEqual([[said], []]);
+		},
+	);
+});
+
 describe("Settings › Logs: following the hub", () => {
 	it("shows what changed elsewhere, in the rows and in the count", async () => {
 		const date = END.toISOString();
@@ -557,7 +824,7 @@ describe("Settings › Logs: following the hub", () => {
 				stateOf("h1"),
 			];
 		};
-		const pc = "Computer running Lasterm";
+		const pc = "Hub computer";
 		// Its end.
 		expect(
 			await reads({

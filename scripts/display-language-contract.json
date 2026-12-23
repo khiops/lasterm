@@ -891,6 +891,7 @@
 		"keybindingEditMessages.unsupported": ""
 	},
 	"logs-messages.ts": {
+		"logsMessages.agentTooOld": "",
 		"logsMessages.allOff": "",
 		"logsMessages.allOn": "",
 		"logsMessages.byHand": "{file}",
@@ -899,6 +900,8 @@
 		"logsMessages.countOne": "{on},{total}",
 		"logsMessages.detailed": "",
 		"logsMessages.detailedHelp": "",
+		"logsMessages.download": "",
+		"logsMessages.downloadHelp": "",
 		"logsMessages.ended": "{date}",
 		"logsMessages.endsAlone": "",
 		"logsMessages.exception": "{file}",
@@ -909,6 +912,7 @@
 		"logsMessages.hubComputer": "",
 		"logsMessages.loading": "",
 		"logsMessages.noEnd": "",
+		"logsMessages.noLogs": "",
 		"logsMessages.notConnected": "",
 		"logsMessages.notConnectedNoEnd": "",
 		"logsMessages.notConnectedUntil": "{date}",
@@ -921,6 +925,7 @@
 		"logsMessages.switchFailed": "{detail}",
 		"logsMessages.thisComputer": "",
 		"logsMessages.thisComputerHelp": "",
+		"logsMessages.unreadable": "",
 		"logsMessages.until": "{date}",
 		"logsMessages.wholeNumber": "{max}"
 	},

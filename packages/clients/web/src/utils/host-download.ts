@@ -1,6 +1,7 @@
 import { downloadRename } from "@lasterm/shared";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { downloadErrorMessages as copy } from "../i18n/download-error-messages.js";
+import { logsMessages } from "../i18n/logs-messages.js";
 import { formatCount, message } from "../i18n/messages.js";
 import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
@@ -8,13 +9,14 @@ import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
 import type { DesktopBridge } from "./desktop-uploads.js";
 import { formatSize } from "./files-panel.js";
-import { hubUnreachable } from "./hub-answer.js";
+import { hubRefusal, hubUnreachable } from "./hub-answer.js";
 import { hubFetch } from "./hub-fetch.js";
 import { hubBaseUrl } from "./hub-url.js";
 import { isTauriRuntime } from "./tauri-runtime.js";
 
 /**
- * Downloading one file of a terminal's host (#840, phase A). The desktop asks
+ * Downloading one file of a terminal's host (#840, phase A), or the logs of a
+ * machine as one ZIP (#1339). The desktop asks
  * where with its native dialog and writes the bytes itself; the page hears how
  * far it got and how it ended, in a toast. A browser hands an ordinary download
  * of a ticketed URL to its own download manager: the URL carries the ticket,
@@ -99,6 +101,55 @@ export function refusalText(
 	}
 }
 
+/**
+ * What a refusal to give a machine's logs says (#1339), on its row and, for one
+ * that comes after the save dialog, in the toast.
+ */
+export function logsRefusalText(code: string | null, locale = "en-US"): string {
+	switch (code) {
+		case "AGENT_TOO_OLD":
+			return message(locale, logsMessages.agentTooOld);
+		case "NO_LOGS":
+			return message(locale, logsMessages.noLogs);
+		case "HOST_NOT_CONNECTED":
+			return message(locale, logsMessages.notConnected);
+		default:
+			return message(locale, logsMessages.unreadable);
+	}
+}
+
+/**
+ * Download the logs of a machine. The ticket is asked first, on the desktop too:
+ * a refusal is then known before any dialog.
+ */
+export async function downloadMachineLogs(machineId: string): Promise<DownloadStart> {
+	const language = useDisplayLanguageStore();
+	const route = `${hubBaseUrl()}/api/logs/machines/${encodeURIComponent(machineId)}`;
+	const refused = (code: string | null) => failure(() => logsRefusalText(code, language.locale));
+	let ticket: string;
+	let name: string;
+	try {
+		const response = await hubFetch(`${route}/ticket`, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${useAuthStore().token ?? ""}` },
+		});
+		if (!response.ok) return refused((await hubRefusal(response)).code);
+		({ ticket, name } = (await response.json()) as { ticket: string; name: string });
+	} catch {
+		return refused(null);
+	}
+	if (isTauriRuntime()) {
+		return saveOnDesktop(
+			name,
+			{ machine_id: machineId },
+			(code) => logsRefusalText(code, language.locale),
+			tauriBridge,
+		);
+	}
+	openInBrowser(`${route}/content?ticket=${encodeURIComponent(ticket)}`, name);
+	return { kind: "started" };
+}
+
 /** Start downloading `file`: the desktop's dialog and writer, or the browser's download manager. */
 export async function downloadHostFile(
 	file: DownloadFile,
@@ -136,15 +187,23 @@ async function downloadInBrowser(file: DownloadFile): Promise<DownloadStart> {
 		const detail = error instanceof Error ? error.message : String(error);
 		return failure(() => hubUnreachable(detail, language.locale));
 	}
+	openInBrowser(
+		`${hubBaseUrl()}${contentPath(file.channelId, `ticket=${encodeURIComponent(ticket)}`)}`,
+		file.name,
+	);
+	return { kind: "started" };
+}
+
+/** Hand a ticketed URL to the browser's own downloads. */
+function openInBrowser(url: string, name: string): void {
 	const anchor = document.createElement("a");
-	anchor.href = `${hubBaseUrl()}${contentPath(file.channelId, `ticket=${encodeURIComponent(ticket)}`)}`;
-	anchor.download = file.name;
+	anchor.href = url;
+	anchor.download = name;
 	anchor.rel = "noopener";
 	anchor.style.display = "none";
 	document.body.append(anchor);
 	anchor.click();
 	anchor.remove();
-	return { kind: "started" };
 }
 
 let nextDownload = 1;
@@ -157,7 +216,25 @@ async function downloadOnDesktop(
 	if (file.hostId === null) {
 		return failure(() => refusalText("HOST_NOT_CONNECTED", file.name, null, language.locale));
 	}
-	const name = file.windows ? downloadRename(file.name) : file.name;
+	return saveOnDesktop(
+		file.windows ? downloadRename(file.name) : file.name,
+		{ host_id: file.hostId, path: file.path },
+		(code, name, said) => refusalText(code, name, said, language.locale),
+		bridgeOf,
+	);
+}
+
+/**
+ * Ask where to save `name`, have the shell fetch `wanted` there, and follow it in
+ * a toast. `refusal` words a refusal that comes once the dialog closed.
+ */
+async function saveOnDesktop(
+	name: string,
+	wanted: { host_id: string; path: string } | { machine_id: string },
+	refusal: (code: string, name: string, said: string | null) => string,
+	bridgeOf: () => Promise<DesktopBridge>,
+): Promise<DownloadStart> {
+	const language = useDisplayLanguageStore();
 	let bridge: DesktopBridge;
 	let target: { outcome: "cancelled" } | { outcome: "chosen"; root_id: string; name: string };
 	try {
@@ -228,12 +305,7 @@ async function downloadOnDesktop(
 					const code = typeof payload.code === "string" ? payload.code : null;
 					const text =
 						code !== null
-							? refusalText(
-									code,
-									target.name,
-									typeof payload.error === "string" ? payload.error : null,
-									language.locale,
-								)
+							? refusal(code, target.name, typeof payload.error === "string" ? payload.error : null)
 							: typeof payload.error === "string"
 								? payload.error
 								: refusalText(null, target.name, null, language.locale);
@@ -261,8 +333,7 @@ async function downloadOnDesktop(
 				item_id: itemId,
 				root_id: target.root_id,
 				rel_path: target.name,
-				host_id: file.hostId,
-				path: file.path,
+				...wanted,
 				port,
 			},
 		});

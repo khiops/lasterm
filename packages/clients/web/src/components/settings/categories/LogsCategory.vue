@@ -78,16 +78,20 @@
 
 		<section class="logs-section">
 			<h3 :id="`${titleId}-files`" class="section-title">{{ text(copy.files) }}</h3>
+			<p class="note">{{ text(copy.downloadHelp) }}</p>
 
 			<ul v-if="rows.length > 0" class="machines" :aria-labelledby="`${titleId}-files`">
 				<li v-for="row in rows" :key="row.id" :data-files="row.id">
 					<HostBadge :host="row.badge" :size="20" />
 					<div class="machine-text">
-						<b>{{ row.name }}</b>
+						<b :id="`${titleId}-${row.id}-files`">{{ row.name }}</b>
 						<p v-if="row.id !== LOCAL_MACHINE && !row.agentConnected" class="note">
 							{{ text(copy.notConnected) }}
 						</p>
 						<p v-else-if="row.logsDir !== null" class="note"><code>{{ row.logsDir }}</code></p>
+						<p v-if="row.id in store.downloadFailures" class="logs-error" role="alert">
+							{{ store.downloadFailures[row.id]?.message }}
+						</p>
 					</div>
 					<button
 						v-if="row.id === LOCAL_MACHINE && runsInTauri"
@@ -96,6 +100,19 @@
 						@click="openFolder"
 					>
 						{{ text(copy.openFolder) }}
+					</button>
+					<!-- While it waits it keeps the keyboard, which a disabled button loses. -->
+					<button
+						v-else
+						:id="`${titleId}-${row.id}-download`"
+						class="logs-button"
+						type="button"
+						:aria-labelledby="`${titleId}-${row.id}-download ${titleId}-${row.id}-files`"
+						:disabled="row.id !== LOCAL_MACHINE && !row.agentConnected"
+						:aria-disabled="store.downloading.has(row.id) || undefined"
+						@click="store.download(row.id)"
+					>
+						{{ text(copy.download) }}
 					</button>
 				</li>
 			</ul>
@@ -424,11 +441,12 @@ code {
 	transition: background 0.15s ease;
 }
 
-.logs-button:hover:not(:disabled) {
+.logs-button:hover:not(:disabled, [aria-disabled="true"]) {
 	background: var(--nt-hover);
 }
 
-.logs-button:disabled {
+.logs-button:disabled,
+.logs-button[aria-disabled="true"] {
 	opacity: 0.5;
 	cursor: not-allowed;
 }
@@ -473,6 +491,10 @@ code {
 	font-size: 12px;
 	line-height: 1.4;
 	overflow-wrap: anywhere;
+}
+
+.machine-text .logs-error {
+	margin: 6px 0 0;
 }
 
 .files-kept {

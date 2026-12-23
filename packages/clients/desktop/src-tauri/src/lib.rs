@@ -6435,10 +6435,29 @@ struct DownloadFileRequest {
     item_id: String,
     root_id: String,
     rel_path: String,
-    host_id: String,
-    /// The file's path on the host.
-    path: String,
+    #[serde(flatten)]
+    wanted: Wanted,
     port: u16,
+}
+
+/// What a download fetches, by the ids the page gives: never an address.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Wanted {
+    HostFile {
+        host_id: String,
+        /// The file's path on the host.
+        path: String,
+    },
+    /// The logs of a machine as one ZIP, whose length nothing says (#1339).
+    MachineLogs { machine_id: String },
+}
+
+impl Wanted {
+    /// Whether the hub's answer comes without a length. A file's must have one.
+    fn has_no_length(&self) -> bool {
+        matches!(self, Wanted::MachineLogs { .. })
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -6446,7 +6465,7 @@ struct DownloadStarted {
     download_id: String,
     item_id: String,
     etag: Option<String>,
-    total: u64,
+    total: Option<u64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -6528,17 +6547,21 @@ fn cancel_running(download_id: &str, item_id: Option<&str>) -> Result<usize, Str
     Ok(count)
 }
 
-/// The URL of a host's file as the content route serves it.
-fn download_url(port: u16, host_id: &str, path: &str) -> Result<String, String> {
-    if host_id.is_empty() || !host_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+/// The URL the hub serves `wanted` at.
+fn download_url(port: u16, wanted: &Wanted) -> Result<String, String> {
+    let (Wanted::HostFile { host_id: id, .. } | Wanted::MachineLogs { machine_id: id }) = wanted;
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("INVALID_HOST: not a host id".to_string());
     }
-    let mut url = reqwest::Url::parse(&relay_hub_url(
-        port,
-        &format!("/api/hosts/{host_id}/files/content"),
-    )?)
-    .map_err(|error| format!("INVALID_PATH: {error}"))?;
-    url.query_pairs_mut().append_pair("path", path);
+    let route = match wanted {
+        Wanted::HostFile { .. } => format!("/api/hosts/{id}/files/content"),
+        Wanted::MachineLogs { .. } => format!("/api/logs/machines/{id}/content"),
+    };
+    let mut url = reqwest::Url::parse(&relay_hub_url(port, &route)?)
+        .map_err(|error| format!("INVALID_PATH: {error}"))?;
+    if let Wanted::HostFile { path, .. } = wanted {
+        url.query_pairs_mut().append_pair("path", path);
+    }
     Ok(url.to_string())
 }
 
@@ -6548,33 +6571,38 @@ async fn download_hub_file_to(
     app: tauri::AppHandle,
     request: DownloadFileRequest,
 ) -> Result<(), String> {
+    start_download(app, request, read_hub_auth_token)
+}
+
+/// Check `request`, then fetch and write it on a thread of its own.
+fn start_download<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: DownloadFileRequest,
+    token: impl Fn() -> Result<Option<String>, String>,
+) -> Result<(), String> {
     let name = checked_rel_path(&request.rel_path)?.to_string();
     let root = download_root(&request.root_id)?;
     let existing_at_dialog = match &root.existing {
         Some((file_name, identity)) if *file_name == name => *identity,
         _ => None,
     };
-    // reqwest's blocking client may not be built on an async worker.
-    let (port, host_id, path) = (request.port, request.host_id.clone(), request.path.clone());
-    let (client, url) = relay_off_main_thread(move || {
-        download_endpoint(port, &host_id, &path, downloads::IDLE_LIMIT)
-    })
-    .await?;
-    let token = read_hub_auth_token()?.ok_or_else(|| "no hub token".to_string())?;
-    let key = (request.download_id.clone(), request.item_id.clone());
+    let (client, url) = download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT)?;
+    let token = token()?.ok_or_else(|| "no hub token".to_string())?;
+    let unknown_length = request.wanted.has_no_length();
+    let key = (request.download_id, request.item_id);
     let cancel = claim_download(key.clone())?;
     let job = downloads::FileJob {
         dir: root.dir,
         name,
         partial: None,
         existing_at_dialog,
+        unknown_length,
     };
     std::thread::spawn(move || {
-        let response = client
-            .get(&url)
-            .bearer_auth(&token)
-            .send()
-            .map_err(|error| error_with_sources(&error));
+        let response = match downloads::fetch(&client, &url, &token, &cancel) {
+            Some(answer) => answer.map_err(|error| error_with_sources(&error)),
+            None => Err("cancelled".to_string()),
+        };
         run_download(
             &job,
             response,
@@ -6658,10 +6686,9 @@ fn run_download(
 /// total time limit and `idle` for each wait for bytes.
 fn download_endpoint(
     port: u16,
-    host_id: &str,
-    path: &str,
+    wanted: &Wanted,
     idle: std::time::Duration,
-) -> Result<(reqwest::blocking::Client, String), String> {
+) -> Result<(reqwest::Client, String), String> {
     let connection = established_hub_connection()?;
     if port != connection.port {
         return Err("download names a different hub endpoint".to_string());
@@ -6671,7 +6698,7 @@ fn download_endpoint(
         same_endpoint_redirects(),
         idle,
     )?;
-    Ok((client, download_url(connection.port, host_id, path)?))
+    Ok((client, download_url(connection.port, wanted)?))
 }
 
 /// Stop one file of a download, or every file of it.
@@ -8279,12 +8306,20 @@ mod tests {
 
     struct TestTlsPeer {
         port: u16,
-        received_http_request: std::sync::mpsc::Receiver<bool>,
+        /// The request that came, or none when the TLS handshake ended first.
+        received_http_request: std::sync::mpsc::Receiver<Option<String>>,
         thread: std::thread::JoinHandle<()>,
     }
 
     impl TestTlsPeer {
         fn start(key_pair: &rcgen::KeyPair) -> Self {
+            Self::answering(
+                key_pair,
+                b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+        }
+
+        fn answering(key_pair: &rcgen::KeyPair, answer: &'static [u8]) -> Self {
             use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
             use rustls::{ServerConfig, ServerConnection, StreamOwned};
             use std::io::{Read, Write};
@@ -8315,11 +8350,16 @@ mod tests {
                 let connection = ServerConnection::new(Arc::new(config)).unwrap();
                 let mut tls = StreamOwned::new(connection, socket);
                 let mut request = [0_u8; 1024];
-                let received = matches!(tls.read(&mut request), Ok(read) if read > 0);
+                let received = match tls.read(&mut request) {
+                    Ok(read) if read > 0 => {
+                        Some(String::from_utf8_lossy(&request[..read]).into_owned())
+                    }
+                    _ => None,
+                };
+                let answered = received.is_some();
                 received_http_request_sender.send(received).unwrap();
-                if received {
-                    tls.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                        .unwrap();
+                if answered {
+                    tls.write_all(answer).unwrap();
                     tls.flush().unwrap();
                 }
                 let_the_client_close_first(&mut tls.sock);
@@ -8331,22 +8371,22 @@ mod tests {
             }
         }
 
-        fn assert_http_request(self) {
-            assert!(
-                self.received_http_request
-                    .recv_timeout(Duration::from_secs(5))
-                    .unwrap(),
-                "the peer never received the unauthenticated first-use probe"
-            );
+        fn assert_http_request(self) -> String {
+            let request = self
+                .received_http_request
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .expect("the peer never received the unauthenticated first-use probe");
             self.thread.join().unwrap();
+            request
         }
 
         fn assert_no_http_request(self) {
             assert!(
-                !self
-                    .received_http_request
+                self.received_http_request
                     .recv_timeout(Duration::from_secs(5))
-                    .unwrap(),
+                    .unwrap()
+                    .is_none(),
                 "a peer with another key received HTTP bytes after TLS rejection"
             );
             self.thread.join().unwrap();
@@ -8540,21 +8580,29 @@ mod tests {
         dir
     }
 
+    fn host_file() -> Wanted {
+        Wanted::HostFile {
+            host_id: "01K840HOST0000000000000001".to_string(),
+            path: "/x".to_string(),
+        }
+    }
+
     fn fetch_through_endpoint(port: u16, idle: Duration, tag: &str) -> downloads::Outcome {
         let dir = download_dir(tag);
-        let (client, url) =
-            download_endpoint(port, "01K840HOST0000000000000001", "/x", idle).unwrap();
+        let (client, url) = download_endpoint(port, &host_file(), idle).unwrap();
         let job = downloads::FileJob {
             dir,
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
+            unknown_length: false,
         };
-        match client.get(&url).send() {
+        let cancel = AtomicBool::new(false);
+        match downloads::fetch(&client, &url, "token", &cancel).unwrap() {
             Ok(response) => downloads::write_file(
                 &job,
                 response,
-                &AtomicBool::new(false),
+                &cancel,
                 |_, _| {},
                 |_, _| {},
                 &downloads::RealOps,
@@ -8575,27 +8623,150 @@ mod tests {
         let peer = TestTlsPeer::start(&impostor);
         let port = peer.port;
         let _reset = establish_for_test(port, pinned.subject_public_key_info());
-        let host = "01K840HOST0000000000000001";
         // Another port than the hub's: refused before any request.
-        let error = download_endpoint(port.saturating_add(1), host, "/x", downloads::IDLE_LIMIT)
+        let error = download_endpoint(port.saturating_add(1), &host_file(), downloads::IDLE_LIMIT)
             .unwrap_err();
         assert!(error.contains("different hub endpoint"), "{error}");
         // A hub presenting another key: the TLS handshake fails, nothing is read.
-        let (client, url) = download_endpoint(port, host, "/x", downloads::IDLE_LIMIT).unwrap();
+        let (client, url) = download_endpoint(port, &host_file(), downloads::IDLE_LIMIT).unwrap();
         assert!(
-            url.ends_with(&format!("/api/hosts/{host}/files/content?path=%2Fx")),
+            url.ends_with("/api/hosts/01K840HOST0000000000000001/files/content?path=%2Fx"),
             "{url}"
         );
-        let error = client
-            .get(&url)
-            .send()
-            .expect_err("another key must be refused");
+        let error = downloads::fetch(&client, &url, "token", &AtomicBool::new(false))
+            .unwrap()
+            .err()
+            .expect("another key must be refused");
         assert!(
             error_chain_has_spki_mismatch(&error),
             "{}",
             error_with_sources(&error)
         );
         drop(peer);
+    }
+
+    #[test]
+    fn download_of_a_machines_logs_asks_their_route_with_the_bearer_alone() {
+        let _guard = hub_connection_test_guard();
+        let key_pair = rcgen::KeyPair::generate().unwrap();
+        let peer = TestTlsPeer::start(&key_pair);
+        let port = peer.port;
+        let _reset = establish_for_test(port, key_pair.subject_public_key_info());
+        // As the page sends it.
+        let asked = |machine: &str| -> DownloadFileRequest {
+            serde_json::from_value(serde_json::json!({
+                "download_id": "d1339", "item_id": "1", "root_id": "R", "rel_path": "logs.zip",
+                "machine_id": machine, "port": port
+            }))
+            .unwrap()
+        };
+        let request = asked("01K1339HOST000000000000001");
+        assert!(request.wanted.has_no_length() && !host_file().has_no_length());
+        let (client, url) =
+            download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT).unwrap();
+        drop(downloads::fetch(
+            &client,
+            &url,
+            "THE-BEARER",
+            &AtomicBool::new(false),
+        ));
+        drop(client);
+        let head = peer.assert_http_request();
+        assert_eq!(
+            head.lines().next(),
+            Some("GET /api/logs/machines/01K1339HOST000000000000001/content HTTP/1.1")
+        );
+        assert!(
+            head.lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")),
+            "no bearer"
+        );
+        // A machine is named by its id: no other route can be reached.
+        for refused in ["", "../hosts", "a/b", "a?x=1", "https://elsewhere.test/"] {
+            let error = download_endpoint(port, &asked(refused).wanted, downloads::IDLE_LIMIT)
+                .err()
+                .unwrap();
+            assert!(error.starts_with("INVALID_HOST"), "{refused}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_download_asked_by_the_page_goes_from_its_route_to_the_chosen_folder() {
+        use tauri::Listener;
+        let _guard = hub_connection_test_guard();
+        let logs = serde_json::json!({ "machine_id": "01K1339HOST000000000000001" });
+        let file = serde_json::json!({ "host_id": "01K840HOST0000000000000001", "path": "/x" });
+        // The hub gives the same answer to both, without a length.
+        for (item, wanted, route, outcome, saved) in [
+            (
+                "logs",
+                logs,
+                "GET /api/logs/machines/01K1339HOST000000000000001/content HTTP/1.1",
+                "done",
+                Some(b"PK1".to_vec()),
+            ),
+            (
+                "file",
+                file,
+                "GET /api/hosts/01K840HOST0000000000000001/files/content?path=%2Fx HTTP/1.1",
+                "failed",
+                None,
+            ),
+        ] {
+            let key_pair = rcgen::KeyPair::generate().unwrap();
+            let peer = TestTlsPeer::answering(
+                &key_pair,
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nPK1\r\n0\r\n\r\n",
+            );
+            let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
+            let dir = tempfile_dir(item);
+            let root_id = format!("R1339-{item}");
+            download_roots().lock().unwrap().insert(
+                root_id.clone(),
+                DownloadRoot {
+                    dir: dir.clone(),
+                    existing: None,
+                },
+            );
+            let mut asked = serde_json::json!({
+                "download_id": "d1339", "item_id": item, "root_id": root_id,
+                "rel_path": "saved", "port": peer.port
+            });
+            asked
+                .as_object_mut()
+                .unwrap()
+                .extend(wanted.as_object().unwrap().clone());
+            let app = tauri::test::mock_app();
+            let (told, ended) = std::sync::mpsc::channel();
+            app.listen("download-ended", move |event| {
+                let _ = told.send(event.payload().to_string());
+            });
+            start_download(
+                app.handle().clone(),
+                serde_json::from_value(asked).unwrap(),
+                || Ok(Some("THE-BEARER".into())),
+            )
+            .unwrap();
+            let end = ended.recv_timeout(downloads::IDLE_LIMIT).unwrap();
+            let end: serde_json::Value = serde_json::from_str(&end).unwrap();
+            assert_eq!(end["outcome"], outcome, "{end}");
+            let head = peer.assert_http_request();
+            assert_eq!(head.lines().next(), Some(route));
+            assert!(
+                head.lines()
+                    .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")),
+                "{item}: no bearer"
+            );
+            assert_eq!(std::fs::read(dir.join("saved")).ok(), saved, "{item}");
+            download_roots().lock().unwrap().remove(&root_id);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    fn tempfile_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lasterm-1339-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
@@ -8669,6 +8840,7 @@ mod tests {
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
+            unknown_length: false,
         };
         let key = ("d840".to_string(), "9".to_string());
         let seen = std::sync::Mutex::new(Vec::<(String, String)>::new());
@@ -8726,6 +8898,7 @@ mod tests {
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
+            unknown_length: false,
         };
         let seen = std::sync::Mutex::new(Vec::new());
         run_download(

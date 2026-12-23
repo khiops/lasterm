@@ -350,8 +350,11 @@ over the target only when the dialog asked about replacing it and the target is 
 was then, otherwise without replacing (a hard link, or an exclusive copy where hard links are
 unsupported); a name taken meanwhile keeps the partial and says so. The page hears
 `download-progress` and `download-ended`, never the bytes. A browser hands the content route's
-ticketed URL to its own download manager. Until downloads are recorded, a quit or crash during a
-download leaves its partial beside the target.
+ticketed URL to its own download manager. A cancel ends a wait for the hub within a moment;
+a write to the disk under way finishes first, and once the file is being placed, it can no longer be
+cancelled. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
+answer alone may come without a length, and is placed only once it ended normally. Until downloads
+are recorded, a quit or crash during a download leaves its partial beside the target.
 
 **Quitting the desktop while uploads run (#837, decisions.md UPLOADS-DESKTOP).** The page tells the
 shell, on every change, the uploads this window sends: `set_uploads_in_progress({ seq, inProgress,
@@ -861,8 +864,10 @@ fetch path enforces.
 **Trust model by provenance.** Bundled = build provenance (compiled and shipped together). Fetched = HTTPS
 + `SHA256SUMS` + hardened cache + atomic placement. Manually placed = operator-verified. In all three, a
 binary found **already present on the remote host** still goes through the deployer's TOFU/verification gate
-(`AGENT_BINARY_REJECTED`/`UNTRUSTED`); only uploads from the hub's own verified cache bypass that prompt, by
-design. (Agent fetch + version-aware deploy: see #77.)
+(`AGENT_BINARY_REJECTED`/`UNTRUSTED`) when the hub has no copy of its own; with one, it uploads that copy,
+or finds it already there, without asking, by design. The deployer keeps the hash of that copy for the host,
+and later takes that exact binary without asking when the hub has no copy and none to download. A packaged
+hub that cannot download the copy it lacks refuses the connection (SECURITY.md § 3.3c). (Agent fetch + version-aware deploy: see #77.)
 
 ## 4. Entity Model
 
@@ -1612,7 +1617,7 @@ Every hub writes the security events of SECURITY.md § 7.1 through `HubLogger`, 
 - **What it makes happen.** The hub writes what it does for a machine that is on, and asks that machine's agent for the same (LOG_DETAIL, PROTOCOL.md § 3.23): when it starts to use a connection to it, at each change, and at least every minute while it is on. An agent without the capability is asked nothing, and its terminals are untouched.
 - A host that is deleted, or becomes a local one, loses its state. A duplicate starts without one.
 - **Settings › Logs** is where it is switched, for one machine or for all. The page shows what the hub answers, reads it again when the hub says it changed or a lost connection is back, and gives the folder a connected machine writes its logs in, once its agent told it. The desktop opens this computer's.
-- **The logs of a machine are downloaded** as one `.zip` (PROTOCOL.md § 6), recording or not: a remote host's, which its installed agent gives over the SSH connection, with what the hub recorded about that host only, or those of the hub's computer. They go through the hub to the client and are never stored on it. One that could not give everything ends as a failed download.
+- **The logs of a machine are downloaded** as one `.zip` (PROTOCOL.md § 6), recording or not: a remote host's, which its installed agent gives over the SSH connection, with what the hub recorded about that host only, or those of the hub's computer. They go through the hub to the client and are never stored on it. One that could not give everything ends as a failed download. "Download" is on the row of each remote host, inactive while it is not connected, and in a browser on the hub computer's row too; a refusal shows on that row before any dialog.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|

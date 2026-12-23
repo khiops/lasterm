@@ -356,14 +356,12 @@ async function saveFilesKept(event: Event): Promise<void> {
 	margin-top: 4px;
 }
 
+/* The switch says on or off; the light themes' green and yellow are too pale to read. */
 .note--until,
-.note--no_end {
-	color: var(--nt-green);
-}
-
+.note--no_end,
 .note--not_connected,
 .note--older_agent {
-	color: var(--nt-yellow);
+	color: var(--nt-fg);
 }
 
 code {

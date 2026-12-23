@@ -43,6 +43,12 @@ beforeEach(() => {
 	useChannelsStore().registerChannelHost(C, H);
 	useAuthStore().setClientId(ME);
 	useWriteLockStore().handleWriteLock(C, ME);
+	useTransfersStore().setTerminalSettings(C, {
+		drop: "upload",
+		confirmDrop: true,
+		onConflict: "ask",
+		ended: false,
+	});
 	// The terminal's directory is known: the drop goes there.
 	vi.spyOn(useTransfersStore(), "terminalDestination").mockResolvedValue({
 		dir: "/home/pi",
@@ -103,6 +109,42 @@ describe("a terminal pane as a drop target", () => {
 		expect(useUploadDrop(() => terminal).decide(dragEvent(["Files"]).event)).toEqual({
 			kind: "refuse",
 			reason: "ended",
+		});
+	});
+
+	it("sends nothing while the terminal's settings are not read, says so, and follows them once read", () => {
+		const transfers = useTransfersStore();
+		const begin = vi.spyOn(transfers, "begin").mockResolvedValue();
+		const read = (drop: "upload" | "off" | null, ended = false) =>
+			transfers.setTerminalSettings(C, { drop, confirmDrop: true, onConflict: "ask", ended });
+		const target = useUploadDrop(() => terminal);
+		const list = useUploadDrop(() => ({ ...terminal, kind: "panel", paneId: null, dir: "/srv" }));
+		const decide = (drop = target) => drop.decide(dragEvent(["Files"]).event);
+
+		read(null);
+		const { event, dataTransfer } = dragEvent(["Files"]);
+		target.onDragOver(event);
+		expect(event.preventDefault).not.toHaveBeenCalled();
+		expect(dataTransfer.dropEffect).toBe("none");
+		target.onDrop(dragEvent(["Files"]).event);
+		expect(transfers.refusal).toMatchObject({ paneId: "p1", channelId: C, reason: "loading" });
+		expect(begin).not.toHaveBeenCalled();
+		// The panel takes files whatever the terminal's setting is.
+		expect(decide(list)).toEqual({ kind: "take" });
+
+		read(null, true);
+		expect(decide()).toEqual({ kind: "refuse", reason: "ended" });
+		read("off");
+		expect(decide()).toEqual({ kind: "refuse", reason: "off" });
+		read("upload");
+		expect(decide()).toEqual({ kind: "take" });
+	});
+
+	it("refuses a terminal no pane speaks for, as while it moves to another pane", () => {
+		useTransfersStore().setTerminalSettings(C, null);
+		expect(useUploadDrop(() => terminal).decide(dragEvent(["Files"]).event)).toEqual({
+			kind: "refuse",
+			reason: "loading",
 		});
 	});
 

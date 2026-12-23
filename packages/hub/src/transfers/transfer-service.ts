@@ -417,8 +417,8 @@ function existingOf(json: string | null, name: string): FileEntry | null {
  * window's TRANSFER_RESUME takes it up again: nothing reaches a remote host
  * by itself. Discard and the 7-day expiry remove what an upload left on its
  * host, at once or at the host's next connection; the start of an upload
- * sweeps the folders it lists of temporaries no record knows, older than an
- * hour.
+ * sweeps the folders it lists of temporaries no record knows, older than
+ * `SWEEP_MIN_AGE_MS`.
  *
  * Nothing here logs: a path or a name is the user's.
  */

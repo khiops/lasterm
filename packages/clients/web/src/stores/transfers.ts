@@ -134,8 +134,9 @@ export interface TerminalUploadSettings {
 	readonly ended: boolean;
 }
 
+/** For a terminal no pane speaks for, as while one moves to another pane. */
 const DEFAULT_SETTINGS: TerminalUploadSettings = {
-	drop: DEFAULT_PROFILE.transferDrop ?? "upload",
+	drop: null,
 	confirmDrop: DEFAULT_PROFILE.transferConfirmDrop ?? true,
 	onConflict: DEFAULT_PROFILE.transferOnConflict ?? "ask",
 	ended: false,

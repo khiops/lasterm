@@ -527,8 +527,8 @@ The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
 **Uploads (#837, part of #721).** The hub's side is PROTOCOL.md § 4.19. The window's uploads live in `stores/transfers.ts`, not in a pane, so
 closing a pane or a tab, or the terminal ending, stops none of them.
 - **Drop targets.** A terminal pane: its wrapper in `PaneLayout.vue` has a file branch beside its
-  pane-move zones (`useUploadDrop`), which prevents `dragover` and `drop` only for files it will take,
-  and sets `dropEffect = "none"` for those it refuses: a reader (another window holds the write lock;
+  pane-move zones (`useUploadDrop`), which prevents `dragover` only for files it will take, prevents
+  every `drop` of files, and sets `dropEffect = "none"` for those it refuses: a reader (another window holds the write lock;
   "Request write" is offered where the drag was let go), an ended terminal, `transfer_drop = "off"`, and
   a terminal whose settings are not read yet.
   The panel's list (the folder shown) and a folder row (that folder) take files whatever

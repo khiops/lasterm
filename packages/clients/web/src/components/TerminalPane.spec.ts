@@ -1048,8 +1048,12 @@ describe("TerminalPane takes what it draws with when it changes", () => {
 		await openLive();
 		const transfers = useTransfersStore();
 		expect(transfers.settingsFor(T).drop).toBeNull();
+		transfers.noteRefusal(null, T, "ended");
+		await settle();
+		expect(transfers.settingsFor(T).drop).toBeNull();
 
-		paneProfile().read();
+		// The drop refused for it has the profile read again.
+		transfers.noteRefusal(null, T, "loading");
 		await settle();
 
 		expect(transfers.settingsFor(T).drop).toBe("off");

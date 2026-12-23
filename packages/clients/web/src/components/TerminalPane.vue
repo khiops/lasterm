@@ -497,7 +497,7 @@ const hostThemeName = computed<string | undefined>(() => {
 	}
 });
 
-const { profile: resolvedProfile, resolvedFor } = useResolvedProfile(
+const { profile: resolvedProfile, resolvedFor, reload: reloadProfile } = useResolvedProfile(
 	computed(() => paneHostId.value),
 	computed(() => props.channelId ?? undefined),
 );
@@ -1947,6 +1947,15 @@ onUnmounted(() => {
 	const channelId = effectiveChannelId.value;
 	if (channelId !== null) transfers.setTerminalSettings(channelId, null);
 });
+// A read that failed is not made again by itself: the drop it refused asks for it.
+watch(
+	() => transfers.refusal,
+	(refusal) => {
+		if (refusal?.reason === 'loading' && refusal.channelId === effectiveChannelId.value) {
+			void reloadProfile();
+		}
+	},
+);
 
 /** Where the overlay starts: below the header and the banner. */
 const terminalTop = ref(0);

@@ -2237,8 +2237,9 @@ changed, as Discard does, looked at when the hub starts and every hour; its temp
 when its host is next reached. When an upload starts, the hub removes from each folder of the
 destination it lists the temporaries of its naming (`.<name>.<16 hex>.partial`, files only) that no
 record knows and that are older than 8 days: what a hub that died before writing its record left.
-A temporary a record knows is never swept, nor anything younger, nor a name of another shape; the
-8 days leave alone what another hub is writing there, or keeps for an interrupted upload.
+A temporary a record knows is never swept, nor anything younger, nor a name of another shape. The
+age is the file's own time on the host. Another hub's temporaries are unknown here: the 8 days spare
+those written lately, not one that carries an older time.
 
 **Retirement and updates.** An interrupted upload holds no connection: an outdated remote daemon
 may be retired (§ 3.17, #805), and the hub updated, while one waits, its record kept. A resume

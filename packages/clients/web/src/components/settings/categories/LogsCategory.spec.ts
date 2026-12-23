@@ -329,7 +329,8 @@ describe("Settings › Logs: the switches", () => {
 	});
 
 	it("says nothing of a machine's refusal once every machine was asked since", async () => {
-		await mount();
+		hub.machines = [machine("local", { on: true, state: "no_end" }), machine("h1")];
+		await mount([host("h1", "raspberrypi")]);
 		hold(1);
 		toggle("local")?.click();
 		button("Turn on everywhere")?.click();
@@ -455,7 +456,9 @@ describe("Settings › Logs: the log files", () => {
 		const offered = () =>
 			[...root.querySelectorAll("button")].filter((el) => words(el) === "Open logs folder");
 		expect([row("local"), offered().length]).toEqual([null, 1]);
-		offered()[0]?.click();
+		const first = offered()[0];
+		first?.focus();
+		first?.click();
 		await flush();
 		expect(mocks.invoke.mock.calls).toEqual([["open_logs_folder"]]);
 		release[0]?.(refusal("no answer"));
@@ -463,14 +466,16 @@ describe("Settings › Logs: the log files", () => {
 		expect([alerts().length, offered().length]).toEqual([1, 1]);
 		button("Try again")?.click();
 		await flush();
-		expect(offered()).toEqual([file("local")?.querySelector("button")]);
+		// The same button, so that a key held on it while the answer came still opens the folder.
+		expect(offered()).toEqual([first]);
+		expect([first?.isConnected, document.activeElement === first]).toEqual([true, true]);
 	});
 
 	it("offers no folder to open in a browser", async () => {
 		hub.machines = [machine("local", { logs_dir: "C:\\logs" })];
 		hold(1);
 		await mount();
-		expect(button("Open logs folder")).toBeUndefined();
+		expect(file("local")).toBe(null);
 		release[0]?.(json(hub));
 		await flush();
 		expect(file("local")).not.toBe(null);
@@ -701,6 +706,44 @@ describe("Settings › Logs: following the hub", () => {
 		timeout.mockRestore();
 		expect([sent(), toggle("local")?.checked]).toEqual([[GET, PUT_LOCAL], true]);
 	});
+
+	it.each<[string, () => void, () => void, string]>([
+		[
+			"one machine",
+			switchLocal,
+			() => hub.machines.push(machine("h1")),
+			"Could not change detailed logging: timed out",
+		],
+		["every machine", switchAll, () => {}, "Could not change detailed logging: timed out"],
+		[
+			"off, with a level by hand",
+			() => button("Turn off everywhere")?.click(),
+			() => {
+				hub = { by_hand: "debug", machines: [machine("local", { state: "exception" })] };
+			},
+			"Could not change detailed logging: timed out",
+		],
+	])(
+		"says a switch failed until the hub's state shows it done: %s",
+		async (_name, ask, before, message) => {
+			before();
+			await mount();
+			mocks.hubFetch.mockRejectedValueOnce(new Error("timed out"));
+			ask();
+			await flush();
+			expect(sent()).toHaveLength(2);
+			expect(sent()[1]).toBe(GET);
+			expect(alerts()).toEqual([message]);
+			// The hub had done it, and could not say so yet.
+			hub = {
+				by_hand: null,
+				machines: [machine("local", hub.by_hand === null ? NO_END : {}), ...hub.machines.slice(1)],
+			};
+			change();
+			await flush();
+			expect(alerts()).toEqual([]);
+		},
+	);
 
 	it("still sends the switches asked before the page closed, and no read", async () => {
 		await mount();

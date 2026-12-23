@@ -79,7 +79,7 @@
 		<section class="logs-section">
 			<h3 :id="`${titleId}-files`" class="section-title">{{ text(copy.files) }}</h3>
 
-			<ul v-if="state !== null" class="machines" :aria-labelledby="`${titleId}-files`">
+			<ul v-if="rows.length > 0" class="machines" :aria-labelledby="`${titleId}-files`">
 				<li v-for="row in rows" :key="row.id" :data-files="row.id">
 					<HostBadge :host="row.badge" :size="20" />
 					<div class="machine-text">
@@ -99,10 +99,6 @@
 					</button>
 				</li>
 			</ul>
-			<!-- The desktop opens it without the hub's answer. -->
-			<button v-else-if="runsInTauri" class="logs-button" type="button" @click="openFolder">
-				{{ text(copy.openFolder) }}
-			</button>
 			<p v-if="folderError !== null" class="logs-error" role="alert">{{ folderError }}</p>
 
 			<div class="files-kept">
@@ -188,13 +184,23 @@ const countText = computed(() => {
 	});
 });
 
+/** This computer before the hub answered: the desktop opens its logs folder without it. */
+const UNREAD: MachineLogging = {
+	id: LOCAL_MACHINE,
+	on: false,
+	state: null,
+	date: null,
+	agentConnected: false,
+	logsDir: null,
+};
+
 /** The machines in the order of the rail, this computer first. */
 const rows = computed(() => {
 	const known = new Map(hostsStore.hosts.map((host, index) => [host.id, { host, index }]));
 	const localHost = hostsStore.hosts.find((host) => host.type === "local");
 	const place = (id: string): number =>
 		id === LOCAL_MACHINE ? -1 : (known.get(id)?.index ?? known.size);
-	return (state.value?.machines ?? [])
+	return (state.value?.machines ?? (runsInTauri ? [UNREAD] : []))
 		.map((machine) => {
 			const local = machine.id === LOCAL_MACHINE;
 			const host = local ? localHost : known.get(machine.id)?.host;
@@ -362,10 +368,6 @@ async function saveFilesKept(event: Event): Promise<void> {
 
 .section-title + .note {
 	margin-top: 4px;
-}
-
-.section-title + .logs-button {
-	margin-top: 10px;
 }
 
 /* The switch says on or off; the light themes' green and yellow are too pale to read. */

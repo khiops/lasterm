@@ -54,7 +54,18 @@ export const useLoggingStore = defineStore("logging", () => {
 	/** A read waits its turn: it will see every change made until it is sent. */
 	let readWaits = false;
 	/** The last switch asked of each machine: the only one whose refusal is still of use. */
-	const lastSwitch = new Map<string, symbol>();
+	const lastSwitch = new Map<string, { on: boolean }>();
+
+	/** Whether the hub's state is the one a switch asked for. */
+	function isDone({ byHand, machines }: LoggingState, target: string, on: boolean): boolean {
+		if (target !== EVERY_MACHINE) return machines.every((m) => m.id !== target || m.on === on);
+		return machines.every((m) => m.on === on) && (on || byHand === null);
+	}
+
+	function forgetError(target: string): void {
+		const { [target]: _, ...others } = switchErrors.value;
+		switchErrors.value = others;
+	}
 
 	/** Send one request and show its answer. Null, or why there is none. */
 	async function send(
@@ -69,8 +80,8 @@ export const useLoggingStore = defineStore("logging", () => {
 					Authorization: `Bearer ${useAuthStore().token ?? ""}`,
 					...(init ? { "Content-Type": "application/json" } : {}),
 				},
-				// One left unanswered would hold up all the others. Above the desktop
-				// relay's 25 s native deadline.
+				// One left unanswered would hold up all the others. This is the browser's
+				// limit: the desktop's relay has its own, 25 s.
 				signal: AbortSignal.timeout(27_000),
 			});
 			if (!response.ok) return (await hubRefusal(response)).message;
@@ -78,6 +89,10 @@ export const useLoggingStore = defineStore("logging", () => {
 			if (page === closed) {
 				state.value = answer;
 				readError.value = null;
+				// A switch whose answer was lost may have been done all the same.
+				for (const [target, { on }] of lastSwitch) {
+					if (isDone(answer, target, on)) forgetError(target);
+				}
 			}
 			return null;
 		} catch (error) {
@@ -104,10 +119,9 @@ export const useLoggingStore = defineStore("logging", () => {
 			lastSwitch.clear();
 			switchErrors.value = {};
 		} else {
-			const { [target]: _, ...others } = switchErrors.value;
-			switchErrors.value = others;
+			forgetError(target);
 		}
-		const asked = Symbol();
+		const asked = { on };
 		lastSwitch.set(target, asked);
 		const page = closed;
 		const path = machine === undefined ? "" : `/machines/${encodeURIComponent(machine)}`;
@@ -118,6 +132,7 @@ export const useLoggingStore = defineStore("logging", () => {
 		const failure = await answered;
 		if (failure !== null && lastSwitch.get(target) === asked) {
 			switchErrors.value = { ...switchErrors.value, [target]: failure };
+			read();
 		}
 		return failure === null;
 	}

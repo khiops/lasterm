@@ -379,9 +379,11 @@ port refused on POSIX does not move: the start fails and says why.
 A change users will see adds its own named `packaging/store/news/<change>.md`
 file in its own pull request, with one `<language>: …` line for **every display
 language of the app** (`packages/shared/src/display-languages.json`; today `en`,
-`fr`, `es`, `de`, `pt`, `zh` and `ja`), never English and French alone. Before
-merging a release pull request, check that a fragment was added since the previous
-tag: without one, the Store package stays an unsubmitted draft. A new display
-language also needs its Store listing, published once in Partner Center before the
-next release, and its What's new frame. If a tag has already left an uploaded Store
+`fr`, `es`, `de`, `pt`, `zh` and `ja`), never English and French alone. Write it for
+someone who does not program: what changes for them, in the interface's own words, with
+no library, protocol or internal case named. A dependency update or a rare fix gets no
+line: the GitHub changelog has it. Before merging a release pull request, check that a
+fragment was added since the previous tag: without one, the Store package stays an
+unsubmitted draft. A new display language also needs its Store listing, published once in
+Partner Center before the next release, and its What's new frame. If a tag has already left an uploaded Store
 draft, follow the recovery procedure. `packaging/store/news/README.md` covers both.

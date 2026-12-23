@@ -89,8 +89,8 @@
 							{{ text(copy.notConnected) }}
 						</p>
 						<p v-else-if="row.logsDir !== null" class="note"><code>{{ row.logsDir }}</code></p>
-						<p v-if="row.id in downloadFailures" class="logs-error" role="alert">
-							{{ downloadFailures[row.id]?.message }}
+						<p v-if="row.id in store.downloadFailures" class="logs-error" role="alert">
+							{{ store.downloadFailures[row.id]?.message }}
 						</p>
 					</div>
 					<button
@@ -109,8 +109,8 @@
 						type="button"
 						:aria-labelledby="`${titleId}-${row.id}-download ${titleId}-${row.id}-files`"
 						:disabled="row.id !== LOCAL_MACHINE && !row.agentConnected"
-						:aria-disabled="downloading.has(row.id) || undefined"
-						@click="download(row.id)"
+						:aria-disabled="store.downloading.has(row.id) || undefined"
+						@click="store.download(row.id)"
 					>
 						{{ text(copy.download) }}
 					</button>
@@ -161,7 +161,6 @@ import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useHostsStore } from "../../../stores/hosts.js";
 import { EVERY_MACHINE, LOCAL_MACHINE, type MachineLogging, useLoggingStore } from "../../../stores/logging.js";
-import { downloadMachineLogs } from "../../../utils/host-download.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { hubBaseUrl, isTauriRuntime } from "../../../utils/hub-url.js";
 import { hubRefusal } from "../../../utils/hub-answer.js";
@@ -290,23 +289,6 @@ async function openFolder(): Promise<void> {
 	} catch (error) {
 		folderError.value = runtimeDiagnostic(error).detail ?? "";
 	}
-}
-
-// ─── The logs of a machine as one ZIP ────────────────────────────────────────
-
-/** The machines asked for their logs, until the hub answered and the desktop's dialog closed. */
-const downloading = ref<ReadonlySet<string>>(new Set());
-/** Why a machine gave none, by its id, until its button is pressed again. */
-const downloadFailures = ref<Readonly<Record<string, { readonly message: string }>>>({});
-
-async function download(id: string): Promise<void> {
-	if (downloading.value.has(id)) return;
-	downloading.value = new Set([...downloading.value, id]);
-	const { [id]: _, ...others } = downloadFailures.value;
-	downloadFailures.value = others;
-	const started = await downloadMachineLogs(id);
-	downloading.value = new Set([...downloading.value].filter((other) => other !== id));
-	if (started.kind === "failed") downloadFailures.value = { ...downloadFailures.value, [id]: started };
 }
 
 // ─── Log files kept (#646) ───────────────────────────────────────────────────

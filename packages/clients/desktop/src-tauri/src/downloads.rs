@@ -347,6 +347,9 @@ pub(crate) fn write_file(
     let status = source.status();
     if status != 200 {
         let (code, message) = source.refusal();
+        if cancel.load(Ordering::SeqCst) {
+            return Outcome::Cancelled;
+        }
         // The hub's own words when it gave them (spec W2).
         let error = message.unwrap_or_else(|| {
             let locale = locale();
@@ -821,11 +824,33 @@ mod tests {
 
     impl Source for CancelAtEnd<'_> {
         fn status(&self) -> u16 {
-            200
+            self.inner.status
         }
         fn content_length(&self) -> Option<u64> {
             self.inner.length
         }
+    }
+
+    #[test]
+    fn a_cancel_while_a_refusal_is_read_is_a_cancel() {
+        let dir = temp_dir("cancel-refusal");
+        let cancel = AtomicBool::new(false);
+        let source = CancelAtEnd {
+            inner: Bytes {
+                status: 409,
+                ..ok(br#"{"error":{"code":"NO_LOGS","message":"x"}}"#)
+            },
+            cancel: &cancel,
+        };
+        let outcome = write_file(
+            &job(&dir, "logs.zip"),
+            source,
+            &cancel,
+            |_, _| {},
+            |_, _| {},
+            &RealOps,
+        );
+        assert_eq!(outcome, Outcome::Cancelled);
     }
 
     #[test]
@@ -1175,10 +1200,16 @@ Connection: close
     }
 
     /// `url` fetched and written as the shell does it.
-    fn download(job: &FileJob, url: &str, idle: Duration, cancel: &AtomicBool) -> Outcome {
+    fn download(
+        job: &FileJob,
+        url: &str,
+        idle: Duration,
+        cancel: &AtomicBool,
+        progress: impl FnMut(u64, Option<u64>),
+    ) -> Outcome {
         match fetch(&plain_client(idle), url, "token", cancel) {
             None => Outcome::Cancelled,
-            Some(Ok(response)) => write_file(job, response, cancel, |_, _| {}, |_, _| {}, &RealOps),
+            Some(Ok(response)) => write_file(job, response, cancel, |_, _| {}, progress, &RealOps),
             Some(Err(error)) => Outcome::Failed {
                 error: error.to_string(),
                 code: None,
@@ -1223,7 +1254,8 @@ Connection: close
             };
             let events = stays.then(|| std::sync::mpsc::channel().0);
             let url = answering_server(answer.as_bytes().to_vec(), events);
-            let outcome = download(&job, &url, IDLE_LIMIT, &AtomicBool::new(false));
+            let never = AtomicBool::new(false);
+            let outcome = download(&job, &url, IDLE_LIMIT, &never, |_, _| {});
             (outcome, dir)
         };
 
@@ -1263,20 +1295,26 @@ Connection: close
                 unknown_length: true,
                 ..job(&dir, "logs.zip")
             };
+            let (wrote, written) = std::sync::mpsc::channel();
             let outcome = std::thread::scope(|scope| {
-                let events = &events;
-                let download = scope.spawn(|| download(&job, &url, IDLE_LIMIT, &cancel));
+                let (job, url, cancel) = (&job, &url, &cancel);
+                let download = scope.spawn(move || {
+                    download(job, url, IDLE_LIMIT, cancel, move |bytes, _| {
+                        let _ = wrote.send(bytes);
+                    })
+                });
                 assert_eq!(events.recv(), Ok("asked"));
-                // Once the partial is there, the first piece came and the next one is awaited.
-                while !answer.is_empty() && entries(&dir).is_empty() && !download.is_finished() {
-                    std::thread::yield_now();
+                if !answer.is_empty() {
+                    // The first piece is written: only the wait for the next one is left.
+                    assert_eq!(written.recv(), Ok(3));
                 }
                 cancel.store(true, Ordering::SeqCst);
+                // Long before the idle limit, which would close it too.
+                assert_eq!(events.recv_timeout(IDLE_LIMIT / 2), Ok("closed"));
                 download.join().unwrap()
             });
             assert_eq!(outcome, Outcome::Cancelled);
             assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
-            assert_eq!(events.recv_timeout(IDLE_LIMIT / 2), Ok("closed"));
         }
     }
 
@@ -1290,6 +1328,7 @@ Connection: close
             &url,
             Duration::from_secs(1),
             &AtomicBool::new(false),
+            |_, _| {},
         );
         assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
 
@@ -1301,6 +1340,7 @@ Connection: close
             &url,
             Duration::from_secs(1),
             &AtomicBool::new(false),
+            |_, _| {},
         );
         assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
         assert!(entries(&dir).is_empty(), "the partial went");

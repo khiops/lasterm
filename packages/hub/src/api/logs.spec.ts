@@ -885,10 +885,13 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				home.dal.updateHostAgentSha256(entry.id, null);
 				vi.mocked(deployAgentIfNeeded).mockImplementationOnce(deployer.deployAgentIfNeeded);
 				await hub.connect(entry, host);
+				const terminal = await (await hub.window()).spawn(entry.id);
 				await hub.stop();
 				fs.rmSync(path.join(cache, name));
 
+				host.options.agent.held = [terminal];
 				const restarted = await home.start();
+				const window = await restarted.window();
 				vi.mocked(deployAgentIfNeeded).mockClear();
 				const response = await restarted.request("POST", `/api/hosts/${entry.id}/connect`, {
 					daemon_only: true,
@@ -896,7 +899,27 @@ describe("the logs of a machine as one archive", { timeout: 60_000 }, () => {
 				expect(response.statusCode, response.body).toBeLessThan(300);
 				await until("connected", async () => (await restarted.machine(entry.id)).agentConnected);
 				expect(deployAgentIfNeeded).not.toHaveBeenCalled();
+				const { status } = (await restarted.request("GET", `/api/channels/${terminal}`)).json();
+				expect(status).toBe("live");
 				expect(await archive(restarted, entry.id)).toEqual({ [DAILY]: "told\n" });
+
+				// Another program there, and still no copy of the hub's own: it asks.
+				const closed = await restarted.request("POST", `/api/hosts/${entry.id}/disconnect`);
+				expect(closed.statusCode, closed.body).toBe(200);
+				const other = Buffer.concat([fs.readFileSync(host.program), Buffer.from("another")]);
+				fs.writeFileSync(host.program, other, { mode: 0o755 });
+				const again = restarted.request("POST", `/api/hosts/${entry.id}/connect`);
+				const question = () =>
+					window.heard.find((message) => message.type === "AGENT_BINARY_VERIFY") as
+						| { remoteSha256: string; mismatch: boolean }
+						| undefined;
+				await until("the question", () => question() !== undefined);
+				expect(question()).toMatchObject({
+					remoteSha256: createHash("sha256").update(other).digest("hex"),
+					mismatch: true,
+				});
+				await restarted.stop();
+				await again;
 			} finally {
 				restore();
 			}

@@ -6453,6 +6453,13 @@ enum Wanted {
     MachineLogs { machine_id: String },
 }
 
+impl Wanted {
+    /// Whether the hub's answer comes without a length. A file's must have one.
+    fn has_no_length(&self) -> bool {
+        matches!(self, Wanted::MachineLogs { .. })
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct DownloadStarted {
     download_id: String,
@@ -6572,7 +6579,7 @@ async fn download_hub_file_to(
     };
     let (client, url) = download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT)?;
     let token = read_hub_auth_token()?.ok_or_else(|| "no hub token".to_string())?;
-    let unknown_length = matches!(request.wanted, Wanted::MachineLogs { .. });
+    let unknown_length = request.wanted.has_no_length();
     let key = (request.download_id, request.item_id);
     let cancel = claim_download(key.clone())?;
     let job = downloads::FileJob {
@@ -8639,6 +8646,7 @@ mod tests {
             .unwrap()
         };
         let request = asked("01K1339HOST000000000000001");
+        assert!(request.wanted.has_no_length() && !host_file().has_no_length());
         let (client, url) =
             download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT).unwrap();
         drop(downloads::fetch(

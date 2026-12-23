@@ -1,6 +1,7 @@
 import { toCamelCase } from "@lasterm/shared";
 import { defineStore } from "pinia";
 import { ref, shallowRef } from "vue";
+import { downloadMachineLogs } from "../utils/host-download.js";
 import { hubRefusal } from "../utils/hub-answer.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
@@ -159,5 +160,37 @@ export const useLoggingStore = defineStore("logging", () => {
 		if (shownBy > 0) read();
 	}
 
-	return { state, readError, switchErrors, read, turn, show, hide, changed };
+	// ─── The logs of a machine as one ZIP ────────────────────────────────────────
+	// Kept here, not by the page: one closed and opened again finds what was asked.
+
+	/** The machines asked for their logs, until the hub answered and the desktop's dialog closed. */
+	const downloading = ref<ReadonlySet<string>>(new Set());
+	/** Why a machine gave none, by its id, until its button is pressed again. */
+	const downloadFailures = ref<Readonly<Record<string, { readonly message: string }>>>({});
+
+	async function download(id: string): Promise<void> {
+		if (downloading.value.has(id)) return;
+		downloading.value = new Set([...downloading.value, id]);
+		const { [id]: _, ...others } = downloadFailures.value;
+		downloadFailures.value = others;
+		const started = await downloadMachineLogs(id);
+		downloading.value = new Set([...downloading.value].filter((other) => other !== id));
+		if (started.kind === "failed") {
+			downloadFailures.value = { ...downloadFailures.value, [id]: started };
+		}
+	}
+
+	return {
+		state,
+		readError,
+		switchErrors,
+		downloading,
+		downloadFailures,
+		read,
+		turn,
+		show,
+		hide,
+		changed,
+		download,
+	};
 });

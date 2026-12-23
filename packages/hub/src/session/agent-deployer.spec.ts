@@ -2844,11 +2844,9 @@ describe("deployAgentIfNeeded — agent already present", () => {
 	});
 
 	it("1. SHA256 match (local cache) → deployed: false, no upload", async () => {
-		// Write a local binary and compute its real SHA256
-		const binaryContent = Buffer.from("fake-binary-content");
-		const localBinaryPath = writeCachedAgentBinary("linux", "x64", binaryContent);
-		const localSha = getLocalSha256(localBinaryPath);
-		if (!localSha) throw new Error("getLocalSha256 returned null for a freshly written file");
+		writeCachedAgentBinary("linux", "x64", "fake-binary-content");
+		// The SHA-256 of that content.
+		const localSha = "e9fceae5a2f3d381ae85a263a1984876214254e76d995cf2ba1beaa56ae64c35";
 
 		// Remote returns the same hash
 		const client = makeMockClient({
@@ -3138,7 +3136,7 @@ describe("deployAgentIfNeeded — agent already present", () => {
 
 	it("12b. A first install keeps its hash: without a local binary later, that agent alone is taken", async () => {
 		const localBinary = writeCachedAgentBinary("linux", "x64", "installed");
-		const installed = createHash("sha256").update("installed").digest("hex");
+		const installed = "a51a6c19a1ffc7416827e89adf20749d23ad42452c396cf7e627409f2896922c";
 		const onAgentPinned = vi.fn();
 		await deployAgentIfNeeded(
 			makeAgentNotFoundClient(makeMockSftp({ files: new Map() })),

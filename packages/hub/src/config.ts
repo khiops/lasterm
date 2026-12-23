@@ -230,7 +230,6 @@ export const DEFAULT_PANES_CONFIG: PanesConfig = {
 };
 
 export const DEFAULT_CHANNELS_CONFIG: ChannelsConfig = {
-	defaultGroupName: "General",
 	autoGroup: "none",
 };
 

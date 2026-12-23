@@ -200,6 +200,10 @@ describe("ChannelSidebar, the ungrouped group's name", () => {
 		await nextTick();
 		expect(headers()).toEqual(["ops", "Général"]);
 
+		useConfigStore(pinia).uiConfig = { channels: { defaultGroupName: "" } } as never;
+		await nextTick();
+		expect(headers()).toEqual(["ops", "Général"]);
+
 		useConfigStore(pinia).uiConfig = { channels: { defaultGroupName: "General" } } as never;
 		await nextTick();
 		expect(headers()).toEqual(["ops", "General"]);

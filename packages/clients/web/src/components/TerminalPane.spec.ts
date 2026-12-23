@@ -1048,12 +1048,25 @@ describe("TerminalPane takes what it draws with when it changes", () => {
 		await openLive();
 		const transfers = useTransfersStore();
 		expect(transfers.settingsFor(T).drop).toBeNull();
-		transfers.noteRefusal(null, T, "ended");
+		const hover = (reason: "ended" | "loading", channelId: string = T) =>
+			transfers.setDropHover({
+				paneId: "p1",
+				channelId,
+				place: "pane",
+				folder: null,
+				decision: { kind: "refuse", reason },
+				count: 1,
+				dir: null,
+				origin: "terminal",
+			});
+		hover("ended");
+		await settle();
+		hover("loading", U);
 		await settle();
 		expect(transfers.settingsFor(T).drop).toBeNull();
 
-		// The drop refused for it has the profile read again.
-		transfers.noteRefusal(null, T, "loading");
+		// Files held over it have the profile read again.
+		hover("loading");
 		await settle();
 
 		expect(transfers.settingsFor(T).drop).toBe("off");

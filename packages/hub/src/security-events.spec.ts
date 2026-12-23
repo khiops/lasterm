@@ -1421,8 +1421,8 @@ describe("an upload's paths, names and chunks leave no trace in the logs (#833)"
 		// What a hub that died before writing its record left: swept at the next start there.
 		const stray = path.join(dest, strayName);
 		fs.writeFileSync(stray, "left");
-		const twoHoursAgo = (Date.now() - 2 * 60 * 60_000) / 1000;
-		fs.utimesSync(stray, twoHoursAgo, twoHoursAgo);
+		const nineDaysAgo = (Date.now() - 9 * 24 * 60 * 60_000) / 1000;
+		fs.utimesSync(stray, nineDaysAgo, nineDaysAgo);
 		const hubOn = () =>
 			createServer({
 				tls: getTestTls(),

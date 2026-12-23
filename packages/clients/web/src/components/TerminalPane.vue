@@ -1947,13 +1947,19 @@ onUnmounted(() => {
 	const channelId = effectiveChannelId.value;
 	if (channelId !== null) transfers.setTerminalSettings(channelId, null);
 });
-// A read that failed is not made again by itself: the drop it refused asks for it.
+// A read that failed is not made again by itself: files held over the terminal ask for it. Their
+// drop would not do: a browser may end a refused one without an event that says so.
 watch(
-	() => transfers.refusal,
-	(refusal) => {
-		if (refusal?.reason === 'loading' && refusal.channelId === effectiveChannelId.value) {
-			void reloadProfile();
-		}
+	() => {
+		const hover = transfers.dropHover;
+		return (
+			hover?.decision.kind === 'refuse' &&
+			hover.decision.reason === 'loading' &&
+			hover.channelId === effectiveChannelId.value
+		);
+	},
+	(refused) => {
+		if (refused) void reloadProfile();
 	},
 );
 

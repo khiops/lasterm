@@ -120,6 +120,14 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 			: Array.from(items).filter((item) => item.kind === "file").length;
 	}
 
+	/** The settings can be read while files are held over the terminal: the overlay follows. */
+	function sameDecision(a: DropDecision | undefined, b: DropDecision): boolean {
+		return (
+			a?.kind === b.kind &&
+			(a.kind === "refuse" ? a.reason : null) === (b.kind === "refuse" ? b.reason : null)
+		);
+	}
+
 	function mine(): boolean {
 		const hover = transfers.dropHover;
 		const s = spec();
@@ -164,7 +172,8 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 			event.preventDefault();
 			readDestination();
 		}
-		if (!mine()) showHover(decided, itemCount(event));
+		if (!mine() || !sameDecision(transfers.dropHover?.decision, decided))
+			showHover(decided, itemCount(event));
 		return true;
 	}
 

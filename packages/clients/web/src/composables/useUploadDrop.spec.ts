@@ -112,7 +112,7 @@ describe("a terminal pane as a drop target", () => {
 		});
 	});
 
-	it("sends nothing while the terminal's settings are not read, says so, and follows them once read", () => {
+	it("sends nothing while the terminal's settings are not read, says so, and follows them once read", async () => {
 		const transfers = useTransfersStore();
 		const begin = vi.spyOn(transfers, "begin").mockResolvedValue();
 		const read = (drop: "upload" | "off" | null, ended = false) =>
@@ -126,11 +126,25 @@ describe("a terminal pane as a drop target", () => {
 		target.onDragOver(event);
 		expect(event.preventDefault).not.toHaveBeenCalled();
 		expect(dataTransfer.dropEffect).toBe("none");
-		target.onDrop(dragEvent(["Files"]).event);
+		const file = {
+			kind: "file",
+			getAsFile: () => new File(["x"], "a.txt"),
+			webkitGetAsEntry: () => null,
+		};
+		target.onDrop(dragEvent(["Files"], [file]).event);
+		// Long enough for a drop taken to reach `begin`, which it does after reading its files.
+		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(transfers.refusal).toMatchObject({ paneId: "p1", channelId: C, reason: "loading" });
 		expect(begin).not.toHaveBeenCalled();
 		// The panel takes files whatever the terminal's setting is.
 		expect(decide(list)).toEqual({ kind: "take" });
+
+		// Read while the files are held there: the cursor and the overlay follow.
+		target.onDragOver(dragEvent(["Files"]).event);
+		expect(transfers.dropHover?.decision).toEqual({ kind: "refuse", reason: "loading" });
+		read("off");
+		target.onDragOver(dragEvent(["Files"]).event);
+		expect(transfers.dropHover?.decision).toEqual({ kind: "refuse", reason: "off" });
 
 		read(null, true);
 		expect(decide()).toEqual({ kind: "refuse", reason: "ended" });

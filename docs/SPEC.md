@@ -1601,13 +1601,20 @@ The `[agent]` section configures the local daemon agent. These settings are defi
 
 ### 6.2 Logging Config (`[logging]` section in config.toml)
 
-The `[logging]` section is the single logging contract for both the hub and agent. The hub parses the section before initializing `HubLogger`, and passes the effective agent `level` and `format` through the same launch channel used for local daemon and remote stdio agents. For the hub, `format` governs only console/stderr rendering; the API-backing `logs/hub.jsonl` file is always JSONL when file output is enabled.
+The `[logging]` section is the single logging contract for both the hub and agent. The hub parses the section before initializing `HubLogger`, and passes the effective agent `level` and `format` through the same launch channel used for local daemon and remote stdio agents; an agent it launches gets `info` when its own level is `debug` or `trace`. For the hub, `format` governs only console/stderr rendering; the API-backing `logs/hub.jsonl` file is always JSONL when file output is enabled.
 
 Every hub writes the security events of SECURITY.md § 7.1 through `HubLogger`, whatever `level` says. The rest of the hub's own log is written only by a hub started through `main.ts` (`pnpm dev`, and the daemon child outside the single executable); a hub started by `lasterm start`, which is what the desktop and the single executable run, writes the security events alone.
 
+**Detailed logging (#1339)** is a second log, in files of its own (STORAGE.md § 12.3), turned on per machine while everything runs: this computer, which is the hub's, and each remote host. `hub.jsonl` holds INFO and above whatever the level.
+
+- **By a switch** (`/api/logging`, PROTOCOL.md § 6): the machine is on for 24 hours, rounded up to a whole minute, then off by itself. Turning on one that is on keeps its end. The state is in `meta.db` (STORAGE.md § 3.11): it outlives a hub's restart, and an end that passed while no hub ran counts. A clock set back never makes a machine stay on for more than 24 hours and a minute from then.
+- **By hand**: with `level` at `debug` or `trace` when the hub starts, every machine is on, without an end. One turned off then is an exception, kept until it is turned on. The ends set by switches wait meanwhile, and hold again at a start with another level. Turning every machine off also writes `level = "info"` in `config.toml`, if it still asks for detail.
+- **What it makes happen.** The hub writes what it does for a machine that is on, and asks that machine's agent for the same (LOG_DETAIL, PROTOCOL.md § 3.23): when it starts to use a connection to it, at each change, and at least every minute while it is on. An agent without the capability is asked nothing, and its terminals are untouched.
+- A host that is deleted, or becomes a local one, loses its state. A duplicate starts without one.
+
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `level` | string | `"info"` | Hub and agent log level: trace, debug, info, warn, error |
+| `level` | string | `"info"` | Hub and agent log level: trace, debug, info, warn, error. `debug` and `trace` turn detailed logging on for every machine (above); `hub.jsonl` and the agents' usual logs then hold what they hold at `info` |
 | `format` | string | `"jsonl"` | Console/stderr line rendering: `jsonl` for machine-readable JSON lines, `text` for human-readable single-line records. The hub file sink remains JSONL; the agent applies this to its own output stream. |
 | `output` | string | `"file"` | Hub output target: stderr, file, both. `file` and `both` write JSONL to `logs/hub.jsonl`. |
 | `max_age_days` | number | 30 | Age in days past which a hub started through `main.ts` deletes a channel log in `logs/channels/` as it starts (`log-gc.ts`); 0 keeps them. No hub writes channel logs (§ 7), so it deletes nothing. It never applies to `hub.jsonl`, which rotates at 10 MB (SECURITY.md § 7.1) |
@@ -1670,6 +1677,7 @@ State dir (0700):
 ├── logs/
 │   ├── hub.jsonl            # the hub's log, with the security events (SECURITY.md § 7.1); moved
 │   │                        #        to hub.jsonl.old at 10 MB
+│   ├── hub-detail.*.jsonl   # detailed logging (§ 6.2), 48 MB at most (STORAGE.md § 12.3)
 │   ├── agent-daemon.YYYY-MM-DD.jsonl # the local agent daemon's own log, one file per UTC day;
 │   │                        #        the --log-files-kept most recent are kept (STORAGE.md § 12.1)
 │   └── channels/            # made, empty, by a hub started through main.ts (§ 6.2). No hub writes
@@ -1804,7 +1812,7 @@ lasterm/
 │   │       ├── files/       # A terminal's host files: local fs, SFTP, SSH commands (§ 3.3, #832)
 │   │       ├── transfers/   # Uploads to a terminal's host: the tree, the states, the pace (#833)
 │   │       ├── ssh/         # known_hosts reader, ~/.ssh/config parser
-│   │       ├── logging/     # hub.jsonl, channel logs, the security log
+│   │       ├── logging/     # hub.jsonl, channel logs, the security log, detailed logging (§ 6.2)
 │   │       ├── storage/     # SQLite DAL (meta.db + spool.db)
 │   │       │   └── migrations/
 │   │       │       ├── meta/    # 021-baseline.sql, ... (STORAGE.md § 9.3)

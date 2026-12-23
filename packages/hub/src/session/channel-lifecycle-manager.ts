@@ -31,8 +31,10 @@ import {
 	generateId,
 	validateCustomCommand,
 } from "@lasterm/shared";
+import { programName, word } from "../logging/detail-values.js";
 import { type AgentConnection, AgentRefusedHub } from "./agent-connection.js";
 import { daemonAuthFrame } from "./daemon-auth.js";
+import { diagnose } from "./diagnose.js";
 import { hostDefaultProfile } from "./host-profile-menu.js";
 import { HostUnreachableError, hostAwayDuringSpawn } from "./host-reachability.js";
 import { agentAdaptsInput, agentStreamsPaste } from "./input-modes.js";
@@ -327,7 +329,7 @@ export class ChannelLifecycleManager {
 		} catch (err) {
 			// The restart's own outcome stays its caller's answer; this end's
 			// failure is logged, as a storage error on an exit is (#1113).
-			this.ctx.hubLogger?.log("error", "channel-lifecycle: restart end not recorded", {
+			diagnose(this.ctx, "error", "channel-lifecycle: restart end not recorded", {
 				channelId,
 				error: err instanceof Error ? err.message : String(err),
 			});
@@ -427,7 +429,7 @@ export class ChannelLifecycleManager {
 		this.ctx.hubLogger?.log("debug", "channel-lifecycle: sendSpawnAndWait entry", {
 			hostId,
 			requestId: spawnMsg.requestId,
-			shell: spawnMsg.shell,
+			shell: spawnMsg.shell === undefined ? undefined : programName(spawnMsg.shell),
 			agentConnected: agent.connected,
 		});
 		if (this.ctx.stoppingAgents.has(hostId)) {
@@ -480,7 +482,8 @@ export class ChannelLifecycleManager {
 				// The connection it went over went down meanwhile: the host is away,
 				// which says nothing about the terminal (#605).
 				const hostStatus = hostAwayDuringSpawn(this.ctx, hostId, agent);
-				this.ctx.hubLogger?.log("error", "channel-lifecycle: SPAWN_OK timeout", {
+				diagnose(this.ctx, "error", "channel-lifecycle: SPAWN_OK timeout", {
+					hostId,
 					requestId: spawnMsg.requestId,
 					timeoutMs: SPAWN_TIMEOUT_MS,
 					...(hostStatus !== null && { hostStatus }),
@@ -647,7 +650,8 @@ export class ChannelLifecycleManager {
 					const spawnErr = incoming as AgentSpawnErrMessage;
 					clearTimeout(timer);
 					this.ctx.pendingRequests.delete(spawnMsg.requestId);
-					this.ctx.hubLogger?.log("warn", "channel-lifecycle: SPAWN_ERR received", {
+					diagnose(this.ctx, "warn", "channel-lifecycle: SPAWN_ERR received", {
+						hostId,
 						code: spawnErr.code,
 						message: spawnErr.message,
 					});
@@ -918,11 +922,10 @@ export class ChannelLifecycleManager {
 				method,
 			);
 			if ("validationError" in elevCfg) {
-				this.ctx.hubLogger?.log(
-					"warn",
-					"channel-lifecycle: restartChannel invalid elevation config",
-					{ hostId, message: elevCfg.validationError.message },
-				);
+				diagnose(this.ctx, "warn", "channel-lifecycle: restartChannel invalid elevation config", {
+					hostId,
+					message: elevCfg.validationError.message,
+				});
 				return false;
 			}
 			const { customCommand } = elevCfg;
@@ -1485,7 +1488,7 @@ export class ChannelLifecycleManager {
 		try {
 			this.ctx.chunker.flush(channelId);
 		} catch (err) {
-			this.ctx.hubLogger?.log("warn", "channel-lifecycle: output not stored before attach", {
+			diagnose(this.ctx, "warn", "channel-lifecycle: output not stored before attach", {
 				channelId,
 				code: (err as { code?: unknown } | null)?.code ?? "unknown",
 			});
@@ -1613,7 +1616,7 @@ export class ChannelLifecycleManager {
 			// The id and the error's code only. Not the screen, which is what the
 			// terminal shows, nor the error's message, which can quote what SQLite
 			// read: as an ended terminal's spool read logs it (#927).
-			this.ctx.hubLogger?.log("warn", "channel-lifecycle: snapshot not stored", {
+			diagnose(this.ctx, "warn", "channel-lifecycle: snapshot not stored", {
 				channelId,
 				code: (err as { code?: unknown } | null)?.code ?? "unknown",
 			});
@@ -1669,7 +1672,7 @@ export class ChannelLifecycleManager {
 			}
 		} catch (err) {
 			// The id and the error's code only, as `storeSnapshot` logs.
-			this.ctx.hubLogger?.log("warn", "channel-lifecycle: final screen not stored", {
+			diagnose(this.ctx, "warn", "channel-lifecycle: final screen not stored", {
 				channelId,
 				code: (err as { code?: unknown } | null)?.code ?? "unknown",
 			});
@@ -1799,7 +1802,7 @@ export class ChannelLifecycleManager {
 					settle();
 					return;
 				}
-				this.ctx.hubLogger?.log("error", "channel-lifecycle: SPAWN timeout", {
+				diagnose(this.ctx, "error", "channel-lifecycle: SPAWN timeout", {
 					channelId,
 					requestId,
 					timeoutMs: SPAWN_TIMEOUT_MS,
@@ -1900,10 +1903,12 @@ export class ChannelLifecycleManager {
 				} catch (error) {
 					signal?.throwIfAborted();
 					if (error instanceof AgentRefusedHub) this.rejectDaemonAuth(hostId, error);
+					agent.detail?.failed("inventory");
 					throw new SshDaemonInventoryError(error);
 				}
 				signal?.throwIfAborted();
 				if (!agent.connected) {
+					agent.detail?.failed("inventory");
 					throw new SshDaemonInventoryError(
 						new Error("The agent connection closed during inventory"),
 					);
@@ -1968,6 +1973,8 @@ export class ChannelLifecycleManager {
 			// Reachable, and it will not say what it holds. Most likely it wants a
 			// token: a remote running its own hub has an auth.json of its own, and
 			// this hub does not have that token.
+			if (agent.connected) agent.detail?.note("warn", word("its terminals are not known"), {});
+			else agent.detail?.failed("inventory");
 			console.error(
 				`[lasterm-ssh] the remote daemon did not report its terminals: ${
 					stateErr instanceof Error ? stateErr.message : String(stateErr)
@@ -2180,7 +2187,7 @@ export class ChannelLifecycleManager {
 			this.ctx.scheduler.untrackChannel(channelId);
 			this.pendingInventoryEnds.set(channelId, { sessionId: channel.sessionId, askedAt });
 			this.scheduleInventoryEndRetry();
-			this.ctx.hubLogger?.log("warn", "channel-lifecycle: inventory end not saved", {
+			diagnose(this.ctx, "warn", "channel-lifecycle: inventory end not saved", {
 				channelId,
 				cause: String(error),
 			});
@@ -2216,7 +2223,7 @@ export class ChannelLifecycleManager {
 				this.forgetChannel(channelId);
 			} catch (error) {
 				if (isSqliteError(error)) continue;
-				this.ctx.hubLogger?.log("error", "channel-lifecycle: inventory end retry failed", {
+				diagnose(this.ctx, "error", "channel-lifecycle: inventory end retry failed", {
 					channelId,
 					cause: String(error),
 				});
@@ -2312,7 +2319,7 @@ export class ChannelLifecycleManager {
 		for (const channelId of orphans) {
 			agent.send({ type: "DESTROY", channelId } satisfies DestroyMessage);
 		}
-		this.ctx.hubLogger?.log("info", "channel-lifecycle: destroyed orphan terminals", {
+		diagnose(this.ctx, "info", "channel-lifecycle: destroyed orphan terminals", {
 			hostId,
 			count: orphans.length,
 		});

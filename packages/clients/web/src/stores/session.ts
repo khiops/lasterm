@@ -374,6 +374,8 @@ export const useSessionStore = defineStore("session", () => {
 				void useThemeStore().reloadAppearance();
 				return;
 			}
+			// No terminal profile: nothing here shows it yet.
+			if (msg.scope === "logging") return;
 			if (msg.scope === "global") void configStore.loadProfile();
 			configStore.emitProfileChange({
 				scope: msg.scope,

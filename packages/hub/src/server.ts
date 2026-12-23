@@ -20,8 +20,9 @@ import { registerGroupRoutes } from "./api/groups.js";
 import { registerHostConnectionRoutes } from "./api/host-connection.js";
 import { registerHostGroupRoutes } from "./api/host-groups.js";
 import { registerHostRoutes } from "./api/hosts.js";
-import { createHostsChangeAnnouncer } from "./api/hosts-changed.js";
+import { type AnnounceHostsChange, createHostsChangeAnnouncer } from "./api/hosts-changed.js";
 import { registerLaunchProfileRoutes } from "./api/launch-profiles.js";
+import { registerLoggingRoutes } from "./api/logging.js";
 import { registerLogRoutes } from "./api/logs.js";
 import { registerPairRoutes } from "./api/pair.js";
 import { registerRecordingRoutes } from "./api/recordings.js";
@@ -54,6 +55,7 @@ import {
 import { DownloadTickets } from "./files/download-tickets.js";
 import { HostFilesService } from "./files/host-files-service.js";
 import { startFolderSettings } from "./files/start-folder.js";
+import { programName, programs, word } from "./logging/detail-values.js";
 import type { HubLogger } from "./logging/hub-logger.js";
 import type { LoggerRegistry } from "./logging/index.js";
 import {
@@ -479,6 +481,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		// Build a shared LoggerRegistry if not provided (shared across SessionManager + agents)
 		const loggerRegistry: LoggerRegistry = options.loggerRegistry ?? new Map();
 
+		const logsDir = options.logsDir ?? path.join(getStateDir(), "logs");
 		sessionManager = new SessionManager(
 			options.dbManager,
 			gcConfig,
@@ -486,7 +489,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			configResolver,
 			options.hubLogger,
 			loggerRegistry,
-			options.logsDir,
+			logsDir,
 			server.security,
 		);
 		const activeSessionManager = sessionManager;
@@ -528,16 +531,24 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 						server.log.info(
 							{
 								profilesCreated: result.profilesCreated,
-								shells: result.profiles.map((p) => p.shell),
+								shells: result.profiles.map((p) => programName(p.shell)),
 							},
 							"auto-detected and created launch profiles for available shells",
 						);
+						activeSessionManager.logDetail?.note(null, "info", word("launch profiles created"), {
+							shells: programs(result.profiles.map((p) => p.shell)),
+						});
 					}
 				})
 				// The probes now outlast the moment they were started in: a hub
 				// stopped meanwhile has closed the database they write to.
 				.catch((err: unknown) => {
 					server.log.warn({ err }, "shell discovery did not complete");
+					activeSessionManager.logDetail?.note(
+						null,
+						"warn",
+						word("shell discovery did not complete"),
+					);
 				});
 		}
 
@@ -634,7 +645,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		// (#789). Not the local host created above: no client is connected yet,
 		// and each reads the hosts once it is.
 		activeSessionManager.onHostChanged(() => hostsChange.announce("hosts"));
-		registerHostRoutes(server, metaDal, activeSessionManager, hostsChange.announce);
+		// Every route that writes a host says so at once, which is when a machine
+		// appears in detailed logging, or goes with its state (#1339).
+		const announceHosts: AnnounceHostsChange = (scope) => {
+			activeSessionManager.logDetail?.hostsChanged();
+			hostsChange.announce(scope);
+		};
+		registerHostRoutes(server, metaDal, activeSessionManager, announceHosts);
 		registerHostGroupRoutes(server, metaDal, hostsChange.announce);
 		registerLaunchProfileRoutes(server, metaDal);
 		registerSessionRoutes(server, metaDal, activeSessionManager);
@@ -689,8 +706,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		await registerUserFonts(server, configDir);
 		await registerUserSounds(server, configDir);
 		await registerUserWallpapers(server, configDir);
-		const logsDir = options.logsDir ?? path.join(getStateDir(), "logs");
 		await registerLogRoutes(server, logsDir);
+		if (activeSessionManager.logDetail !== null) {
+			registerLoggingRoutes(server, activeSessionManager.logDetail);
+		}
 		server.addHook("onClose", async () => {
 			await activeSessionManager.shutdown();
 		});

@@ -1182,10 +1182,11 @@ export interface ConfigChangedMessage {
 	type: "CONFIG_CHANGED";
 	/**
 	 * `ui` for the behaviour sections, `appearance` for the theme in use and its
-	 * colours; the others are terminal-profile layers, the window background
-	 * among them.
+	 * colours; `logging` for what `GET /api/logging` gives (#1339), an end reached
+	 * or an agent connected included; the others are terminal-profile layers, the
+	 * window background among them.
 	 */
-	scope: "ui" | "appearance" | "global" | "host" | "channel";
+	scope: "ui" | "appearance" | "logging" | "global" | "host" | "channel";
 	uiSection?: "keybindings";
 	hostId?: string;
 	channelId?: string;

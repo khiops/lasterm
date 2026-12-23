@@ -1,5 +1,6 @@
 import type { Duplex } from "node:stream";
 import { encodeFrame, type ProtocolMessage } from "@lasterm/shared";
+import { type ConnectionDetail, tellsOfTyping } from "../logging/detail-recorder.js";
 import type { HubLogger } from "../logging/hub-logger.js";
 import { AgentConnection } from "./agent-connection.js";
 import { type LocalAgentEndpointOptions, openLocalAgentEndpoint } from "./local-agent-endpoint.js";
@@ -35,16 +36,18 @@ export class LastermAgent extends AgentConnection {
 	 */
 	closedByHub = false;
 
-	constructor(socket: Duplex, hubLogger?: HubLogger) {
+	constructor(socket: Duplex, hubLogger?: HubLogger, detail: ConnectionDetail | null = null) {
 		super();
+		this.detail = detail;
 		this.socket = socket;
 		this.hubLogger = hubLogger;
 		this.connId = ++LastermAgent._connSeq;
 		this.logDebug("lasterm-agent: connection created");
-		this.sendQueue = new SendQueue("lasterm-agent");
+		this.sendQueue = new SendQueue("lasterm-agent", () => this.detail?.dropping());
 		this.sendQueue.attach(socket);
 
 		this.on("message", (m: ProtocolMessage) => {
+			if (tellsOfTyping(m)) return;
 			this.logDebug("lasterm-agent: received message", { messageType: m.type });
 		});
 		this.on("ready", () => {
@@ -87,6 +90,7 @@ export class LastermAgent extends AgentConnection {
 	/** Send a framed protocol message to the agent. */
 	send(msg: ProtocolMessage): void {
 		if (!this.connected) return;
+		this.detail?.sent(msg);
 		const frame = encodeFrame(msg);
 		this.sendQueue.send(Buffer.from(frame));
 	}
@@ -113,6 +117,10 @@ export class LastermAgent extends AgentConnection {
 		return this.closePromise;
 	}
 
+	get idle(): boolean {
+		return this.sendQueue.idle;
+	}
+
 	/** True when the underlying socket is still open. */
 	get connected(): boolean {
 		return !this.socket.destroyed;
@@ -126,9 +134,13 @@ export class LastermAgent extends AgentConnection {
 	 * a daemon that has accepted the connection and says nothing is a daemon
 	 * this hub cannot use, however it was reached.
 	 */
-	static overStream(stream: Duplex, hubLogger?: HubLogger): Promise<LastermAgent> {
+	static overStream(
+		stream: Duplex,
+		hubLogger?: HubLogger,
+		detail: ConnectionDetail | null = null,
+	): Promise<LastermAgent> {
 		return new Promise((resolve, reject) => {
-			const agent = new LastermAgent(stream, hubLogger);
+			const agent = new LastermAgent(stream, hubLogger, detail);
 			let settled = false;
 
 			const timer = setTimeout(() => {
@@ -167,8 +179,9 @@ export class LastermAgent extends AgentConnection {
 		socketPath: string,
 		hubLogger?: HubLogger,
 		endpoint: LocalAgentEndpointOptions = {},
+		detail: ConnectionDetail | null = null,
 	): Promise<LastermAgent> {
 		const socket = await openLocalAgentEndpoint(socketPath, endpoint);
-		return LastermAgent.overStream(socket, hubLogger);
+		return LastermAgent.overStream(socket, hubLogger, detail);
 	}
 }

@@ -792,8 +792,9 @@ use is recorded again, with the number that were not.
 - Asset tokens, and every other query value (#511)
 - Environment variables, names and values, at any level, in the hub and in the agent (#576): the
   agent logs the mode and how many variables a SPAWN sets or removes, never which
-- Typing, in the agent: no line per INPUT or PASTE message, nor its size, at any level
-- The folder of a terminal's program, in the agent: its file name only; of a failed start, the error
+- Typing: no line per INPUT or PASTE message between the hub and an agent, nor its size, at any level.
+  The hub says once that a full queue to an agent drops messages, until it has emptied
+- The folder of a terminal's program: its file name only. In the agent, of a failed start, the error
   code only, not the system's text
 
 A request URL reaches a line only through the request serializer of
@@ -803,10 +804,12 @@ raw URL itself, so every line then passes a last filter that redacts `asset_toke
 appears. Request headers are never logged: the one error that carries them, Node's report of a
 request it could not parse, is logged without the raw bytes it holds.
 
-An agent's detailed logging (STORAGE.md § 12.2) adds to this list a terminal's arguments, working
-directory, title and notifications. This holds by construction, in `crates/lasterm-agent/src/detail.rs`: a field takes a
-number, a word written in the agent's own code, or a text through a function that reduces it (an id with
-the shape of a ULID, a file name, one of the known error codes), and nothing else compiles. Free text the hub sent, such
+Detailed logging, the hub's and an agent's (STORAGE.md § 12.2 and § 12.3), adds to this list a
+terminal's arguments, working directory, title and notifications, and the reason a connection failed,
+of which the hub writes a category. This holds by construction, in
+`crates/lasterm-agent/src/detail.rs` and `packages/hub/src/logging/detail-values.ts`: a field takes a
+number, a word written in the program's own code, or a text through a function that reduces it (an id with
+the shape of a ULID, a file name, one of the known error codes), and nothing else compiles. Free text the other side sent, such
 as an ERROR's, is written as a known code or as `other`. A hub that can turn it on already owns
 terminals of that agent's account.
 

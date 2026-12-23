@@ -126,7 +126,8 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 			statSync(candidate);
 		} catch (error) {
 			if (isAbsent(error)) continue;
-			if (strict) throw new Error(`Shared config cannot be read: ${describeConfigError(error)}`);
+			if (strict)
+				throw new Error(`Shared config ${candidate} cannot be read: ${describeConfigError(error)}`);
 			warnOnce(
 				"shared",
 				`the shared config ${candidate} cannot be read, ignored: ${describeConfigError(error)}`,
@@ -139,10 +140,11 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 			const text = strict
 				? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(candidate))
 				: readFileSync(candidate, "utf8");
-			const parsed = TOML.parse(strict ? normalizeShortcutToml(text) : text);
+			const parsed = parseToml(text);
 			return withoutSharedSocketPath(parsed);
 		} catch (error) {
-			if (strict) throw new Error(`Shared config is unavailable: ${describeConfigError(error)}`);
+			if (strict)
+				throw new Error(`Shared config ${candidate} is unavailable: ${describeConfigError(error)}`);
 			warnOnce(
 				"shared",
 				`the shared config ${candidate} is not used: ${describeConfigError(error)}`,
@@ -151,6 +153,11 @@ function readShared(context: ConfigSourceContext, strict = false): TOML.JsonMap 
 		}
 	}
 	return {};
+}
+
+/** Parse a configuration file, whichever its line ends: the reader refuses a CR in a comment. */
+function parseToml(text: string): TOML.JsonMap {
+	return TOML.parse(normalizeShortcutToml(text));
 }
 
 /** Present logical newlines to the TOML reader; the writer retains the original text. */
@@ -191,7 +198,7 @@ export function readOverlay(overlayPath: string): OverlayRead {
 		};
 	}
 	try {
-		return { ok: true, value: TOML.parse(content) };
+		return { ok: true, value: parseToml(content) };
 	} catch (error) {
 		return {
 			ok: false,
@@ -248,11 +255,34 @@ export function readConfigTable(
 	const own = configFilePath(configDir);
 	if (context.channel === "release") {
 		if (!existsSync(own)) return undefined;
-		return TOML.parse(readFileSync(own, "utf8"));
+		return parseToml(readFileSync(own, "utf8"));
 	}
 	const overlay = readOverlay(own);
 	if (!overlay.ok) warnOnce("overlay", `${overlay.error}; it is ignored`);
 	return mergeSharedAndOverlay(readShared(context), overlay.ok ? overlay.value : {});
+}
+
+/**
+ * The configuration as `readConfigTable` gives it, except that a file which exists
+ * and cannot be read or understood is an error. `ownText` stands for the content
+ * of the file in `configDir`, for a caller about to replace it.
+ */
+export function readConfigTableStrictly(
+	configDir: string,
+	ownText?: string,
+	context: ConfigSourceContext = currentContext(),
+): TOML.JsonMap {
+	const file = configFilePath(configDir);
+	let own: TOML.JsonMap;
+	try {
+		own = parseToml(ownText ?? readFileSync(file, "utf8"));
+	} catch (error) {
+		if (ownText !== undefined || !isAbsent(error)) {
+			throw new Error(`${file} is unavailable: ${describeConfigError(error)}`);
+		}
+		own = {};
+	}
+	return context.channel === "dev" ? mergeSharedAndOverlay(readShared(context, true), own) : own;
 }
 
 /** Whether this process reads S under O. */

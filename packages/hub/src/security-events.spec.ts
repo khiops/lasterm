@@ -473,60 +473,78 @@ describe("a token revocation is recorded, refused or not", () => {
 describe("keystrokes leave no trace in the logs", () => {
 	// Every keystroke is a frame. A line per frame at the default level, even one
 	// naming only the frame's type, records when and how fast the user types.
-	it("logs nothing at INFO or above for INPUT frames, and never their bytes", async () => {
-		const typed = "typed-secret-4242";
-		const channelId = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
-		const hubLogger = new HubLogger(log.dir, {
-			level: "info",
-			format: "jsonl",
-			output: "file",
-			maxAgeDays: 30,
-			maxSizeMb: 50,
-		});
-		const hub = await createServer({
-			tls: getTestTls(),
-			logger: false,
-			dbManager: dbs,
-			skipShellDiscovery: true,
-			authToken: PRIMARY_TOKEN,
-			authConfig: { tokenTtlDays: 90 },
-			securityLog: log.securityLog,
-			hubLogger,
-		});
-		try {
-			const lines: string[] = [];
-			for (const level of ["fatal", "error", "warn", "info"] as const) {
-				vi.spyOn(hub.log, level).mockImplementation(((...args: unknown[]) => {
-					lines.push(`${level} ${JSON.stringify(args)}`);
-				}) as never);
-			}
-			const ws = await openSocket(hub);
-			const received: ProtocolMessage[] = [];
-			ws.on("message", (data: unknown) => {
-				received.push(decodeMessage(new Uint8Array(data as Buffer)));
+	it.each([
+		["", false],
+		[", with detailed logging on (#1339)", true],
+	])(
+		"logs nothing at INFO or above for INPUT frames, and never their bytes%s",
+		async (_, detail) => {
+			const typed = "typed-secret-4242";
+			const channelId = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
+			const hubLogger = new HubLogger(log.dir, {
+				level: "info",
+				format: "jsonl",
+				output: "file",
+				maxAgeDays: 30,
+				maxSizeMb: 50,
 			});
-			ws.send(encodeMessage({ type: "AUTH", token: PRIMARY_TOKEN }));
-			await eventually(() => expect(received.some((m) => m.type === "AUTH_OK")).toBe(true));
-			const beforeTyping = lines.length;
+			const hub = await createServer({
+				tls: getTestTls(),
+				logger: false,
+				dbManager: dbs,
+				skipShellDiscovery: true,
+				authToken: PRIMARY_TOKEN,
+				authConfig: { tokenTtlDays: 90 },
+				securityLog: log.securityLog,
+				hubLogger,
+				logsDir: log.dir,
+			});
+			try {
+				const lines: string[] = [];
+				for (const level of ["fatal", "error", "warn", "info"] as const) {
+					vi.spyOn(hub.log, level).mockImplementation(((...args: unknown[]) => {
+						lines.push(`${level} ${JSON.stringify(args)}`);
+					}) as never);
+				}
+				if (detail) {
+					const on = await hub.inject({
+						method: "PUT",
+						url: "/api/logging",
+						headers: { authorization: `Bearer ${PRIMARY_TOKEN}` },
+						payload: { on: true },
+					});
+					expect(on.statusCode).toBe(200);
+				}
+				const ws = await openSocket(hub);
+				const received: ProtocolMessage[] = [];
+				ws.on("message", (data: unknown) => {
+					received.push(decodeMessage(new Uint8Array(data as Buffer)));
+				});
+				ws.send(encodeMessage({ type: "AUTH", token: PRIMARY_TOKEN }));
+				await eventually(() => expect(received.some((m) => m.type === "AUTH_OK")).toBe(true));
+				const beforeTyping = lines.length;
 
-			// One frame per key, as typed, then the whole string at once, as pasted.
-			const frames = [...typed.split(""), typed];
-			for (const text of frames) {
-				ws.send(encodeMessage({ type: "INPUT", channelId, data: new TextEncoder().encode(text) }));
+				// One frame per key, as typed, then the whole string at once, as pasted.
+				const frames = [...typed.split(""), typed];
+				for (const text of frames) {
+					ws.send(
+						encodeMessage({ type: "INPUT", channelId, data: new TextEncoder().encode(text) }),
+					);
+				}
+				// Frames on a socket are handled in order, so the PONG shows every INPUT
+				// before it went through the dispatcher.
+				ws.send(encodeMessage({ type: "PING" }));
+				await eventually(() => expect(received.some((m) => m.type === "PONG")).toBe(true));
+				ws.terminate();
+
+				expect(lines.slice(beforeTyping)).toEqual([]);
+				expect(lines.join("\n")).not.toContain(typed);
+				expect(log.text()).not.toContain(typed);
+			} finally {
+				await hub.close();
 			}
-			// Frames on a socket are handled in order, so the PONG shows every INPUT
-			// before it went through the dispatcher.
-			ws.send(encodeMessage({ type: "PING" }));
-			await eventually(() => expect(received.some((m) => m.type === "PONG")).toBe(true));
-			ws.terminate();
-
-			expect(lines.slice(beforeTyping)).toEqual([]);
-			expect(lines.join("\n")).not.toContain(typed);
-			expect(log.text()).not.toContain(typed);
-		} finally {
-			await hub.close();
-		}
-	});
+		},
+	);
 
 	// A paste is a burst of PASTE frames (#1014): the same hot path. The bytes
 	// must not reach a log at any level, even as the byte array the decoded
@@ -1154,7 +1172,7 @@ describe("a terminal's directory leaves no trace in the logs (#834)", () => {
 		const hubLogger = new HubLogger(log.dir, {
 			level: "trace",
 			format: "jsonl",
-			output: "file",
+			output: "both",
 			maxAgeDays: 30,
 			maxSizeMb: 50,
 		});
@@ -1168,6 +1186,8 @@ describe("a terminal's directory leaves no trace in the logs (#834)", () => {
 			securityLog: log.securityLog,
 			hubLogger,
 		});
+		// DEBUG goes to the hub's own output alone (#1339).
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 		const sockets: InjectedSocket[] = [];
 		const connect = async (): Promise<ProtocolMessage[]> => {
 			const ws = await openSocket(hub);
@@ -1204,10 +1224,12 @@ describe("a terminal's directory leaves no trace in the logs (#834)", () => {
 				}),
 			);
 
-			const text = `${serverLog.text()}\n${log.text()}`;
+			const printed = stderr.mock.calls.map(([line]) => String(line)).join("");
+			const text = `${serverLog.text()}\n${log.text()}\n${printed}`;
 			expect(text).toContain("CWD_CHANGE");
 			expect(text).not.toContain(dir);
 		} finally {
+			stderr.mockRestore();
 			for (const ws of sockets) ws.terminate();
 			await hub.close();
 			agentCwd.dir = null;

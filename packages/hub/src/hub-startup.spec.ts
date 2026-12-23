@@ -1,9 +1,18 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
+import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createToken,
@@ -16,9 +25,11 @@ import { buildDaemonSpawnPlan, DAEMON_LOG_ENV } from "./daemon-launch.js";
 import { STARTUP_UNWIND_TIMEOUT_MS, startHub } from "./hub-startup.js";
 import { SecurityLog } from "./logging/security-log.js";
 import { usePlatformDirs } from "./platform-dirs.fixture.js";
+import { createServer } from "./server.fixture.js";
 import { openTestDatabases } from "./storage/db.js";
 import { Database } from "./storage/sqlite.js";
 import { makeTempDir, removeTempDir } from "./temp-dir.fixture.js";
+import { getTestTls } from "./test-tls.fixture.js";
 
 const TEST_TLS_IDENTITY = {
 	tls: { cert: "certificate", key: "key" },
@@ -812,6 +823,130 @@ describe("startHub records its security events whichever entry point started it"
 		const { createServer } = await start({});
 
 		expect(createServer.mock.calls[0]?.[0].securityLog).toBeInstanceOf(SecurityLog);
+	});
+});
+
+describe("a shipped hub records detail (#1339)", () => {
+	const read = (dir: string, name: RegExp): Record<string, unknown>[] =>
+		existsSync(dir)
+			? readdirSync(dir)
+					.filter((file) => name.test(file))
+					.flatMap((file) => readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean))
+					.map((line) => JSON.parse(line) as Record<string, unknown>)
+			: [];
+
+	const TOKEN = "a".repeat(64);
+	async function run(
+		config: string,
+		options: { logging?: boolean },
+		act: (server: FastifyInstance) => Promise<unknown> = async () => {},
+	) {
+		const dbs = openTestDatabases();
+		const stateDir = makeTempDir("lasterm-shipped-");
+		writeFileSync(join(stateDir, "config.toml"), config);
+		let server: FastifyInstance | undefined;
+		const printed: string[] = [];
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation((text) => {
+			printed.push(String(text));
+			return true;
+		});
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await startHub(
+				{ port: 4100, ...options },
+				{
+					getStateDir: () => stateDir,
+					getConfigDir: () => stateDir,
+					acquireHubLock: () => null as never,
+					initAuth: () => TOKEN,
+					createOwnerToken: () => "owner-token",
+					resolveHubTlsIdentity: () => TEST_TLS_IDENTITY,
+					openDatabases: () => dbs,
+					createServer: async (given) => {
+						const { hubLogger } = given;
+						hubLogger?.log("warn", "a warning");
+						hubLogger?.log("debug", "a debug line");
+						server = await createServer({
+							...given,
+							tls: getTestTls(),
+							logger: false,
+							skipShellDiscovery: true,
+						});
+						return server as never;
+					},
+					startServer: async () => "https://127.0.0.1:4100",
+					addStartupCorsOrigins: () => 4100,
+					persistRuntime: () => undefined,
+					deleteRuntime: () => false,
+				},
+			);
+			try {
+				await act(server as FastifyInstance);
+			} finally {
+				await server?.close();
+			}
+			const logs = join(stateDir, "logs");
+			return {
+				usual: read(logs, /^hub\.jsonl$/).map(({ lvl, msg }) => `${lvl} ${msg}`),
+				detail: read(logs, /^hub-detail\./).map(({ msg }) => msg),
+				printed: printed.join(""),
+			};
+		} finally {
+			stderr.mockRestore();
+			error.mockRestore();
+			dbs.close();
+			await removeTempDir(stateDir);
+		}
+	}
+	const level = (name: string, more = "") => `[logging]\nlevel = "${name}"\n${more}`;
+
+	it("started as the desktop starts it: its detail in its files, security events alone in hub.jsonl", async () => {
+		const { usual, detail } = await run(level("trace"), {});
+		expect(detail).toEqual(["detailed logging on"]);
+		expect(usual).toEqual(["info security: hub start"]);
+	});
+
+	it("turned on by its switch: the same", async () => {
+		const { usual, detail } = await run(level("info"), {}, async (server) => {
+			const answer = await server.inject({
+				method: "PUT",
+				url: "/api/logging",
+				headers: { authorization: `Bearer ${TOKEN}` },
+				payload: { on: true },
+			});
+			expect(answer.statusCode).toBe(200);
+		});
+		expect(detail).toEqual(["detailed logging on"]);
+		expect(usual).toContain("info security: hub start");
+		expect(usual.filter((line) => !line.startsWith("info security: "))).toEqual([]);
+	});
+
+	it("with its security events on stderr when `output` says so", async () => {
+		const { usual, detail, printed } = await run(level("trace", 'output = "stderr"\n'), {});
+		expect(detail).toEqual(["detailed logging on"]);
+		expect(usual).toEqual([]);
+		expect(printed).toContain("security: hub start");
+	});
+
+	it.each([
+		["info", ["warn a warning", "info security: hub start", "info hub started"], []],
+		["warn", ["warn a warning", "info security: hub start"], []],
+		[
+			"debug",
+			["warn a warning", "info security: hub start", "info hub started"],
+			["detailed logging on"],
+		],
+	] as const)("started by main.ts at %s", async (name, expected, detail) => {
+		const ran = await run(level(name), { logging: true });
+		const watched = ["warn a warning", "info security: hub start", "info hub started"];
+		expect(ran.usual.filter((line) => watched.includes(line)).sort()).toEqual([...expected].sort());
+		expect(ran.usual.filter((line) => line.startsWith("debug"))).toEqual([]);
+		expect(ran.detail).toEqual(detail);
+	});
+
+	it("keeps DEBUG lines on stderr for main.ts", async () => {
+		const { printed } = await run(level("debug", 'output = "stderr"\n'), { logging: true });
+		expect(printed).toContain("a debug line");
 	});
 });
 

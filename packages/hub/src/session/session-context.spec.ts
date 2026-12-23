@@ -39,9 +39,24 @@ describe("agentLaunchConfig", () => {
 		});
 	});
 
+	it.each([
+		["trace", "info"],
+		["debug", "info"],
+		["info", "info"],
+		["warn", "warn"],
+		["error", "error"],
+	] as const)("with the hub at %s, launches it at %s (#1339)", (logLevel, launched) => {
+		const agentConfig = { ...startup, logLevel };
+		expect(agentLaunchConfig({ agentConfig, configResolver: null }).logLevel).toBe(launched);
+	});
+
 	it("keeps the startup configuration without a resolver, or with one that has none", () => {
-		expect(agentLaunchConfig({ agentConfig: startup, configResolver: null })).toBe(startup);
+		expect(agentLaunchConfig({ agentConfig: startup, configResolver: null })).toStrictEqual(
+			startup,
+		);
 		const partial = { sshConfig: { remoteDaemon: true } } as unknown as ConfigResolver;
-		expect(agentLaunchConfig({ agentConfig: startup, configResolver: partial })).toBe(startup);
+		expect(agentLaunchConfig({ agentConfig: startup, configResolver: partial })).toStrictEqual(
+			startup,
+		);
 	});
 });

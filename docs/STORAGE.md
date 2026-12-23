@@ -408,6 +408,14 @@ foreign keys cascade both tables on deletion. A schema trigger disables saved
 rules if their host becomes Local, including when a hub from before #1265
 performs the edit. Listener state, streams, and test results live in memory.
 
+### 3.11 Detailed logging (#1339)
+
+`log_detail_machines` holds, for each machine that was ever switched, `local` or a remote host's id:
+`ends_at`, when its detailed logging ends; `ended_at`, when it last ended by itself; and `excepted`, 1
+when it stays off although `config.toml` asks for detail (SPEC.md § 6.2). Times are milliseconds since
+1970. A machine without a row is off. Two triggers delete the row of a host that is deleted, or that
+becomes a local one, whichever hub does it.
+
 ## 4. Schema — spool.db
 
 ### 4.1 chunks
@@ -807,6 +815,7 @@ them. `spool.db` was not squashed: it still has its one migration.
 | `029-proxy-jump-user-port.sql` | Adds `hosts.ssh_proxy_user` and `hosts.ssh_proxy_port`, NULL for every host already stored (#1047): the user and port a jump linked to a saved host (`ssh_proxy_host_id`) is reached with when its `ProxyJump` wrote its own, over the saved host's. NULL follows the saved host. A hub before #1047 ignores the columns. |
 | `030-channel-end-id.sql` | Adds `channels.end_id`, NULL for every channel already stored (#932): the ULID the hub gives each end of a terminal, sent with CHANNEL_STATE `dead` and CHANNEL_DEAD so a window can tell an end it showed from a newer one. An end recorded before it has none. A hub before #932 reads the channels table with SELECT * and maps named fields, so it ignores the column, and leaves an earlier end's id in a row it restarts and ends. |
 | `031-ssh-port-rules.sql` | Adds empty tables for saved local forwarding rules and authorized host routes (#1265). Existing hosts and sessions remain intact. Older hubs can still delete a host, and its rules and route authority are deleted by the schema. |
+| `034-log-detail.sql` | Adds `log_detail_machines` (§ 3.11), empty, and the two triggers that delete a host's row (#1339). A hub before #1339, run again on the database, never reads the table; the triggers still delete the row of a host it deletes or converts. |
 
 ## 10. Backup & Restore
 
@@ -890,6 +899,7 @@ nothing. What goes into a log, and what never does, is in CLAUDE.md (Logging) an
 | `logs/agent-daemon.YYYY-MM-DD.jsonl` | An agent daemon, one file per UTC day it logs something | The `[logging] agent_files_kept` most recent files are kept (7 by default, `0` keeps all); older ones are deleted (below) |
 | `logs/agent-detail.<UTC time>.<pid>.<number>.jsonl` | An agent, daemon or stdio, while a hub asks it for detailed logging | 48,000,000 bytes over all the agents that write in the folder; the oldest finished file goes first (§ 12.2) |
 | `logs/agent-detail.lock` | Nothing: agents take turns through it to make room (§ 12.2) | Empty |
+| `logs/hub-detail.<UTC time>.<pid>.<number>.jsonl` | The hub, while detailed logging is on for a machine | 48,000,000 bytes, apart from the agents'; the oldest finished file goes first (§ 12.3) |
 | `agent-daemon.log` | What an agent daemon printed outside its log: a refused start, a panic, `systemd-run`'s complaint on a remote host | Not bounded. Every launch appends to it |
 
 On a remote host the agent daemon's files are under that host's state directory
@@ -943,3 +953,25 @@ codes, and the steps of a connection. SECURITY.md § 7.2 says what never is.
   the file.
 - When there is no room, or a file cannot be written, the new lines are lost, and the usual log says
   so once: a terminal never waits for them.
+
+### 12.3 The hub's detailed logging (#1339)
+
+For each machine it is turned on for (SPEC.md § 6.2), the hub writes what it does to
+`logs/hub-detail.20261223T041120000Z.4711.1.jsonl`, whichever entry point started it and whatever
+`[logging] output` says. Each line is `{ ts, lvl, msg, … }`; the last line of a file can be cut short,
+when the hub died or the disk failed while it was written.
+
+- **Whose line.** One about a remote host carries its id in `hostId`; one without it is about this
+  computer. A line is written only while its machine is on.
+- **What is in them.** The messages both ways between the hub and an agent, by type, as in § 12.2:
+  listed, counted, or, for typing, told once per 10 seconds. A count holds what the hub read, or gave
+  to the connection, its own queue included. Then the steps of each connection, numbered in
+  `connection`: `started`, `ssh_ready`, `agent_deployed`, `agent_started`, `hello`, `adopted`,
+  `closed`, and `failed` with a `category`; a password or a key refused and asked for again is a
+  `failed`, then another `started` if the host is tried again. Then what else the hub says at INFO, WARN and ERROR about a
+  host, its terminals and their recordings: the message, and the terminal's id alone.
+- **Their room.** 48,000,000 bytes in the folder, apart from the agents' files: 1,000,000 bytes a file,
+  the oldest going first, and only regular files with exactly such a name. One hub at a time writes
+  there, the one that holds the state directory's lock.
+- **Never in the way.** Lines wait for the disk in a bounded queue. What cannot be written is lost,
+  and the hub says so once, at ERROR, on its own output.

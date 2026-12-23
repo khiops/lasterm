@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger, FastifyRequest } from "fastify";
-import { judgeCredential, touchTokenBestEffort } from "./auth.js";
+import { hashToken, judgeCredential, touchTokenBestEffort } from "./auth.js";
 import type { SecurityLog } from "./logging/security-log.js";
 import type { Database } from "./storage/sqlite.js";
 
@@ -36,6 +36,12 @@ export interface RestBearerOptions {
 	readonly log: FastifyBaseLogger;
 	/** The security log; a bare Fastify instance in a spec has none. */
 	readonly security: SecurityLog | null;
+}
+
+/** The hash of the token `request` was accepted with, or null when it carried none. */
+export function bearerHashOf(request: FastifyRequest): string | null {
+	const [scheme, token] = request.headers.authorization?.split(" ") ?? [];
+	return scheme === "Bearer" && token ? hashToken(token) : null;
 }
 
 /**

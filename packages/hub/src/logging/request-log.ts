@@ -74,19 +74,20 @@ function serializeError(error: unknown): unknown {
 	return serialized;
 }
 
-/** An asset token as it appears in any URL, whoever composed the line. */
-const ASSET_TOKEN_VALUE_RE = new RegExp(`(${ASSET_TOKEN_QUERY_PARAM}=)[^&\\s"'\\\\#]+`, "g");
+/** An asset token or a download ticket as it appears in any URL, whoever composed the line. */
+const SECRET_VALUE_RE = new RegExp(`((?:${ASSET_TOKEN_QUERY_PARAM}|ticket)=)[^&\\s"'\\\\#]+`, "g");
 
 /**
  * The last pass over each line before it is written. The serializers above
  * cover a URL logged as a request, but Fastify also composes messages around
  * the raw URL itself — a reply sent twice names the URL it was sent on, in the
  * message and in the error — and those are strings no serializer sees. This
- * pass is what makes the asset token absent from every line, whoever wrote it.
+ * pass is what makes the asset token, and a download's ticket (#840, #1339),
+ * absent from every line, whoever wrote it.
  */
 export function withholdSecretsFromLine(line: string): string {
-	return line.includes(`${ASSET_TOKEN_QUERY_PARAM}=`)
-		? line.replace(ASSET_TOKEN_VALUE_RE, `$1${REDACTED}`)
+	return line.includes(`${ASSET_TOKEN_QUERY_PARAM}=`) || line.includes("ticket=")
+		? line.replace(SECRET_VALUE_RE, `$1${REDACTED}`)
 		: line;
 }
 

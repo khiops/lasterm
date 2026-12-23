@@ -54,6 +54,11 @@ const ARTIFACTS = [
 			"crates/lasterm-tls-identity/src/bin/lasterm-tls-test-material.rs",
 		],
 	},
+	{
+		name: "agent",
+		file: `lasterm-agent${executable}`,
+		sources: ["crates/lasterm-agent/src/main.rs"],
+	},
 ];
 
 const tempDirs: string[] = [];

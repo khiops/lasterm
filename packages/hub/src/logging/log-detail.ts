@@ -470,7 +470,7 @@ function takesLogDetail(agent: DetailAgent): boolean {
 }
 
 /** A folder an agent gave, unless it is nothing a page should show as one. */
-function logsDirOf(given: unknown): string | null {
+export function logsDirOf(given: unknown): string | null {
 	if (typeof given !== "string" || given === "" || given.length > LOGS_DIR_CHARS) return null;
 	return /\p{Cc}/u.test(given) ? null : given;
 }

@@ -10,6 +10,7 @@ mod detail_files;
 mod elevation;
 mod environment;
 mod expand;
+mod export_logs;
 mod files;
 mod flow;
 mod framing;
@@ -82,6 +83,18 @@ struct Cli {
     /// for a daemon that is still starting. 0 tries once.
     #[arg(long, value_name = "MS", default_value_t = 0, requires = "attach")]
     wait: u64,
+
+    /// Write this agent's log files to standard output and exit: how a hub
+    /// downloads them (#1339). Connects to nothing, and writes no file and no
+    /// log line. The form of the output is in docs/PROTOCOL.md; only its `end`
+    /// says that everything was given.
+    #[arg(long, conflicts_with_all = ["daemon", "stdio", "stop", "attach"])]
+    export_logs: bool,
+
+    /// The folder `--export-logs` reads, else this agent's own logs folder on
+    /// its `--channel`.
+    #[arg(long, value_name = "FOLDER", requires = "export_logs")]
+    logs_dir: Option<std::path::PathBuf>,
 
     /// Agent tracing level from the shared [logging] contract
     #[arg(long = "log-level", value_enum, default_value = "info")]
@@ -284,6 +297,12 @@ async fn run(stripped: Vec<&'static str>) -> std::io::Result<()> {
         )
         .await;
         std::process::exit(status);
+    }
+
+    // Nor does the export: its output is for a hub, and the logs folder it
+    // reads stays as it is (#1339).
+    if cli.export_logs {
+        std::process::exit(export_logs::run(cli.logs_dir));
     }
 
     // Like the relay, the launcher logs nothing: its stderr carries the

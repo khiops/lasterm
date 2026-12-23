@@ -18,6 +18,7 @@ import {
 	type ProtocolMessage,
 } from "@lasterm/shared";
 import ssh2, { Client, type ClientChannel, type ConnectConfig, type SyncHostVerifier } from "ssh2";
+import { logsDirOf } from "../logging/log-detail.js";
 import { fingerprintOf } from "../ssh/fingerprint.js";
 import { findHostKeyRevocation } from "../ssh/known-hosts.js";
 import { identityAgentIsNone } from "../ssh/ssh-config-parser.js";
@@ -35,6 +36,7 @@ import {
 	probeSftp,
 	type RelayAgent,
 	type SftpSupport,
+	selectRemoteAgentPath,
 	stageRecoveryAgent,
 	stageTrustedRelay,
 	type TrustedRelayReference,
@@ -61,6 +63,7 @@ import {
 	DaemonUnreachable,
 	describeRemoteDaemonPlacement,
 	InstalledRelayMismatch,
+	logExportCommand,
 	NoRunningDaemon,
 	NothingListens,
 	openRelay,
@@ -1675,6 +1678,49 @@ export class SshAgent extends AgentConnection {
 		const { sshExec } = await import("./ssh-exec.js");
 		const { stdout, exitCode } = await sshExec(client, command);
 		return { stdout, exitCode };
+	}
+
+	/**
+	 * How to run the agent installed on this host for its logs, over this
+	 * connection (#1339): the program at the path it deployed to, checked or
+	 * started its agent from, whatever is there now; on a connection that
+	 * deploys nothing for want of settings, the one of the PATH, as it is
+	 * started; else the installed one, if its hash is `keptSha256`, the one this
+	 * hub keeps for the host. Null when there is none. Nothing is downloaded,
+	 * installed or asked.
+	 *
+	 * It reads the folder the agent reached named, or that of its channel.
+	 */
+	async logExportCommand(client: Client, keptSha256: string | null): Promise<string | null> {
+		const os = this.remoteOs ?? this.host.os;
+		const folder = logsDirOf(this.helloMessage?.logsDir);
+		// An agent on stdio is started without a channel.
+		const channel = this.reachedThrough === "stdio" ? "release" : this.remoteDaemonChannel;
+		const program =
+			this.remoteAgentPath ??
+			(this.deployOptions === undefined
+				? "lasterm-agent"
+				: await this.vouchedAgent(client, os, keptSha256));
+		return program === null ? null : logExportCommand(program, os, channel, folder);
+	}
+
+	/** The agent on the host whose hash this hub knows, where this connection deployed none. */
+	private async vouchedAgent(
+		client: Client,
+		knownOs: HostOs | null,
+		keptSha256: string | null,
+	): Promise<string | null> {
+		const os = knownOs ?? (await detectRemoteOsArch(client))?.os ?? null;
+		if (os === null) return null;
+		const { paths, binarySha256 } = this.daemonSelection ?? {};
+		if (os === "linux" && paths && binarySha256) {
+			const path = `${paths.dir}/lasterm-agent`;
+			if ((await getRemoteSha256(client, path, os)) === binarySha256) return path;
+		}
+		if (keptSha256 === null) return null;
+		const { existing } = await selectRemoteAgentPath(client, os);
+		if (existing === null) return null;
+		return (await getRemoteSha256(client, existing, os)) === keptSha256 ? existing : null;
 	}
 
 	async verifiedDaemonControlBinary(): Promise<string | null> {

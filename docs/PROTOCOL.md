@@ -3155,6 +3155,77 @@ text: show it as text.
 |--------|------|------|--------------|
 | GET | `/api/logs/hub` | ● | `{ entries, total }` from `hub.jsonl`, in file order. Query: `level` (minimum), `from_t` and `to_t` (ISO 8601), `search` (in `msg`, any case), `limit`, `offset` (see Pagination) |
 | GET | `/api/logs/channels/:channelId` | ● | `{ entries, total }` for one channel, with the same query; `from_t` and `to_t` are milliseconds since the channel opened. An id that is not 26 alphanumerics answers 400 `INVALID_CHANNEL_ID`. No hub writes a channel's log (SPEC.md § 7), so the list is always empty |
+| GET | `/api/logs/machines/:machineId/content` | ● or ticket | The logs of a machine as one ZIP (below). `machineId` is `local`, the hub's own computer, or the id of a remote host. No `HEAD` |
+| POST | `/api/logs/machines/:machineId/ticket` | ● | → `{ ticket, expires_in: 60, name }`: what lets a browser's ordinary download reach the route above, and the name the archive has now. Refused as the download would be |
+
+#### The logs of a machine (#1339)
+
+One `.zip` for any authenticated client, whether detailed logging is on or not. Nothing of it is
+written on the hub, and nothing is changed on the machine.
+
+**What is in it.** For `local`, every log file of the hub's computer: the agent's, `hub.jsonl.old`,
+`hub.jsonl` and the hub's detailed files. For a remote host, the agent's files as the program
+installed on that host gives them (below), then the hub's detailed files, each reduced to the lines
+whose `hostId` is that host, and left out when it has none. STORAGE.md § 12 lists the files. Each is
+read from its first byte to its last line end within the size it had when it was opened: logging goes
+on meanwhile, and what is logged later is in the next archive. A file with no whole line is left out.
+Only regular files are read, never through a link.
+
+**The answer.** 200, `Content-Type: application/zip`, `Content-Disposition: attachment` with the name
+`lasterm-logs-<label>-<YYYY-MM-DD>.zip` (`this-computer` for `local`; the hub's date; what a file name
+cannot hold replaced by `_`), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and no
+`Content-Length`: it is chunked. **A download that could not give everything never ends normally**:
+the connection closes before the last chunk, and the archive has no directory. So does one past what
+a ZIP without ZIP64 holds: 4 GiB, or 65,535 files.
+
+**Tickets** are those of "Downloads" above, with these differences: one is for one machine's logs; a
+token's log tickets are counted apart from its file tickets, 32 of each; and the token that asked is
+judged again when the ticket is used, so that a revoked or expired one answers 401 `TICKET_INVALID`,
+and one the hub cannot check now 503 `AUTH_UNAVAILABLE`.
+
+**Errors**, before the first byte, answer `{ error: { code, message } }`:
+
+| Status | Code | Meaning |
+|--------|------|---------|
+| 404 | `HOST_NOT_FOUND` | Not `local`, nor a remote host of this hub |
+| 409 | `HOST_NOT_CONNECTED` | The host is not connected, or its connection was lost before it gave a file |
+| 409 | `AGENT_TOO_OLD` | The program installed on the host does not know `--export-logs` |
+| 404 | `NO_LOGS` | No file has a whole line to give |
+| 502 | `LOGS_UNREADABLE` | A folder or a file could not be read, or the program did not run, did not answer in time, or gave something else |
+
+**Over SSH.** Each download, and each ticket while it is made, runs the installed program once on the
+host's own connection, in a session channel of its own. The program has 30 s to answer, on top of the
+time the account's shell takes to start, then may stay silent 60 s while the hub waits for it. A
+client that reads slowly holds the program back; one that leaves ends it. An open download counts as
+one of "Downloads" above does: a gesture that would close the host's connection is refused, naming
+"1 download", until it is told to stop it.
+
+#### The export of an agent's logs (#1339)
+
+`lasterm-agent --export-logs [--logs-dir=<folder>] [--channel release|dev]` writes this agent's log
+files on its standard output. It connects to nothing, and creates, changes and logs nothing. The hub
+passes the folder the agent it is connected to named in its HELLO, if it named one.
+
+**The format is a contract between versions**: several hubs may use the program installed on a host. A
+form this one could not be read as needs another option. After whatever the account's shell printed
+(the hub looks within the first 64 KiB), the output is:
+
+```
+\0lasterm-export-logs 1\n         the start mark; \0 is one NUL byte
+file <name>\n                     a file, given only when it holds a whole line
+data <n>\n<n bytes>               its next bytes, n from 1 to 65536; as many times as needed
+…                                 the other files: agent-daemon.*, then agent-detail.*, by name
+end\n                             everything was given
+```
+
+- A line is ASCII. A name is exactly `agent-daemon.YYYY-MM-DD.jsonl` or
+  `agent-detail.<UTC time>.<pid>.<number>.jsonl`, and comes once; the hub refuses any other.
+- The bytes of a file end with a line end; the hub takes no other.
+- `failed\n` in the place of a record says that a file or the folder could not be read; the program
+  then says why on its standard error and exits 1. An output with neither `end` nor `failed` was cut.
+- A folder that does not exist gives the start mark and `end`.
+- A program that does not know the option prints nothing on its standard output, and
+  `error: unexpected argument '--export-logs' found` on its standard error: `AGENT_TOO_OLD`.
 
 #### Static Assets (served by @fastify/static)
 

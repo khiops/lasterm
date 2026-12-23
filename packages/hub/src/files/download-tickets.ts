@@ -5,24 +5,31 @@ import { tokensEqual } from "../auth.js";
  * Download tickets (#840): what lets a browser's ordinary download, an `<a>`
  * that carries no header, reach a download route. A ticket is made for one
  * token's request through the bearer, for one host and one normalised path (or
- * one archive manifest), used once, within `TICKET_TTL_MS`, and only on the
- * route of its kind. Kept in memory: a restart forgets them.
+ * one archive manifest, or one machine's logs), used once, within
+ * `TICKET_TTL_MS`, and only on the route of its kind. Kept in memory: a restart
+ * forgets them.
  */
 
 /** How long a ticket stays usable. */
 export const TICKET_TTL_MS = 60_000;
 
-/** How many tickets one token may hold; a new one drops the oldest. */
+/** How many tickets one token may hold, those of logs counted apart; a new one drops the oldest. */
 export const TICKETS_PER_TOKEN = 32;
 
-export type TicketKind = "file" | "archive";
+export type TicketKind = "file" | "archive" | "logs";
 
 /** What a ticket opens. */
 export interface TicketGrant<T = unknown> {
 	readonly kind: TicketKind;
+	/** The host, or for `logs` the machine: `local`, or a remote host's id. */
 	readonly hostId: string;
-	/** The normalised path of a file ticket, or an archive ticket's manifest. */
+	/** The normalised path of a file ticket, or an archive ticket's manifest; null for logs. */
 	readonly payload: T;
+	/**
+	 * The hash of the token that asked, for a ticket whose token is judged again
+	 * when it is used; null where the hub checks none.
+	 */
+	readonly tokenHash?: string | null;
 }
 
 interface Held extends TicketGrant {
@@ -39,7 +46,9 @@ export class DownloadTickets {
 	issue(tokenId: string, grant: TicketGrant): { ticket: string; expiresIn: number } {
 		this.sweep();
 		const ticket = randomBytes(32).toString("base64url");
-		const mine = this.held.filter((held) => held.tokenId === tokenId);
+		const mine = this.held.filter(
+			(held) => held.tokenId === tokenId && (held.kind === "logs") === (grant.kind === "logs"),
+		);
 		if (mine.length >= TICKETS_PER_TOKEN) {
 			const oldest = mine[0];
 			if (oldest !== undefined) this.held.splice(this.held.indexOf(oldest), 1);
@@ -59,7 +68,8 @@ export class DownloadTickets {
 		const held = this.held[index] as Held;
 		if (held.kind !== kind || held.hostId !== hostId) return null;
 		this.held.splice(index, 1);
-		return { kind: held.kind, hostId: held.hostId, payload: held.payload };
+		const { kind: ofKind, payload, tokenHash } = held;
+		return { kind: ofKind, hostId, payload, ...(tokenHash !== undefined && { tokenHash }) };
 	}
 
 	private sweep(): void {

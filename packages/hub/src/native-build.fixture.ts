@@ -42,14 +42,14 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 /** The one build whose artifacts the hub specs accept. */
 export const NATIVE_BUILD_SCRIPT = "pnpm build:test-tls-material";
 /**
- * Every workspace crate the artifacts are built from: the two packages and
+ * Every workspace crate the artifacts are built from: the packages and
  * their path dependencies. Cargo rebuilds only a crate it finds stale, so one
  * left out of a clean can keep another checkout's build.
  *
  * The dependencies come first, and cargo cleans in this order. On Windows a
  * clean fails on an addon a running process has loaded, and stops there after
  * removing the dep-info files; with the dependencies already gone, whatever
- * builds next still recompiles all four (seen 2026-09-24). The other order left
+ * builds next still recompiles them all (seen 2026-09-24). The other order left
  * another checkout's dependencies for the next build to link.
  */
 export const NATIVE_CRATES = [
@@ -57,6 +57,7 @@ export const NATIVE_CRATES = [
 	"lasterm-process-lock",
 	"lasterm-tls-identity",
 	"lasterm-hub-lock",
+	"lasterm-agent",
 ];
 /** Cargo's arguments to build the artifacts. */
 export const NATIVE_BUILD_ARGS = [
@@ -66,6 +67,8 @@ export const NATIVE_BUILD_ARGS = [
 	"lasterm-hub-lock",
 	"-p",
 	"lasterm-tls-identity",
+	"-p",
+	"lasterm-agent",
 	"--features",
 	"lasterm-tls-identity/test-tls-material",
 ];
@@ -125,6 +128,7 @@ export function nativeArtifacts(release: string): NativeArtifact[] {
 			artifact: join(release, `lasterm-tls-test-material${executable}`),
 			crate: "lasterm-tls-identity",
 		},
+		{ artifact: join(release, `lasterm-agent${executable}`), crate: "lasterm-agent" },
 	];
 }
 

@@ -40,7 +40,7 @@ vi.mock("../utils/asset-holder.js", async (importOriginal) => ({
 }));
 
 import { type App, type Component, createApp, h, nextTick, ref } from "vue";
-import type { ChannelRow } from "../App.doubles.fixture.js";
+import { type ChannelRow, json, startHub } from "../App.doubles.fixture.js";
 import {
 	click,
 	focusPane,
@@ -70,6 +70,9 @@ import { setAssetTokenForTests } from "../utils/hub-url.js";
 import AgentBinaryVerify from "./AgentBinaryVerify.vue";
 import AgentDeployFailed from "./AgentDeployFailed.vue";
 import AppButton from "./AppButton.vue";
+import AppMenu from "./AppMenu.vue";
+import AppMenuItem from "./AppMenuItem.vue";
+import AppSubmenu from "./AppSubmenu.vue";
 import BatchImportModal from "./BatchImportModal.vue";
 import ChannelItem from "./ChannelItem.vue";
 import ChannelSidebar from "./ChannelSidebar.vue";
@@ -97,8 +100,10 @@ import HostModal from "./HostModal.vue";
 import HostRail from "./HostRail.vue";
 import HubExitedModal from "./HubExitedModal.vue";
 import PairingCodeGenerator from "./PairingCodeGenerator.vue";
+import PairingScreen from "./PairingScreen.vue";
 import SearchOverlay from "./SearchOverlay.vue";
 import WallpaperCategory from "./settings/categories/WallpaperCategory.vue";
+import SettingControl from "./settings/SettingControl.vue";
 import TabBar from "./TabBar.vue";
 import TitleBar from "./TitleBar.vue";
 import UnreadLinesBar from "./UnreadLinesBar.vue";
@@ -529,15 +534,6 @@ describe("filled controls' contrast (#1173)", () => {
 				updatedAt: "2026-11-23T00:00:00.000Z",
 			};
 
-			mount(ConfirmDialog, {
-				visible: true,
-				title: "Delete",
-				message: "Delete this item",
-				confirmLabel: "Delete",
-			});
-			await apply();
-			await expectFilledButton(".confirm-actions .btn-danger", "ConfirmDialog danger", "Delete");
-
 			mount(CloseModal, { visible: true, busy: false });
 			await apply();
 			await expectFilledButton(
@@ -943,6 +939,14 @@ async function expectDrawnMark([x, y]: [number, number], ground: Rgb, what: stri
 	expect(best, `${what}, on screen: ${best.toFixed(2)}`).toBeGreaterThanOrEqual(MARK);
 }
 
+/** A bottom edge that is drawn, and seen on `ground`. */
+function expectEdge(el: Element, ground: Rgb, what: string): void {
+	const style = getComputedStyle(el);
+	expect(style.borderBottomStyle, what).toBe("solid");
+	expect(Number.parseFloat(style.borderBottomWidth), what).toBeGreaterThanOrEqual(1);
+	expectMark(style.borderBottomColor, ground, what);
+}
+
 /** A held space bar, which presses the button with the keyboard. */
 const KEY_SPACE = (type: "keyDown" | "keyUp") => ({
 	type,
@@ -1072,6 +1076,303 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			(kind) => getComputedStyle(one(`.app-button--${kind}:not(.off)`)).color,
 		);
 		if (isBundled) expect(danger).not.toBe(ordinary);
+	});
+
+	const SURFACES = ["surface-ground", "surface-card", "surface-float"] as const;
+
+	/** Every control of base.css on one surface. */
+	const controls = (surface: string) =>
+		h("div", { class: `${surface} sample`, style: "background: var(--s-ground); padding: 8px" }, [
+			...["text-soft", "text-error", "text-warning", "text-success"].map((c) =>
+				h("p", { class: c }, c),
+			),
+			h("input", { class: "app-field filled", value: "typed" }),
+			h("input", { class: "app-field empty", placeholder: "nothing yet" }),
+			h("input", { class: "app-field wrong", value: "wrong", "aria-invalid": "true" }),
+			h("textarea", { class: "app-field", value: "long" }),
+			h("select", { class: "app-field" }, [h("option", "one"), h("option", "two")]),
+			h("input", { class: "app-field off", value: "typed", disabled: true }),
+			h("input", { class: "app-field off empty", placeholder: "nothing yet", disabled: true }),
+			...[false, true].map((checked) =>
+				h("label", { class: `app-switch ${checked ? "on" : "not-on"}` }, [
+					h("input", { type: "checkbox", role: "switch", checked, "aria-label": "switch" }),
+					h("span", { class: "app-switch__track" }),
+				]),
+			),
+			h("label", { class: "app-check" }, [h("input", { type: "checkbox" }), "check"]),
+			h("label", { class: "app-check off" }, [
+				h("input", { type: "checkbox", disabled: true }),
+				"check",
+			]),
+			h("div", { class: "app-segments", role: "radiogroup", "aria-label": "segments" }, [
+				h("label", { class: "lit" }, [
+					h("input", { type: "radio", name: surface, checked: true }),
+					"lit",
+				]),
+				h("label", { class: "unlit" }, [h("input", { type: "radio", name: surface }), "unlit"]),
+				h("label", { class: "off" }, [
+					h("input", { type: "radio", name: surface, disabled: true }),
+					"off",
+				]),
+			]),
+		]);
+
+	const expectText = (el: Element, what: string, min = TEXT_CONTRAST_AA, pseudo?: string) => {
+		const ratio = textContrast(el, pseudo);
+		expect(ratio, `${what}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(min);
+	};
+
+	it.each(SURFACES)("reads every control on %s in every state, and its marks", async (surface) => {
+		mount(() => controls(surface));
+		await showTheme();
+		const sample = one(".sample");
+		const ground = drawnGround(sample);
+		for (const el of sample.querySelectorAll("input:enabled, select, textarea")) {
+			if (el.matches(".unlit input")) continue; // The arrows reach it, Tab does not.
+			await userEvent.tab();
+			expect(document.activeElement, "the control with the keyboard").toBe(el);
+			const ringed = el.matches(".app-switch input")
+				? (el.nextElementSibling as Element)
+				: el.matches(".app-segments input")
+					? (el.parentElement as Element)
+					: el;
+			for (const hovered of [false, true]) {
+				if (hovered) await userEvent.hover(ringed, { force: true });
+				const ring = getComputedStyle(ringed);
+				const what = `${ringed.className}, its ring, hovered ${hovered}`;
+				expect([ring.outlineStyle, ring.outlineWidth], what).toEqual(["solid", "2px"]);
+				expectMark(ring.outlineColor, ground, what);
+			}
+			await userEvent.unhover(document.body);
+		}
+
+		for (const el of sample.querySelectorAll("p")) expectText(el, el.className);
+
+		for (const el of sample.querySelectorAll(".app-field:not(.off)")) {
+			await inEachState(el, (state) => {
+				const what = `${el.className} ${state}`;
+				expectText(el, what);
+				if (el.matches(".empty"))
+					expectText(el, `${what}, placeholder`, undefined, "::placeholder");
+				expectEdge(el, ground, `${what}, its edge`);
+				if (el.matches(".wrong"))
+					expectMark(getComputedStyle(el).borderTopColor, ground, `${what}, its error edge`);
+			});
+		}
+		for (const el of sample.querySelectorAll("label:not(.off):not(.app-switch)")) {
+			const grounds: Record<string, string> = {};
+			await inEachState(el, (state) => {
+				expectText(el, `${el.className} ${state}`);
+				grounds[state] = getComputedStyle(el).backgroundColor;
+			});
+			// Chosen and hovered, a segment has the strongest ground: pressed adds nothing.
+			if (el.matches(".lit")) {
+				expect(grounds.hovered).toBe(grounds.pressed);
+				const strongest = document.createElement("i");
+				strongest.style.background = "var(--s-pressed)";
+				el.parentElement?.append(strongest);
+				expect(grounds.hovered).toBe(getComputedStyle(strongest).backgroundColor);
+				strongest.remove();
+				if (isBundled) expect(grounds.hovered).not.toBe(grounds["at rest"]);
+			}
+		}
+		for (const el of sample.querySelectorAll(".app-field.off, label.off"))
+			expectText(
+				el,
+				`${el.className}, off`,
+				GRAPHIC_CONTRAST,
+				el.matches(".empty") ? "::placeholder" : undefined,
+			);
+
+		for (const el of sample.querySelectorAll(".app-field.off"))
+			expectEdge(el, ground, `${el.className}, its edge`);
+
+		for (const which of ["on", "not-on"]) {
+			const track = one(`.${which} .app-switch__track`, sample);
+			await inEachState(one(`.${which}`, sample), (state) => {
+				const what = `the switch, ${which}, ${state}`;
+				expectEdge(track, ground, `${what}, its edge`);
+				const knob = getComputedStyle(track, "::after");
+				expect(Number.parseFloat(knob.width), what).toBeGreaterThanOrEqual(8);
+				expect(Number.parseFloat(knob.height), what).toBeGreaterThanOrEqual(8);
+				expectMark(knob.backgroundColor, drawnGround(track), `${what}, its knob`);
+				if (which === "on")
+					expectMark(getComputedStyle(track).backgroundColor, ground, `${what}, its fill`);
+			});
+		}
+		expectEdge(one(".lit", sample), ground, "the segment's mark");
+	});
+
+	it("reads a menu's entries in every state, and rings the one with the keyboard", async () => {
+		const Menu = AppMenu as Component;
+		const Entry = AppMenuItem as Component;
+		mount(() =>
+			h(Menu, { open: true, x: 20, y: 20, label: "Things" }, () => [
+				h(Entry, { keys: "Ctrl+C" }, () => "Copy"),
+				h(Entry, { checked: true }, () => "Present"),
+				h(Entry, { danger: true }, () => "Delete"),
+				h(Entry, { disabled: true }, () => "Off"),
+				h(AppSubmenu as Component, { label: "More" }, () => h(Entry, () => "Inside")),
+			]),
+		);
+		await showTheme();
+		const entries = [...document.querySelectorAll<HTMLElement>(".app-menu-item")];
+		expect(entries).toHaveLength(5);
+		for (const entry of entries) {
+			const text = entry.textContent?.trim();
+			if (entry.matches(":disabled")) {
+				expectText(one(".app-menu-item__text", entry), `${text}, off`, GRAPHIC_CONTRAST);
+				continue;
+			}
+			let strongest = "";
+			for (const keyboard of [false, true]) {
+				const grounds: string[] = [];
+				(keyboard ? entry : one(".app-menu")).focus({ focusVisible: true } as FocusOptions);
+				await inEachState(entry, (state) => {
+					const what = `${text} ${state}, keyboard ${keyboard}`;
+					expectReadable(entry, what);
+					grounds.push(drawnGround(entry).join());
+					if (!keyboard) return;
+					const ring = getComputedStyle(entry);
+					expect([ring.outlineStyle, ring.outlineWidth], what).toEqual(["solid", "2px"]);
+					expectMark(ring.outlineColor, drawnGround(entry), `${what}, its ring`);
+				});
+				// With the keyboard and hovered it is on the strongest ground: pressed adds nothing.
+				if (!keyboard) {
+					strongest = grounds[2] ?? "";
+					if (isBundled) expect(grounds[1], text).not.toBe(strongest);
+				} else expect(grounds, text).toEqual([grounds[0], strongest, strongest]);
+			}
+		}
+		const tick = one('[aria-checked="true"] .app-menu-item__tick svg');
+		expect(tick.getBoundingClientRect().width).toBeGreaterThan(8);
+		expectMark(getComputedStyle(tick).color, drawnGround(tick), "the tick");
+	});
+
+	it("reads the settings' own controls, and their marks", async () => {
+		const control = (props: Record<string, unknown>) =>
+			h(SettingControl as Component, { labelledBy: "name", ...props });
+		mount(() =>
+			h("div", { class: "surface-card sample", style: "background: var(--s-ground)" }, [
+				...[false, true].flatMap((disabled) => [
+					control({ type: "text", modelValue: "typed", disabled }),
+					control({ type: "number", modelValue: 3, disabled }),
+					control({
+						type: "select",
+						modelValue: "a",
+						options: [{ value: "a", label: "Choice" }],
+						disabled,
+					}),
+				]),
+				control({ type: "toggle", modelValue: false }),
+				control({ type: "toggle", modelValue: true }),
+			]),
+		);
+		await showTheme();
+		const ground = drawnGround(one(".sample"));
+		const fields = [
+			...document.querySelectorAll<HTMLInputElement>('input:not([role="switch"]), select'),
+		];
+		expect(fields).toHaveLength(6);
+		for (const el of fields) {
+			expectText(el, el.className, el.disabled ? GRAPHIC_CONTRAST : TEXT_CONTRAST_AA);
+			expectEdge(el, ground, `${el.className}, its edge`);
+		}
+		const tracks = [...document.querySelectorAll('[role="switch"] + *')];
+		expect(tracks).toHaveLength(2);
+		for (const track of tracks) expectEdge(track, ground, "the switch's edge");
+	});
+
+	it.each([
+		["main", true],
+		["destructive", false],
+	])("reads a confirmation whose action is %s, in every state", async (_, primary) => {
+		mount(ConfirmDialog, {
+			visible: true,
+			title: "Delete",
+			message: "Delete this item",
+			primary,
+			showRemember: true,
+		});
+		await showTheme();
+		const card = one(".confirm-dialog");
+		expectReadable(card, "the dialog");
+		for (const el of card.querySelectorAll("button, label"))
+			await inEachState(el, (state) => expectText(el, `${el.textContent?.trim()} ${state}`));
+	});
+
+	it("reads the pairing screen, its field and its error", async () => {
+		let answer = (_: Response) => {};
+		vi.spyOn(globalThis, "fetch").mockImplementation(
+			() =>
+				new Promise((done) => {
+					answer = done;
+				}),
+		);
+		startHub();
+		mount(PairingScreen);
+		await showTheme();
+		const field = one(".code-input");
+		for (const part of [".pairing-logo", ".pairing-title", ".pairing-subtitle"])
+			expectReadable(one(part), part);
+		expectText(field, "the code's placeholder", undefined, "::placeholder");
+		expectText(one(".pairing-btn"), "the button, off", GRAPHIC_CONTRAST);
+		const ring = getComputedStyle(field);
+		expect([ring.outlineStyle, ring.outlineWidth]).toEqual(["solid", "2px"]);
+		expectMark(ring.outlineColor, drawnGround(field.parentElement), "the field's ring");
+		await userEvent.type(field, "12345678");
+		expectEdge(field, drawnGround(field.parentElement), "the field's edge");
+		for (const el of [field, one(".pairing-btn")])
+			await inEachState(el, (state) => expectText(el, `${el.className} ${state}`));
+		await userEvent.keyboard("{Enter}");
+		await vi.waitFor(() => one(".pairing-btn .spinner"));
+		expectText(one(".pairing-btn"), "the button, verifying", GRAPHIC_CONTRAST);
+		expectText(field, "the code being verified", GRAPHIC_CONTRAST);
+		expectEdge(field, drawnGround(field.parentElement), "its edge");
+		answer(new Response(JSON.stringify({ error: "no" }), { status: 401 }));
+		await vi.waitFor(() => one('[role="alert"]'));
+		expect(document.activeElement, "the field, with the keyboard again").toBe(field);
+		expectReadable(one('[role="alert"]'), "the refused code");
+		expectMark(
+			getComputedStyle(field).borderTopColor,
+			drawnGround(field.parentElement),
+			"the refused field's edge",
+		);
+		await userEvent.type(field, "12345678");
+		await userEvent.keyboard("{Enter}");
+		answer(json({ token: "b".repeat(64) }));
+		await vi.waitFor(() => one('[role="status"]'));
+		expectReadable(one('[role="status"]'), "the accepted code");
+	});
+
+	it("reads the code made to pair a device", async () => {
+		let answer = (_: Response) => {};
+		vi.spyOn(globalThis, "fetch").mockImplementation(
+			() =>
+				new Promise((done) => {
+					answer = done;
+				}),
+		);
+		mount(() => h("div", { class: "app-float surface-float" }, h(PairingCodeGenerator)));
+		await showTheme();
+		await userEvent.click(one(".gen-btn"));
+		await vi.waitFor(() => one(".gen-btn .spinner"));
+		expectText(one(".gen-btn"), "Generating");
+		answer(new Response(JSON.stringify({ error: "no" }), { status: 500 }));
+		await vi.waitFor(() => one('[role="alert"]'));
+		expectReadable(one('[role="alert"]'), "the refusal");
+		await userEvent.click(one(".gen-btn"));
+		await vi.waitFor(() => one(".gen-btn .spinner"));
+		answer(json({ code: "12345678", expires_at: "2099-01-01T00:00:00Z" }));
+		await vi.waitFor(() => one(".code-value"));
+		expectReadable(one(".code-display"), "the code");
+		const copyButton = one(".copy-btn");
+		await inEachState(copyButton, (state) => expectText(copyButton, `Copy ${state}`));
+		vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+		await userEvent.click(copyButton);
+		await vi.waitFor(() => one(".copy-btn svg"));
+		expectText(copyButton, "Copied");
+		expectMark(getComputedStyle(one(".copy-btn svg")).color, drawnGround(copyButton), "its tick");
 	});
 
 	/** The window with a tab of two terminals and an empty pane, and a tab of an ended one. */

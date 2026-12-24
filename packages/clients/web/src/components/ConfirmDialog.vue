@@ -1,49 +1,56 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" class="confirm-overlay" @click.self="$emit('cancel')">
-			<div
-				ref="dialogEl"
-				class="confirm-dialog"
-				role="alertdialog"
-				aria-modal="true"
-				aria-labelledby="confirm-dialog-title"
-				aria-describedby="confirm-dialog-message"
-				@keydown="onKeydown"
-			>
-				<h3 id="confirm-dialog-title" class="confirm-title">{{ title }}</h3>
-				<p id="confirm-dialog-message" class="confirm-message">{{ message }}</p>
+		<DialogFrame
+			v-if="visible"
+			ref="frame"
+			class="confirm-dialog"
+			role="alertdialog"
+			aria-modal="true"
+			aria-describedby="confirm-dialog-message"
+			:title="title"
+			:layer="10000"
+			@backdrop="$emit('cancel')"
+			@keydown="onKeydown"
+		>
+			<p id="confirm-dialog-message" class="confirm-message">{{ message }}</p>
 
-				<div v-if="showRemember" class="confirm-remember">
-					<label class="confirm-remember-label">
-						<input type="checkbox" v-model="rememberHost" />
-						{{ t(copy.rememberHost) }}
-					</label>
-					<label class="confirm-remember-label">
-						<input type="checkbox" v-model="rememberGlobal" />
-						{{ t(copy.rememberGlobal) }}
-					</label>
-				</div>
-
-				<div class="confirm-actions dialog-button-row">
-					<button class="btn btn-secondary confirm-cancel" type="button" @click="$emit('cancel')">
-						{{ cancelLabel ?? t(dialogActions.cancel) }}
-					</button>
-				<button class="btn" :class="primary ? 'btn-primary' : 'btn-danger'" type="button" @click="onConfirm">
-						{{ confirmLabel ?? t(copy.confirm) }}
-					</button>
-				</div>
+			<div v-if="showRemember" class="confirm-remember">
+				<label class="app-check">
+					<input type="checkbox" v-model="rememberHost" />
+					{{ t(copy.rememberHost) }}
+				</label>
+				<label class="app-check">
+					<input type="checkbox" v-model="rememberGlobal" />
+					{{ t(copy.rememberGlobal) }}
+				</label>
 			</div>
-		</div>
+
+			<template #buttons>
+				<AppButton size="large" class="confirm-cancel" @click="$emit('cancel')">
+					{{ cancelLabel ?? t(dialogActions.cancel) }}
+				</AppButton>
+				<AppButton
+					size="large"
+					:kind="primary ? 'main' : 'danger'"
+					:class="primary ? 'btn-primary' : 'btn-danger'"
+					@click="onConfirm"
+				>
+					{{ confirmLabel ?? t(copy.confirm) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { confirmationMessages as copy } from "../i18n/confirmation-messages.js";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { type LocalizedMessage, message as localize } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const props = withDefaults(
 	defineProps<{
@@ -74,7 +81,8 @@ const t = (key: LocalizedMessage) => localize(language.locale, key);
 // Tab stays inside; and the keyboard goes back to where it was, or to `fallbackFocus` when that is
 // gone (a menu entry that opened the question). The window's shortcuts wait behind a modal dialog
 // (#637, #1220).
-const dialogEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const dialogEl = computed(() => frame.value?.card ?? null);
 const { onKeydown } = useModalFocus({
 	raiseOnOpen: true,
 	open: () => props.visible,
@@ -106,53 +114,15 @@ watch(
 </script>
 
 <style scoped>
-.confirm-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.confirm-dialog {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 20px;
-	min-width: 340px;
-	max-width: 440px;
-	box-shadow: var(--nt-shadow);
-}
-
-.confirm-title {
-	margin: 0 0 8px;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
 .confirm-message {
-	margin: 0 0 16px;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
-	line-height: 1.4;
+	margin: 0;
+	color: var(--s-soft);
 }
 
 .confirm-remember {
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
-	margin-bottom: 16px;
-}
-
-.confirm-remember-label {
-	display: flex;
-	align-items: center;
 	gap: 8px;
-	font-size: 12px;
-	color: var(--nt-fg);
-	cursor: pointer;
+	margin-top: 16px;
 }
 </style>

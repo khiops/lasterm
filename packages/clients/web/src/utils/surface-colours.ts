@@ -101,6 +101,8 @@ function surface(ground: string, theme: LastermTheme): Record<string, string> {
 	const fg = solid(theme.colors.foreground);
 	const accent = solid(theme.ui.accent);
 	const danger = optionalHex(theme.ui.badgeDanger) ?? solid(theme.ui.badge);
+	const warning = optionalHex(theme.ui.badgeWarning) ?? solid(theme.colors.yellow);
+	const success = optionalHex(theme.ui.badgeSuccess) ?? solid(theme.colors.green);
 
 	const tint = fit(fg, [ground], TEXT);
 	const states = strongest(
@@ -130,6 +132,9 @@ function surface(ground: string, theme: LastermTheme): Record<string, string> {
 		"-pressed": pressed as string,
 		"-line": mix(tint, ground, 0.09),
 		"-mark": fit(accent, states.grounds, MARK),
+		"-edge": fit(mix(fg, ground, 0.45), states.grounds, MARK),
+		"-warning": fit(warning, states.grounds, TEXT),
+		"-success": fit(success, states.grounds, TEXT),
 		"-main": main.grounds[0] as string,
 		"-main-hover": main.grounds[1] as string,
 		"-main-pressed": main.grounds[2] as string,

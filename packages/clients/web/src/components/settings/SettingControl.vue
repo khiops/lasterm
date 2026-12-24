@@ -3,7 +3,7 @@
 		<input
 			v-if="type === 'text'"
 			type="text"
-			class="control-text"
+			class="control-text app-field"
 			:aria-labelledby="labelledBy"
 			:value="modelValue"
 			:disabled="disabled"
@@ -14,7 +14,7 @@
 		<input
 			v-else-if="type === 'number'"
 			type="number"
-			class="control-number"
+			class="control-number app-field"
 			:aria-labelledby="labelledBy"
 			:value="modelValue"
 			:min="min"
@@ -28,7 +28,7 @@
 		<select
 			v-else-if="type === 'select'"
 			:id="controlId"
-			class="control-select"
+			class="control-select app-field"
 			:aria-labelledby="labelledBy"
 			:value="modelValue"
 			:disabled="disabled"
@@ -47,7 +47,7 @@
 
 		<!-- A switch (#637): the checkbox covers the track, so it has a box, takes the click, and
 		     is what the keyboard reaches; Space turns it, as a checkbox's own key. -->
-		<label v-else-if="type === 'toggle'" class="control-toggle">
+		<label v-else-if="type === 'toggle'" class="control-toggle app-switch">
 			<input
 				type="checkbox"
 				role="switch"
@@ -57,15 +57,13 @@
 				:aria-describedby="descriptionIds"
 				@change="onToggleChange"
 			/>
-			<span class="toggle-track">
-				<span class="toggle-thumb" />
-			</span>
+			<span class="app-switch__track" />
 		</label>
 
 		<div v-else-if="type === 'range'" class="control-range-wrapper">
 			<input
 				type="range"
-				class="control-range"
+				class="control-range app-range"
 				:aria-labelledby="labelledBy"
 				:value="modelValue"
 				:min="min"
@@ -80,7 +78,7 @@
 		<input
 			v-else-if="type === 'color'"
 			type="color"
-			class="control-color"
+			class="control-color app-field"
 			:aria-labelledby="labelledBy"
 			:value="modelValue"
 			:disabled="disabled"
@@ -88,9 +86,8 @@
 		/>
 
 		<div v-else-if="type === 'font'" class="control-font">
-			<button
+			<AppButton
 				:id="fontTriggerId"
-				type="button"
 				class="control-font-trigger"
 				:disabled="disabled"
 				:aria-labelledby="labelledBy === undefined ? undefined : `${labelledBy} ${fontTriggerId}`"
@@ -98,7 +95,7 @@
 				@click="showFontPicker = true"
 			>
 				{{ modelValue || message(language.locale, settingsMessages.defaultFont) }}
-			</button>
+			</AppButton>
 			<FontPicker
 				:show="showFontPicker"
 				:model-value="modelValue as string | undefined"
@@ -114,6 +111,7 @@ import { computed, inject, ref, useId } from "vue";
 import { message } from "../../i18n/messages.js";
 import { settingsMessages } from "../../i18n/settings-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import AppButton from "../AppButton.vue";
 import FontPicker from "./FontPicker.vue";
 import { SETTING_ROW_LABEL_ID } from "./settingRowLabel.js";
 
@@ -190,179 +188,55 @@ function onFontSelect(value: string | undefined): void {
 .setting-control {
 	display: inline-flex;
 	align-items: center;
+	max-width: 100%;
 }
 
-.control-text,
-.control-number {
-	padding: 4px 8px;
-	font-size: 12px;
-	background: var(--nt-input-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	min-width: 120px;
+.control-text {
+	width: 210px;
+	max-width: 100%;
 }
 
 .control-number {
-	min-width: 80px;
-}
-
-.control-text:focus,
-.control-number:focus {
-	outline: 1px solid var(--nt-accent);
+	width: 96px;
 }
 
 .control-select {
-	padding: 4px 8px;
-	font-size: 12px;
-	background: var(--nt-input-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	cursor: pointer;
-	min-width: 140px;
+	width: 210px;
+	max-width: 100%;
 }
-
-.control-select:focus {
-	outline: 1px solid var(--nt-accent);
-}
-
-/* ── Toggle switch ─────────────────────────────────────────────────── */
-
-.control-toggle {
-	position: relative;
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-}
-
-/* Invisible, but the size of the track it stands on: a real box for the click and the keyboard. */
-.control-toggle input {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	margin: 0;
-	opacity: 0;
-	cursor: inherit;
-	z-index: 1;
-}
-
-/* The keyboard's ring goes on the track, which is what shows. */
-.control-toggle input:focus-visible + .toggle-track {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
-}
-
-.toggle-track {
-	position: relative;
-	display: inline-block;
-	width: 36px;
-	height: 20px;
-	background: var(--nt-border);
-	border: 1px solid var(--nt-border);
-	border-radius: 10px;
-	transition: background 0.2s ease;
-}
-
-.control-toggle input:checked + .toggle-track {
-	background: var(--nt-accent);
-}
-
-/* The track is border-box, so its inside is 34 by 18: a 14px thumb leaves 2px all round. */
-.toggle-thumb {
-	position: absolute;
-	top: 2px;
-	left: 2px;
-	width: 14px;
-	height: 14px;
-	background: var(--nt-fg);
-	border-radius: 50%;
-	transition: transform 0.2s ease;
-}
-
-.control-toggle input:checked + .toggle-track .toggle-thumb {
-	transform: translateX(16px);
-	background: var(--nt-accent-fg);
-}
-
-/* ── Range ─────────────────────────────────────────────────────────── */
 
 .control-range-wrapper {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 10px;
 }
 
 .control-range {
 	flex: 1;
-	max-width: 140px;
-	accent-color: var(--nt-accent);
-	cursor: pointer;
+	min-width: 0;
+	max-width: 170px;
 }
 
 .range-value {
+	min-width: 30px;
+	color: var(--s-soft);
 	font-size: 12px;
-	color: var(--nt-text-secondary);
-	min-width: 32px;
+	font-variant-numeric: tabular-nums;
 	text-align: right;
 }
 
-/* ── Color ─────────────────────────────────────────────────────────── */
-
-.control-color {
-	width: 32px;
-	height: 24px;
-	padding: 0;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	cursor: pointer;
-	background: transparent;
-}
-
-/* ── Font picker trigger ───────────────────────────────────────────── */
-
 .control-font {
-	display: inline-flex;
-	align-items: center;
+	min-width: 0;
 }
 
-.control-font-trigger {
-	padding: 4px 10px;
-	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-input-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	cursor: pointer;
-	min-width: 120px;
-	text-align: left;
-	transition: border-color 0.15s ease;
-}
-
-.control-font-trigger:hover:not(:disabled) {
-	border-color: var(--nt-fg-muted);
-}
-
-.control-font-trigger:focus {
-	outline: 1px solid var(--nt-accent);
-}
-
-/* ── Disabled state ────────────────────────────────────────────────── */
-
-.control-text:disabled,
-.control-number:disabled,
-.control-select:disabled,
-.control-range:disabled,
-.control-color:disabled,
-.control-font-trigger:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.control-toggle:has(input:disabled) {
-	opacity: 0.5;
-	cursor: not-allowed;
+/* A font's name can be longer than its row. */
+.control-font .control-font-trigger {
+	max-width: 210px;
+	height: auto;
+	min-height: 30px;
+	padding-block: 5px;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+	white-space: normal;
 }
 </style>

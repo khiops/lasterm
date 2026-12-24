@@ -4,7 +4,7 @@
 		:style="{ width: `${size}px`, height: `${size}px` }"
 		aria-hidden="true"
 	>
-		<span class="host-badge__disc" :style="{ backgroundColor: color }">
+		<span class="host-badge__disc" :style="{ backgroundColor: tint.rest }">
 			<img
 				v-if="host.iconType === 'image' && isDisplayableIconImage(host.iconValue)"
 				:src="host.iconValue"
@@ -14,7 +14,7 @@
 			<span
 				v-else
 				class="host-badge__text"
-				:style="{ fontSize: `${fontSize}px`, color: readableForeground(color) }"
+				:style="{ fontSize: `${fontSize}px`, color: tint.text }"
 				>{{ text }}</span>
 		</span>
 		<span
@@ -29,14 +29,14 @@
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
-import { getColorFromLabel, getInitials } from "../composables/useHostIcon.js";
+import { getHostColor, getInitials } from "../composables/useHostIcon.js";
 import type { HostStatus } from "../stores/hosts.js";
-import { readableForeground } from "../stores/theme.js";
+import { useThemeStore } from "../stores/theme.js";
 import { isDisplayableIconImage } from "../utils/host-icon.js";
 
 /**
  * A host's badge, as the rail draws it — its image, its emoji or its
- * initials on its colour — with the status dot, at any size (#625). An image
+ * initials on a tint of its colour — with the status dot, at any size (#625). An image
  * the page cannot load (#208) gives way to the initials.
  */
 const props = withDefaults(
@@ -48,7 +48,8 @@ const props = withDefaults(
 	{ status: null, size: 24 },
 );
 
-const color = computed(() => props.host.color || getColorFromLabel(props.host.label));
+const themeStore = useThemeStore();
+const tint = computed(() => themeStore.hostTint(getHostColor(props.host)));
 const isEmoji = computed(() => props.host.iconType === "emoji" && !!props.host.iconValue);
 const text = computed(() =>
 	isEmoji.value ? (props.host.iconValue ?? "") : getInitials(props.host.label),
@@ -85,7 +86,6 @@ const dotSize = computed(() => Math.max(8, Math.round(props.size * 0.375)));
 .host-badge__text {
 	font-weight: 700;
 	line-height: 1;
-	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
 /* The rail's dot, ringed with the surface the badge sits on. */
@@ -95,7 +95,7 @@ const dotSize = computed(() => Math.max(8, Math.round(props.size * 0.375)));
 	bottom: -2px;
 	box-sizing: border-box;
 	border-radius: 50%;
-	border: 2px solid var(--host-badge-ring, var(--nt-tab-bar));
+	border: 2px solid var(--s-ground);
 }
 
 .host-badge__dot--live {
@@ -112,8 +112,8 @@ const dotSize = computed(() => Math.max(8, Math.round(props.size * 0.375)));
 
 /* Offline on purpose (#648): the offline dot, hollow. */
 .host-badge__dot--disconnected {
-	background: var(--host-badge-ring, var(--nt-tab-bar));
-	box-shadow: inset 0 0 0 2px var(--nt-text-muted);
+	background: var(--s-ground);
+	box-shadow: inset 0 0 0 2px var(--s-soft);
 }
 
 .host-badge__dot--reconnecting {

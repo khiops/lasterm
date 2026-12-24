@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted } from "vue";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { windowMessages } from "../i18n/window-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
 
 const language = useDisplayLanguageStore();
 const copy = (key: LocalizedMessage) => message(language.locale, key);
@@ -56,7 +57,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-	<div v-if="isTauri" class="titlebar">
+	<div v-if="isTauri" class="titlebar surface-ground">
 		<!-- Drag region: only this part is draggable -->
 		<div class="titlebar-drag" @mousedown.left="startDrag" @dblclick="toggleMaximize">
 			<!-- packaging/brand/lasterm-icon-small.svg: the drawing made for 16 to 24 px -->
@@ -71,10 +72,10 @@ onUnmounted(() => {
 
 		<!-- Buttons: separate from drag region, no interference -->
 		<div class="titlebar-buttons">
-			<button class="titlebar-btn" :aria-label="copy(windowMessages.minimize)" @click.stop="minimize">
+			<AppButton kind="quiet" icon class="titlebar-btn" :label="copy(windowMessages.minimize)" @click.stop="minimize">
 				<svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor" /></svg>
-			</button>
-			<button class="titlebar-btn" :aria-label="copy(isMaximized ? windowMessages.restore : windowMessages.maximize)" @click.stop="toggleMaximize">
+			</AppButton>
+			<AppButton kind="quiet" icon class="titlebar-btn" :label="copy(isMaximized ? windowMessages.restore : windowMessages.maximize)" @click.stop="toggleMaximize">
 				<svg v-if="!isMaximized" width="10" height="10" viewBox="0 0 10 10">
 					<rect x="0.5" y="0.5" width="9" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1" />
 				</svg>
@@ -82,13 +83,13 @@ onUnmounted(() => {
 					<rect x="2.5" y="0.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1" />
 					<rect class="titlebar-restore-front" x="0.5" y="2.5" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1" />
 				</svg>
-			</button>
-			<button class="titlebar-btn titlebar-btn-close" :aria-label="copy(windowMessages.close)" @click.stop="closeWindow">
+			</AppButton>
+			<AppButton kind="quiet" icon class="titlebar-btn titlebar-btn-close" :label="copy(windowMessages.close)" @click.stop="closeWindow">
 				<svg width="10" height="10" viewBox="0 0 10 10">
 					<line x1="1" y1="1" x2="9" y2="9" stroke="currentColor" stroke-width="1.2" />
 					<line x1="9" y1="1" x2="1" y2="9" stroke="currentColor" stroke-width="1.2" />
 				</svg>
-			</button>
+			</AppButton>
 		</div>
 	</div>
 </template>
@@ -99,9 +100,8 @@ onUnmounted(() => {
 	align-items: center;
 	justify-content: space-between;
 	height: 32px;
-	background: var(--nt-bg, #1e1e2e);
-	border-bottom: 1px solid var(--nt-border, #333);
-	color: var(--nt-fg-muted, #888);
+	background: var(--s-ground);
+	color: var(--s-soft);
 	user-select: none;
 	-webkit-user-select: none;
 	flex-shrink: 0;
@@ -132,8 +132,6 @@ onUnmounted(() => {
 .titlebar-build {
 	font-size: 10px;
 	font-family: monospace;
-	color: var(--nt-fg-muted, #888);
-	opacity: 0.55;
 	letter-spacing: 0.02em;
 }
 
@@ -143,29 +141,23 @@ onUnmounted(() => {
 	flex-shrink: 0;
 }
 
-.titlebar-btn {
-	display: flex;
-	align-items: center;
-	justify-content: center;
+/* As wide and as tall as Windows draws them. */
+.titlebar .titlebar-btn {
 	width: 46px;
 	height: 100%;
-	border: none;
-	background: transparent;
-	color: var(--nt-fg-muted, #888);
-	cursor: pointer;
-	transition: background 0.1s;
+	border-radius: 0;
+}
+
+.titlebar .titlebar-btn:focus-visible {
+	outline-offset: -2px;
 }
 
 /* The restore icon's front square, filled with the bar's ground over the one behind it. */
 .titlebar-restore-front {
-	fill: var(--nt-bg, #1e1e2e);
+	fill: var(--s-ground);
 }
 
-.titlebar-btn:hover {
-	background: rgba(255, 255, 255, 0.1);
-}
-
-.titlebar-btn-close:hover {
+.titlebar .titlebar-btn-close:hover {
 	background: #e81123;
 	color: #fff;
 }

@@ -113,7 +113,7 @@ function surface(ground: string, theme: LastermTheme): Record<string, string> {
 		[ground],
 	);
 	const destructive = strongest(
-		(k) => [ground, ...DANGER_WASHES.map((share) => mix(danger, ground, share * k))],
+		(k) => [...states.grounds, ...DANGER_WASHES.map((share) => mix(danger, ground, share * k))],
 		[danger],
 	);
 	const [hover, selected, pressed] = WASHES.map((share) => wash(tint, share * states.strength));

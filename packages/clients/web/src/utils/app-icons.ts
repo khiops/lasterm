@@ -1,0 +1,60 @@
+/** The window's line drawings, on a 24 px square. */
+
+const FRAME = "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z";
+const LOCK_BODY = "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z";
+const TRAY = "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4";
+
+export const PATHS = {
+	search: ["M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0", "m21 21-4.35-4.35"],
+	terminal: ["m4 17 6-6-6-6", "M12 19h8"],
+	host: ["M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z", "M8 21h8", "M12 17v4"],
+	play: ["m6 4 13 8-13 8Z"],
+	plus: ["M12 5v14", "M5 12h14"],
+	close: ["M18 6 6 18", "m6 6 12 12"],
+	up: ["m18 15-6-6-6 6"],
+	down: ["m6 9 6 6 6-6"],
+	"split-right": [FRAME, "M12 3v18"],
+	"split-down": [FRAME, "M3 12h18"],
+	sidebar: [FRAME, "M9 3v18"],
+	link: [
+		"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
+		"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+	],
+	lock: [LOCK_BODY, "M7 11V7a5 5 0 0 1 10 0v4"],
+	unlock: [LOCK_BODY, "M7 11V7a5 5 0 0 1 9.9-1"],
+	settings: [
+		"M4 21v-7",
+		"M4 10V3",
+		"M12 21v-9",
+		"M12 8V3",
+		"M20 21v-5",
+		"M20 12V3",
+		"M2 14h4",
+		"M10 8h4",
+		"M18 16h4",
+	],
+	keyboard: [
+		"M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z",
+		"M6 9h.01",
+		"M10 9h.01",
+		"M14 9h.01",
+		"M18 9h.01",
+		"M7 15h10",
+	],
+	import: ["M12 3v12", "m7 10 5 5 5-5", TRAY],
+	upload: ["M12 15V3", "m7 8 5-5 5 5", TRAY],
+	folder: [
+		"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+	],
+	trash: [
+		"M3 6h18",
+		"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
+		"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+		"M10 11v6",
+		"M14 11v6",
+	],
+	write: ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"],
+	force: ["M13 2 3 14h9l-1 8 10-12h-9Z"],
+} as const satisfies Record<string, readonly string[]>;
+
+export type AppIconName = keyof typeof PATHS;

@@ -1,6 +1,6 @@
 <template>
 	<div
-		class="host-rail"
+		class="host-rail surface-ground"
 		:class="{ 'host-rail--grid': grid }"
 		:style="railStyle"
 		data-focus-zone="rail"
@@ -21,14 +21,14 @@
 			>
 				<span>{{ t('hostsNotLoaded') }}</span>
 				<span class="visually-hidden">{{ hostsStore.error }}</span>
-				<button
-					type="button"
+				<AppButton
+					size="small"
 					class="rail-load-error-retry"
 					:disabled="hostsStore.loading"
 					@click="void hostsStore.fetchHosts()"
 				>
 					{{ t('retry') }}
-				</button>
+				</AppButton>
 			</div>
 
 			<!-- Rows, read left to right then down: the local host alone first,
@@ -78,9 +78,7 @@
 							:class="{
 								'badge--ring': grid && host.id === hostsStore.selectedHostId,
 							}"
-							:style="{
-								backgroundColor: host.color || getColorFromLabel(host.label),
-							}"
+							:style="{ backgroundColor: badgeGround(host) }"
 						>
 							<img
 								v-if="host.iconType === 'image' && host.iconValue"
@@ -90,7 +88,7 @@
 							<span
 								v-else
 								class="badge-initials"
-								:style="{ color: readableForeground(host.color || getColorFromLabel(host.label)) }"
+								:style="{ color: tintOf(host).text }"
 								>{{
 									host.iconType === 'emoji' && host.iconValue
 										? host.iconValue
@@ -191,11 +189,13 @@
 				class="rail-row"
 			>
 				<template v-for="action in actions" :key="action">
-					<button
+					<AppButton
 						v-if="action === 'palette'"
+						kind="quiet"
+						icon
 						class="rail-icon-btn"
 						:title="shortcutLabel('palette.open') ? t('palette', { shortcut: shortcutLabel('palette.open') }) : t('openPalette')"
-						:aria-label="t('openPalette')"
+						:label="t('openPalette')"
 						@click="$emit('toggle-palette')"
 					>
 						<svg
@@ -211,12 +211,14 @@
 							<circle cx="11" cy="11" r="8" />
 							<line x1="21" y1="21" x2="16.65" y2="16.65" />
 						</svg>
-					</button>
-					<button
+					</AppButton>
+					<AppButton
 						v-else-if="action === 'recordings'"
+						kind="quiet"
+						icon
 						class="rail-icon-btn rail-rec-btn"
 						:title="recordingsFull ? t('recordingsFull') : t('recordingsWaiting', { count: formatCount(recordingCount) })"
-						:aria-label="recordingsFull ? t('recordingsFullAccessible') : t('recordingsWaitingAccessible', { count: formatCount(recordingCount) })"
+						:label="recordingsFull ? t('recordingsFullAccessible') : t('recordingsWaitingAccessible', { count: formatCount(recordingCount) })"
 						@click="$emit('open-recordings')"
 					>
 						<svg
@@ -235,12 +237,14 @@
 						<span class="rail-rec-badge" :class="{ 'rail-rec-badge--full': recordingsFull }">{{
 							recordingsFull ? t('full') : formatCount(recordingCount)
 						}}</span>
-					</button>
-					<button
+					</AppButton>
+					<AppButton
 						v-else-if="action === 'settings'"
+						kind="quiet"
+						icon
 						class="rail-icon-btn"
 						:title="shortcutLabel('settings.open') ? t('settings', { shortcut: shortcutLabel('settings.open') }) : t('openSettings')"
-						:aria-label="t('openSettings')"
+						:label="t('openSettings')"
 						@click="$emit('toggle-settings')"
 					>
 						<svg
@@ -256,16 +260,18 @@
 							<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
 							<circle cx="12" cy="12" r="3" />
 						</svg>
-					</button>
-					<button
+					</AppButton>
+					<AppButton
 						v-else
-						class="add-host-btn"
+						kind="quiet"
+						icon
+						class="rail-icon-btn"
 						:title="t('addHost')"
-						:aria-label="t('addNewHost')"
+						:label="t('addNewHost')"
 						@click="$emit('add-host')"
 					>
-						<span class="add-icon">+</span>
-					</button>
+						<AppIcon name="plus" class="rail-icon-svg" />
+					</AppButton>
 				</template>
 			</div>
 		</div>
@@ -283,7 +289,7 @@ import { useHostsStore } from "../stores/hosts.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
-import { readableForeground } from "../stores/theme.js";
+import { useThemeStore } from "../stores/theme.js";
 import {
 	useHostGroups,
 	type HostGroupSection,
@@ -291,10 +297,7 @@ import {
 	type UngroupedSection,
 	type UnknownGroupSection,
 } from "../composables/useHostGroups.js";
-import {
-	getInitials,
-	getColorFromLabel,
-} from "../composables/useHostIcon.js";
+import { getHostColor, getInitials } from "../composables/useHostIcon.js";
 import {
 	chunkIntoRows,
 	HOST_RAIL_BADGE_GEOMETRY,
@@ -304,6 +307,8 @@ import {
 	type HostRailBadgeSize,
 	moveBefore,
 } from "@lasterm/shared";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 
 const props = withDefaults(
 	defineProps<{
@@ -334,6 +339,7 @@ const hostsStore = useHostsStore();
 const notificationStore = useNotificationStore();
 const channelsStore = useChannelsStore();
 const language = useDisplayLanguageStore();
+const themeStore = useThemeStore();
 const { sections, localHost, toggleGroup, reorderGroups } = useHostGroups();
 
 function t(key: keyof typeof hostRailMessages, parameters?: Readonly<Record<string, string>>): string {
@@ -356,6 +362,17 @@ function groupTitle(section: HostGroupSection): string {
 }
 
 const grid = computed(() => props.columns > 1);
+
+/** The tint of a host's own colour its badge is drawn in (#1378). */
+function tintOf(host: Host): ReturnType<typeof themeStore.hostTint> {
+	return themeStore.hostTint(getHostColor(host));
+}
+
+/** The selected host's badge is a shade stronger than the others. */
+function badgeGround(host: Host): string {
+	const tint = tintOf(host);
+	return host.id === hostsStore.selectedHostId ? tint.raised : tint.rest;
+}
 
 /** The badge size's geometry, for the stylesheet. */
 const railStyle = computed(() => {
@@ -817,7 +834,7 @@ onMounted(() => {
 	transform: translateY(-50%);
 	width: 4px;
 	height: var(--rail-pill);
-	background: var(--nt-fg);
+	background: var(--s-text);
 	border-radius: 0 3px 3px 0;
 }
 
@@ -832,23 +849,23 @@ onMounted(() => {
 }
 
 .badge-wrapper:focus-visible {
-	outline: 2px solid var(--nt-accent);
+	outline: 2px solid var(--s-mark);
 	outline-offset: 3px;
 	border-radius: var(--rail-squircle);
 }
 
-/* Selected, in a grid — a ring: a gap in the rail's colour, then the foreground */
+/* Selected, in a grid — a ring: a gap in the ground's colour, then the text's */
 .badge.badge--ring {
 	box-shadow:
-		0 0 0 2px var(--nt-host-rail),
-		0 0 0 4px var(--nt-fg);
+		0 0 0 2px var(--s-ground),
+		0 0 0 4px var(--s-text);
 }
 
 /* Where a dropped badge lands, in the gap before its target: above it in one
    column, to its left in a grid. */
 .drop-mark {
 	position: absolute;
-	background: var(--nt-accent);
+	background: var(--s-mark);
 	border-radius: 1px;
 	pointer-events: none;
 }
@@ -884,7 +901,6 @@ onMounted(() => {
 .badge-initials {
 	font-size: var(--rail-initials);
 	font-weight: 700;
-	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
 	line-height: 1;
 }
 
@@ -903,7 +919,7 @@ onMounted(() => {
 	width: var(--rail-dot);
 	height: var(--rail-dot);
 	border-radius: 50%;
-	border: 2px solid var(--nt-tab-bar);
+	border: 2px solid var(--s-ground);
 }
 
 /*
@@ -918,7 +934,7 @@ onMounted(() => {
 	border-radius: 50%;
 	/* The warning colour, edged in the text colour: one of the two reads on any rail. */
 	border: 2px solid var(--nt-badge-warning, #f9e2af);
-	outline: 1px solid var(--nt-fg);
+	outline: 1px solid var(--s-text);
 	pointer-events: none;
 	animation: older-agent-ring 2s ease-in-out infinite;
 }
@@ -953,8 +969,8 @@ onMounted(() => {
 
 /* Offline on purpose (#648): the offline dot, hollow. */
 .status-dot--disconnected {
-	background: var(--nt-tab-bar);
-	box-shadow: inset 0 0 0 2px var(--nt-text-muted);
+	background: var(--s-ground);
+	box-shadow: inset 0 0 0 2px var(--s-soft);
 }
 
 .status-dot--reconnecting {
@@ -993,7 +1009,7 @@ onMounted(() => {
 
 .rail-separator {
 	height: 1px;
-	background: var(--nt-tab-hover);
+	background: var(--s-line);
 	flex-shrink: 0;
 	margin: 0 12px;
 }
@@ -1013,31 +1029,24 @@ onMounted(() => {
 	margin: 0 var(--rail-padding);
 	padding: 2px 0;
 	border-top: 2px solid transparent;
-	font-size: 9px;
+	font-size: 10px;
 	line-height: 12px;
-	text-transform: uppercase;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	cursor: pointer;
 	user-select: none;
 }
 
 .group-header:hover {
-	color: var(--nt-fg);
+	color: var(--s-text);
 }
 
 .group-header.drop-target {
-	border-top-color: var(--nt-accent);
+	border-top-color: var(--s-mark);
 }
 
 /* Ungrouped header — no chevron, not draggable, drop-target only */
 .ungrouped-header {
 	cursor: default;
-	opacity: 0.6;
-}
-
-.ungrouped-header:hover,
-.ungrouped-header.drop-target {
-	opacity: 1;
 }
 
 /* A group this window does not know (#758): no chevron, no drag, no drop. */
@@ -1046,7 +1055,7 @@ onMounted(() => {
 	font-style: italic;
 }
 
-/* The hosts did not load (#758): in the headers' small type and the theme's
+/* The hosts did not load (#758): in the headers' small type and the
    error colour, with its retry under it. */
 .rail-load-error {
 	display: flex;
@@ -1054,38 +1063,22 @@ onMounted(() => {
 	align-items: center;
 	gap: 4px;
 	margin: 0 var(--rail-padding);
-	font-size: 9px;
+	font-size: 10px;
 	line-height: 12px;
-	text-transform: uppercase;
 	text-align: center;
-	color: var(--nt-red, #e06c75);
+	color: var(--s-danger);
 	overflow-wrap: anywhere;
 }
 
-.rail-load-error-retry {
+/* The rail is narrower than the word is long in some languages: it wraps. */
+.rail-load-error .rail-load-error-retry {
+	height: auto;
+	min-height: 24px;
+	max-width: 100%;
 	padding: 2px 4px;
-	border: 1px solid var(--nt-tab-hover);
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	font: inherit;
-	text-transform: inherit;
-	cursor: pointer;
-}
-
-.rail-load-error-retry:hover:not(:disabled) {
-	border-color: var(--nt-accent);
-	color: var(--nt-accent);
-}
-
-.rail-load-error-retry:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
-}
-
-.rail-load-error-retry:disabled {
-	opacity: 0.5;
-	cursor: default;
+	font-size: 10px;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 /* The reason, for a screen reader; the rail is too narrow to print it. */
@@ -1105,7 +1098,7 @@ onMounted(() => {
 	flex: 1 1 0;
 	min-width: 4px;
 	height: 1px;
-	background: var(--nt-border);
+	background: var(--s-line);
 }
 
 .group-chevron {
@@ -1130,7 +1123,6 @@ onMounted(() => {
 
 .group-count {
 	flex-shrink: 0;
-	color: var(--nt-text-muted);
 	font-weight: 500;
 }
 
@@ -1141,65 +1133,16 @@ onMounted(() => {
 	padding: 8px 0 12px;
 }
 
-.rail-icon-btn {
+/* As large as a badge, whose column it continues. */
+.rail-footer .rail-icon-btn {
 	width: var(--rail-badge);
 	height: var(--rail-badge);
-	flex-shrink: 0;
-	border-radius: 50%;
-	border: none;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-	padding: 0;
-	transition:
-		color 0.15s,
-		background 0.15s;
-}
-
-.rail-icon-btn:hover {
-	color: var(--nt-accent);
-	background: rgba(var(--nt-accent-rgb), 0.12);
 }
 
 .rail-icon-svg {
 	width: calc(var(--rail-badge) / 2);
 	height: calc(var(--rail-badge) / 2);
 }
-
-.add-host-btn {
-	width: var(--rail-badge);
-	height: var(--rail-badge);
-	flex-shrink: 0;
-	border-radius: 50%;
-	border: 2px dashed var(--nt-tab-hover);
-	background: transparent;
-	color: var(--nt-text-secondary);
-	font-size: calc(var(--rail-badge) * 5 / 9);
-	line-height: 1;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-	transition:
-		border-color 0.15s,
-		color 0.15s;
-	padding: 0;
-}
-
-.add-host-btn:hover {
-	border-color: var(--nt-accent);
-	color: var(--nt-accent);
-}
-
-.add-icon {
-	display: block;
-	line-height: 1;
-	margin-top: -1px; /* optical centering */
-}
-
 
 .rail-rec-btn {
 	position: relative;

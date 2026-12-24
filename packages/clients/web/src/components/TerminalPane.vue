@@ -1,13 +1,23 @@
 <template>
-	<div ref="paneRoot" class="terminal-pane" :style="borderStyle" @contextmenu.prevent="showContextMenu">
+	<div
+		ref="paneRoot"
+		class="terminal-pane app-card surface-card"
+		:class="[
+			`terminal-pane--border-${visualProfile.border.style}`,
+			{ 'terminal-pane--active': active, 'terminal-pane--marked': active && marked },
+		]"
+		:style="borderStyle"
+		@contextmenu.prevent="showContextMenu"
+	>
 		<!-- Pane header — always rendered so fitAddon.fit() calculates correct rows -->
 		<div
+			ref="paneHeader"
 			class="pane-header"
 			draggable="true"
 			@dragstart="onDragStart"
 			@dragend="onDragEnd"
 		>
-			<span class="pane-title">{{ paneTitle }}</span>
+			<span class="pane-title" :title="paneTitle">{{ paneTitle }}</span>
 			<!-- Its terminal is being recorded (#80): visible as long as it lasts. -->
 			<span v-if="openRecording" class="pane-rec" role="status" :title="copyLanguage(terminalMessages.recording)">
 				<span class="pane-rec__dot" aria-hidden="true" />
@@ -16,7 +26,8 @@
 			<!-- Its terminal's uploads (#837), then its files (#836), left of the lock. -->
 			<TransferChip :channel-id="effectiveChannelId" />
 			<FilesButton :channel-id="effectiveChannelId" />
-			<WriteLockIndicator :channel-id="effectiveChannelId" :is-dead="isDead || hasEnded || isGone" class="pane-lock" />
+			<!-- An id whose launch is under way is this window's own: the hub knows no lock for it. -->
+			<WriteLockIndicator :channel-id="launching ? null : effectiveChannelId" :is-dead="isDead || hasEnded || isGone" />
 		</div>
 
 		<!-- Environment banner (UX-07) -->
@@ -27,38 +38,137 @@
 			:text-color="visualProfile.banner.textColor"
 		/>
 
-		<div v-if="error" class="terminal-error">
-			<div class="terminal-error__box">
-				<span>{{ errorText }}</span>
-				<!-- A spawn the page before this one sent: its terminal may be running,
-				     listed under its host, which the sidebar may not be showing (#992). -->
-				<span v-if="interrupted === 'unconfirmed'">
-					{{ message(language.locale, terminalMessages.startedUnder, { host: paneHost?.label ?? copyLanguage(terminalMessages.thisHost) }) }}
-				</span>
-				<div class="terminal-error__actions">
-					<button class="exit-btn" @click="onRetry">{{ copyLanguage(interrupted === 'never-sent' ? terminalMessages.start : terminalMessages.retry) }}</button>
-					<button class="exit-btn" @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</button>
+		<!-- The terminal, and all that is laid over it alone: tint, veils and messages stop at the
+		     header and the banner above. -->
+		<div ref="terminalArea" class="terminal-area">
+			<div v-if="error" class="terminal-error">
+				<div class="terminal-error__box surface-float">
+					<span>{{ errorText }}</span>
+					<!-- A spawn the page before this one sent: its terminal may be running,
+					     listed under its host, which the sidebar may not be showing (#992). -->
+					<span v-if="interrupted === 'unconfirmed'">
+						{{ message(language.locale, terminalMessages.startedUnder, { host: paneHost?.label ?? copyLanguage(terminalMessages.thisHost) }) }}
+					</span>
+					<div class="terminal-error__actions">
+						<AppButton @click="onRetry">{{ copyLanguage(interrupted === 'never-sent' ? terminalMessages.start : terminalMessages.retry) }}</AppButton>
+						<AppButton @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</AppButton>
+					</div>
 				</div>
 			</div>
-		</div>
-		<!-- Its host asked for a password or passphrase that was not given: no shell
-		     started and nothing failed (#875). Connect spawns again, which asks again. -->
-		<div v-else-if="notConnected" class="terminal-error terminal-error--not-connected">
-			<div class="terminal-error__box">
-				<span>{{ notGivenMessage(notConnected, language.locale) }}</span>
-				<div class="terminal-error__actions">
-					<button class="exit-btn exit-btn--primary" @click="onRetry">{{ copyLanguage(terminalMessages.connect) }}</button>
-					<button class="exit-btn" @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</button>
+			<!-- Its host asked for a password or passphrase that was not given: no shell
+			     started and nothing failed (#875). Connect spawns again, which asks again. -->
+			<div v-else-if="notConnected" class="terminal-error terminal-error--not-connected">
+				<div class="terminal-error__box surface-float">
+					<span>{{ notGivenMessage(notConnected, language.locale) }}</span>
+					<div class="terminal-error__actions">
+						<AppButton kind="main" @click="onRetry">{{ copyLanguage(terminalMessages.connect) }}</AppButton>
+						<AppButton @click="onClosePaneFromOverlay">{{ copyLanguage(terminalMessages.close) }}</AppButton>
+					</div>
 				</div>
 			</div>
-		</div>
-		<div v-else-if="!ready" class="terminal-loading">
-			<span>{{ copyLanguage(terminalMessages.connecting) }}</span>
-		</div>
-		<div ref="terminalContainer" class="terminal-container" />
+			<div v-else-if="!ready" class="terminal-loading">
+				<span class="surface-float">{{ copyLanguage(terminalMessages.connecting) }}</span>
+			</div>
+			<div ref="terminalContainer" class="terminal-container" />
 
-		<!-- Background tint overlay (UX-07) -->
-		<div v-if="tintStyle" class="tint-overlay" :style="tintStyle" />
+			<!-- Background tint overlay (UX-07) -->
+			<div v-if="tintStyle" class="tint-overlay" :style="tintStyle" />
+
+			<!-- Exit overlay for a dead channel whose pane asks what to do, and for one
+			     the hub has never heard of. While "When a terminal ends" acts, or waits
+			     to, the line below says so instead: the card is a question (#595).
+			     The card carries its own opaque ground, so what is behind it — the
+			     terminal's content, a wallpaper — never decides whether it reads. -->
+			<div v-if="endedView.kind === 'card'" class="exit-overlay" :class="{ 'exit-overlay--gone': isGone }">
+				<div
+					ref="exitCard"
+					class="exit-card surface-float"
+					role="group"
+					tabindex="-1"
+					:aria-labelledby="`${exitId}-message`"
+				>
+					<p :id="`${exitId}-message`" class="exit-message">
+						{{ cover === 'gone' ? goneMessage : exitMessage }}
+					</p>
+					<p v-if="heldBack !== null && !isGone" class="exit-reason">{{ heldBackText }}</p>
+					<p v-if="restartFailure && !isGone" class="exit-reason">
+						{{ message(language.locale, terminalMessages.restartFailed, { detail: restartFailure }) }}
+					</p>
+					<div class="exit-actions">
+						<!-- A restart under way shows "Restarting…" in place of the card. -->
+						<AppButton
+							v-if="!isGone && !isDetachedHistory"
+							kind="main"
+							@click="onOverlayAction('restart')"
+						>{{ copyLanguage(terminalMessages.restart) }}</AppButton>
+						<AppButton
+							v-if="isDirectProcess && !isGone && !isDetachedHistory"
+							@click="onConfigure"
+						>{{ copyLanguage(terminalMessages.configure) }}</AppButton>
+						<AppButton
+							v-if="isGone"
+							@click="onClosePaneFromOverlay"
+						>{{ copyLanguage(terminalMessages.close) }}</AppButton>
+						<AppButton v-else @click="onOverlayAction('close')">{{ copyLanguage(terminalMessages.close) }}</AppButton>
+					</div>
+				<div v-if="!isGone && !isDetachedHistory" class="exit-options">
+						<label class="exit-option" :for="`${exitId}-always`">
+							<input :id="`${exitId}-always`" v-model="alwaysOn" type="checkbox" />
+							{{ copyLanguage(terminalMessages.always) }}
+						</label>
+						<div
+							class="exit-scope"
+							:class="{ 'exit-scope--off': !alwaysOn }"
+							role="radiogroup"
+							:aria-label="copyLanguage(terminalMessages.alwaysScope)"
+						>
+							<label
+								v-for="where in ALWAYS_SCOPES"
+								:key="where.value"
+								class="exit-scope-option"
+								:class="{ 'exit-scope-option--on': alwaysWhere === where.value }"
+							>
+								<input
+									v-model="alwaysWhere"
+									type="radio"
+									:name="`${exitId}-scope`"
+									:value="where.value"
+									@change="alwaysOn = true"
+								/>
+								{{ copyLanguage(terminalEndMessages[where.value]) }}
+							</label>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			<!-- In place of the card while the setting restarts or closes the terminal,
+			     or waits to: one line that asks nothing, told politely to a screen
+			     reader. Always in the page, so that each line it is given is heard. -->
+			<div class="exit-status">
+				<div class="exit-status__line" role="status">
+					<span v-if="endedView.kind === 'quiet'" class="exit-status__text surface-float">{{ endedView.text }}</span>
+				</div>
+				<!-- Waiting for its host (#605), it offers to stop: beside the line
+				     rather than in it, so that a screen reader hears the line alone. -->
+				<AppButton
+					v-if="endedView.kind === 'quiet' && endedView.cancel"
+					class="exit-status__cancel surface-float"
+					@click="onCancelWaiting"
+				>{{ copyLanguage(terminalMessages.cancel) }}</AppButton>
+			</div>
+
+			<!-- Not connected: what is shown is remembered, not live -->
+			<div v-if="cover === 'not-connected'" class="detached-banner surface-float">
+				<span class="detached-text">{{ copyLanguage(terminalMessages.disconnected) }}</span>
+				<AppButton size="small" @click="onReconnectClicked">{{ copyLanguage(terminalMessages.reconnect) }}</AppButton>
+			</div>
+
+			<!-- Reconnecting overlay — shown when WS drops after terminal was initialized -->
+			<div v-if="ready && !sessionStore.connected" class="reconnecting-overlay">
+				<span class="reconnecting-text surface-float">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
+			</div>
+		</div>
 
 		<!-- Files dragged over the terminal, and a drop's confirmation (#837): over the terminal
 		     area, below the header and the banner. -->
@@ -80,103 +190,6 @@
 			@paste="onPasteConfirmed"
 			@cancel="onPasteCancelled"
 		/>
-
-		<!-- Exit overlay for a dead channel whose pane asks what to do, and for one
-		     the hub has never heard of. While "When a terminal ends" acts, or waits
-		     to, the line below says so instead: the card is a question (#595).
-		     The card carries its own opaque ground, so what is behind it — the
-		     terminal's content, a wallpaper — never decides whether it reads. -->
-		<div v-if="endedView.kind === 'card'" class="exit-overlay" :class="{ 'exit-overlay--gone': isGone }">
-			<div
-				ref="exitCard"
-				class="exit-card"
-				role="group"
-				tabindex="-1"
-				:aria-labelledby="`${exitId}-message`"
-			>
-				<p :id="`${exitId}-message`" class="exit-message">
-					{{ cover === 'gone' ? goneMessage : exitMessage }}
-				</p>
-				<p v-if="heldBack !== null && !isGone" class="exit-reason">{{ heldBackText }}</p>
-				<p v-if="restartFailure && !isGone" class="exit-reason">
-					{{ message(language.locale, terminalMessages.restartFailed, { detail: restartFailure }) }}
-				</p>
-				<div class="exit-actions">
-					<!-- A restart under way shows "Restarting…" in place of the card. -->
-					<button
-						v-if="!isGone && !isDetachedHistory"
-						class="exit-btn exit-btn--primary"
-						@click="onOverlayAction('restart')"
-					>{{ copyLanguage(terminalMessages.restart) }}</button>
-					<button
-						v-if="isDirectProcess && !isGone && !isDetachedHistory"
-						class="exit-btn"
-						@click="onConfigure"
-					>{{ copyLanguage(terminalMessages.configure) }}</button>
-					<button
-						v-if="isGone"
-						class="exit-btn"
-						@click="onClosePaneFromOverlay"
-					>{{ copyLanguage(terminalMessages.close) }}</button>
-					<button v-else class="exit-btn" @click="onOverlayAction('close')">{{ copyLanguage(terminalMessages.close) }}</button>
-				</div>
-			<div v-if="!isGone && !isDetachedHistory" class="exit-options">
-					<label class="exit-option" :for="`${exitId}-always`">
-						<input :id="`${exitId}-always`" v-model="alwaysOn" type="checkbox" />
-						{{ copyLanguage(terminalMessages.always) }}
-					</label>
-					<div
-						class="exit-scope"
-						:class="{ 'exit-scope--off': !alwaysOn }"
-						role="radiogroup"
-						:aria-label="copyLanguage(terminalMessages.alwaysScope)"
-					>
-						<label
-							v-for="where in ALWAYS_SCOPES"
-							:key="where.value"
-							class="exit-scope-option"
-							:class="{ 'exit-scope-option--on': alwaysWhere === where.value }"
-						>
-							<input
-								v-model="alwaysWhere"
-								type="radio"
-								:name="`${exitId}-scope`"
-								:value="where.value"
-								@change="alwaysOn = true"
-							/>
-							{{ copyLanguage(terminalEndMessages[where.value]) }}
-						</label>
-					</div>
-				</div>
-			</div>
-		</div>
-
-		<!-- In place of the card while the setting restarts or closes the terminal,
-		     or waits to: one line that asks nothing, told politely to a screen
-		     reader. Always in the page, so that each line it is given is heard. -->
-		<div class="exit-status">
-			<div class="exit-status__line" role="status">
-				<span v-if="endedView.kind === 'quiet'" class="exit-status__text">{{ endedView.text }}</span>
-			</div>
-			<!-- Waiting for its host (#605), it offers to stop: beside the line
-			     rather than in it, so that a screen reader hears the line alone. -->
-			<button
-				v-if="endedView.kind === 'quiet' && endedView.cancel"
-				class="exit-btn exit-status__cancel"
-				@click="onCancelWaiting"
-			>{{ copyLanguage(terminalMessages.cancel) }}</button>
-		</div>
-
-		<!-- Not connected: what is shown is remembered, not live -->
-		<div v-if="cover === 'not-connected'" class="detached-banner">
-			<span class="detached-text">{{ copyLanguage(terminalMessages.disconnected) }}</span>
-			<button class="detached-btn" @click="onReconnectClicked">{{ copyLanguage(terminalMessages.reconnect) }}</button>
-		</div>
-
-		<!-- Reconnecting overlay — shown when WS drops after terminal was initialized -->
-		<div v-if="ready && !sessionStore.connected" class="reconnecting-overlay">
-			<span class="reconnecting-text">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
-		</div>
 
 		<!-- Unread lines bar -->
 		<UnreadLinesBar
@@ -278,6 +291,7 @@ import { playBellSound } from '../composables/useBellSound.js';
 import { CHANNELS_ON_SCREEN_KEY } from '../composables/displayedChannels.js';
 import type { SearchScope } from '../composables/useMultiPaneSearch.js';
 import { MULTI_PANE_SEARCH_KEY } from '../composables/useMultiPaneSearch.js';
+import { usePaneHeaderFit } from '../composables/usePaneHeaderFit.js';
 import { useResolvedProfile } from '../composables/useResolvedProfile.js';
 import { useScrollBehavior } from '../composables/useScrollBehavior.js';
 import type { SearchHistoryEntry } from '../composables/useSearchHistory.js';
@@ -332,6 +346,7 @@ import { type RuntimeDiagnostic, runtimeDiagnostic, runtimeErrorText } from '../
 import { shortcutLabel } from '../utils/app-shortcuts.js';
 import { terminalKeyHandler } from '../utils/terminal-keys.js';
 import { isWindowsDesktop } from '../utils/tauri-runtime.js';
+import AppButton from './AppButton.vue';
 import EnvironmentBanner from './EnvironmentBanner.vue';
 import FilesButton from './files/FilesButton.vue';
 import TransferChip from './files/TransferChip.vue';
@@ -363,8 +378,12 @@ const props = withDefaults(
 		hostId?: string | null;
 		/** Whether the current tab has multiple panes (SC-12). */
 		hasMultiplePanes?: boolean;
+		/** Whether this is the pane of its tab the keyboard goes to. */
+		active?: boolean;
+		/** Whether the active pane is told from others: its tab shows several terminals (#1378). */
+		marked?: boolean;
 	}>(),
-	{ channelId: null, paneId: null, hostId: null, hasMultiplePanes: false },
+	{ channelId: null, paneId: null, hostId: null, hasMultiplePanes: false, active: true, marked: false },
 );
 
 const emit = defineEmits<{
@@ -419,6 +438,7 @@ const configStore = useConfigStore();
 const filesPanel = useFilesPanelStore();
 const notificationStore = useNotificationStore();
 const terminalContainer = ref<HTMLElement | null>(null);
+const terminalArea = ref<HTMLElement | null>(null);
 const ready = ref(false);
 const error = ref<RuntimeDiagnostic | null>(null);
 /**
@@ -469,6 +489,8 @@ watch(
 	},
 	{ flush: 'sync' },
 );
+/** Its launch is owed or under way: the id it shows is this window's, not yet a terminal's. */
+const launching = computed(() => holdsSpawn.value);
 /** Unmounted: an open still running has nobody to open for, and starts nothing. */
 let unmounted = false;
 /** The BEL handler is told of every xterm's bells by `useTerminal`, so once is enough. */
@@ -1618,6 +1640,8 @@ const exitId = useId();
 const alwaysOn = ref(false);
 const alwaysWhere = ref<AlwaysScope>('host');
 const paneRoot = ref<HTMLElement | null>(null);
+const paneHeader = ref<HTMLElement | null>(null);
+usePaneHeaderFit(paneHeader);
 const exitCard = ref<HTMLElement | null>(null);
 
 /**
@@ -1976,7 +2000,7 @@ watch(
 		transfers.dropHover?.paneId === props.paneId ||
 		transfers.refusal?.paneId === props.paneId,
 	(over) => {
-		if (over) terminalTop.value = terminalContainer.value?.offsetTop ?? 0;
+		if (over) terminalTop.value = terminalArea.value?.offsetTop ?? 0;
 	},
 );
 
@@ -2290,15 +2314,41 @@ function onDragEnd(): void {
 	flex-direction: column;
 }
 
+/* The active pane, where a tab shows several terminals: its card's line takes the accent. An
+   environment border keeps its sides, and the accent runs just inside it, over what is there. */
+.terminal-pane--marked {
+	border-color: var(--nt-card-active-line);
+}
+
+.terminal-pane--marked.terminal-pane--border-subtle::after,
+.terminal-pane--marked.terminal-pane--border-strong::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	pointer-events: none;
+	border: 0 solid var(--nt-card-active-line);
+	border-left-width: 1px;
+	border-radius: 9px 9px 9px 8px;
+}
+
+.terminal-pane--marked.terminal-pane--border-strong::after {
+	border-right-width: 1px;
+	border-bottom-width: 1px;
+	border-radius: 9px 9px 7px 7px;
+}
+
+/* The header and the terminal each paint the card's ground, once, at the terminal's opacity. */
 .pane-header {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	padding: 4px 10px;
-	background: var(--nt-tab-bar);
-	border-bottom: 1px solid var(--nt-border);
+	height: 28px;
+	padding: 0 6px 0 10px;
+	overflow: hidden;
+	background: rgba(var(--nt-card-rgb), var(--nt-terminal-alpha));
+	color: var(--s-soft);
 	flex-shrink: 0;
-	min-height: 28px;
 	cursor: grab;
 }
 
@@ -2306,25 +2356,23 @@ function onDragEnd(): void {
 	cursor: grabbing;
 }
 
+/* The first to give way, down to a few letters (usePaneHeaderFit). */
 .pane-title {
-	font-size: 11px;
+	flex: 1 1 0;
+	min-width: 32px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
 	font-weight: 600;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	flex: 1;
-}
-
-.pane-lock {
-	flex-shrink: 0;
+	color: var(--s-text);
 }
 
 .pane-rec {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 2px 7px;
-	margin-right: 6px;
+	padding: 1px 6px;
 	border-radius: 4px;
 	font-size: 11px;
 	font-weight: 600;
@@ -2334,6 +2382,7 @@ function onDragEnd(): void {
 	background: var(--nt-bg);
 	border: 1px solid currentColor;
 	user-select: none;
+	white-space: nowrap;
 	flex-shrink: 0;
 }
 
@@ -2342,6 +2391,14 @@ function onDragEnd(): void {
 	height: 7px;
 	border-radius: 50%;
 	background: currentColor;
+}
+
+.terminal-area {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
 }
 
 .terminal-container {
@@ -2360,20 +2417,28 @@ function onDragEnd(): void {
 	z-index: 2;
 }
 
+/* The text's distance to the card's line. On xterm's own element, which the fit takes it from. */
+.terminal-container :deep(.xterm) {
+	padding: 0 0 4px 6px;
+}
+
 /* A pane that does not decide its terminal's size draws it at the PTY's,
-   which another client decides (#831): top-left, the rest of the pane a
-   neutral ground, so that what the terminal has is told from what the pane
-   has. A pane smaller than that scrolls, its text unscaled, and shows its
-   scrollbars whatever the scrollbar style (base.css, #845). useTerminal sets
-   the class, and xterm's width. */
+   which another client decides (#831): top-left, the rest of the pane the
+   window's ground, so that what the terminal has is told from what the pane
+   has. The ground is painted round the terminal, never under it: under each point
+   lies one layer (#1378). A pane smaller than that scrolls, its text unscaled, and
+   shows its scrollbars whatever the scrollbar style (base.css, #845). useTerminal
+   sets the class, and xterm's width. */
 .terminal-container.terminal-container--follows {
 	overflow: auto;
-	background: var(--nt-host-rail);
+	background: transparent;
 }
 
 .terminal-container--follows :deep(.xterm) {
 	background: rgba(var(--terminal-ground-rgb), var(--nt-terminal-alpha));
-	box-shadow: 1px 1px 0 var(--nt-border);
+	box-shadow:
+		1px 1px 0 var(--nt-card-line),
+		0 0 0 10000px rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
 }
 
 .tint-overlay {
@@ -2392,7 +2457,6 @@ function onDragEnd(): void {
 	align-items: center;
 	justify-content: center;
 	font-size: 13px;
-	color: var(--nt-text-secondary);
 	pointer-events: none;
 	/* Above .terminal-container (2) and .tint-overlay (3): below them, the
 	   terminal's own background hid every message a pane had to give. */
@@ -2404,19 +2468,20 @@ function onDragEnd(): void {
 .terminal-loading span,
 .terminal-error__box {
 	padding: 6px 12px;
-	border-radius: 6px;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
+	border-radius: 8px;
+	background: var(--s-ground);
+	color: var(--s-soft);
+	border: 1px solid var(--s-line);
 }
 
-.terminal-error {
-	color: var(--nt-badge);
+.terminal-error__box {
+	color: var(--s-danger);
 }
 
 /* A password or passphrase not given is no error (#875): said in the text colour
    the theme makes to read on its ground, as the exit card's. */
-.terminal-error--not-connected {
-	color: var(--nt-text-strong);
+.terminal-error--not-connected .terminal-error__box {
+	color: var(--s-text);
 }
 
 .terminal-error__box {
@@ -2498,14 +2563,10 @@ function onDragEnd(): void {
 	margin: 4px 0;
 }
 
-/* Exit overlay: a card of the theme's own opaque ground, over the pane, with a
-   neutral scrim only over a terminal the hub has no record of (below). The
-   card's text and its ground are a pair
-   the theme guarantees (`--nt-text-strong` is made to read at 4.5:1 on
-   `--nt-bg`), so what lies behind — the terminal's content, a wallpaper, a
-   translucent terminal — never decides whether it reads. Every colour a rule
-   below gives its text is checked against its ground, in every bundled theme,
-   by TerminalPane.spec.ts. */
+/* Exit overlay: a card of an opaque surface, over the pane, with a neutral scrim only
+   over a terminal the hub has no record of (below). The surface's text reads on its
+   ground in every theme, so what lies behind — the terminal's content, a wallpaper, a
+   translucent terminal — never decides whether it reads. */
 /* No scrim and no blur: what the terminal last printed stays readable, and
    the wheel and selection reach it everywhere but on the card (#927). */
 .exit-overlay {
@@ -2536,10 +2597,10 @@ function onDragEnd(): void {
 	gap: 12px;
 	max-width: min(36rem, 100%);
 	padding: 16px 20px;
-	border-radius: 8px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
+	border-radius: 10px;
+	background: var(--s-ground);
+	color: var(--s-text);
+	border: 1px solid var(--s-line);
 	box-shadow: var(--nt-shadow);
 	text-align: center;
 }
@@ -2569,42 +2630,9 @@ function onDragEnd(): void {
 	gap: 8px;
 }
 
-/* The same buttons as before, in colours that read on the card: outlined on
-   its ground, and Restart filled with the accent as the action to take. */
-.exit-btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	background: transparent;
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	cursor: pointer;
-	transition: border-color 0.12s;
-}
-
-.exit-btn--primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-	border-color: var(--nt-accent);
-}
-
-/* Hover marks the edge and leaves the colours alone: a tinted ground would
-   take the text below the contrast it was chosen for. */
-.exit-btn:hover:not(:disabled) {
-	border-color: var(--nt-text-strong);
-}
-
-.exit-btn:focus-visible,
 .exit-option input:focus-visible {
-	outline: 2px solid var(--nt-accent);
+	outline: 2px solid var(--s-mark);
 	outline-offset: 2px;
-}
-
-.exit-btn:disabled {
-	opacity: 0.6;
-	cursor: default;
 }
 
 .exit-options {
@@ -2624,41 +2652,43 @@ function onDragEnd(): void {
 
 .exit-option input {
 	margin: 0;
-	accent-color: var(--nt-accent);
+	accent-color: var(--s-mark);
 	cursor: pointer;
 }
 
-/* Where "Always do this" applies: two segments, the chosen one filled with
-   the accent like Restart. Dimmed while the box is unchecked, but still
-   there to click: picking one checks the box. */
+/* Where "Always do this" applies: two segments, the chosen one lit and outlined
+   in the accent. Softer while the box is unchecked, but still there to click:
+   picking one checks the box. */
 .exit-scope {
 	display: inline-flex;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	overflow: hidden;
-	transition: opacity 0.12s;
-}
-
-.exit-scope--off {
-	opacity: 0.55;
+	gap: 2px;
 }
 
 .exit-scope-option {
 	position: relative;
 	padding: 2px 10px;
+	border: 1px solid transparent;
+	border-radius: 6px;
 	font-size: 12px;
-	background: transparent;
-	color: var(--nt-text-strong);
+	color: var(--s-soft);
 	cursor: pointer;
 }
 
-.exit-scope-option + .exit-scope-option {
-	border-left: 1px solid var(--nt-border);
+.exit-scope-option:hover {
+	background: var(--s-hover);
 }
 
-.exit-scope-option--on {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
+.exit-scope-option--on,
+.exit-scope-option--on:hover {
+	background: var(--s-selected);
+	color: var(--s-text);
+	border-color: var(--s-mark);
+}
+
+.exit-scope--off .exit-scope-option--on {
+	background: var(--s-hover);
+	color: var(--s-soft);
+	border-color: transparent;
 }
 
 /* The radio itself is not drawn; the segment is. It stays in the page for the
@@ -2672,7 +2702,7 @@ function onDragEnd(): void {
 }
 
 .exit-scope-option:has(input:focus-visible) {
-	outline: 2px solid var(--nt-accent);
+	outline: 2px solid var(--s-mark);
 	outline-offset: -2px;
 }
 
@@ -2694,22 +2724,26 @@ function onDragEnd(): void {
 
 /* Cancel, under "Waiting for <host>…" (#605): the one thing on the line that
    takes a click, on the same opaque ground as the line. */
-.exit-status__cancel {
+.exit-status .exit-status__cancel {
 	pointer-events: auto;
-	background: rgb(var(--nt-bg-rgb));
+	background: linear-gradient(var(--s-hover), var(--s-hover)) var(--s-ground);
+}
+
+.exit-status .exit-status__cancel:hover {
+	background: linear-gradient(var(--s-selected), var(--s-selected)) var(--s-ground);
 }
 
 .exit-status__text {
 	padding: 6px 12px;
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
+	border-radius: 8px;
+	background: var(--s-ground);
+	color: var(--s-text);
+	border: 1px solid var(--s-line);
 	font-size: 13px;
 	text-align: center;
 }
 
-/* Reconnecting overlay */
+/* A strip across the top of the terminal, which is remembered, not live. */
 .detached-banner {
 	position: absolute;
 	top: 0;
@@ -2720,8 +2754,9 @@ function onDragEnd(): void {
 	align-items: center;
 	gap: 10px;
 	padding: 6px 10px;
-	background: var(--nt-badge-warning, #f9e2af);
-	color: #000;
+	background: var(--s-ground);
+	color: var(--s-text);
+	border-bottom: 1px solid var(--s-line);
 	font-size: 12px;
 }
 
@@ -2730,21 +2765,6 @@ function onDragEnd(): void {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.detached-btn {
-	flex-shrink: 0;
-	padding: 2px 10px;
-	border: 1px solid rgba(0, 0, 0, 0.35);
-	border-radius: 3px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	cursor: pointer;
-}
-
-.detached-btn:hover {
-	background: rgba(0, 0, 0, 0.1);
 }
 
 .reconnecting-overlay {
@@ -2760,7 +2780,11 @@ function onDragEnd(): void {
 }
 
 .reconnecting-text {
-	color: var(--nt-fg);
+	padding: 6px 12px;
+	border-radius: 8px;
+	background: var(--s-ground);
+	color: var(--s-text);
+	border: 1px solid var(--s-line);
 	font-size: 14px;
 	font-weight: 500;
 }

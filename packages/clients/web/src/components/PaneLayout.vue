@@ -19,6 +19,8 @@
 					:pane-id="node.paneId"
 					:host-id="hostId"
 					:has-multiple-panes="props.hasMultiplePanes ?? false"
+					:active="node.paneId === activePaneId"
+					:marked="markActive"
 					@split-right="(chId: string) => emit('split', chId, 'vertical')"
 					@split-down="(chId: string) => emit('split', chId, 'horizontal')"
 					@close-pane="(chId: string, ended?: { keep: boolean }) => emit('close-pane', chId, ended)"
@@ -91,6 +93,8 @@
 				:host-id="hostId"
 				:tab-id="tabId"
 				:has-multiple-panes="props.hasMultiplePanes"
+				:active-pane-id="activePaneId"
+				:mark-active="markActive"
 				:style="firstStyle"
 				@split="(chId: string, dir: 'horizontal' | 'vertical') => emit('split', chId, dir)"
 				@close-pane="(chId: string, ended?: { keep: boolean }) => emit('close-pane', chId, ended)"
@@ -124,6 +128,8 @@
 				:host-id="hostId"
 				:tab-id="tabId"
 				:has-multiple-panes="props.hasMultiplePanes"
+				:active-pane-id="activePaneId"
+				:mark-active="markActive"
 				:style="secondStyle"
 				@split="(chId: string, dir: 'horizontal' | 'vertical') => emit('split', chId, dir)"
 				@close-pane="(chId: string, ended?: { keep: boolean }) => emit('close-pane', chId, ended)"
@@ -171,6 +177,10 @@ const props = defineProps<{
 	tabId?: string | null;
 	/** Whether the current tab has multiple panes (SC-12, for search scope toggle). */
 	hasMultiplePanes?: boolean;
+	/** The pane of the tab the keyboard goes to. */
+	activePaneId?: string | null;
+	/** Whether that pane is marked: the tab shows several terminals (#1378). */
+	markActive?: boolean;
 }>();
 
 const emit = defineEmits<{

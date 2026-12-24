@@ -3159,9 +3159,6 @@ function onSidebarOpenCurrentTab(channelId: string): void {
 // Multi-pane search (SC-11, SC-12)
 // ---------------------------------------------------------------------------
 
-/**
- * Check if a tab has multiple panes (SC-12: scope toggle visibility).
- */
 /** The pane of a tab the keyboard goes to: the one used last, else its first. */
 function activePaneOf(tabId: string): string | null {
 	const root = layout.layouts.value[tabId];
@@ -3169,11 +3166,15 @@ function activePaneOf(tabId: string): string | null {
 	return layout.activePaneIds.value[tabId] ?? findFirstLeafPaneId(root);
 }
 
+/** Whether the active pane needs telling from others: a tab showing two terminals or more. */
 function tabHasSeveralTerminals(tabId: string): boolean {
 	const root = layout.layouts.value[tabId];
 	return root !== null && root !== undefined && collectTerminalChannelIds(root).length > 1;
 }
 
+/**
+ * Check if a tab has multiple panes (SC-12: scope toggle visibility).
+ */
 function tabHasMultiplePanes(tabId: string): boolean {
 	const root = layout.layouts.value[tabId];
 	if (root === null || root === undefined) return false;
@@ -3424,6 +3425,17 @@ body,
 	background: rgba(var(--nt-card-rgb), var(--nt-terminal-alpha));
 	color: var(--s-soft);
 	font-size: 13px;
+}
+
+/* A host's name can be long: the button wraps it, inside the card. */
+.pane-empty .pane-empty-action {
+	height: auto;
+	min-height: 36px;
+	max-width: calc(100% - 32px);
+	padding: 6px 16px;
+	line-height: 1.4;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 .pane-empty-hint {

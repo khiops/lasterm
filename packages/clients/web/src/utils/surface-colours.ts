@@ -163,12 +163,12 @@ export function surfaceVariables(theme: LastermTheme): Record<string, string> {
 	const { ground, card } = surfaces;
 	variables["--nt-ground-rgb"] = rgb(ground).join(", ");
 	variables["--nt-card-rgb"] = rgb(card).join(", ");
-	// The active pane's line lies between its card and the ground.
-	variables["--nt-card-active-line"] = fit(
-		mix(solid(theme.ui.accent), card, 0.6),
-		[card, ground],
-		MARK,
-	);
+	// The active pane's line lies between its card and the ground: seen on both, or on the card
+	// where no colour is.
+	const line = mix(solid(theme.ui.accent), card, 0.6);
+	const onBoth = fit(line, [card, ground], MARK);
+	variables["--nt-card-active-line"] =
+		worst(onBoth, [card]) >= MARK ? onBoth : fit(line, [card], MARK);
 	// The write dot, in a pane's header.
 	variables["--nt-card-live"] = fit(solid(theme.colors.green), [card], MARK);
 	variables["--nt-card-waiting"] = fit(solid(theme.colors.yellow), [card], MARK);

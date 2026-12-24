@@ -2377,9 +2377,9 @@ function onDragEnd(): void {
 	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.06em;
-	/* --nt-status-error is made to read on the theme's background: the mark keeps that ground. */
-	color: var(--nt-status-error);
-	background: var(--nt-bg);
+	/* The danger colour is made to read on the card: the mark keeps that ground, opaque. */
+	color: var(--s-danger);
+	background: var(--s-ground);
 	border: 1px solid currentColor;
 	user-select: none;
 	white-space: nowrap;

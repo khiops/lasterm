@@ -6,7 +6,7 @@
 import { BUNDLED_THEMES, type Channel, type Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 
 const whiteWallpaper = vi.hoisted(
 	() =>
@@ -919,6 +919,15 @@ function expectMark(css: string, ground: Rgb, what: string): void {
 	expect(ratio, `${what}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(GRAPHIC_CONTRAST);
 }
 
+/** A held space bar, which presses the button with the keyboard. */
+const KEY_SPACE = (type: "keyDown" | "keyUp") => ({
+	type,
+	key: " ",
+	code: "Space",
+	text: type === "keyDown" ? " " : "",
+	windowsVirtualKeyCode: 32,
+});
+
 describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) => {
 	const isBundled = name in BUNDLED_THEMES;
 
@@ -980,6 +989,30 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 				GRAPHIC_CONTRAST,
 			);
 		}
+	});
+
+	it("darkens a lit button, and one in a row, when pressed without the pointer or with it", async () => {
+		mount(() =>
+			h("div", { class: "surface-card", style: "background: var(--s-ground)" }, [
+				h(AppButton as Component, { id: "lit", "aria-pressed": "true" }, () => "Regex"),
+				h("div", { class: "surface-row", style: "padding: 8px" }, [
+					h(AppButton as Component, { kind: "quiet", id: "in-row" }, () => "Close"),
+				]),
+			]),
+		);
+		await showTheme();
+		const lit = one("#lit");
+		const rest = getComputedStyle(lit).backgroundColor;
+		lit.focus();
+		await cdp().send("Input.dispatchKeyEvent", KEY_SPACE("keyDown"));
+		const held = getComputedStyle(lit).backgroundColor;
+		await cdp().send("Input.dispatchKeyEvent", KEY_SPACE("keyUp"));
+		if (isBundled) expect(held).not.toBe(rest);
+		const grounds: Record<string, Rgb> = {};
+		await inEachState(one("#in-row"), (state) => {
+			grounds[state] = drawnGround(one("#in-row"));
+		});
+		if (isBundled) expect(grounds.pressed).not.toEqual(grounds.hovered);
 	});
 
 	it("reads a destructive button whose colour the theme got wrong", async () => {
@@ -1067,6 +1100,12 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		await press("P", { ctrl: true, shift: true });
 		const palette = one(".palette-card");
 		const input = one(".palette-input");
+		expect(document.activeElement, "the field with the keyboard").toBe(input);
+		expectMark(
+			getComputedStyle(one(".palette-search")).borderBottomColor,
+			drawnGround(palette),
+			"the field's focus",
+		);
 		expect(textContrast(input, "::placeholder"), "the hint").toBeGreaterThanOrEqual(
 			TEXT_CONTRAST_AA,
 		);
@@ -1219,6 +1258,20 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		const ring = getComputedStyle(listed);
 		expect([ring.outlineStyle, ring.outlineWidth]).toEqual(["solid", "2px"]);
 		expectMark(ring.outlineColor, drawnGround(listed), "the ring of a listed terminal");
+	});
+
+	it("marks the active pane on its card when no colour shows on the ground too", async () => {
+		await openWindow();
+		await showTheme({
+			...theme,
+			colors: { ...theme.colors, background: "#a0a0a0" },
+			ui: { ...theme.ui, sidebar: "#303030" },
+		});
+		expectMark(
+			getComputedStyle(one('[data-pane-id="P1"] .terminal-pane')).borderTopColor,
+			[160, 160, 160],
+			"the active pane's line",
+		);
 	});
 
 	it("marks the active pane, and tells who writes by a dot's shape", async () => {

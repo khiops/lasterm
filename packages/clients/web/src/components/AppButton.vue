@@ -116,7 +116,7 @@ withDefaults(defineProps<Base & ({ icon: true; label: string } | { icon?: false;
 }
 
 .surface-row .app-button--quiet:active {
-	background: linear-gradient(var(--s-hover), var(--s-hover)) var(--s-ground);
+	background: linear-gradient(var(--s-pressed), var(--s-pressed)) var(--s-ground);
 }
 
 .app-button--danger {
@@ -138,7 +138,8 @@ withDefaults(defineProps<Base & ({ icon: true; label: string } | { icon?: false;
 	border-color: var(--s-mark);
 }
 
-.app-button[aria-pressed="true"]:hover {
+.app-button[aria-pressed="true"]:hover,
+.app-button[aria-pressed="true"]:active {
 	background: var(--s-pressed);
 }
 

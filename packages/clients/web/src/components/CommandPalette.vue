@@ -201,6 +201,11 @@ function typeOf(row: Extract<DisplayRow, { kind: "item" }>): string | null {
 	border-bottom: 1px solid var(--s-line);
 }
 
+/* The field's focus, across the card's width. */
+.palette-search:focus-within {
+	border-bottom-color: var(--s-mark);
+}
+
 .palette-search-icon {
 	flex-shrink: 0;
 	color: var(--s-soft);

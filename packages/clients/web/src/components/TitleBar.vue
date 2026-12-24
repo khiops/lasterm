@@ -160,5 +160,6 @@ onUnmounted(() => {
 .titlebar .titlebar-btn-close:hover {
 	background: #e81123;
 	color: #fff;
+	outline-color: currentColor;
 }
 </style>

@@ -659,6 +659,8 @@ describe("the cards", () => {
 		await sideBySide();
 		const [first, second, body] = [cardOf("P1"), cardOf("P2"), box(".terminal-body")];
 		expect(second.left - first.right).toBe(4);
+		// Half each: both give up the gap.
+		expect(second.width).toBeCloseTo(first.width, 1);
 		expect(first.left).toBe(body.left);
 		expect(first.top).toBe(body.top);
 		expect(body.right - second.right).toBe(4);
@@ -806,6 +808,30 @@ describe("the floating files panel's top", () => {
 	});
 });
 
+describe("a window with no tab", () => {
+	it("keeps the whole name of a long host inside the card, on its button", async () => {
+		await page.viewport(600, 600);
+		await mountWindow({
+			hosts: [
+				{
+					id: HOST_A,
+					label: "production-database-replica-europe-west.internal.example.com/maintenance",
+					type: "ssh",
+					connected: true,
+				},
+			],
+			layout: { tabs: [] },
+		});
+		const card = box(".pane-empty");
+		const button = document.querySelector(".pane-empty-action") as HTMLElement;
+		const drawn = button.getBoundingClientRect();
+		expect(drawn.left).toBeGreaterThanOrEqual(card.left);
+		expect(drawn.right).toBeLessThanOrEqual(card.right);
+		expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth);
+		expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
+	});
+});
+
 describe("the handles between the cards, and the window's close button", () => {
 	const GROUND: Rgb = [24, 24, 37];
 	beforeEach(() => {
@@ -841,6 +867,18 @@ describe("the handles between the cards, and the window's close button", () => {
 		},
 	);
 
+	it("a splitter dragged past its stop keeps its mark until the drag ends", async () => {
+		await sideBySide();
+		const handle = document.querySelector(".pane-splitter") as HTMLElement;
+		const mark = themeColour("--nt-ground-mark");
+		await whileDragged(handle, -5000, async () => {
+			await settle();
+			expect(handle.getBoundingClientRect().left).toBeGreaterThan(0);
+			expect(background(handle)).toBe(`rgb(${mark.join(", ")})`);
+		});
+		expect(background(handle)).toBe("rgb(24, 24, 37)");
+	});
+
 	it("the close button turns red under the pointer", async () => {
 		desktop.on = true;
 		await sideBySide();
@@ -852,6 +890,13 @@ describe("the handles between the cards, and the window's close button", () => {
 		});
 		expect(states["at rest"]).toBe("rgba(0, 0, 0, 0)");
 		expect(states.hovered).toBe("rgb(232, 17, 35)");
+
+		// Its ring is seen on the red too, whatever the theme's accent.
+		close.blur();
+		close.focus({ focusVisible: true } as FocusOptions);
+		await userEvent.hover(close);
+		const ring = getComputedStyle(close);
+		expect([ring.outlineStyle, ring.outlineColor]).toEqual(["solid", "rgb(255, 255, 255)"]);
 	});
 });
 

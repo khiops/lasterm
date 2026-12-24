@@ -203,7 +203,15 @@ describe("TerminalPane buttons under the pointer", () => {
 });
 
 describe("TerminalPane REC mark, drawn (#80)", () => {
-	for (const [name, theme] of Object.entries(BUNDLED_THEMES)) {
+	const mocha = BUNDLED_THEMES["catppuccin-mocha"]!;
+	const { badgeDanger: _danger, ...ui } = mocha.ui;
+	const midGrey = {
+		...mocha,
+		name: "mid-grey",
+		colors: { ...mocha.colors, background: "#707070" },
+		ui: { ...ui, badge: "#606060" },
+	};
+	for (const [name, theme] of Object.entries({ ...BUNDLED_THEMES, "a mid-grey theme": midGrey })) {
 		// Mutation caught: the theme's red on a darkened ground (2.2:1 in one-half-light).
 		it(`reads the REC mark in ${name}`, async () => {
 			useThemeStore().applyTheme(theme);
@@ -349,8 +357,8 @@ describe("TerminalPane drawn at the size another client gives its terminal", () 
 		await openLook(); // 100 columns of 9 px, in 400 px
 		const container = one(".terminal-container");
 		expect(container.scrollWidth).toBeGreaterThan(container.clientWidth);
-		container.scrollLeft = 50;
-		expect(container.scrollLeft).toBe(50);
+		await userEvent.wheel(container, { delta: { x: 50, y: 0 } });
+		await vi.waitFor(() => expect(container.scrollLeft).toBe(50));
 		// The text's inset, the columns and the scrollbar.
 		expect(one(".xterm").getBoundingClientRect().width).toBe(6 + 900 + 12);
 	});

@@ -838,6 +838,18 @@ onMounted(() => {
 	border-radius: 0 3px 3px 0;
 }
 
+/* Forced colours drop fills and shadows, which both marks of the selected host are. */
+@media (forced-colors: active) {
+	.selection-pill {
+		background: Highlight;
+	}
+
+	.badge--ring {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+}
+
 .badge-wrapper.selected .badge,
 .badge-wrapper:not(.selected):hover .badge {
 	border-radius: var(--rail-squircle);

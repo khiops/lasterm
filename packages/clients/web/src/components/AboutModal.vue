@@ -2,6 +2,7 @@
 	<Teleport to="body">
 		<DialogFrame
 			v-if="show"
+			ref="frame"
 			class="about-modal"
 			role="dialog"
 			aria-modal="true"
@@ -11,6 +12,7 @@
 			:close-label="t(copy.close)"
 			@close="emit('close')"
 			@backdrop="emit('close')"
+			@keydown="onKeydown"
 		>
 			<div class="about-identity">
 				<span class="about-appname">Lasterm</span>
@@ -61,6 +63,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useModalFocus } from '../composables/useModalFocus.js';
 import { aboutMessages as copy } from '../i18n/about-messages.js';
 import { type LocalizedMessage, message } from '../i18n/messages.js';
 import { useAuthStore } from '../stores/auth.js';
@@ -81,6 +84,14 @@ const props = defineProps<{
 const emit = defineEmits<{
 	close: [];
 }>();
+
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => props.show,
+	root: computed(() => frame.value?.card ?? null),
+	close: () => emit('close'),
+	raiseOnOpen: true,
+});
 
 const authStore = useAuthStore();
 const language = useDisplayLanguageStore();

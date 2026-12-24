@@ -492,6 +492,11 @@ export const spawns = () => sent.filter((m) => m.type === "SPAWN");
 export const paneText = (): string => root.textContent?.replace(/\s+/g, " ") ?? "";
 export const button = (label: string) =>
 	[...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+/** An entry of the terminal's menu, by its text without its shortcut. */
+export const menuEntry = (label: string) =>
+	[...document.querySelectorAll<HTMLButtonElement>(".context-menu .app-menu-item")].find(
+		(b) => b.querySelector(".app-menu-item__text")?.textContent?.trim() === label,
+	);
 
 export const lastOutput = (over: Partial<EndedOutput> = {}): EndedOutput => ({
 	snapshot: { serialized: "LAST-SCREEN", cols: 100, rows: 30, cursorX: 0, cursorY: 0 },

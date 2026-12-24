@@ -4,8 +4,8 @@
  */
 import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
 import { expect } from "vitest";
-import { cdp, page } from "vitest/browser";
-import { contrastRatio } from "../stores/theme.js";
+import { cdp, page, userEvent } from "vitest/browser";
+import { contrastRatio, TEXT_CONTRAST_AA } from "../stores/theme.js";
 
 export type Rgb = [number, number, number];
 
@@ -313,4 +313,48 @@ export function withoutTransitions(): HTMLStyleElement {
 		"*, *::before, *::after { transition: none !important; animation: none !important; }";
 	document.head.appendChild(style);
 	return style;
+}
+
+/** WCAG's 3:1, which a disabled entry has here. */
+const DISABLED_CONTRAST = 3;
+
+/** Every text of a menu's own entries reads in each state, with and without the keyboard. */
+export async function everyEntryReads(of: HTMLElement): Promise<void> {
+	const entries = [...of.querySelectorAll<HTMLElement>(".app-menu-item")];
+	expect(entries.length).toBeGreaterThan(1);
+	for (const entry of entries) {
+		const off = entry.matches(":disabled");
+		const other = entries.find((el) => el !== entry && !el.matches(":disabled")) as HTMLElement;
+		const written = textsIn(entry);
+		expect(written.length).toBeGreaterThan(0);
+		const wash = (name: string) => {
+			const probe = document.createElement("i");
+			probe.style.background = name;
+			of.appendChild(probe);
+			const ground = drawnGround(probe);
+			probe.remove();
+			return ground;
+		};
+		for (const keyboard of off ? [false] : [false, true]) {
+			// A key, for the focus to be the keyboard's.
+			await userEvent.keyboard("{Home}");
+			(keyboard ? entry : other).focus();
+			expect(entry.matches(":focus-visible")).toBe(keyboard);
+			await inEachState(entry, (state) => {
+				// One wash at a time: two states at once are the pressed one.
+				const [rest, hovered] = keyboard
+					? ["var(--s-selected)", "var(--s-pressed)"]
+					: ["none", "var(--s-hover)"];
+				const drawn = { "at rest": rest, hovered, pressed: "var(--s-pressed)" }[state];
+				if (!off) expect(drawnGround(entry), state).toEqual(wash(drawn));
+				expect(textsIn(entry), state).toEqual(written);
+				for (const text of written) {
+					const what = `${text.textContent?.trim()} ${state}, keyboard ${keyboard}`;
+					expect(textContrast(text), what).toBeGreaterThanOrEqual(
+						off ? DISABLED_CONTRAST : TEXT_CONTRAST_AA,
+					);
+				}
+			});
+		}
+	}
 }

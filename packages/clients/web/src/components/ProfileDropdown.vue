@@ -1,81 +1,71 @@
 <template>
-	<Teleport to="body">
-		<div
-			v-if="visible"
-			class="profile-dropdown-backdrop"
-			@mousedown.self="emit('close')"
-			@keydown.escape="emit('close')"
-		>
-			<div
-				ref="dropdownEl"
-				class="profile-dropdown"
-				:style="positionStyle"
-				role="menu"
-				:aria-label="t('title')"
-			>
-				<!-- Profile list -->
-				<template v-if="loadingProfiles">
-					<div class="profile-dropdown__loading">{{ t('loading') }}</div>
-				</template>
+	<AppMenu
+		class="profile-dropdown"
+		:role="showQuickInput ? 'group' : 'menu'"
+		:open="visible"
+		:x="at.x"
+		:y="at.y"
+		align-end
+		:label="t('title')"
+		:opener="() => anchorEl"
+		@close="emit('close')"
+	>
+		<p v-if="loadingProfiles" class="profile-dropdown__loading text-soft" role="menuitem" aria-disabled="true">
+			{{ t('loading') }}
+		</p>
 
-				<template v-else>
-					<button
-						v-for="profile in visibleProfiles"
-						:key="profile.id"
-						class="profile-dropdown__item"
-						:class="{ 'profile-dropdown__item--default': isDefault(profile.id) }"
-						role="menuitem"
-						type="button"
-						@click="onProfileClick(profile.id)"
-					>
+		<template v-else>
+			<!-- A menu holds no field: beside it, the profiles are one of their own. -->
+			<div v-if="visibleProfiles.length > 0" :role="showQuickInput ? 'menu' : undefined" :aria-label="showQuickInput ? t('title') : undefined">
+				<AppMenuItem
+					v-for="profile in visibleProfiles"
+					:key="profile.id"
+					@choose="profilesStore.spawnFromProfile(profile.id)"
+				>
+					<span class="profile-dropdown__entry">
 						<span class="profile-dropdown__icon" aria-hidden="true">
-							{{ profileIcon(profile) }}
+							<template v-if="profile.iconType === 'emoji' && profile.iconValue">{{ profile.iconValue }}</template>
+							<AppIcon v-else name="play" />
 						</span>
 						<span class="profile-dropdown__info">
-							<span class="profile-dropdown__name">
+							<span
+								class="profile-dropdown__name"
+								:class="{ 'profile-dropdown__name--default': profile.overrideType === 'default' }"
+							>
 								{{ profile.name }}
-								<span v-if="isDefault(profile.id)" class="profile-dropdown__default-mark" :aria-label="t('default')">✓</span>
+								<span v-if="profile.overrideType === 'default'" class="profile-dropdown__default-mark" role="img" :aria-label="t('default')">
+									<AppIcon name="check" />
+								</span>
 							</span>
 							<span class="profile-dropdown__shell" :title="profile.shell">{{ truncateShell(profile.shell) }}</span>
 						</span>
-					</button>
-
-					<template v-if="visibleProfiles.length > 0">
-						<div class="profile-dropdown__divider" role="separator" />
-					</template>
-
-					<!-- Quick command -->
-					<button
-						v-if="!showQuickInput"
-						class="profile-dropdown__item profile-dropdown__item--action"
-						role="menuitem"
-						type="button"
-						@click="onRunCommand"
-					>
-						<span class="profile-dropdown__icon" aria-hidden="true">⌨</span>
-						<span class="profile-dropdown__info">
-							<span class="profile-dropdown__name">{{ t('runCommand') }}</span>
-						</span>
-					</button>
-
-					<QuickCommandInput
-						v-else
-						@close="emit('close')"
-					/>
-				</template>
+					</span>
+				</AppMenuItem>
 			</div>
-		</div>
-	</Teleport>
+
+			<hr v-if="visibleProfiles.length > 0" />
+
+			<AppMenuItem v-if="!showQuickInput" keep-open @choose="showQuickInput = true">
+				<span class="profile-dropdown__entry">
+					<span class="profile-dropdown__icon" aria-hidden="true"><AppIcon name="keyboard" /></span>
+					{{ t('runCommand') }}
+				</span>
+			</AppMenuItem>
+			<QuickCommandInput v-else @close="emit('close')" />
+		</template>
+	</AppMenu>
 </template>
 
 <script setup lang="ts">
-import type { LaunchProfile } from "@lasterm/shared";
 import type { HostVisibleProfile } from "../stores/profiles.js";
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import { message } from "../i18n/messages.js";
 import { profileDropdownMessages } from "../i18n/profile-navigation-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useProfilesStore } from "../stores/profiles.js";
+import AppIcon from "./AppIcon.vue";
+import AppMenu from "./AppMenu.vue";
+import AppMenuItem from "./AppMenuItem.vue";
 import QuickCommandInput from "./QuickCommandInput.vue";
 
 const props = defineProps<{
@@ -97,92 +87,57 @@ function t(key: keyof typeof profileDropdownMessages): string {
 	return message(language.locale, profileDropdownMessages[key]);
 }
 
-const dropdownEl = ref<HTMLElement | null>(null);
 const loadingProfiles = ref(false);
 const visibleProfiles = ref<HostVisibleProfile[]>([]);
 const showQuickInput = ref(false);
 
-// -------------------------------------------------------------------------
-// Position: align dropdown below and right-aligned to the anchor button
-// -------------------------------------------------------------------------
-
-const positionStyle = ref<Record<string, string>>({});
-
-function updatePosition(): void {
-	if (!props.anchorEl) return;
-	const rect = props.anchorEl.getBoundingClientRect();
-	positionStyle.value = {
-		position: "fixed",
-		top: `${rect.bottom + 4}px`,
-		right: `${window.innerWidth - rect.right}px`,
-	};
-}
+/** Under the button that opens it, their right edges in line. */
+const at = ref({ x: 0, y: 0 });
 
 // -------------------------------------------------------------------------
 // Load profiles when visible
 // -------------------------------------------------------------------------
 
+/** The openings so far: the answer to an earlier one is not this one's. */
+let openings = 0;
+
 watch(
 	() => props.visible,
 	async (isVisible) => {
-		if (!isVisible) {
-			showQuickInput.value = false;
-			visibleProfiles.value = [];
-			return;
-		}
-
-		updatePosition();
+		const opening = ++openings;
 		showQuickInput.value = false;
+		visibleProfiles.value = [];
+		loadingProfiles.value = false;
+		if (!isVisible) return;
 
+		const anchor = props.anchorEl?.getBoundingClientRect();
+		if (anchor !== undefined) at.value = { x: anchor.right, y: anchor.bottom + 4 };
 		if (props.hostId === null) return;
 
 		loadingProfiles.value = true;
+		let profiles: HostVisibleProfile[];
 		try {
-			visibleProfiles.value = await profilesStore.fetchHostProfiles(props.hostId);
+			profiles = await profilesStore.fetchHostProfiles(props.hostId);
 		} catch {
-			visibleProfiles.value = [];
-		} finally {
-			loadingProfiles.value = false;
+			profiles = [];
 		}
+		if (opening !== openings) return;
+		visibleProfiles.value = profiles;
+		loadingProfiles.value = false;
+	},
+);
+
+// The profiles are those of the host it was opened for.
+watch(
+	() => props.hostId,
+	() => {
+		if (props.visible) emit("close");
 	},
 );
 
 // -------------------------------------------------------------------------
-// Click-outside: close via Escape key
-// -------------------------------------------------------------------------
-
-function onGlobalKeydown(e: KeyboardEvent): void {
-	if (e.key === "Escape") {
-		emit("close");
-	}
-}
-
-onMounted(() => {
-	window.addEventListener("keydown", onGlobalKeydown, { capture: true });
-});
-
-onUnmounted(() => {
-	window.removeEventListener("keydown", onGlobalKeydown, { capture: true });
-});
-
-// -------------------------------------------------------------------------
 // Helpers
 // -------------------------------------------------------------------------
-
-/**
- * Whether a profile is the host's default: the one a new terminal starts, the
- * user's choice or else its agent's (#802). The hub lists it first, so it is
- * also the one Ctrl+Shift+1 starts.
- */
-function isDefault(profileId: string): boolean {
-	const profile = visibleProfiles.value.find((p) => p.id === profileId);
-	return profile?.overrideType === "default";
-}
-
-function profileIcon(profile: LaunchProfile): string {
-	if (profile.iconType === "emoji" && profile.iconValue) return profile.iconValue;
-	return "▶";
-}
 
 function truncateShell(shell: string): string {
 	const max = 28;
@@ -192,76 +147,18 @@ function truncateShell(shell: string): string {
 	if (name.length <= max) return `…/${name}`;
 	return `${name.slice(0, max)}…`;
 }
-
-// -------------------------------------------------------------------------
-// Actions
-// -------------------------------------------------------------------------
-
-function onProfileClick(profileId: string): void {
-	profilesStore.spawnFromProfile(profileId);
-	emit("close");
-}
-
-function onRunCommand(): void {
-	showQuickInput.value = true;
-}
 </script>
 
 <style scoped>
-.profile-dropdown-backdrop {
-	position: fixed;
-	inset: 0;
-	z-index: 9000;
-}
-
-.profile-dropdown {
-	min-width: 220px;
-	max-width: 320px;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-	padding: 4px 0;
-	z-index: 9001;
-	overflow: hidden;
-}
-
 .profile-dropdown__loading {
-	padding: 8px 12px;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
+	margin: 0;
+	padding: 6px 10px;
 }
 
-.profile-dropdown__item {
+.profile-dropdown__entry {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	width: 100%;
-	padding: 6px 12px;
-	background: transparent;
-	border: none;
-	color: var(--nt-fg);
-	font-family: inherit;
-	font-size: 12px;
-	cursor: pointer;
-	text-align: left;
-	transition: background 0.1s;
-}
-
-.profile-dropdown__item:hover {
-	background: var(--nt-tab-hover);
-}
-
-.profile-dropdown__item--default {
-	font-weight: 600;
-}
-
-.profile-dropdown__item--action {
-	color: var(--nt-text-secondary);
-}
-
-.profile-dropdown__item--action:hover {
-	color: var(--nt-fg);
+	gap: 9px;
 }
 
 .profile-dropdown__icon {
@@ -271,37 +168,32 @@ function onRunCommand(): void {
 	font-size: 13px;
 }
 
+.profile-dropdown__icon svg {
+	display: block;
+	width: 14px;
+	height: 14px;
+	margin: 0 auto;
+}
+
 .profile-dropdown__info {
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
 }
 
-.profile-dropdown__name {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+.profile-dropdown__name--default {
+	font-weight: 600;
 }
 
-.profile-dropdown__default-mark {
-	color: var(--nt-accent);
-	font-size: 11px;
+.profile-dropdown__default-mark svg {
+	width: 12px;
+	height: 12px;
+	vertical-align: -2px;
+	color: var(--s-mark);
 }
 
 .profile-dropdown__shell {
-	font-size: 10px;
-	color: var(--nt-text-secondary);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.profile-dropdown__divider {
-	height: 1px;
-	background: var(--nt-border);
-	margin: 4px 0;
+	font-size: 11px;
+	color: var(--s-soft);
 }
 </style>

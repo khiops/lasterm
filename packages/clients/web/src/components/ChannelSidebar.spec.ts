@@ -14,6 +14,7 @@ import { useConfigStore } from "../stores/config.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
 import "../styles/base.css";
+import ChannelItem from "./ChannelItem.vue";
 import ChannelSidebar from "./ChannelSidebar.vue";
 
 const STAMP = "2026-09-28T00:00:00.000Z";
@@ -212,7 +213,7 @@ describe("ChannelSidebar, the ungrouped group's name", () => {
 		item("o1").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 		await nextTick();
 		const action = [
-			...document.querySelectorAll<HTMLButtonElement>(".channel-context-menu__item"),
+			...document.querySelectorAll<HTMLButtonElement>(".channel-context-menu .app-menu-item"),
 		].find((button) => button.textContent?.trim() === "Retirer du groupe");
 		expect(action).toBeDefined();
 		action?.click();
@@ -221,6 +222,166 @@ describe("ChannelSidebar, the ungrouped group's name", () => {
 			expect.stringMatching(/\/api\/channels\/o1$/),
 			expect.objectContaining({ method: "PATCH", body: '{"group_id":null}' }),
 		);
+	});
+});
+
+describe("the menus of the terminal list", () => {
+	const menuEntries = () => [...document.querySelectorAll<HTMLButtonElement>(".app-menu-item")];
+	const texts = () => menuEntries().map((entry) => entry.textContent?.trim());
+	const onEntry = () => document.activeElement?.textContent?.trim();
+
+	async function openMenu(at: Element | null | undefined): Promise<void> {
+		at?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await nextTick();
+		await nextTick();
+	}
+
+	async function choose(text: string): Promise<void> {
+		menuEntries()
+			.find((entry) => entry.textContent?.trim() === text)
+			?.click();
+		await nextTick();
+	}
+
+	const header = (name: string) =>
+		[...root.querySelectorAll(".group-header")].find((el) => el.textContent?.includes(name));
+
+	/** One listed terminal alone, with every event it can send. */
+	function mountItem(over: Partial<Channel>, groups: string[]): string[] {
+		const said: string[] = [];
+		const say =
+			(what: string) =>
+			(...args: unknown[]) =>
+				said.push([what, ...args].join(" "));
+		root = document.createElement("div");
+		document.body.appendChild(root);
+		app = createApp({
+			render: () =>
+				h(ChannelItem, {
+					channel: { ...channel("c1"), ...over },
+					index: 1,
+					isSelected: false,
+					isUnread: false,
+					focusable: true,
+					availableGroups: groups.map((id) => group(id)),
+					onOpenNewTab: say("new-tab"),
+					onOpenCurrentTab: say("current-tab"),
+					onTriggerRename: say("rename"),
+					onConfigureCommand: say("configure"),
+					onSetWelcome: say("welcome"),
+					onRestart: say("restart"),
+					onMoveToGroup: say("move"),
+					onDestroy: say("kill"),
+					onDelete: say("delete"),
+				}),
+		});
+		app.use(pinia);
+		app.mount(root);
+		return said;
+	}
+
+	const OPEN: [string, string][] = [
+		["Open in New Tab", "new-tab c1"],
+		["Open in Current Tab", "current-tab c1"],
+		["Rename", "rename c1"],
+	];
+	const CONFIGURE: [string, string] = ["Configure Command", "configure c1"];
+	const WELCOME: [string, string] = ["Set as Welcome Tab", "welcome c1"];
+
+	it.each<[string, Partial<Channel>, string[], [string, string][]]>([
+		["running, alone", {}, [], [...OPEN, CONFIGURE, WELCOME, ["Kill Terminal", "kill c1"]]],
+		[
+			"the welcome one, in a group",
+			{ groupId: "ops", isWelcome: true },
+			["web"],
+			[
+				...OPEN,
+				CONFIGURE,
+				["Unset Welcome Tab", "welcome c1"],
+				["Remove from group", "move c1 "],
+				["Move to web", "move c1 web"],
+				["Kill Terminal", "kill c1"],
+			],
+		],
+		[
+			"ended",
+			{ status: "dead" },
+			[],
+			[...OPEN, CONFIGURE, WELCOME, ["Restart", "restart c1"], ["Delete", "delete c1"]],
+		],
+		[
+			"kept as its output alone",
+			{ status: "dead", endReason: "ssh_daemon_detached" },
+			[],
+			[...OPEN, WELCOME, ["Delete", "delete c1"]],
+		],
+	])("has its entries for a terminal %s, each said once", async (_, over, groups, all) => {
+		const said = mountItem(over, groups);
+		for (const [text, answer] of all) {
+			await openMenu(item("c1"));
+			expect(texts()).toEqual(all.map(([entry]) => entry));
+			expect(onEntry()).toBe("Open in New Tab");
+			await choose(text);
+			expect(said.splice(0)).toEqual([answer]);
+			expect(menuEntries()).toEqual([]);
+		}
+	});
+
+	it("closes when its terminal goes", async () => {
+		const { channelsStore } = mountSidebar();
+		await openMenu(item("g1"));
+		expect(onEntry()).toBe("Open in New Tab");
+		channelsStore.channels = channelsStore.channels.filter(({ id }) => id !== "g1");
+		await nextTick();
+		expect(menuEntries()).toEqual([]);
+	});
+
+	it("deletes a group once with Enter, and asks nothing", async () => {
+		const remove = vi.spyOn(useChannelsStore(), "removeGroup").mockResolvedValue();
+		mountSidebar();
+		await openMenu(header("ops"));
+		expect(texts()).toEqual(["Rename", "Delete group"]);
+		expect(onEntry()).toBe("Rename");
+		await press("End");
+		await press("Enter");
+		expect(remove).toHaveBeenCalledExactlyOnceWith("ops");
+		expect(menuEntries()).toEqual([]);
+		expect(document.querySelector('[role="dialog"]')).toBeNull();
+	});
+
+	it("purges a group with an ended terminal, and renames in place", async () => {
+		const rename = vi
+			.spyOn(useChannelsStore(), "renameGroup")
+			.mockResolvedValue(undefined as never);
+		const { channelsStore } = mountSidebar();
+		channelsStore.channels = channelsStore.channels.map((c) =>
+			c.id === "o1" ? { ...c, status: "dead" as const } : c,
+		);
+		await nextTick();
+		await openMenu(header("ops"));
+		expect(texts()).toEqual(["Rename", "Clean Up Dead Terminals", "Delete group"]);
+		const remove = vi.spyOn(channelsStore, "deleteChannel").mockResolvedValue(undefined as never);
+		await choose("Clean Up Dead Terminals");
+		expect(remove).toHaveBeenCalledExactlyOnceWith("o1");
+		await openMenu(header("ops"));
+		await choose("Rename");
+		const field = root.querySelector<HTMLInputElement>(".group-header__input");
+		expect(field?.value).toBe("ops");
+		if (field === null) throw new Error("no field");
+		field.value = "web";
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+		field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		await nextTick();
+		expect(rename).toHaveBeenCalledExactlyOnceWith("ops", "web");
+	});
+
+	it("closes a group's menu when the group goes", async () => {
+		const { channelsStore } = mountSidebar();
+		await openMenu(header("ops"));
+		expect(onEntry()).toBe("Rename");
+		channelsStore.groups = [];
+		await nextTick();
+		expect(menuEntries()).toEqual([]);
 	});
 });
 

@@ -66,8 +66,14 @@ export const useThemeStore = defineStore("theme", () => {
 
 	// ── Load themes from hub API ────────────────────────────────────────
 
+	/**
+	 * Read the hub's themes, and complete them with each bundled theme the hub does not list: an
+	 * older hub, or one that could not write its files, lacks some, and a followed theme must be
+	 * found. The hub's entry wins for a name both have. The list is assigned once, complete.
+	 */
 	async function loadThemes(): Promise<void> {
 		const authStore = useAuthStore();
+		let listed = availableThemes.value;
 		try {
 			const response = await hubFetch(`${hubBaseUrl()}/api/themes`, {
 				headers: {
@@ -75,16 +81,17 @@ export const useThemeStore = defineStore("theme", () => {
 				},
 			});
 			if (response.ok) {
-				availableThemes.value = (await response.json()) as LastermTheme[];
+				listed = (await response.json()) as LastermTheme[];
 			}
 		} catch {
-			// API may not exist yet — fall back to bundled themes
+			// No answer from the hub: the themes read before stay, completed below
 		}
 
-		// Always include bundled themes
-		if (availableThemes.value.length === 0) {
-			availableThemes.value = Object.values(BUNDLED_THEMES);
-		}
+		const names = new Set(listed.map((theme) => theme.name));
+		availableThemes.value = [
+			...listed,
+			...Object.values(BUNDLED_THEMES).filter((theme) => !names.has(theme.name)),
+		];
 	}
 
 	// ── Apply theme: set CSS variables on :root ─────────────────────────

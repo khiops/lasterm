@@ -2,6 +2,8 @@ import type { LastermTheme } from "@lasterm/shared";
 import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { effectScope } from "vue";
+import { useAutoSwitch } from "../composables/useAutoSwitch.js";
 import {
 	contrastRatio,
 	hexToRgb,
@@ -629,5 +631,96 @@ describe("useThemeStore — reloadAppearance", () => {
 
 		expect(store.currentTheme?.name).toBe(before);
 		expect(store.appearance.autoSwitch.enabled).toBe(true);
+	});
+});
+
+// ─── loadThemes: a hub whose list lacks some bundled themes ─────────────────
+
+describe("useThemeStore — a hub that lists only some of the bundled themes", () => {
+	let scope: ReturnType<typeof effectScope>;
+	let systemDark: boolean;
+	let onModeChange: ((e: MediaQueryListEvent) => void) | null;
+
+	beforeEach(() => {
+		scope = effectScope();
+		onModeChange = null;
+		vi.spyOn(window, "matchMedia").mockImplementation(
+			() =>
+				({
+					matches: systemDark,
+					addEventListener: (_type: string, cb: (e: MediaQueryListEvent) => void) => {
+						onModeChange = cb;
+					},
+					removeEventListener: () => {
+						onModeChange = null;
+					},
+				}) as unknown as MediaQueryList,
+		);
+	});
+
+	afterEach(() => {
+		scope.stop();
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	function hubListing(themes: LastermTheme[]) {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({ ok: true, json: async () => themes })),
+		);
+	}
+
+	const allBut = (missing: string) =>
+		Object.values(BUNDLED_THEMES).filter((theme) => theme.name !== missing);
+
+	/** What a start does with "follow the system" on, for the two neutral themes. */
+	async function startFollowing() {
+		const store = useThemeStore();
+		store.initialize();
+		await store.loadThemes();
+		scope.run(() => {
+			const follow = useAutoSwitch();
+			follow.darkThemeName.value = "lasterm-dark";
+			follow.lightThemeName.value = "lasterm-light";
+			follow.enabled.value = true;
+		});
+		return store;
+	}
+
+	function systemTurns(dark: boolean) {
+		onModeChange?.({ matches: dark } as MediaQueryListEvent);
+	}
+
+	const shownBackground = () =>
+		setPropertyMock.mock.calls.filter((call) => call[0] === "--nt-bg").at(-1)?.[1];
+
+	for (const missing of ["lasterm-light", "lasterm-dark"]) {
+		for (const startDark of [false, true]) {
+			it(`follows the system without ${missing}, started ${startDark ? "dark" : "light"}`, async () => {
+				systemDark = startDark;
+				hubListing(allBut(missing));
+
+				await startFollowing();
+				expect(shownBackground()).toBe(startDark ? "#1e1e1e" : "#ffffff");
+
+				systemTurns(!startDark);
+				expect(shownBackground()).toBe(startDark ? "#ffffff" : "#1e1e1e");
+			});
+		}
+	}
+
+	it("keeps the hub's colours of a listed theme that has a bundled name", async () => {
+		systemDark = false;
+		const light = BUNDLED_THEMES["lasterm-light"] as LastermTheme;
+		const edited = { ...light, colors: { ...light.colors, background: "#fafaf0" } };
+		hubListing([edited]);
+
+		const store = await startFollowing();
+
+		expect(shownBackground()).toBe("#fafaf0");
+		expect(store.availableThemes.filter((theme) => theme.name === "lasterm-light")).toEqual([
+			edited,
+		]);
 	});
 });

@@ -3,12 +3,14 @@ import { get as httpsGet } from "node:https";
 import { type AddressInfo, createServer as createNetServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createToken } from "../auth.js";
+import { createToken, revokeToken } from "../auth.js";
 import { type Answer, answering, FakeFilesAgent, sent } from "../files/agent-files.fixture.js";
 import { denyListing } from "../files/denied-folder.fixture.js";
+import { HostFilesService } from "../files/host-files-service.js";
 import { normaliseHostPath } from "../files/host-paths.js";
 import { createServer } from "../server.fixture.js";
 import type { AgentConnection } from "../session/agent-connection.js";
@@ -928,6 +930,374 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 		} finally {
 			vi.restoreAllMocks();
 			allow();
+		}
+	});
+
+	describe("archive ticket refusals", () => {
+		type Plan = { name?: unknown; entries?: unknown; skipped?: unknown };
+		const plain = (url: string, headers: Record<string, string> = {}) =>
+			server.inject({ method: "GET", url, headers });
+		const askArchive = (plan: Plan = {}, headers: Record<string, string> = bearer()) =>
+			server.inject({
+				method: "POST",
+				url: `/api/hosts/${localHostId}/files/archive-ticket`,
+				headers,
+				payload: { name: "www.zip", entries: [], skipped: [], ...plan },
+			});
+		const archiveUrl = async (plan?: Plan, headers?: Record<string, string>) => {
+			const response = await askArchive(plan, headers);
+			expect(response.statusCode, response.body).toBe(200);
+			return `/api/hosts/${localHostId}/files/archive?ticket=${response.json().ticket}`;
+		};
+		const refusal = async (response: ReturnType<typeof askArchive>) => {
+			const { statusCode, body } = await response;
+			return [statusCode, JSON.parse(body).error?.code];
+		};
+		const status = async (url: string, headers?: Record<string, string>) =>
+			(await plain(url, headers)).statusCode;
+		const invalid = { statusCode: 401, error: "TICKET_INVALID" };
+		const answer = async (url: string, headers?: Record<string, string>) => {
+			const response = await plain(url, headers);
+			return { statusCode: response.statusCode, error: response.json().error };
+		};
+		const item = (dest: string, kind = "file") => ({ source: at("p.txt"), dest, kind });
+
+		it("without a bearer, and an archive asked for with one", async () => {
+			await start();
+			expect((await askArchive({}, {})).statusCode).toBe(401);
+			const url = await archiveUrl();
+			const route = url.slice(0, url.indexOf("?"));
+			expect(await answer(route)).toEqual(invalid);
+			expect(await answer(route, bearer())).toEqual(invalid);
+			expect(await answer(url, bearer())).toEqual(invalid);
+			expect(await status(url)).toBe(200);
+		});
+
+		it("used twice, late, on another host, or on the content route", async () => {
+			await start();
+			const twice = await archiveUrl();
+			expect([await status(twice), await status(twice)]).toEqual([200, 401]);
+
+			const pi = new MetaDAL(dbs.meta).createHost({
+				type: "ssh",
+				label: "pi",
+				sshHost: "pi@pi.test",
+			});
+			const elsewhere = await archiveUrl();
+			expect(await status(elsewhere.replace(localHostId, pi.id))).toBe(401);
+			expect(await status(elsewhere.replace("/archive", "/content"))).toBe(401);
+			expect(await status(elsewhere)).toBe(200);
+
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				const late = await archiveUrl();
+				vi.setSystemTime(Date.now() + 60_000);
+				expect(await status(late)).toBe(401);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("a file ticket through a terminal that is gone stays good through the host", async () => {
+			await start();
+			writeFileSync(join(root, "files", "p.txt"), "P");
+			const ticket = await ticketFor(at("p.txt"));
+			new MetaDAL(dbs.meta).deleteChannel(CHANNEL);
+			expect(await status(`/api/channels/${CHANNEL}/files/content?ticket=${ticket}`)).toBe(401);
+			expect(await status(`/api/hosts/${localHostId}/files/content?ticket=${ticket}`)).toBe(200);
+		});
+
+		it.each([
+			["a parent", ["a/../b"]],
+			["a folder's own", ["./b"]],
+			["a NUL", ["a\0b"]],
+			["an empty segment", ["d/", "d//b"]],
+			["empty", [""]],
+			["absolute", ["/b", "C:/b"]],
+			["a backslash", ["a\\b"]],
+			["a line break", ["a\nb"]],
+			["half a surrogate pair", ["a\ud800"]],
+			["4,097 characters", ["b".repeat(4_097)]],
+			["repeated", ["d"]],
+			["under a file", ["f/b"]],
+			["under a folder the plan does not have", ["e/b"]],
+		])("a dest: %s", async (_what, dests) => {
+			await start();
+			const around = [item("d", "directory"), item("f")];
+			expect((await askArchive({ entries: [...around, item("d/b")] })).statusCode).toBe(200);
+			for (const dest of dests) {
+				expect(await refusal(askArchive({ entries: [...around, item(dest)] })), dest).toEqual([
+					400,
+					"INVALID_PLAN",
+				]);
+			}
+		});
+
+		it("an archive's name", async () => {
+			await start();
+			const longest = `${"n".repeat(251)}.zip`;
+			for (const name of [longest, "été (1).zip", "..."]) {
+				const url = await archiveUrl({ name });
+				expect((await plain(url)).headers["content-disposition"]).toContain(
+					`filename*=UTF-8''${encodeURIComponent(name).replace("(", "%28").replace(")", "%29")}`,
+				);
+			}
+			for (const name of [
+				"",
+				".",
+				"..",
+				"a/b",
+				"a\\b",
+				"a\0",
+				"a\nb",
+				`${longest}x`,
+				"\ud800",
+				7,
+			]) {
+				expect(await refusal(askArchive({ name })), String(name)).toEqual([400, "INVALID_PLAN"]);
+			}
+		});
+
+		it("a plan of another shape", async () => {
+			await start();
+			for (const plan of [
+				{ entries: {} },
+				{ skipped: null },
+				{ entries: [null] },
+				{ entries: [item("l", "link")] },
+				{ entries: [{ dest: "a", kind: "file" }] },
+				{ entries: [{ ...item("a"), source: `/${"a".repeat(MAX_PATH_LENGTH)}` }] },
+				{ skipped: [{ source: "/a" }] },
+			]) {
+				expect(await refusal(askArchive(plan)), JSON.stringify(plan).slice(0, 80)).toEqual([
+					400,
+					"INVALID_PLAN",
+				]);
+			}
+			const send = (payload: string) =>
+				server.inject({
+					method: "POST",
+					url: `/api/hosts/${localHostId}/files/archive-ticket`,
+					headers: { ...bearer(), "content-type": "application/json" },
+					payload,
+				});
+			expect(await refusal(send('{"name":"secret'))).toEqual([400, "INVALID_PLAN"]);
+			expect(await refusal(send("null"))).toEqual([400, "INVALID_PLAN"]);
+		});
+
+		it("too large, or over the limits, what was left out counted", async () => {
+			await start();
+			const url = `/api/hosts/${localHostId}/files/archive-ticket`;
+			const large = " ".repeat(64 * 1024 * 1024 + 1);
+			const headers = { ...bearer(), "content-type": "application/json" };
+			expect(
+				await refusal(server.inject({ method: "POST", url, headers, payload: large })),
+			).toEqual([413, "PLAN_TOO_LARGE"]);
+			// Its length not said beforehand.
+			const payload = Readable.from([large.slice(1), " "]);
+			expect(await refusal(server.inject({ method: "POST", url, headers, payload }))).toEqual([
+				413,
+				"PLAN_TOO_LARGE",
+			]);
+			const files = Array.from({ length: 100_001 }, (_, index) => item(`${index}`));
+			expect(await refusal(askArchive({ entries: files }))).toEqual([413, "TOO_MANY_ITEMS"]);
+			const skipped = Array.from({ length: 100_001 }, () => ({ source: "/a", reason: "a link" }));
+			expect(await refusal(askArchive({ entries: files.slice(2), skipped }))).toEqual([
+				200,
+				undefined,
+			]);
+			expect(await refusal(askArchive({ entries: files.slice(1), skipped }))).toEqual([
+				413,
+				"TOO_MANY_ITEMS",
+			]);
+		});
+
+		it("a host that is not there, or not connected", async () => {
+			await start();
+			const pi = new MetaDAL(dbs.meta).createHost({
+				type: "ssh",
+				label: "pi",
+				sshHost: "pi@pi.test",
+			});
+			const on = (hostId: string) =>
+				server.inject({
+					method: "POST",
+					url: `/api/hosts/${hostId}/files/archive-ticket`,
+					headers: bearer(),
+					payload: { name: "a.zip", entries: [], skipped: [] },
+				});
+			expect(await refusal(on("01K840HOST0000000000000099"))).toEqual([404, "HOST_NOT_FOUND"]);
+			expect(await refusal(on(pi.id))).toEqual([409, "HOST_NOT_CONNECTED"]);
+		});
+
+		it("a fifth archive, the others waiting, opening or being sent", async () => {
+			await start();
+			writeFileSync(join(root, "files", "p.txt"), "P");
+			writeFileSync(join(root, "files", "big.bin"), Buffer.alloc(32 * 1024 * 1024));
+			const fifth = async () => refusal(askArchive());
+			const fileTicket = await ticketFor(at("p.txt"));
+
+			await server.listen({ port: 0, host: "127.0.0.1" });
+			const port = (server.server.address() as AddressInfo).port;
+			const sending = await archiveUrl({ entries: [{ ...item("big"), source: at("big.bin") }] });
+			const request = httpsGet(`https://127.0.0.1:${port}${sending}`, {
+				rejectUnauthorized: false,
+			});
+			request.on("error", () => {});
+			await new Promise<void>((resolve) => {
+				request.once("response", (response) => {
+					response.on("error", () => {});
+					response.once("data", () => {
+						response.pause();
+						resolve();
+					});
+				});
+			});
+			const toOpen = await archiveUrl();
+			let open = (): void => {};
+			const gate = new Promise<void>((resolve) => {
+				open = resolve;
+			});
+			const reader = vi.spyOn(HostFilesService.prototype, "archiveReader");
+			reader.mockImplementationOnce(async () => {
+				await gate;
+				throw new Error("not opened");
+			});
+			const opening = plain(toOpen);
+			await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(1));
+			const waiting = [await archiveUrl(), await archiveUrl()];
+			expect(await fifth()).toEqual([429, "TOO_MANY_ARCHIVES"]);
+			// Another token has places of its own.
+			const other = createToken(dbs.meta, { label: "phone", expiresAt: null }).token;
+			await archiveUrl({}, bearer(other));
+
+			// The request that was opening is refused: its place is free, once.
+			open();
+			expect((await opening).statusCode).toBe(500);
+			reader.mockRestore();
+			await archiveUrl();
+			expect((await fifth())[0]).toBe(429);
+			// A client that leaves frees the one being sent.
+			request.destroy();
+			await vi.waitFor(async () => expect((await askArchive()).statusCode).toBe(200));
+			expect((await fifth())[0]).toBe(429);
+			// None was taken from another, and one that ended frees its place.
+			for (const url of waiting) expect(await status(url)).toBe(200);
+			expect((await askArchive()).statusCode).toBe(200);
+			expect(await status(`/api/hosts/${localHostId}/files/content?ticket=${fileTicket}`)).toBe(
+				200,
+			);
+		});
+
+		it("a ticket that expired frees its place", async () => {
+			await start();
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				for (let i = 0; i < 4; i++) await archiveUrl();
+				expect((await askArchive()).statusCode).toBe(429);
+				vi.setSystemTime(Date.now() + 60_000);
+				expect((await askArchive()).statusCode).toBe(200);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("tickets of files and of archives never take each other's place", async () => {
+			await start();
+			writeFileSync(join(root, "files", "p.txt"), "P");
+			const contentUrl = (ticket: string) =>
+				`/api/hosts/${localHostId}/files/content?ticket=${ticket}`;
+			const first = await archiveUrl();
+			const tickets: string[] = [];
+			for (let i = 0; i < 33; i++) tickets.push(await ticketFor(at("p.txt")));
+			expect(await status(first)).toBe(200);
+			// 32 are left, the second the oldest of them.
+			await archiveUrl();
+			expect(await status(contentUrl(tickets[1] as string))).toBe(200);
+		});
+
+		it("a token revoked or expired since, before the ticket is used and after", async () => {
+			await start();
+			writeFileSync(join(root, "files", "p.txt"), "P");
+			writeFileSync(join(root, "files", "big.bin"), Buffer.alloc(32 * 1024 * 1024));
+			const fileUrl = async (token: string) => {
+				const response = await server.inject({
+					method: "POST",
+					url: `/api/hosts/${localHostId}/files/content-ticket`,
+					headers: bearer(token),
+					payload: { path: at("p.txt") },
+				});
+				return `/api/hosts/${localHostId}/files/content?ticket=${response.json().ticket}`;
+			};
+			const phone = createToken(dbs.meta, { label: "phone", expiresAt: null });
+			const plan = { entries: [{ ...item("big"), source: at("big.bin") }] };
+			await server.listen({ port: 0, host: "127.0.0.1" });
+			const port = (server.server.address() as AddressInfo).port;
+			const url = await archiveUrl(plan, bearer(phone.token));
+			const before = [await archiveUrl({}, bearer(phone.token)), await fileUrl(phone.token)];
+			const received = await new Promise<{ whole: boolean; length: number }>((resolve, reject) => {
+				const options = { rejectUnauthorized: false };
+				httpsGet(`https://127.0.0.1:${port}${url}`, options, (response) => {
+					let length = 0;
+					response.once("data", () => {
+						revokeToken(dbs.meta, phone.id);
+					});
+					response.on("data", (chunk: Buffer) => {
+						length += chunk.length;
+					});
+					response.on("close", () => resolve({ whole: response.complete, length }));
+				}).on("error", reject);
+			});
+			expect(received.whole).toBe(true);
+			expect(received.length).toBeGreaterThan(32 * 1024 * 1024);
+			for (const ticket of before) expect(await answer(ticket)).toEqual(invalid);
+
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				const expiresAt = new Date(Date.now() + 30_000).toISOString();
+				const tablet = createToken(dbs.meta, { label: "tablet", expiresAt }).token;
+				const tickets = [await archiveUrl({}, bearer(tablet)), await fileUrl(tablet)];
+				// The use of a token puts its end off: put it back.
+				dbs.meta
+					.prepare("UPDATE auth_tokens SET expires_at = ? WHERE label = 'tablet'")
+					.run(expiresAt);
+				vi.setSystemTime(Date.now() + 40_000);
+				for (const ticket of tickets) expect(await answer(ticket)).toEqual(invalid);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+	});
+
+	it("an archive being sent holds its host in the session manager", async () => {
+		await start();
+		const calls: string[] = [];
+		vi.spyOn(SessionManager.prototype, "downloadOpening").mockImplementation((hostId) => {
+			calls.push(`opening ${hostId}`);
+			return () => calls.push("opening over");
+		});
+		vi.spyOn(SessionManager.prototype, "downloadOpened").mockImplementation((hostId, id) => {
+			calls.push(`open ${hostId} ${id}`);
+			return () => calls.push("closed");
+		});
+		try {
+			const url = `/api/hosts/${localHostId}/files/archive`;
+			const asked = await server.inject({
+				method: "POST",
+				url: `${url}-ticket`,
+				headers: bearer(),
+				payload: { name: "a.zip", entries: [], skipped: [] },
+			});
+			expect(calls).toEqual([]);
+			await server.inject({ method: "GET", url: `${url}?ticket=${asked.json().ticket}` });
+			expect(calls).toEqual([
+				`opening ${localHostId}`,
+				`open ${localHostId} undefined`,
+				"opening over",
+				"closed",
+			]);
+		} finally {
+			vi.restoreAllMocks();
 		}
 	});
 

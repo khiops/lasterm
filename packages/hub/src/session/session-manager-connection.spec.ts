@@ -13,7 +13,7 @@ import { once } from "node:events";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { duplexPair } from "node:stream";
+import { duplexPair, PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import websocket from "@fastify/websocket";
 import {
@@ -36,12 +36,15 @@ import ssh2, { Server } from "ssh2";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { registerChannelRoutes } from "../api/channels.js";
 import { registerConfigRoutes } from "../api/config.js";
+import { registerFileArchiveRoutes } from "../api/file-archive.js";
 import { registerHostConnectionRoutes, transfersText } from "../api/host-connection.js";
 import { registerHostRoutes } from "../api/hosts.js";
 import { registerSessionRoutes } from "../api/sessions.js";
 import { createToken, upsertPrimaryToken } from "../auth.js";
 import { HUB_VERSION } from "../build-version.js";
 import { ConfigResolver } from "../config.js";
+import { DownloadTickets } from "../files/download-tickets.js";
+import { takeArchiveTickets } from "../files/read-host.fixture.js";
 import { discardingSecurityLog } from "../logging/security-log.js";
 import { createRestBearerCheck } from "../rest-bearer.js";
 import { openDatabases, openTestDatabases } from "../storage/db.js";
@@ -8514,6 +8517,55 @@ describe("downloads from a host hold its connection (#840)", { timeout: 20_000 }
 		expect(h.sm.disconnectHost(h.host.id)).toMatchObject({ downloads: 2 });
 		for (const release of two) release();
 		expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
+	});
+
+	it("downloads hold their host: an archive being sent is one, and none once it ended", async () => {
+		const h = await hubWith({ daemon: true });
+		await connected(h);
+		const server = Fastify({ logger: false });
+		const tickets = new DownloadTickets();
+		const bytes = new PassThrough();
+		const look = { size: 4, mtime: "0", unit: "s" as const };
+		const open = vi.fn(async () => ({
+			look,
+			read: async () => bytes,
+			recheck: async () => look,
+			close: async () => {},
+		}));
+		takeArchiveTickets(server, tickets);
+		registerFileArchiveRoutes(server, {
+			tickets,
+			files: {
+				hostOf: () => ({ hostId: h.host.id, hostType: "ssh" }),
+				archiveReader: async () => ({ open, answers: async () => true, close: () => {} }),
+			},
+			responseOpen: (hostId) => h.sm.downloadOpened(hostId),
+			responseOpening: (hostId) => h.sm.downloadOpening(hostId),
+		});
+		try {
+			const url = `/api/hosts/${h.host.id}/files/archive`;
+			const file = (dest: string) => ({ source: `/${dest}`, dest, kind: "file" });
+			const asked = await server.inject({
+				method: "POST",
+				url: `${url}-ticket`,
+				payload: { name: "a.zip", entries: [file("a")], skipped: [] },
+			});
+			expect(asked.statusCode, asked.body).toBe(200);
+			const archive = server
+				.inject({ method: "GET", url: `${url}?ticket=${asked.json().ticket}` })
+				.then((response) => response);
+			await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+			expect(h.sm.disconnectHost(h.host.id)).toEqual({
+				kind: "transfers-would-stop",
+				transfers: 1,
+				downloads: 1,
+			});
+			bytes.end("data");
+			expect((await archive).statusCode).toBe(200);
+			expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
+		} finally {
+			await server.close();
+		}
 	});
 
 	it("downloads hold their host: once closed, or only being opened, one is in no question", async () => {

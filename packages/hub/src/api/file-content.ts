@@ -11,6 +11,7 @@ import {
 } from "../files/host-files-service.js";
 import { baseNameOf } from "../files/host-paths.js";
 import { type FileLook, type OpenedFile, sameLook } from "../files/read-backend.js";
+import { bearerHashOf } from "../rest-bearer.js";
 import { FILE_STATUS, MAX_PATH_LENGTH } from "./files.js";
 
 /**
@@ -126,7 +127,12 @@ const DOWNLOAD_HEADERS = [
 ];
 
 /** A JSON refusal, without the download's own headers. */
-function refuse(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+export function refuse(
+	reply: FastifyReply,
+	status: number,
+	code: string,
+	message: string,
+): FastifyReply {
 	for (const name of DOWNLOAD_HEADERS) reply.removeHeader(name);
 	return reply
 		.code(status)
@@ -228,24 +234,29 @@ async function readAll(stream: Readable, limit: number): Promise<Buffer> {
 	return Buffer.concat(chunks);
 }
 
-export function registerFileContentRoutes(server: FastifyInstance, deps: FileContentDeps): void {
-	const failed = (request: FastifyRequest, reply: FastifyReply, error: unknown): FastifyReply => {
-		if (error instanceof ChannelNotFound) {
-			return refuse(reply, 404, ErrorCode.CHANNEL_NOT_FOUND, "Channel not found");
-		}
-		if (error instanceof HostNotFound) {
-			return refuse(reply, 404, ErrorCode.HOST_NOT_FOUND, "Host not found");
-		}
-		if (error instanceof FileAccessError) {
-			return refuse(reply, FILE_STATUS[error.code], error.code, error.message);
-		}
-		request.log.error(
-			{ errorName: error instanceof Error ? error.name : typeof error },
-			"files: download failed unexpectedly",
-		);
-		return refuse(reply, 500, "FILE_ACCESS_FAILED", "The download failed unexpectedly");
-	};
+/** What a download that failed before its first byte is answered. */
+export function answerFailure(
+	request: FastifyRequest,
+	reply: FastifyReply,
+	error: unknown,
+): FastifyReply {
+	if (error instanceof ChannelNotFound) {
+		return refuse(reply, 404, ErrorCode.CHANNEL_NOT_FOUND, "Channel not found");
+	}
+	if (error instanceof HostNotFound) {
+		return refuse(reply, 404, ErrorCode.HOST_NOT_FOUND, "Host not found");
+	}
+	if (error instanceof FileAccessError) {
+		return refuse(reply, FILE_STATUS[error.code], error.code, error.message);
+	}
+	request.log.error(
+		{ errorName: error instanceof Error ? error.name : typeof error },
+		"files: download failed unexpectedly",
+	);
+	return refuse(reply, 500, "FILE_ACCESS_FAILED", "The download failed unexpectedly");
+}
 
+export function registerFileContentRoutes(server: FastifyInstance, deps: FileContentDeps): void {
 	const readPathQuery = (request: FastifyRequest): string | { error: string } => {
 		const path = (request.query as { path?: unknown } | null)?.path;
 		if (typeof path !== "string" || path === "") return { error: "path is required, once." };
@@ -296,7 +307,7 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 			const download = downloadId === undefined ? undefined : `${tokenId} ${downloadId}`;
 			release = deps.responseOpen(opened.hostId, download);
 		} catch (error) {
-			return failed(request, reply, error);
+			return answerFailure(request, reply, error);
 		} finally {
 			endOpening();
 		}
@@ -392,7 +403,7 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 				reply.raw.destroy();
 				return reply;
 			}
-			return failed(request, reply, error);
+			return answerFailure(request, reply, error);
 		}
 	};
 
@@ -426,7 +437,7 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 				return reply.code(200).header("Cache-Control", "no-store").send(tree);
 			} catch (error) {
 				if (left.signal.aborted) return reply;
-				return failed(request, reply, error);
+				return answerFailure(request, reply, error);
 			}
 		},
 	);
@@ -451,13 +462,14 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 				kind: "file",
 				hostId: resolved.hostId,
 				payload: resolved.path,
+				tokenHash: bearerHashOf(request),
 			});
 			return reply
 				.code(200)
 				.header("Cache-Control", "no-store")
 				.send({ ticket, expires_in: expiresIn });
 		} catch (error) {
-			return failed(request, reply, error);
+			return answerFailure(request, reply, error);
 		}
 	};
 

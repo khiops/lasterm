@@ -2923,6 +2923,8 @@ of the terminal included; the write lock plays no part.
 | GET | `/api/hosts/:hostId/files/tree` | ● | `?path=` → `{ path, entries: [{ rel_path, kind, size, mtime, code? }] }`: everything the folder holds, below |
 | POST | `/api/channels/:id/files/content-ticket` | ● | `{ path }` → `{ ticket, expires_in: 60 }` |
 | POST | `/api/hosts/:hostId/files/content-ticket` | ● | The same by host |
+| POST | `/api/hosts/:hostId/files/archive-ticket` | ● | `{ name, entries, skipped }` → `{ ticket, expires_in: 60 }`: the plan of an archive, below |
+| GET | `/api/hosts/:hostId/files/archive` | ticket only | `?ticket=` → the archive, one ZIP. No `HEAD` |
 
 **The answer.** 200, or 206 for a range: `Content-Type: application/octet-stream`, `Content-Length`,
 `Accept-Ranges: bytes`, `ETag: "<size>-<unit><mtime>"` (the unit of the backend's time: `ms` on the
@@ -2966,14 +2968,57 @@ what it had already asked of the host may run to its end.
 
 **`X-Lasterm-Download`**, 1 to 64 characters of `A-Z a-z 0-9 _ -` (400 `VALIDATION_ERROR`
 otherwise), names the download a content request belongs to: the open responses of one token, or of
-its tickets, with the same value count as one download. A response without it counts for itself.
+its tickets, with the same value count as one download. A response without it counts for itself, and
+so does an archive.
+
+**An archive** gives a browser several files and folders of a host as one ZIP. Its plan is exact:
+- `name`, the archive's own: one file name of at most 255 characters;
+- `entries`, each `{ source, dest, kind }`: the path on the host, the path in the archive with `/`
+  between names, and `file` or `directory`. A `dest` is relative, at most 4096 characters, without
+  an empty, `.` or `..` name, a backslash, a control character or half a surrogate pair; none comes twice, and the folder
+  each is in is an entry of the plan;
+- `skipped`, each `{ source, reason }`: what the client already left out, and why, in words.
+
+Another shape answers 400 `INVALID_PLAN`; a body over 64 MiB 413 `PLAN_TOO_LARGE`; over 100,000
+files, or 200,000 entries with those of `skipped`, 413 `TOO_MANY_ITEMS`; a host that is not connected
+409 `HOST_NOT_CONNECTED`.
+
+The answer is 200, `Content-Type: application/zip`, `Content-Disposition: attachment` with the plan's
+name, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and no `Content-Length`: it is
+chunked. The ZIP is not compressed, uses ZIP64 where a size, an offset or the count needs it, and has
+its names in UTF-8. Every date in it is that of the download. A folder entry is written as planned,
+without a look at the host; each file obeys the content route's rules (a regular file, no link,
+unchanged while it is read).
+
+A file that fails is left out, and the archive goes on. Bytes it sent before failing stay in the
+stream, but not in the archive's directory: a program that goes by the directory does not see them,
+one that reads the archive as a stream may extract an incomplete file. What was left out, `skipped`
+included, is listed in a last entry, `LASTERM-SKIPPED.txt`, or the first of `LASTERM-SKIPPED (2).txt`,
+`(3)`… that no entry of the plan has, whatever its case: one line each, the path on the host, a tab and
+the reason (in English for what the hub left out), a control character written `\u000a`. There is no such
+entry when nothing was left out.
+
+After a file that failed, the hub goes on only once the host has answered it again. **A host that is
+lost ends the connection before the last chunk**, so that the browser shows a failed download. A
+client that leaves stops the reading.
 
 **Tickets** let a browser's ordinary download, which carries no header, reach the content route. A
 ticket is made through the bearer for one host and one path, is used once, within 60 s, on the
 content routes only and on its own host; a token holds at most 32, the oldest dropped. The route
 then reads the path from the ticket, not from the query. A request with no `Authorization` header and
 an unusable ticket answers 401 `TICKET_INVALID`; a request with a bearer is judged by it and leaves
-the ticket unused. Kept in memory: a restart forgets them. Query values reach no log (`redactUrl`).
+the ticket unused. The token that asked is judged again when the ticket is used: a revoked or expired
+one answers 401 `TICKET_INVALID`, and one the hub cannot check now 503 `AUTH_UNAVAILABLE`, the ticket
+being used in both cases. An answer already open goes on. Kept in memory: a restart forgets them.
+Query values reach no log (`redactUrl`).
+
+**An archive's ticket** follows the same rules, with these differences. It is for one host and one
+plan, on the archive route only, which takes nothing else: a request without one, or with a bearer,
+answers 401 `TICKET_INVALID`, and a ticket it carries beside a bearer stays unused. A token has at
+most 4 archives, waiting for their request, opening or being sent; one more answers 429
+`TOO_MANY_ARCHIVES`, and none is dropped. A place is free again once the ticket expires unused, the
+request that used it is refused, or the archive ends. Tickets of files and of archives are counted
+apart.
 
 **Errors**, before the first byte, answer `{ error: { code, message } }` as the routes above, and also:
 
@@ -2997,8 +3042,9 @@ the account's shell printed first. A client that leaves stops the read.
 does: a gesture that would close it is refused, naming "1 download", until it is told to stop it
 (`force`, `stop_transfers`), and the host is not deleted. A yes covers what runs when it is carried
 out. To Disconnect, Reconnect, Stop keeping an agent, Replace or `DELETE /api/sessions/:id`, it means
-that the SSH connection closes under the open responses, which end short of their `Content-Length`; what
-the client saved can go on once the host is connected again, by a range with `If-Range`. The local
+that the SSH connection closes under the open responses. A file's ends short of its
+`Content-Length`, and what the client saved can go on once the host is connected again, by a range
+with `If-Range`. An archive ends as a failed download, and has to be asked for again. The local
 host's files are read by the hub itself: closing its session ends no download.
 By itself the hub also keeps the host, rather than retire its outdated daemon (§ 3.17), while a
 response is being opened and for 20 s after the last one closed, so that a folder's download finds
@@ -3211,10 +3257,8 @@ the connection closes before the last chunk, and the archive lacks the record th
 all that an HTTP/1.0 client, to which nothing is chunked, can tell it by. So does one past what
 a ZIP without ZIP64 holds: 4 GiB, or 65,535 files.
 
-**Tickets** are those of "Downloads" above, with these differences: one is for one machine's logs; a
-token's log tickets are counted apart from its file tickets, 32 of each; and the token that asked is
-judged again when the ticket is used, so that a revoked or expired one answers 401 `TICKET_INVALID`,
-and one the hub cannot check now 503 `AUTH_UNAVAILABLE`.
+**Tickets** are those of a file in "Downloads" above, with this difference: one is for one machine's
+logs, and a token's log tickets are counted apart from its file tickets, 32 of each.
 
 **Errors**, before the first byte, answer `{ error: { code, message } }`:
 

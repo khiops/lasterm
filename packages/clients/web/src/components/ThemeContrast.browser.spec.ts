@@ -1172,7 +1172,7 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		vi.spyOn(globalThis, "fetch").mockImplementation(
 			(input) =>
 				new Promise((done) => {
-					if (String(input).includes("/api/pair")) answer = done;
+					if (String(input).endsWith("/api/pair/verify")) answer = done;
 				}),
 		);
 		startHub();
@@ -1217,7 +1217,7 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		vi.spyOn(globalThis, "fetch").mockImplementation(
 			(input) =>
 				new Promise((done) => {
-					if (String(input).includes("/api/pair")) answer = done;
+					if (String(input).endsWith("/api/pair")) answer = done;
 				}),
 		);
 		mount(() => h("div", { class: "app-float surface-float" }, h(PairingCodeGenerator)));

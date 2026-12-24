@@ -148,7 +148,7 @@ describe("the keyboard shortcuts overlay", () => {
 	it("matches a translated group or key hint while keeping the original chord", async () => {
 		await useDisplayLanguageStore(pinia).choose("fr");
 		await openOverlay();
-		expect(el("#shortcuts-title").textContent).toBe("Raccourcis clavier");
+		expect(el(".shortcuts-dialog h2").textContent).toBe("Raccourcis clavier");
 		await search("volets alt");
 		expect(groupNames()).toEqual(["Volets"]);
 		expect(listedIds()).toContain("pane.focusRight");
@@ -191,12 +191,14 @@ describe("the keyboard shortcuts overlay", () => {
 
 	it("closes on its close button and on a click beside it, the keyboard back where it was", async () => {
 		await openOverlay();
-		el(".shortcuts-close").click();
+		el(".shortcuts-dialog button").click();
 		await settle();
 		expect(overlay.isOpen.value).toBe(false);
 		expect(document.activeElement).toBe(opener);
 		await openOverlay();
-		el(".shortcuts-overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+		const beside = el(".shortcuts-dialog").parentElement as HTMLElement;
+		for (const type of ["pointerdown", "mousedown", "mouseup", "click"])
+			beside.dispatchEvent(new MouseEvent(type, { bubbles: true }));
 		await settle();
 		expect(overlay.isOpen.value).toBe(false);
 	});
@@ -206,7 +208,7 @@ describe("the keyboard shortcuts overlay", () => {
 		// The close button, the search field and the list, which the keyboard can scroll.
 		el(".shortcuts-list").focus();
 		await press("Tab");
-		expect(document.activeElement).toBe(el(".shortcuts-close"));
+		expect(document.activeElement).toBe(el(".shortcuts-dialog button"));
 		await press("Tab", { shiftKey: true });
 		expect(document.activeElement).toBe(el(".shortcuts-list"));
 	});

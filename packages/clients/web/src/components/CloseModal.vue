@@ -1,54 +1,40 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" class="close-overlay" @click.self="onCancel">
-			<div
-				ref="root"
-				class="close-dialog"
-				role="dialog"
-				aria-modal="true"
-				:aria-label="title"
-				:aria-describedby="storeUpdate ? 'store-update-close-description' : undefined"
-				:data-store-update-confirmation="storeUpdate ? '' : undefined"
-				@keydown.stop="onKeydown"
-			>
-				<div class="close-header">
-					<h3 class="close-title">{{ title }}</h3>
-					<button
-						class="close-x"
-						type="button"
-						:aria-label="t(dialogActions.cancel)"
-						:disabled="busy"
-						@click="onCancel"
-					>
-						&times;
-					</button>
-				</div>
+		<DialogFrame
+			v-if="visible"
+			ref="frame"
+			class="close-dialog"
+			role="dialog"
+			aria-modal="true"
+			aria-describedby="close-dialog-message"
+			:data-store-update-confirmation="storeUpdate ? '' : undefined"
+			:title="title"
+			:layer="10000"
+			:width="460"
+			@backdrop="onCancel"
+			@keydown.stop="onKeydown"
+		>
+			<p id="close-dialog-message" class="close-message">
+				{{ t(storeUpdate ? closeDialogMessages.updateBody : closeDialogMessages.body) }}
+			</p>
 
-				<p v-if="storeUpdate" id="store-update-close-description" class="close-message">
-					{{ t(closeDialogMessages.updateBody) }}
-				</p>
-				<p v-else class="close-message">
-					{{ t(closeDialogMessages.body) }}
-				</p>
+			<label v-if="!storeUpdate" class="remember-row app-check">
+				<input v-model="remember" type="checkbox" :disabled="busy" />
+				<span>{{ t(closeDialogMessages.remember) }}</span>
+			</label>
 
-				<label v-if="!storeUpdate" class="remember-row">
-					<input v-model="remember" type="checkbox" :disabled="busy" />
-					<span>{{ t(closeDialogMessages.remember) }}</span>
-				</label>
-
-				<div class="close-actions dialog-button-row">
-					<button ref="cancelButton" class="btn btn-secondary" type="button" :disabled="busy" @click="onCancel">
-						{{ t(dialogActions.cancel) }}
-					</button>
-					<button v-if="!storeUpdate" class="btn btn-secondary" type="button" :disabled="busy" @click="select('tray')">
-						{{ t(closeDialogMessages.minimize) }}
-					</button>
-					<button class="btn btn-danger" type="button" :disabled="busy" @click="select('quit')">
-						{{ t(storeUpdate ? (busy ? closeDialogMessages.openingStore : closeDialogMessages.openStoreAndQuit) : closeDialogMessages.quit) }}
-					</button>
-				</div>
-			</div>
-		</div>
+			<template #buttons>
+				<AppButton size="large" class="close-cancel" :disabled="busy" @click="onCancel">
+					{{ t(dialogActions.cancel) }}
+				</AppButton>
+				<AppButton v-if="!storeUpdate" size="large" :disabled="busy" @click="select('tray')">
+					{{ t(closeDialogMessages.minimize) }}
+				</AppButton>
+				<AppButton size="large" kind="danger" class="btn-danger" :disabled="busy" @click="select('quit')">
+					{{ t(storeUpdate ? (busy ? closeDialogMessages.openingStore : closeDialogMessages.openStoreAndQuit) : closeDialogMessages.quit) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -58,6 +44,8 @@ import { useModalFocus } from "../composables/useModalFocus.js";
 import { closeDialogMessages, dialogActions } from "../i18n/dialog-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 export type CloseModalAction = "quit" | "tray";
 
@@ -74,8 +62,8 @@ const emit = defineEmits<{
 }>();
 
 const remember = defineModel<boolean>("remember", { default: false });
-const root = ref<HTMLElement | null>(null);
-const cancelButton = ref<HTMLButtonElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const root = computed(() => frame.value?.card ?? null);
 const language = useDisplayLanguageStore();
 function t(value: LocalizedMessage): string {
 	return message(language.locale, value);
@@ -85,7 +73,7 @@ const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root,
 	raiseOnOpen: true,
-	initial: () => (props.storeUpdate ? cancelButton.value : null),
+	initial: () => root.value?.querySelector<HTMLElement>(".close-cancel") ?? null,
 	close: onCancel,
 	fallback: () => props.fallbackFocus?.() ?? null,
 });
@@ -101,77 +89,12 @@ function onCancel(): void {
 </script>
 
 <style scoped>
-.close-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.close-dialog {
-	width: 420px;
-	max-width: calc(100vw - 48px);
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	box-shadow: var(--nt-shadow);
-	padding: 0;
-}
-
-.close-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px;
-	border-bottom: 1px solid var(--nt-border);
-}
-
-.close-title {
-	margin: 0;
-	color: var(--nt-fg);
-	font-size: 14px;
-	font-weight: 600;
-}
-
-.close-x {
-	background: transparent;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 18px;
-	line-height: 1;
-	cursor: pointer;
-	padding: 2px 6px;
-	border-radius: 4px;
-}
-
-.close-x:hover:not(:disabled) {
-	color: var(--nt-fg);
-	background: var(--nt-border);
-}
-
 .close-message {
 	margin: 0;
-	padding: 18px 20px 12px;
-	color: var(--nt-text-secondary);
-	font-size: 12px;
-	line-height: 1.45;
+	color: var(--s-soft);
 }
 
 .remember-row {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	margin: 0 20px 18px;
-	color: var(--nt-fg);
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.close-actions {
-	padding: 16px 20px;
-	border-top: 1px solid var(--nt-border);
+	margin-top: 16px;
 }
 </style>

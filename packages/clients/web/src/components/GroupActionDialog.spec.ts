@@ -25,7 +25,7 @@ function mountDialog() {
 				title: "Rename Group",
 				message: "Rename group 'Prod'.",
 				confirmLabel: "Rename",
-				inputLabel: "NEW NAME",
+				inputLabel: "New name",
 				inputValue: "Prod",
 				error: error.value,
 				onConfirm,
@@ -37,7 +37,7 @@ function mountDialog() {
 
 /** The dialog is teleported to the body. */
 const alert = (): HTMLElement | null =>
-	document.body.querySelector(".dialog-actions [role='alert']");
+	document.body.querySelector(".group-action-dialog [role='alert']");
 const input = (): HTMLInputElement | null =>
 	document.body.querySelector<HTMLInputElement>(".field-input");
 
@@ -54,7 +54,7 @@ afterEach(() => {
 describe("GroupActionDialog's Cancel", () => {
 	it("reads in the display language", async () => {
 		mountDialog();
-		const cancel = document.body.querySelector(".dialog-actions .btn-secondary");
+		const cancel = document.body.querySelector(".group-cancel");
 		expect(cancel?.textContent?.trim()).toBe("Cancel");
 		await useDisplayLanguageStore().choose("fr");
 		await nextTick();
@@ -74,7 +74,7 @@ describe("GroupActionDialog's refusal (#734)", () => {
 		if (!field) throw new Error("no input");
 		field.value = "Lab";
 		field.dispatchEvent(new Event("input"));
-		document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-primary")?.click();
+		document.body.querySelector<HTMLButtonElement>(".group-action-dialog .btn-primary")?.click();
 		expect(onConfirm).toHaveBeenCalledWith("Lab");
 
 		error.value = "Host group with this name already exists";
@@ -83,7 +83,7 @@ describe("GroupActionDialog's refusal (#734)", () => {
 		expect(alert()?.textContent).toBe("Host group with this name already exists");
 		expect(input()?.value).toBe("Lab");
 		expect(
-			document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-primary")?.disabled,
+			document.body.querySelector<HTMLButtonElement>(".group-action-dialog .btn-primary")?.disabled,
 		).toBe(false);
 	});
 

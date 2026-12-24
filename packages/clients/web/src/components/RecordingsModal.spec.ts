@@ -104,12 +104,33 @@ describe("RecordingsModal", () => {
 		expect(document.body.textContent).toContain(
 			"Delete it from this computer? This cannot be undone.",
 		);
-		const confirm = document.querySelector<HTMLButtonElement>(".rec-row__confirm .btn-danger");
-		// The keyboard goes to the question, inside the dialog.
-		expect(document.activeElement).toBe(confirm);
-		confirm?.click();
+		// The question opens on Keep: Enter keeps the recording.
+		expect(document.activeElement).toBe(buttonByText("Keep"));
+		buttonByText("Keep")?.click();
+		await nextTick();
+		await nextTick();
+		expect(discard).not.toHaveBeenCalled();
+		// The keyboard is back on what asked, not lost with Keep.
+		expect(document.activeElement).toBe(buttonByText("Discard"));
+
+		buttonByText("Discard")?.click();
+		await nextTick();
+		await nextTick();
+		document.querySelector<HTMLButtonElement>(".rec-row__confirm .btn-danger")?.click();
 		await nextTick();
 		expect(discard).toHaveBeenCalledWith(ROW.id);
+	});
+
+	it("leaves the keyboard in the dialog once its row is gone", async () => {
+		vi.spyOn(store, "discard").mockImplementation(async () => {
+			store.rows = [];
+			return true;
+		});
+		buttonByText("Discard")?.click();
+		await nextTick();
+		await nextTick();
+		document.querySelector<HTMLButtonElement>(".rec-row__confirm .btn-danger")?.click();
+		await vi.waitFor(() => expect(document.activeElement).toBe(buttonByText("Close")));
 	});
 
 	// AC-PLAYER-CONTROLS / get-only: replaying asks the export with GETs only, and stops nothing.

@@ -258,43 +258,19 @@ export const terminalColorMessages = {
 	],
 } satisfies Record<keyof LastermThemeColors, LocalizedMessage>;
 
+/**
+ * The interface colours a theme still has to carry, and no style draws with: the editor keeps them
+ * from the theme it starts from, and does not ask for them.
+ */
+type UnreadUiColour =
+	| "tabBar"
+	| "tabActive"
+	| "tabInactive"
+	| "tabHover"
+	| "sidebarActive"
+	| "hostRail";
+
 export const themeUiColorMessages = {
-	tabBar: [
-		"Tab Bar",
-		"Barre d’onglets",
-		"Barra de pestañas",
-		"Tableiste",
-		"Barra de abas",
-		"标签栏",
-		"タブバー",
-	],
-	tabActive: [
-		"Tab Active",
-		"Onglet actif",
-		"Pestaña activa",
-		"Aktiver Tab",
-		"Aba ativa",
-		"活动标签页",
-		"アクティブなタブ",
-	],
-	tabInactive: [
-		"Tab Inactive",
-		"Onglet inactif",
-		"Pestaña inactiva",
-		"Inaktiver Tab",
-		"Aba inativa",
-		"非活动标签页",
-		"非アクティブなタブ",
-	],
-	tabHover: [
-		"Tab Hover",
-		"Onglet survolé",
-		"Pestaña bajo el puntero",
-		"Tab unter dem Zeiger",
-		"Aba sob o ponteiro",
-		"悬停标签页",
-		"タブのホバー",
-	],
 	sidebar: [
 		"Sidebar",
 		"Barre latérale",
@@ -312,24 +288,6 @@ export const themeUiColorMessages = {
 		"Texto da barra lateral",
 		"侧边栏文本",
 		"サイドバーの文字",
-	],
-	sidebarActive: [
-		"Sidebar Active",
-		"Élément actif de la barre latérale",
-		"Elemento activo de la barra lateral",
-		"Aktiver Eintrag der Seitenleiste",
-		"Item ativo da barra lateral",
-		"侧边栏活动项",
-		"サイドバーのアクティブ項目",
-	],
-	hostRail: [
-		"Host Rail",
-		"Barre des hôtes",
-		"Barra de hosts",
-		"Host-Leiste",
-		"Barra de hosts",
-		"主机栏",
-		"ホストバー",
 	],
 	border: ["Border", "Bordure", "Borde", "Rahmen", "Borda", "边框", "枠線"],
 	accent: [
@@ -414,4 +372,4 @@ export const themeUiColorMessages = {
 		"危险徽标",
 		"危険バッジ",
 	],
-} satisfies Record<keyof LastermThemeUi, LocalizedMessage>;
+} satisfies Record<Exclude<keyof LastermThemeUi, UnreadUiColour>, LocalizedMessage>;

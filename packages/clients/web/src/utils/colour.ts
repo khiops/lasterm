@@ -45,19 +45,6 @@ export function parseHex(hex: string): [number, number, number] | null {
 	];
 }
 
-/** Black at `1 - factor` over a solid colour, as one hex colour. */
-export function dimHex(hex: string, factor: number): string {
-	const rgb = parseHex(hex);
-	if (rgb === null) return hex;
-	return `#${rgb
-		.map((v) =>
-			Math.round(v * factor)
-				.toString(16)
-				.padStart(2, "0"),
-		)
-		.join("")}`;
-}
-
 /** The WCAG contrast ratio of two solid colours, from 1 to 21. */
 export function contrastRatio(
 	a: readonly [number, number, number],

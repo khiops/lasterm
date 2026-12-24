@@ -13,8 +13,10 @@ import {
 	DEFAULT_PROFILE,
 	DEFAULT_SSH_CONFIG,
 	type Host,
+	type LastermTheme,
 	type TerminalProfile,
 	type UiConfig,
+	validateTheme,
 } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -233,6 +235,119 @@ describe("Settings from the keyboard", () => {
 			["Dark", "false"],
 			["Light", "true"],
 		]);
+	});
+
+	describe("the interface colours of a theme (#1378)", () => {
+		/** What the editor no longer shows, and a theme still has to carry. */
+		const HIDDEN = ["tabBar", "tabActive", "tabInactive", "tabHover", "sidebarActive", "hostRail"];
+
+		/** A theme with a colour of its own for each hidden field, and no optional one. */
+		function themeWith(name: string, digit: string): LastermTheme {
+			const theme = structuredClone(BUNDLED_THEMES["one-half-dark"] as LastermTheme);
+			const ui = theme.ui as unknown as Record<string, string>;
+			for (const [i, field] of HIDDEN.entries()) ui[field] = `#${digit.repeat(5)}${i}`;
+			for (const field of ["badgeInfo", "badgeWarning", "badgeSuccess", "badgeDanger"]) {
+				delete ui[field];
+			}
+			return { ...theme, name };
+		}
+		const hiddenOf = (theme: LastermTheme) =>
+			HIDDEN.map((field) => (theme.ui as unknown as Record<string, string>)[field]);
+
+		const button = (words: string) => {
+			const found = [...root.querySelectorAll("button")].find(
+				(b) => b.textContent?.trim() === words,
+			);
+			if (found === undefined) throw new Error(`no ${words} button`);
+			return found;
+		};
+		function write(id: string, value: string, event: "input" | "change"): void {
+			const field = root.querySelector<HTMLInputElement | HTMLSelectElement>(id);
+			if (field === null) throw new Error(`no ${id}`);
+			field.value = value;
+			field.dispatchEvent(new Event(event));
+		}
+
+		async function saved(): Promise<{ method: string; theme: LastermTheme }> {
+			button("Save").click();
+			await settle();
+			const sent = mocks.hubFetch.mock.calls.find(
+				([url, init]) => String(url).includes("/api/themes") && init?.body !== undefined,
+			);
+			if (sent === undefined) throw new Error("no theme sent");
+			return { method: sent[1].method, theme: JSON.parse(sent[1].body) };
+		}
+		async function exported(): Promise<LastermTheme> {
+			const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:theme");
+			vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+			vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
+			button("Export JSON").click();
+			const file = made.mock.calls[0]?.[0];
+			if (!(file instanceof Blob)) throw new Error("no file exported");
+			return JSON.parse(await file.text());
+		}
+
+		beforeEach(() => {
+			useThemeStore().availableThemes = [themeWith("mine", "a"), themeWith("model", "b")];
+		});
+		afterEach(() => {
+			vi.restoreAllMocks();
+		});
+
+		it("asks for the thirteen that something draws with", async () => {
+			await mount(ThemeEditor, { theme: themeWith("mine", "a") });
+			expect([...root.querySelectorAll("[id^=te-ui-]")].map((el) => el.id.slice(6))).toEqual([
+				"sidebar",
+				"sidebarText",
+				"border",
+				"accent",
+				"badge",
+				"scrollbarThumb",
+				"scrollbarTrack",
+				"searchHighlight",
+				"searchHighlightActive",
+				"badgeInfo",
+				"badgeWarning",
+				"badgeSuccess",
+				"badgeDanger",
+			]);
+		});
+
+		it.each([
+			["a theme made from another", { baseTheme: themeWith("mine", "a") }, "POST"],
+			["a theme edited", { theme: themeWith("mine", "a") }, "PUT"],
+		])("keeps the others in %s, saved and exported", async (_, props, method) => {
+			await mount(ThemeEditor, props);
+			write("#te-ui-badgeInfo", "#123456", "input");
+			const hidden = ["#aaaaa0", "#aaaaa1", "#aaaaa2", "#aaaaa3", "#aaaaa4", "#aaaaa5"];
+
+			const file = await exported();
+			const sent = await saved();
+			expect(sent.method).toBe(method);
+			for (const theme of [file, sent.theme]) {
+				expect(hiddenOf(theme)).toEqual(hidden);
+				expect(validateTheme(theme)).toEqual({ valid: true, errors: [] });
+				expect(theme.ui.badgeInfo).toBe("#123456");
+				expect(Object.keys(theme.ui)).toHaveLength(16);
+			}
+		});
+
+		it("takes them from the model once another is chosen", async () => {
+			await mount(ThemeEditor, { theme: themeWith("mine", "a") });
+			write("#te-based-on", "model", "change");
+			await nextTick();
+
+			const { theme } = await saved();
+			expect(theme.name).toBe("mine");
+			expect(hiddenOf(theme)).toEqual([
+				"#bbbbb0",
+				"#bbbbb1",
+				"#bbbbb2",
+				"#bbbbb3",
+				"#bbbbb4",
+				"#bbbbb5",
+			]);
+		});
 	});
 
 	it("names each host's override", async () => {

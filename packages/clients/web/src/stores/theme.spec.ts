@@ -62,32 +62,26 @@ describe("useThemeStore", () => {
 			// Tier 1: terminal colors
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-fg", catppuccinMocha.colors.foreground);
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-bg", catppuccinMocha.colors.background);
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-cursor", catppuccinMocha.colors.cursor);
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-red", catppuccinMocha.colors.red);
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-green", catppuccinMocha.colors.green);
 
 			// Tier 2: UI chrome
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-tab-bar", catppuccinMocha.ui.tabBar);
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-accent", catppuccinMocha.ui.accent);
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-border", catppuccinMocha.ui.border);
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-badge", catppuccinMocha.ui.badge);
 
 			// Tier 3: computed
-			// --nt-text-secondary / --nt-text-muted are NOT set by applyTheme — they derive
-			// from --nt-fg/--nt-bg via color-mix in base.css so they stay legible in light AND
-			// dark themes (setting muted = brightWhite made muted text invisible on a light bg).
-			expect(setPropertyMock).not.toHaveBeenCalledWith("--nt-text-muted", expect.anything());
+			// --nt-text-secondary is NOT set by applyTheme — it derives from --nt-fg/--nt-bg
+			// via color-mix in base.css so it stays legible in light AND dark themes.
 			expect(setPropertyMock).not.toHaveBeenCalledWith("--nt-text-secondary", expect.anything());
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-accent-fg", "#000000");
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-danger-fg", "#000000");
 
 			// RGB components
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-accent-rgb", "137, 180, 250");
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-badge-rgb", "243, 139, 168");
 
 			// Dark theme overlays
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-overlay", "rgba(0, 0, 0, 0.5)");
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-overlay-heavy", "rgba(0, 0, 0, 0.7)");
 		});
 
 		it("sets at least 42 CSS properties", () => {
@@ -414,23 +408,7 @@ describe("useThemeStore", () => {
 		});
 	});
 
-	describe("applyTheme sets RGB variants for opacity surfaces", () => {
-		it("sets sidebar-rgb, host-rail-rgb, tab-bar-rgb", () => {
-			const store = useThemeStore();
-			store.applyTheme(catppuccinMocha);
-
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-sidebar-rgb", expect.any(String));
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-host-rail-rgb", expect.any(String));
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-tab-bar-rgb", expect.any(String));
-		});
-	});
-
 	describe("new --nt-* alias tokens track theme switches", () => {
-		// --nt-text, --nt-fg-muted, --nt-danger, --nt-input-bg, --nt-bg-surface are pure CSS
-		// var() aliases defined in base.css; they track the source token automatically via
-		// CSS variable resolution (no JS needed). --nt-bg-raised uses color-mix().
-		// The following tokens require applyTheme() to set them explicitly:
-
 		it("applyTheme sets --nt-hover for dark theme", () => {
 			const store = useThemeStore();
 			store.applyTheme(catppuccinMocha); // catppuccin-mocha is a dark theme
@@ -446,15 +424,6 @@ describe("useThemeStore", () => {
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-hover", "rgba(0, 0, 0, 0.06)");
 		});
 
-		it("applyTheme sets --nt-danger-rgb from badgeDanger", () => {
-			const store = useThemeStore();
-			store.applyTheme(catppuccinMocha);
-
-			// --nt-danger-rgb must be the RGB triple of the active theme's badgeDanger
-			const expectedRgb = hexToRgb(catppuccinMocha.ui.badgeDanger ?? "#f38ba8");
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-danger-rgb", expectedRgb);
-		});
-
 		// A theme file is a user's: an optional colour that is none counts as absent (#1378).
 		it("applies a theme whose badgeDanger is a number", () => {
 			const theme = { ...catppuccinMocha, ui: { ...catppuccinMocha.ui, badgeDanger: 42 } };
@@ -463,26 +432,6 @@ describe("useThemeStore", () => {
 				"--nt-ground-danger",
 				expect.stringMatching(/^#[0-9a-f]{6}$/),
 			);
-		});
-
-		it("applyTheme sets --nt-danger-rgb on every theme switch", () => {
-			const store = useThemeStore();
-
-			store.applyTheme(catppuccinMocha);
-			const afterMocha = setPropertyMock.mock.calls.filter(
-				(c: unknown[]) => c[0] === "--nt-danger-rgb",
-			);
-			expect(afterMocha.length).toBe(1);
-
-			setPropertyMock.mockClear();
-			store.applyTheme(nordTheme);
-			const afterNord = setPropertyMock.mock.calls.filter(
-				(c: unknown[]) => c[0] === "--nt-danger-rgb",
-			);
-			// Must be set again on the second theme switch
-			expect(afterNord.length).toBe(1);
-			// Value must be the RGB triple of that theme's effective badgeDanger
-			expect(afterNord[0]?.[1]).toBe(hexToRgb(nordTheme.ui.badgeDanger ?? "#f38ba8"));
 		});
 	});
 });
@@ -535,58 +484,6 @@ describe("readableText", () => {
 			"--nt-text-strong",
 			readableText(solarized.colors.foreground, solarized.colors.background),
 		);
-	});
-});
-
-// `--nt-host-rail-text`: the tab bar's overflow counters read on the host rail (#1200).
-describe("applyTheme host rail text", () => {
-	it("darkens Solarized Light's foreground until it reads on its rail", () => {
-		const theme = BUNDLED_THEMES["solarized-light"] as LastermTheme;
-		useThemeStore().applyTheme(theme);
-		// base00 #657b83 on the rail #e6dfcb is 3.35:1; this is the nearest shade of it that reaches 4.5:1.
-		expect(setPropertyMock).toHaveBeenCalledWith("--nt-host-rail-text", "#54666d");
-	});
-
-	it("keeps a foreground that already reads on the rail", () => {
-		const theme = BUNDLED_THEMES["github-light"] as LastermTheme;
-		useThemeStore().applyTheme(theme);
-		expect(setPropertyMock).toHaveBeenCalledWith("--nt-host-rail-text", "#24292e");
-	});
-});
-
-// `--nt-status-*`: a level's colour, readable on the theme's ground (#830).
-describe("applyTheme status colours", () => {
-	it("takes them from the theme's palette, made to read on its background", () => {
-		const theme = BUNDLED_THEMES["solarized-light"] as LastermTheme;
-		const { background, yellow } = theme.colors;
-		useThemeStore().applyTheme(theme);
-		expect(setPropertyMock).toHaveBeenCalledWith(
-			"--nt-status-error",
-			readableText(theme.ui.badge, background),
-		);
-		expect(setPropertyMock).toHaveBeenCalledWith(
-			"--nt-status-warning",
-			readableText(yellow, background),
-		);
-		expect(setPropertyMock).toHaveBeenCalledWith(
-			"--nt-status-info",
-			readableText(theme.ui.accent, background),
-		);
-	});
-
-	it("takes a level's colour the theme names over its palette", () => {
-		useThemeStore().applyTheme({
-			...catppuccinMocha,
-			ui: {
-				...catppuccinMocha.ui,
-				badgeDanger: "#ff8080",
-				badgeWarning: "#ffaa00",
-				badgeInfo: "#00ccff",
-			},
-		});
-		expect(setPropertyMock).toHaveBeenCalledWith("--nt-status-error", "#ff8080");
-		expect(setPropertyMock).toHaveBeenCalledWith("--nt-status-warning", "#ffaa00");
-		expect(setPropertyMock).toHaveBeenCalledWith("--nt-status-info", "#00ccff");
 	});
 });
 

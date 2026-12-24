@@ -5,7 +5,6 @@ import { computed, ref, shallowRef } from "vue";
 import { applyWindowTone } from "../composables/window-tone.js";
 import {
 	contrastRatio,
-	dimHex,
 	hexToRgb,
 	hexToRgba,
 	readableForeground,
@@ -165,44 +164,15 @@ export const useThemeStore = defineStore("theme", () => {
 		// Tier 1: terminal colors
 		root.setProperty("--nt-fg", theme.colors.foreground);
 		root.setProperty("--nt-bg", theme.colors.background);
-		root.setProperty("--nt-cursor", theme.colors.cursor);
-		root.setProperty("--nt-cursor-accent", theme.colors.cursorAccent ?? "transparent");
-		root.setProperty("--nt-selection-bg", theme.colors.selectionBackground);
-		root.setProperty("--nt-selection-fg", theme.colors.selectionForeground ?? "transparent");
 
-		// ANSI 16
-		root.setProperty("--nt-black", theme.colors.black);
+		// The palette's colours that styles read
 		root.setProperty("--nt-red", theme.colors.red);
 		root.setProperty("--nt-green", theme.colors.green);
 		root.setProperty("--nt-yellow", theme.colors.yellow);
 		root.setProperty("--nt-blue", theme.colors.blue);
-		root.setProperty("--nt-magenta", theme.colors.magenta);
-		root.setProperty("--nt-cyan", theme.colors.cyan);
-		root.setProperty("--nt-white", theme.colors.white);
-		root.setProperty("--nt-bright-black", theme.colors.brightBlack);
-		root.setProperty("--nt-bright-red", theme.colors.brightRed);
-		root.setProperty("--nt-bright-green", theme.colors.brightGreen);
-		root.setProperty("--nt-bright-yellow", theme.colors.brightYellow);
-		root.setProperty("--nt-bright-blue", theme.colors.brightBlue);
-		root.setProperty("--nt-bright-magenta", theme.colors.brightMagenta);
-		root.setProperty("--nt-bright-cyan", theme.colors.brightCyan);
-		root.setProperty("--nt-bright-white", theme.colors.brightWhite);
 
 		// Tier 2: UI chrome
-		root.setProperty("--nt-tab-bar", theme.ui.tabBar);
-		root.setProperty("--nt-tab-active", theme.ui.tabActive);
-		root.setProperty("--nt-tab-inactive", theme.ui.tabInactive);
-		root.setProperty("--nt-tab-hover", theme.ui.tabHover);
-		root.setProperty("--nt-sidebar", theme.ui.sidebar);
 		root.setProperty("--nt-sidebar-text", readableText(theme.ui.sidebarText, theme.ui.sidebar));
-		root.setProperty("--nt-sidebar-active", theme.ui.sidebarActive);
-		root.setProperty("--nt-host-rail", theme.ui.hostRail);
-		// Text on the host rail, which the tab bar's tabs and its overflow counters use: the theme's
-		// foreground, darkened or lightened until it reads there.
-		root.setProperty(
-			"--nt-host-rail-text",
-			readableText(theme.colors.foreground, theme.ui.hostRail),
-		);
 		root.setProperty("--nt-border", theme.ui.border);
 		root.setProperty("--nt-accent", theme.ui.accent);
 		// Opaque, as the text drawn on it is chosen for.
@@ -212,27 +182,16 @@ export const useThemeStore = defineStore("theme", () => {
 		root.setProperty("--nt-search-highlight-active", theme.ui.searchHighlightActive);
 		// A theme's optional colours are not checked when it is read: one that is not a colour
 		// counts as absent.
-		const own = {
-			info: optionalHex(theme.ui.badgeInfo),
-			warning: optionalHex(theme.ui.badgeWarning),
-			success: optionalHex(theme.ui.badgeSuccess),
-			danger: optionalHex(theme.ui.badgeDanger),
-		};
-		const badgeDanger = own.danger ?? "#f38ba8";
-		root.setProperty("--nt-badge-info", own.info ?? "#89b4fa");
-		root.setProperty("--nt-badge-warning", own.warning ?? "#f9e2af");
-		root.setProperty("--nt-badge-success", own.success ?? "#a6e3a1");
+		const badgeDanger = optionalHex(theme.ui.badgeDanger) ?? "#f38ba8";
+		root.setProperty("--nt-badge-warning", optionalHex(theme.ui.badgeWarning) ?? "#f9e2af");
 		root.setProperty("--nt-badge-danger", badgeDanger);
 		root.setProperty("--nt-danger", badgeDanger);
 
 		// Tier 3: computed
-		// NOTE: --nt-text-secondary / --nt-text-muted are intentionally NOT set here.
-		// They derive from --nt-fg/--nt-bg via color-mix in base.css so they stay legible
-		// in BOTH light and dark themes. Setting them to brightBlack/brightWhite assumed a
-		// dark background (brightWhite muted text is invisible on a light theme's light bg).
+		// --nt-text-secondary is not set here: base.css derives it from --nt-fg and --nt-bg,
+		// so it stays legible in light and dark themes alike.
 		root.setProperty("--nt-accent-fg", readableForeground(theme.ui.accent));
 		root.setProperty("--nt-badge-fg", readableForeground(theme.ui.badge));
-		root.setProperty("--nt-green-fg", readableForeground(theme.colors.green));
 		root.setProperty("--nt-danger-fg", readableForeground(badgeDanger));
 		// The theme's text, as readable as text has to be on the theme's own
 		// background: most themes' pair already is, Solarized Light's is 4.1:1.
@@ -240,44 +199,18 @@ export const useThemeStore = defineStore("theme", () => {
 			"--nt-text-strong",
 			readableText(theme.colors.foreground, theme.colors.background),
 		);
-		// The pane lock dims the pane header's tab-bar ground by 20%; its action
-		// buttons use the border as a solid fill. Both need fitted text.
-		root.setProperty(
-			"--nt-lock-fg",
-			readableText(theme.colors.foreground, dimHex(theme.ui.tabBar, 0.8)),
-		);
-		root.setProperty("--nt-border-fg", readableText(theme.colors.foreground, theme.ui.border));
-		root.setProperty("--nt-tab-hover-fg", readableText(theme.colors.foreground, theme.ui.tabHover));
-		// What an error, a warning or a note is marked with, made to read on the
-		// theme's background as text does (#830). Each comes from the theme's own
-		// palette unless it names one: the badge fallbacks above are Catppuccin
-		// Mocha's pastels, under 2.4:1 on every bundled light theme.
-		const statusOn = (colour: string) => readableText(colour, theme.colors.background);
-		root.setProperty("--nt-status-error", statusOn(own.danger ?? theme.ui.badge));
-		root.setProperty("--nt-status-warning", statusOn(own.warning ?? theme.colors.yellow));
-		root.setProperty("--nt-status-info", statusOn(own.info ?? theme.ui.accent));
 
 		// RGB components for rgba() usage
 		root.setProperty("--nt-accent-rgb", hexToRgb(theme.ui.accent));
-		root.setProperty("--nt-badge-rgb", hexToRgb(theme.ui.badge));
-		root.setProperty("--nt-danger-rgb", hexToRgb(badgeDanger));
-		root.setProperty("--nt-green-rgb", hexToRgb(theme.colors.green));
-		root.setProperty("--nt-yellow-rgb", hexToRgb(theme.colors.yellow));
-		root.setProperty("--nt-fg-rgb", hexToRgb(theme.colors.foreground));
 		root.setProperty("--nt-bg-rgb", hexToRgb(theme.colors.background));
-		root.setProperty("--nt-sidebar-rgb", hexToRgb(theme.ui.sidebar));
-		root.setProperty("--nt-host-rail-rgb", hexToRgb(theme.ui.hostRail));
-		root.setProperty("--nt-tab-bar-rgb", hexToRgb(theme.ui.tabBar));
 
 		// Overlays and hover (dark vs light)
 		if (theme.type === "dark") {
 			root.setProperty("--nt-overlay", "rgba(0, 0, 0, 0.5)");
-			root.setProperty("--nt-overlay-heavy", "rgba(0, 0, 0, 0.7)");
 			root.setProperty("--nt-shadow", "0 4px 24px rgba(0, 0, 0, 0.6)");
 			root.setProperty("--nt-hover", "rgba(255, 255, 255, 0.06)");
 		} else {
 			root.setProperty("--nt-overlay", "rgba(0, 0, 0, 0.3)");
-			root.setProperty("--nt-overlay-heavy", "rgba(0, 0, 0, 0.5)");
 			root.setProperty("--nt-shadow", "0 4px 24px rgba(0, 0, 0, 0.15)");
 			root.setProperty("--nt-hover", "rgba(0, 0, 0, 0.06)");
 		}

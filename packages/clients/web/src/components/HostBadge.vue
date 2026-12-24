@@ -103,7 +103,7 @@ const dotSize = computed(() => Math.max(8, Math.round(props.size * 0.375)));
 }
 
 .host-badge__dot--offline {
-	background: var(--nt-tab-hover);
+	background: var(--s-edge);
 }
 
 .host-badge__dot--error {

@@ -971,7 +971,7 @@ onMounted(() => {
 }
 
 .status-dot--offline {
-	background: var(--nt-tab-hover);
+	background: var(--s-edge);
 }
 
 .status-dot--error {

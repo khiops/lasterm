@@ -1659,9 +1659,10 @@ describe("a paste waiting for an answer", () => {
 
 		const other = pane("P2")?.querySelector(".xterm") as Element;
 		expect(other.contains(elementShownAt(other)), "nothing covers the other pane").toBe(true);
-		focusPane("P2");
 		await userEvent.click(other);
 		await settle();
+		// A real terminal takes the keyboard on that press; this one is a double.
+		expect(question()?.contains(document.activeElement), "the question lets go").toBe(false);
 		(other.querySelector("textarea") as HTMLElement).focus();
 		await userEvent.keyboard("x");
 

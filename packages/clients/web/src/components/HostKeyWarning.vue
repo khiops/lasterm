@@ -70,7 +70,12 @@
 							</InlineMessage>
 						</span>
 					</label>
-					<p v-if="preferenceError !== null" class="hkw-known-error text-error">{{ message(language.locale, hostVerification.saveFailed, { detail: preferenceError }) }}</p>
+					<p
+						v-if="preferenceError !== null"
+						class="hkw-known-error text-error"
+						role="alert"
+						@vue:mounted="showError"
+					>{{ message(language.locale, hostVerification.saveFailed, { detail: preferenceError }) }}</p>
 				</template>
 			</template>
 
@@ -108,7 +113,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, type VNode } from "vue";
 import { dialogActions, hostVerification } from "../i18n/dialog-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useAuthStore } from "../stores/auth.js";
@@ -161,6 +166,11 @@ const copiedNew = ref(false);
 const trustKnownHosts = ref(false);
 const savingPreference = ref(false);
 const preferenceError = ref<string | null>(null);
+
+/** A refusal comes under what scrolls: bring it into view. */
+function showError({ el }: VNode): void {
+	(el as HTMLElement).scrollIntoView({ block: "nearest" });
+}
 
 async function saveTrustKnownHosts(event: Event): Promise<void> {
 	const wanted = (event.currentTarget as HTMLInputElement).checked;

@@ -504,6 +504,22 @@ describe("leaving a dialog that has no cross", () => {
 		},
 	);
 
+	it("keeps a recording by Enter, once asked whether to discard it", async () => {
+		await page.viewport(1000, 800);
+		await open(CASES["the recordings"]!);
+		const discard = vi.spyOn(useRecordingsStore(), "discard").mockResolvedValue(true);
+		const asked = one('[data-recording$="1"] .rec-discard');
+		asked.focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.activeElement).toBe(one(".rec-keep"));
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.querySelector(".rec-keep")).toBeNull();
+		expect(document.activeElement).toBe(one('[data-recording$="1"] .rec-discard'));
+		expect(discard).not.toHaveBeenCalled();
+	});
+
 	it("stays while the Store opens, whatever is pressed", async () => {
 		await page.viewport(1000, 800);
 		const busy = ref(false);
@@ -539,6 +555,14 @@ function inView(el: Element, what: string): void {
 	expect(el.contains(middle), `${what} is not covered`).toBe(true);
 	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
 }
+
+it("shows why the choice about known hosts was not saved, in a window too low for all of it", async () => {
+	await page.viewport(360, 480);
+	await open(CASES["a first host key"]!);
+	await CASES["a first host key"]!.fullest?.();
+	await settle();
+	inView(one(".hkw-known-error"), "the refusal");
+});
 
 const SIZES = [
 	[800, 600],
@@ -613,9 +637,10 @@ describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))(
 
 it("keeps the paste question's buttons in view in a small pane, in every language", async () => {
 	await page.viewport(800, 600);
-	for (const { locale } of DISPLAY_LANGUAGES) {
+	const panes = [340, 200].flatMap((width) => DISPLAY_LANGUAGES.map((l) => ({ ...l, width })));
+	for (const { locale, width } of panes) {
 		await mount(
-			() => h("div", { style: "position: relative; width: 340px; height: 300px" }, [paste()]),
+			() => h("div", { style: `position: relative; width: ${width}px; height: 300px` }, [paste()]),
 			undefined,
 			locale,
 		);
@@ -680,6 +705,9 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			for (const icon of document.querySelectorAll(".abv-icon, .hkw-icon, .adf-icon"))
 				isSeen(icon, `${name}, its drawing`);
 		}
+		await mount(() => h(CloseModal, { visible: true, storeUpdate: true, busy: true }));
+		expect(document.querySelectorAll(".close-dialog button:disabled")).toHaveLength(2);
+		await expectReadable(one(".close-dialog"), "the window closed for the Store, at work");
 		await open(CASES["the recordings"]!);
 		useThemeStore().setGlobalTheme(theme);
 		await settle();

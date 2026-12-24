@@ -710,6 +710,33 @@ describe("useThemeStore — a hub that lists only some of the bundled themes", (
 		}
 	}
 
+	it("keeps the list of a later reading when an earlier one fails after it", async () => {
+		const light = BUNDLED_THEMES["lasterm-light"] as LastermTheme;
+		const edited = { ...light, colors: { ...light.colors, background: "#fafaf0" } };
+		const shown = () => store.availableThemes.find((theme) => theme.name === "lasterm-light");
+		const store = useThemeStore();
+		hubListing([light]);
+		await store.loadThemes();
+
+		let failEarlier: (error: Error) => void = () => {};
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				() =>
+					new Promise((_resolve, reject) => {
+						failEarlier = reject;
+					}),
+			),
+		);
+		const earlier = store.loadThemes();
+		hubListing([edited]);
+		await store.loadThemes();
+		failEarlier(new TypeError("Failed to fetch"));
+		await earlier;
+
+		expect(shown()?.colors.background).toBe("#fafaf0");
+	});
+
 	it("keeps the hub's colours of a listed theme that has a bundled name", async () => {
 		systemDark = false;
 		const light = BUNDLED_THEMES["lasterm-light"] as LastermTheme;

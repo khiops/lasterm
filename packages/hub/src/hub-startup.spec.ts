@@ -1239,6 +1239,7 @@ light_theme = "lasterm-light"
 				appearance,
 				themes: themes.sort(),
 				warnings: printed.filter((line) => line.includes("WARN")),
+				printed: printed.join(""),
 			};
 		} finally {
 			stderr.mockRestore();
@@ -1308,19 +1309,22 @@ light_theme = "lasterm-light"
 	});
 
 	it("lets a config.toml that appears meanwhile win, its log settings included", async () => {
-		const theirs = '[appearance]\ntheme = "nord"\n\n[logging]\nlevel = "trace"\n';
+		const theirs =
+			'[appearance]\ntheme = "nord"\n\n[logging]\nlevel = "trace"\noutput = "stderr"\n';
 		fsHooks.open = (path) => {
 			if (!path.startsWith(configFile)) return;
 			fsHooks.open = undefined;
 			writeFileSync(configFile, theirs);
 		};
 
-		const { appearance, warnings } = await start();
+		const { appearance, warnings, printed } = await start();
 
 		expect(readFileSync(configFile, "utf8")).toBe(theirs);
 		expect(configDirEntries()).toEqual(["config.toml"]);
 		expect(appearance).toMatchObject({ theme: "nord", autoSwitch: { enabled: false } });
 		expect(warnings).toEqual([]);
+		// Where the start's own event goes is decided by the early reading of the file.
+		expect(printed).toContain("security: hub start");
 		const logs = readdirSync(join(stateDir, "logs"));
 		expect(logs.some((name) => name.startsWith("hub-detail."))).toBe(true);
 	});

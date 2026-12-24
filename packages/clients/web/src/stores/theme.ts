@@ -73,7 +73,7 @@ export const useThemeStore = defineStore("theme", () => {
 	 */
 	async function loadThemes(): Promise<void> {
 		const authStore = useAuthStore();
-		let listed = availableThemes.value;
+		let answer: LastermTheme[] | null = null;
 		try {
 			const response = await hubFetch(`${hubBaseUrl()}/api/themes`, {
 				headers: {
@@ -81,12 +81,14 @@ export const useThemeStore = defineStore("theme", () => {
 				},
 			});
 			if (response.ok) {
-				listed = (await response.json()) as LastermTheme[];
+				answer = (await response.json()) as LastermTheme[];
 			}
 		} catch {
 			// No answer from the hub: the themes read before stay, completed below
 		}
 
+		// Read here, not before the request: a reading made meanwhile may have changed the list.
+		const listed = answer ?? availableThemes.value;
 		const names = new Set(listed.map((theme) => theme.name));
 		availableThemes.value = [
 			...listed,

@@ -104,7 +104,7 @@ export const transferMessages = {
 	],
 	conflict: [
 		"{count} to decide",
-		"{count} en attente de décision",
+		"{count} à décider",
 		"{count} por resolver",
 		"{count} offen",
 		"{count} a decidir",

@@ -39,7 +39,7 @@ vi.mock("../utils/asset-holder.js", async (importOriginal) => ({
 	acquireAsset: async () => ({ url: whiteWallpaper, release() {} }),
 }));
 
-import { type App, createApp, h, nextTick, ref } from "vue";
+import { type App, type Component, createApp, h, nextTick, ref } from "vue";
 import type { ChannelRow } from "../App.doubles.fixture.js";
 import {
 	click,
@@ -939,8 +939,16 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 					"div",
 					{ class: surface, style: "background: var(--s-ground); padding: 8px" },
 					(["main", "ordinary", "quiet", "danger"] as const).flatMap((kind) => [
-						h(AppButton, { kind, id: `${surface}-${kind}` }, () => `${surface} ${kind}`),
-						h(AppButton, { kind, disabled: true, class: "off" }, () => `${surface} ${kind}, off`),
+						h(
+							AppButton as Component,
+							{ kind, id: `${surface}-${kind}` },
+							() => `${surface} ${kind}`,
+						),
+						h(
+							AppButton as Component,
+							{ kind, disabled: true, class: "off" },
+							() => `${surface} ${kind}, off`,
+						),
 					]),
 				),
 			),

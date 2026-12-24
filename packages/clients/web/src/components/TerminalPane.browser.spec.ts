@@ -4,20 +4,37 @@
  * lands on. The pane is mounted whole, as TerminalPane.fixture.ts sets it up,
  * with base.css and a bundled theme, in a box of a real size.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
+import { BUNDLED_THEMES, DISPLAY_LANGUAGES, type VisualProfile } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
-import { ref } from "vue";
+import { type Ref, ref } from "vue";
 import "../styles/base.css";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useRecordingsStore } from "../stores/recordings.js";
+import { useSessionStore } from "../stores/session.js";
 import { TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
-import { drawnGround, inEachState, textContrast, withoutTransitions } from "./calm-look.fixture.js";
+import { useTransfersStore } from "../stores/transfers.js";
+import { useWriteLockStore } from "../stores/writelock.js";
+import {
+	drawnGround,
+	inEachState,
+	layersAt,
+	pixels,
+	type Rgb,
+	sameColour,
+	textContrast,
+	themeColour,
+	withoutTransitions,
+} from "./calm-look.fixture.js";
 import {
 	attaches,
+	attachOk,
 	button,
+	CLIENT,
+	closePane,
 	freshWindow,
 	HOST,
 	hear,
@@ -27,6 +44,7 @@ import {
 	mountPane,
 	refuse,
 	root,
+	S,
 	settle,
 	spawnRefused,
 	spawns,
@@ -227,5 +245,321 @@ describe("TerminalPane colours, drawn (#1382)", () => {
 		expect(ground()).toBe("rgb(46, 52, 64)");
 		useHostsStore().hosts = [host(HOST, "pi")];
 		await vi.waitFor(() => expect(ground()).toBe("rgb(250, 250, 250)"));
+	});
+});
+
+// ─── The calm look (#1378) ───────────────────────────────────────────────────
+
+/** A live pane on a host with this look, 400×500 at the page's corner, once its terminal answered. */
+async function openLook(
+	visualProfile: Partial<VisualProfile> = {},
+	props: { beside?: Ref<string | null>; activeAt?: Ref<number> } = {},
+): Promise<HTMLElement> {
+	mountPane(ref(T), "live", {
+		...props,
+		setUp: () => {
+			useHostsStore().hosts = [host(HOST, "pi", JSON.stringify({ visualProfile }))];
+		},
+	});
+	sized();
+	root.style.cssText += "; position: absolute; top: 0; left: 0";
+	await vi.waitFor(() => expect(attaches().length).toBeGreaterThan(0));
+	attachOk(T, "");
+	await settle();
+	return one(".terminal-pane") as HTMLElement;
+}
+
+/** The colours drawn over an element, every few pixels. */
+function drawnOver(at: (x: number, y: number) => Rgb, el: Element): string[] {
+	const box = el.getBoundingClientRect();
+	const drawn: string[] = [];
+	for (let y = Math.ceil(box.top) + 1; y < box.bottom - 1; y += 3)
+		for (let x = Math.ceil(box.left) + 1; x < box.right - 1; x += 3) drawn.push(at(x, y).join());
+	return drawn;
+}
+
+describe("TerminalPane's header under what covers its terminal", () => {
+	it("is drawn as without the host's tint, which the terminal takes", async () => {
+		const drawn: Array<{ header: string[]; terminal: string[] }> = [];
+		for (const tint of [
+			{ enabled: false, color: "#000000", opacity: 15 },
+			{ enabled: true, color: "#000000", opacity: 15 },
+		]) {
+			await openLook({ tint });
+			const at = await pixels();
+			drawn.push({
+				header: drawnOver(at, one(".pane-header")),
+				terminal: drawnOver(at, one(".terminal-container")),
+			});
+			closePane();
+			root.remove();
+		}
+		expect(drawn[1]?.header).toEqual(drawn[0]?.header);
+		expect(drawn[1]?.terminal).not.toEqual(drawn[0]?.terminal);
+	});
+
+	it("is drawn as before when the connection is lost, which veils the terminal", async () => {
+		await openLook();
+		const before = await pixels();
+		useSessionStore().connected = false;
+		await vi.waitFor(() => one(".reconnecting-overlay"));
+		const after = await pixels();
+		const [header, terminal] = [one(".pane-header"), one(".terminal-container")];
+		expect(drawnOver(after, header)).toEqual(drawnOver(before, header));
+		expect(drawnOver(after, terminal)).not.toEqual(drawnOver(before, terminal));
+	});
+});
+
+describe("TerminalPane drawn at the size another client gives its terminal", () => {
+	it("draws one layer under the terminal, the ground beside it, and a line between", async () => {
+		// The ground, the card and the terminal in one colour.
+		const theme = BUNDLED_THEMES["one-half-dark"]!;
+		useThemeStore().applyTheme({ ...theme, ui: { ...theme.ui, sidebar: theme.colors.background } });
+		useThemeStore().applyOpacity({ terminal: 60, sidebar: 100, hostRail: 100, tabBar: 80 });
+		mountPane(ref(T), "live");
+		sized();
+		root.style.cssText += "; position: absolute; top: 0; left: 0";
+		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
+		attachOk(T, "", { cols: 20, rows: 5 });
+		await settle();
+		const xterm = one(".xterm") as HTMLElement;
+		xterm.style.height = "90px";
+		const container = one(".terminal-container");
+		const [box, room] = [xterm.getBoundingClientRect(), container.getBoundingClientRect()];
+		expect(box.right).toBeLessThan(room.right - 40);
+
+		const drawn = await layersAt({
+			terminal: [box.left + 100, box.top + 40],
+			right: [box.right + 20, box.top + 40],
+			below: [box.left + 100, box.bottom + 40],
+			line: [box.right, box.top + 40],
+		});
+		const card: Rgb = [40, 44, 52];
+		expect(drawn.terminal?.alpha).toBeCloseTo(0.6, 1);
+		expect(sameColour(drawn.terminal!.colour, card, 4)).toBe(true);
+		for (const beside of [drawn.right!, drawn.below!]) {
+			expect(beside.alpha).toBeCloseTo(0.8, 1);
+			expect(sameColour(beside.colour, card, 4), beside.colour.join()).toBe(true);
+		}
+		expect(sameColour(drawn.line!.colour, themeColour("--nt-card-line"))).toBe(true);
+		expect(sameColour(drawn.line!.colour, card, 4)).toBe(false);
+	});
+
+	it("scrolls when it is smaller than the terminal", async () => {
+		await openLook(); // 100 columns of 9 px, in 400 px
+		const container = one(".terminal-container");
+		expect(container.scrollWidth).toBeGreaterThan(container.clientWidth);
+		container.scrollLeft = 50;
+		expect(container.scrollLeft).toBe(50);
+		// The text's inset, the columns and the scrollbar.
+		expect(one(".xterm").getBoundingClientRect().width).toBe(6 + 900 + 12);
+	});
+});
+
+describe("TerminalPane's active line and the environment's border", () => {
+	const ENVIRONMENT: Rgb = [229, 192, 123];
+	it.each([
+		["strong", { left: 3, right: 3, bottom: 3, top: 0 }],
+		["subtle", { left: 2, right: 0, bottom: 0, top: 0 }],
+		["none", { left: 0, right: 0, bottom: 0, top: 0 }],
+	] as const)(
+		"draws the line inside a %s border, and on the sides it leaves free",
+		async (style, widths) => {
+			const activeAt = ref(0);
+			const pane = await openLook({ border: { style, color: "#e5c07b" } }, { activeAt });
+			const box = pane.getBoundingClientRect();
+			const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+			/** The point `depth` pixels inside a side, at its middle. */
+			const inside = (side: keyof typeof widths, depth: number): [number, number] =>
+				({
+					left: [box.left + depth, middle.y],
+					right: [box.right - 1 - depth, middle.y],
+					top: [middle.x, box.top + depth],
+					bottom: [middle.x, box.bottom - 1 - depth],
+				})[side] as [number, number];
+
+			const active = await pixels();
+			activeAt.value = 1;
+			await settle();
+			const other = await pixels();
+			const line = themeColour("--nt-card-active-line");
+			for (const side of ["left", "right", "top", "bottom"] as const) {
+				for (let depth = 0; depth < widths[side]; depth++) {
+					expect(active(...inside(side, depth)), `${side} ${depth}`).toEqual(ENVIRONMENT);
+					expect(other(...inside(side, depth)), `${side} ${depth}`).toEqual(ENVIRONMENT);
+				}
+				const at = inside(side, widths[side]);
+				expect(sameColour(active(...at), line), `${side}: ${active(...at)}`).toBe(true);
+				expect(sameColour(other(...at), line), `${side}, not active`).toBe(false);
+			}
+		},
+	);
+});
+
+describe("TerminalPane's header", () => {
+	const LONG = "~/Projects/a-rather-long-folder-name/with-another-inside — vim";
+
+	/** A pane whose header is as full as it gets: recorded, with an upload to decide on. */
+	async function openFull(title: string): Promise<HTMLElement> {
+		await openLook();
+		useChannelsStore().channels = [
+			{
+				id: T,
+				sessionId: "s",
+				cols: 100,
+				rows: 30,
+				status: "live",
+				displayTitle: title,
+				createdAt: "2026-12-24T00:00:00.000Z",
+				updatedAt: "2026-12-24T00:00:00.000Z",
+			},
+		];
+		const recordings = useRecordingsStore();
+		vi.spyOn(recordings, "refresh").mockResolvedValue();
+		recordings.onState({
+			type: "RECORDING_STATE",
+			channelId: T,
+			recordingId: "01K80REC000000000000000000",
+			title: "build",
+		});
+		const totals = { files: 1, bytes: 100, acked: 50, states: { conflict: 1 } };
+		vi.spyOn(globalThis, "fetch").mockImplementation(
+			async () =>
+				new Response(
+					JSON.stringify({
+						transfer_id: "01ARZ3NDEKTSV4RRFFQ69G5FT1",
+						channel_id: T,
+						host_id: HOST,
+						dir: "/srv",
+						state: "running",
+						totals,
+						items: [
+							{ item_id: 0, rel_path: "a", kind: "file", size: 100, state: "conflict", acked: 50 },
+						],
+					}),
+				),
+		);
+		useTransfersStore().registerHandlers(useSessionStore().wsClient!);
+		hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: "01ARZ3NDEKTSV4RRFFQ69G5FT1",
+			channelId: T,
+			items: [],
+			folders: [],
+			totals,
+		});
+		await vi.waitFor(() => one(".transfer-chip"));
+		return one(".pane-header") as HTMLElement;
+	}
+
+	/** Give the pane a width, and let the header fit to it. */
+	async function widen(header: HTMLElement, width: number): Promise<void> {
+		root.style.width = `${width + 2}px`; // the card's line on both sides
+		await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		expect(header.getBoundingClientRect().width).toBe(width);
+	}
+
+	const shown = (el: Element | null) => (el?.getClientRects().length ?? 0) > 0;
+	const chipIsCut = () => one(".transfer-chip__text").getBoundingClientRect().width < 20;
+
+	it("writes a title as it is", async () => {
+		await openFull("~/app");
+		const title = one(".pane-title") as HTMLElement;
+		expect(getComputedStyle(title).textTransform).toBe("none");
+		expect(title.innerText).toBe("~/app");
+	});
+
+	const WRITERS = [
+		["a reader", "another-client", false],
+		["a writer reconnecting", null, true],
+	] as const;
+	it.each(DISPLAY_LANGUAGES.flatMap(({ locale }) => WRITERS.map((w) => [locale, ...w] as const)))(
+		"gives up its state's word, then the actions' words, then the chip's, in %s for %s",
+		async (language, _who, holder, reserved) => {
+			vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+			const header = await openFull(LONG);
+			await useDisplayLanguageStore().choose(language);
+			expect(useDisplayLanguageStore().locale).toBe(language);
+			useWriteLockStore().handleWriteLock(T, holder, reserved);
+			await settle();
+
+			const steps: string[] = [];
+			for (let width = 1000; width >= 300; width -= 10) {
+				await widen(header, width);
+				const dropped = [
+					!shown(header.querySelector(".wl-label")) && "word",
+					!shown(header.querySelector(".wl-action-text")) && "labels",
+					chipIsCut() && "chip",
+				].filter((step) => step !== false);
+				if (steps.at(-1) !== dropped.join()) steps.push(dropped.join());
+				if (width === 500) expect(dropped, "at 500 px").not.toContain("labels");
+
+				// Whatever the width: nothing cut but the title, and the same height.
+				expect(header.scrollWidth, `${width} px`).toBeLessThanOrEqual(header.clientWidth);
+				expect(header.getBoundingClientRect().height).toBe(28);
+			}
+			const whole = ["", "word", "word,labels", "word,labels,chip"];
+			expect(steps).toEqual(whole.slice(0, steps.length));
+			expect(steps.length).toBeGreaterThanOrEqual(3);
+
+			// At 300 px, both actions are there and say what they do.
+			const actions = [...header.querySelectorAll<HTMLElement>(".wl-action-btn")];
+			expect(actions).toHaveLength(2);
+			const right = header.getBoundingClientRect().right;
+			for (const action of actions) {
+				expect(action.getAttribute("aria-label")).not.toBe("");
+				expect(action.getBoundingClientRect().width).toBe(24);
+				expect(action.getBoundingClientRect().right).toBeLessThanOrEqual(right);
+			}
+			const chip = one(".transfer-chip");
+			expect(chip.textContent?.trim().startsWith("⚠")).toBe(true);
+			expect(chip.getAttribute("aria-label")?.length).toBeGreaterThan(8);
+			expect(one(".transfer-chip__text").getBoundingClientRect().width).toBeGreaterThan(8);
+		},
+	);
+
+	it("shows Release on the active pane, else under the pointer or with the keyboard in it, and never moves for it", async () => {
+		const activeAt = ref(1);
+		const pane = await openLook({}, { beside: ref(S), activeAt });
+		const other = root.querySelectorAll(".terminal-pane")[1]!;
+		useWriteLockStore().handleWriteLock(T, CLIENT);
+		await settle();
+		const release = one(".wl-release");
+		const seen = () => getComputedStyle(release).opacity === "1";
+		const places = () => {
+			const header = one(".pane-header").getBoundingClientRect();
+			const drawn = [...one(".pane-header").querySelectorAll("*")].filter(shown);
+			return drawn.map((el) => {
+				const box = el.getBoundingClientRect();
+				return [box.left - header.left, box.top - header.top, box.width, box.height].map(
+					Math.round,
+				);
+			});
+		};
+		const before = places();
+		await userEvent.hover(other);
+		expect(seen(), "elsewhere").toBe(false);
+
+		await userEvent.hover(pane.querySelector(".terminal-area")!);
+		expect(seen(), "under the pointer").toBe(true);
+		expect(places()).toEqual(before);
+		await userEvent.hover(other);
+		expect(seen(), "the pointer gone").toBe(false);
+
+		(document.activeElement as HTMLElement | null)?.blur();
+		const files = one(".files-button") as HTMLElement;
+		for (let i = 0; i < 5 && document.activeElement !== files; i++) await userEvent.tab();
+		expect(document.activeElement, "the files button").toBe(files);
+		expect(seen(), "the keyboard in the header").toBe(true);
+		await userEvent.tab();
+		expect(document.activeElement).toBe(release);
+		expect(seen(), "the keyboard on it").toBe(true);
+		expect(places()).toEqual(before);
+		(document.activeElement as HTMLElement).blur();
+		expect(seen(), "the keyboard gone").toBe(false);
+
+		activeAt.value = 0;
+		await settle();
+		expect(seen(), "active").toBe(true);
 	});
 });

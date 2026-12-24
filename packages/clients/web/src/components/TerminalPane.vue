@@ -2342,7 +2342,7 @@ function onDragEnd(): void {
 .pane-header {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	height: 28px;
 	padding: 0 6px 0 10px;
 	overflow: hidden;

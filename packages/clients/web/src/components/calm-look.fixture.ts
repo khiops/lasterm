@@ -3,7 +3,7 @@
  * checked in: the bundled ones, and three a user could write that no fixed mix of colours survives.
  */
 import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
-import { cdp } from "vitest/browser";
+import { cdp, page } from "vitest/browser";
 import { contrastRatio } from "../stores/theme.js";
 
 export type Rgb = [number, number, number];
@@ -111,6 +111,69 @@ export function drawnGround(el: Element | null): Rgb {
 	return layers
 		.reverse()
 		.reduce<Rgb>((ground, layer) => over(layer, ground), [base[0], base[1], base[2]]);
+}
+
+/** What the page shows, read back from the screen: the colour drawn at a point of it, in CSS pixels. */
+export async function pixels(): Promise<(x: number, y: number) => Rgb> {
+	const image = new Image();
+	image.src = `data:image/png;base64,${await page.screenshot({ save: false })}`;
+	await image.decode();
+	const canvas = document.createElement("canvas");
+	canvas.width = image.width;
+	canvas.height = image.height;
+	const context = canvas.getContext("2d");
+	if (context === null) throw new Error("no canvas");
+	context.drawImage(image, 0, 0);
+	const scale = image.width / window.innerWidth;
+	return (x, y) => {
+		const [r, g, b] = context.getImageData(
+			Math.floor((x + 0.5) * scale),
+			Math.floor((y + 0.5) * scale),
+			1,
+			1,
+		).data;
+		return [r ?? 0, g ?? 0, b ?? 0];
+	};
+}
+
+/**
+ * How opaque the page is at each point, over whatever is behind the window, and its own colour
+ * there: read over black, then over white. Two layers of 60 % give 0.84, not 0.6.
+ */
+export async function layersAt(
+	points: Record<string, [number, number]>,
+): Promise<Record<string, { alpha: number; colour: Rgb }>> {
+	const behind = document.documentElement;
+	const before = behind.style.background;
+	const body = document.body.style.background;
+	document.body.style.background = "transparent";
+	behind.style.background = "#000000";
+	const onBlack = await pixels();
+	behind.style.background = "#ffffff";
+	const onWhite = await pixels();
+	behind.style.background = before;
+	document.body.style.background = body;
+	return Object.fromEntries(
+		Object.entries(points).map(([name, [x, y]]) => {
+			const dark = onBlack(x, y);
+			const alpha = 1 - (onWhite(x, y)[1] - dark[1]) / 255;
+			return [name, { alpha, colour: dark.map((c) => c / alpha) as Rgb }];
+		}),
+	);
+}
+
+/** Whether two colours are the same on screen, a step or two of rounding apart. */
+export const sameColour = (a: Rgb, b: Rgb, apart = 2): boolean =>
+	a.every((c, i) => Math.abs(c - (b[i] ?? 0)) <= apart);
+
+/** A colour of the theme, by the name of its variable. */
+export function themeColour(name: string): Rgb {
+	const probe = document.createElement("i");
+	probe.style.color = `var(${name})`;
+	document.body.appendChild(probe);
+	const [r, g, b] = coloursIn(getComputedStyle(probe).color)[0]!;
+	probe.remove();
+	return [r, g, b];
 }
 
 /** The contrast of a text on what it is drawn on, with every opacity over it. */

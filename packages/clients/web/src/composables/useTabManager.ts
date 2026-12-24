@@ -2,7 +2,8 @@ import { generateId, type TabsConfig } from "@lasterm/shared";
 import { type Ref, triggerRef } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
-import { type PaneNode, tabIsOnHost } from "./usePaneTree.js";
+import { paneLeaves } from "../utils/pane-geometry.js";
+import { findChannelByPaneId, type PaneNode, tabIsOnHost } from "./usePaneTree.js";
 
 // ---------------------------------------------------------------------------
 // Tab type
@@ -81,7 +82,8 @@ export function useTabManager(
 
 	/**
 	 * Open a tab for `channelId`. If a tab for this channel already exists,
-	 * switch to it. Otherwise add a new tab and activate it. Returns its stable id.
+	 * switch to it and make its pane the active one. Otherwise add a new tab and
+	 * activate it. Returns its stable id.
 	 * With `activate: false`, open or reuse it without changing the active id.
 	 */
 	function openTab(channelId: string, options: { activate?: boolean } = {}): string {
@@ -91,13 +93,28 @@ export function useTabManager(
 		if (existingTabId !== null) {
 			const existingIdx = tabs.value.findIndex((t) => t.id === existingTabId);
 			if (existingIdx !== -1) {
-				if (activate) activeTabIndex.value = existingIdx;
+				if (activate) {
+					activeTabIndex.value = existingIdx;
+					activatePaneOf(existingTabId, channelId);
+				}
 				return existingTabId;
 			}
 		}
 
 		const newPaneId = generateId();
 		return addTab({ type: "terminal", channelId, paneId: newPaneId }, newPaneId, activate);
+	}
+
+	/** Make the pane showing `channelId` its tab's active one, unless the active one shows it. */
+	function activatePaneOf(tabId: string, channelId: string): void {
+		const root = layouts.value[tabId];
+		if (root === null || root === undefined) return;
+		const active = activePaneIds.value[tabId];
+		if (active !== undefined && findChannelByPaneId(root, active) === channelId) return;
+		const leaf = paneLeaves(root).find(
+			({ node }) => node.type === "terminal" && node.channelId === channelId,
+		);
+		if (leaf !== undefined) activePaneIds.value = { ...activePaneIds.value, [tabId]: leaf.id };
 	}
 
 	/**

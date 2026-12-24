@@ -840,6 +840,16 @@ const focusedPaneId = computed<string | null>(() => {
 	return leaf?.node.type === 'terminal' ? leaf.node.paneId : null;
 });
 watch(focusedTerminal, (channelId) => filesPanel.setFocused(channelId), { immediate: true });
+// The terminal of the active pane becomes the selected one (#1379): the sidebar, the activity
+// and bell marks and the window's theme read the selection, which an empty pane leaves as it
+// was. After a selection has opened its tab, so that the pane it left does not take it back.
+watch(
+	focusedTerminal,
+	(channelId) => {
+		if (channelId !== null) channelsStore.selectChannel(channelId);
+	},
+	{ flush: 'post' },
+);
 const transfers = useTransfersStore();
 watch(
 	() => displayedChannelIds(layout.layouts.value),
@@ -1102,6 +1112,8 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 };
 // Enter on a host in the palette: a new tab with a terminal on it (#625). With
 // the bar showing one host's tabs, that host comes into view with it.
+// A terminal chosen in the palette is shown as one chosen in the sidebar is.
+commandPalette.onShowChannel.value = (channelId: string) => onOpenChannelFromList(channelId);
 commandPalette.onOpenHost.value = (hostId: string) => {
 	const tabId = openPendingTab(hostId);
 	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId, tabId);
@@ -1842,6 +1854,10 @@ watch(
 	() => channelsStore.selectedChannelId,
 	(channelId) => {
 		if (channelId === null) return;
+		// The tab in front already stands for it. With an empty pane active that is its first
+		// terminal, which must not take the active pane from the empty one.
+		const tab = layout.activeTab.value;
+		if (tab !== null && layout.getActiveChannelId(tab.id) === channelId) return;
 		layout.openTab(channelId);
 	},
 );
@@ -2944,17 +2960,13 @@ function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'
 
 /**
  * Called by PaneLayout when a TerminalPane completes a deferred spawn.
- * Patches the layout tree to replace the temp ID with the real channel ID,
- * then selects the new channel in the sidebar when its tab is the one in front.
+ * Patches the layout tree to replace the temp ID with the real channel ID. In the
+ * active pane, the new channel is then the selected one, as any terminal there is:
+ * one started in another tab or pane takes neither the front (#1238) nor the pane
+ * in use.
  */
 function onChannelSpawned(tempId: string, realId: string): void {
-	// Selecting a terminal brings its tab to the front. A terminal started for a
-	// new tab would take the front back from a tab opened since (#1238). Returning
-	// to its tab selects the remembered active pane, falling back to the first
-	// terminal leaf when that pane is empty, so it need not select this terminal.
-	const inFront = layout.findTabForChannel(tempId) === layout.activeTab.value?.id;
 	layout.replaceChannelId(tempId, realId);
-	if (inFront) channelsStore.selectChannel(realId);
 	// Refresh channel list so the new channel (after respawn) appears in the sidebar.
 	if (channelsStore.activeHostId) {
 		void channelsStore.fetchChannels(channelsStore.activeHostId);
@@ -2994,7 +3006,7 @@ function onDetachPane(channelId: string): void {
  * Fill a vacant slot with an existing channel.
  */
 function onFillVacant(vacantId: string, channelId: string): void {
-	const tabId = layout.fillVacant(vacantId, channelId);
+	const tabId = fillEmptyPane(vacantId, channelId);
 	followFilledPane(tabId, channelId, channelsStore.channelHostMap.get(channelId));
 }
 
@@ -3004,7 +3016,24 @@ function onFillVacant(vacantId: string, channelId: string): void {
 function onNewTerminalVacant(vacantId: string, hostId: string): void {
 	const tempId = generateId();
 	channelsStore.registerPendingSpawn(tempId, hostId);
-	followFilledPane(layout.fillVacant(vacantId, tempId), tempId, hostId);
+	followFilledPane(fillEmptyPane(vacantId, tempId), tempId, hostId);
+}
+
+/**
+ * Fill an empty pane, which becomes the active one — unless the keyboard is in
+ * the active pane, elsewhere: a host that took time to connect fills the pane
+ * it was chosen in without taking the one in use (#1379).
+ */
+function fillEmptyPane(vacantId: string, channelId: string): string | null {
+	const inFront = layout.activeTab.value?.id;
+	const holder = document.activeElement?.closest('[data-pane-id]')?.getAttribute('data-pane-id');
+	const inUse =
+		inFront !== undefined && holder !== vacantId && holder === layout.activePaneIds.value[inFront]
+			? holder
+			: null;
+	const tabId = layout.fillVacant(vacantId, channelId);
+	if (inUse && tabId !== null && tabId === inFront) layout.setActivePaneId(tabId, inUse);
+	return tabId;
 }
 
 /**

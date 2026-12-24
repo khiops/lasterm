@@ -206,6 +206,7 @@ const onExternalAction = ref<((actionId: string) => void) | null>(null);
 // Module-level callback that opens a new tab with a terminal on a host (#625):
 // the layout that holds the tabs is App.vue's.
 const onOpenHost = ref<((hostId: string) => void) | null>(null);
+const onShowChannel = ref<((channelId: string) => void) | null>(null);
 
 // ─── Composable ───────────────────────────────────────────────────────────────
 
@@ -221,6 +222,17 @@ export function useCommandPalette() {
 	const hostRows = useHostRows();
 	const { recentIds, pushRecent } = useRecentPaletteItems();
 
+	/**
+	 * The terminal the write-access command acts on: the active pane's, once it
+	 * has started and while it has not ended. The row stays listed all the same,
+	 * so that the rows do not move under the highlight when a terminal ends.
+	 */
+	function writeTarget(): string | null {
+		const channelId = filesPanelStore.focusedChannelId;
+		if (channelId === null || channelsStore.pendingHostOf(channelId) !== undefined) return null;
+		return channelsStore.statusOf(channelId) === "dead" ? null : channelId;
+	}
+
 	// ── Result computation ────────────────────────────────────────────────────
 
 	const results = computed<PaletteItem[]>(() => {
@@ -228,8 +240,8 @@ export function useCommandPalette() {
 		const { prefix, searchQuery } = parsePrefix(raw);
 		const q = searchQuery.toLowerCase();
 
-		// Determine current write-lock state for the active channel.
-		const activeChannelId = channelsStore.selectedChannelId;
+		// The write-lock state of the active pane's terminal; an empty pane has none.
+		const activeChannelId = filesPanelStore.focusedChannelId;
 		const holdsLock = activeChannelId !== null && writeLockStore.isWriter(activeChannelId);
 
 		const scored: ScoredItem[] = [];
@@ -330,12 +342,16 @@ export function useCommandPalette() {
 					type: "action",
 					icon: "🔗",
 				},
-				{
-					id: "action:toggle-writelock",
-					label: t(holdsLock ? copy.releaseWrite : copy.claimWrite),
-					type: "action",
-					icon: holdsLock ? "🔓" : "🔒",
-				},
+				...(activeChannelId === null
+					? []
+					: [
+							{
+								id: "action:toggle-writelock",
+								label: t(holdsLock ? copy.releaseWrite : copy.claimWrite),
+								type: "action" as const,
+								icon: holdsLock ? "🔓" : "🔒",
+							},
+						]),
 				// New actions (SC-22/23)
 				{
 					id: "action:add-host",
@@ -524,7 +540,8 @@ export function useCommandPalette() {
 
 			case "channel": {
 				const channelId = item.payload as string;
-				channelsStore.selectChannel(channelId);
+				if (onShowChannel.value !== null) onShowChannel.value(channelId);
+				else channelsStore.selectChannel(channelId);
 				break;
 			}
 
@@ -565,7 +582,7 @@ export function useCommandPalette() {
 	// ── Internal action dispatch ──────────────────────────────────────────────
 
 	function _executeAction(actionId: string): void {
-		const activeChannelId = channelsStore.selectedChannelId;
+		const activeChannelId = writeTarget();
 
 		switch (actionId) {
 			case "action:toggle-writelock": {
@@ -599,6 +616,7 @@ export function useCommandPalette() {
 		selectedIndex,
 		onExternalAction,
 		onOpenHost,
+		onShowChannel,
 		open,
 		close,
 		toggle,

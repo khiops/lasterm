@@ -59,6 +59,7 @@
 			<div
 				class="pane-drop-wrapper"
 				:data-pane-id="node.id"
+				@mousedown="onPaneFocus(node.id)"
 				@dragover="onDragOver"
 				@dragleave="onDragLeave"
 				@drop="onDrop"
@@ -243,7 +244,7 @@ function getLeafPaneId(): string | null {
 	return null;
 }
 
-/** Emit focus-pane when a terminal pane receives a mousedown event. */
+/** Emit focus-pane when a pane receives a mousedown event. */
 function onPaneFocus(paneId: string): void {
 	const tId = tabId.value;
 	if (tId !== null) {

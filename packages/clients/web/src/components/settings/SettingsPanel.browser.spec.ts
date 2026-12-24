@@ -145,6 +145,10 @@ describe.each<[width: number, height: number, right: Box, centre: Box]>([
 				placement === "right" ? right : centre,
 			);
 			inView(one(".settings-close"), "the close button");
+			// Where a window's is: at the top, on the right.
+			const close = one(".settings-close").getBoundingClientRect();
+			expect(close.top - box.top).toBeLessThan(16);
+			expect(box.right - close.right).toBeLessThan(16);
 			inView(one(".settings-title"), "the title");
 			inView(one(".settings-about-btn"), "About");
 			const list = one(".settings-side").getBoundingClientRect();

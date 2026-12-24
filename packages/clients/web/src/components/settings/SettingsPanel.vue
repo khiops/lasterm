@@ -482,7 +482,7 @@ watch(
 	grid-area: hints;
 }
 
-/* A phone's window: the panel fills it, the list of the pages above the page. */
+/* A phone's window: the panel fills it, and the list of the pages is above the page. */
 @media (max-width: 639px) {
 	.settings-overlay {
 		padding: 0;
@@ -490,8 +490,8 @@ watch(
 
 	.settings-panel {
 		grid-template:
-			"side" minmax(0, 33%)
 			"header" auto
+			"side" minmax(0, 33%)
 			"content" minmax(0, 1fr)
 			"hints" auto
 			/ minmax(0, 1fr);
@@ -502,7 +502,7 @@ watch(
 	}
 
 	.settings-side {
-		border-bottom: 1px solid var(--s-line);
+		border-block: 1px solid var(--s-line);
 	}
 
 	.settings-title {

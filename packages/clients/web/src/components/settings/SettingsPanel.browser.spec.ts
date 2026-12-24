@@ -287,6 +287,25 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 			});
 	});
 
+	it("reads every text of the theme editor, a refused name's too", async () => {
+		await page.viewport(1280, 800);
+		await open({ category: "appearance" });
+		useThemeStore().applyTheme(EVERY_THEME[name]!);
+		await nextTick();
+		one(".theme-picker-btn").click();
+		await nextTick();
+		const field = one("#te-name") as HTMLInputElement;
+		field.value = "a/b";
+		field.dispatchEvent(new Event("input"));
+		await nextTick();
+		expect(one("#te-name-error").textContent).not.toBe("");
+		for (const text of textsIn(one(".theme-editor")))
+			expect(
+				textContrast(text),
+				`${text.className} ${text.textContent?.trim()}`,
+			).toBeGreaterThanOrEqual(text.closest(":disabled") === null ? 4.5 : 3);
+	});
+
 	it("draws the current page's row in one wash, whatever its state", async () => {
 		await page.viewport(1280, 800);
 		await open();

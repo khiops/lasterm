@@ -178,6 +178,20 @@ describe("Settings › File transfer", () => {
 		);
 	});
 
+	it.each(["global", "host"] as const)(
+		"shows what the %s scope has, not what the selected terminal sets for itself (#1378)",
+		async (scope) => {
+			const { settingsStore } = mount(scope);
+			const next = cascade();
+			next.terminal.host = {};
+			next.terminal.channel = { transferOnConflict: "skip" };
+			next.terminal.resolved = deepMerge<TerminalProfile>(DEFAULT_PROFILE, next.terminal.channel);
+			settingsStore.cascade = next;
+			await nextTick();
+			expect(row("When a file already exists").querySelector("select")?.value).toBe("ask");
+		},
+	);
+
 	it("leaves the host's keys out at a terminal's scope", () => {
 		mount("channel");
 		expect(labels()).toEqual([...UPLOADS]);

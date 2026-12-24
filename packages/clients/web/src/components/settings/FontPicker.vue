@@ -485,8 +485,8 @@ async function onFileInputChange(event: Event): Promise<void> {
 	font: inherit;
 	text-align: left;
 	cursor: pointer;
-	/* The controls stay over the list's top. */
-	scroll-margin-top: 48px;
+	/* The controls stay over the list's top, on two lines in a narrow window. */
+	scroll-margin-top: 88px;
 }
 
 .system-font-name {

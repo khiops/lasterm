@@ -53,23 +53,13 @@ const filteredSchema = computed(() =>
 		);
 		if (!sibling) return false;
 		const { storeSection, storeKey } = storeFor(sibling);
-		const current = settingsStore.getValue(props.scope, storeSection, storeKey);
+		const current = settingsStore.getEffective(props.scope, storeSection, storeKey);
 		return current === def.showWhen.value;
 	}),
 );
 
 function storeFor(def: SettingDefinition) {
 	return toStoreParams(def);
-}
-
-function getValueForDef(def: SettingDefinition): unknown {
-	const { storeSection, storeKey } = storeFor(def);
-	return settingsStore.getValue(props.scope, storeSection, storeKey);
-}
-
-function getResolvedForDef(def: SettingDefinition): unknown {
-	const { storeSection, storeKey } = storeFor(def);
-	return settingsStore.getResolved(storeSection, storeKey);
 }
 
 function isOverriddenForDef(def: SettingDefinition): boolean {
@@ -99,10 +89,8 @@ function handleReset(def: SettingDefinition) {
 }
 
 function displayValue(def: SettingDefinition): unknown {
-	if (props.scope === "global" || isOverriddenForDef(def)) {
-		return getValueForDef(def) ?? getResolvedForDef(def);
-	}
-	return getResolvedForDef(def);
+	const { storeSection, storeKey } = storeFor(def);
+	return settingsStore.getEffective(props.scope, storeSection, storeKey);
 }
 
 /**
@@ -143,7 +131,7 @@ function disabledFor(def: SettingDefinition): { disabled: boolean; reason?: stri
 	const sibling = settingsSchema.find((s) => s.key === key && s.section === section);
 	if (!sibling) return { disabled: false };
 	const { storeSection, storeKey } = storeFor(sibling);
-	const current = settingsStore.getValue(props.scope, storeSection, storeKey);
+	const current = settingsStore.getEffective(props.scope, storeSection, storeKey);
 	if (current !== value) return { disabled: false };
 	const localized = def.category === "tabs" && def.key === "hostMarker"
 		? message(language.locale, sharedSchemaDescriptions.hostMarkerDisabled)

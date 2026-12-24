@@ -327,7 +327,7 @@ const dimDescription = computed(() =>
 );
 
 const currentBackgroundMode = computed<BackgroundMode>(() => {
-	const value = settingsStore.getValue(props.scope, "terminal", "backgroundMode");
+	const value = settingsStore.getEffective(props.scope, "terminal", "backgroundMode");
 	return normalizeSettingsBackgroundMode(value);
 });
 
@@ -336,15 +336,15 @@ const currentWallpaper = computed(() => {
 });
 
 const currentBlur = computed(() => {
-	return (settingsStore.getValue(props.scope, "terminal", "wallpaperBlur") as number) ?? 0;
+	return (settingsStore.getEffective(props.scope, "terminal", "wallpaperBlur") as number) ?? 0;
 });
 
 const currentDim = computed(() => {
-	return (settingsStore.getValue(props.scope, "terminal", "wallpaperDim") as number) ?? 0;
+	return (settingsStore.getEffective(props.scope, "terminal", "wallpaperDim") as number) ?? 0;
 });
 
 const currentWindowEffect = computed<WindowEffect>(() => {
-	const value = settingsStore.getValue(props.scope, "terminal", "windowEffect");
+	const value = settingsStore.getEffective(props.scope, "terminal", "windowEffect");
 	return normalizeSettingsWindowEffect(value);
 });
 

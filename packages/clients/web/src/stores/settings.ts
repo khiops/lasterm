@@ -225,6 +225,21 @@ export const useSettingsStore = defineStore("settings", () => {
 		return undefined;
 	}
 
+	/**
+	 * What a scope's page shows: the value set there, else the one it inherits. For the terminals'
+	 * settings this is not the resolved value, which follows the selected terminal's own.
+	 */
+	function getEffective(scope: Scope, section: string, path: string): unknown {
+		if (!cascade.value) return undefined;
+		const inherited =
+			section !== "terminal"
+				? getResolved(section, path)
+				: scope === "global"
+					? getNestedValue(cascade.value.terminal.defaults, path)
+					: inheritedFrom(scope, section, path)?.value;
+		return getValue(scope, section, path) ?? inherited;
+	}
+
 	// ─── Mutations ────────────────────────────────────────────────────────
 
 	const pendingUpdates = new Map<string, ReturnType<typeof setTimeout>>();
@@ -250,13 +265,8 @@ export const useSettingsStore = defineStore("settings", () => {
 				next.terminal.channel ??= {};
 				setNestedValue(next.terminal.channel as Record<string, unknown>, key, value);
 			}
-			// What the terminals get: the value, or on a reset the one inherited.
-			const { channel, host, global, defaults, resolved } = next.terminal;
-			const inherited = () =>
-				[channel, host, global, defaults]
-					.map((layer) => getNestedValue(layer, key))
-					.find((found) => found !== undefined && found !== null);
-			setNestedValue(resolved as unknown as Record<string, unknown>, key, value ?? inherited());
+			// Update resolved
+			setNestedValue(next.terminal.resolved as unknown as Record<string, unknown>, key, value);
 		} else if (section === "ui") {
 			setNestedValue(next.ui.global as Record<string, unknown>, key, value);
 			setNestedValue(next.ui.resolved as unknown as Record<string, unknown>, key, value);
@@ -425,6 +435,7 @@ export const useSettingsStore = defineStore("settings", () => {
 		isOverridden,
 		inheritedFrom,
 		getResolved,
+		getEffective,
 		updateSetting,
 		resetSetting,
 	};

@@ -483,7 +483,7 @@ watch(
 }
 
 /* A phone's window: the panel fills it, and the list of the pages is above the page. */
-@media (max-width: 639px) {
+@media (width < 640px) {
 	.settings-overlay {
 		padding: 0;
 	}

@@ -124,6 +124,23 @@ describe.each([
 	);
 });
 
+it("keeps the font the arrows reach out from under the search, on two lines", async () => {
+	await page.viewport(360, 640);
+	await mount("fr-FR");
+	one(".system-font-item[data-family='Installed 1']").focus();
+	await userEvent.keyboard("{End}");
+	const controls = one(".system-font-controls");
+	expect(controls.getBoundingClientRect().height).toBeGreaterThan(64);
+	for (let i = 0; i < 30; i++) {
+		await userEvent.keyboard("{ArrowUp}");
+		const font = document.activeElement!;
+		expect(font.classList).toContain("system-font-item");
+		expect(font.getBoundingClientRect().top, font.textContent ?? "").toBeGreaterThanOrEqual(
+			controls.getBoundingClientRect().bottom,
+		);
+	}
+});
+
 it.each(Object.keys(EVERY_THEME))("reads every text in %s", async (name) => {
 	await page.viewport(800, 600);
 	await mount();

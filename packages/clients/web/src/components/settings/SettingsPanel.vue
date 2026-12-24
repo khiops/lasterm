@@ -427,6 +427,7 @@ watch(
 	}
 
 	.settings-overlay--centre .settings-panel {
+		box-sizing: border-box;
 		height: min(100%, 640px);
 		max-width: 100%;
 		border: 1px solid var(--nt-border);

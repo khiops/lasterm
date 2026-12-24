@@ -2,18 +2,20 @@
  * Where Settings sits (#1390): against the right edge, or in the middle of the window with a
  * margin round it. happy-dom lays nothing out, so this runs in a browser.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
+import { BUNDLED_THEMES, DEFAULT_APPEARANCE } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { type App, createApp, nextTick } from "vue";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
 import SettingsPanel from "./SettingsPanel.vue";
 
-vi.mock("../../utils/hub-fetch.js", () => ({
-	hubFetch: vi.fn(async () => new Response("[]", { status: 404 })),
+const mocks = vi.hoisted(() => ({
+	hubFetch: vi.fn(async (_url: string) => new Response("[]", { status: 404 })),
 }));
+vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 let app: App | null = null;
 
@@ -21,18 +23,25 @@ afterEach(async () => {
 	app?.unmount();
 	app = null;
 	document.body.replaceChildren();
+	// The themes paint the root.
+	document.documentElement.removeAttribute("style");
+	document.documentElement.removeAttribute("class");
+	mocks.hubFetch.mockReset();
+	mocks.hubFetch.mockImplementation(async () => new Response("[]", { status: 404 }));
 	await page.viewport(414, 896);
 });
 
 async function open(
-	settingsPlacement: "right" | "centre",
+	settingsPlacement: "right" | "centre" | undefined,
 	category = "confirmations",
 	onClose = () => {},
 ): Promise<void> {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const themes = useThemeStore();
-	themes.appearance = { ...themes.appearance, settingsPlacement };
+	if (settingsPlacement !== undefined) {
+		themes.appearance = { ...themes.appearance, settingsPlacement };
+	}
 	vi.spyOn(useSettingsStore(), "loadCascade").mockResolvedValue();
 	useSettingsStore().activeCategory = category;
 	const root = document.createElement("div");
@@ -58,7 +67,7 @@ const radius = () =>
 
 it("sits against the right edge by default", async () => {
 	await page.viewport(1200, 800);
-	await open("right");
+	await open(undefined);
 	await expectBox([520, 0, 680, 800]);
 	expect(radius()).toBe("0px");
 });
@@ -107,14 +116,15 @@ it.each(["right", "centre"] as const)(
 		const themes = useThemeStore();
 		themes.availableThemes = [BUNDLED_THEMES["solarized-light"]!];
 		themes.initialize();
+		// A theme in force that is not the factory one.
+		themes.setGlobalTheme(BUNDLED_THEMES.nord!);
 		const background = () => document.documentElement.style.getPropertyValue("--nt-bg");
-		const before = background();
+		expect(background()).toBe("#2e3440");
 		await expect.poll(() => document.querySelectorAll(".theme-card").length).toBe(1);
 		await userEvent.hover(element(".theme-card"));
 		await expect.poll(background).toBe("#fdf6e3");
 		await userEvent.unhover(element(".theme-card"));
-		await expect.poll(background).toBe(before);
-		document.documentElement.removeAttribute("style");
+		await expect.poll(background).toBe("#2e3440");
 	},
 );
 
@@ -156,7 +166,39 @@ it("rings the chosen segment in a colour its fill does not hide", async () => {
 	// The keyboard's focus, not the click's: away and back.
 	await userEvent.keyboard("{ArrowLeft}{ArrowRight}");
 	const segment = getComputedStyle(choice("centre").closest("label")!);
+	expect(document.activeElement).toBe(choice("centre"));
 	expect(segment.outlineStyle).toBe("solid");
+	expect(segment.outlineWidth).toBe("2px");
 	expect(segment.outlineColor).not.toBe(segment.backgroundColor);
-	document.documentElement.removeAttribute("style");
+});
+
+it("opens in the centre from the choice the hub kept", async () => {
+	mocks.hubFetch.mockImplementation(async (url: string) =>
+		url.endsWith("/api/config/cascade")
+			? Response.json({
+					appearance: { ...DEFAULT_APPEARANCE, settingsPlacement: "centre" },
+				})
+			: new Response("[]", { status: 404 }),
+	);
+	await page.viewport(1200, 800);
+	await open(undefined);
+	await useThemeStore().reloadAppearance();
+	await expectBox([260, 80, 680, 640]);
+});
+
+it("shows both options whole in a phone-wide window, in French", async () => {
+	await page.viewport(360, 700);
+	await open("centre", "appearance");
+	await useDisplayLanguageStore().choose("fr");
+	await nextTick();
+	const detail = element(".settings-content");
+	for (const value of ["right", "centre"]) {
+		const option = choice(value).closest("label")!;
+		option.scrollIntoView({ block: "center" });
+		const box = option.getBoundingClientRect();
+		const within = detail.getBoundingClientRect();
+		expect(box.left).toBeGreaterThanOrEqual(within.left);
+		expect(box.right).toBeLessThanOrEqual(within.right);
+	}
+	localStorage.clear();
 });

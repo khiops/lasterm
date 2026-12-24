@@ -159,6 +159,9 @@ describe("Appearance › Keyboard › Show key hints", () => {
 
 // Appearance › Settings › Settings open (#1390): one window's dialog, so global only.
 describe("Appearance › Settings open", () => {
+	// A chosen language stays in the storage.
+	afterEach(() => localStorage.clear());
+
 	function placement(label: string): HTMLInputElement | null {
 		const group = root.querySelector('[role="radiogroup"][aria-label="Settings open"]');
 		const option = [...(group?.querySelectorAll("label") ?? [])].find(
@@ -184,10 +187,17 @@ describe("Appearance › Settings open", () => {
 		expect(useThemeStore().appearance.settingsPlacement).toBe("centre");
 		await nextTick();
 		expect(placement("In the centre")?.checked).toBe(true);
-		const writes = mocks.hubFetch.mock.calls.filter(([, init]) => init?.method === "PUT");
-		expect(writes.map(([url, init]) => [new URL(url, "http://x").pathname, init?.body])).toEqual([
-			["/api/config/appearance", '{"settingsPlacement":"centre"}'],
-		]);
+		placement("On the right")?.click();
+		await vi.waitFor(() =>
+			expect(
+				mocks.hubFetch.mock.calls
+					.filter(([, init]) => init?.method === "PUT")
+					.map(([url, init]) => [new URL(url, "http://x").pathname, init?.body]),
+			).toEqual([
+				["/api/config/appearance", '{"settingsPlacement":"centre"}'],
+				["/api/config/appearance", '{"settingsPlacement":"right"}'],
+			]),
+		);
 	});
 
 	it.each([
@@ -206,10 +216,12 @@ describe("Appearance › Settings open", () => {
 			.querySelector('input[name="settings-placement"]')
 			?.closest('[role="radiogroup"]');
 		expect(choice?.getAttribute("aria-label")).toBe(group);
+		expect(choice?.closest(".setting-row")?.querySelector(".setting-label")?.textContent).toBe(
+			group,
+		);
 		expect(
 			[...(choice?.querySelectorAll("label") ?? [])].map((l) => l.textContent?.trim()),
 		).toEqual([right, centre]);
-		localStorage.clear();
 	});
 });
 

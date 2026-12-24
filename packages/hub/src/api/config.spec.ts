@@ -1048,6 +1048,11 @@ describe("config writes — CONFIG_CHANGED to every client", () => {
 	});
 
 	it("keeps where Settings opens for the next start, with the appearance (#1390)", async () => {
+		await miniServer.inject({
+			method: "PUT",
+			url: "/api/config/appearance",
+			payload: { theme: "nord" },
+		});
 		const res = await miniServer.inject({
 			method: "PUT",
 			url: "/api/config/appearance",
@@ -1065,17 +1070,19 @@ describe("config writes — CONFIG_CHANGED to every client", () => {
 			registerConfigRoutes(next, metaDal, resolver);
 			const cascade = await next.inject({ method: "GET", url: "/api/config/cascade" });
 			await next.close();
-			return (cascade.json() as { appearance: { settingsPlacement: unknown } }).appearance
-				.settingsPlacement;
+			const { appearance } = cascade.json() as {
+				appearance: { settingsPlacement: unknown; theme: unknown };
+			};
+			return [appearance.settingsPlacement, appearance.theme];
 		};
-		expect(await afterRestart()).toBe("centre");
+		expect(await afterRestart()).toEqual(["centre", "nord"]);
 
 		await miniServer.inject({
 			method: "PUT",
 			url: "/api/config/appearance",
 			payload: { settingsPlacement: "right" },
 		});
-		expect(await afterRestart()).toBe("right");
+		expect(await afterRestart()).toEqual(["right", "nord"]);
 	});
 
 	it("announces the global terminal profile", async () => {

@@ -652,6 +652,15 @@ describe("Settings: in the centre", () => {
 		expect(close).not.toHaveBeenCalled();
 	});
 
+	it("comes back to the menu with Shift+Tab from the detail's first control", async () => {
+		place("centre");
+		mountPanel({ category: "terminal" });
+		await open();
+		el(SWITCH).focus();
+		await press("Tab", { shiftKey: true });
+		expect(document.activeElement).toBe(menuItem("terminal"));
+	});
+
 	it("goes round inside it with Tab and Shift+Tab", async () => {
 		place("centre");
 		mountPanel();

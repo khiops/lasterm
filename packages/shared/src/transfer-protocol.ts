@@ -178,7 +178,10 @@ export interface TransferResolveMessage {
 	action: TransferConflictAction;
 }
 
-/** Send again the failed, cancelled and interrupted files under `scope`; a placed file never. */
+/**
+ * Send again what failed or was interrupted under `scope`, or the cancelled item that `scope` names;
+ * the folders it is in are made again when needed, cancelled ones included. A placed file never.
+ */
 export interface TransferRetryMessage {
 	type: "TRANSFER_RETRY";
 	transferId: string;

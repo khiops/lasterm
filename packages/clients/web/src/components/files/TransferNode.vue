@@ -20,7 +20,7 @@
 			<span :id="nameId" class="node__name" :title="node.item.relPath">{{ node.name }}</span>
 			<span class="node__state">{{ text }}</span>
 			<AppButton
-				v-if="retry && retryCount > 0"
+				v-if="retry && (retryCount > 0 || cancelledItself)"
 				:id="retryId"
 				kind="quiet"
 				size="small"
@@ -28,7 +28,7 @@
 				data-node-retry
 				@click="retry(node.item.itemId)"
 			>
-				{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
+				{{ isFolder && retryCount > 0 ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
 			</AppButton>
 			<AppButton
 				v-if="cancel && cancelCount > 0"
@@ -119,13 +119,19 @@ const warn = computed(() => {
 	const states = props.node.counts.states;
 	return (states.failed ?? 0) + (states.conflict ?? 0) > 0 || props.node.item.state === "failed";
 });
-/** A folder that holds no file is fetched, retried and cancelled as itself in a download. */
+/** A folder that holds no file is cancelled as itself in a download. */
 const counted = computed<UploadCounts>(() =>
 	props.direction === "download" && isFolder.value && props.node.counts.files === 0
 		? { files: 1, bytes: 0, acked: 0, states: { [props.node.item.state]: 1 } }
 		: props.node.counts,
 );
-const retryCount = computed(() => retriable(counted.value));
+const retryCount = computed(() => retriable(props.node.counts));
+/** A file, or a download's folder without files, that was cancelled: its own Retry takes it again. */
+const cancelledItself = computed(
+	() =>
+		props.node.item.state === "cancelled" &&
+		(!isFolder.value || (props.direction === "download" && props.node.counts.files === 0)),
+);
 const cancelCount = computed(() => cancellable(counted.value));
 const percent = computed(() => percentOf({ bytes: props.node.item.size, acked: props.node.item.acked }));
 const shownChildren = computed(() => props.node.children.slice(0, shown.value));

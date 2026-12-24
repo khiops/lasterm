@@ -171,7 +171,7 @@ The rail's width follows from its columns and its badge size: `12 + n·badge + (
 | open_on_drag | boolean | `true` | Dragging files over the window opens the panel |
 | max_concurrent | integer (1–3) | `2` | Transfers run at once; the others wait their turn |
 | show_hidden | boolean | `false` | The panel lists dot files |
-| keep_unfinished_downloads_days | integer (0–365) | `7` | Days an unfinished folder download is kept; `0` for no limit. Kept and served, without effect until folder downloads come |
+| keep_unfinished_downloads_days | integer (0–365) | `7` | Days the desktop app keeps a paused or interrupted folder download after its last byte or order; `0` for no limit. Without effect until the app offers folder downloads |
 
 Global only: Settings › File transfer › Panel, but for `keep_unfinished_downloads_days`, which has no control there. A value `PUT /api/config/ui` would refuse is not read from this file either, and leaves the default. What a terminal does with dropped files is in `[terminal]` (`transfer_*`), which a host or a terminal can override.
 

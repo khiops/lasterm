@@ -35,12 +35,15 @@ export function usePaneBox(
 			box.value = null;
 			return;
 		}
-		const header = pane.querySelector(".pane-header")?.getBoundingClientRect().height ?? 0;
+		const header = pane.querySelector(".pane-header")?.getBoundingClientRect().bottom ?? rect.top;
+		// What floats there is placed from inside the area's borders.
+		const borderRight = outer.offsetWidth - outer.clientWidth - outer.clientLeft;
+		const borderBottom = outer.offsetHeight - outer.clientHeight - outer.clientTop;
 		box.value = {
-			top: rect.top - around.top + header,
-			left: rect.left - around.left,
-			right: around.right - rect.right,
-			bottom: around.bottom - rect.bottom,
+			top: header - around.top - outer.clientTop,
+			left: rect.left - around.left - outer.clientLeft,
+			right: around.right - rect.right - borderRight,
+			bottom: around.bottom - rect.bottom - borderBottom,
 			width: rect.width,
 		};
 	}

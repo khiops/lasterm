@@ -1,17 +1,17 @@
 <template>
 	<!-- A pane's uploads (#837): its own terminal's only, whether or not the panel shows them;
 	     it opens the panel on this pane, its group expanded. -->
-	<button
+	<AppButton
 		v-if="chip"
-		type="button"
+		size="small"
 		class="transfer-chip"
 		:class="{ 'transfer-chip--warn': chip.warn }"
 		:aria-label="chip.label"
 		:title="chip.label"
 		@click="onClick"
 	>
-		{{ chip.text }}
-	</button>
+		<span class="transfer-chip__text">{{ chip.text }}</span>
+	</AppButton>
 </template>
 
 <script setup lang="ts">
@@ -19,6 +19,7 @@ import { computed } from "vue";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { chipFor } from "../../utils/transfers-view.js";
+import AppButton from "../AppButton.vue";
 
 const props = defineProps<{ channelId: string | null }>();
 
@@ -35,29 +36,19 @@ function onClick(): void {
 </script>
 
 <style scoped>
+/* Whole: neither the pane's title nor the lock takes its room. */
 .transfer-chip {
-	flex-shrink: 0;
-	height: 18px;
-	padding: 0 6px;
-	border: 1px solid var(--nt-border);
-	border-radius: 9px;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	font: inherit;
-	font-size: 11px;
-	line-height: 16px;
-	white-space: nowrap;
-	cursor: pointer;
+	font-variant-numeric: tabular-nums;
 }
 
 .transfer-chip--warn {
-	color: var(--nt-badge-warning, var(--nt-badge));
-	border-color: currentColor;
 	font-weight: 600;
 }
 
-.transfer-chip:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
+/* The last thing a header short of room gives up: all but the sign the text starts with. */
+.pane-header[data-drops~="chip"] .transfer-chip__text {
+	width: 1.2em;
+	overflow: hidden;
+	text-align: left;
 }
 </style>

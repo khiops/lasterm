@@ -7,7 +7,7 @@
 		>
 			<div
 				ref="cardRef"
-				class="palette-card"
+				class="palette-card surface-float"
 				role="dialog"
 				:aria-label="t(copy.palette)"
 				aria-modal="true"
@@ -16,7 +16,7 @@
 			>
 				<!-- Search input -->
 				<div class="palette-search">
-					<span class="palette-search-icon" aria-hidden="true">🔍</span>
+					<AppIcon name="search" class="palette-search-icon" />
 					<input
 						ref="inputRef"
 						v-model="localQuery"
@@ -47,8 +47,8 @@
 						>{{ row.label }}</div>
 						<button
 							v-else
-							class="palette-item"
-							:class="{ selected: row.index === palette.selectedIndex.value }"
+							class="palette-item surface-row"
+							:class="{ 'surface-row--selected selected': row.index === palette.selectedIndex.value }"
 							role="option"
 							:aria-selected="row.index === palette.selectedIndex.value"
 							type="button"
@@ -68,15 +68,14 @@
 							<template v-else>
 								<span class="palette-item-icon" aria-hidden="true">
 									<img v-if="row.item.iconUrl" :src="row.item.iconUrl" class="palette-icon-img" />
-									<template v-else>{{ row.item.icon }}</template>
+									<template v-else-if="row.item.emoji">{{ row.item.emoji }}</template>
+									<AppIcon v-else :name="row.item.icon" />
 								</span>
 								<span class="palette-item-text">
 									<span class="palette-item-label">{{ row.item.label }}</span>
 									<span v-if="row.item.description" class="palette-item-desc">{{ row.item.description }}</span>
 								</span>
-								<span class="palette-item-badge" :data-type="row.item.type">
-									{{ typeBadge(row.item.type) }}
-								</span>
+								<span v-if="typeOf(row) !== null" class="palette-item-type">{{ typeOf(row) }}</span>
 								<span v-if="row.item.shortcut" class="palette-item-shortcut">
 									{{ row.item.shortcut }}
 								</span>
@@ -97,7 +96,6 @@ import type { Host } from "@lasterm/shared";
 import { ref, watch, nextTick, computed } from "vue";
 import { statusAction } from "../composables/hostPicker.js";
 import {
-	type PaletteItemType,
 	type PaletteRow,
 	paletteRows,
 	useCommandPalette,
@@ -107,6 +105,7 @@ import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { trapTab } from "../utils/focusable.js";
+import AppIcon from "./AppIcon.vue";
 import HostPickRow from "./HostPickRow.vue";
 
 const palette = useCommandPalette();
@@ -159,8 +158,10 @@ const displayRows = computed((): DisplayRow[] =>
 	),
 );
 
-function typeBadge(type: PaletteItemType): string {
-	return t(copy[type]);
+/** What a row is, where its heading does not say it: under "Recent", save for an action. */
+function typeOf(row: Extract<DisplayRow, { kind: "item" }>): string | null {
+	if (row.index >= palette.recentResults.value.length || row.item.type === "action") return null;
+	return t(copy[row.item.type]);
 }
 </script>
 
@@ -179,9 +180,10 @@ function typeBadge(type: PaletteItemType): string {
 
 /* ── Card ─────────────────────────────────────────────────────────────────── */
 .palette-card {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
+	background: var(--s-ground);
+	color: var(--s-text);
+	border: 1px solid var(--s-line);
+	border-radius: 12px;
 	box-shadow: var(--nt-shadow);
 	width: 560px;
 	max-width: calc(100vw - 32px);
@@ -196,13 +198,19 @@ function typeBadge(type: PaletteItemType): string {
 	align-items: center;
 	gap: 10px;
 	padding: 12px 16px;
-	border-bottom: 1px solid var(--nt-border);
+	border-bottom: 1px solid var(--s-line);
+}
+
+/* The field is the whole row: its ring goes round it, inside the card's corners. */
+.palette-search:focus-within {
+	outline: 2px solid var(--s-mark);
+	outline-offset: -2px;
+	border-radius: 11px 11px 0 0;
 }
 
 .palette-search-icon {
-	font-size: 16px;
 	flex-shrink: 0;
-	opacity: 0.6;
+	color: var(--s-soft);
 }
 
 .palette-input {
@@ -210,23 +218,23 @@ function typeBadge(type: PaletteItemType): string {
 	background: transparent;
 	border: none;
 	outline: none;
-	color: var(--nt-fg);
+	color: var(--s-text);
 	font-size: 15px;
 	font-family: inherit;
-	caret-color: var(--nt-accent);
+	caret-color: var(--s-text);
 }
 
 .palette-input::placeholder {
-	color: var(--nt-tab-hover);
+	color: var(--s-soft);
 }
 
 /* ── Results list ─────────────────────────────────────────────────────────── */
 .palette-results {
 	max-height: 360px;
 	overflow-y: auto;
-	padding: 4px 0;
+	padding: 4px 6px 6px;
 	scrollbar-width: thin;
-	scrollbar-color: var(--nt-border) transparent;
+	scrollbar-color: var(--nt-scrollbar-thumb) transparent;
 }
 
 .palette-results::-webkit-scrollbar {
@@ -238,28 +246,23 @@ function typeBadge(type: PaletteItemType): string {
 }
 
 .palette-results::-webkit-scrollbar-thumb {
-	background: var(--nt-border);
+	background: var(--nt-scrollbar-thumb);
 	border-radius: 3px;
 }
 
 /* ── Group label ──────────────────────────────────────────────────────────── */
 .palette-group-label {
-	padding: 6px 16px 2px;
-	font-size: 10px;
-	font-weight: 700;
-	text-transform: uppercase;
-	letter-spacing: 0.1em;
-	color: var(--nt-text-secondary);
+	padding: 8px 10px 2px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--s-soft);
 	user-select: none;
 }
 
 /* A host's rail heading, under "Hosts" (#625). */
 .palette-group-label--sub {
-	padding: 4px 16px 2px 24px;
-	font-size: 9px;
-	font-weight: 600;
-	letter-spacing: 0.06em;
-	color: var(--nt-text-muted);
+	padding: 4px 10px 2px 18px;
+	font-size: 11px;
 }
 
 /* ── Result item ──────────────────────────────────────────────────────────── */
@@ -268,23 +271,18 @@ function typeBadge(type: PaletteItemType): string {
 	align-items: center;
 	gap: 10px;
 	width: 100%;
-	padding: 7px 16px;
-	background: transparent;
+	padding: 7px 10px;
 	border: none;
+	border-radius: 8px;
 	cursor: pointer;
 	text-align: left;
-	color: var(--nt-fg);
 	font-size: 13px;
 	font-family: inherit;
 	transition: background 0.08s;
-	/* A host badge's dot is ringed with what is behind it. */
-	--host-badge-ring: var(--nt-bg);
 }
 
-.palette-item:hover,
 .palette-item.selected {
-	background: var(--nt-border);
-	--host-badge-ring: var(--nt-border);
+	box-shadow: inset 0 0 0 1px var(--s-mark);
 }
 
 .palette-item-icon {
@@ -313,6 +311,7 @@ function typeBadge(type: PaletteItemType): string {
 }
 
 .palette-item-label {
+	color: var(--s-text);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -320,50 +319,22 @@ function typeBadge(type: PaletteItemType): string {
 
 .palette-item-desc {
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-/* ── Type badge ───────────────────────────────────────────────────────────── */
-.palette-item-badge {
-	font-size: 10px;
-	font-weight: 600;
-	padding: 2px 6px;
-	border-radius: 4px;
-	letter-spacing: 0.04em;
+.palette-item-type {
+	font-size: 11px;
+	color: var(--s-soft);
 	flex-shrink: 0;
-}
-
-.palette-item-badge[data-type="host"] {
-	background: rgba(var(--nt-accent-rgb), 0.12);
-	color: var(--nt-accent);
-	border: 1px solid rgba(var(--nt-accent-rgb), 0.25);
-}
-
-.palette-item-badge[data-type="channel"] {
-	background: rgba(var(--nt-green-rgb), 0.12);
-	color: var(--nt-green);
-	border: 1px solid rgba(var(--nt-green-rgb), 0.25);
-}
-
-.palette-item-badge[data-type="action"] {
-	background: rgba(var(--nt-accent-rgb), 0.12);
-	color: var(--nt-magenta);
-	border: 1px solid rgba(var(--nt-accent-rgb), 0.25);
-}
-
-.palette-item-badge[data-type="profile"] {
-	background: rgba(var(--nt-yellow-rgb, 200, 150, 0), 0.12);
-	color: var(--nt-yellow, #c89600);
-	border: 1px solid rgba(var(--nt-yellow-rgb, 200, 150, 0), 0.25);
 }
 
 /* ── Shortcut hint ────────────────────────────────────────────────────────── */
 .palette-item-shortcut {
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-family: ui-monospace, monospace;
 	flex-shrink: 0;
 }
@@ -372,8 +343,7 @@ function typeBadge(type: PaletteItemType): string {
 .palette-empty {
 	padding: 24px 16px;
 	text-align: center;
-	color: var(--nt-tab-hover);
+	color: var(--s-soft);
 	font-size: 13px;
-	font-style: italic;
 }
 </style>

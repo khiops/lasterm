@@ -47,7 +47,6 @@ export const writeLockMessages = {
 		"释放你的写入锁",
 		"書き込みロックを解放",
 	],
-	writer: ["Writer", "Écriture", "Escritura", "Schreibzugriff", "Escrita", "可写", "書き込み"],
 	reader: ["Reader", "Lecture", "Lectura", "Lesezugriff", "Leitura", "只读", "読み取り"],
 	reconnecting: [
 		"Writer reconnecting",
@@ -57,15 +56,6 @@ export const writeLockMessages = {
 		"Cliente com escrita se reconectando",
 		"写入客户端正在重连",
 		"書き込みクライアントが再接続中",
-	],
-	noLock: [
-		"No lock",
-		"Sans verrou",
-		"Sin bloqueo",
-		"Keine Sperre",
-		"Sem bloqueio",
-		"无写入锁",
-		"ロックなし",
 	],
 	yourLock: [
 		"You have write access",

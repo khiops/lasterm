@@ -1092,6 +1092,51 @@ describe("TerminalPane takes what it draws with when it changes", () => {
 		expect(transfers.settingsFor(T).drop).toBe("off");
 	});
 
+	it.each([
+		["reader", "another window writes in this terminal", ["Dismiss", "Request write"]],
+		["off", "dropping files on a terminal is off for", ["Dismiss"]],
+	] as const)(
+		"a drop refused (%s) says why, and offers its answers once let go",
+		async (reason, why, offered) => {
+			await openLive();
+			const transfers = useTransfersStore();
+			const says = () => root.querySelector(".upload-drop")?.textContent?.toLowerCase() ?? "";
+			const buttons = () => [...root.querySelectorAll<HTMLElement>(".upload-drop button")];
+			transfers.setDropHover({
+				paneId: null,
+				channelId: T,
+				place: "pane",
+				folder: null,
+				decision: { kind: "refuse", reason },
+				count: 1,
+				dir: null,
+				origin: "terminal",
+			});
+			await settle();
+			expect(says()).toContain(why);
+			expect(buttons()).toEqual([]);
+			transfers.setDropHover(null);
+			transfers.noteRefusal(null, T, reason);
+			await settle();
+			expect(says()).toContain(why);
+			expect(buttons().map((el) => el.textContent?.trim())).toEqual(offered);
+			expect(buttons().map((el) => el.classList.contains("app-button--main"))).toEqual(
+				offered.map((label) => label === "Request write"),
+			);
+			buttons()[0]?.click();
+			await settle();
+			expect(root.querySelector(".upload-drop")).toBeNull();
+			const claim = vi.spyOn(useWriteLockStore(), "claim");
+			if (reason !== "reader") return;
+			transfers.noteRefusal(null, T, reason);
+			await settle();
+			buttons()[1]?.click();
+			await settle();
+			expect(claim.mock.calls).toEqual([[T]]);
+			expect(root.querySelector(".upload-drop")).toBeNull();
+		},
+	);
+
 	it("takes the font and scrollback of its profile when they change", async () => {
 		await openLive();
 

@@ -29,7 +29,6 @@
 						@keydown.up.prevent="palette.moveUp"
 						@keydown.down.prevent="palette.moveDown"
 						@keydown.enter.prevent="(e: KeyboardEvent) => palette.executeSelected({ switchOnly: e.shiftKey })"
-						@keydown.esc.prevent="palette.close"
 					/>
 				</div>
 
@@ -93,7 +92,7 @@
 
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
-import { ref, watch, nextTick, computed } from "vue";
+import { ref, watch, computed } from "vue";
 import { statusAction } from "../composables/hostPicker.js";
 import {
 	type PaletteRow,
@@ -104,7 +103,7 @@ import { useHostRows } from "../composables/useHostRows.js";
 import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
-import { trapTab } from "../utils/focusable.js";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import AppIcon from "./AppIcon.vue";
 import HostPickRow from "./HostPickRow.vue";
 
@@ -119,19 +118,17 @@ const inputRef = ref<HTMLInputElement | null>(null);
 const cardRef = ref<HTMLElement | null>(null);
 const localQuery = ref("");
 
-function onKeydown(event: KeyboardEvent): void {
-	trapTab(event, cardRef.value);
-}
+const { onKeydown } = useModalFocus({
+	open: () => palette.isOpen.value,
+	root: cardRef,
+	initial: () => inputRef.value,
+	close: palette.close,
+});
 
-// Auto-focus input whenever the palette opens
 watch(
 	() => palette.isOpen.value,
-	async (open) => {
-		if (open) {
-			localQuery.value = "";
-			await nextTick();
-			inputRef.value?.focus();
-		}
+	(open) => {
+		if (open) localQuery.value = "";
 	},
 );
 

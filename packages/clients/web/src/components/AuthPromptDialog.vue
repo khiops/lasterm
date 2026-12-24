@@ -60,7 +60,6 @@ import { topModalDialog } from "../utils/focusable.js";
 import AppButton from "./AppButton.vue";
 import DialogFrame from "./DialogFrame.vue";
 
-const props = defineProps<{ fallbackFocus?: () => HTMLElement | null }>();
 const authPromptStore = useAuthPromptStore();
 const language = useDisplayLanguageStore();
 const prompt = computed(() => authPromptStore.currentPrompt);
@@ -126,7 +125,6 @@ const { onKeydown } = useModalFocus({
 	initial: () => inputRef.value,
 	inertRoot: () => root.value?.parentElement ?? null,
 	close: () => handleCancel(),
-	fallback: () => props.fallbackFocus?.() ?? null,
 	raiseOnOpen: true,
 });
 

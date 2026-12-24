@@ -90,20 +90,24 @@ describe("AppButton", () => {
 	});
 
 	it("changes its ground at once with its words, so that they are read when it turns off or on", async () => {
-		form.style.cssText = "--s-main: rgb(1, 1, 1)";
+		form.style.cssText =
+			"--s-main: rgb(1, 1, 1); --s-main-text: rgb(2, 2, 2); --s-disabled: rgb(3, 3, 3)";
 		const disabled = ref(false);
 		app = createApp({
 			render: () =>
 				h(AppButton as Component, { kind: "main", disabled: disabled.value }, () => "Save"),
 		});
 		app.mount(form);
-		const ground = () => getComputedStyle(form.querySelector("button")!).backgroundColor;
-		expect(ground()).toBe("rgb(1, 1, 1)");
+		const drawn = () => {
+			const { backgroundColor, color } = getComputedStyle(form.querySelector("button")!);
+			return [backgroundColor, color];
+		};
+		expect(drawn()).toEqual(["rgb(1, 1, 1)", "rgb(2, 2, 2)"]);
 		disabled.value = true;
 		await nextTick();
-		expect(ground()).toBe("rgba(0, 0, 0, 0)");
+		expect(drawn()).toEqual(["rgba(0, 0, 0, 0)", "rgb(3, 3, 3)"]);
 		disabled.value = false;
 		await nextTick();
-		expect(ground()).toBe("rgb(1, 1, 1)");
+		expect(drawn()).toEqual(["rgb(1, 1, 1)", "rgb(2, 2, 2)"]);
 	});
 });

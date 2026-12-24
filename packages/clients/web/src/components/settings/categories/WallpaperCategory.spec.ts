@@ -151,7 +151,7 @@ describe("wallpaper thumbnails on the desktop (#194)", () => {
 		expect(marked.map((img) => img.getAttribute("alt"))).toEqual(["forest.png"]);
 	});
 
-	it("tells a terminal which host its background comes from (#1378)", async () => {
+	it("tells a terminal which host the value of each row comes from (#1378)", async () => {
 		const settings = useSettingsStore();
 		const host = {
 			backgroundMode: "image",

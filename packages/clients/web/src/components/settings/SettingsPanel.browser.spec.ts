@@ -253,6 +253,14 @@ it("draws an overridden row's reset under its name, and says to the control that
 	expect(one('.setting-row input[type="number"]').hasAttribute("aria-describedby")).toBe(false);
 });
 
+it("names on the page Wallpaper the host a value comes from", async () => {
+	await open({ category: "wallpaper", scope: "channel" });
+	useSettingsStore().cascade!.terminal.host = { wallpaperBlur: 3 };
+	await nextTick();
+	const sources = [...document.querySelectorAll(".setting-inherited")].map((el) => el.textContent);
+	expect(sources.filter((source) => source?.includes("from Host: build-box"))).toHaveLength(1);
+});
+
 it("cuts a terminal's long name before the scopes' other tabs", async () => {
 	await page.viewport(1280, 800);
 	await open({
@@ -380,6 +388,8 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 			one(`${scopes}false"]`),
 			one(".settings-about-btn"),
 			one(".reset-button"),
+			one("select.control-select"),
+			one("input.control-number"),
 		])
 			await inEachState(control, (state) => {
 				expect(textContrast(control), `${control.className} ${state}`).toBeGreaterThanOrEqual(4.5);

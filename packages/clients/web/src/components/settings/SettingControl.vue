@@ -192,8 +192,7 @@ const showFontPicker = ref(false);
 
 function onFontSelect(value: string | undefined): void {
 	// The font shown was deleted: only a scope that chose it has a choice to take back.
-	if (value === undefined && props.inherited) return;
-	emit("update:modelValue", value ?? "");
+	if (value !== undefined || !props.inherited) emit("update:modelValue", value ?? "");
 	showFontPicker.value = false;
 }
 </script>

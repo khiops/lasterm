@@ -221,7 +221,7 @@ export function fieldContrasts(el: Element): Array<[what: string, contrast: numb
 	return [
 		...el.querySelectorAll<HTMLInputElement>('.app-field:is(input:not([type="color"]), select)'),
 	].map((field) =>
-		field.value === ""
+		field.value === "" && field.matches("input")
 			? [`placeholder ${field.placeholder}`, textContrast(field, "::placeholder")]
 			: [`typed ${field.value}`, textContrast(field)],
 	);

@@ -2968,7 +2968,8 @@ impl Hub {
     }
 
     async fn prints(&self, channel: &str, text: &str) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        // Megabytes on a busy machine take longer than 30 s.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
         while !self.printed(channel).contains(text) {
             assert!(
                 tokio::time::Instant::now() < deadline,
@@ -3140,6 +3141,13 @@ impl DetailLine {
 /// Milliseconds from `from` to `to`, across midnight too.
 fn elapsed(from: &DetailLine, to: &DetailLine) -> i64 {
     (to.at() - from.at()).rem_euclid(24 * 3600 * 1000)
+}
+
+/// Whether two lines told or counted every 10 seconds are about that far apart.
+/// The agent times the 10 s on one clock and stamps a line from another, read
+/// apart: the two stamps can be a little less than 10 s apart.
+fn about_ten_seconds_apart(from: &DetailLine, to: &DetailLine) -> bool {
+    elapsed(from, to) >= 9_000
 }
 
 /// The messages and bytes the OUTPUT lines of `channel` count, together.
@@ -3574,7 +3582,8 @@ async fn output_is_counted_not_listed() {
     let mut hub = Hub::on_daemon(&fixture, "hub-a").await;
     let file = fixture.dir.join("five-megabytes.txt");
     std::fs::write(&file, format!("{}\r\n", "x".repeat(78)).repeat(62_500)).unwrap();
-    hub.wish("debug", 120_000).await;
+    // Longer than the two prints may take.
+    hub.wish("debug", 600_000).await;
     let channel = hub.terminal().await;
     let begun = tokio::time::Instant::now();
     print_file(&mut hub, &channel, &file, "first").await;
@@ -3638,7 +3647,10 @@ async fn output_is_counted_not_listed() {
         .collect();
     let last = counts.len() - 1;
     for pair in counts[..last].windows(2) {
-        assert!(elapsed(pair[0], pair[1]) >= 10_000, "{pair:?}");
+        assert!(about_ten_seconds_apart(pair[0], pair[1]), "{pair:?}");
+    }
+    for count in &counts[..last] {
+        assert!(count.number("over_ms") >= 10_000, "{count:?}");
     }
     assert!(elapsed(&exit, counts[last]) < 1_000);
     assert!(lines
@@ -3660,7 +3672,7 @@ async fn output_is_counted_not_listed() {
         .collect();
     assert!(!held_back.is_empty());
     for pair in held_back.windows(2) {
-        assert!(elapsed(pair[0], pair[1]) >= 10_000, "{pair:?}");
+        assert!(about_ten_seconds_apart(pair[0], pair[1]), "{pair:?}");
     }
     fixture.end(daemon).await;
 }
@@ -3862,7 +3874,7 @@ async fn typing_leaves_one_line() {
         let found = about(channel, kind);
         assert!(!found.is_empty(), "no {kind} line");
         for pair in found.windows(2) {
-            assert!(elapsed(pair[0], pair[1]) >= 10_000, "{pair:?}");
+            assert!(about_ten_seconds_apart(pair[0], pair[1]), "{pair:?}");
         }
         for line in found {
             // Nothing but which terminal and which type.

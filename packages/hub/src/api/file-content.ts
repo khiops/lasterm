@@ -23,6 +23,10 @@ import { FILE_STATUS, MAX_PATH_LENGTH } from "./files.js";
  * never delivered whole: a small body is checked before any header, a larger
  * one has its last `HOLD_BACK` bytes held until a second look agrees.
  *
+ * `GET /api/hosts/:hostId/files/tree?path=` gives everything a folder holds, for
+ * a client that then downloads its files one by one. Such a client names its
+ * download in `X-Lasterm-Download`, so that all its responses count as one.
+ *
  * Paths and names are the user's: the query reaches no log (`redactUrl`), and
  * an unexpected failure is logged by its error name alone.
  */
@@ -34,11 +38,19 @@ export const HOLD_BACK = 64 * 1024;
 const TICKS_AT_EPOCH = 621_355_968_000_000_000n;
 
 export interface FileContentDeps {
-	readonly files: Pick<HostFilesService, "openForRead" | "downloadTarget" | "hostOf">;
+	readonly files: Pick<HostFilesService, "openForRead" | "downloadTarget" | "hostOf" | "tree">;
 	readonly tickets: DownloadTickets;
-	/** Count an open download response on a host until the returned function is called (#840 H13). */
-	responseOpen(hostId: string): () => void;
+	/**
+	 * Count an open download response on a host until the returned function is
+	 * called; those of the same `download` count once (#840).
+	 */
+	responseOpen(hostId: string, download?: string): () => void;
+	/** Keep the hub from letting go of a host while a response from it is being opened (#840). */
+	responseOpening(hostId: string): () => void;
 }
+
+/** What `X-Lasterm-Download` may hold: the id a client gives its download. */
+const DOWNLOAD_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The ETag of a look: `"<size>-<unit><mtime>"`. */
 export function etagOf(look: FileLook): string {
@@ -248,6 +260,18 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 		reply: FastifyReply,
 		target: DownloadTarget,
 	): Promise<FastifyReply> => {
+		const downloadId = request.headers["x-lasterm-download"];
+		if (
+			downloadId !== undefined &&
+			(typeof downloadId !== "string" || !DOWNLOAD_ID.test(downloadId))
+		) {
+			return refuse(
+				reply,
+				400,
+				"VALIDATION_ERROR",
+				"X-Lasterm-Download must be 1 to 64 letters, digits, - or _.",
+			);
+		}
 		let path: string;
 		const grant = request.downloadGrant ?? null;
 		if (grant !== null && grant.kind === "file") {
@@ -263,13 +287,20 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 			style: Parameters<typeof baseNameOf>[1];
 			file: OpenedFile;
 		};
+		let release: () => void;
+		let endOpening = (): void => {};
 		try {
+			endOpening = deps.responseOpening(deps.files.hostOf(target).hostId);
 			opened = await deps.files.openForRead(target, path);
+			const tokenId = grant?.tokenId ?? request.authTokenId ?? "local";
+			const download = downloadId === undefined ? undefined : `${tokenId} ${downloadId}`;
+			release = deps.responseOpen(opened.hostId, download);
 		} catch (error) {
 			return failed(request, reply, error);
+		} finally {
+			endOpening();
 		}
 		const { file } = opened;
-		const release = deps.responseOpen(opened.hostId);
 		let closed = false;
 		const finish = (): void => {
 			if (closed) return;
@@ -378,6 +409,26 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 	server.get<{ Params: { hostId: string } }>(
 		"/api/hosts/:hostId/files/content",
 		async (request, reply) => serve(request, reply, { hostId: request.params.hostId }),
+	);
+
+	server.get<{ Params: { hostId: string } }>(
+		"/api/hosts/:hostId/files/tree",
+		{ exposeHeadRoute: false },
+		async (request, reply) => {
+			const path = readPathQuery(request);
+			if (typeof path !== "string") return refuse(reply, 400, "VALIDATION_ERROR", path.error);
+			const left = new AbortController();
+			reply.raw.once("close", () => left.abort());
+			// A client that left before the listener.
+			if (reply.raw.destroyed) left.abort();
+			try {
+				const tree = await deps.files.tree(request.params.hostId, path, left.signal);
+				return reply.code(200).header("Cache-Control", "no-store").send(tree);
+			} catch (error) {
+				if (left.signal.aborted) return reply;
+				return failed(request, reply, error);
+			}
+		},
 	);
 
 	const issue = async (

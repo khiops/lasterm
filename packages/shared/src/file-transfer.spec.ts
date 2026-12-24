@@ -48,6 +48,7 @@ describe("file transfer's keys", () => {
 			openOnDrag: true,
 			maxConcurrent: 2,
 			showHidden: false,
+			keepUnfinishedDownloadsDays: 7,
 		});
 	});
 
@@ -126,6 +127,13 @@ describe("TRANSFER_CONFIG_VALIDATORS", () => {
 		["maxConcurrent", "refuses", "2"],
 		["showHidden", "accepts", true],
 		["showHidden", "refuses", null],
+		["keepUnfinishedDownloadsDays", "accepts", 0],
+		["keepUnfinishedDownloadsDays", "accepts", 7],
+		["keepUnfinishedDownloadsDays", "accepts", 365],
+		["keepUnfinishedDownloadsDays", "refuses", 366],
+		["keepUnfinishedDownloadsDays", "refuses", -1],
+		["keepUnfinishedDownloadsDays", "refuses", 1.5],
+		["keepUnfinishedDownloadsDays", "refuses", "7"],
 	];
 
 	it.each(cases)("%s %s %j", (key, verdict, value) => {

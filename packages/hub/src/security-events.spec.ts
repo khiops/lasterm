@@ -20,6 +20,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getBootAssetToken } from "./asset-token.js";
 import { createToken, revokeToken } from "./auth.js";
 import { FakeFilesAgent, sent } from "./files/agent-files.fixture.js";
+import { FileAccessError } from "./files/host-files.js";
+import { HostFilesService } from "./files/host-files-service.js";
 import { HubLogger } from "./logging/hub-logger.js";
 import { SecurityLog } from "./logging/security-log.js";
 import { createServer, startServer as listen } from "./server.fixture.js";
@@ -1043,7 +1045,7 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 				);
 				ws.send(encodeMessage({ type: "PING" }));
 				await eventually(() => expect(received.some((m) => m.type === "PONG")).toBe(true));
-				const from = serverLog.mark();
+				let from = serverLog.mark();
 
 				const get = (channelId: string, route: string, at: string) =>
 					hub.inject({
@@ -1107,6 +1109,43 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 					(await content(`ticket=${encodeURIComponent(ticketValue)}`, {})).statusCode,
 				];
 				expect(downloads).toEqual([200, 206, 404, 200]);
+				const [treeHost] = new MetaDAL(dbs.meta).listLocalHosts();
+				const tree = (at: string) =>
+					hub.inject({
+						method: "GET",
+						url: `/api/hosts/${treeHost?.id}/files/tree?path=${encodeURIComponent(at)}`,
+						headers: bearer,
+					});
+				const wholeFolder = await tree(folder);
+				expect(wholeFolder.json().entries).toContainEqual(
+					expect.objectContaining({ rel_path: fileName }),
+				);
+				expect([
+					wholeFolder.statusCode,
+					(await tree(filePath)).statusCode,
+					(await tree(path.join(folder, `${newName}-gone`))).statusCode,
+				]).toEqual([200, 409, 404]);
+				expect(serverLog.shipped(from)).toEqual([]);
+				// A host's own words, and a failure nobody expected, may name the path. The
+				// first is answered and not logged, the second is logged by its name alone.
+				const reading = vi.spyOn(HostFilesService.prototype, "tree");
+				const failures = [];
+				for (const failure of [
+					new FileAccessError("FILE_ACCESS_FAILED", `the host said ${filePath}`),
+					new Error(`it failed at ${filePath}`),
+				]) {
+					reading.mockRejectedValueOnce(failure);
+					failures.push((await tree(folder)).statusCode);
+				}
+				reading.mockRestore();
+				expect(failures).toEqual([502, 500]);
+				expect(serverLog.shipped(from)).toContainEqual(
+					expect.objectContaining({
+						errorName: "Error",
+						msg: "files: download failed unexpectedly",
+					}),
+				);
+				from = serverLog.mark();
 				expect(`${serverLog.text()}\n${log.text()}`).not.toContain(ticketValue);
 
 				// The logs' own ticket (#1339): used, refused, then in a message somebody

@@ -9,10 +9,10 @@ import {
 	type FreeSpace,
 } from "../files/host-files.js";
 import { ChannelNotFound, type HostFilesService } from "../files/host-files-service.js";
+import { MAX_PATH_LENGTH } from "../files/tree.js";
 import type { WriterCheck } from "../ws/ws-handler.js";
 
-/** The longest path a request may name, in characters. */
-export const MAX_PATH_LENGTH = 4096;
+export { MAX_PATH_LENGTH };
 
 /** The header naming the window a write is made from: the id its `AUTH_OK` gave it. */
 export const CLIENT_ID_HEADER = "x-lasterm-client-id";
@@ -29,6 +29,7 @@ export const FILE_STATUS: Record<FileErrorCode, number> = {
 	NOT_A_FILE: 409,
 	LINK_NOT_FOLLOWED: 409,
 	FILE_CHANGED: 409,
+	TOO_MANY_ITEMS: 413,
 	FILE_ACCESS_FAILED: 502,
 };
 

@@ -19,6 +19,7 @@ import {
 } from "./exec-files.js";
 import { failsWith, roundTripNames } from "./file-names.fixture.js";
 import { normaliseHostPath, WINDOWS_ROOT } from "./host-paths.js";
+import { CHANNEL, execKind } from "./read-host.fixture.js";
 import { type MockSshHost, startMockSshHost } from "./ssh-host.fixture.js";
 
 const windowsMachine = process.platform === "win32";
@@ -476,5 +477,31 @@ describe.runIf(windowsMachine)("a Windows host's files over SSH commands", () =>
 		expect(
 			(await state.files.list(join(state.root, name), false)).map((entry) => entry.name),
 		).toEqual([name]);
+	});
+});
+
+describe("a name that starts with a byte order mark (#840)", () => {
+	it("is a row of its own, and downloads its own content", async () => {
+		const h = await execKind(windowsMachine ? "windows" : "posix").start();
+		try {
+			writeFileSync(h.local("name.txt"), "without");
+			writeFileSync(h.local("\uFEFFname.txt"), "with");
+			const { entries } = (await h.list()) as { entries: { name: string }[] };
+			expect(entries.map(({ name }) => name).sort()).toEqual(["name.txt", "\uFEFFname.txt"]);
+			const contents = [];
+			for (const { name } of entries) {
+				const response = await h.server.inject({
+					method: "GET",
+					url: `/api/channels/${CHANNEL}/files/content?path=${encodeURIComponent(h.at(name))}`,
+				});
+				contents.push([name, response.body]);
+			}
+			expect(Object.fromEntries(contents)).toEqual({
+				"name.txt": "without",
+				"\uFEFFname.txt": "with",
+			});
+		} finally {
+			await h.close();
+		}
 	});
 });

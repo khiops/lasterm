@@ -1121,6 +1121,27 @@ export class ConfigResolver {
 	}
 
 	/**
+	 * Write appearance settings to config.toml, all in one write: a stop leaves the file with all
+	 * of them or none. A table (autoSwitch, opacity, scrollbar) changes only the keys given; with
+	 * nothing to change, the file is left as it is.
+	 */
+	saveAppearance(update: Record<string, unknown>): void {
+		this.editConfigFile((toml) => {
+			let changed = toml;
+			for (const [key, value] of Object.entries(update)) {
+				if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+					for (const [subKey, subValue] of Object.entries(value)) {
+						changed = setTomlKey(changed, `appearance.${key}`, subKey, subValue);
+					}
+				} else {
+					changed = setTomlKey(changed, "appearance", key, value);
+				}
+			}
+			return changed === toml ? null : changed;
+		});
+	}
+
+	/**
 	 * Rewrite config.toml through `change`, which receives its text ("" when
 	 * there is none), then reload. One write, however many keys it changes; none
 	 * when it gives null.

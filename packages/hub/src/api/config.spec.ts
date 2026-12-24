@@ -1047,6 +1047,96 @@ describe("config writes — CONFIG_CHANGED to every client", () => {
 		expect(announced).toEqual([{ type: "CONFIG_CHANGED", scope: "appearance" }]);
 	});
 
+	describe("the appearance", () => {
+		const file = (): string => join(tempDir, "config.toml");
+		const BEFORE = `[appearance]
+theme = "nord"
+
+[appearance.auto_switch]
+enabled = true
+dark_theme = "nord"
+light_theme = "solarized-light"
+
+[appearance.opacity]
+terminal = 90
+sidebar = 65
+
+[appearance.scrollbar]
+style = "thin"
+`;
+		const save = (payload: Record<string, unknown>) =>
+			miniServer.inject({ method: "PUT", url: "/api/config/appearance", payload });
+		/** What the next start reads. */
+		const restarted = () => {
+			const started = new ConfigResolver(metaDal);
+			started.loadFromFile(tempDir);
+			return started.getCascade().appearance;
+		};
+		/** The writes let through before the hub stops, for the time of `run`. */
+		async function stoppedAfter(allowed: number, run: () => Promise<void>): Promise<number> {
+			const replace = fileReplacement.replaceFileSync;
+			let writes = 0;
+			const stopped = vi
+				.spyOn(fileReplacement, "replaceFileSync")
+				.mockImplementation((from, to) => {
+					if (++writes > allowed) throw new Error("the hub stopped");
+					replace(from, to);
+				});
+			try {
+				await run();
+			} finally {
+				stopped.mockRestore();
+			}
+			return writes;
+		}
+
+		// Switching "follow the system" off saves the theme it had picked: a stop between two writes
+		// would keep one without the other (#1383).
+		it("saves the theme and the auto-switch in one write", async () => {
+			writeFileSync(file(), BEFORE);
+			const writes = await stoppedAfter(1, async () => {
+				const res = await save({
+					theme: "dracula",
+					autoSwitch: { enabled: false, lightTheme: "one-half-light" },
+				});
+				expect(res.statusCode).toBe(200);
+			});
+			expect(writes).toBe(1);
+			expect(restarted()).toMatchObject({
+				theme: "dracula",
+				// A key left out keeps its value.
+				autoSwitch: { enabled: false, darkTheme: "nord", lightTheme: "one-half-light" },
+				opacity: { terminal: 90, sidebar: 65 },
+			});
+		});
+
+		it("changes only the keys given of the opacity and the scrollbar", async () => {
+			writeFileSync(file(), BEFORE);
+			await save({ opacity: { terminal: 80 }, scrollbar: { style: "wide" } });
+			expect(restarted()).toMatchObject({
+				theme: "nord",
+				opacity: { terminal: 80, sidebar: 65 },
+				scrollbar: { style: "wide" },
+			});
+		});
+
+		it("keeps the file as it was when the write fails", async () => {
+			writeFileSync(file(), BEFORE);
+			const writes = await stoppedAfter(0, async () => {
+				const res = await save({ theme: "dracula", autoSwitch: { enabled: false } });
+				expect(res.statusCode).toBe(500);
+			});
+			expect(writes).toBe(1);
+			expect(readFileSync(file(), "utf8")).toBe(BEFORE);
+		});
+
+		it("creates no file for a request with nothing to change", async () => {
+			const res = await save({ opacity: {} });
+			expect(res.statusCode).toBe(200);
+			expect(existsSync(file())).toBe(false);
+		});
+	});
+
 	it("announces the global terminal profile", async () => {
 		const res = await miniServer.inject({
 			method: "PUT",

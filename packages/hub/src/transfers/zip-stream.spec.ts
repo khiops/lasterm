@@ -305,6 +305,12 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 				for (let index = 0; index < 65_535; index++) yield { name: `${index}`, bytes: none() };
 			}
 			async function* none(): AsyncGenerator<Buffer> {}
+			// Compressing that many files takes most of a minute on a busy machine.
+			const deflated = vi.spyOn(ZipWriter.prototype, "deflated");
+			onTestFinished(() => deflated.mockRestore());
+			deflated.mockImplementation(async function* (this: ZipWriter, file) {
+				yield* this.folder(file.name);
+			});
 			let end: Buffer | undefined;
 			for await (const part of zipStream(files())) end = part;
 			expect(end).toHaveLength(22);

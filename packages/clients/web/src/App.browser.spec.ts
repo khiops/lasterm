@@ -28,6 +28,12 @@ vi.mock("@tauri-apps/api/window", () => ({
 		return { isMaximized: async () => false, onResized: async () => () => {} };
 	},
 }));
+/** The Windows desktop, whose terminals open their menu by the keyboard. */
+const windows = vi.hoisted(() => ({ on: false }));
+vi.mock("./utils/tauri-runtime.js", async (original) => ({
+	...(await original<typeof import("./utils/tauri-runtime.js")>()),
+	isWindowsDesktop: () => windows.on,
+}));
 
 import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import "./styles/base.css";
@@ -66,7 +72,9 @@ import { useHostsStore } from "./stores/hosts.js";
 import { useSessionStore } from "./stores/session.js";
 import { useSettingsStore } from "./stores/settings.js";
 import { useThemeStore } from "./stores/theme.js";
+import { useTransfersStore } from "./stores/transfers.js";
 import { useWriteLockStore } from "./stores/writelock.js";
+import type { UploadView } from "./utils/transfers-view.js";
 
 const live = (id: string, writer?: string): ChannelRow => ({
 	id,
@@ -98,6 +106,7 @@ beforeEach(async () => {
 afterEach(async () => {
 	await unmountWindow();
 	desktop.on = false;
+	windows.on = false;
 	document.documentElement.removeAttribute("style");
 	vi.restoreAllMocks();
 });
@@ -439,30 +448,67 @@ describe("maximizing the files panel", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 
+	it.each(["docked", "maximized"])(
+		"goes back to the pane on Escape from the transfers' filter, %s",
+		async (form) => {
+			await open();
+			if (form === "maximized") await maximize();
+			(useTransfersStore().uploads as UploadView[]).push({
+				id: "U1",
+				hostId: "H1",
+				channelId: "T1",
+				dir: "/srv",
+				label: "notes.md",
+				items: [],
+				sender: false,
+				notResumable: false,
+				seq: 1,
+				folderConflicts: [],
+				rate: 0,
+				totals: { files: 1, bytes: 1, acked: 1, states: { placed: 1 } },
+			});
+			await settle(4);
+			const filter = document.querySelector<HTMLElement>("#files-panel .app-segments input");
+			filter?.focus();
+			expect(document.activeElement).toBe(filter);
+
+			await press("Escape");
+			await settle(4);
+
+			expect(paneWithKeyboard()).toBe("P1");
+		},
+	);
+
 	it("keeps Escape for a text field, a question, a dialog and a modified press", async () => {
 		await open();
 		await maximize();
 		const panel = document.querySelector("#files-panel") as HTMLElement;
 		const field = Object.assign(document.createElement("input"), { type: "text" });
+		const radio = Object.assign(document.createElement("input"), { type: "radio" });
 		const question = document.createElement("div");
 		question.setAttribute("data-own-escape", "");
 		question.tabIndex = 0;
 		const dialog = document.createElement("div");
 		dialog.setAttribute("aria-modal", "true");
 		dialog.tabIndex = 0;
-		panel.append(field, question, dialog);
 		try {
-			for (const target of [field, question, dialog]) {
+			// One at a time: a dialog on screen keeps Escape for all of them.
+			for (const target of [field, radio, question, dialog]) {
+				panel.append(target);
 				target.focus();
+				expect(document.activeElement).toBe(target);
 				await press("Escape");
 				await settle(2);
 				expect(document.querySelector(".pane-area")?.hasAttribute("inert")).toBe(true);
+				target.remove();
 			}
+			(panel.querySelector("button") as HTMLElement).focus();
 			await press("Escape", { shift: true });
 			await settle(2);
 			expect(document.querySelector(".pane-area")?.hasAttribute("inert")).toBe(true);
 		} finally {
 			field.remove();
+			radio.remove();
 			question.remove();
 			dialog.remove();
 		}
@@ -1867,6 +1913,37 @@ describe("a menu over the window", () => {
 		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(3);
 		expect(document.activeElement?.closest("[data-tab-id]")).toBeNull();
 		expect(document.activeElement).not.toBe(document.body);
+	});
+
+	it("of a terminal, opened by its shortcut, and the file columns' close each other", async () => {
+		windows.on = true;
+		const answer = { path: "/home", entries: [{ name: "a.txt", kind: "file", size: 1 }] };
+		await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+			answers: { "GET /api/channels/T1/files": () => json(answer) },
+		});
+		focusPane("P1");
+		await press("E", { ctrl: true, shift: true });
+		const name = await vi.waitFor(() => {
+			const found = document.querySelector<HTMLElement>('.files-sort[data-sort="name"]');
+			if (found === null) throw new Error("no list");
+			return found;
+		});
+		const open = () => [...document.querySelectorAll<HTMLElement>("[data-app-menu]")];
+		const columns = async () => {
+			name.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			expect(open().map((el) => el.classList.contains("context-menu"))).toEqual([false]);
+			expect(open()[0]?.contains(document.activeElement)).toBe(true);
+		};
+		await columns();
+		focusPane("P1");
+		await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+		await settle();
+		expect(open().map((el) => el.classList.contains("context-menu"))).toEqual([true]);
+		expect(open()[0]?.contains(document.activeElement)).toBe(true);
+		await columns();
 	});
 
 	it("of a pane that is not the active one gives the keyboard to its terminal", async () => {

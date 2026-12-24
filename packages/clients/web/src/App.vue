@@ -840,9 +840,8 @@ const focusedPaneId = computed<string | null>(() => {
 	return leaf?.node.type === 'terminal' ? leaf.node.paneId : null;
 });
 watch(focusedTerminal, (channelId) => filesPanel.setFocused(channelId), { immediate: true });
-// The terminal of the active pane becomes the selected one (#1379): the sidebar, the activity
-// and bell marks and the window's theme read the selection, which an empty pane leaves as it
-// was. After a selection has opened its tab, so that the pane it left does not take it back.
+// The terminal of the active pane becomes the selected one (#1379): the sidebar and the activity
+// and bell marks read the selection, which an empty pane leaves as it was. After a selection has opened its tab, so that the pane it left does not take it back.
 watch(
 	focusedTerminal,
 	(channelId) => {
@@ -1190,13 +1189,26 @@ const createChannelGroupDialogVisible = ref(false);
 
 // ─── Per-channel theme cascade ───────────────────────────────────────────────
 
-/** The latest reading of the selected terminal's own theme: an older answer is dropped. */
+/**
+ * The terminal in front, whose own theme the window takes: the one of the active pane; with an
+ * empty pane active, the one selected last while its tab still shows it; else none (#1382).
+ */
+const terminalInFront = computed<string | null>(() => {
+	if (focusedTerminal.value !== null) return focusedTerminal.value;
+	const tab = layout.activeTab.value;
+	const root = tab === null ? null : (layout.layouts.value[tab.id] ?? null);
+	const selected = channelsStore.selectedChannelId;
+	if (root === null || selected === null) return null;
+	return collectTerminalChannelIds(root).includes(selected) ? selected : null;
+});
+
+/** The latest reading of the own theme of the terminal in front: an older answer is dropped. */
 let cascadeThemeRequest = 0;
 
 /**
  * Read the own theme of a terminal, its host's or its own, and give it to the theme store: null
  * when it has none, or names one the hub does not have. The answer counts only while no other
- * terminal was selected since.
+ * terminal came in front since.
  */
 async function applyCascadeTheme(channelId: string): Promise<void> {
 	const request = ++cascadeThemeRequest;
@@ -1218,7 +1230,7 @@ async function applyCascadeTheme(channelId: string): Promise<void> {
 				channel?: { theme?: string } | null;
 			};
 		};
-		if (request !== cascadeThemeRequest || channelId !== channelsStore.selectedChannelId) return;
+		if (request !== cascadeThemeRequest || channelId !== terminalInFront.value) return;
 		// Only apply scope override if there's an explicit host or channel theme
 		const hasChannelOverride = data.terminal.channel?.theme != null;
 		const hasHostOverride = data.terminal.host?.theme != null;
@@ -1236,12 +1248,16 @@ async function applyCascadeTheme(channelId: string): Promise<void> {
 	}
 }
 
-// Its host counts too, known only once the terminals are listed, and the list of themes: read
-// again, it may hold new colours for the theme shown.
+/** The host of the terminal in front, known only once the terminals are listed. */
+const hostInFront = computed(() => channelsStore.channelHostMap.get(terminalInFront.value ?? ''));
+
+// Its host counts too, with the settings the list of hosts gives it, whichever way they were
+// changed; and the list of themes: read again, it may hold new colours for the theme shown.
 watch(
 	[
-		() => channelsStore.selectedChannelId,
-		() => channelsStore.channelHostMap.get(channelsStore.selectedChannelId ?? ''),
+		terminalInFront,
+		hostInFront,
+		() => hostsStore.hosts.find((host) => host.id === hostInFront.value)?.profileJson,
 		() => themeStore.availableThemes,
 	],
 	async ([channelId]) => {
@@ -1254,15 +1270,11 @@ watch(
 	},
 );
 
-// The settings of the selected terminal or of its host changed, here or in another window.
+// The settings of the terminal in front changed, here or in another window.
 const stopCascadeTheme = configStore.onProfileChange((event) => {
-	const channelId = channelsStore.selectedChannelId;
-	if (channelId === null) return;
-	const concerned =
-		event.scope === 'host'
-			? event.hostId === channelsStore.channelHostMap.get(channelId)
-			: event.scope === 'channel' && event.channelId === channelId;
-	if (concerned) void applyCascadeTheme(channelId);
+	const channelId = terminalInFront.value;
+	if (channelId === null || event.scope !== 'channel' || event.channelId !== channelId) return;
+	void applyCascadeTheme(channelId);
 });
 onUnmounted(stopCascadeTheme);
 
@@ -1690,9 +1702,9 @@ onMounted(async () => {
 			// Folders from File Explorer (#1236): the host list has been tried.
 			startFolders();
 			await profilesStore.fetchProfiles();
-			// Apply channel/host theme override if an active channel exists
-			if (channelsStore.selectedChannelId) {
-				await applyCascadeTheme(channelsStore.selectedChannelId);
+			// The own theme of the terminal in front, if there is one
+			if (terminalInFront.value !== null) {
+				await applyCascadeTheme(terminalInFront.value);
 			}
 		} catch (err) {
 			console.error('[App] startup connect failed:', err);

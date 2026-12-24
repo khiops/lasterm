@@ -1,6 +1,6 @@
 import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { effectScope, watch } from "vue";
 import { useThemeStore } from "../stores/theme.js";
 import { useAutoSwitch } from "./useAutoSwitch.js";
@@ -69,10 +69,16 @@ function trackGlobalTheme(store: ReturnType<typeof useThemeStore>): string[] {
 	return names;
 }
 
+/** The background the window was painted in last. */
+function paintedGround(): string | undefined {
+	return setPropertyMock.mock.calls.filter((call) => call[0] === "--nt-bg").at(-1)?.[1];
+}
+
 describe("useAutoSwitch", () => {
 	it("applies dark theme when OS is dark and enabled", () => {
 		matchesDark = true;
 		const scope = effectScope();
+		onTestFinished(() => scope.stop());
 		scope.run(() => {
 			const store = useThemeStore();
 			const calls = trackGlobalTheme(store);
@@ -82,13 +88,14 @@ describe("useAutoSwitch", () => {
 			auto.enabled.value = true;
 
 			expect(calls).toContain("catppuccin-mocha");
+			expect(paintedGround()).toBe("#1e1e2e");
 		});
-		scope.stop();
 	});
 
 	it("applies light theme when OS is light and enabled", () => {
 		matchesDark = false;
 		const scope = effectScope();
+		onTestFinished(() => scope.stop());
 		scope.run(() => {
 			const store = useThemeStore();
 			const calls = trackGlobalTheme(store);
@@ -98,12 +105,13 @@ describe("useAutoSwitch", () => {
 			auto.enabled.value = true;
 
 			expect(calls).toContain("one-half-light");
+			expect(paintedGround()).toBe("#fafafa");
 		});
-		scope.stop();
 	});
 
 	it("does not change theme on OS change when disabled", () => {
 		const scope = effectScope();
+		onTestFinished(() => scope.stop());
 		scope.run(() => {
 			const store = useThemeStore();
 			const calls = trackGlobalTheme(store);
@@ -115,12 +123,12 @@ describe("useAutoSwitch", () => {
 
 			expect(calls).toHaveLength(0);
 		});
-		scope.stop();
 	});
 
 	it("reacts to OS change when enabled", () => {
 		matchesDark = true;
 		const scope = effectScope();
+		onTestFinished(() => scope.stop());
 		scope.run(() => {
 			const store = useThemeStore();
 			const calls = trackGlobalTheme(store);
@@ -134,12 +142,16 @@ describe("useAutoSwitch", () => {
 
 			fireMediaChange(false);
 			expect(calls).toContain("one-half-light");
+
+			fireMediaChange(true);
+			expect(calls.at(-1)).toBe("catppuccin-mocha");
+			expect(paintedGround()).toBe("#1e1e2e");
 		});
-		scope.stop();
 	});
 
 	it("removes listener on scope stop (unmount)", () => {
 		const scope = effectScope();
+		onTestFinished(() => scope.stop());
 		scope.run(() => {
 			const auto = useAutoSwitch();
 			auto.enabled.value = true;
@@ -152,6 +164,7 @@ describe("useAutoSwitch", () => {
 
 	it("removes listener when disabled after being enabled", () => {
 		const scope = effectScope();
+		onTestFinished(() => scope.stop());
 		scope.run(() => {
 			const auto = useAutoSwitch();
 			auto.enabled.value = true;
@@ -160,6 +173,5 @@ describe("useAutoSwitch", () => {
 			// stop() is called via watch, listener removed
 			expect(changeListeners.length).toBe(0);
 		});
-		scope.stop();
 	});
 });

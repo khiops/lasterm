@@ -244,19 +244,6 @@ const hasScopeOverride = computed(() => {
 
 async function resetThemeOverride(): Promise<void> {
 	await settingsStore.resetSetting(props.scope, "terminal", "theme");
-	// Apply the inherited theme following the cascade: channel → host → global
-	if (props.scope === "channel") {
-		const hostThemeName = settingsStore.getValue("host", "terminal", "theme") as string | undefined;
-		if (hostThemeName) {
-			const hostTheme = themeStore.availableThemes.find((t) => t.name === hostThemeName);
-			if (hostTheme) {
-				themeStore.setScopeOverride(hostTheme);
-				return;
-			}
-		}
-	}
-	// Host scope reset, or no host override — fall back to global
-	themeStore.setScopeOverride(null);
 }
 
 // ── Active theme for current scope ────────────────────────────────────
@@ -282,7 +269,8 @@ async function onThemeSelect(theme: LastermTheme): Promise<void> {
 	if (props.scope === "global") {
 		await themeStore.setTheme(theme);
 	} else if (props.scope === "host" || props.scope === "channel") {
-		themeStore.setScopeOverride(theme);
+		// Saved for the host or the terminal the settings are open on, which need not be the one
+		// in front: the window follows the saved settings (App.vue).
 		await settingsStore.updateSetting(props.scope, "terminal", "theme", theme.name);
 	}
 }

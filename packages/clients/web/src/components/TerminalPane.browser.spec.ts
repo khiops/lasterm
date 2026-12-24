@@ -254,8 +254,8 @@ describe("TerminalPane REC mark, drawn (#80)", () => {
 });
 
 describe("TerminalPane colours, drawn (#1382)", () => {
-	// The text's colours come from xterm, the ground under it from the pane: both are the pane's
-	// own, while the window shows the theme of another terminal, the one in front.
+	// The text's colours come from xterm, the ground under it from the pane: both are those of its
+	// host's theme, over a window in the global one.
 	it("paints the ground of its host's theme, whatever the window's", async () => {
 		mountPane(ref(T), "live", {
 			setUp: () => {

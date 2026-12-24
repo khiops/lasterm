@@ -129,6 +129,42 @@ describe("the key hints of the window's zones", () => {
 	});
 });
 
+// The banner says the host's name as it is written, wherever it is drawn (#1378).
+it("shows a host's banner in the case typed, in the pane and the files panel", async () => {
+	await mountWindow({
+		hosts: [
+			{
+				id: HOST_A,
+				label: "Web-01",
+				type: "local",
+				profile_json: JSON.stringify({
+					visualProfile: {
+						preset: "custom",
+						banner: {
+							enabled: true,
+							text: "Prod – {host}",
+							bgColor: "#e06c75",
+							textColor: "#ffffff",
+						},
+						border: { style: "none", color: "" },
+						tint: { enabled: false, color: "#e06c75", opacity: 0 },
+					},
+				}),
+			},
+		],
+		channels: [live("T1")],
+		layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+	});
+	focusPane("P1");
+	await press("E", { ctrl: true, shift: true });
+
+	for (const where of [".terminal-pane", "#files-panel"]) {
+		const banner = document.querySelector(`${where} .environment-banner`);
+		expect(banner?.textContent?.trim(), where).toBe("Prod – Web-01");
+		expect(getComputedStyle(banner as Element).textTransform, where).toBe("none");
+	}
+});
+
 // The window's own panel docks, narrowing every pane of the tab; the writer's panel a reader only
 // follows floats over that terminal's pane, below its header, and resizes nothing (#838,
 // utils/files-panel.spec.ts, stores/files-panel-sharing.spec.ts).
@@ -1383,6 +1419,50 @@ const elementShownAt = (el: Element | null) => {
 	const rect = (el as Element).getBoundingClientRect();
 	return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
 };
+
+it("keeps the keyboard in a host's SSH ports, and gives it back to the host", async () => {
+	await oneTerminal({
+		hosts: [
+			{ id: HOST_A, label: "alpha", type: "local" },
+			{ id: HOST_B, label: "beta", type: "ssh" },
+		],
+		answers: {
+			[`GET /api/hosts/${HOST_B}/ssh-ports`]: () =>
+				json([
+					{
+						id: "rule",
+						enabled: true,
+						local_port: 5522,
+						remote_host: "localhost",
+						remote_port: 22,
+						status: "listening",
+					},
+				]),
+		},
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${HOST_B}"]`);
+	badge?.focus();
+	await userEvent.click(badge as Element, { button: "right" });
+	await settle();
+	await userEvent.click(button("SSH Ports…") as Element);
+	const card = () => document.querySelector(".ports-dialog");
+	await vi.waitFor(() => expect(card()?.querySelector(".ports-rule") ?? null).not.toBeNull());
+	const add = document.activeElement;
+	expect(add?.textContent?.trim()).toBe("Add port");
+	// All the way round, through every control of the rule, and back.
+	const reached = new Set<Element | null>();
+	do {
+		await userEvent.tab();
+		expect(card()?.contains(document.activeElement)).toBe(true);
+		reached.add(document.activeElement);
+	} while (document.activeElement !== add && reached.size < 20);
+	expect(document.activeElement).toBe(add);
+	expect(card()?.querySelectorAll("input:enabled, button:enabled")).toHaveLength(reached.size);
+	await userEvent.keyboard("{Escape}");
+	await settle();
+	expect(card()).toBeNull();
+	expect(document.activeElement).toBe(badge);
+});
 
 describe("the dialog of the pairing code", () => {
 	const card = () => document.querySelector<HTMLElement>(".pairing-gen-card");

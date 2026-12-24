@@ -239,7 +239,7 @@ describe("HostModal for the local host (#656)", () => {
 		emoji.dispatchEvent(new Event("input"));
 		await nextTick();
 
-		el<HTMLButtonElement>(".dialog-actions .btn-primary")?.click();
+		el<HTMLButtonElement>(".host-modal .btn-primary")?.click();
 		await settle();
 
 		expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -293,7 +293,7 @@ describe("HostModal visual profile: a border in the host's colour (#663)", () =>
 			`Host color ${getColorFromLabel("local")}`,
 		);
 
-		const identity = el<HTMLInputElement>(".identity-color-input");
+		const identity = el<HTMLInputElement>("#host-color");
 		if (!identity) throw new Error("no host colour input");
 		identity.value = "#ff8800";
 		identity.dispatchEvent(new Event("input"));
@@ -324,7 +324,7 @@ describe("HostModal visual profile: a border in the host's colour (#663)", () =>
 		check("#panel-appearance input.border-inherit", true);
 		await nextTick();
 
-		el<HTMLButtonElement>(".dialog-actions .btn-primary")?.click();
+		el<HTMLButtonElement>(".host-modal .btn-primary")?.click();
 		await settle();
 
 		expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -368,7 +368,7 @@ describe("HostModal visual profile: a border in the host's colour (#663)", () =>
 		tint.dispatchEvent(new Event("change"));
 		await nextTick();
 
-		el<HTMLButtonElement>(".dialog-actions .btn-primary")?.click();
+		el<HTMLButtonElement>(".host-modal .btn-primary")?.click();
 		await settle();
 
 		expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -500,7 +500,7 @@ describe("HostModal remote daemon choice", () => {
 		await nextTick();
 		return () =>
 			new Promise((resolve) => {
-				const save = el<HTMLButtonElement>(".dialog-actions .btn-primary");
+				const save = el<HTMLButtonElement>(".host-modal .btn-primary");
 				if (!save) throw new Error("no save button");
 				save.click();
 				setTimeout(() => {
@@ -588,11 +588,11 @@ describe("HostModal when the hub refuses a save (#703)", () => {
 	}
 
 	async function clickSave(): Promise<void> {
-		el<HTMLButtonElement>(".dialog-actions .btn-primary")?.click();
+		el<HTMLButtonElement>(".host-modal .btn-primary")?.click();
 		await settle();
 	}
 
-	const alert = (): HTMLElement | null => el(".dialog-actions [role='alert']");
+	const alert = (): HTMLElement | null => el(".host-modal .save-error[role='alert']");
 
 	it("shows the hub's reason beside Save, keeps the dialog and the edit, and clears it once saved", async () => {
 		const fetchSpy = vi
@@ -610,7 +610,7 @@ describe("HostModal when the hub refuses a save (#703)", () => {
 		expect(onSaved).not.toHaveBeenCalled();
 		expect(onClose).not.toHaveBeenCalled();
 		expect(el<HTMLInputElement>("input[placeholder='prod-server']")?.value).toBe("pi-2");
-		expect(el<HTMLButtonElement>(".dialog-actions .btn-primary")?.disabled).toBe(false);
+		expect(el<HTMLButtonElement>(".host-modal .btn-primary")?.disabled).toBe(false);
 
 		await clickSave();
 
@@ -672,7 +672,7 @@ describe("HostModal open while another window changes the hosts (#783)", () => {
 		const address = type("input[placeholder='192.168.1.100']", "10.0.0.7");
 		await nextTick();
 		const labelError = () => label.parentElement?.querySelector(".field-error") ?? null;
-		const save = () => el<HTMLButtonElement>(".dialog-actions .btn-primary");
+		const save = () => el<HTMLButtonElement>(".host-modal .btn-primary");
 		expect(labelError()).toBeNull();
 		expect(save()?.disabled).toBe(false);
 
@@ -746,7 +746,7 @@ describe("HostModal open while the hub detects the host's OS (#789)", () => {
 	}
 
 	async function clickSave(): Promise<void> {
-		el<HTMLButtonElement>(".dialog-actions .btn-primary")?.click();
+		el<HTMLButtonElement>(".host-modal .btn-primary")?.click();
 		await settle();
 	}
 
@@ -884,7 +884,7 @@ describe("HostModal Default Shell: the host's default launch profile (#802)", ()
 	}
 
 	async function clickSave(): Promise<void> {
-		el<HTMLButtonElement>(".dialog-actions .btn-primary")?.click();
+		el<HTMLButtonElement>(".host-modal .btn-primary")?.click();
 		await settle();
 	}
 
@@ -967,7 +967,9 @@ describe("HostModal Default Shell: the host's default launch profile (#802)", ()
 		await choose(FISH.id);
 		await clickSave();
 
-		expect(el(".dialog-actions [role='alert']")?.textContent).toBe("Launch profile not found");
+		expect(el(".host-modal .save-error[role='alert']")?.textContent).toBe(
+			"Launch profile not found",
+		);
 		expect(onSaved).not.toHaveBeenCalled();
 	});
 
@@ -1251,13 +1253,13 @@ describe("HostModal reading the hub's SSH config (#734, #757)", () => {
 		it("localizes an open host form while preserving its saved ProxyJump and example syntax", async () => {
 			await pickTarget("relay@gw:2200", [{ ...GW, label: "gw<{user}>" }]);
 			const modal = el('[role="dialog"]');
-			expect(modal?.getAttribute("aria-label")).toBe("Add Host");
+			expect(modal?.querySelector("h2")?.textContent).toBe("Add Host");
 
 			await useDisplayLanguageStore().choose("ja");
 			await nextTick();
 
 			expect(el('[role="dialog"]')).toBe(modal);
-			expect(modal?.getAttribute("aria-label")).toBe("ホストを追加");
+			expect(modal?.querySelector("h2")?.textContent).toBe("ホストを追加");
 			expect(proxyInput().value).toBe(GW.id);
 			expect(proxyInput().placeholder).toBe("直接接続、またはホストか user@bastion:port");
 			expect(hint()).toBe(
@@ -1369,7 +1371,7 @@ describe("HostModal Port field (#901)", () => {
 	}
 
 	function saveButton(): HTMLButtonElement | null {
-		return el<HTMLButtonElement>(".dialog-actions .btn-primary");
+		return el<HTMLButtonElement>(".host-modal .btn-primary");
 	}
 
 	function testButton(): HTMLButtonElement | null {
@@ -1554,5 +1556,140 @@ describe("HostModal Port field (#901)", () => {
 		saveButton()?.click();
 		await settle();
 		expect(saves).toEqual([{ connect_timeout_seconds: null }]);
+	});
+});
+
+/** The buttons of the row under the form, in order, with their kind. */
+const row = (): string[][] =>
+	[...document.body.querySelectorAll(".dialog-frame__buttons .app-button")].map((button) => [
+		button.textContent?.trim() ?? "",
+		/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1] ?? "",
+	]);
+
+it.each([
+	["Save", SSH],
+	["Add Host", null],
+])("HostModal ends with Cancel, then its one main button, %s", (label, host) => {
+	mountModal(host);
+	expect(row()).toEqual([
+		["Cancel", "ordinary"],
+		[label, "main"],
+	]);
+	expect(document.body.querySelectorAll(".host-modal .app-button--main")).toHaveLength(1);
+});
+
+// The preview says what saving the form now would give (#1378).
+describe("HostModal's preview of the banner", () => {
+	async function type(selector: string, value: string): Promise<void> {
+		const field = el<HTMLInputElement>(selector);
+		if (field === null) throw new Error(`no ${selector}`);
+		field.value = value;
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+		await nextTick();
+	}
+	async function press(selector: string): Promise<void> {
+		const button = el<HTMLButtonElement>(selector);
+		if (button === null) throw new Error(`no ${selector}`);
+		button.click();
+		await nextTick();
+	}
+	const banner = () => el(".tint-preview .environment-banner")?.textContent?.trim();
+	const withBanner = (host: Host, text: string): Host => ({
+		...host,
+		profileJson: JSON.stringify({
+			visualProfile: {
+				preset: "custom",
+				banner: { enabled: true, text, bgColor: "#e06c75", textColor: "#ffffff" },
+				border: { style: "none", color: "" },
+				tint: { enabled: false, color: "#e06c75", opacity: 0 },
+			},
+		}),
+	});
+	const GROUP = {
+		id: "01GROUP0000000000000000000",
+		name: "Production",
+		sortOrder: 0,
+		createdAt: STAMP,
+		updatedAt: STAMP,
+	};
+
+	it("keeps the case typed, and says the name in the form", async () => {
+		mountModal(withBanner({ ...SSH, label: "Web-01" }, "Prod – {host}"));
+		await nextTick();
+		expect(banner()).toBe("Prod – Web-01");
+		await type("#host-name", " Web-02 ");
+		expect(banner()).toBe("Prod – Web-02");
+	});
+
+	it("follows the user and the address typed, empty ones counting as none", async () => {
+		mountModal(withBanner(SSH, "{user}@{ip} {group}"));
+		await nextTick();
+		expect(banner()).toBe("@192.168.1.20 {group}");
+		await type("#host-user", "deploy");
+		expect(banner()).toBe("deploy@192.168.1.20 {group}");
+		await type("#host-address", "10.0.0.8");
+		expect(banner()).toBe("deploy@10.0.0.8 {group}");
+		await type("#host-address", "");
+		expect(banner()).toBe("deploy@localhost {group}");
+	});
+
+	it("drops the user a host had once its field is emptied", async () => {
+		mountModal(withBanner({ ...SSH, sshUser: "deploy" }, "{user}@{ip}"));
+		await nextTick();
+		expect(banner()).toBe("deploy@192.168.1.20");
+		await type("#host-user", "");
+		expect(banner()).toBe("@192.168.1.20");
+	});
+
+	it("shows the colour of the name as it will be saved, without the spaces around it", async () => {
+		mountModal();
+		await type("#host-name", "Web-01");
+		const colour = () => el<HTMLElement>(".preview-badge")?.style.background;
+		const saved = colour();
+		await type("#host-name", " Web-01 ");
+		expect(saved).toBeTruthy();
+		expect(colour()).toBe(saved);
+	});
+
+	it("reads localhost and {group} for a new host with no address and no group", async () => {
+		mountModal();
+		await press("#tab-appearance");
+		const show = el<HTMLInputElement>('.visual-profile-settings input[type="checkbox"]');
+		if (show === null) throw new Error("no banner choice");
+		show.checked = true;
+		show.dispatchEvent(new Event("change"));
+		await nextTick();
+		await type("#banner-text", "{user}@{ip} {group}");
+		expect(banner()).toBe("@localhost {group}");
+		await type("#host-user", "deploy");
+		expect(banner()).toBe("deploy@localhost {group}");
+	});
+
+	it("says the new group's name once typed, and the group chosen until then and after Cancel", async () => {
+		mountModal(withBanner({ ...SSH, hostGroupId: GROUP.id }, "{group}"));
+		useHostsStore().hostGroups = [GROUP, { ...GROUP, id: "other", name: "Staging" }];
+		await nextTick();
+		expect(banner()).toBe("Production");
+		await press(".new-group");
+		expect(banner()).toBe("Production");
+		await type("#host-group", "   ");
+		expect(banner()).toBe("Production");
+		await type("#host-group", " Europe ");
+		expect(banner()).toBe("Europe");
+		await press(".new-group-cancel");
+		expect(banner()).toBe("Production");
+		const group = el<HTMLSelectElement>("#host-group");
+		if (group === null) throw new Error("no group list");
+		group.value = "other";
+		group.dispatchEvent(new Event("change"));
+		await nextTick();
+		expect(banner()).toBe("Staging");
+	});
+
+	it("shows a text holding tags as typed", async () => {
+		mountModal(withBanner(SSH, "<b>{host}</b>"));
+		await nextTick();
+		expect(banner()).toBe("<b>pi</b>");
+		expect(el(".tint-preview b")).toBeNull();
 	});
 });

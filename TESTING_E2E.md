@@ -187,7 +187,7 @@ Precondition: 2+ live channels with output, agent running as daemon.
 
 - Open theme editor → color pickers for the 22 terminal colors and 12 UI colors
 - Change a terminal color (e.g. red) → terminal updates live
-- Change a UI color (e.g. Accent) → chrome updates live
+- Change the Accent color → chrome updates live
 - Save → theme file written, appears in picker
 - Cancel → changes discarded, original theme restored
 

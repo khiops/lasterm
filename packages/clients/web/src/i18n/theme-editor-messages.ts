@@ -259,8 +259,8 @@ export const terminalColorMessages = {
 } satisfies Record<keyof LastermThemeColors, LocalizedMessage>;
 
 /**
- * The interface colours a theme still has to carry, and no style draws with: the editor keeps them
- * from the theme it starts from, and does not ask for them.
+ * The interface colours a theme still has to carry, and no style draws with: the editor does not
+ * ask for them. They stay those of the theme it opened, or of the model chosen since.
  */
 type UnreadUiColour =
 	| "tabBar"

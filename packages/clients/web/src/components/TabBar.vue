@@ -44,6 +44,7 @@
 				:title="tabTooltip(tab.id)"
 				:tabindex="tab.id === rovingTabId ? 0 : -1"
 				:data-tab-id="tab.id"
+				:data-keeps-keyboard="tab.id === keptTabId ? '' : undefined"
 				data-zone-item
 				@click="emit('select-tab', idx)"
 				@focus="keyboardTabId = tab.id"
@@ -436,12 +437,19 @@ function focusTab(tabId: string | null): void {
 	[...tabs].find((el) => el.dataset.tabId === tabId)?.focus();
 }
 
+/**
+ * The tab in front once the one before it closed from the bar: it keeps the keyboard, which its
+ * terminal, coming on screen, would take (TerminalPane.vue). Until the keyboard leaves it.
+ */
+const keptTabId = ref<string | null>(null);
+
 /** Close a tab, the keyboard staying in the bar, on the tab that takes its place. */
 function closeTabFromKeyboard(idx: number): void {
 	const ids = visibleTabs.value.map(({ tab }) => tab.id);
 	const at = ids.indexOf(props.tabs[idx]?.id ?? "");
 	const neighbour = ids[at + 1] ?? ids[at - 1] ?? null;
 	keyboardTabId.value = neighbour;
+	if (idx === props.activeTabIndex) keptTabId.value = neighbour;
 	emit("close-tab", idx);
 	void nextTick(() => focusTab(neighbour));
 }
@@ -473,6 +481,7 @@ function onTabKeydown(event: KeyboardEvent, tabId: string, idx: number): void {
 
 /** Leaving the bar, Tab comes back to the active tab. */
 function onTabsFocusOut(event: FocusEvent): void {
+	if ((event.target as HTMLElement).dataset.tabId === keptTabId.value) keptTabId.value = null;
 	const into = event.relatedTarget as Node | null;
 	if (into !== null && tabBarEl.value?.contains(into)) return;
 	keyboardTabId.value = null;

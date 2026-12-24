@@ -350,6 +350,9 @@ describe("the menus of the terminal list", () => {
 	});
 
 	it("purges a group with an ended terminal, and renames in place", async () => {
+		const rename = vi
+			.spyOn(useChannelsStore(), "renameGroup")
+			.mockResolvedValue(undefined as never);
 		const { channelsStore } = mountSidebar();
 		channelsStore.channels = channelsStore.channels.map((c) =>
 			c.id === "o1" ? { ...c, status: "dead" as const } : c,
@@ -362,7 +365,14 @@ describe("the menus of the terminal list", () => {
 		expect(remove).toHaveBeenCalledExactlyOnceWith("o1");
 		await openMenu(header("ops"));
 		await choose("Rename");
-		expect(root.querySelector<HTMLInputElement>(".group-header__input")?.value).toBe("ops");
+		const field = root.querySelector<HTMLInputElement>(".group-header__input");
+		expect(field?.value).toBe("ops");
+		if (field === null) throw new Error("no field");
+		field.value = "web";
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+		field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		await nextTick();
+		expect(rename).toHaveBeenCalledExactlyOnceWith("ops", "web");
 	});
 
 	it("closes a group's menu when the group goes", async () => {

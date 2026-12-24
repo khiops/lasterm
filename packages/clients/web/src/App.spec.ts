@@ -2230,7 +2230,7 @@ describe("each action of the shortcut table, on its chord", () => {
 			desktop.mockRestore();
 			read.mockRestore();
 		});
-		await oneTerminal();
+		const { hub } = await oneTerminal();
 		focusPane("P1");
 		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
 		expect(document.activeElement?.textContent?.trim()).toBe("Paste");
@@ -2247,12 +2247,14 @@ describe("each action of the shortcut table, on its chord", () => {
 		if (!held.defaultPrevented) paste.click();
 		await settle();
 		expect(card.isConnected).toBe(true);
+		expect(hub.frames("INPUT")).toEqual([]);
 
 		paste.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
 		expect((await press("Enter")).defaultPrevented).toBe(false);
 		paste.click();
 		await settle();
 		expect(document.querySelector(".paste-confirm")).toBeNull();
+		expect(hub.frames("INPUT")).toHaveLength(1);
 	});
 
 	it("keeps the Enter that chose Paste from the terminal once the question has gone", async () => {
@@ -5042,17 +5044,19 @@ describe("the settings the window reads", () => {
 	describe("tabs.confirmCloseOthers", () => {
 		it("closes the other tabs at once, asking nothing, when set to false", async () => {
 			await tabsT1T2T3({ tabs: { confirmCloseOthers: false } });
-			await rightClick(document.querySelector('.tab-bar [role="tab"]'));
+			// Neither the first nor the one in front.
+			await rightClick(document.querySelector('[data-tab-id="TAB2"]'));
 
 			await click("Close Others");
 
 			expect(confirmationAsked()).toBe(false);
-			expect(tabs()).toHaveLength(1);
+			expect(tabs().map(({ label }) => label)).toEqual(["T2"]);
 		});
 
 		it("asks first, and keeps the tabs until confirmed, by default", async () => {
 			await tabsT1T2T3();
-			await rightClick(document.querySelector('.tab-bar [role="tab"]'));
+			// Neither the first nor the one in front.
+			await rightClick(document.querySelector('[data-tab-id="TAB2"]'));
 
 			await click("Close Others");
 
@@ -5062,7 +5066,7 @@ describe("the settings the window reads", () => {
 			);
 			expect(tabs()).toHaveLength(3);
 			await click("Close", document.querySelector(".confirm-dialog") ?? document);
-			expect(tabs()).toHaveLength(1);
+			expect(tabs().map(({ label }) => label)).toEqual(["T2"]);
 		});
 	});
 

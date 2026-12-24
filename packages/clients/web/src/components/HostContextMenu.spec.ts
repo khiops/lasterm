@@ -285,7 +285,8 @@ describe("the host menu's Duplicate and Move to Group, refused (#734)", () => {
 		await duplicate();
 
 		expect(toasts()).toEqual([]);
-		expect(fetchHosts).toHaveBeenCalledOnce();
+		// The hub's own news brings the list again.
+		expect(fetchHosts).not.toHaveBeenCalled();
 	});
 
 	it("says why a move was refused, or that the hub did not answer, and nothing once it went through", async () => {

@@ -51,6 +51,8 @@ import { useMenuPlacement } from "../composables/useMenuPlacement.js";
  * - `opener`: a button that opens and closes it: a press on it is left to the button.
  * - `close`: it is closed; the owner sets `open` to false. A choice closes it first, then the
  *   entry says `choose`, so that a dialog it opens finds the keyboard where it was before the menu.
+ * - `role`: `group` when it holds more than entries, a text field for one; the entries are then in
+ *   an element of their own, with the role of a menu and a name.
  */
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{
@@ -124,12 +126,17 @@ onBeforeUnmount(endByOwner);
 
 provide(MENU_KEY, { choose: () => close(true) });
 
+/** The element with the role of a menu: `menu` itself, or the one in it when it is a group. */
+function topLevel(menu: HTMLElement): Element {
+	return menu.matches('[role="menu"]') ? menu : (menu.querySelector('[role="menu"]') ?? menu);
+}
+
 function focusFirst(): void {
 	const menu = menuEl.value;
 	if (!live || menu === null) return;
 	const first =
 		(level !== null && menu.contains(level) ? usableEntries(level)[0] : undefined) ??
-		usableEntries(menu)[0];
+		usableEntries(topLevel(menu))[0];
 	(first ?? menu).focus();
 }
 
@@ -209,7 +216,7 @@ function onKeydown(event: KeyboardEvent): void {
 		if (!event.repeat && active instanceof HTMLElement && active !== menu) active.click();
 		return;
 	}
-	const entries = usableEntries(active?.closest('[role="menu"]') ?? menu);
+	const entries = usableEntries(active?.closest('[role="menu"]') ?? topLevel(menu));
 	const at = entries.indexOf(active as HTMLElement);
 	const last = entries.length - 1;
 	const to = {

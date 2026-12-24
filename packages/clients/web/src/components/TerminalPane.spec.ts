@@ -5707,6 +5707,7 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 
 		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
 		await settle();
+		expect(document.activeElement).toBe(entry("Copy"));
 		entry("Paste")?.click();
 		await settle();
 		expect(read).toHaveBeenCalledOnce();

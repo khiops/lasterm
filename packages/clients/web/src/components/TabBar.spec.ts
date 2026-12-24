@@ -487,6 +487,34 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 		expect(document.activeElement).toBe(menuItem("Rename"));
 	});
 
+	it.each(["Escape", "Tab"])("gives the keyboard back to its tab on %s", async (key) => {
+		mountBar(["t0", "t1"], 0);
+		tab("t1").focus();
+		await openMenu("t1");
+		await nextTick();
+		document.activeElement?.dispatchEvent(
+			new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+		);
+		await nextTick();
+		expect(document.querySelector(".ctx-menu")).toBeNull();
+		expect(document.activeElement).toBe(tab("t1"));
+	});
+
+	it("closes when the keyboard goes elsewhere, and leaves it there", async () => {
+		mountBar(["t0", "t1"], 0);
+		tab("t1").focus();
+		await openMenu("t1");
+		await nextTick();
+		const outside = document.createElement("button");
+		root.append(outside);
+		outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+		outside.focus();
+		await nextTick();
+		await nextTick();
+		expect(document.querySelector(".ctx-menu")).toBeNull();
+		expect(document.activeElement).toBe(outside);
+	});
+
 	it.each([
 		["t1", "t2"],
 		["t2", "t1"],

@@ -175,9 +175,8 @@ function onSshPorts(): void {
 }
 
 async function onDuplicate(): Promise<void> {
-	if (host.value && (await toastRefusal(hostsStore.duplicateHost(host.value.id)))) {
-		await hostsStore.fetchHosts();
-	}
+	// The hub tells every window of the new host, this one too, and the list is read again then.
+	if (host.value) await toastRefusal(hostsStore.duplicateHost(host.value.id));
 }
 
 async function moveToGroup(groupId: string | null): Promise<void> {

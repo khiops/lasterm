@@ -206,7 +206,7 @@ it.each([
 		groups(2);
 		const store = useHostsStore();
 		let answer: () => void = () => {};
-		vi.spyOn(store, "fetchHosts").mockResolvedValue();
+		const read = vi.spyOn(store, "fetchHosts").mockResolvedValue();
 		const asked = vi.spyOn(store, write as "duplicateHost").mockReturnValue(
 			new Promise((done) => {
 				answer = () => done({ ok: true, host: host("pi2") });
@@ -231,6 +231,7 @@ it.each([
 		expect(menu()?.contains(had)).toBe(true);
 		answer();
 		await drawn();
+		expect(read).not.toHaveBeenCalled();
 		expect(told).toEqual([]);
 		expect(menu()?.getAttribute("aria-label")).toBe("nas");
 		expect(document.activeElement).toBe(had);
@@ -348,19 +349,27 @@ describe.each([
 	it("the host's groups are beside its menu, or in it where neither side has room", async () => {
 		await page.viewport(width, height);
 		groups(3);
+		const places: string[] = [];
 		for (const x of [0, width - 1]) {
 			openHost(x, 0);
 			await drawn();
 			await enterGroups();
 			const [of, to] = [menu(), submenu()].map((el) => (el as Element).getBoundingClientRect());
 			if (of === undefined || to === undefined) throw new Error("no menu");
-			const beside = Math.max(of.left, width - of.right) >= to.width + 4;
-			expect(beside).toBe(width === 800);
-			if (!beside) expect(getComputedStyle(submenu() as Element).position).toBe("static");
-			else if (x === 0) expect(to.left).toBeGreaterThan(of.right - 10);
-			else expect(to.right).toBeLessThan(of.left + 10);
+			// Over the menu's padding, by less than 10 pixels.
+			if (getComputedStyle(submenu() as Element).position === "static") {
+				expect(Math.max(of.left, width - of.right)).toBeLessThan(to.width + 10);
+				places.push("in it");
+			} else if (to.left > of.right - 10) places.push("right");
+			else {
+				expect(to.right).toBeLessThan(of.left + 10);
+				expect(width - of.right).toBeLessThan(to.width + 10);
+				places.push("left");
+			}
 			apps.pop()?.unmount();
 		}
+		if (width === 800) expect(places).toEqual(["right", "left"]);
+		if (width === 360) expect(places).toEqual(["in it", "in it"]);
 	});
 
 	it("the host's 40 groups end inside it, End reaching the last entry, in view", async () => {
@@ -400,11 +409,26 @@ async function everyEntryReads(of = menu() as HTMLElement): Promise<void> {
 		const other = entries.find((el) => el !== entry && !el.matches(":disabled")) as HTMLElement;
 		const written = textsIn(entry);
 		expect(written.length).toBeGreaterThan(0);
-		const pressed: string[] = [];
+		const wash = (name: string) => {
+			const probe = document.createElement("i");
+			probe.style.background = name;
+			of.appendChild(probe);
+			const ground = drawnGround(probe);
+			probe.remove();
+			return ground;
+		};
 		for (const keyboard of off ? [false] : [false, true]) {
+			// A key, for the focus to be the keyboard's.
+			await userEvent.keyboard("{Home}");
 			(keyboard ? entry : other).focus();
+			expect(entry.matches(":focus-visible")).toBe(keyboard);
 			await inEachState(entry, (state) => {
-				if (state === "pressed") pressed.push(drawnGround(entry).map(Math.round).join());
+				// One wash at a time: two states at once are the pressed one.
+				const [rest, hovered] = keyboard
+					? ["var(--s-selected)", "var(--s-pressed)"]
+					: ["none", "var(--s-hover)"];
+				const drawn = { "at rest": rest, hovered, pressed: "var(--s-pressed)" }[state];
+				if (!off) expect(drawnGround(entry), state).toEqual(wash(drawn));
 				expect(textsIn(entry), state).toEqual(written);
 				for (const text of written) {
 					const what = `${text.textContent?.trim()} ${state}, keyboard ${keyboard}`;
@@ -414,8 +438,6 @@ async function everyEntryReads(of = menu() as HTMLElement): Promise<void> {
 				}
 			});
 		}
-		// With the keyboard on it too, a pressed entry has that one ground.
-		expect(new Set(pressed).size).toBe(1);
 	}
 }
 

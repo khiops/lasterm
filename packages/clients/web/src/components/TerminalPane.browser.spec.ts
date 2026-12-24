@@ -900,6 +900,10 @@ describe("the terminal's menu (#1378)", () => {
 		await openMenuAt(100, 60);
 		const entries = [...document.querySelectorAll<HTMLElement>(".context-menu .app-menu-item")];
 		expect(entries.length).toBeGreaterThan(5);
+		// No connection here: "Paste" is among them, and cannot be used.
+		expect(
+			entries.filter((el) => el.matches(":disabled")).map((el) => el.textContent?.trim()),
+		).toEqual(["Copy", "Paste"]);
 		for (const entry of entries) {
 			const least = entry.matches(":disabled") ? 3 : TEXT_CONTRAST_AA;
 			entry.focus();

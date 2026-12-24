@@ -1837,6 +1837,11 @@ function openContextMenu(at: { x: number; y: number; card?: HTMLElement | undefi
 	contextMenu.value = at;
 }
 
+// The selection is for "Copy" alone, which reads it as the menu closes.
+watch(contextMenu, (menu) => {
+	if (menu === null) contextSelection.value = '';
+});
+
 // Its entries act on the terminal it was opened on: another one in the pane closes it.
 watch(effectiveChannelId, () => {
 	contextMenu.value = null;
@@ -2214,8 +2219,13 @@ onScroll((term) => {
 watch(
 	[isActiveTab, () => terminal.value !== null],
 	([active, present]) => {
-		// Over a terminal that has ended, the keyboard goes to the overlay's card.
-		if (active && present) void nextTick(focusPaneKeyboard);
+		if (!active || !present) return;
+		void nextTick(() => {
+			// Its tab took the place of one closed from the tab bar: the keyboard stays there.
+			if (document.activeElement?.matches('[data-keeps-keyboard]') === true) return;
+			// Over a terminal that has ended, the keyboard goes to the overlay's card.
+			focusPaneKeyboard();
+		});
 	},
 	{ immediate: true },
 );

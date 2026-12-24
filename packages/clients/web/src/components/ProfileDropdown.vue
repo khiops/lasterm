@@ -30,10 +30,10 @@
 						<span class="profile-dropdown__info">
 							<span
 								class="profile-dropdown__name"
-								:class="{ 'profile-dropdown__name--default': isDefault(profile.id) }"
+								:class="{ 'profile-dropdown__name--default': profile.overrideType === 'default' }"
 							>
 								{{ profile.name }}
-								<span v-if="isDefault(profile.id)" class="profile-dropdown__default-mark" role="img" :aria-label="t('default')">
+								<span v-if="profile.overrideType === 'default'" class="profile-dropdown__default-mark" role="img" :aria-label="t('default')">
 									<AppIcon name="check" />
 								</span>
 							</span>
@@ -138,16 +138,6 @@ watch(
 // -------------------------------------------------------------------------
 // Helpers
 // -------------------------------------------------------------------------
-
-/**
- * Whether a profile is the host's default: the one a new terminal starts, the
- * user's choice or else its agent's (#802). The hub lists it first, so it is
- * also the one Ctrl+Shift+1 starts.
- */
-function isDefault(profileId: string): boolean {
-	const profile = visibleProfiles.value.find((p) => p.id === profileId);
-	return profile?.overrideType === "default";
-}
 
 function truncateShell(shell: string): string {
 	const max = 28;

@@ -216,13 +216,14 @@ export function textsIn(el: Element): Element[] {
 	);
 }
 
-/** What is typed in each field within `el`, and what an empty one shows, read as a text is. */
+/** What is typed or chosen in each field within `el`, and what an empty one shows, read as a text is. */
 export function fieldContrasts(el: Element): Array<[what: string, contrast: number]> {
-	return [...el.querySelectorAll<HTMLInputElement>('input.app-field:not([type="color"])')].map(
-		(field) =>
-			field.value === ""
-				? [`placeholder ${field.placeholder}`, textContrast(field, "::placeholder")]
-				: [`typed ${field.value}`, textContrast(field)],
+	return [
+		...el.querySelectorAll<HTMLInputElement>('.app-field:is(input:not([type="color"]), select)'),
+	].map((field) =>
+		field.value === ""
+			? [`placeholder ${field.placeholder}`, textContrast(field, "::placeholder")]
+			: [`typed ${field.value}`, textContrast(field)],
 	);
 }
 

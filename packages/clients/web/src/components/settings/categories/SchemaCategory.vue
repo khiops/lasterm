@@ -159,6 +159,7 @@ function controlBindings(def: SettingDefinition): Record<string, unknown> {
 		? message(language.locale, transferSchemaMessages.homeFolder)
 		: def.placeholder;
 	return {
+		inherited: !isOverriddenForDef(def),
 		...(opts !== undefined && { options: opts }),
 		...(def.min !== undefined && { min: def.min }),
 		...(def.max !== undefined && { max: def.max }),

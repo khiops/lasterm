@@ -35,10 +35,10 @@ async function settle(): Promise<void> {
 	await nextTick();
 }
 
-async function mount(scope: Scope = "global"): Promise<void> {
+async function mount(scope: Scope = "global", hostName?: string): Promise<void> {
 	root = document.createElement("div");
 	document.body.appendChild(root);
-	app = createApp(WallpaperCategory, { scope });
+	app = createApp(WallpaperCategory, { scope, ...(hostName !== undefined && { hostName }) });
 	app.mount(root);
 	await settle();
 }
@@ -149,6 +149,31 @@ describe("wallpaper thumbnails on the desktop (#194)", () => {
 		// The picture it inherits is the one marked.
 		const marked = [...root.querySelectorAll('.wallpaper-thumb[aria-pressed="true"] img')];
 		expect(marked.map((img) => img.getAttribute("alt"))).toEqual(["forest.png"]);
+	});
+
+	it("tells a terminal which host its background comes from (#1378)", async () => {
+		const settings = useSettingsStore();
+		const host = {
+			backgroundMode: "image",
+			wallpaper: "forest.png",
+			wallpaperBlur: 3,
+			wallpaperDim: 40,
+			windowEffect: "none",
+		};
+		const terminal = {
+			defaults: DEFAULT_PROFILE,
+			global: {},
+			host,
+			channel: {},
+			resolved: { ...DEFAULT_PROFILE, ...host },
+		};
+		settings.cascade = { terminal } as unknown as CascadeResponse;
+		await mount("channel", "build-box");
+		const sources = [...root.querySelectorAll(".setting-inherited")].map(
+			(line) => line.textContent,
+		);
+		expect(sources.length).toBeGreaterThanOrEqual(3);
+		for (const source of sources) expect(source).toContain("from Host: build-box");
 	});
 
 	it("loads each listed file once, however often the grid renders or the list reloads", async () => {

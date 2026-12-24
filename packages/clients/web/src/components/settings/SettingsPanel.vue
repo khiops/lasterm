@@ -73,6 +73,7 @@
 								<WallpaperCategory
 									v-else-if="settingsStore.activeCategory === 'wallpaper'"
 									:scope="settingsStore.activeScope"
+									v-bind="hostName !== undefined ? { hostName } : {}"
 								/>
 								<ProfilesSettings
 									v-else-if="settingsStore.activeCategory === 'profiles'"

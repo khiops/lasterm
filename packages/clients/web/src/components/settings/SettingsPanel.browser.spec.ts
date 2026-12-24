@@ -208,6 +208,23 @@ describe.each<[width: number, height: number, right: Box, centre: Box]>([
 		}
 		expect(detail().scrollWidth, "nothing to scroll sideways").toBe(detail().clientWidth);
 	});
+
+	it.each(["right", "centre"] as const)(
+		"edits a theme of the user's from its card: %s",
+		async (placement) => {
+			await page.viewport(width, height);
+			await open({ category: "appearance", placement });
+			useThemeStore().availableThemes = [{ ...BUNDLED_THEMES.nord!, name: "mine" }];
+			await nextTick();
+			const pencil = one(".theme-card-edit");
+			pencil.scrollIntoView({ block: "center" });
+			await userEvent.hover(one(".theme-card"));
+			inView(pencil, "the pencil");
+			// Refused if something covers it.
+			await userEvent.click(pencil, { timeout: 2000 });
+			expect((one("#te-name") as HTMLInputElement).value).toBe("mine");
+		},
+	);
 });
 
 it("draws an overridden row's reset under its name, and says to the control that it is set here", async () => {
@@ -215,6 +232,13 @@ it("draws an overridden row's reset under its name, and says to the control that
 	await open({ scope: "host" });
 	const reset = one(".reset-button");
 	const row = reset.closest(".setting-row")!;
+	const dot = row.querySelector(".override-dot")!;
+	expect(dot.getBoundingClientRect().width).toBe(7);
+	expect(dot.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
+	expect(getComputedStyle(dot).backgroundColor).toBe(
+		`rgb(${themeColour("--s-mark", row).join(", ")})`,
+	);
+	expect(one('.setting-row:has(input[type="number"])').querySelector(".override-dot")).toBeNull();
 	const name = row.querySelector(".setting-label")!.getBoundingClientRect();
 	const control = row.querySelector("select")!;
 	expect(row.querySelector(".setting-label")?.textContent?.trim()).toBe("Cursor Style");
@@ -241,19 +265,6 @@ it("cuts a terminal's long name before the scopes' other tabs", async () => {
 	};
 	expect([whole("global"), whole("host"), whole("channel")]).toEqual([true, true, false]);
 	inView(one(".settings-close"), "the close button");
-});
-
-it("edits a theme of the user's from its card, in the smallest window", async () => {
-	await page.viewport(360, 640);
-	await open({ category: "appearance" });
-	useThemeStore().availableThemes = [{ ...BUNDLED_THEMES.nord!, name: "mine" }];
-	await nextTick();
-	const pencil = one(".theme-card-edit");
-	pencil.scrollIntoView({ block: "center" });
-	await userEvent.hover(one(".theme-card"));
-	inView(pencil, "the pencil");
-	await userEvent.click(pencil);
-	expect((one("#te-name") as HTMLInputElement).value).toBe("mine");
 });
 
 describe("Tab", () => {
@@ -332,9 +343,34 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 				`${text.className} ${text.textContent?.trim()}`,
 			).toBeGreaterThanOrEqual(text.closest(":disabled") === null ? 4.5 : 3);
 		const fields = fieldContrasts(detail());
-		if (category === "appearance") expect(fields[0]?.[0]).toBe("placeholder Search themes...");
-		if (category === "terminal") expect(fields.map(([what]) => what)).toContain("typed 1200");
+		if (category === "appearance")
+			expect(fields.map(([what]) => what)).toEqual(
+				expect.arrayContaining(["placeholder Search themes...", "typed en-US"]),
+			);
+		if (category === "terminal")
+			expect(fields.map(([what]) => what)).toEqual(
+				expect.arrayContaining(["typed 1200", "typed underline"]),
+			);
 		for (const [what, contrast] of fields) expect(contrast, what).toBeGreaterThanOrEqual(4.5);
+		if (category === "confirmations") {
+			const row = one(".confirmation-row");
+			await inEachState(row, (state) => {
+				for (const text of textsIn(row))
+					expect(textContrast(text), `${text.className} ${state}`).toBeGreaterThanOrEqual(4.5);
+			});
+		}
+		if (category === "wallpaper") {
+			// A picture the page refuses.
+			const input = one('input[type="file"]') as HTMLInputElement;
+			const picked = new DataTransfer();
+			picked.items.add(new File(["x"], "notes.txt", { type: "text/plain" }));
+			input.files = picked.files;
+			input.dispatchEvent(new Event("change"));
+			await vi.waitFor(() => one(".wallpaper-upload-error .text-error"));
+			const refusal = one(".wallpaper-upload-error .text-error");
+			expect(refusal.textContent).toContain("Unsupported format");
+			expect(textContrast(refusal)).toBeGreaterThanOrEqual(4.5);
+		}
 		if (category !== "terminal") return;
 		const scopes = '.scope-tab[aria-selected="';
 		for (const control of [
@@ -383,23 +419,24 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 		reads();
 	});
 
-	it("draws the current page's row in one wash, whatever its state", async () => {
+	it("draws the current page's row and the current scope's tab in one wash, whatever their state", async () => {
 		await page.viewport(1280, 800);
 		await open();
 		useThemeStore().applyTheme(EVERY_THEME[name]!);
 		await nextTick();
-		const row = menuItem("terminal");
-		const washes: Record<string, string> = {};
-		await inEachState(row, (state) => {
-			const style = getComputedStyle(row);
-			expect(style.backgroundImage, state).toBe("none");
-			washes[state] = style.backgroundColor;
-		});
-		expect(washes).toEqual({
-			"at rest": washOf("--s-selected", row),
-			hovered: washOf("--s-pressed", row),
-			pressed: washOf("--s-pressed", row),
-		});
+		for (const row of [menuItem("terminal"), one('.scope-tab[aria-selected="true"]')]) {
+			const washes: Record<string, string> = {};
+			await inEachState(row, (state) => {
+				const style = getComputedStyle(row);
+				expect(style.backgroundImage, state).toBe("none");
+				washes[state] = style.backgroundColor;
+			});
+			expect(washes).toEqual({
+				"at rest": washOf("--s-selected", row),
+				hovered: washOf("--s-pressed", row),
+				pressed: washOf("--s-pressed", row),
+			});
+		}
 	});
 });
 

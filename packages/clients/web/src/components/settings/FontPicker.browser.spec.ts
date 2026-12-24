@@ -118,6 +118,9 @@ describe.each([
 			// Cancel first, the action last, and no other in the main colour.
 			expect(kinds()).toEqual([undefined, "main"]);
 			expect(buttons()[1]).toBe(one(".font-picker-add-btn"));
+			const [cancel, add] = buttons().map((button) => button.getBoundingClientRect());
+			expect(cancel!.right).toBeLessThan(add!.left);
+			expect([cancel!.height, add!.height]).toEqual([36, 36]);
 			expect([...document.querySelectorAll(".app-button--main")]).toEqual([buttons()[1]]);
 			expect(one(".font-picker-dialog").getBoundingClientRect().height).toBe(before.height);
 

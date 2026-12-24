@@ -104,8 +104,15 @@ it.each(
 		try {
 			// Nothing of the panel shows through.
 			expect(getComputedStyle(one(".theme-card-face")).backgroundColor).toMatch(/^rgb\(/);
+			expect(one(".theme-card-name").textContent?.trim()).toBe(theme.name);
 			const washes: string[] = [];
 			await inEachState(card(), (state) => {
+				expect(
+					one(".theme-card-name").checkVisibility({
+						opacityProperty: true,
+						visibilityProperty: true,
+					}),
+				).toBe(true);
 				expect(textContrast(one(".theme-card-name")), state).toBeGreaterThanOrEqual(4.5);
 				washes.push(getComputedStyle(card()).backgroundColor);
 			});

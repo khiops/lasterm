@@ -18,6 +18,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'backgroundMode')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'backgroundMode')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'backgroundMode')"
 			>
 				<SettingControl
@@ -109,6 +110,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'windowEffect')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'windowEffect')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'windowEffect')"
 			>
 				<SettingControl
@@ -125,6 +127,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'wallpaperBlur')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'wallpaperBlur')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'wallpaperBlur')"
 			>
 				<SettingControl
@@ -144,6 +147,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'wallpaperDim')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'wallpaperDim')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'wallpaperDim')"
 			>
 				<SettingControl
@@ -197,6 +201,7 @@ import {
 
 const props = defineProps<{
 	scope: Scope;
+	hostName?: string;
 }>();
 
 const settingsStore = useSettingsStore();

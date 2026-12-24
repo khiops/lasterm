@@ -283,6 +283,29 @@ describe("Settings: the menu", () => {
 			["transfer", "agents", "elevation"],
 			["startup", "desktop", "confirmations", "logs"],
 		]);
+		expect(
+			[...document.querySelectorAll(".category-nav button")].map((page) =>
+				page.textContent?.trim(),
+			),
+		).toEqual([
+			"Appearance",
+			"Wallpaper",
+			"Tabs",
+			"Panes",
+			"Terminal",
+			"Profiles",
+			"Environment",
+			"Channels",
+			"Search",
+			"Keybindings",
+			"File transfer",
+			"Agents",
+			"Elevation",
+			"Startup",
+			"Desktop",
+			"Confirmations",
+			"Logs",
+		]);
 	});
 
 	/** The names of the groups a screen reader gives, with how many pages each holds. */
@@ -317,6 +340,23 @@ describe("Settings: the menu", () => {
 });
 
 describe("Settings: Confirmations", () => {
+	it("show, when opened again, what was chosen before (#1378)", async () => {
+		localStorage.setItem("lasterm:skipConfirmCloseAll", "true");
+		mountPanel({ category: "confirmations" });
+		await open();
+		const switches = [
+			...document.querySelectorAll<HTMLInputElement>('.settings-content input[role="switch"]'),
+		];
+		expect(switches.map((input) => input.checked)).toEqual([true, false, true]);
+		// Named by their label alone.
+		for (const input of switches)
+			expect([
+				input.labels?.length,
+				input.getAttribute("aria-label"),
+				input.getAttribute("aria-labelledby"),
+			]).toEqual([1, null, null]);
+	});
+
 	it("are switches named by their label, which keep what is chosen (#1378)", async () => {
 		mountPanel({ category: "confirmations" });
 		await open();

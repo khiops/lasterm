@@ -18,6 +18,7 @@ import {
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
+import { useConfigStore } from "../../../stores/config.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import SchemaCategory from "./SchemaCategory.vue";
@@ -30,6 +31,7 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 	document.documentElement.removeAttribute("lang");
 	localStorage.removeItem("lasterm:display-language");
 });
@@ -60,16 +62,27 @@ function cascade(): CascadeResponse {
 }
 
 /** With `real`, the store applies an update itself, as it does before the hub answers. */
-function mount(scope: Scope, { real = false } = {}) {
+function mount(
+	scope: Scope,
+	{
+		real = false,
+		category = "transfer",
+		host = {} as Partial<TerminalProfile>,
+		global = {} as Partial<TerminalProfile>,
+	} = {},
+) {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const settingsStore = useSettingsStore();
-	settingsStore.cascade = cascade();
+	const shown = cascade();
+	Object.assign(shown.terminal.host ?? {}, host);
+	Object.assign(shown.terminal.global, global);
+	settingsStore.cascade = shown;
 	const update = vi.spyOn(settingsStore, "updateSetting");
 	if (!real) update.mockResolvedValue();
 	root = document.createElement("div");
 	document.body.appendChild(root);
-	app = createApp(SchemaCategory, { category: "transfer", scope, hostName: "build-box" });
+	app = createApp(SchemaCategory, { category, scope, hostName: "build-box" });
 	app.use(pinia);
 	app.mount(root);
 	return { settingsStore, update };
@@ -176,6 +189,44 @@ describe("Settings › File transfer", () => {
 		expect(conflict.querySelector(".setting-inherited")?.textContent).toMatch(
 			/\(inherited: ask .*— default\s*\)/,
 		);
+	});
+
+	it.each([
+		["leaves a host that inherits a deleted font as it is", {}, []],
+		[
+			"takes back the choice of a host whose font is deleted",
+			{ fontFamily: "Hack" },
+			[["host", "terminal", "fontFamily", ""]],
+		],
+	] as const)("%s (#1378)", async (_, host, written) => {
+		const { update } = mount("host", {
+			category: "terminal",
+			host,
+			global: { fontFamily: "Hack" },
+		});
+		const config = useConfigStore();
+		config.fonts = [
+			{
+				family: "Hack",
+				files: [{ url: "/public/fonts/Hack.ttf", weight: 400, style: "normal" }],
+			},
+		];
+		vi.spyOn(config, "loadFonts").mockResolvedValue();
+		vi.spyOn(config, "loadSystemFonts").mockResolvedValue();
+		const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+		vi.stubGlobal("fetch", fetch);
+		const press = async (selector: string) => {
+			document.querySelector<HTMLElement>(selector)?.click();
+			await nextTick();
+		};
+		await press(".control-font-trigger");
+		await press('[data-tab="imported"]');
+		await press(".font-card-delete");
+		await press(".font-card-confirm-btn--danger");
+		await vi.waitFor(() => expect(config.loadFonts).toHaveBeenCalled());
+		await nextTick();
+		expect(fetch).toHaveBeenCalledOnce();
+		expect(update.mock.calls).toEqual(written);
 	});
 
 	it.each(["global", "host"] as const)(

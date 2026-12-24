@@ -3,7 +3,7 @@
  * each theme is ThemeContrast.browser.spec.ts's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type App, type Component, createApp, h } from "vue";
+import { type App, type Component, createApp, h, nextTick, ref } from "vue";
 import "../styles/base.css";
 import AppButton from "./AppButton.vue";
 
@@ -87,5 +87,23 @@ describe("AppButton", () => {
 		expect([box.width, box.height]).toEqual([height, height]);
 		expect(button.getAttribute("aria-label")).toBe("Close");
 		expect(button.title).toBe("Close");
+	});
+
+	it("changes its ground at once with its words, so that they are read when it turns off or on", async () => {
+		form.style.cssText = "--s-main: rgb(1, 1, 1)";
+		const disabled = ref(false);
+		app = createApp({
+			render: () =>
+				h(AppButton as Component, { kind: "main", disabled: disabled.value }, () => "Save"),
+		});
+		app.mount(form);
+		const ground = () => getComputedStyle(form.querySelector("button")!).backgroundColor;
+		expect(ground()).toBe("rgb(1, 1, 1)");
+		disabled.value = true;
+		await nextTick();
+		expect(ground()).toBe("rgba(0, 0, 0, 0)");
+		disabled.value = false;
+		await nextTick();
+		expect(ground()).toBe("rgb(1, 1, 1)");
 	});
 });

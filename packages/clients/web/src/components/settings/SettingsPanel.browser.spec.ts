@@ -268,8 +268,13 @@ it("cuts a terminal's long name before the scopes' other tabs", async () => {
 		channel: "Administrator: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 	});
 	const whole = (scope: string) => {
+		// To a fraction of a pixel: a tab short of that much cuts its name.
 		const tab = one(`.scope-tab[data-scope="${scope}"]`);
-		return tab.scrollWidth <= tab.clientWidth;
+		const drawn = tab.getBoundingClientRect().width;
+		tab.style.flexShrink = "0";
+		const needed = tab.getBoundingClientRect().width;
+		tab.style.flexShrink = "";
+		return drawn === needed;
 	};
 	expect([whole("global"), whole("host"), whole("channel")]).toEqual([true, true, false]);
 	inView(one(".settings-close"), "the close button");

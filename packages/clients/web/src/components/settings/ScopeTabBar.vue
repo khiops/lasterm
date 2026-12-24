@@ -121,7 +121,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 .scope-tab[data-scope="channel"] {
-	flex-shrink: 1000;
+	/* So much more than the host's that nothing is taken from it: a fraction of a pixel cuts a name. */
+	flex-shrink: 1000000;
 	min-width: 72px;
 }
 

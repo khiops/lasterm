@@ -1,66 +1,66 @@
 <template>
 	<Teleport to="body">
-		<div class="player-overlay" @click.self="emit('close')">
-			<div
-				ref="root"
-				class="player"
-				role="dialog"
-				aria-modal="true"
-				:aria-label="text(copy.replay, { title })"
-				@keydown="onKeydown"
-			>
-				<div class="player__head">
-					<h3 class="player__title">{{ title }}</h3>
-					<button class="player__close" :aria-label="text(copy.close)" @click="emit('close')">×</button>
-				</div>
-
-				<p v-if="error" class="player__error" role="alert">{{ typeof error === "string" ? error : text(error) }}</p>
-				<div v-else ref="stage" class="player__stage">
-					<div ref="screen" class="player__screen" :style="{ transform: `scale(${scale})` }" />
-				</div>
-
-				<div v-if="!error" class="player__controls">
-					<button
-						class="player__btn"
-						:aria-label="text(playing ? copy.pause : copy.play)"
-						@click="togglePlay"
-					>
-						<svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" /><rect x="14" y="5" width="4" height="14" /></svg>
-						<svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>
-					</button>
-					<div class="player__track">
-						<input
-							class="player__seek"
-							type="range"
-							min="0"
-							:max="total"
-							step="any"
-							:value="time"
-							:aria-label="text(copy.position)"
-							@input="onSeek"
-						/>
-						<span
-							v-for="(m, i) in markers"
-							:key="i"
-							class="player__marker"
-							:style="{ left: `${total > 0 ? (m.time / total) * 100 : 0}%` }"
-							:title="m.label || text(copy.marker)"
-						/>
-					</div>
-					<span class="player__time">{{ clock(time) }} / {{ clock(total) }}</span>
-					<label class="player__field">
-						<span class="visually-hidden">{{ text(copy.speed) }}</span>
-						<select :value="speed" :aria-label="text(copy.speed)" @change="onSpeed">
-							<option v-for="s in SPEEDS" :key="s" :value="s">{{ formatCount(language.formatLocale, s) }}×</option>
-						</select>
-					</label>
-					<label class="player__field">
-						<input type="checkbox" :checked="skipIdle" @change="onSkipIdle" />
-						{{ text(copy.skipIdle) }}
-					</label>
-				</div>
+		<DialogFrame
+			ref="dialog"
+			class="player"
+			role="dialog"
+			aria-modal="true"
+			:aria-labelledby="undefined"
+			:aria-label="text(copy.replay, { title })"
+			:title="title"
+			:layer="10000"
+			:width="1100"
+			:close-label="text(copy.close)"
+			@close="emit('close')"
+			@backdrop="emit('close')"
+			@keydown="onKeydown"
+		>
+			<p v-if="error" class="player__error text-error" role="alert">{{ typeof error === "string" ? error : text(error) }}</p>
+			<div v-else ref="stage" class="player__stage">
+				<div ref="screen" class="player__screen" :style="{ transform: `scale(${scale})` }" />
 			</div>
-		</div>
+
+			<div v-if="!error" class="player__controls">
+				<AppButton
+					kind="quiet"
+					icon
+					class="player__btn"
+					:label="text(playing ? copy.pause : copy.play)"
+					@click="togglePlay"
+				>
+					<AppIcon :name="playing ? 'pause' : 'play'" />
+				</AppButton>
+				<div class="player__track">
+					<input
+						class="player__seek app-range"
+						type="range"
+						min="0"
+						:max="total"
+						step="any"
+						:value="time"
+						:aria-label="text(copy.position)"
+						@input="onSeek"
+					/>
+					<span
+						v-for="(m, i) in markers"
+						:key="i"
+						class="player__marker"
+						:style="{ left: `${total > 0 ? (m.time / total) * 100 : 0}%` }"
+						:title="m.label || text(copy.marker)"
+					/>
+				</div>
+				<span class="player__time">{{ clock(time) }} / {{ clock(total) }}</span>
+				<label class="player__field">
+					<select class="app-field" :value="speed" :aria-label="text(copy.speed)" @change="onSpeed">
+						<option v-for="s in SPEEDS" :key="s" :value="s">{{ formatCount(language.formatLocale, s) }}×</option>
+					</select>
+				</label>
+				<label class="player__field app-check">
+					<input type="checkbox" :checked="skipIdle" @change="onSkipIdle" />
+					{{ text(copy.skipIdle) }}
+				</label>
+			</div>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -76,6 +76,9 @@ import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
 import { EVENT_TOO_LARGE, NOT_A_CAST, type ParsedCast, parseCastChunks } from "../utils/cast-parse.js";
 import { CastPlayback } from "../utils/cast-playback.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const props = defineProps<{
 	/** The cast's text, chunk by chunk: the hub's export parts, or a file's stream. Never one string. */
@@ -92,7 +95,8 @@ function text(value: LocalizedMessage, parameters?: Readonly<Record<string, stri
 
 const SPEEDS = [0.5, 1, 2, 4, 8] as const;
 
-const root = ref<HTMLElement | null>(null);
+const dialog = ref<InstanceType<typeof DialogFrame> | null>(null);
+const root = computed(() => dialog.value?.card ?? null);
 const stage = ref<HTMLElement | null>(null);
 const screen = ref<HTMLElement | null>(null);
 const error = ref<string | LocalizedMessage | null>(null);
@@ -311,68 +315,23 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.player-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
+/* The frame's card and content are drawn by the frame: reached through it. */
+:deep(.player) {
+	height: min(760px, 100%);
 }
 
-.player {
+:deep(.player .dialog-frame__content) {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
-	width: min(1100px, calc(100vw - 32px));
-	height: min(760px, calc(100vh - 32px));
-	padding: 14px 16px 12px;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	box-shadow: var(--nt-shadow);
-}
-
-.player__head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.player__title {
-	flex: 1;
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.player__close {
-	width: 26px;
-	height: 26px;
-	border: none;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	font-size: 18px;
-	cursor: pointer;
-}
-
-.player__close:hover,
-.player__btn:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
+	gap: 12px;
+	padding-bottom: 14px;
 }
 
 .player__stage {
 	flex: 1;
-	min-height: 0;
+	min-height: 80px;
 	overflow: hidden;
-	border-radius: 4px;
+	border-radius: 8px;
 	background: var(--nt-bg);
 }
 
@@ -382,52 +341,28 @@ onUnmounted(() => {
 }
 
 .player__error {
-	flex: 1;
-	margin: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	font-size: 13px;
-	color: var(--nt-text-secondary);
+	margin: auto;
 }
 
 .player__controls {
 	display: flex;
+	flex-shrink: 0;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 10px;
+	gap: 8px 12px;
+	color: var(--s-soft);
 	font-size: 12px;
-	color: var(--nt-text-secondary);
-}
-
-.player__btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 30px;
-	height: 30px;
-	border: none;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.player__btn svg {
-	width: 16px;
-	height: 16px;
-	fill: currentColor;
 }
 
 .player__track {
 	position: relative;
-	flex: 1;
 	display: flex;
+	flex: 1 1 140px;
 	align-items: center;
 }
 
 .player__seek {
 	width: 100%;
-	accent-color: var(--nt-accent, var(--nt-blue, #3b82f6));
 }
 
 .player__marker {
@@ -437,44 +372,11 @@ onUnmounted(() => {
 	height: 8px;
 	margin-left: -1px;
 	border-radius: 1px;
-	background: var(--nt-yellow, #e5c07b);
-	pointer-events: auto;
+	background: var(--s-warning);
 }
 
 .player__time {
 	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-}
-
-.player__field {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	cursor: pointer;
-}
-
-.player__field select {
-	font: inherit;
-	color: var(--nt-fg);
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	padding: 2px 4px;
-}
-
-.player button:focus-visible,
-.player select:focus-visible,
-.player input:focus-visible {
-	outline: 2px solid var(--nt-accent, var(--nt-blue, #3b82f6));
-	outline-offset: 2px;
-}
-
-.visually-hidden {
-	position: absolute;
-	width: 1px;
-	height: 1px;
-	overflow: hidden;
-	clip: rect(0 0 0 0);
 	white-space: nowrap;
 }
 </style>

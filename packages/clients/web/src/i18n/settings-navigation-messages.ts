@@ -68,6 +68,22 @@ export const settingsCategoryMessages = {
 	],
 } satisfies Record<string, LocalizedMessage>;
 
+/** The headings the pages stand under in the list. */
+export const settingsGroupMessages = {
+	display: ["Display", "Affichage", "Visualización", "Anzeige", "Exibição", "显示", "表示"],
+	terminal: ["Terminal", "Terminal", "Terminal", "Terminal", "Terminal", "终端", "端末"],
+	hosts: ["Hosts", "Hôtes", "Hosts", "Hosts", "Hosts", "主机", "ホスト"],
+	application: [
+		"Application",
+		"Application",
+		"Aplicación",
+		"Anwendung",
+		"Aplicativo",
+		"应用",
+		"アプリケーション",
+	],
+} satisfies Record<string, LocalizedMessage>;
+
 export const settingsNavigationMessages = {
 	categories: [
 		"Settings categories",

@@ -31,7 +31,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import "./styles/base.css";
-import { type ChannelRow, json } from "./App.doubles.fixture.js";
+import { type ChannelRow, CLIENT_HERE, json } from "./App.doubles.fixture.js";
 import {
 	button,
 	click,
@@ -63,6 +63,7 @@ import {
 	withoutTransitions,
 } from "./components/calm-look.fixture.js";
 import { useSessionStore } from "./stores/session.js";
+import { useSettingsStore } from "./stores/settings.js";
 import { useThemeStore } from "./stores/theme.js";
 
 const live = (id: string, writer?: string): ChannelRow => ({
@@ -127,6 +128,42 @@ describe("the key hints of the window's zones", () => {
 		expect(strip.right).toBeLessThanOrEqual(main.left);
 		expect(strip.bottom).toBe(main.bottom);
 	});
+});
+
+// The banner says the host's name as it is written, wherever it is drawn (#1378).
+it("shows a host's banner in the case typed, in the pane and the files panel", async () => {
+	await mountWindow({
+		hosts: [
+			{
+				id: HOST_A,
+				label: "Web-01",
+				type: "local",
+				profile_json: JSON.stringify({
+					visualProfile: {
+						preset: "custom",
+						banner: {
+							enabled: true,
+							text: "Prod – {host}",
+							bgColor: "#e06c75",
+							textColor: "#ffffff",
+						},
+						border: { style: "none", color: "" },
+						tint: { enabled: false, color: "#e06c75", opacity: 0 },
+					},
+				}),
+			},
+		],
+		channels: [live("T1")],
+		layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+	});
+	focusPane("P1");
+	await press("E", { ctrl: true, shift: true });
+
+	for (const where of [".terminal-pane", "#files-panel"]) {
+		const banner = document.querySelector(`${where} .environment-banner`);
+		expect(banner?.textContent?.trim(), where).toBe("Prod – Web-01");
+		expect(getComputedStyle(banner as Element).textTransform, where).toBe("none");
+	}
 });
 
 // The window's own panel docks, narrowing every pane of the tab; the writer's panel a reader only
@@ -846,7 +883,7 @@ describe("the active terminal's line", () => {
 			?.querySelector(".terminal-area")
 			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 		await settle();
-		const detach = [...document.querySelectorAll<HTMLElement>(".context-menu__item")].find(
+		const detach = [...document.querySelectorAll<HTMLElement>(".context-menu .app-menu-item")].find(
 			(item) => item.textContent?.trim() === "Detach",
 		);
 		detach?.click();
@@ -1384,6 +1421,50 @@ const elementShownAt = (el: Element | null) => {
 	return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
 };
 
+it("keeps the keyboard in a host's SSH ports, and gives it back to the host", async () => {
+	await oneTerminal({
+		hosts: [
+			{ id: HOST_A, label: "alpha", type: "local" },
+			{ id: HOST_B, label: "beta", type: "ssh" },
+		],
+		answers: {
+			[`GET /api/hosts/${HOST_B}/ssh-ports`]: () =>
+				json([
+					{
+						id: "rule",
+						enabled: true,
+						local_port: 5522,
+						remote_host: "localhost",
+						remote_port: 22,
+						status: "listening",
+					},
+				]),
+		},
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${HOST_B}"]`);
+	badge?.focus();
+	await userEvent.click(badge as Element, { button: "right" });
+	await settle();
+	await userEvent.click(button("SSH Ports…") as Element);
+	const card = () => document.querySelector(".ports-dialog");
+	await vi.waitFor(() => expect(card()?.querySelector(".ports-rule") ?? null).not.toBeNull());
+	const add = document.activeElement;
+	expect(add?.textContent?.trim()).toBe("Add port");
+	// All the way round, through every control of the rule, and back.
+	const reached = new Set<Element | null>();
+	do {
+		await userEvent.tab();
+		expect(card()?.contains(document.activeElement)).toBe(true);
+		reached.add(document.activeElement);
+	} while (document.activeElement !== add && reached.size < 20);
+	expect(document.activeElement).toBe(add);
+	expect(card()?.querySelectorAll("input:enabled, button:enabled")).toHaveLength(reached.size);
+	await userEvent.keyboard("{Escape}");
+	await settle();
+	expect(card()).toBeNull();
+	expect(document.activeElement).toBe(badge);
+});
+
 describe("the dialog of the pairing code", () => {
 	const card = () => document.querySelector<HTMLElement>(".pairing-gen-card");
 	const holdsKeyboard = () => card()?.contains(document.activeElement) === true;
@@ -1491,6 +1572,47 @@ describe("the dialog of the pairing code", () => {
 	});
 });
 
+// Settings leave the window in view on the right, and a part of it in the centre: a theme is seen on
+// it before it is chosen (#1378).
+it.each(["right", "centre"] as const)(
+	"a theme card tries its theme on the window while the pointer or the keyboard is on it: %s",
+	async (settingsPlacement) => {
+		await oneTerminal({
+			answers: {
+				"GET /api/config/cascade": () =>
+					json({
+						appearance: { ...DEFAULT_APPEARANCE, theme: "nord", settingsPlacement },
+						terminal: { resolved: DEFAULT_PROFILE, host: null, channel: null },
+					}),
+			},
+		});
+		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
+		useSettingsStore().openAt({
+			hostId: null,
+			channelId: null,
+			category: "appearance",
+			scope: "global",
+		});
+		const card = (theme: string) =>
+			document.querySelector<HTMLElement>(`.theme-card[title="${theme}"]`);
+		await vi.waitFor(() => expect(card("dracula")).not.toBeNull());
+		expect(document.querySelector(".settings-overlay--centre") !== null).toBe(
+			settingsPlacement === "centre",
+		);
+
+		await userEvent.hover(card("dracula") as Element);
+		await vi.waitFor(() => expect(windowGround()).toBe(DRACULA));
+		await userEvent.hover(document.querySelector(".settings-title") as Element);
+		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
+
+		card("dracula")?.focus();
+		await vi.waitFor(() => expect(windowGround()).toBe(DRACULA));
+		document.querySelector<HTMLElement>(".settings-close")?.focus();
+		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
+		expect(useThemeStore().currentTheme?.name).toBe("nord");
+	},
+);
+
 it("a confirmation over the settings is on top, holds the keyboard and gives it back to them", async () => {
 	await oneTerminal();
 	await press(",", { ctrl: true });
@@ -1562,6 +1684,205 @@ describe("a menu over the window", () => {
 	});
 
 	it.each([
+		["Edit Host", `.badge-wrapper[data-host-id="${HOST_B}"]`],
+		["Delete", `.badge-wrapper[data-host-id="${HOST_B}"]`],
+		["Kill Terminal", ".channel-item"],
+	])("%s of the menu on %s opens a dialog that gives the keyboard back", async (entry, on) => {
+		await oneTerminal(GROUPED);
+		// The press gives it the keyboard before its menu opens.
+		const target = document.querySelector(on);
+		if (target === null) throw new Error(`nothing at ${on}`);
+		await userEvent.click(target, { button: "right" });
+		await settle();
+		(button(entry, menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(menu()).toBeNull();
+		const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(target);
+	});
+
+	it("asks for the name of a new group from a host's menu, with the keyboard, then gives it back", async () => {
+		await oneTerminal(GROUPED);
+		const badge = document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`) as Element;
+		await userEvent.click(badge, { button: "right" });
+		await settle();
+		(button("Move to Group", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{ArrowRight}{End}");
+		expect(document.activeElement?.textContent?.trim()).toBe("+ New group");
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(menu()).toBeNull();
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		const values = [...(dialog?.querySelectorAll("input") ?? [])].map((field) => field.value);
+		expect(values).toContain("beta");
+		expect(values).not.toContain("alpha");
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(badge);
+	});
+
+	it.each(["Close Others", "Close All"])(
+		"%s of a tab asks with the keyboard, then gives it back to the tab",
+		async (entry) => {
+			await mountWindow({
+				channels: [live("T1"), live("T2")],
+				layout: { tabs: ["T1", "T2"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })) },
+			});
+			const tab = document.querySelector('[data-tab-id="TAB-T2"]') as HTMLElement;
+			await userEvent.click(tab);
+			await settle();
+			tab.focus();
+			tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			(button(entry, menu() as Element) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			const question = document.querySelector(".confirm-dialog");
+			expect(question?.contains(document.activeElement)).toBe(true);
+			await userEvent.keyboard("{Escape}");
+			await settle();
+			expect(document.querySelector(".confirm-dialog")).toBeNull();
+			expect(document.activeElement).toBe(tab);
+			if (entry === "Close All") return;
+			// Confirmed, the tab is still there to take it.
+			tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			(button(entry, menu() as Element) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			(
+				button("Close", document.querySelector(".confirm-dialog") as Element) as HTMLElement
+			).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(1);
+			expect(document.activeElement).toBe(tab);
+		},
+	);
+
+	it("of the profiles opens under its button with the keyboard, which pressed again closes it", async () => {
+		await oneTerminal(GROUPED);
+		const chevron = document.querySelector(".tab-bar__add--chevron") as HTMLElement;
+		await userEvent.click(chevron);
+		await settle();
+		expect(menu()?.classList.contains("profile-dropdown")).toBe(true);
+		expect(document.activeElement).toBe(menu()?.querySelector('[role="menuitem"]'));
+		await userEvent.click(chevron);
+		await settle();
+		expect(menu()).toBeNull();
+	});
+
+	it("gives the keyboard to the host's button once its SSH ports are closed", async () => {
+		await oneTerminal({
+			...GROUPED,
+			answers: { [`GET /api/hosts/${HOST_B}/ssh-ports`]: () => json([]) },
+		});
+		focusPane("P1");
+		const badge = document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`) as Element;
+		// No press, which would give the badge the keyboard first: the terminal is what had the keyboard before the menu.
+		badge.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		(button("SSH Ports…", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.querySelector(".ports-dialog")?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(document.querySelector(".ports-dialog")).toBeNull();
+		expect(document.activeElement).toBe(badge);
+	});
+
+	it.each([
+		["from its menu", "the tab in front", "T2", "T3"],
+		["from its menu", "the last tab, in front", "T3", "T2"],
+		["with Delete", "the tab in front", "T2", "T3"],
+	])(
+		"closing %s %s leaves the keyboard on the tab that takes its place",
+		async (how, _, closed, next) => {
+			await mountWindow({
+				channels: [live("T1"), live("T2"), live("T3")],
+				layout: {
+					tabs: ["T1", "T2", "T3"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })),
+				},
+			});
+			const tab = (t: string) => document.querySelector(`[data-tab-id="TAB-${t}"]`) as HTMLElement;
+			await userEvent.click(tab(closed));
+			await settle();
+			// A tab brought to the front by a press gives the keyboard to its terminal.
+			expect(paneWithKeyboard()).toBe(`P-${closed}`);
+			tab(closed).focus();
+			if (how === "with Delete") await userEvent.keyboard("{Delete}");
+			else {
+				tab(closed).dispatchEvent(
+					new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+				);
+				await settle();
+				(button("Close", menu() as Element) as HTMLElement).focus();
+				await userEvent.keyboard("{Enter}");
+			}
+			await settle();
+			expect(tab(closed)).toBeNull();
+			expect(tab(next).getAttribute("aria-selected")).toBe("true");
+			expect(document.activeElement).toBe(tab(next));
+			// Once the keyboard has left it, a press on it gives its terminal the keyboard again.
+			for (const t of ["T1", next]) {
+				await userEvent.click(tab(t));
+				await settle();
+				expect(paneWithKeyboard()).toBe(`P-${t}`);
+			}
+		},
+	);
+
+	it("Delete held down closes one tab, and a tab opened next takes the keyboard", async () => {
+		const { hub } = await mountWindow({
+			ui: { tabs: { scope: "perHost" } },
+			channels: [live("T1"), live("T2"), live("T3")],
+			layout: {
+				tabs: ["T1", "T2", "T3"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })),
+			},
+		});
+		const tab = (t: string) => document.querySelector(`[data-tab-id="TAB-${t}"]`) as HTMLElement;
+		tab("T1").focus();
+		await userEvent.keyboard("{Delete>}");
+		await settle();
+		expect(document.activeElement).toBe(tab("T2"));
+		const repeated = { key: "Delete", repeat: true, bubbles: true, cancelable: true };
+		tab("T2").dispatchEvent(new KeyboardEvent("keydown", repeated));
+		await settle();
+		await userEvent.keyboard("{/Delete}");
+		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(2);
+		expect(document.activeElement).toBe(tab("T2"));
+		await userEvent.keyboard("{Control>}{Shift>}T{/Shift}{/Control}");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await settle();
+		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(3);
+		expect(document.activeElement?.closest("[data-tab-id]")).toBeNull();
+		expect(document.activeElement).not.toBe(document.body);
+	});
+
+	it("of a pane that is not the active one gives the keyboard to its terminal", async () => {
+		await sideBySide();
+		focusPane("P1");
+		await settle();
+		pane("P2")
+			?.querySelector(".terminal-pane")
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(document.activeElement).toBe(pane("P2")?.querySelector(".xterm-helper-textarea"));
+	});
+
+	it.each([
 		["the host rail", ".rail-hosts", "Add new host", ["Edit Host", "Add Host"]],
 		["the terminal list", ".sidebar-list", "Add new group", ["Create Group"]],
 		["a host group", ".group-header", "Rename Group", ["Rename Group"]],
@@ -1612,11 +1933,18 @@ describe("a menu over the window", () => {
 		expect(made[0]?.body).toMatchObject({ name: "web" });
 	});
 
-	it("keeps Escape from the terminal behind until it is released", async () => {
+	it.each([
+		["a host group", ".group-header"],
+		["the terminal", ".terminal-pane"],
+	])("of %s keeps Escape from the terminal behind until it is released", async (_, on) => {
 		await oneTerminal(GROUPED);
 		focusPane("P1");
 		const keys = keysOf("P1");
-		await openGroupMenu();
+		document
+			.querySelector(on)
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
 		await userEvent.keyboard("{Escape>3}");
 		await settle();
 		expect(menu()).toBeNull();
@@ -1630,5 +1958,70 @@ describe("a menu over the window", () => {
 		await oneTerminal(GROUPED);
 		await openGroupMenu();
 		expect(menu()?.contains(elementShownAt(menu()))).toBe(true);
+	});
+});
+
+// The question about a paste of several lines belongs to its pane: the others go on being used.
+describe("a paste waiting for an answer", () => {
+	it("leaves the other pane to the mouse and the keyboard, and sends nothing in its own", async () => {
+		const { hub } = await mountWindow({
+			channels: [live("T1", CLIENT_HERE), live("T2", CLIENT_HERE)],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("horizontal", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		const inputs = () =>
+			hub.frames("INPUT").map((f) => [f.channelId, new TextDecoder().decode(f.data as Uint8Array)]);
+		const question = () => pane("P1")?.querySelector(".paste-confirm") ?? null;
+		focusPane("P1");
+		const there = new Set(document.querySelectorAll("*"));
+		const clipboardData = new DataTransfer();
+		clipboardData.setData("text/plain", "make\nmake install");
+		pane("P1")
+			?.querySelector("textarea")
+			?.dispatchEvent(
+				new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+			);
+		await settle();
+		expect(question()?.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement?.tagName, "a key typed on does not paste").not.toBe("BUTTON");
+
+		const other = pane("P2")?.querySelector(".xterm") as Element;
+		expect(other.contains(elementShownAt(other)), "nothing covers the other pane").toBe(true);
+		const free = other.getBoundingClientRect();
+		for (const el of document.querySelectorAll("*")) {
+			const box = el.getBoundingClientRect();
+			const over =
+				box.left < free.right &&
+				box.right > free.left &&
+				box.top < free.bottom &&
+				box.bottom > free.top;
+			if (!there.has(el)) expect(over, `over it: ${el.className}`).toBe(false);
+		}
+		// Nor its own pane: the card is all there is of the question.
+		const added = [...document.querySelectorAll("*")].filter((el) => !there.has(el));
+		expect(added.filter((el) => !question()?.contains(el))).toEqual([]);
+		for (const pseudo of ["::before", "::after", "::backdrop"])
+			expect(getComputedStyle(question() as Element, pseudo).content, pseudo).toMatch(
+				/none|normal/,
+			);
+		// What a real terminal does of a press: this one is a double.
+		const input = other.querySelector("textarea") as HTMLElement;
+		other.addEventListener("mouseup", () => input.focus(), { once: true });
+		await userEvent.click(other);
+		await settle();
+		expect(document.activeElement).toBe(input);
+		await userEvent.keyboard("x");
+
+		expect(inputs()).toEqual([["T2", "x"]]);
+		expect(question()).not.toBeNull();
+
+		await userEvent.click(button("Paste", question() as Element) as HTMLElement);
+		await settle();
+		expect(question()).toBeNull();
+		expect(inputs()).toEqual([
+			["T2", "x"],
+			["T1", "make\rmake install"],
+		]);
 	});
 });

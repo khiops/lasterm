@@ -80,6 +80,15 @@ export const transferSchemaLabels = {
 		"同時転送数",
 	],
 	showHidden: filesOptionsMessages.showHidden,
+	keepUnfinishedDownloadsDays: [
+		"Keep unfinished downloads (days, 0 for no limit)",
+		"Conserver les téléchargements inachevés (jours, 0 pour aucune limite)",
+		"Conservar las descargas sin terminar (días, 0 para no limitar)",
+		"Unvollständige Downloads behalten (Tage, 0 für unbegrenzt)",
+		"Manter downloads inacabados (dias, 0 para sem limite)",
+		"保留未完成的下载（天数，0 表示不限）",
+		"未完了のダウンロードを保持（日数、0 は無期限）",
+	],
 } satisfies Record<string, LocalizedMessage>;
 
 export const transferSchemaDescriptions = {

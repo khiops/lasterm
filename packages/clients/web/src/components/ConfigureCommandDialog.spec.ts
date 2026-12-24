@@ -5,7 +5,7 @@
  */
 import type { Channel } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
 import { useSessionStore } from "../stores/session.js";
@@ -52,19 +52,27 @@ async function mountDialog() {
 	channelsStore.activeHostId = "host-pi";
 	vi.spyOn(channelsStore, "updateChannelConfig").mockResolvedValue(true);
 	const onApplied = vi.fn();
+	const closed = vi.fn(() => {
+		visible.value = false;
+	});
 	const visible = ref(false);
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp({
 		render: () =>
-			h(ConfigureCommandDialog, { visible: visible.value, channelId: DEAD.id, onApplied }),
+			h(ConfigureCommandDialog, {
+				visible: visible.value,
+				channelId: DEAD.id,
+				onApplied,
+				onClose: closed,
+			}),
 	});
 	app.use(pinia);
 	app.mount(root);
 	// Opened, as its parent opens it: it reads the terminal's command then.
 	visible.value = true;
 	await nextTick();
-	return { onApplied };
+	return { onApplied, closed };
 }
 
 /** The dialog is teleported to the body. */
@@ -74,7 +82,7 @@ const shownError = (): string | null =>
 /** Click it, and wait for the restart it starts, the real one, to end. */
 async function applyAndRestart(): Promise<void> {
 	const restart = vi.spyOn(useChannelsStore(), "restartChannel");
-	document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-accent")?.click();
+	document.body.querySelector<HTMLButtonElement>(".configure-command .btn-restart")?.click();
 	await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
 	expect(await restart.mock.results[0]?.value).toBe(false);
 	restart.mockRestore();
@@ -125,4 +133,36 @@ describe("ConfigureCommandDialog's Apply & Restart (#815)", () => {
 
 		expect(shownError()).toBeNull();
 	});
+});
+
+it("offers Cancel, Apply & Restart, then Apply as its one main button", async () => {
+	await mountDialog();
+	expect(
+		[...document.body.querySelectorAll(".dialog-frame__buttons button")].map((button) => [
+			button.textContent?.trim(),
+			/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
+		]),
+	).toEqual([
+		["Cancel", "ordinary"],
+		["Apply & Restart", "ordinary"],
+		["Apply", "main"],
+	]);
+});
+
+it("takes the keyboard, and gives it back where it was on Escape", async () => {
+	const opener = document.createElement("button");
+	document.body.appendChild(opener);
+	onTestFinished(() => opener.remove());
+	opener.focus();
+	const { closed } = await mountDialog();
+	await nextTick();
+	const program = document.body.querySelector("#command-program");
+	expect(document.activeElement).toBe(program);
+
+	program?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	await nextTick();
+	await nextTick();
+	expect(closed).toHaveBeenCalledOnce();
+	expect(document.body.querySelector(".configure-command")).toBeNull();
+	expect(document.activeElement).toBe(opener);
 });

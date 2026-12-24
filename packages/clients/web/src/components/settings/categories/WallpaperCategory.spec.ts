@@ -3,6 +3,7 @@
  * given back once nothing shows it. `settingsKeyboard.spec.ts` mounts this component too, for what
  * a screen reader is told; this is about the thumbnails' lifetime.
  */
+import { type CascadeResponse, DEFAULT_PROFILE } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
@@ -14,6 +15,7 @@ vi.mock("../../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
+import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import { invalidateAsset, resetAssetHolderForTests } from "../../../utils/asset-holder.js";
 import { setHubPortForTests } from "../../../utils/hub-url.js";
 import WallpaperCategory from "./WallpaperCategory.vue";
@@ -33,10 +35,10 @@ async function settle(): Promise<void> {
 	await nextTick();
 }
 
-async function mount(): Promise<void> {
+async function mount(scope: Scope = "global", hostName?: string): Promise<void> {
 	root = document.createElement("div");
 	document.body.appendChild(root);
-	app = createApp(WallpaperCategory, { scope: "global" });
+	app = createApp(WallpaperCategory, { scope, ...(hostName !== undefined && { hostName }) });
 	app.mount(root);
 	await settle();
 }
@@ -124,6 +126,54 @@ describe("wallpaper thumbnails on the desktop (#194)", () => {
 			"Supprimer l’arrière-plan forest{host}.png",
 		);
 		expect(fileLoads()).toEqual(["/public/wallpapers/forest%7Bhost%7D.png"]);
+	});
+
+	it("shows a host the background it inherits, and gives it back on reset (#1378)", async () => {
+		const settings = useSettingsStore();
+		const terminal = {
+			defaults: { ...DEFAULT_PROFILE, backgroundMode: "solid" },
+			global: { backgroundMode: "image", wallpaper: "forest.png", wallpaperBlur: 12 },
+			host: { wallpaperBlur: 3 },
+			channel: { backgroundMode: "transparent", wallpaperBlur: 7 },
+			resolved: { ...DEFAULT_PROFILE, backgroundMode: "transparent", wallpaperBlur: 7 },
+		};
+		settings.cascade = { terminal } as unknown as CascadeResponse;
+		await mount("host");
+		const blur = () => root.querySelectorAll<HTMLInputElement>('input[type="range"]')[0]!;
+		expect(root.querySelector("select")?.value).toBe("image");
+		expect(blur().disabled).toBe(false);
+		expect(blur().value).toBe("3");
+		blur().closest(".setting-row")?.querySelector<HTMLButtonElement>(".reset-button")?.click();
+		await nextTick();
+		expect(blur().value).toBe("12");
+		// The picture it inherits is the one marked.
+		const marked = [...root.querySelectorAll('.wallpaper-thumb[aria-pressed="true"] img')];
+		expect(marked.map((img) => img.getAttribute("alt"))).toEqual(["forest.png"]);
+	});
+
+	it("tells a terminal which host the value of each row comes from (#1378)", async () => {
+		const settings = useSettingsStore();
+		const host = {
+			backgroundMode: "image",
+			wallpaper: "forest.png",
+			wallpaperBlur: 3,
+			wallpaperDim: 40,
+			windowEffect: "none",
+		};
+		const terminal = {
+			defaults: DEFAULT_PROFILE,
+			global: {},
+			host,
+			channel: {},
+			resolved: { ...DEFAULT_PROFILE, ...host },
+		};
+		settings.cascade = { terminal } as unknown as CascadeResponse;
+		await mount("channel", "build-box");
+		const sources = [...root.querySelectorAll(".setting-inherited")].map(
+			(line) => line.textContent,
+		);
+		expect(sources.length).toBeGreaterThanOrEqual(3);
+		for (const source of sources) expect(source).toContain("from Host: build-box");
 	});
 
 	it("loads each listed file once, however often the grid renders or the list reloads", async () => {

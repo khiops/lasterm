@@ -4,7 +4,7 @@
 			<div class="theme-picker-search">
 				<input
 					v-model="searchQuery"
-					class="theme-picker-input"
+					class="theme-picker-input app-field"
 					type="text"
 					:placeholder="t(copy.search)"
 					autocomplete="off"
@@ -12,22 +12,20 @@
 				/>
 			</div>
 			<div class="theme-picker-actions">
-				<button
+				<AppButton
 					class="theme-picker-btn"
-					type="button"
 					:title="t(copy.create)"
 					@click="$emit('create-theme')"
 				>
 					{{ t(copy.new) }}
-				</button>
-				<button
+				</AppButton>
+				<AppButton
 					class="theme-picker-btn"
-					type="button"
 					:title="t(copy.importTitle)"
 					@click="triggerImport"
 				>
 					{{ t(copy.import) }}
-				</button>
+				</AppButton>
 			</div>
 		</div>
 
@@ -42,14 +40,17 @@
 
 		<!-- Import error -->
 		<div v-if="importError" class="theme-picker-import-error">
-			{{ errorText }}
-			<button
+			<span class="text-error">{{ errorText }}</span>
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				class="theme-picker-import-error-close"
-				type="button"
+				:label="t(wallpaperMessages.dismissError)"
 				@click="importError = null"
 			>
-				&#10005;
-			</button>
+				<AppIcon name="close" />
+			</AppButton>
 		</div>
 
 		<div class="theme-picker-sections">
@@ -85,12 +86,15 @@ import type { LastermTheme } from "@lasterm/shared";
 import { BUNDLED_THEME_NAMES, validateTheme } from "@lasterm/shared";
 import { themePickerMessages as copy } from "../../i18n/appearance-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
+import { wallpaperMessages } from "../../i18n/settings-category-messages.js";
 import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
 import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
 import { useThemeStore } from "../../stores/theme.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import AppButton from "../AppButton.vue";
+import AppIcon from "../AppIcon.vue";
 import ThemeCard from "./ThemeCard.vue";
 
 const props = defineProps<{
@@ -218,115 +222,62 @@ onMounted(() => {
 .theme-picker {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
+	padding-top: 8px;
 }
 
 .theme-picker-toolbar {
 	display: flex;
-	gap: 8px;
+	flex-wrap: wrap;
 	align-items: center;
-	padding: 0 4px;
+	gap: 8px;
 }
 
 .theme-picker-search {
-	flex: 1;
+	flex: 1 1 160px;
 }
 
 .theme-picker-input {
 	width: 100%;
-	padding: 8px 12px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-fg);
-	font-size: 13px;
-	font-family: inherit;
-	outline: none;
-	caret-color: var(--nt-accent);
-}
-
-.theme-picker-input:focus {
-	border-color: var(--nt-accent);
-}
-
-.theme-picker-input::placeholder {
-	color: var(--nt-text-secondary);
 }
 
 .theme-picker-actions {
 	display: flex;
-	gap: 4px;
-	flex-shrink: 0;
-}
-
-.theme-picker-btn {
-	padding: 6px 12px;
-	background: var(--nt-bg-surface);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-fg);
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	cursor: pointer;
-	white-space: nowrap;
-}
-
-.theme-picker-btn:hover {
-	background: var(--nt-hover);
-	border-color: var(--nt-accent);
+	gap: 8px;
 }
 
 .theme-picker-import-error {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
+	justify-content: space-between;
 	gap: 8px;
-	padding: 8px 12px;
-	background: rgba(var(--nt-danger-rgb, 224, 108, 117), 0.08);
-	border: 1px solid var(--nt-danger);
-	border-radius: 6px;
-	color: var(--nt-danger);
 	font-size: 12px;
-}
-
-.theme-picker-import-error-close {
-	margin-left: auto;
-	background: transparent;
-	border: none;
-	color: inherit;
-	cursor: pointer;
-	font-size: 12px;
-	padding: 0 2px;
-	line-height: 1;
+	overflow-wrap: anywhere;
 }
 
 .theme-picker-sections {
 	display: flex;
 	flex-direction: column;
-	gap: 20px;
+	gap: 16px;
 }
 
 .theme-picker-section-label {
-	margin: 0 0 8px 4px;
-	font-size: 11px;
-	font-weight: 700;
-	text-transform: uppercase;
-	letter-spacing: 0.08em;
-	color: var(--nt-text-secondary);
+	margin: 0 0 8px;
+	color: var(--s-soft);
+	font-size: 12px;
+	font-weight: 500;
 }
 
 .theme-picker-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
 	gap: 10px;
-	justify-items: center;
 }
 
 .theme-picker-empty {
 	padding: 24px 0;
+	color: var(--s-soft);
 	text-align: center;
-	color: var(--nt-text-secondary);
-	font-size: 13px;
-	font-style: italic;
+	overflow-wrap: anywhere;
 }
 </style>

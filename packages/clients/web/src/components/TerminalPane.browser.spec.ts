@@ -7,9 +7,12 @@
 import { BUNDLED_THEMES, DISPLAY_LANGUAGES, type VisualProfile } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { userEvent } from "vitest/browser";
-import { type Ref, ref } from "vue";
+import { page, userEvent } from "vitest/browser";
+import { createApp, h, type Ref, ref } from "vue";
 import "../styles/base.css";
+
+vi.mock("../utils/tauri-runtime.js", { spy: true });
+
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -20,8 +23,13 @@ import { useSessionStore } from "../stores/session.js";
 import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
 import { useTransfersStore } from "../stores/transfers.js";
 import { useWriteLockStore } from "../stores/writelock.js";
+import { isWindowsDesktop } from "../utils/tauri-runtime.js";
+import AppMenu from "./AppMenu.vue";
+import AppMenuItem from "./AppMenuItem.vue";
 import {
 	drawnGround,
+	EVERY_THEME,
+	everyEntryReads,
 	inEachState,
 	layersAt,
 	pixels,
@@ -52,6 +60,7 @@ import {
 	spawnRefused,
 	spawns,
 	T,
+	xterm,
 } from "./TerminalPane.fixture.js";
 
 // The theme sets its tokens on the document, whichever window's stores do it.
@@ -69,6 +78,20 @@ beforeEach(async () => {
 function sized(): void {
 	root.style.width = "400px";
 	root.style.height = "500px";
+}
+
+/** Another menu of the window, open. */
+function mountOther(): void {
+	const place = document.createElement("div");
+	root.append(place);
+	const other = createApp({
+		render: () =>
+			h(AppMenu, { open: true, x: 10, y: 10, label: "Others" }, () =>
+				h(AppMenuItem, () => "Other"),
+			),
+	});
+	other.mount(place);
+	onTestFinished(() => other.unmount());
 }
 
 /** What a click at (x, y) lands on: a point off the page lands on nothing, which fails. */
@@ -765,5 +788,128 @@ describe("TerminalPane's header", () => {
 		await settle();
 		expect(seen(), "active").toBe(true);
 		expect(places()).toEqual(before);
+	});
+});
+
+describe("the terminal's menu (#1378)", () => {
+	const menu = () => document.querySelector<HTMLElement>(".context-menu");
+	const input = () => root.querySelector<HTMLElement>("textarea") as HTMLElement;
+
+	/** A terminal of the Windows desktop, whose menu has every entry. */
+	async function openPane(): Promise<void> {
+		vi.mocked(isWindowsDesktop).mockReturnValue(true);
+		onTestFinished(() => void vi.mocked(isWindowsDesktop).mockReset());
+		mountPane(ref(T), "live", {
+			setUp: () => useHostsStore().updateSessionStatus(HOST, "active"),
+		});
+		sized();
+		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
+		attachOk(T, "LIVE");
+		await settle();
+	}
+	async function openMenuAt(x: number, y: number): Promise<void> {
+		root
+			.querySelector(".terminal-pane")
+			?.dispatchEvent(
+				new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+			);
+		await settle();
+		await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+	}
+
+	it("opens where it was asked, whatever the pane's own place", async () => {
+		await openPane();
+		root.style.cssText += "position:fixed;left:150px;top:90px";
+		await openMenuAt(200, 130);
+		const box = (menu() as HTMLElement).getBoundingClientRect();
+		expect([box.left, box.top]).toEqual([200, 130]);
+	});
+
+	it("stays open when the pointer leaves it, and closes when another menu opens", async () => {
+		await openPane();
+		await openMenuAt(40, 40);
+		await userEvent.hover(menu()?.querySelector(".app-menu-item--danger") as Element);
+		await userEvent.unhover(menu() as Element);
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		mountOther();
+		await settle();
+		expect(menu()).toBeNull();
+		expect(document.activeElement?.textContent?.trim()).toBe("Other");
+	});
+
+	it.each(["Escape", "Tab"])(
+		"gives the keyboard to its terminal on %s, whatever had it before",
+		async (key) => {
+			await openPane();
+			const elsewhere = document.createElement("button");
+			root.append(elsewhere);
+			elsewhere.focus();
+			await openMenuAt(40, 40);
+			expect(document.activeElement).toBe(
+				menu()?.querySelector('[role="menuitem"]:not(:disabled)'),
+			);
+			await userEvent.keyboard(`{${key}}`);
+			await settle();
+			expect(menu()).toBeNull();
+			expect(document.activeElement).toBe(input());
+		},
+	);
+
+	it("leaves the keyboard on what is pressed outside it", async () => {
+		await openPane();
+		const elsewhere = document.createElement("button");
+		elsewhere.textContent = "elsewhere";
+		elsewhere.style.cssText = "position:fixed;right:10px;bottom:10px";
+		root.append(elsewhere);
+		await openMenuAt(40, 40);
+		await userEvent.click(elsewhere);
+		await settle();
+		expect(menu()).toBeNull();
+		expect(document.activeElement).toBe(elsewhere);
+	});
+
+	it.each([
+		[800, 600],
+		[480, 700],
+		[360, 640],
+	])("ends inside a window of %i by %i from each corner", async (width, height) => {
+		await page.viewport(width, height);
+		await openPane();
+		for (const [x, y] of [
+			[0, 0],
+			[width - 1, 0],
+			[0, height - 1],
+			[width - 1, height - 1],
+		] as const) {
+			await openMenuAt(x, y);
+			const box = (menu() as HTMLElement).getBoundingClientRect();
+			expect(box.width).toBeGreaterThan(0);
+			expect(box.left).toBeGreaterThanOrEqual(0);
+			expect(box.top).toBeGreaterThanOrEqual(0);
+			expect(box.right).toBeLessThanOrEqual(width);
+			expect(box.bottom).toBeLessThanOrEqual(height);
+			await userEvent.keyboard("{Escape}");
+			await settle();
+		}
+	});
+
+	it.each(Object.keys(EVERY_THEME))("reads in %s, in each state", async (name) => {
+		await page.viewport(800, 600);
+		await openPane();
+		useThemeStore().applyTheme(EVERY_THEME[name] as (typeof EVERY_THEME)[string]);
+		// First with nothing selected, in a window that may not type; then with both.
+		for (const off of [["Copy", "Paste"], []]) {
+			if (off.length === 0) {
+				xterm.selection = true;
+				useWriteLockStore().handleWriteLock(T, CLIENT);
+			}
+			await openMenuAt(100, 60);
+			const disabled = [...(menu()?.querySelectorAll(".app-menu-item:disabled") ?? [])];
+			expect(disabled.map((el) => el.textContent?.trim())).toEqual(off);
+			await everyEntryReads(menu() as HTMLElement);
+			await userEvent.keyboard("{Escape}");
+			await settle();
+		}
 	});
 });

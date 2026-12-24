@@ -42,7 +42,7 @@ export interface DesktopBridge {
 	readonly listen: Listen;
 }
 
-async function tauriBridge(): Promise<DesktopBridge> {
+export async function tauriBridge(): Promise<DesktopBridge> {
 	const [{ invoke }, { listen }] = await Promise.all([
 		import("@tauri-apps/api/core"),
 		import("@tauri-apps/api/event"),

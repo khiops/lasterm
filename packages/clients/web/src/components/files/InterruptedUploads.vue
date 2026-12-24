@@ -1,8 +1,9 @@
 <template>
-	<!-- Interrupted uploads (#837): what a crash, a restart or a window that left stopped, offered
-	     at the next start for a resume with one click, and kept until the hub's 7-day expiry.
+	<!-- Interrupted uploads (#837) and downloads (#840): what a crash, a restart or a window that left stopped, offered
+	     at the next start for a resume with one click, and kept until the hub's 7-day expiry, or the
+	     days Settings gives a download.
 	     Nothing resumes by itself: Resume is the click that lets this window read the files again. -->
-	<section v-if="uploads.length > 0" class="interrupted" :aria-label="t(copy.title)" data-interrupted-uploads>
+	<section v-if="uploads.length + rows.length > 0" class="interrupted" :aria-label="title" data-interrupted-uploads>
 		<p v-if="transfers.interruptedFolded" class="interrupted__folded">
 			<button
 				type="button"
@@ -13,19 +14,19 @@
 			>
 				{{ foldedLine }}
 			</button>
-			<template v-if="resumable.length > 0">
+			<template v-if="resumeCount > 0">
 				<span aria-hidden="true">·</span>
 				<button type="button" class="interrupted__link" data-interrupted-resume-all @click="resumeAll">{{ t(copy.resume) }}</button>
 			</template>
 		</p>
 		<template v-else>
 			<div class="interrupted__head">
-				<h4 class="interrupted__title">{{ t(copy.title) }}</h4>
-				<span v-if="until !== null" class="interrupted__until">{{ t(copy.until, { date: until }) }}</span>
+				<h4 class="interrupted__title">{{ title }}</h4>
+				<span v-if="until !== null && rows.length === 0" class="interrupted__until">{{ t(copy.until, { date: until }) }}</span>
 			</div>
-			<div v-if="controllable.length > 0" class="interrupted__all">
+			<div v-if="controllable.length + rows.length > 0" class="interrupted__all">
 				<button
-					v-if="resumable.length > 0"
+					v-if="resumeCount > 0"
 					type="button"
 					class="files-btn files-btn--primary"
 					data-interrupted-resume-all
@@ -35,11 +36,11 @@
 				</button>
 				<button type="button" class="files-btn" data-interrupted-not-now @click="transfers.notNow()">{{ t(copy.notNow) }}</button>
 				<button
-					v-if="discardable.length > 0"
+					v-if="discardable.length + rows.length > 0"
 					type="button"
 					class="files-btn"
 					data-interrupted-discard-all
-					@click="transfers.discardUploads(discardable.map((upload) => upload.id))"
+					@click="discardAll"
 				>
 					{{ t(copy.discardAll) }}
 				</button>
@@ -53,7 +54,11 @@
 						</span>
 						<span class="interrupted__dest" :title="upload.dir">→ {{ hostLabel(upload.hostId) }} › {{ upload.dir }}</span>
 					</div>
-					<p class="interrupted__placed">{{ placedText(upload.totals, language) }}</p>
+					<p class="interrupted__placed">
+						{{ placedText(upload.totals, language) }}
+						<!-- Each its own date, once downloads have theirs. -->
+						<template v-if="rows.length > 0 && uploadUntil(upload) !== null">· {{ t(copy.until, { date: uploadUntil(upload)! }) }}</template>
+					</p>
 					<p
 						v-if="noteOf(upload) !== null"
 						class="interrupted__note"
@@ -123,6 +128,35 @@
 						</button>
 					</div>
 				</li>
+				<li v-for="row in rows" :key="row.id" class="interrupted__row" data-interrupted-row data-interrupted-download :data-transfer-id="row.id" :data-transfer-channel="row.channelId">
+					<div class="interrupted__line">
+						<FilesIcon name="download" />
+						<span class="interrupted__name" :title="row.label">{{ row.label }}</span>
+						<span class="interrupted__dest" :title="row.download.folder">
+							→ {{ t(list.thisComputer) }} › {{ folderName(row.download.folder) }}
+						</span>
+					</div>
+					<p class="interrupted__placed">
+						{{ downloadSavedText(row, language) }}
+						<template v-if="downloadUntil(row) !== null">· {{ t(list.keptUntil, { date: downloadUntil(row)! }) }}</template>
+					</p>
+					<p class="interrupted__note interrupted__note--warn" data-interrupted-note>
+						{{ interruptionText(row.download, language) }}
+					</p>
+					<div class="interrupted__actions">
+						<button type="button" class="files-btn" data-interrupted-resume @click="downloads.resume(row.id)">
+							{{ t(resumeLabel(row)) }}
+						</button>
+						<button
+							type="button"
+							class="files-btn"
+							data-interrupted-discard
+							@click="downloads.order(row.id, { order: 'discard' })"
+						>
+							{{ t(copy.discard) }}
+						</button>
+					</div>
+				</li>
 			</ul>
 		</template>
 	</section>
@@ -132,11 +166,21 @@
 import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
 import { dialogActions } from "../../i18n/dialog-messages.js";
+import { downloadListMessages as list } from "../../i18n/download-list-messages.js";
 import { interruptedUploadMessages as copy } from "../../i18n/interrupted-upload-messages.js";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
+import {
+	downloadKeptUntil,
+	type DownloadRow,
+	downloadSavedText,
+	folderName,
+	interruptionText,
+	mainButton,
+} from "../../utils/downloads-view.js";
 import {
 	changedText,
 	dayText,
@@ -149,6 +193,7 @@ import {
 	type UploadView,
 } from "../../utils/transfers-view.js";
 import HostBadge from "../HostBadge.vue";
+import FilesIcon from "./FilesIcon.vue";
 
 const props = defineProps<{
 	/** Resume and Discard: not for a reader of the upload's terminal. */
@@ -159,21 +204,58 @@ const props = defineProps<{
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
+const downloads = useDownloadsStore();
 const language = useDisplayLanguageStore();
 const hostsStore = useHostsStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 
 const uploads = computed(() => transfers.interrupted);
+const rows = computed(() => downloads.interrupted);
+const title = computed(() =>
+	t(
+		rows.value.length === 0
+			? copy.title
+			: uploads.value.length === 0
+				? list.interruptedDownloads
+				: list.interruptedTransfers,
+	),
+);
 const untilDate = computed(() => keptUntil(uploads.value.map((upload) => upload.updatedAt)));
+/** The first of them all to go. */
+const firstUntil = computed(() =>
+	[untilDate.value, ...rows.value.map(untilOf)].reduce(
+		(first, date) => (first === null || (date !== null && date < first) ? date : first),
+		null,
+	),
+);
 const until = computed(() => (untilDate.value === null ? null : dayText(untilDate.value, language.formatLocale)));
-const foldedLine = computed(() => foldedText(uploads.value.length, untilDate.value, language));
+const foldedLine = computed(() => foldedText(uploads.value.length, rows.value.length, firstUntil.value, language));
 
 const controllable = computed(() => uploads.value.filter((upload) => props.mayControl(upload)));
 const resumable = computed(() =>
 	controllable.value.filter((upload) => canResume(upload) && upload.kept === "kept"),
 );
 const discardable = computed(() => controllable.value.filter(canDiscard));
+const resumeCount = computed(() => resumable.value.length + rows.value.length);
+
+function untilOf(row: DownloadRow): Date | null {
+	return downloadKeptUntil(row.download, downloads.keepDays);
+}
+
+function downloadUntil(row: DownloadRow): string | null {
+	const date = untilOf(row);
+	return date === null ? null : dayText(date, language.formatLocale);
+}
+
+function uploadUntil(upload: UploadView): string | null {
+	const date = keptUntil([upload.updatedAt]);
+	return date === null ? null : dayText(date, language.formatLocale);
+}
+
+function resumeLabel(row: DownloadRow): LocalizedMessage {
+	return list[mainButton(row.download, downloads.hostConnected(row.hostId)) ?? "resume"];
+}
 
 function hostOf(hostId: string): Host | undefined {
 	return hostsStore.hosts.find((host) => host.id === hostId);
@@ -223,6 +305,12 @@ function warns(upload: UploadView): boolean {
 /** Resume all: inside the click, every upload asks its files' access at once. */
 function resumeAll(): void {
 	transfers.resumeUploads(resumable.value.map((upload) => upload.id));
+	for (const row of rows.value) void downloads.resume(row.id);
+}
+
+function discardAll(): void {
+	transfers.discardUploads(discardable.value.map((upload) => upload.id));
+	for (const row of rows.value) void downloads.order(row.id, { order: "discard" });
 }
 </script>
 

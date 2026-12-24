@@ -253,6 +253,9 @@ export const useConfigStore = defineStore("config", () => {
 		loaded.value = true;
 	}
 
+	let uiConfigAsked = 0;
+	let uiConfigTaken = 0;
+
 	/**
 	 * Load UI behaviour config from the hub (requires auth).
 	 * Controls how the client reacts to dead channels, etc.
@@ -261,12 +264,17 @@ export const useConfigStore = defineStore("config", () => {
 		const authStore = useAuthStore();
 		// Not paired yet: there is nothing to authenticate with, and a request would be refused.
 		if (authStore.token === null) return;
+		const mine = ++uiConfigAsked;
 		try {
 			const resp = await hubFetch(`${hubBaseUrl()}/api/config/ui`, {
 				headers: { Authorization: `Bearer ${authStore.token}` },
 			});
 			if (resp.ok) {
 				const settings: UiConfig = await resp.json();
+				// The desktop deletes old unfinished downloads by it (#840): an older answer that comes
+				// late does not take the place of a newer one.
+				if (mine < uiConfigTaken) return;
+				uiConfigTaken = mine;
 				uiConfig.value = settings;
 				uiConfigLoaded.value = true;
 			}

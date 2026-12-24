@@ -3,9 +3,9 @@
 		<!-- Scope override banner (host/channel only) -->
 		<div v-if="hasWallpaperOverride && scope !== 'global'" class="scope-override-banner">
 			<span>{{ t('overrides') }}</span>
-			<button class="scope-override-reset" type="button" @click="resetWallpaperOverride">
+			<AppButton kind="quiet" size="small" class="scope-override-reset" @click="resetWallpaperOverride">
 				{{ t('reset') }}
-			</button>
+			</AppButton>
 		</div>
 
 		<!-- Wallpaper picker section -->
@@ -18,6 +18,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'backgroundMode')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'backgroundMode')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'backgroundMode')"
 			>
 				<SettingControl
@@ -38,7 +39,7 @@
 			>
 				<!-- Drag overlay -->
 				<div v-if="isDragging" class="wallpaper-drop-overlay">
-					<div class="wallpaper-drop-hint">{{ t('drop') }}</div>
+					{{ t('drop') }}
 				</div>
 
 				<!-- Empty state: the grid is also the drop zone, so it keeps a target to drop on -->
@@ -54,9 +55,9 @@
 				>
 					<button
 						class="wallpaper-thumb"
-						:class="{ active: currentWallpaper === wp }"
+						:class="{ active: shownWallpaper === wp }"
 						type="button"
-						:aria-pressed="currentWallpaper === wp"
+						:aria-pressed="shownWallpaper === wp"
 						@click="selectWallpaper(wp)"
 						>
 						<img
@@ -65,15 +66,17 @@
 							loading="lazy"
 						/>
 					</button>
-					<button
-						class="wallpaper-delete"
-						type="button"
+					<!-- On a ground of its own, whatever the picture under it. -->
+					<AppButton
+						size="small"
+						icon
+						class="wallpaper-delete surface-float"
 						:title="t('delete')"
-						:aria-label="t('deleteByName', { name: wp })"
+						:label="t('deleteByName', { name: wp })"
 						@click="deleteWallpaper(wp)"
 					>
-						&times;
-					</button>
+						<AppIcon name="close" />
+					</AppButton>
 				</div>
 			</div>
 
@@ -85,12 +88,14 @@
 				style="display: none"
 				@change="handleUpload"
 			/>
-			<button class="wallpaper-upload-btn" type="button" @click="triggerUpload">
+			<AppButton class="wallpaper-upload-btn" @click="triggerUpload">
 				{{ t('upload') }}
-			</button>
+			</AppButton>
 			<div v-if="uploadError" class="wallpaper-upload-error">
-				{{ uploadErrorText }}
-				<button type="button" :aria-label="t('dismissError')" @click="uploadError = ''">&times;</button>
+				<span class="text-error">{{ uploadErrorText }}</span>
+				<AppButton kind="quiet" size="small" icon :label="t('dismissError')" @click="uploadError = ''">
+					<AppIcon name="close" />
+				</AppButton>
 			</div>
 		</section>
 
@@ -105,6 +110,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'windowEffect')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'windowEffect')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'windowEffect')"
 			>
 				<SettingControl
@@ -121,6 +127,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'wallpaperBlur')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'wallpaperBlur')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'wallpaperBlur')"
 			>
 				<SettingControl
@@ -140,6 +147,7 @@
 				:scope="scope"
 				:is-overridden="settingsStore.isOverridden(scope, 'terminal', 'wallpaperDim')"
 				:inherited-from="settingsStore.inheritedFrom(scope, 'terminal', 'wallpaperDim')"
+				v-bind="hostName !== undefined ? { hostName } : {}"
 				@reset="settingsStore.resetSetting(scope, 'terminal', 'wallpaperDim')"
 			>
 				<SettingControl
@@ -174,6 +182,8 @@ import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useSettingsStore } from "../../../stores/settings.js";
 import type { Scope } from "../../../stores/settings.js";
+import AppButton from "../../AppButton.vue";
+import AppIcon from "../../AppIcon.vue";
 import SettingRow from "../SettingRow.vue";
 import SettingControl from "../SettingControl.vue";
 import {
@@ -191,6 +201,7 @@ import {
 
 const props = defineProps<{
 	scope: Scope;
+	hostName?: string;
 }>();
 
 const settingsStore = useSettingsStore();
@@ -321,7 +332,7 @@ const dimDescription = computed(() =>
 );
 
 const currentBackgroundMode = computed<BackgroundMode>(() => {
-	const value = settingsStore.getValue(props.scope, "terminal", "backgroundMode");
+	const value = settingsStore.getEffective(props.scope, "terminal", "backgroundMode");
 	return normalizeSettingsBackgroundMode(value);
 });
 
@@ -329,16 +340,19 @@ const currentWallpaper = computed(() => {
 	return (settingsStore.getValue(props.scope, "terminal", "wallpaper") as string) ?? "";
 });
 
+/** The one marked in the grid: with none of its own, the scope shows the one it inherits. */
+const shownWallpaper = computed(() => settingsStore.getEffective(props.scope, "terminal", "wallpaper") ?? "");
+
 const currentBlur = computed(() => {
-	return (settingsStore.getValue(props.scope, "terminal", "wallpaperBlur") as number) ?? 0;
+	return (settingsStore.getEffective(props.scope, "terminal", "wallpaperBlur") as number) ?? 0;
 });
 
 const currentDim = computed(() => {
-	return (settingsStore.getValue(props.scope, "terminal", "wallpaperDim") as number) ?? 0;
+	return (settingsStore.getEffective(props.scope, "terminal", "wallpaperDim") as number) ?? 0;
 });
 
 const currentWindowEffect = computed<WindowEffect>(() => {
-	const value = settingsStore.getValue(props.scope, "terminal", "windowEffect");
+	const value = settingsStore.getEffective(props.scope, "terminal", "windowEffect");
 	return normalizeSettingsWindowEffect(value);
 });
 
@@ -463,67 +477,39 @@ onMounted(loadWallpapers);
 </script>
 
 <style scoped>
-.settings-category {
-	padding: 0 16px 24px;
-}
-
 .scope-override-banner {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	padding: 8px 12px;
-	margin-bottom: 12px;
-	border: 1px solid var(--nt-accent);
-	border-radius: 6px;
-	background: rgba(var(--nt-accent-rgb, 100, 100, 255), 0.1);
-	font-size: 13px;
-}
-
-.scope-override-reset {
-	padding: 4px 10px;
-	background: transparent;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-text);
-	cursor: pointer;
-	font-size: 12px;
-	white-space: nowrap;
-}
-
-.scope-override-reset:hover {
-	background: var(--nt-hover);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent);
+	gap: 8px 12px;
+	margin: 4px 0 14px;
+	padding: 8px 8px 8px 12px;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
 }
 
 .settings-section {
-	margin-top: 24px;
-	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
-}
-
-.settings-section:first-child {
-	margin-top: 0;
-	padding-top: 0;
-	border-top: none;
+	margin-top: 28px;
 }
 
 .section-title {
-	margin: 0 0 12px;
-	font-size: 13px;
+	margin: 0 0 4px;
+	color: var(--s-text);
+	font-size: 14px;
 	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	color: var(--nt-text-muted);
+}
+
+.settings-section:first-child {
+	margin-top: 8px;
 }
 
 .wallpaper-grid {
 	position: relative;
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-	gap: 8px;
-	margin-bottom: 12px;
+	gap: 10px;
+	margin: 8px 0 12px;
 	/* Keeps a drop target when there is nothing in the grid yet. */
 	min-height: 72px;
 }
@@ -534,29 +520,28 @@ onMounted(loadWallpapers);
 	align-items: center;
 	justify-content: center;
 	padding: 12px;
-	border: 1px dashed var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-text-secondary);
+	border: 1px dashed var(--s-edge);
+	border-radius: 8px;
+	color: var(--s-soft);
 	font-size: 12px;
+	text-align: center;
 }
 
 .wallpaper-drop-overlay {
 	position: absolute;
 	inset: 0;
-	background: rgba(var(--nt-accent-rgb, 99, 102, 241), 0.12);
-	border: 2px dashed var(--nt-accent);
-	border-radius: 8px;
+	z-index: 10;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	z-index: 10;
-	pointer-events: none;
-}
-
-.wallpaper-drop-hint {
+	border: 2px dashed var(--s-mark);
+	border-radius: 8px;
+	background: var(--s-ground);
+	color: var(--s-text);
 	font-size: 14px;
 	font-weight: 600;
-	color: var(--nt-accent);
+	text-align: center;
+	pointer-events: none;
 }
 
 .wallpaper-thumb-wrapper {
@@ -564,27 +549,37 @@ onMounted(loadWallpapers);
 }
 
 .wallpaper-thumb {
-	width: 100%;
-	aspect-ratio: 16 / 9;
-	border: 2px solid var(--nt-border);
-	border-radius: 6px;
-	overflow: hidden;
-	cursor: pointer;
-	background: var(--nt-bg);
-	padding: 0;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	transition: border-color 0.15s;
+	box-sizing: border-box;
+	width: 100%;
+	aspect-ratio: 16 / 9;
+	padding: 0;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
+	overflow: hidden;
+	background: transparent;
+	color: var(--s-soft);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
 }
 
 .wallpaper-thumb:hover {
-	border-color: var(--nt-text-muted);
+	border-color: var(--s-edge);
 }
 
 .wallpaper-thumb.active {
-	border-color: var(--nt-accent);
-	box-shadow: 0 0 0 1px var(--nt-accent);
+	border-color: var(--s-mark);
+	box-shadow: 0 0 0 1px var(--s-mark);
+}
+
+/* Forced colours paint every border alike and drop the shadow. */
+@media (forced-colors: active) {
+	.wallpaper-thumb.active {
+		outline: 2px solid Highlight;
+	}
 }
 
 .wallpaper-thumb img {
@@ -593,25 +588,21 @@ onMounted(loadWallpapers);
 	object-fit: cover;
 }
 
-.wallpaper-delete {
+.wallpaper-delete.app-button {
 	position: absolute;
 	top: 4px;
 	right: 4px;
-	width: 20px;
-	height: 20px;
-	padding: 0;
-	background: rgba(0, 0, 0, 0.7);
-	color: #fff;
-	border: none;
-	border-radius: 50%;
-	cursor: pointer;
-	font-size: 14px;
-	line-height: 1;
-	display: flex;
-	align-items: center;
-	justify-content: center;
+	background: linear-gradient(var(--s-hover), var(--s-hover)) var(--s-ground);
 	opacity: 0;
 	transition: opacity 0.15s;
+}
+
+.wallpaper-delete.app-button:hover {
+	background: linear-gradient(var(--s-selected), var(--s-selected)) var(--s-ground);
+}
+
+.wallpaper-delete.app-button:active {
+	background: linear-gradient(var(--s-pressed), var(--s-pressed)) var(--s-ground);
 }
 
 /* Shown with the thumbnail under the mouse, and whenever the keyboard is on it or on the button (#637). */
@@ -620,41 +611,13 @@ onMounted(loadWallpapers);
 	opacity: 1;
 }
 
-.wallpaper-upload-btn {
-	padding: 6px 14px;
-	background: transparent;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-text);
-	cursor: pointer;
-	font-size: 13px;
-}
-
-.wallpaper-upload-btn:hover {
-	background: var(--nt-hover);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent);
-}
-
 .wallpaper-upload-error {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
+	justify-content: space-between;
 	gap: 8px;
 	margin-top: 8px;
-	padding: 6px 10px;
-	background: rgba(var(--nt-danger-rgb, 255, 80, 80), 0.1);
-	border: 1px solid rgba(var(--nt-danger-rgb, 255, 80, 80), 0.3);
-	border-radius: 4px;
 	font-size: 12px;
-	color: var(--nt-danger);
-}
-
-.wallpaper-upload-error button {
-	background: none;
-	border: none;
-	color: inherit;
-	cursor: pointer;
-	padding: 0 2px;
-	font-size: 14px;
+	overflow-wrap: anywhere;
 }
 </style>

@@ -1,157 +1,142 @@
 <template>
 	<Teleport to="body">
-		<!-- biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions lint/a11y/noNoninteractiveElementInteractions: the backdrop, not a control; Esc closes the dialog (#637) -->
-		<div v-if="show" class="dialog-overlay" @click.self="emit('close')">
-			<!-- biome-ignore lint/a11y/noNoninteractiveElementInteractions: the dialog's own keys, Esc and Tab kept inside it (#637) -->
-			<div
-				ref="dialogEl"
-				class="agent-import-dialog"
-				role="dialog"
-				aria-modal="true"
-				:aria-label="text(copy.dialog)"
-				@keydown="onDialogKeydown"
-			>
-				<div class="dialog-header">
-					<span class="dialog-title">{{ text(copy.title) }}</span>
-					<button
-						class="dialog-close"
-						type="button"
-						:title="text(copy.close)"
-						:aria-label="text(copy.closeImport)"
-						@click="emit('close')"
-					>
-						&#10005;
-					</button>
+		<DialogFrame
+			v-if="show"
+			ref="frame"
+			class="agent-import-dialog"
+			role="dialog"
+			aria-modal="true"
+			:title="text(copy.title)"
+			:layer="10000"
+			:width="620"
+			:close-label="text(copy.closeImport)"
+			@close="emit('close')"
+			@backdrop="emit('close')"
+			@keydown="onDialogKeydown"
+		>
+			<div class="import-form">
+				<p v-if="importableTargets.length === 0" class="modal-empty">
+					{{ text(copy.noTargets) }}
+				</p>
+
+				<div class="selector-grid">
+					<label class="field-label">
+						<span>{{ text(copy.os) }}</span>
+						<select v-model="selectedOs" class="app-field" :disabled="importableTargets.length === 0">
+							<option v-for="os in osOptions" :key="os" :value="os">
+								{{ formatOs(os) }}
+							</option>
+						</select>
+					</label>
+					<label class="field-label">
+						<span>{{ text(copy.arch) }}</span>
+						<select v-model="selectedArch" class="app-field" :disabled="archOptions.length === 0">
+							<option v-for="arch in archOptions" :key="arch" :value="arch">
+								{{ arch }}
+							</option>
+						</select>
+					</label>
+					<label class="field-label">
+						<span>{{ text(copy.version) }}</span>
+						<select v-model="selectedVersion" class="app-field" :disabled="versionOptions.length === 0">
+							<option v-for="version in versionOptions" :key="version" :value="version">
+								{{ version }}
+							</option>
+						</select>
+					</label>
 				</div>
 
-				<div class="dialog-body">
-					<div v-if="importableTargets.length === 0" class="modal-empty">
-						{{ text(copy.noTargets) }}
+				<div class="drop-grid">
+					<!-- A drop zone is also the button that chooses the file (#637): Enter or
+					     Space opens the file chooser a click opens. -->
+					<div
+						class="drop-zone"
+						:class="{ 'drop-zone--dragging': isBinaryDragging }"
+						role="button"
+						tabindex="0"
+						@click="binaryInput?.click()"
+						@keydown.enter.prevent="binaryInput?.click()"
+						@keydown.space.prevent="binaryInput?.click()"
+						@dragenter="onBinaryDragEnter"
+						@dragover="onBinaryDragOver"
+						@dragleave="onBinaryDragLeave"
+						@drop="onBinaryDrop"
+					>
+						<span class="drop-title">{{ text(copy.binary) }}</span>
+						<span class="drop-filename">{{ binary?.name ?? text(copy.chooseBinary) }}</span>
+						<input
+							ref="binaryInput"
+							type="file"
+							class="hidden-input"
+							@change="onBinaryInputChange"
+						/>
 					</div>
-
-					<div class="selector-grid">
-						<label class="field-label">
-							<span>{{ text(copy.os) }}</span>
-							<select v-model="selectedOs" :disabled="importableTargets.length === 0">
-								<option v-for="os in osOptions" :key="os" :value="os">
-									{{ formatOs(os) }}
-								</option>
-							</select>
-						</label>
-						<label class="field-label">
-							<span>{{ text(copy.arch) }}</span>
-							<select v-model="selectedArch" :disabled="archOptions.length === 0">
-								<option v-for="arch in archOptions" :key="arch" :value="arch">
-									{{ arch }}
-								</option>
-							</select>
-						</label>
-						<label class="field-label">
-							<span>{{ text(copy.version) }}</span>
-							<select v-model="selectedVersion" :disabled="versionOptions.length === 0">
-								<option v-for="version in versionOptions" :key="version" :value="version">
-									{{ version }}
-								</option>
-							</select>
-						</label>
-					</div>
-
-					<div class="drop-grid">
-						<!-- A drop zone is also the button that chooses the file (#637): Enter or
-						     Space opens the file chooser a click opens. -->
-						<div
-							class="drop-zone"
-							:class="{ 'drop-zone--dragging': isBinaryDragging }"
-							role="button"
-							tabindex="0"
-							@click="binaryInput?.click()"
-							@keydown.enter.prevent="binaryInput?.click()"
-							@keydown.space.prevent="binaryInput?.click()"
-							@dragenter="onBinaryDragEnter"
-							@dragover="onBinaryDragOver"
-							@dragleave="onBinaryDragLeave"
-							@drop="onBinaryDrop"
-						>
-							<span class="drop-title">{{ text(copy.binary) }}</span>
-							<span class="drop-filename">{{ binary?.name ?? text(copy.chooseBinary) }}</span>
-							<input
-								ref="binaryInput"
-								type="file"
-								class="hidden-input"
-								@change="onBinaryInputChange"
-							/>
-						</div>
-
-						<div
-							class="drop-zone"
-							:class="{ 'drop-zone--dragging': isManifestDragging }"
-							role="button"
-							tabindex="0"
-							@click="manifestInput?.click()"
-							@keydown.enter.prevent="manifestInput?.click()"
-							@keydown.space.prevent="manifestInput?.click()"
-							@dragenter="onManifestDragEnter"
-							@dragover="onManifestDragOver"
-							@dragleave="onManifestDragLeave"
-							@drop="onManifestDrop"
-						>
-							<span class="drop-title">{{ text(copy.manifest) }}</span>
-							<span class="drop-filename">
-								{{ manifest?.name ?? text(copy.chooseManifest, { filename: manifestNameHint }) }}
-							</span>
-							<input
-								ref="manifestInput"
-								type="file"
-								accept=".txt"
-								class="hidden-input"
-								@change="onManifestInputChange"
-							/>
-						</div>
-					</div>
-
-					<div v-if="nativePickerAvailable" class="native-picker-row">
-						<button
-						class="modal-button"
-							type="button"
-							:disabled="pickingNativeFiles"
-							@click="pickNativeFiles"
-						>
-							{{ text(pickingNativeFiles ? copy.opening : copy.openPicker) }}
-						</button>
-					</div>
-
-					<label class="attestation">
-						<input v-model="attested" type="checkbox" />
-						<span>{{ text(copy.attestation) }}</span>
-					</label>
 
 					<div
-						v-if="importResult"
-						class="import-result"
-						:class="importResult.verified ? 'import-result--success' : 'import-result--error'"
+						class="drop-zone"
+						:class="{ 'drop-zone--dragging': isManifestDragging }"
+						role="button"
+						tabindex="0"
+						@click="manifestInput?.click()"
+						@keydown.enter.prevent="manifestInput?.click()"
+						@keydown.space.prevent="manifestInput?.click()"
+						@dragenter="onManifestDragEnter"
+						@dragover="onManifestDragOver"
+						@dragleave="onManifestDragLeave"
+						@drop="onManifestDrop"
 					>
-						<strong>{{ importStatus(importResult) }}</strong>
-						<span>
-							{{
-								importResult.message ??
+						<span class="drop-title">{{ text(copy.manifest) }}</span>
+						<span class="drop-filename">
+							{{ manifest?.name ?? text(copy.chooseManifest, { filename: manifestNameHint }) }}
+						</span>
+						<input
+							ref="manifestInput"
+							type="file"
+							accept=".txt"
+							class="hidden-input"
+							@change="onManifestInputChange"
+						/>
+					</div>
+				</div>
+
+				<AppButton
+					v-if="nativePickerAvailable"
+					class="native-picker"
+					:disabled="pickingNativeFiles"
+					@click="pickNativeFiles"
+				>
+					{{ text(pickingNativeFiles ? copy.opening : copy.openPicker) }}
+				</AppButton>
+
+				<label class="attestation app-check">
+					<input v-model="attested" type="checkbox" />
+					<span>{{ text(copy.attestation) }}</span>
+				</label>
+
+				<div
+					v-if="importResult"
+					class="import-result"
+					:class="importResult.verified ? 'text-success' : 'text-error'"
+				>
+					<strong>{{ importStatus(importResult) }}</strong>
+					<span>
+						{{
+							importResult.message ??
 								(importResult.verified
 									? text(copy.imported, { version: importResult.version ?? selectedVersion })
 									: text(copy.hubRejected))
-							}}
-						</span>
-					</div>
-				</div>
-
-				<div class="dialog-footer dialog-button-row">
-					<button class="btn btn-secondary" type="button" @click="emit('close')">
-						{{ text(copy.close) }}
-					</button>
-					<button class="btn btn-primary" type="button" :disabled="submitDisabled" @click="submit">
-						{{ text(submitting ? copy.importing : copy.import) }}
-					</button>
+						}}
+					</span>
 				</div>
 			</div>
-		</div>
+
+			<template #buttons>
+				<AppButton size="large" @click="emit('close')">{{ text(copy.close) }}</AppButton>
+				<AppButton size="large" kind="main" :disabled="submitDisabled" @click="submit">
+					{{ text(submitting ? copy.importing : copy.import) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -166,6 +151,8 @@ import { type AgentImportResult, useAgentManagerStore } from "../../stores/agent
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { pickDesktopAgentImportFiles } from "../../utils/desktop-agent-picker.js";
 import { isTauriRuntime } from "../../utils/hub-url.js";
+import AppButton from "../AppButton.vue";
+import DialogFrame from "../DialogFrame.vue";
 
 const props = defineProps<{
 	show: boolean;
@@ -177,10 +164,10 @@ const emit = defineEmits<{
 
 // A modal dialog (#637): the keyboard goes into it on open and back on close; Esc closes it, and
 // Tab stays inside. It is teleported out of Settings, whose keys never reach it.
-const dialogEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
 const { onKeydown: onDialogKeydown } = useModalFocus({
 	open: () => props.show,
-	root: dialogEl,
+	root: computed(() => frame.value?.card ?? null),
 	close: () => emit("close"),
 });
 
@@ -291,6 +278,11 @@ watch(
 		selectFirstAvailableTarget();
 	},
 );
+
+// The confirmation is about the files chosen when it was ticked.
+watch([binary, manifest], () => {
+	attested.value = false;
+});
 
 watch(importableTargets, () => {
 	if (props.show) selectFirstAvailableTarget();
@@ -420,98 +412,15 @@ function formatOs(os: HostOs): string {
 </script>
 
 <style scoped>
-/* The keyboard's place on every control of the dialog (#637): teleported out of Settings, it
-   does not have the panel's ring. */
-.agent-import-dialog :deep(:focus-visible) {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
-}
-
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.agent-import-dialog {
-	position: relative;
-	background: var(--nt-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 0;
-	width: min(620px, calc(100vw - 32px));
-	box-shadow: var(--nt-shadow);
-	display: flex;
-	flex-direction: column;
-	max-height: calc(100vh - 48px);
-}
-
-.dialog-header,
-.dialog-footer {
-	padding: 16px 20px;
-	flex-shrink: 0;
-}
-
-.dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	border-bottom: 1px solid var(--nt-border);
-}
-
-.dialog-footer {
-	border-top: 1px solid var(--nt-border);
-}
-
-.dialog-title {
-	font-size: 15px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.dialog-close {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	color: var(--nt-fg-muted);
-	cursor: pointer;
-	transition:
-		color 0.15s ease,
-		border-color 0.15s ease;
-}
-
-.dialog-close:hover {
-	color: var(--nt-fg);
-	border-color: var(--nt-border);
-	background: var(--nt-hover);
-}
-
-.dialog-body {
-	padding: 16px 20px;
-	overflow-y: auto;
+.import-form {
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
 }
 
 .modal-empty {
-	padding: 9px 11px;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-text-secondary);
-	font-size: 12px;
-	background: var(--nt-bg-surface);
+	margin: 0;
+	color: var(--s-soft);
 }
 
 .selector-grid {
@@ -524,21 +433,8 @@ function formatOs(os: HostOs): string {
 	display: flex;
 	flex-direction: column;
 	gap: 5px;
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--nt-text-secondary);
-}
-
-.field-label select {
-	width: 100%;
-	min-width: 0;
-	padding: 6px 8px;
-	border-radius: 6px;
-	border: 1px solid var(--nt-border);
-	background: var(--nt-bg-surface);
-	color: var(--nt-fg);
-	font-family: inherit;
 	font-size: 12px;
+	color: var(--s-soft);
 }
 
 .drop-grid {
@@ -548,39 +444,48 @@ function formatOs(os: HostOs): string {
 }
 
 .drop-zone {
-	min-height: 104px;
-	border: 1px dashed var(--nt-border);
-	border-radius: 8px;
-	background: var(--nt-bg-surface);
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
 	gap: 8px;
+	box-sizing: border-box;
+	min-height: 104px;
 	padding: 12px;
-	cursor: pointer;
+	border: 1px dashed var(--s-edge);
+	border-radius: 8px;
 	text-align: center;
-	transition:
-		border-color 0.15s ease,
-		background 0.15s ease;
+	cursor: pointer;
 }
 
-.drop-zone:hover,
+.drop-zone:hover {
+	background: var(--s-hover);
+}
+
 .drop-zone--dragging {
-	border-color: var(--nt-accent);
-	background: rgba(var(--nt-accent-rgb, 97, 175, 239), 0.12);
+	border-color: var(--s-mark);
+	background: var(--s-selected);
+}
+
+.drop-zone--dragging:hover,
+.drop-zone:active {
+	background: var(--s-pressed);
+}
+
+.drop-zone:focus-visible {
+	outline: 2px solid var(--s-mark);
+	outline-offset: 1px;
 }
 
 .drop-title {
 	font-size: 12px;
-	font-weight: 700;
-	color: var(--nt-fg);
+	font-weight: 600;
 }
 
 .drop-filename {
 	max-width: 100%;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	overflow-wrap: anywhere;
 }
 
@@ -588,27 +493,19 @@ function formatOs(os: HostOs): string {
 	display: none;
 }
 
-.native-picker-row {
-	display: flex;
-	justify-content: flex-start;
+.native-picker {
+	align-self: flex-start;
+	height: auto;
+	min-height: 30px;
+	max-width: 100%;
+	padding-block: 5px;
+	line-height: 1.3;
+	white-space: normal;
 }
 
 .attestation {
-	display: flex;
 	align-items: flex-start;
-	gap: 8px;
-	font-size: 12px;
 	line-height: 1.45;
-	color: var(--nt-fg);
-	padding: 10px;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	background: rgba(var(--nt-fg-rgb, 171, 178, 191), 0.04);
-}
-
-.attestation input {
-	margin-top: 2px;
-	flex-shrink: 0;
 }
 
 .import-result {
@@ -616,38 +513,10 @@ function formatOs(os: HostOs): string {
 	flex-direction: column;
 	gap: 3px;
 	padding: 9px 11px;
-	border-radius: 6px;
+	border: 1px solid currentColor;
+	border-radius: 8px;
 	font-size: 12px;
 	line-height: 1.4;
-}
-
-.import-result--success {
-	border: 1px solid var(--nt-green, #98c379);
-	color: var(--nt-green, #98c379);
-	background: rgba(152, 195, 121, 0.12);
-}
-
-.import-result--error {
-	border: 1px solid var(--nt-red, #e06c75);
-	color: var(--nt-red, #e06c75);
-	background: rgba(224, 108, 117, 0.12);
-}
-
-.modal-button {
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	background: rgba(var(--nt-fg-rgb, 171, 178, 191), 0.06);
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.modal-button:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
 }
 
 @media (max-width: 620px) {

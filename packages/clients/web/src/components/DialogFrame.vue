@@ -54,7 +54,8 @@ import AppIcon from "./AppIcon.vue";
  * one, its content, which scrolls, and its row of buttons. The card never leaves the window.
  *
  * It draws only. The dialog keeps its `role`, its `aria-modal` and its keys, which it writes on
- * this component and which go on the card, and its keyboard: `useModalFocus` on `card`.
+ * this component and which go on the card, and its keyboard: `useModalFocus` on `card`. `content` is
+ * what scrolls, for a dialog that shows another content in it.
  *
  * - `layer`: the backdrop's z-index; `useModalFocus` with `raiseOnOpen` puts it higher.
  * - `closeLabel`: the cross's name, for a dialog that has one.
@@ -71,7 +72,8 @@ const emit = defineEmits<{ close: []; backdrop: [] }>();
 
 const titleId = `dialog-title-${useId()}`;
 const card = ref<HTMLElement | null>(null);
-defineExpose({ card });
+const content = ref<HTMLElement | null>(null);
+defineExpose({ card, content });
 
 // Text selected from the card outwards ends its press on the backdrop, which then gets the click.
 let pressedInCard = false;
@@ -83,7 +85,6 @@ function onBackdropClick(): void {
 }
 
 // A content that scrolls with no control in it takes the keyboard itself, or it could not scroll.
-const content = ref<HTMLElement | null>(null);
 const scrollsAlone = ref(false);
 function measure(): void {
 	const el = content.value;

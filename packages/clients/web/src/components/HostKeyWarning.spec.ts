@@ -99,6 +99,34 @@ describe("the host key question", () => {
 		expect(document.querySelector(".hkw-known")).toBeNull();
 	});
 
+	it("marks a value as copied for its own question only", async () => {
+		const writeText = vi.fn(async () => {});
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
+		try {
+			await ask(true, KNOWN);
+			const value = () => document.querySelector<HTMLButtonElement>(".hkw-card .app-button[title]");
+			value()?.click();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(writeText.mock.calls).toEqual([["SHA256:new"]]);
+			expect(value()?.title).toBe("Copied!");
+			const store = useHostVerifyStore();
+			store.reject("prompt-1");
+			store.handleHostVerify(
+				"host-1",
+				"other.example",
+				"SHA256:other",
+				"SHA256",
+				"",
+				"prompt-2",
+				true,
+			);
+			await nextTick();
+			expect(value()?.title).toBe("Click to copy");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("saves the setting when the box is ticked, and again when it is cleared", async () => {
 		vi.mocked(hubFetch).mockImplementation(async () => new Response("{}", { status: 200 }));
 		await ask(true, KNOWN);

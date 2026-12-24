@@ -788,6 +788,73 @@ describe("Settings › Logs: the download of a machine's logs", () => {
 		expect([...left].sort()).toEqual(["download-ended", "download-progress"]);
 	});
 
+	it("keeps the progress and its action when the display language changes", async () => {
+		mocks.tauri = true;
+		await mountHosts();
+		await press("h1", ticket());
+		const { request } = mocks.invoke.mock.calls[1]?.[1] ?? {};
+		const mine = { download_id: request.download_id, item_id: "1" };
+		events.get("download-progress")?.({ payload: { ...mine, written: 1536, total: null } });
+		events.get("download-ended")?.({ payload: { ...mine, item_id: "2", outcome: "done" } });
+		const shown = () =>
+			useToastStore().messages.map((toast) => [toast.text, toast.action?.label ?? null]);
+		expect(shown()).toEqual([["Downloading mine.zip · 1.5 KB", "Cancel"]]);
+		// The language alone, without the shell that would keep it.
+		mocks.tauri = false;
+		await useDisplayLanguageStore().initialize();
+		await useDisplayLanguageStore().choose("fr");
+		expect(shown()).toEqual([["Téléchargement de mine.zip · 1,5 Ko", "Annuler"]]);
+		events.get("download-ended")?.({
+			payload: { ...mine, outcome: "done", final_name: "mine.zip" },
+		});
+		expect(shown()).toEqual([["mine.zip a été enregistré", "Afficher dans le dossier"]]);
+		mocks.invoke.mockClear();
+		useToastStore().act(useToastStore().messages[0]?.id ?? -1);
+		expect(mocks.invoke.mock.calls).toEqual([
+			["reveal_downloaded", { rootId: "R", relPath: "mine.zip" }],
+		]);
+	});
+
+	it("gives each download its own id, after a reload too", async () => {
+		mocks.tauri = true;
+		const now = vi.spyOn(Date, "now").mockReturnValue(1_732_190_000_000);
+		try {
+			await mountHosts();
+			// Two at the same instant.
+			await press("h1", ticket());
+			await press("h2", ticket());
+			// The page reloaded a moment later: its module, and its count, start again.
+			now.mockReturnValue(1_732_190_000_001);
+			vi.resetModules();
+			mocks.hubFetch.mockImplementationOnce(async () => ticket());
+			await (await import("../../../utils/host-download.js")).downloadMachineLogs("h1");
+			const ids = mocks.invoke.mock.calls
+				.filter(([command]) => command === "download_hub_file_to")
+				.map(([, args]) => args.request.download_id);
+			expect([ids.length, new Set(ids).size]).toEqual([3, 3]);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("starts nothing when its events cannot be heard, or cancelled before they are", async () => {
+		mocks.tauri = true;
+		await mountHosts();
+		mocks.listen.mockRejectedValueOnce(new Error("event API gone"));
+		await press("h1", ticket());
+		expect(words(file("h1"))).toContain("event API gone");
+		let release: () => void = () => {};
+		mocks.listen.mockImplementationOnce(
+			() => new Promise((resolve) => (release = () => resolve(() => {}))),
+		);
+		await press("h2", ticket());
+		useToastStore().act(useToastStore().messages[0]?.id ?? -1);
+		release();
+		await flush();
+		expect(toasts()).toEqual([]);
+		expect(commands()).not.toContain("download_hub_file_to");
+	});
+
 	it.each([...REFUSALS, ["UNAUTHORIZED", "The logs could not be read."]])(
 		"says %s in the toast when it comes after the dialog",
 		async (code, said) => {

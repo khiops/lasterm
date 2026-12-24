@@ -122,6 +122,7 @@ import {
 	type WindowSetup,
 } from "./App.fixture.js";
 import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
+import { useDownloadsStore } from "./stores/downloads.js";
 import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
 import { useProfilesStore } from "./stores/profiles.js";
@@ -131,6 +132,7 @@ import { useToastStore } from "./stores/toast.js";
 import { useTransfersStore } from "./stores/transfers.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
 import { CONFIRMATIONS } from "./utils/confirmations.js";
+import { listedDownload, ShellDownloads } from "./utils/desktop-downloads.fixture.js";
 import { OPEN_FOLDER_TOKEN_KEY } from "./utils/desktop-open-folder.js";
 
 const live = (id: string, hostId = HOST_A): ChannelRow => ({
@@ -265,7 +267,7 @@ describe("closing an ended terminal asks nothing", () => {
 		});
 
 		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
-		await click("Close Pane", pane("P1") ?? document);
+		await click("Close Pane");
 
 		expect(panesShown()).toEqual(["P2"]);
 		await settle();
@@ -325,6 +327,36 @@ describe("closing an ended terminal asks nothing", () => {
 		expect(asking()).toBe(false);
 		expect(tabs().map((tab) => tab.label)).toEqual(["T3"]);
 		await vi.waitFor(() => expect(deleted(hub)).toEqual(["T1"]));
+	});
+
+	// Wrong implementation: tell the uploads alone what left the tabs.
+	it.each(["pane", "tab"])("says that a download goes on when its %s closes", async (closed) => {
+		await mountWindow({
+			channels: [live("T1"), live("T2"), live("T3")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) },
+					{ id: "TAB2", root: term("T3", "P3") },
+				],
+			},
+		});
+		const shell = new ShellDownloads();
+		const stop = useDownloadsStore().follow(shell);
+		onTestFinished(stop);
+		await settle();
+		shell.say([listedDownload("logs", ["under_way"], { terminal: "T1" })]);
+
+		if (closed === "tab") await click("Close T1");
+		else {
+			await focusPane("P1");
+			await press("W", { ctrl: true, shift: true });
+		}
+		await settle();
+
+		expect(useToastStore().messages.map((toast) => toast.text)).toEqual([
+			"1 download continues in Transfers",
+		]);
+		expect(shell.orders).toEqual([]);
 	});
 
 	it("closes a tab over an ended terminal and keeps it listed when the setting keeps them", async () => {
@@ -464,9 +496,7 @@ describe("an empty pane's host, and a new tab", () => {
 
 		await click("Add a host", document.querySelector(".vacant-pane") ?? document);
 
-		expect(document.querySelector(".host-modal .dialog-title")?.textContent?.trim()).toBe(
-			"Add Host",
-		);
+		expect(document.querySelector(".host-modal h2")?.textContent?.trim()).toBe("Add Host");
 	});
 
 	// With the bar showing one host's tabs, the tab in front taking a terminal on another host,
@@ -1438,7 +1468,7 @@ describe("the window's shortcuts", () => {
 		const { hub } = await oneTerminal();
 		focusPane("P1");
 		await press("/", { ctrl: true });
-		const help = document.querySelector<HTMLElement>(".shortcuts-overlay");
+		const help = document.querySelector(".shortcuts-dialog")?.parentElement;
 		if (!help) throw new Error("no Shortcut Help");
 		hub.hear({
 			type: "AUTH_PROMPT",
@@ -1449,7 +1479,7 @@ describe("the window's shortcuts", () => {
 			deliveryEpoch: 0,
 		});
 		await settle();
-		const password = document.querySelector<HTMLElement>(".apd-backdrop");
+		const password = document.querySelector(".apd-card")?.parentElement;
 		if (!password) throw new Error("no SSH password prompt");
 		expect(Number(getComputedStyle(password).zIndex)).toBeGreaterThan(
 			Number(getComputedStyle(help).zIndex),
@@ -1516,7 +1546,7 @@ describe("the window's shortcuts", () => {
 		]);
 		expect(test?.matches(":disabled")).toBe(true);
 		expect(host.contains(document.activeElement)).toBe(true);
-		expect(document.activeElement).toBe(host.querySelector(".dialog-close"));
+		expect(document.activeElement).toBe(host.querySelector(".dialog-frame__close"));
 		await press("Escape");
 		expect(host.isConnected).toBe(false);
 		expect(document.activeElement).toBe(add);
@@ -2167,13 +2197,16 @@ describe("each action of the shortcut table, on its chord", () => {
 		await threeTabs();
 		await rightClick(pane("P2")?.querySelector(".terminal-pane"));
 
-		await click("Split Right", pane("P2") ?? document);
+		await click("Split Right");
 
 		expect(splitAround("P2")).toEqual({ direction: "vertical", halves: [["P2"], ["empty"]] });
 	});
 
-	it("keeps a held Escape out of the terminal after its menu closes", async () => {
-		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+	it.each([
+		["in the Windows desktop", true],
+		["elsewhere", false],
+	])("keeps a held Escape out of the terminal after its menu closes, %s", async (_, windows) => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(windows);
 		onTestFinished(() => desktop.mockRestore());
 		await oneTerminal();
 		const input = focusPane("P1");
@@ -2188,6 +2221,105 @@ describe("each action of the shortcut table, on its chord", () => {
 
 		input.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
 		expect((await press("Escape")).defaultPrevented).toBe(false);
+	});
+
+	it("leaves the question unanswered while the Enter that chose Paste is held", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const read = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("one\ntwo");
+		onTestFinished(() => {
+			desktop.mockRestore();
+			read.mockRestore();
+		});
+		const { hub } = await oneTerminal();
+		focusPane("P1");
+		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
+		expect(document.activeElement?.textContent?.trim()).toBe("Paste");
+		await press("Enter");
+		const card = await vi.waitFor(() => {
+			const shown = document.querySelector<HTMLElement>(".paste-confirm");
+			if (shown === null) throw new Error("no question");
+			return shown;
+		});
+		const paste = button("Paste", card) as HTMLElement;
+		paste.focus();
+		// Happy DOM does not click a native button as the default action of Enter.
+		const held = await press("Enter", { repeat: true });
+		if (!held.defaultPrevented) paste.click();
+		await settle();
+		expect(card.isConnected).toBe(true);
+		expect(hub.frames("INPUT")).toEqual([]);
+
+		paste.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+		expect((await press("Enter")).defaultPrevented).toBe(false);
+		paste.click();
+		await settle();
+		expect(document.querySelector(".paste-confirm")).toBeNull();
+		expect(hub.frames("INPUT")).toHaveLength(1);
+	});
+
+	it("keeps the Enter that chose Paste from the terminal once the question has gone", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const read = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("one\ntwo");
+		onTestFinished(() => {
+			desktop.mockRestore();
+			read.mockRestore();
+		});
+		await oneTerminal();
+		focusPane("P1");
+		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
+		await press("Enter");
+		await vi.waitFor(() => expect(document.querySelector(".paste-confirm")).not.toBeNull());
+		button("Cancel", document.querySelector(".paste-confirm") as Element)?.click();
+		await settle();
+		expect(document.querySelector(".paste-confirm")).toBeNull();
+		focusPane("P1");
+		expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	});
+
+	it("leaves the question unanswered while the Enter that chose Delete Host is held", async () => {
+		const { hub } = await mountWindow({
+			hosts: [
+				{ id: HOST_A, label: "alpha", type: "local" },
+				{ id: HOST_B, label: "beta", type: "ssh" },
+			],
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`));
+		await press("End");
+		expect(document.activeElement?.textContent?.trim()).toBe("Delete");
+		await press("Enter");
+		const dialog = await vi.waitFor(() => {
+			const shown = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+			if (shown === null) throw new Error("no question");
+			return shown;
+		});
+		const remove = [...dialog.querySelectorAll("button")].find((el) =>
+			/delete/i.test(el.textContent ?? ""),
+		) as HTMLElement;
+		remove.focus();
+		const held = await press("Enter", { repeat: true });
+		if (!held.defaultPrevented) remove.click();
+		await settle();
+		expect(hub.calls("DELETE", `/api/hosts/${HOST_B}`)).toHaveLength(0);
+
+		remove.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+		expect((await press("Enter")).defaultPrevented).toBe(false);
+		remove.click();
+		await vi.waitFor(() => expect(hub.calls("DELETE", `/api/hosts/${HOST_B}`)).toHaveLength(1));
+	});
+
+	it("closes a host's menu when the host goes", async () => {
+		await mountWindow({
+			hosts: [
+				{ id: HOST_A, label: "alpha", type: "local" },
+				{ id: HOST_B, label: "beta", type: "ssh" },
+			],
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`));
+		expect(document.querySelector(".ctx-menu")).not.toBeNull();
+		const hosts = useHostsStore();
+		hosts.hosts = hosts.hosts.filter(({ id }) => id !== HOST_B);
+		await settle();
+		expect(document.querySelector(".ctx-menu")).toBeNull();
 	});
 
 	it("splits the tab's terminal from the tab's menu", async () => {
@@ -3055,7 +3187,7 @@ describe("the host-group dialogs when the hub refuses", () => {
 	const groupWindow = () =>
 		mountWindow({ hosts: [ALPHA, OPS], hostGroups: [{ id: "G1", name: "ops" }] });
 	const dialogShown = () =>
-		document.querySelector(".group-action-dialog .dialog-title")?.textContent?.trim() ?? null;
+		document.querySelector(".group-action-dialog h2")?.textContent?.trim() ?? null;
 	const refusalShown = () =>
 		document.querySelector('.group-action-dialog [role="alert"]')?.textContent?.trim() ?? null;
 	const refuse = (hub: FakeHub, request: string) =>
@@ -3075,6 +3207,27 @@ describe("the host-group dialogs when the hub refuses", () => {
 
 		expect(dialogShown()).toBe(dialog.title);
 		expect(refusalShown()).toBe("The hub keeps that group as it is.");
+	});
+
+	it.each(DIALOGS)("says a second refusal of $title only once it has come", async (dialog) => {
+		const { hub } = await groupWindow();
+		refuse(hub, dialog.request);
+		await dialog.open();
+		await dialog.confirm();
+		expect(refusalShown()).toBe("The hub keeps that group as it is.");
+
+		let answer: () => void = () => {};
+		hub.answers.set(
+			dialog.request,
+			() =>
+				new Promise<Response>((resolve) => {
+					answer = () => resolve(json({ error: { code: "X", message: "Still not." } }, 409));
+				}),
+		);
+		await dialog.confirm();
+		expect(refusalShown()).toBeNull();
+		answer();
+		await vi.waitFor(() => expect(refusalShown()).toBe("Still not."));
 	});
 
 	it("requires a fresh Enter before deleting a group revealed by an SSH password response", async () => {
@@ -3972,6 +4125,12 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	await rightClick(badge);
 	await click("SSH Ports…");
 	expect(dialogs()).toContain("SSH Ports · bravo");
+	expect(document.activeElement).toBe(document.querySelector(".ports-add"));
+	await press("Escape");
+	expect(dialogs()).not.toContain("SSH Ports · bravo");
+	expect(document.activeElement).toBe(badge);
+	await rightClick(badge);
+	await click("SSH Ports…");
 	expect(useHostsStore().selectedHostId).toBe(ALPHA.id);
 	expect(document.querySelector(".ports-list")?.textContent).toContain("127.0.0.1:5522");
 	expect(document.querySelector(".ports-list")?.textContent).toContain("localhost:8080");
@@ -4038,10 +4197,9 @@ it("gives the keyboard to the button that adds a host when SSH Ports closes with
 	expect(document.activeElement?.getAttribute("aria-label")).toBe("Add new host");
 });
 
-it("keeps SSH Ports behind a password prompt when the menu action arrives late", async () => {
+it("closes a host's menu when a password prompt takes the keyboard", async () => {
 	const { hub } = await mountWindow({
 		hosts: [ALPHA, BRAVO],
-		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
 	});
 	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
 	await rightClick(badge);
@@ -4058,15 +4216,9 @@ it("keeps SSH Ports behind a password prompt when the menu action arrives late",
 	expect(password).not.toBeNull();
 	expect(document.activeElement).toBe(password);
 
-	await click("SSH Ports…");
-	expect(dialogs()).toContain("SSH Ports · bravo");
-	expect(document.querySelector<HTMLElement>(".ports-overlay")?.inert).toBe(true);
-	expect(document.activeElement).toBe(password);
+	expect(document.querySelector(".ctx-menu")).toBeNull();
 	await press("Tab", {}, document.body);
 	expect(document.activeElement).toBe(password);
-
-	await press("Escape");
-	expect(document.activeElement).toBe(button("Add port"));
 });
 
 it("keeps the host-key decision above a standalone password prompt and restores its keyboard", async () => {
@@ -4094,7 +4246,7 @@ it("keeps the host-key decision above a standalone password prompt and restores 
 	});
 	await settle();
 	expect(document.activeElement).toBe(button("Reject"));
-	expect(password?.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	expect(password?.closest(".apd-card")?.parentElement?.inert).toBe(true);
 	expect((await press("Tab", {}, document.body)).defaultPrevented).toBe(true);
 	expect(document.activeElement).toBe(button("SHA256:standalone-key"));
 	await press("Enter", {}, password);
@@ -4195,7 +4347,7 @@ it("gives the keyboard to the host-key decision that covers SSH Ports", async ()
 it.each([
 	{
 		title: "Verify Remote Agent",
-		selector: '[aria-labelledby="abv-title"]',
+		selector: ".abv-card",
 		decision: "Reject",
 		message: {
 			type: "AGENT_BINARY_VERIFY",
@@ -4211,7 +4363,7 @@ it.each([
 	},
 	{
 		title: "Agent binary not available",
-		selector: '[aria-labelledby="adf-title"]',
+		selector: ".adf-card",
 		decision: "Close",
 		message: {
 			type: "ERROR",
@@ -4269,20 +4421,22 @@ it("keeps a native close request pending while the SSH password prompt has focus
 	portsControl.dispatchEvent(new Event("input", { bubbles: true }));
 	const requestClose = listeners.get("desktop-close-requested");
 	if (!requestClose) throw new Error("Missing native close listener.");
-	const closeDialog = () => document.querySelector('[role="dialog"][aria-label="Close Lasterm"]');
+	const closeDialog = () => document.querySelector(".close-dialog");
 
 	portsControl.focus();
 	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 40 } });
 	await settle();
-	const closeCancel = () => closeDialog()?.querySelector('button[aria-label="Cancel"]');
+	const closeCancel = () => closeDialog()?.querySelector(".close-cancel");
 	expect(closeCancel()).toBeDefined();
 	expect(document.activeElement).toBe(closeCancel());
 	const quit = button("Quit completely");
 	expect(quit).toBeDefined();
+	const first = closeDialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+	first?.focus();
 	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
 	expect(document.activeElement).toBe(quit);
 	expect((await press("Tab")).defaultPrevented).toBe(true);
-	expect(document.activeElement).toBe(closeCancel());
+	expect(document.activeElement).toBe(first);
 	await press("Escape");
 	expect(invoke).toHaveBeenCalledWith("cancel_desktop_close", { attemptId: 40 });
 	expect(document.activeElement).toBe(portsControl);
@@ -4356,7 +4510,7 @@ it("keeps a native close request pending while the SSH password prompt has focus
 		firstConnect: true,
 	});
 	await settle();
-	expect(nextPassword.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	expect(nextPassword.closest(".apd-card")?.parentElement?.inert).toBe(true);
 	const responses = hub.frames("AUTH_PROMPT_RESPONSE").length;
 	// An Enter that was targeted at the password before the key warning arrived must not submit it.
 	await press("Enter", {}, nextPassword);
@@ -4530,9 +4684,9 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 		expect(asking()).toBe(true);
 
 		await press("/", { ctrl: true });
-		const overlay = document.querySelector(".shortcuts-overlay");
+		const overlay = document.querySelector(".shortcuts-dialog")?.parentElement;
 		const confirmation = document.querySelector(".confirm-dialog")?.parentElement;
-		if (overlay === null || !confirmation) throw new Error("both dialogs must be open");
+		if (!overlay || !confirmation) throw new Error("both dialogs must be open");
 		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
 		expect(Number(getComputedStyle(overlay).zIndex)).toBeGreaterThan(
 			Number(getComputedStyle(confirmation).zIndex),
@@ -4890,17 +5044,19 @@ describe("the settings the window reads", () => {
 	describe("tabs.confirmCloseOthers", () => {
 		it("closes the other tabs at once, asking nothing, when set to false", async () => {
 			await tabsT1T2T3({ tabs: { confirmCloseOthers: false } });
-			await rightClick(document.querySelector('.tab-bar [role="tab"]'));
+			// Neither the first nor the one in front.
+			await rightClick(document.querySelector('[data-tab-id="TAB2"]'));
 
 			await click("Close Others");
 
 			expect(confirmationAsked()).toBe(false);
-			expect(tabs()).toHaveLength(1);
+			expect(tabs().map(({ label }) => label)).toEqual(["T2"]);
 		});
 
 		it("asks first, and keeps the tabs until confirmed, by default", async () => {
 			await tabsT1T2T3();
-			await rightClick(document.querySelector('.tab-bar [role="tab"]'));
+			// Neither the first nor the one in front.
+			await rightClick(document.querySelector('[data-tab-id="TAB2"]'));
 
 			await click("Close Others");
 
@@ -4910,7 +5066,7 @@ describe("the settings the window reads", () => {
 			);
 			expect(tabs()).toHaveLength(3);
 			await click("Close", document.querySelector(".confirm-dialog") ?? document);
-			expect(tabs()).toHaveLength(1);
+			expect(tabs().map(({ label }) => label)).toEqual(["T2"]);
 		});
 	});
 

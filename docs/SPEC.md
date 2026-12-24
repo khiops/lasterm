@@ -349,23 +349,36 @@ gesture after the hub died leaves without asking it. Once leaving is decided, th
 within 5 s even when the window's main thread, which carries out the exit and shows the dialogs,
 no longer runs: a dialog is shown only after that thread answered.
 
-**Downloads to the desktop (#840).** "Download…" in the files panel calls `pick_download_target`,
-the native save dialog, then `download_hub_file_to`, which streams the hub's bytes over the pinned
-connection (no total time limit, 60 s without a byte ends it) into a partial,
-`.<name>.<16 hex>.lasterm-download`, created exclusively beside the target. Once whole it is placed:
-over the target only when the dialog asked about replacing it and the target is still the file it
-was then, otherwise without replacing (a hard link, or an exclusive copy where hard links are
-unsupported); a name taken meanwhile keeps the partial and says so. The page hears
-`download-progress` and `download-ended`, never the bytes. A browser hands the content route's
-ticketed URL to its own download manager. A cancel ends a wait for the hub within a moment;
-a write to the disk under way finishes first, and once the file is being placed, it can no longer be
-cancelled. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
-answer alone may come without a length, and is placed only once it ended normally. These two are not
-recorded: a quit or crash during one leaves its partial beside the target.
+**A machine's logs on the desktop (#1339).** "Download" in Settings › Logs calls
+`pick_download_target`, the native save dialog, then `download_hub_file_to`, which streams the hub's
+bytes over the pinned connection (no total time limit, 60 s without a byte ends it) into a partial,
+`.<name>.<16 hex>.lasterm-download`, created exclusively beside the target. The answer may come
+without a length, and is placed only once it ended normally: over the target only when the dialog
+asked about replacing it and the target is still the file it was then, otherwise without replacing (a
+hard link, or an exclusive copy where hard links are unsupported); a name taken meanwhile keeps the
+partial and says so. The page hears `download-progress` and `download-ended`, never the bytes. A
+cancel ends a wait for the hub within a moment; a write to the disk under way finishes first, and once
+the file is being placed, it can no longer be cancelled. It is not recorded: a quit or crash leaves
+its partial beside the target.
+
+**Downloads from the files panel (#840).** A browser hands one file to its own download manager, by the
+content route's ticketed URL. In the desktop app, files and folders go through the shell's engine
+(below), and the panel shows them in Transfers with the uploads (`stores/downloads.ts`):
+- **One file** asks where with the system's save dialog, and starts.
+- **Anything else** shows a card first (`DownloadCard.vue`). The page reads each folder chosen with the
+  tree route, through the shell's `read_host_tree`: unlike the page's other requests, which end
+  after 25 s, it may take a day, since the hub answers once the whole folder is read;
+  `cancel_host_tree`, or a new document in the window, ends it. The card then says what the download
+  holds, what is left out (links, what could not be read) and which names Windows refuses, with the
+  ones they take; asks what to do with names already there; and starts.
+- **A download outlives its terminal's pane.** Its row stays in Transfers, under the terminal it was
+  started from.
+- **"Show in folder"** (`reveal_download`) opens the destination. On Windows, for a file
+  downloaded alone, it selects the file found there under its name, if any. The path comes from the engine's record.
 
 **The desktop's download engine (#840, decisions.md DOWNLOADS-DESKTOP).** The shell
-(`src-tauri/src/download_engine.rs`) can run a whole plan of files and folders by itself; nothing in
-the interface starts one yet. The page gives the plan and orders, and shows what the shell says.
+(`src-tauri/src/download_engine.rs`) runs a whole plan of files and folders by itself. The page gives
+the plan and orders, and shows what the shell says.
 - **The page's side.** `download_destination` or `pick_download_folder` gives a folder as an opaque
   id and a text to show, `count_download` says what the plan would meet there, `start_host_download`
   starts, and `order_download` pauses, resumes, retries, cancels, answers, dismisses or discards.

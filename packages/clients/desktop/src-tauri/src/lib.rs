@@ -11,6 +11,7 @@ mod download_engine;
 mod download_record;
 mod downloads;
 mod explorer_menu;
+mod host_tree;
 pub mod hub_log;
 mod logs_folder;
 mod native_messages;
@@ -6461,29 +6462,9 @@ struct DownloadFileRequest {
     item_id: String,
     root_id: String,
     rel_path: String,
-    #[serde(flatten)]
-    wanted: Wanted,
+    /// The machine whose logs come as one ZIP: an id, never an address.
+    machine_id: String,
     port: u16,
-}
-
-/// What a download fetches, by the ids the page gives: never an address.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Wanted {
-    HostFile {
-        host_id: String,
-        /// The file's path on the host.
-        path: String,
-    },
-    /// The logs of a machine as one ZIP, whose length nothing says (#1339).
-    MachineLogs { machine_id: String },
-}
-
-impl Wanted {
-    /// Whether the hub's answer comes without a length. A file's must have one.
-    fn has_no_length(&self) -> bool {
-        matches!(self, Wanted::MachineLogs { .. })
-    }
 }
 
 #[derive(Clone, Serialize)]
@@ -6573,25 +6554,30 @@ fn cancel_running(download_id: &str, item_id: Option<&str>) -> Result<usize, Str
     Ok(count)
 }
 
-/// The URL the hub serves `wanted` at.
-fn download_url(port: u16, wanted: &Wanted) -> Result<String, String> {
-    let (Wanted::HostFile { host_id: id, .. } | Wanted::MachineLogs { machine_id: id }) = wanted;
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("INVALID_HOST: not a host id".to_string());
-    }
-    let route = match wanted {
-        Wanted::HostFile { .. } => format!("/api/hosts/{id}/files/content"),
-        Wanted::MachineLogs { .. } => format!("/api/logs/machines/{id}/content"),
-    };
-    let mut url = reqwest::Url::parse(&relay_hub_url(port, &route)?)
+/// The URL of a machine's logs (#1339).
+fn machine_logs_url(port: u16, machine_id: &str) -> Result<String, String> {
+    let id = checked_id(machine_id)?;
+    relay_hub_url(port, &format!("/api/logs/machines/{id}/content"))
+}
+
+/// The URL of a host's `route` for one of its paths.
+fn host_url(port: u16, host_id: &str, route: &str, path: &str) -> Result<String, String> {
+    let id = checked_id(host_id)?;
+    let mut url = reqwest::Url::parse(&relay_hub_url(port, &format!("/api/hosts/{id}/{route}"))?)
         .map_err(|error| format!("INVALID_PATH: {error}"))?;
-    if let Wanted::HostFile { path, .. } = wanted {
-        url.query_pairs_mut().append_pair("path", path);
-    }
+    url.query_pairs_mut().append_pair("path", path);
     Ok(url.to_string())
 }
 
-/// Write one file of a download under a root a dialog chose (#840 D4, the one-file part of A).
+/// An id that stays one part of a URL's path.
+fn checked_id(id: &str) -> Result<&str, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("INVALID_HOST: not a host id".to_string());
+    }
+    Ok(id)
+}
+
+/// Write the logs of a machine under a root a dialog chose (#1339).
 #[tauri::command]
 async fn download_hub_file_to(
     app: tauri::AppHandle,
@@ -6612,9 +6598,8 @@ fn start_download<R: tauri::Runtime>(
         Some((file_name, identity)) if *file_name == name => *identity,
         _ => None,
     };
-    let (client, url) = download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT)?;
+    let (client, url) = logs_endpoint(request.port, &request.machine_id, downloads::IDLE_LIMIT)?;
     let token = token()?.ok_or_else(|| "no hub token".to_string())?;
-    let unknown_length = request.wanted.has_no_length();
     let key = (request.download_id, request.item_id);
     let cancel = claim_download(key.clone())?;
     let job = downloads::FileJob {
@@ -6622,7 +6607,6 @@ fn start_download<R: tauri::Runtime>(
         name,
         partial: None,
         existing_at_dialog,
-        unknown_length,
     };
     std::thread::spawn(move || {
         let response = match downloads::fetch(&client, &url, &token, &cancel) {
@@ -6707,24 +6691,30 @@ fn run_download(
     );
 }
 
-/// The client and URL a download fetches with: the hub this desktop
-/// established, only on its own port, over its pinned TLS identity, with no
-/// total time limit and `idle` for each wait for bytes.
-fn download_endpoint(
+/// The client and URL a machine's logs are fetched with: the hub this desktop
+/// established, and only on its own port.
+fn logs_endpoint(
     port: u16,
-    wanted: &Wanted,
+    machine_id: &str,
     idle: std::time::Duration,
 ) -> Result<(reqwest::Client, String), String> {
-    let connection = established_hub_connection()?;
-    if port != connection.port {
+    let (established, client) = hub_download_client(idle)?;
+    if port != established {
         return Err("download names a different hub endpoint".to_string());
     }
+    Ok((client, machine_logs_url(port, machine_id)?))
+}
+
+/// The established hub's port, and a client that keeps to it: its pinned TLS
+/// identity, no total time limit, and `idle` for each wait for bytes.
+fn hub_download_client(idle: std::time::Duration) -> Result<(u16, reqwest::Client), String> {
+    let connection = established_hub_connection()?;
     let client = downloads::download_client(
         pinned_hub_tls_config(connection.expected_spki.clone())?,
         same_endpoint_redirects(),
         idle,
     )?;
-    Ok((client, download_url(connection.port, wanted)?))
+    Ok((connection.port, client))
 }
 
 /// Stop one file of a download, or every file of it.
@@ -6742,25 +6732,8 @@ fn reveal_downloaded(
 ) -> Result<(), String> {
     let name = checked_rel_path(&rel_path)?;
     let path = download_root(&root_id)?.dir.join(name);
-    let locale = native_locale(&app);
-    #[cfg(windows)]
-    {
-        let mut select = std::ffi::OsString::from("/select,");
-        select.push(path.as_os_str());
-        std::process::Command::new("explorer")
-            .arg(select)
-            .spawn()
-            .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(locale, error))?;
-    }
-    #[cfg(not(windows))]
-    {
-        let folder = path.parent().unwrap_or(&path).to_path_buf();
-        std::process::Command::new("xdg-open")
-            .arg(folder)
-            .spawn()
-            .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(locale, error))?;
-    }
-    Ok(())
+    logs_folder::select(&path)
+        .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(native_locale(&app), error))
 }
 
 /// Open the logs folder of this computer's hub (#1339).
@@ -7438,6 +7411,7 @@ pub fn run() {
                     .state::<explorer_menu::ExplorerMenu>()
                     .document_started();
                 update_uploads(webview.app_handle(), |gate| gate.page_started());
+                host_tree::document_started();
             }
         })
         // The update commands are routed by their module's one list, through
@@ -7447,6 +7421,8 @@ pub fn run() {
                 get_hub_auth_token,
                 get_hub_port,
                 relay_hub_request,
+                host_tree::read_host_tree,
+                host_tree::cancel_host_tree,
                 relay_hub_upload_start,
                 relay_hub_upload_chunk,
                 relay_hub_upload_finish,
@@ -7490,6 +7466,7 @@ pub fn run() {
                 download_commands::start_host_download,
                 download_commands::order_download,
                 download_commands::set_download_settings,
+                download_commands::reveal_download,
                 open_logs_folder,
                 take_open_folder_requests,
                 has_open_folder_requests,
@@ -8620,22 +8597,16 @@ mod tests {
         dir
     }
 
-    fn host_file() -> Wanted {
-        Wanted::HostFile {
-            host_id: "01K840HOST0000000000000001".to_string(),
-            path: "/x".to_string(),
-        }
-    }
+    const MACHINE: &str = "01K1339HOST000000000000001";
 
     fn fetch_through_endpoint(port: u16, idle: Duration, tag: &str) -> downloads::Outcome {
         let dir = download_dir(tag);
-        let (client, url) = download_endpoint(port, &host_file(), idle).unwrap();
+        let (client, url) = logs_endpoint(port, MACHINE, idle).unwrap();
         let job = downloads::FileJob {
             dir,
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
-            unknown_length: false,
         };
         let cancel = AtomicBool::new(false);
         match downloads::fetch(&client, &url, "token", &cancel).unwrap() {
@@ -8656,7 +8627,72 @@ mod tests {
     }
 
     #[test]
-    fn download_endpoint_keeps_to_the_pinned_hub() {
+    fn read_host_tree_gives_the_hubs_answer_with_its_status() {
+        let _guard = hub_connection_test_guard();
+        let key_pair = rcgen::KeyPair::generate().unwrap();
+        let peer = TestTlsPeer::answering(
+            &key_pair,
+            b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"no\": 1}",
+        );
+        let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
+        let read = |host: &'static str| {
+            let token = async { Ok(Some("THE-BEARER".to_string())) };
+            tauri::async_runtime::block_on(host_tree::read(host, "/srv/a b&c", "R1", token))
+        };
+        // An id that would leave its place in the URL is refused before any request.
+        let refused = read("../hosts").unwrap_err();
+        assert!(refused.starts_with("INVALID_HOST"), "{refused}");
+        // 413 is 0x01 0x9D.
+        assert_eq!(
+            read("01K840HOST0000000000000001").unwrap(),
+            b"\x01\x9d{\"no\": 1}"
+        );
+        let head = peer.assert_http_request();
+        assert_eq!(
+            head.lines().next(),
+            Some("GET /api/hosts/01K840HOST0000000000000001/files/tree?path=%2Fsrv%2Fa+b%26c HTTP/1.1")
+        );
+        assert!(head
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")));
+    }
+
+    /// The hub that never answers stands for one that reads a large folder.
+    #[test]
+    fn read_host_tree_ends_when_the_page_leaves_it() {
+        // Nothing else ends it: neither a minute without a byte nor the page's 25 s.
+        assert_eq!(host_tree::NO_ANSWER_LIMIT, Duration::from_secs(86_400));
+        let _guard = hub_connection_test_guard();
+        let hub = install_silent_hub();
+        let read = |id: &'static str| async move {
+            let token = async { Ok(Some("T".to_string())) };
+            host_tree::read("01K840HOST0000000000000001", "/x", id, token).await
+        };
+        tauri::async_runtime::block_on(async {
+            let soon = Duration::from_millis(300);
+            let mut reading = std::pin::pin!(read("R2"));
+            // Another reading's end is not its own.
+            host_tree::cancel_host_tree("R3".into()).await.unwrap();
+            assert!(tokio::time::timeout(soon, &mut reading).await.is_err());
+            host_tree::cancel_host_tree("R2".into()).await.unwrap();
+            let ended = tokio::time::timeout(Duration::from_secs(5), reading).await;
+            assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
+            // The end can be taken before the reading that it is for.
+            let ended = tokio::time::timeout(Duration::from_secs(5), read("R3")).await;
+            assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
+            // A page that is loaded again says nothing of what the last one read.
+            let mut reading = std::pin::pin!(read("R4"));
+            assert!(tokio::time::timeout(soon, &mut reading).await.is_err());
+            host_tree::document_started();
+            let ended = tokio::time::timeout(Duration::from_secs(5), reading).await;
+            assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
+        });
+        drop(hub);
+        *HUB_CONNECTION.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn logs_endpoint_keeps_to_the_pinned_hub() {
         let _guard = hub_connection_test_guard();
         let pinned = rcgen::KeyPair::generate().unwrap();
         let impostor = rcgen::KeyPair::generate().unwrap();
@@ -8664,13 +8700,13 @@ mod tests {
         let port = peer.port;
         let _reset = establish_for_test(port, pinned.subject_public_key_info());
         // Another port than the hub's: refused before any request.
-        let error = download_endpoint(port.saturating_add(1), &host_file(), downloads::IDLE_LIMIT)
-            .unwrap_err();
+        let error =
+            logs_endpoint(port.saturating_add(1), MACHINE, downloads::IDLE_LIMIT).unwrap_err();
         assert!(error.contains("different hub endpoint"), "{error}");
         // A hub presenting another key: the TLS handshake fails, nothing is read.
-        let (client, url) = download_endpoint(port, &host_file(), downloads::IDLE_LIMIT).unwrap();
+        let (client, url) = logs_endpoint(port, MACHINE, downloads::IDLE_LIMIT).unwrap();
         assert!(
-            url.ends_with("/api/hosts/01K840HOST0000000000000001/files/content?path=%2Fx"),
+            url.ends_with("/api/logs/machines/01K1339HOST000000000000001/content"),
             "{url}"
         );
         let error = downloads::fetch(&client, &url, "token", &AtomicBool::new(false))
@@ -8701,9 +8737,8 @@ mod tests {
             .unwrap()
         };
         let request = asked("01K1339HOST000000000000001");
-        assert!(request.wanted.has_no_length() && !host_file().has_no_length());
         let (client, url) =
-            download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT).unwrap();
+            logs_endpoint(request.port, &request.machine_id, downloads::IDLE_LIMIT).unwrap();
         drop(downloads::fetch(
             &client,
             &url,
@@ -8723,7 +8758,7 @@ mod tests {
         );
         // A machine is named by its id: no other route can be reached.
         for refused in ["", "../hosts", "a/b", "a?x=1", "https://elsewhere.test/"] {
-            let error = download_endpoint(port, &asked(refused).wanted, downloads::IDLE_LIMIT)
+            let error = logs_endpoint(port, &asked(refused).machine_id, downloads::IDLE_LIMIT)
                 .err()
                 .unwrap();
             assert!(error.starts_with("INVALID_HOST"), "{refused}: {error}");
@@ -8731,76 +8766,56 @@ mod tests {
     }
 
     #[test]
-    fn a_download_asked_by_the_page_goes_from_its_route_to_the_chosen_folder() {
+    fn the_logs_asked_by_the_page_go_from_their_route_to_the_chosen_folder() {
         use tauri::Listener;
         let _guard = hub_connection_test_guard();
-        let logs = serde_json::json!({ "machine_id": "01K1339HOST000000000000001" });
-        let file = serde_json::json!({ "host_id": "01K840HOST0000000000000001", "path": "/x" });
-        // The hub gives the same answer to both, without a length.
-        for (item, wanted, route, outcome, saved) in [
-            (
-                "logs",
-                logs,
-                "GET /api/logs/machines/01K1339HOST000000000000001/content HTTP/1.1",
-                "done",
-                Some(b"PK1".to_vec()),
-            ),
-            (
-                "file",
-                file,
-                "GET /api/hosts/01K840HOST0000000000000001/files/content?path=%2Fx HTTP/1.1",
-                "failed",
-                None,
-            ),
-        ] {
-            let key_pair = rcgen::KeyPair::generate().unwrap();
-            let peer = TestTlsPeer::answering(
-                &key_pair,
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nPK1\r\n0\r\n\r\n",
-            );
-            let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
-            let dir = tempfile_dir(item);
-            let root_id = format!("R1339-{item}");
-            download_roots().lock().unwrap().insert(
-                root_id.clone(),
-                DownloadRoot {
-                    dir: dir.clone(),
-                    existing: None,
-                },
-            );
-            let mut asked = serde_json::json!({
-                "download_id": "d1339", "item_id": item, "root_id": root_id,
-                "rel_path": "saved", "port": peer.port
-            });
-            asked
-                .as_object_mut()
-                .unwrap()
-                .extend(wanted.as_object().unwrap().clone());
-            let app = tauri::test::mock_app();
-            let (told, ended) = std::sync::mpsc::channel();
-            app.listen("download-ended", move |event| {
-                let _ = told.send(event.payload().to_string());
-            });
-            start_download(
-                app.handle().clone(),
-                serde_json::from_value(asked).unwrap(),
-                || Ok(Some("THE-BEARER".into())),
-            )
-            .unwrap();
-            let end = ended.recv_timeout(downloads::IDLE_LIMIT).unwrap();
-            let end: serde_json::Value = serde_json::from_str(&end).unwrap();
-            assert_eq!(end["outcome"], outcome, "{end}");
-            let head = peer.assert_http_request();
-            assert_eq!(head.lines().next(), Some(route));
-            assert!(
-                head.lines()
-                    .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")),
-                "{item}: no bearer"
-            );
-            assert_eq!(std::fs::read(dir.join("saved")).ok(), saved, "{item}");
-            download_roots().lock().unwrap().remove(&root_id);
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
+        let key_pair = rcgen::KeyPair::generate().unwrap();
+        // The hub gives the logs without a length.
+        let peer = TestTlsPeer::answering(
+            &key_pair,
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nPK1\r\n0\r\n\r\n",
+        );
+        let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
+        let dir = tempfile_dir("logs");
+        let root_id = "R1339-logs".to_string();
+        download_roots().lock().unwrap().insert(
+            root_id.clone(),
+            DownloadRoot {
+                dir: dir.clone(),
+                existing: None,
+            },
+        );
+        let asked = serde_json::json!({
+            "download_id": "d1339", "item_id": "logs", "root_id": root_id,
+            "rel_path": "saved", "machine_id": MACHINE, "port": peer.port
+        });
+        let app = tauri::test::mock_app();
+        let (told, ended) = std::sync::mpsc::channel();
+        app.listen("download-ended", move |event| {
+            let _ = told.send(event.payload().to_string());
+        });
+        start_download(
+            app.handle().clone(),
+            serde_json::from_value(asked).unwrap(),
+            || Ok(Some("THE-BEARER".into())),
+        )
+        .unwrap();
+        let end = ended.recv_timeout(downloads::IDLE_LIMIT).unwrap();
+        let end: serde_json::Value = serde_json::from_str(&end).unwrap();
+        assert_eq!(end["outcome"], "done", "{end}");
+        let head = peer.assert_http_request();
+        assert_eq!(
+            head.lines().next(),
+            Some("GET /api/logs/machines/01K1339HOST000000000000001/content HTTP/1.1")
+        );
+        assert!(
+            head.lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")),
+            "no bearer"
+        );
+        assert_eq!(std::fs::read(dir.join("saved")).unwrap(), b"PK1");
+        download_roots().lock().unwrap().remove(&root_id);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn tempfile_dir(label: &str) -> PathBuf {
@@ -8810,7 +8825,7 @@ mod tests {
     }
 
     #[test]
-    fn download_endpoint_has_no_total_timeout() {
+    fn logs_endpoint_has_no_total_timeout() {
         let _guard = hub_connection_test_guard();
         assert_eq!(downloads::IDLE_LIMIT, Duration::from_secs(60));
         let key_pair = rcgen::KeyPair::generate().unwrap();
@@ -8880,7 +8895,6 @@ mod tests {
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
-            unknown_length: false,
         };
         let key = ("d840".to_string(), "9".to_string());
         let seen = std::sync::Mutex::new(Vec::<(String, String)>::new());
@@ -8938,7 +8952,6 @@ mod tests {
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
-            unknown_length: false,
         };
         let seen = std::sync::Mutex::new(Vec::new());
         run_download(

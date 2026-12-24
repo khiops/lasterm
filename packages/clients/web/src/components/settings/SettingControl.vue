@@ -5,6 +5,7 @@
 			type="text"
 			class="control-text app-field"
 			:aria-labelledby="labelledBy"
+			:aria-describedby="describedBy"
 			:value="modelValue"
 			:disabled="disabled"
 			:placeholder="placeholder"
@@ -16,12 +17,14 @@
 			type="number"
 			class="control-number app-field"
 			:aria-labelledby="labelledBy"
+			:aria-describedby="describedBy"
 			:value="modelValue"
 			:min="min"
 			:max="max"
 			:step="step"
 			:disabled="disabled"
-			@input="onInput"
+			@input="commitOnChange || onInput($event)"
+			@change="commitOnChange && onNumberCommitted($event)"
 		/>
 
 		<select
@@ -29,6 +32,7 @@
 			:id="controlId"
 			class="control-select app-field"
 			:aria-labelledby="labelledBy"
+			:aria-describedby="describedBy"
 			:value="modelValue"
 			:disabled="disabled"
 			@change="onSelectChange"
@@ -53,7 +57,7 @@
 				:checked="Boolean(modelValue)"
 				:disabled="disabled"
 				:aria-labelledby="labelledBy"
-				:aria-describedby="descriptionIds"
+				:aria-describedby="describedBy"
 				@change="onToggleChange"
 			/>
 			<span class="app-switch__track" />
@@ -64,6 +68,7 @@
 				type="range"
 				class="control-range app-range"
 				:aria-labelledby="labelledBy"
+				:aria-describedby="describedBy"
 				:value="modelValue"
 				:min="min"
 				:max="max"
@@ -79,6 +84,7 @@
 			type="color"
 			class="control-color app-field"
 			:aria-labelledby="labelledBy"
+			:aria-describedby="describedBy"
 			:value="modelValue"
 			:disabled="disabled"
 			@input="onInput"
@@ -90,6 +96,7 @@
 				class="control-font-trigger"
 				:disabled="disabled"
 				:aria-labelledby="labelledBy === undefined ? undefined : `${labelledBy} ${fontTriggerId}`"
+				:aria-describedby="describedBy"
 				aria-haspopup="dialog"
 				@click="showFontPicker = true"
 			>
@@ -112,7 +119,7 @@ import { settingsMessages } from "../../i18n/settings-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import AppButton from "../AppButton.vue";
 import FontPicker from "./FontPicker.vue";
-import { SETTING_ROW_LABEL_ID } from "./settingRowLabel.js";
+import { SETTING_ROW_LABEL_ID, SETTING_ROW_STATE_ID } from "./settingRowLabel.js";
 
 const props = defineProps<{
 	modelValue: unknown;
@@ -123,9 +130,13 @@ const props = defineProps<{
 	min?: number;
 	max?: number;
 	step?: number;
+	/** The value shown is another scope's: this one has none of its own. */
+	inherited?: boolean;
 	disabled?: boolean;
+	/** A number is given once the field is left or Enter pressed, never while it is typed. */
+	commitOnChange?: boolean;
 	placeholder?: string;
-	/** What names the control outside a setting row, and what describes a switch: ids. */
+	/** What names the control outside a setting row, and what describes it: ids. */
 	labelIds?: string;
 	descriptionIds?: string;
 }>();
@@ -139,6 +150,10 @@ const language = useDisplayLanguageStore();
 /** The label of the row the control is in, which names it (#637); outside a row, its `labelIds`. */
 const rowLabelId = inject(SETTING_ROW_LABEL_ID, undefined);
 const labelledBy = computed(() => props.labelIds ?? rowLabelId);
+const rowStateId = inject(SETTING_ROW_STATE_ID, undefined);
+const describedBy = computed(
+	() => [props.descriptionIds, rowStateId?.value].filter(Boolean).join(" ") || undefined,
+);
 const fontTriggerId = `font-trigger-${useId()}`;
 
 function onInput(event: Event): void {
@@ -150,6 +165,13 @@ function onInput(event: Event): void {
 	} else {
 		emit("update:modelValue", target.value);
 	}
+}
+
+/** What is not a whole number of the range changes nothing: the field shows the value kept. */
+function onNumberCommitted(event: Event): void {
+	const target = event.target as HTMLInputElement;
+	if (target.value === "" || !target.checkValidity()) target.value = String(props.modelValue ?? "");
+	else emit("update:modelValue", Number(target.value));
 }
 
 function onSelectChange(event: Event): void {
@@ -169,7 +191,8 @@ function onToggleChange(event: Event): void {
 const showFontPicker = ref(false);
 
 function onFontSelect(value: string | undefined): void {
-	emit("update:modelValue", value ?? "");
+	// The font shown was deleted: only a scope that chose it has a choice to take back.
+	if (value !== undefined || !props.inherited) emit("update:modelValue", value ?? "");
 	showFontPicker.value = false;
 }
 </script>

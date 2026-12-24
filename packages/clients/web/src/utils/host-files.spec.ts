@@ -1,19 +1,26 @@
 /**
  * The hub's files routes as the panel asks them (#832, #836): what a listing's entries become in
- * the client, through `listHostFiles` and the hub's answer.
+ * the client, through `listHostFiles` and the hub's answer; and a folder's whole tree, asked of the
+ * hub by a browser and through the shell's own command by the desktop (#840).
  */
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 
 const mocks = vi.hoisted(() => ({
 	hubFetch: vi.fn<(input: string | URL, init?: RequestInit) => Promise<Response>>(),
+	invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+	tauri: false,
 }));
 
 vi.mock("./hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 vi.mock("./hub-url.js", () => ({ hubBaseUrl: () => "https://127.0.0.1:4100" }));
 
-import { listHostFiles } from "./host-files.js";
+vi.mock("./tauri-runtime.js", () => ({ isTauriRuntime: () => mocks.tauri }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+
+import { listHostFiles, readHostTree } from "./host-files.js";
 
 const CHANNEL = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
 
@@ -29,6 +36,8 @@ function answers(body: unknown): void {
 beforeEach(() => {
 	setActivePinia(createPinia());
 	mocks.hubFetch.mockReset();
+	mocks.invoke.mockReset();
+	mocks.tauri = false;
 });
 
 describe("listHostFiles", () => {
@@ -160,5 +169,108 @@ describe("listHostFiles", () => {
 			{ name: "old.txt", attributes: null, owner: null, group: null },
 			{ name: "odd.txt", attributes: null, owner: null, group: null },
 		]);
+	});
+});
+
+describe("readHostTree", () => {
+	const TREE = {
+		path: "/srv/www",
+		entries: [
+			{ rel_path: "img", kind: "directory", size: null, mtime: null },
+			{ rel_path: "img/a.png", kind: "file", size: 12, mtime: "2026-12-24T10:00:00.000Z" },
+			{
+				rel_path: "secret",
+				kind: "unreadable",
+				size: null,
+				mtime: null,
+				code: "PERMISSION_DENIED",
+			},
+		],
+	};
+	const READ = {
+		ok: true,
+		value: {
+			entries: [
+				{ relPath: "img", kind: "directory", size: null },
+				{ relPath: "img/a.png", kind: "file", size: 12 },
+				{ relPath: "secret", kind: "unreadable", size: null, code: "PERMISSION_DENIED" },
+			],
+		},
+	};
+	/** What the shell answers: the hub's status in two bytes, then its answer. */
+	const shellAnswer = (status: number, body: unknown): ArrayBuffer => {
+		const text = new TextEncoder().encode(JSON.stringify(body));
+		const bytes = new Uint8Array(2 + text.length);
+		new DataView(bytes.buffer).setUint16(0, status);
+		bytes.set(text, 2);
+		return bytes.buffer;
+	};
+	const read = (signal = new AbortController().signal) => readHostTree("H", "/srv/www", signal);
+
+	it("asks the hub from a browser, and leaves with the signal", async () => {
+		useAuthStore().token = "BEARER";
+		answers(TREE);
+		const { signal } = new AbortController();
+		expect(await read(signal)).toEqual(READ);
+		const [url, init] = mocks.hubFetch.mock.calls[0] ?? [];
+		expect(url).toBe("https://127.0.0.1:4100/api/hosts/H/files/tree?path=%2Fsrv%2Fwww");
+		expect(init).toEqual({ headers: { Authorization: "Bearer BEARER" }, signal });
+	});
+
+	it("asks the shell from the desktop, whose other requests end too soon", async () => {
+		mocks.tauri = true;
+		mocks.invoke.mockResolvedValueOnce(shellAnswer(200, TREE));
+		expect(await read()).toEqual(READ);
+		expect(mocks.invoke.mock.calls).toEqual([
+			["read_host_tree", { hostId: "H", path: "/srv/www", readId: expect.any(String) }],
+		]);
+		expect(mocks.hubFetch).not.toHaveBeenCalled();
+	});
+
+	it("gives the hub's refusal and the shell's failure as answers", async () => {
+		mocks.tauri = true;
+		mocks.invoke.mockResolvedValueOnce(
+			shellAnswer(413, { error: { code: "TOO_MANY_ITEMS", message: "x" } }),
+		);
+		expect(await read()).toMatchObject({ ok: false, code: "TOO_MANY_ITEMS" });
+		mocks.invoke.mockRejectedValueOnce("the hub is not there");
+		expect(await read()).toMatchObject({ ok: false, code: "HUB_UNREACHABLE" });
+	});
+
+	it("stops the shell's reading when it is left, once, and not after its end", async () => {
+		mocks.tauri = true;
+		let end: (error: unknown) => void = () => undefined;
+		mocks.invoke.mockImplementation((command) =>
+			command === "read_host_tree"
+				? new Promise((_, reject) => {
+						end = reject;
+					})
+				: Promise.resolve(null),
+		);
+		const left = new AbortController();
+		const reading = read(left.signal);
+		await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
+		left.abort();
+		expect(mocks.invoke.mock.calls[1]).toEqual([
+			"cancel_host_tree",
+			{ readId: mocks.invoke.mock.calls[0]?.[1]?.readId },
+		]);
+		end("cancelled");
+		expect(await reading).toMatchObject({ ok: false });
+		mocks.invoke.mockReset().mockResolvedValue(shellAnswer(200, TREE));
+		const done = new AbortController();
+		await read(done.signal);
+		done.abort();
+		expect(mocks.invoke).toHaveBeenCalledTimes(1);
+	});
+
+	it("asks the shell for nothing when it is left before the shell is reached", async () => {
+		mocks.tauri = true;
+		mocks.invoke.mockReset().mockResolvedValue(shellAnswer(200, TREE));
+		const left = new AbortController();
+		const reading = read(left.signal);
+		left.abort();
+		expect(await reading).toMatchObject({ ok: false });
+		expect(mocks.invoke).not.toHaveBeenCalled();
 	});
 });

@@ -8,10 +8,12 @@ import { message } from "../i18n/messages.js";
 import { transferErrorMessages, transferRemoteError } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import { tauriBridge } from "./desktop-uploads.js";
 import type { FileEntryView } from "./files-panel.js";
 import { hubUnreachable } from "./hub-answer.js";
 import { hubFetch } from "./hub-fetch.js";
 import { hubBaseUrl } from "./hub-url.js";
+import { isTauriRuntime } from "./tauri-runtime.js";
 
 /** A folder's listing, as the panel reads it. */
 export interface FileListingView {
@@ -25,6 +27,21 @@ export interface FileListingView {
 	readonly fallbackProblem?: string;
 	/** The same, as a path and a code; absent from an older hub. */
 	readonly fallbackError?: FallbackError;
+}
+
+/** An entry somewhere below a folder read whole. */
+export interface TreeEntry {
+	/** Its path below the folder, `/`-separated. */
+	readonly relPath: string;
+	readonly kind: "file" | "directory" | "link" | "other" | "unreadable";
+	readonly size: number | null;
+	/** Why it could not be read. */
+	readonly code?: string;
+}
+
+/** Everything a folder holds, a folder before what is in it. */
+export interface FolderTree {
+	readonly entries: readonly TreeEntry[];
 }
 
 /** What a request answered: its value, or why not, with the hub's code when it gave one. */
@@ -153,6 +170,72 @@ export async function listHostFiles(
 				...fallbackErrorOf(body.fallback_error),
 			},
 		};
+	} catch (error) {
+		return unreachable(error, language);
+	}
+}
+
+const TREE_KINDS: ReadonlySet<unknown> = new Set([
+	"file",
+	"directory",
+	"link",
+	"other",
+	"unreadable",
+]);
+
+/**
+ * The desktop's requests all end after 25 s, and a large folder takes longer: the shell has a
+ * command of its own for this one, which ends with the hub's answer or with `signal`.
+ */
+async function treeByShell(hostId: string, path: string, signal: AbortSignal): Promise<Response> {
+	const { invoke } = await tauriBridge();
+	signal.throwIfAborted();
+	const readId = crypto.randomUUID();
+	const leave = () => void invoke("cancel_host_tree", { readId }).catch(() => undefined);
+	signal.addEventListener("abort", leave, { once: true });
+	try {
+		// The status in two bytes, then the hub's answer as it came.
+		const answer = (await invoke("read_host_tree", { hostId, path, readId })) as ArrayBuffer;
+		return new Response(answer.slice(2), { status: new DataView(answer).getUint16(0) });
+	} finally {
+		signal.removeEventListener("abort", leave);
+	}
+}
+
+/**
+ * Everything the folder `path` of a host holds, hidden entries included, for a download (#840).
+ * A large folder takes long, which the 25 s of other requests do not bound; `signal` ends it.
+ */
+export async function readHostTree(
+	hostId: string,
+	path: string,
+	signal: AbortSignal,
+): Promise<FilesAnswer<FolderTree>> {
+	const language = useDisplayLanguageStore();
+	try {
+		const response = isTauriRuntime()
+			? await treeByShell(hostId, path, signal)
+			: await hubFetch(
+					`${hubBaseUrl()}/api/hosts/${encodeURIComponent(hostId)}/files/tree?${new URLSearchParams({ path })}`,
+					{ headers: { Authorization: `Bearer ${useAuthStore().token}` }, signal },
+				);
+		if (!response.ok) return refusal(response, language);
+		const body = (await response.json()) as { entries?: unknown };
+		if (!Array.isArray(body.entries)) return unreachable("no entries in the answer", language);
+		const entries: TreeEntry[] = [];
+		for (const raw of body.entries as Record<string, unknown>[]) {
+			// An answer that cannot be read whole would be a download with files missing.
+			if (typeof raw?.rel_path !== "string" || !TREE_KINDS.has(raw.kind)) {
+				return unreachable("an entry of the answer cannot be read", language);
+			}
+			entries.push({
+				relPath: raw.rel_path,
+				kind: raw.kind as TreeEntry["kind"],
+				size: typeof raw.size === "number" ? raw.size : null,
+				...(typeof raw.code === "string" ? { code: raw.code } : {}),
+			});
+		}
+		return { ok: true, value: { entries } };
 	} catch (error) {
 		return unreachable(error, language);
 	}

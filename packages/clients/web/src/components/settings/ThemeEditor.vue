@@ -171,7 +171,7 @@
 				:disabled="!!nameError || saving"
 				@click="handleSave"
 			>
-				{{ t(saving ? 'saving' : 'save') }}
+				{{ t(saving || checkingName ? 'saving' : 'save') }}
 			</AppButton>
 		</div>
 
@@ -179,13 +179,12 @@
 		<div v-if="saveError" class="theme-editor-save-error text-error">{{ saveError }}</div>
 
 		<ConfirmDialog
-			:visible="askingToReplace"
+			:visible="replacement !== null"
 			:title="t('replaceTitle')"
-			:message="t('replaceAsk', { name: draft.name })"
+			:message="t('replaceAsk', { name: replacement?.name ?? '' })"
 			:confirm-label="t('replace')"
-			:fallback-focus="() => nameInput"
 			@confirm="replaceOther"
-			@cancel="askingToReplace = false"
+			@cancel="replacement = null"
 		/>
 	</div>
 </template>
@@ -366,50 +365,80 @@ function handleExport() {
 // ── Save ────────────────────────────────────────────────────────────
 
 const nameInput = ref<HTMLInputElement | null>(null);
-const askingToReplace = ref(false);
+/** Whether the hub is being asked if the name typed is another theme's. */
+const checkingName = ref(false);
+/** The draft that would replace another theme, while that is being asked. */
+const replacement = ref<LastermTheme | null>(null);
 
-/** An edit is saved under the name typed: the name of another theme would replace that one. */
-function handleSave() {
-	if (nameError.value) return;
-	const taken = themeStore.availableThemes.some((other) => other.name === draft.name);
-	if (!isNew.value && draft.name !== source.name && taken) {
-		askingToReplace.value = true;
-		return;
+function hubRequest(path: string, method: string, body?: LastermTheme): Promise<Response> {
+	return hubFetch(`${hubBaseUrl()}${path}`, {
+		method,
+		headers: {
+			...(body !== undefined && { "Content-Type": "application/json" }),
+			Authorization: `Bearer ${authStore.token ?? ""}`,
+		},
+		...(body !== undefined && { body: JSON.stringify(body) }),
+	});
+}
+
+async function failureOf(response: Response): Promise<SaveFailure> {
+	const body = (await response.json().catch(() => null)) as { message?: string } | null;
+	return body?.message == null ? { status: response.status } : { detail: body.message };
+}
+
+const failureFrom = (err: unknown): SaveFailure =>
+	err instanceof Error ? { detail: err.message } : { network: true };
+
+/**
+ * An edit is saved under the name typed, so the name of another theme would replace that one. The
+ * hub says whether there is one: the list read before may be out of date.
+ */
+async function handleSave() {
+	if (nameError.value || checkingName.value) return;
+	saveFailure.value = null;
+	const theme = buildThemeFromDraft();
+	if (!isNew.value && theme.name !== source.name) {
+		checkingName.value = true;
+		try {
+			const response = await hubRequest(`/api/themes/${encodeURIComponent(theme.name)}`, "GET");
+			if (response.ok) {
+				replacement.value = theme;
+				return;
+			}
+			if (response.status !== 404) {
+				saveFailure.value = await failureOf(response);
+				return;
+			}
+		} catch (err) {
+			saveFailure.value = failureFrom(err);
+			return;
+		} finally {
+			checkingName.value = false;
+		}
 	}
-	void save();
+	await save(theme);
 }
 
 function replaceOther() {
-	askingToReplace.value = false;
-	void save();
+	const theme = replacement.value;
+	replacement.value = null;
+	if (theme === null) return;
+	// Save is off while the hub answers, and the keyboard would leave the editor with it.
+	nameInput.value?.focus();
+	void save(theme);
 }
 
-async function save() {
+async function save(theme: LastermTheme) {
 	saving.value = true;
 	saveFailure.value = null;
 
-	const theme = buildThemeFromDraft();
-
 	try {
-		const method = isNew.value ? "POST" : "PUT";
-		const url = isNew.value
-			? `${hubBaseUrl()}/api/themes`
-			: `${hubBaseUrl()}/api/themes/${encodeURIComponent(theme.name)}`;
-
-		const response = await hubFetch(url, {
-			method,
-			headers: {
-				"Content-Type": "application/json",
-				Authorization: `Bearer ${authStore.token ?? ""}`,
-			},
-			body: JSON.stringify(theme),
-		});
+		const response = isNew.value
+			? await hubRequest("/api/themes", "POST", theme)
+			: await hubRequest(`/api/themes/${encodeURIComponent(theme.name)}`, "PUT", theme);
 
 		if (!response.ok) {
-			const body = (await response.json().catch(() => null)) as {
-				message?: string;
-			} | null;
-			saveFailure.value = body?.message == null ? { status: response.status } : { detail: body.message };
+			saveFailure.value = await failureOf(response);
 			return;
 		}
 
@@ -419,7 +448,7 @@ async function save() {
 		await themeStore.setTheme(theme);
 		emit("saved", theme);
 	} catch (err) {
-		saveFailure.value = err instanceof Error ? { detail: err.message } : { network: true };
+		saveFailure.value = failureFrom(err);
 	} finally {
 		saving.value = false;
 	}

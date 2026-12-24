@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
+import type { LastermTheme } from "@lasterm/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "../server.fixture.js";
@@ -173,21 +173,6 @@ describe("POST /api/themes", () => {
 		expect(body.error.code).toBe("THEME_EXISTS");
 	});
 
-	it("refuses the name of a bundled theme whose file cannot be read (409)", async () => {
-		const file = join(tempDir, "themes", "dracula.json");
-		await writeFile(file, "not a theme");
-
-		const res = await server.inject({
-			method: "POST",
-			url: "/api/themes",
-			payload: { ...VALID_CUSTOM_THEME, name: "dracula" },
-		});
-
-		expect(res.statusCode).toBe(409);
-		expect(res.json<{ error: { code: string } }>().error.code).toBe("BUNDLED_THEME");
-		expect(await readFile(file, "utf-8")).toBe("not a theme");
-	});
-
 	it("rejects invalid theme (400)", async () => {
 		const res = await server.inject({
 			method: "POST",
@@ -225,17 +210,16 @@ describe("PUT /api/themes/:name", () => {
 		expect(get.json<LastermTheme>().author).toBe("Updated Author");
 	});
 
-	it("refuses the name of a bundled theme (409), which stays as it was", async () => {
+	it("creates a theme under a free name", async () => {
 		const res = await server.inject({
 			method: "PUT",
-			url: "/api/themes/dracula",
-			payload: { ...VALID_CUSTOM_THEME, author: "Me" },
+			url: "/api/themes/brand-new",
+			payload: VALID_CUSTOM_THEME,
 		});
-		expect(res.statusCode).toBe(409);
-		expect(res.json<{ error: { code: string } }>().error.code).toBe("BUNDLED_THEME");
+		expect(res.statusCode).toBe(200);
 
-		const get = await server.inject({ method: "GET", url: "/api/themes/dracula" });
-		expect(get.json<LastermTheme>()).toEqual(BUNDLED_THEMES.dracula);
+		const get = await server.inject({ method: "GET", url: "/api/themes/brand-new" });
+		expect(get.json<LastermTheme>()).toEqual({ ...VALID_CUSTOM_THEME, name: "brand-new" });
 	});
 });
 
@@ -279,9 +263,10 @@ describe("DELETE /api/themes/:name", () => {
 describe("theme writes — CONFIG_CHANGED", () => {
 	let mini: FastifyInstance;
 	let announced: unknown[];
+	let dir: string;
 
 	beforeEach(async () => {
-		const dir = await mkdtemp(join(tmpdir(), "lasterm-theme-announce-"));
+		dir = await mkdtemp(join(tmpdir(), "lasterm-theme-announce-"));
 		const manager = new ThemeManager(dir);
 		await manager.init();
 		mini = Fastify({ logger: false });
@@ -319,6 +304,32 @@ describe("theme writes — CONFIG_CHANGED", () => {
 		]);
 	});
 
+	it.each([
+		["PUT", "a theme of its own", JSON.stringify({ ...VALID_CUSTOM_THEME, name: "dracula" })],
+		["PUT", "what no theme is", "{}"],
+		["PUT", "nothing", null],
+		["POST", "what no theme is", "{}"],
+		["POST", "nothing", null],
+	] as const)(
+		"refuses a %s under a bundled theme's name whose file holds %s",
+		async (method, _what, held) => {
+			const file = join(dir, "themes", "dracula.json");
+			if (held === null) await rm(file);
+			else await writeFile(file, held);
+
+			const res = await mini.inject({
+				method,
+				url: method === "PUT" ? "/api/themes/dracula" : "/api/themes",
+				payload: { ...VALID_CUSTOM_THEME, name: "dracula" },
+			});
+
+			expect(res.statusCode).toBe(409);
+			expect(res.json<{ error: { code: string } }>().error.code).toBe("BUNDLED_THEME");
+			expect(await readFile(file, "utf-8").catch(() => null)).toBe(held);
+			expect(announced).toEqual([]);
+		},
+	);
+
 	it("announces nothing for a write it refused", async () => {
 		await mini.inject({
 			method: "POST",
@@ -326,7 +337,6 @@ describe("theme writes — CONFIG_CHANGED", () => {
 			payload: { name: "Not A Valid Name" },
 		});
 		await mini.inject({ method: "DELETE", url: "/api/themes/catppuccin-mocha" });
-		await mini.inject({ method: "PUT", url: "/api/themes/dracula", payload: VALID_CUSTOM_THEME });
 
 		expect(announced).toEqual([]);
 	});

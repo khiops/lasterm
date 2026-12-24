@@ -8,9 +8,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
 import { useConfigStore } from "../../../stores/config.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
-import type { Scope } from "../../../stores/settings.js";
+import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import { useThemeStore } from "../../../stores/theme.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
+import SettingsPanel from "../SettingsPanel.vue";
 import AppearanceCategory from "./AppearanceCategory.vue";
 
 // No hub: the theme picker's requests get nothing.
@@ -277,32 +278,42 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 	const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
 	const field = (id: string) => root.querySelector<HTMLInputElement>(id)!;
 	const saveButton = () => root.querySelector<HTMLButtonElement>(".theme-editor-btn--primary")!;
-	/** Each theme sent to the hub: where, its name and its author. */
+	/** Each theme sent to the hub: where, its name, its author and its red. */
 	const sent = () =>
 		mocks.hubFetch.mock.calls
-			.filter(([, init]) => init?.method !== undefined)
+			.filter(([, init]) => init?.body !== undefined)
 			.map(([url, init]) => {
-				const { name, author } = JSON.parse(String(init?.body)) as LastermTheme;
-				return [init?.method, new URL(url, "https://hub.test").pathname, name, author];
+				const { name, author, colors } = JSON.parse(String(init?.body)) as LastermTheme;
+				return [init?.method, new URL(url, "https://hub.test").pathname, name, author, colors.red];
 			});
+	const red = () => field('[aria-label="Red hex color"]');
 
 	function type(id: string, text: string) {
 		field(id).value = text;
 		field(id).dispatchEvent(new Event("input"));
+		field(id).dispatchEvent(new Event("change"));
 	}
 
-	/** The theme "mine" open in the editor beside "model", with a new author and `name` typed. */
-	async function editMineAs(name: string) {
+	/**
+	 * The theme "mine" open in the editor beside "model", with a new author, a new red and `name`
+	 * typed. The window's list of themes lacks "model": it was read before that one was made.
+	 */
+	async function editMineAs(name: string, show: () => void = () => void mount("global")) {
 		const themes = [...Object.values(BUNDLED_THEMES), own("mine", "me"), own("model", "someone")];
-		mocks.hubFetch.mockImplementation(async (_url, init) =>
-			init?.method === undefined ? Response.json(themes) : Response.json({ name }),
-		);
-		mount("global");
+		mocks.hubFetch.mockImplementation(async (url, init) => {
+			if (init?.body !== undefined) return Response.json({ name });
+			const path = new URL(url, "https://hub.test").pathname;
+			if (path === "/api/themes") return Response.json(themes.filter((t) => t.name !== "model"));
+			const theme = themes.find((t) => path === `/api/themes/${t.name}`);
+			return theme ? Response.json(theme) : new Response("{}", { status: 404 });
+		});
+		show();
 		vi.spyOn(useThemeStore(), "setTheme").mockResolvedValue();
 		await vi.waitFor(() => expect(root.querySelector('[aria-label="Edit mine"]')).not.toBeNull());
 		root.querySelector<HTMLElement>('[aria-label="Edit mine"]')?.click();
 		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).not.toBeNull());
 		type("#te-author", "edited");
+		type('[aria-label="Red hex color"]', "#aa0000");
 		type("#te-name", name);
 		await nextTick();
 	}
@@ -327,6 +338,7 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 		await vi.waitFor(() => expect(question()).toBeNull());
 		expect(field("#te-name").value).toBe("model");
 		expect(field("#te-author").value).toBe("edited");
+		expect(red().value).toBe("#aa0000");
 		expect(sent()).toEqual([]);
 	});
 
@@ -338,7 +350,7 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 
 		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).toBeNull());
 		expect(question()).toBeNull();
-		expect(sent()).toEqual([["PUT", "/api/themes/model", "model", "edited"]]);
+		expect(sent()).toEqual([["PUT", "/api/themes/model", "model", "edited", "#aa0000"]]);
 	});
 
 	it.each(["mine", "brand-new"])("asks nothing to save it as %s", async (name) => {
@@ -346,7 +358,7 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 		saveButton().click();
 
 		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).toBeNull());
-		expect(sent()).toEqual([["PUT", `/api/themes/${name}`, name, "edited"]]);
+		expect(sent()).toEqual([["PUT", `/api/themes/${name}`, name, "edited", "#aa0000"]]);
 	});
 
 	it("refuses the name of a theme that comes with Lasterm", async () => {
@@ -364,6 +376,7 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 		await vi.waitFor(() => expect(root.querySelector(".theme-picker-btn")).not.toBeNull());
 		root.querySelector<HTMLElement>(".theme-picker-btn")?.click();
 		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).not.toBeNull());
+		expect(field("#te-name").value).toBe("lasterm-dark");
 		type("#te-name", "dracula");
 		await nextTick();
 		expect(root.querySelector("#te-name-error")).toBeNull();
@@ -377,18 +390,91 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 		expect(question()).toBeNull();
 	});
 
-	it("keeps the keyboard in the editor when the replacement fails", async () => {
+	it("saves nothing while the hub cannot say whether the name is taken", async () => {
 		await editMineAs("model");
 		mocks.hubFetch.mockImplementation(async () => new Response("{}", { status: 500 }));
-		saveButton().focus();
 		saveButton().click();
-		await vi.waitFor(() => expect(question()).not.toBeNull());
-		question()?.querySelector<HTMLElement>(".btn-danger")?.click();
 
 		await vi.waitFor(() =>
 			expect(root.querySelector(".theme-editor-save-error")?.textContent).toBe("Save failed (500)"),
 		);
-		expect(root.querySelector(".theme-editor")?.contains(document.activeElement)).toBe(true);
+		expect(question()).toBeNull();
+		expect(sent()).toEqual([]);
+		expect(saveButton().disabled).toBe(false);
+	});
+
+	it.each([
+		["fr", "Un thème nommé « model » existe déjà. Le remplacer ?", "Annuler", "Remplacer"],
+		["es", "Ya existe un tema llamado «model». ¿Reemplazarlo?", "Cancelar", "Reemplazar"],
+		["de", "Ein Farbschema namens „model“ gibt es bereits. Ersetzen?", "Abbrechen", "Ersetzen"],
+		["pt-BR", "Já existe um tema chamado “model”. Substituir?", "Cancelar", "Substituir"],
+		["zh-Hans", "已存在名为“model”的主题。要替换它吗？", "取消", "替换"],
+		[
+			"ja",
+			"「model」という名前のテーマは既にあります。置き換えますか？",
+			"キャンセル",
+			"置き換える",
+		],
+	] as const)("asks in %s", async (locale, text, cancel, replace) => {
+		await editMineAs("model");
+		const language = useDisplayLanguageStore();
+		try {
+			await language.choose(locale);
+			saveButton().click();
+			await vi.waitFor(() =>
+				expect(question()?.querySelector(".confirm-message")?.textContent).toBe(text),
+			);
+			expect(
+				[...question()!.querySelectorAll("button")].map((button) => button.textContent?.trim()),
+			).toEqual([cancel, replace]);
+		} finally {
+			await language.choose("system");
+		}
+	});
+
+	it("keeps the keyboard in the editor, in Settings, whatever the answer", async () => {
+		await editMineAs("model", () => {
+			const pinia = createPinia();
+			setActivePinia(pinia);
+			const settings = useSettingsStore();
+			vi.spyOn(settings, "loadCascade").mockResolvedValue();
+			settings.activeCategory = "appearance";
+			root = document.createElement("div");
+			document.body.appendChild(root);
+			app = createApp(SettingsPanel, { visible: true });
+			app.use(pinia);
+			app.mount(root);
+			root = document.querySelector<HTMLElement>(".settings-panel")!;
+		});
+		const pressed = async (key: string) => {
+			document.activeElement?.dispatchEvent(
+				new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+			);
+			await nextTick();
+		};
+		saveButton().focus();
+		saveButton().click();
+		await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe("Cancel"));
+		await pressed("Escape");
+		await vi.waitFor(() => expect(document.activeElement).toBe(saveButton()));
+		expect(question()).toBeNull();
+		expect(sent()).toEqual([]);
+
+		saveButton().click();
+		await vi.waitFor(() => expect(question()).not.toBeNull());
+		let answer = (_response: Response) => {};
+		mocks.hubFetch.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+		question()?.querySelector<HTMLElement>(".btn-danger")?.click();
+		await vi.waitFor(() => expect(saveButton().disabled).toBe(true));
+		await vi.waitFor(() => expect(question()).toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(document.activeElement).toBe(field("#te-name"));
+
+		answer(new Response("{}", { status: 500 }));
+		await vi.waitFor(() =>
+			expect(root.querySelector(".theme-editor-save-error")?.textContent).toBe("Save failed (500)"),
+		);
+		expect(document.activeElement).toBe(field("#te-name"));
 		expect(field("#te-name").value).toBe("model");
 	});
 });

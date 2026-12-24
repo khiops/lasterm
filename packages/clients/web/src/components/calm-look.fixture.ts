@@ -8,7 +8,7 @@ import { contrastRatio } from "../stores/theme.js";
 
 export type Rgb = [number, number, number];
 
-const MOCHA = BUNDLED_THEMES["catppuccin-mocha"]!;
+const MOCHA = BUNDLED_THEMES["catppuccin-mocha"] as LastermTheme;
 const {
 	badgeInfo: _info,
 	badgeWarning: _warning,
@@ -99,7 +99,7 @@ export function drawnGround(el: Element | null): Rgb {
 		if (style.backgroundImage.startsWith("linear-gradient")) {
 			const wash = coloursIn(style.backgroundImage);
 			if (new Set(wash.map(String)).size !== 1) throw new Error("a gradient, not a wash");
-			layers.push(wash[0]!);
+			layers.push(...wash.slice(0, 1));
 		}
 		const own = coloursIn(style.backgroundColor)[0];
 		if (own === undefined) throw new Error(`cannot read the background ${style.backgroundColor}`);
@@ -166,19 +166,27 @@ export async function layersAt(
 export const sameColour = (a: Rgb, b: Rgb, apart = 2): boolean =>
 	a.every((c, i) => Math.abs(c - (b[i] ?? 0)) <= apart);
 
+/** The colour of an element's text, as the browser computes it. */
+function textColour(el: Element, pseudo?: string): [number, number, number, number] {
+	const { color } = getComputedStyle(el, pseudo);
+	const colour = coloursIn(color)[0];
+	if (colour === undefined) throw new Error(`cannot read the colour ${color}`);
+	return colour;
+}
+
 /** A colour of the theme, by the name of its variable. */
 export function themeColour(name: string): Rgb {
 	const probe = document.createElement("i");
 	probe.style.color = `var(${name})`;
 	document.body.appendChild(probe);
-	const [r, g, b] = coloursIn(getComputedStyle(probe).color)[0]!;
+	const [r, g, b] = textColour(probe);
 	probe.remove();
 	return [r, g, b];
 }
 
 /** The contrast of a text on what it is drawn on, with every opacity over it. */
 export function textContrast(el: Element, pseudo?: string): number {
-	const [r, g, b, alpha] = coloursIn(getComputedStyle(el, pseudo).color)[0]!;
+	const [r, g, b, alpha] = textColour(el, pseudo);
 	let opacity = alpha * (pseudo === undefined ? 1 : Number(getComputedStyle(el, pseudo).opacity));
 	for (let at: Element | null = el; at !== null; at = at.parentElement)
 		opacity *= Number(getComputedStyle(at).opacity);

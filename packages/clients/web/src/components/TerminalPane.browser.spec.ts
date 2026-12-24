@@ -494,6 +494,12 @@ describe("TerminalPane's header", () => {
 			useWriteLockStore().handleWriteLock(T, holder, reserved);
 			await settle();
 
+			// 500 px in Segoe UI, Windows' own font; a system whose font is wider needs as much more.
+			const letters = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+			letters.font = getComputedStyle(one(".wl-action-text")).font;
+			const wider = letters.measureText("abcdefghijklmnopqrstuvwxyz").width / 146.7;
+			const wordsFit = Math.ceil((500 * Math.max(1, wider)) / 10) * 10;
+
 			const steps: string[] = [];
 			for (let width = 1000; width >= 300; width -= 10) {
 				await widen(header, width);
@@ -503,7 +509,7 @@ describe("TerminalPane's header", () => {
 					chipIsCut() && "chip",
 				].filter((step) => step !== false);
 				if (steps.at(-1) !== dropped.join()) steps.push(dropped.join());
-				if (width === 500) expect(dropped, "at 500 px").not.toContain("labels");
+				if (width === wordsFit) expect(dropped, `at ${width} px`).not.toContain("labels");
 
 				// Whatever the width: nothing cut but the title, and the same height.
 				expect(header.scrollWidth, `${width} px`).toBeLessThanOrEqual(header.clientWidth);

@@ -1985,7 +1985,6 @@
 		"writeLockMessages.force": "",
 		"writeLockMessages.forceTitle": "",
 		"writeLockMessages.free": "",
-		"writeLockMessages.noLock": "",
 		"writeLockMessages.otherLock": "{client}",
 		"writeLockMessages.reader": "",
 		"writeLockMessages.reconnecting": "",
@@ -1994,7 +1993,6 @@
 		"writeLockMessages.releaseTitle": "",
 		"writeLockMessages.request": "",
 		"writeLockMessages.requestTitle": "",
-		"writeLockMessages.writer": "",
 		"writeLockMessages.yourLock": ""
 	}
 }

@@ -406,6 +406,19 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 		expect(saveButton().disabled).toBe(false);
 	});
 
+	// An answer left unread holds one of the desktop's few connections to the hub.
+	it.each([
+		["brand-new", 404],
+		["model", 200],
+	])("lets go of the hub's answer about %s, a %i", async (name, status) => {
+		await editMineAs(name);
+		const cancel = vi.fn();
+		mocks.hubFetch.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status }));
+		saveButton().click();
+
+		await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+	});
+
 	/** Save pressed for `name`, the hub's answer about it held back until the function returned. */
 	async function saveHeld(name: string, status?: number) {
 		await editMineAs(name);

@@ -17,7 +17,7 @@
 			</div>
 		</div>
 
-		<TintPreview :profile="modelValue" :host="host" :group-name="groupName" />
+		<TintPreview class="preview" :profile="modelValue" :host="host" :group-name="groupName" />
 
 		<!-- Banner config -->
 		<fieldset class="settings-group">
@@ -262,6 +262,17 @@ function onTintField(field: string, value: unknown): void {
 .visual-profile-settings {
 	display: grid;
 	gap: 14px;
+}
+
+/* In view while what it shows is being changed, whichever part of the form that is in. */
+.preview {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+}
+
+.visual-profile-settings :is(input, label) {
+	scroll-margin-top: 130px;
 }
 
 .settings-group {

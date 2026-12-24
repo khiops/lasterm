@@ -22,7 +22,7 @@
 		v-else
 		class="key-card key-card--key surface-row"
 		:class="{ 'key-card--selected surface-row--selected': selected }"
-		@click="emit('select')"
+		@click="confirmDelete || emit('select')"
 	>
 		<div class="key-card-main">
 			<svg class="key-card-icon key-card-icon--key" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -45,7 +45,8 @@
 			>
 				<AppIcon name="trash" />
 			</AppButton>
-			<!-- Cancel stands where the bin was, so that a double click deletes nothing. -->
+			<!-- Cancel stands where the bin was, so that a double click deletes nothing. In a narrow
+			     window it goes to the next line: the card then chooses nothing while it asks. -->
 			<div v-else class="key-card-confirm" @click.stop>
 				<span class="key-card-confirm-label">{{ text(copy.deleteQuestion) }}</span>
 				<AppButton size="small" kind="danger" class="key-card-confirm-btn key-card-confirm-btn--danger" @click.stop="emit('delete')">{{ text(copy.delete) }}</AppButton>

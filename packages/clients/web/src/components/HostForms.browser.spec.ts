@@ -91,7 +91,7 @@ function answer(path: string, method: string): Response {
 		return Response.json({
 			path: "",
 			entries: [
-				{ name: "work", type: "directory", items: 3 },
+				{ name: "keys-of-the-servers-at-work", type: "directory", items: 3 },
 				...["ED25519", "ECDSA", "RSA", "DSA", "SK-SSH-ED448"].map((algorithm) => ({
 					name: `id_${algorithm}`,
 					type: "key",
@@ -343,6 +343,33 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_name, theme) => {
 	});
 });
 
+/** What shows for a moment only: a file held over the key picker, an import on its way. */
+describe.each(Object.entries(EVERY_THEME))("in %s, for a moment", (_name, theme) => {
+	it("reads what to do with a file held over the key picker", async () => {
+		await FORMS["the key picker"]?.open("en-US");
+		useThemeStore().setGlobalTheme(theme);
+		const files = new DataTransfer();
+		files.items.add(new File(["key"], "id_new"));
+		one(".ssh-picker-dialog").dispatchEvent(
+			new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: files }),
+		);
+		await settle();
+		expect(textsIn(one(".ssh-picker-drop-overlay"))).toHaveLength(2);
+		expectReadable(one(".ssh-picker-drop-overlay"), "over the picker");
+	});
+
+	it("reads the hosts being imported", async () => {
+		await open(BatchImportModal, {}, "show", "en-US");
+		await vi.waitFor(() => one(".entry-row"));
+		await press(".entry-row input");
+		vi.mocked(fetch).mockReturnValue(new Promise(() => {}));
+		useThemeStore().setGlobalTheme(theme);
+		await press(".batch-import-modal .btn-primary");
+		expect(one(".entry-row input").matches(":disabled")).toBe(true);
+		expectReadable(one(".batch-import-modal"), "being imported");
+	});
+});
+
 /** Pressed, or in two states at once, a row has the strongest ground of its surface, alone. */
 function expectStrongest(row: Element, state: string): void {
 	const parent = row.parentElement as Element;
@@ -359,6 +386,8 @@ function expectStrongest(row: Element, state: string): void {
 it.each([
 	["one-half-light", [250, 250, 250], "rgb(56, 58, 66)"],
 	["dracula", [40, 42, 54], "rgb(248, 248, 242)"],
+	// Its text does not read on its ground: the terminal shows it so, and the preview too.
+	["user-midgrey", [117, 117, 117], "rgb(143, 143, 143)"],
 ])("previews a pane on the terminal colours of %s", async (name, ground, text) => {
 	await FORMS["a host's appearance"]?.open("en-US");
 	const theme = EVERY_THEME[name];
@@ -374,6 +403,43 @@ it.each([
 });
 
 // ─── The size of the window ──────────────────────────────────────────────────
+
+it("keeps the preview in view beside each field that changes it", async () => {
+	await page.viewport(360, 640);
+	await FORMS["a host's appearance"]?.open("en-US");
+	for (const field of ["#banner-text", ".border-inherit", "#tint-opacity"]) {
+		one(field).scrollIntoView({ block: "nearest" });
+		await settle();
+		inView(one(".tint-preview"), `the preview, at ${field}`);
+		inView(one(field), field);
+	}
+});
+
+it("leaves room for the keys under a deep folder's path in a narrow window", async () => {
+	await page.viewport(360, 640);
+	await FORMS["the key picker"]?.open("en-US");
+	for (let depth = 0; depth < 9; depth++) {
+		await press(".key-card:not(.key-card--key)");
+		await vi.waitFor(() => one(".key-card--key"));
+	}
+	expect(one(".ssh-picker-breadcrumb").getBoundingClientRect().height).toBeLessThanOrEqual(170);
+	expect(one(".ssh-picker-dialog .dialog-frame__content").clientHeight).toBeGreaterThan(120);
+	inView(one(".ssh-picker-add-btn"), "the upload");
+});
+
+it("chooses no key on a double click of its bin in a narrow window", async () => {
+	await page.viewport(360, 640);
+	const chosen = vi.fn();
+	const props = { modelValue: "", "onUpdate:modelValue": chosen };
+	await open(SshKeyPicker, props, "show", "en-US");
+	await vi.waitFor(() => one(".key-card--key"));
+	for (const card of [...document.querySelectorAll(".key-card--key")].slice(0, 7)) {
+		await userEvent.dblClick(card.querySelector(".key-card-delete") as Element);
+		await settle();
+	}
+	expect(document.querySelectorAll(".key-card-confirm").length).toBeGreaterThan(0);
+	expect(chosen).not.toHaveBeenCalled();
+});
 
 /** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
 function inView(el: Element, what: string): void {
@@ -401,6 +467,8 @@ describe.each([
 			const always = () => {
 				inView(card, "the dialog");
 				inView(one(`${form.card} h2`), "the title");
+				for (const cross of card.querySelectorAll(".dialog-frame__close"))
+					inView(cross, "the cross");
 				for (const button of card.querySelectorAll(".dialog-frame__buttons .app-button"))
 					inView(button, `"${button.textContent?.trim()}"`);
 				for (const said of card.querySelectorAll(".dialog-frame__buttons [role]"))

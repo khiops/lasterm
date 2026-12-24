@@ -284,7 +284,7 @@ async function onFileInputChange(event: Event): Promise<void> {
 	flex-shrink: 0;
 	flex-wrap: wrap;
 	align-items: center;
-	max-height: 25%;
+	max-height: 25vh;
 	overflow: auto;
 	padding: 6px 12px 0;
 }

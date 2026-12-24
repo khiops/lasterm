@@ -47,8 +47,9 @@ const { profile: visualProfile, bannerText, borderStyle, tintStyle } = useVisual
 	border: 1px solid var(--s-line);
 	border-radius: 10px;
 	overflow: hidden;
-	background: var(--s-ground);
-	color: var(--s-text);
+	/* What the terminal is drawn with, not the surfaces' text, which may be corrected to read. */
+	background: var(--nt-bg);
+	color: var(--nt-fg);
 	font-family: "Consolas", "Liberation Mono", monospace;
 	font-size: 11px;
 	line-height: 1.5;

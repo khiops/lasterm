@@ -3,19 +3,14 @@
 		<div class="form-header">
 			<h3 class="form-title">{{ t(isEdit ? 'edit' : 'new') }}</h3>
 			<div class="form-header-actions">
-				<button type="button" class="btn btn-ghost" @click="emit('cancel')">{{ message(language.locale, dialogActions.cancel) }}</button>
-				<button
-					type="button"
-					class="btn btn-primary"
-					:disabled="saving"
-					@click="handleSave"
-				>
+				<AppButton @click="emit('cancel')">{{ message(language.locale, dialogActions.cancel) }}</AppButton>
+				<AppButton kind="main" :disabled="saving" @click="handleSave">
 					{{ t(saving ? 'saving' : 'save') }}
-				</button>
+				</AppButton>
 			</div>
 		</div>
 
-		<div v-if="errorMessage" class="form-error" role="alert">
+		<div v-if="errorMessage" class="form-error text-error" role="alert">
 			{{ errorMessage }}
 		</div>
 
@@ -24,28 +19,30 @@
 			<h4 class="section-title">{{ t('basic') }}</h4>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-name">{{ t('name') }} <span class="required">*</span></label>
+				<label class="form-label" for="pf-name">{{ t('name') }} <span class="text-error">*</span></label>
 				<input
 					id="pf-name"
 					v-model="form.name"
-					class="form-input"
+					class="app-field"
 					type="text"
 					maxlength="100"
 					:placeholder="t('nameExample')"
+					:aria-invalid="refusedField === 'name' ? true : undefined"
 					autocomplete="off"
 				/>
 			</div>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-shell">{{ t('shell') }} <span class="required">*</span></label>
+				<label class="form-label" for="pf-shell">{{ t('shell') }} <span class="text-error">*</span></label>
 				<input
 					id="pf-shell"
 					v-model="form.shell"
-					class="form-input"
+					class="app-field"
 					type="text"
 					maxlength="512"
 					placeholder="/bin/zsh"
 					list="shell-suggestions"
+					:aria-invalid="refusedField === 'shell' ? true : undefined"
 					autocomplete="off"
 				/>
 				<datalist id="shell-suggestions">
@@ -54,16 +51,16 @@
 			</div>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-mode">{{ t('mode') }} <span class="required">*</span></label>
-				<select id="pf-mode" v-model="form.mode" class="form-select">
+				<label class="form-label" for="pf-mode">{{ t('mode') }} <span class="text-error">*</span></label>
+				<select id="pf-mode" v-model="form.mode" class="app-field">
 					<option value="shell">{{ t('interactive') }}</option>
 					<option value="process">{{ t('process') }}</option>
 				</select>
 			</div>
 
 			<div class="form-row">
-				<label class="form-label" for="pf-os">{{ t('os') }} <span class="required">*</span></label>
-				<select id="pf-os" v-model="form.supportedOs" class="form-select">
+				<label class="form-label" for="pf-os">{{ t('os') }} <span class="text-error">*</span></label>
+				<select id="pf-os" v-model="form.supportedOs" class="app-field">
 					<option value="any">{{ t('any') }}</option>
 					<option value="linux">Linux</option>
 					<option value="darwin">macOS</option>
@@ -76,7 +73,7 @@
 				<input
 					id="pf-cwd"
 					v-model="form.cwd"
-					class="form-input"
+					class="app-field"
 					type="text"
 					maxlength="1024"
 					placeholder="/home/user"
@@ -85,19 +82,18 @@
 			</div>
 
 			<div class="form-row form-row-checkbox">
-				<label class="form-label-inline">
-					<input v-model="form.elevated" type="checkbox" class="form-checkbox" />
+				<label class="app-check">
+					<input v-model="form.elevated" type="checkbox" />
 					{{ t('elevated') }}
 				</label>
 			</div>
 
 			<div v-if="powerShell" class="form-row form-row-checkbox">
-				<label class="form-label-inline">
+				<label class="app-check">
 					<input
 						id="pf-report-directory"
 						v-model="form.reportDirectory"
 						type="checkbox"
-						class="form-checkbox"
 						aria-describedby="pf-report-directory-hint"
 					/>
 					{{ t('reportDirectory') }}
@@ -124,19 +120,28 @@
 			<div class="args-list">
 				<div v-for="(arg, i) in form.args" :key="i" class="arg-chip">
 					<span class="arg-text">{{ arg }}</span>
-					<button type="button" class="arg-remove" :aria-label="t('removeArg', { argument: arg })" @click="removeArg(i)">×</button>
+					<AppButton
+						class="arg-remove"
+						kind="quiet"
+						size="small"
+						icon
+						:label="t('removeArg', { argument: arg })"
+						@click="removeArg(i)"
+					>
+						<AppIcon name="close" />
+					</AppButton>
 				</div>
 				<div class="arg-add-row">
 					<input
 						v-model="newArg"
-						class="form-input arg-input"
+						class="app-field arg-input"
 						type="text"
 						maxlength="1024"
 						:placeholder="t('addArg')"
 						:aria-label="t('addArg')"
 						@keydown.enter.prevent="addArg"
 					/>
-					<button type="button" class="btn btn-ghost btn-sm" @click="addArg">{{ t('add') }}</button>
+					<AppButton @click="addArg">{{ t('add') }}</AppButton>
 				</div>
 			</div>
 			<p class="field-hint">{{ t('argsHint') }}</p>
@@ -148,7 +153,7 @@
 
 			<div class="form-row">
 				<label class="form-label" for="pf-icon-type">{{ t('iconType') }}</label>
-				<select id="pf-icon-type" v-model="form.iconType" class="form-select">
+				<select id="pf-icon-type" v-model="form.iconType" class="app-field">
 					<option value="auto">{{ t('auto') }}</option>
 					<option value="emoji">{{ t('emoji') }}</option>
 					<option value="image">{{ t('imageUrl') }}</option>
@@ -162,7 +167,7 @@
 				<input
 					id="pf-icon-value"
 					v-model="form.iconValue"
-					class="form-input"
+					class="app-field"
 					type="text"
 					maxlength="256"
 					:placeholder="form.iconType === 'emoji' ? '🐚' : 'https://…'"
@@ -173,11 +178,10 @@
 			<div class="form-row">
 				<span id="pf-color-label" class="form-label">{{ t('color') }}</span>
 				<div class="color-row" role="group" aria-labelledby="pf-color-label">
-					<label class="form-label-inline">
+					<label class="app-check">
 						<input
 							id="pf-no-color"
 							type="checkbox"
-							class="form-checkbox"
 							:checked="noColor"
 							@change="onNoColor(($event.target as HTMLInputElement).checked)"
 						/>
@@ -187,7 +191,7 @@
 						v-if="!noColor"
 						id="pf-color"
 						type="color"
-						class="color-picker"
+						class="app-field"
 						:aria-label="t('profileColor')"
 						:value="form.color"
 						@input="form.color = ($event.target as HTMLInputElement).value"
@@ -203,7 +207,7 @@
 				<div v-for="(entry, i) in envEntries" :key="i" class="env-row">
 					<input
 						v-model="entry.key"
-						class="form-input env-key"
+						class="app-field env-key"
 						type="text"
 						placeholder="KEY"
 						:aria-label="t('variableName')"
@@ -214,42 +218,49 @@
 					<div class="env-value-wrap">
 						<input
 							v-model="entry.value"
-							class="form-input env-value"
+							class="app-field env-value"
 							:type="isSensitiveKey(entry.key) && !entry.revealed ? 'password' : 'text'"
 							:placeholder="isSensitiveKey(entry.key) ? '••••••••' : t('value')"
 							:aria-label="t('variableValue')"
 							autocomplete="off"
 							@input="syncEnv"
 						/>
-						<button
+						<AppButton
 							v-if="isSensitiveKey(entry.key)"
-							type="button"
 							class="env-reveal"
-							:title="t(entry.revealed ? 'hide' : 'reveal')"
-							:aria-label="t(entry.revealed ? 'hide' : 'reveal')"
+							kind="quiet"
+							size="small"
+							icon
+							:label="t(entry.revealed ? 'hide' : 'reveal')"
 							@click="entry.revealed = !entry.revealed"
 						>
-							{{ entry.revealed ? '🙈' : '👁' }}
-						</button>
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+								<path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0" />
+								<path v-if="entry.revealed" d="M4 4l16 16" />
+							</svg>
+						</AppButton>
 					</div>
-					<button type="button" class="env-remove" :aria-label="t('removeVariable')" @click="removeEnvEntry(i)">×</button>
+					<AppButton class="env-remove" kind="quiet" icon :label="t('removeVariable')" @click="removeEnvEntry(i)">
+						<AppIcon name="close" />
+					</AppButton>
 				</div>
 			</div>
-			<button type="button" class="btn btn-ghost btn-sm" @click="addEnvEntry">{{ t('addVariable') }}</button>
+			<AppButton @click="addEnvEntry">{{ t('addVariable') }}</AppButton>
 			<p class="field-hint">{{ t('envHint') }}</p>
 		</section>
 
 		<!-- ── Profile Overrides ─────────────────────────────────────────── -->
 		<section class="form-section">
-			<button
-				type="button"
+			<AppButton
 				class="collapsible-header"
+				kind="quiet"
 				:aria-expanded="showOverrides"
 				@click="showOverrides = !showOverrides"
 			>
-				<span class="section-title">{{ t('overrides') }}</span>
-				<span class="collapsible-chevron">{{ showOverrides ? '▲' : '▼' }}</span>
-			</button>
+				{{ t('overrides') }}
+				<AppIcon :name="showOverrides ? 'up' : 'down'" />
+			</AppButton>
 
 			<div v-if="showOverrides" class="collapsible-content">
 				<p class="field-hint">{{ t('overridesHint') }}</p>
@@ -259,7 +270,7 @@
 					<input
 						id="pf-font-family"
 						v-model="form.profileOverrides.fontFamily"
-						class="form-input"
+						class="app-field"
 						type="text"
 						:placeholder="t('inherited')"
 						autocomplete="off"
@@ -271,7 +282,7 @@
 					<input
 						id="pf-font-size"
 						v-model.number="form.profileOverrides.fontSize"
-						class="form-input"
+						class="app-field"
 						type="number"
 						min="8"
 						max="72"
@@ -281,7 +292,7 @@
 
 				<div class="form-row">
 					<label class="form-label" for="pf-cursor-style">{{ t('cursor') }}</label>
-					<select id="pf-cursor-style" v-model="form.profileOverrides.cursorStyle" class="form-select">
+					<select id="pf-cursor-style" v-model="form.profileOverrides.cursorStyle" class="app-field">
 						<option value="">{{ t('inherited') }}</option>
 						<option value="block">{{ t('block') }}</option>
 						<option value="underline">{{ t('underline') }}</option>
@@ -294,7 +305,7 @@
 					<input
 						id="pf-scrollback"
 						v-model.number="form.profileOverrides.scrollback"
-						class="form-input"
+						class="app-field"
 						type="number"
 						min="0"
 						max="100000"
@@ -304,7 +315,7 @@
 
 				<div class="form-row">
 					<label class="form-label" for="pf-env-mode">{{ t('envInheritance') }}</label>
-					<select id="pf-env-mode" v-model="form.profileOverrides.envMode" class="form-select">
+					<select id="pf-env-mode" v-model="form.profileOverrides.envMode" class="app-field">
 						<option value="">{{ t('inherited') }}</option>
 						<option value="inherit">{{ t('blocklist') }}</option>
 						<option value="minimal">{{ t('minimal') }}</option>
@@ -329,6 +340,8 @@ import { profileFormMessages } from "../../i18n/profile-form-messages.js";
 import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { type LaunchProfileBody, useProfilesStore } from "../../stores/profiles.js";
+import AppButton from "../AppButton.vue";
+import AppIcon from "../AppIcon.vue";
 import InlineMessage from "../InlineMessage.vue";
 import HostOverridesTable from "./HostOverridesTable.vue";
 
@@ -508,7 +521,7 @@ const shellSuggestions = computed<string[]>(() => {
 // ── Error state ──────────────────────────────────────────────────────────────
 
 type FormError =
-	| { key: "nameRequired" | "shellRequired" | "duplicate" }
+	| { key: "nameRequired" | "shellRequired" | "duplicate"; value: string }
 	| { detail: string };
 const error = ref<FormError | null>(null);
 const errorMessage = computed(() => {
@@ -518,6 +531,13 @@ const errorMessage = computed(() => {
 	return language.locale === "en-US"
 		? current.detail
 		: message(language.locale, settingsRuntimeMessages.profileSave, { detail: current.detail });
+});
+/** The field that still holds the value refused, outlined with it. */
+const refusedField = computed(() => {
+	const current = error.value;
+	if (current === null || !("key" in current)) return null;
+	const field = current.key === "shellRequired" ? "shell" : "name";
+	return form[field].trim() === current.value ? field : null;
 });
 const saving = ref(false);
 
@@ -548,15 +568,16 @@ async function handleSave(): Promise<void> {
 
 	// Validate
 	if (form.name.trim() === "") {
-		error.value = { key: "nameRequired" };
+		error.value = { key: "nameRequired", value: "" };
 		return;
 	}
 	if (form.shell.trim() === "") {
-		error.value = { key: "shellRequired" };
+		error.value = { key: "shellRequired", value: "" };
 		return;
 	}
 
 	saving.value = true;
+	const name = form.name.trim();
 	try {
 		// Build profile overrides (omit undefined/empty values)
 		const overrides: Partial<TerminalProfile> = {};
@@ -581,7 +602,7 @@ async function handleSave(): Promise<void> {
 		// What the form loaded: a field it shows empty is cleared only if this had one.
 		const stored = props.profile;
 		const body: LaunchProfileBody = {
-			name: form.name.trim(),
+			name,
 			shell: form.shell.trim(),
 			mode: form.mode,
 			supported_os: form.supportedOs,
@@ -610,7 +631,7 @@ async function handleSave(): Promise<void> {
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		if (msg.includes("409") || msg.toLowerCase().includes("duplicate")) {
-			error.value = { key: "duplicate" };
+			error.value = { key: "duplicate", value: name };
 		} else {
 			error.value = { detail: msg };
 		}
@@ -624,23 +645,23 @@ async function handleSave(): Promise<void> {
 .profile-form {
 	display: flex;
 	flex-direction: column;
-	gap: 0;
 }
 
 .form-header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
+	gap: 8px;
 	margin-bottom: 20px;
 	padding-bottom: 12px;
-	border-bottom: 1px solid var(--nt-border);
+	border-bottom: 1px solid var(--s-line);
 }
 
 .form-title {
 	margin: 0;
 	font-size: 15px;
-	font-weight: 700;
-	color: var(--nt-fg);
+	font-weight: 600;
 }
 
 .form-header-actions {
@@ -651,11 +672,10 @@ async function handleSave(): Promise<void> {
 .form-error {
 	padding: 10px 14px;
 	margin-bottom: 16px;
-	background: rgba(var(--nt-danger-rgb, 239, 68, 68), 0.1);
-	border: 1px solid rgba(var(--nt-danger-rgb, 239, 68, 68), 0.3);
-	border-radius: 6px;
+	border: 1px solid currentColor;
+	border-radius: 8px;
 	font-size: 13px;
-	color: var(--nt-danger);
+	overflow-wrap: anywhere;
 }
 
 .form-section {
@@ -665,11 +685,8 @@ async function handleSave(): Promise<void> {
 
 .section-title {
 	margin: 0 0 12px 0;
-	font-size: 11px;
-	font-weight: 700;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
+	font-size: 13px;
+	font-weight: 600;
 }
 
 .form-row {
@@ -680,75 +697,27 @@ async function handleSave(): Promise<void> {
 }
 
 .form-row-checkbox {
-	align-items: center;
+	flex-wrap: wrap;
 }
 
 .form-label {
 	width: 120px;
 	min-width: 120px;
 	font-size: 13px;
-	font-weight: 500;
-	color: var(--nt-fg);
 }
 
-.form-label-inline {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	font-size: 13px;
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.required {
-	color: var(--nt-danger);
-}
-
-.form-input {
+.form-row > .app-field {
 	flex: 1;
-	padding: 6px 10px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 5px;
-	color: var(--nt-fg);
-	font-size: 13px;
-	font-family: inherit;
-	outline: none;
-	transition: border-color 0.15s ease;
-}
-
-.form-input:focus {
-	border-color: var(--nt-accent);
-}
-
-.form-select {
-	flex: 1;
-	padding: 6px 10px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 5px;
-	color: var(--nt-fg);
-	font-size: 13px;
-	font-family: inherit;
-	cursor: pointer;
-	outline: none;
-}
-
-.form-select:focus {
-	border-color: var(--nt-accent);
-}
-
-.form-checkbox {
-	width: 14px;
-	height: 14px;
-	cursor: pointer;
-	accent-color: var(--nt-accent);
 }
 
 .field-hint {
 	margin: 4px 0 0;
-	font-size: 11px;
-	color: var(--nt-text-secondary);
+	font-size: 12px;
+	color: var(--s-soft);
+}
+
+.field-hint a {
+	color: var(--s-text);
 }
 
 /* ── Args ─────────────────────────────────────────────────────────────────── */
@@ -764,26 +733,17 @@ async function handleSave(): Promise<void> {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	padding: 3px 8px;
-	background: var(--nt-bg-surface);
-	border-radius: 12px;
+	min-width: 0;
+	padding: 1px 2px 1px 10px;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
 	font-size: 12px;
 	font-family: monospace;
-	color: var(--nt-fg);
 }
 
-.arg-remove {
-	background: none;
-	border: none;
-	cursor: pointer;
-	color: var(--nt-text-secondary);
-	font-size: 14px;
-	line-height: 1;
-	padding: 0 2px;
-}
-
-.arg-remove:hover {
-	color: var(--nt-danger);
+.arg-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 
 .arg-add-row {
@@ -805,17 +765,7 @@ async function handleSave(): Promise<void> {
 	gap: 8px;
 	flex: 1;
 	/* The picker's height: the row keeps it while the picker is hidden. */
-	min-height: 32px;
-}
-
-.color-picker {
-	width: 36px;
-	height: 32px;
-	padding: 2px;
-	border: 1px solid var(--nt-border);
-	border-radius: 5px;
-	background: none;
-	cursor: pointer;
+	min-height: 30px;
 }
 
 /* ── Env ──────────────────────────────────────────────────────────────────── */
@@ -834,132 +784,65 @@ async function handleSave(): Promise<void> {
 }
 
 .env-key {
-	width: 120px;
-	min-width: 120px;
-	flex: 0 0 120px;
+	flex: 0 1 120px;
 	font-family: monospace;
-	font-size: 12px;
 }
 
 .env-eq {
-	color: var(--nt-text-secondary);
-	font-weight: 600;
 	flex-shrink: 0;
+	color: var(--s-soft);
 }
 
 .env-value-wrap {
-	flex: 1;
 	position: relative;
 	display: flex;
+	flex: 1;
 	align-items: center;
+	min-width: 0;
 }
 
 .env-value {
 	flex: 1;
 	font-family: monospace;
-	font-size: 12px;
+}
+
+/* Room for the button that shows the value. */
+.env-value-wrap:has(.env-reveal) .env-value {
+	padding-right: 32px;
 }
 
 .env-reveal {
 	position: absolute;
-	right: 6px;
-	background: none;
-	border: none;
-	cursor: pointer;
-	font-size: 14px;
-	padding: 0;
-	opacity: 0.7;
+	right: 3px;
 }
 
-.env-reveal:hover {
-	opacity: 1;
-}
-
-.env-remove {
-	background: none;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 16px;
-	cursor: pointer;
-	padding: 0 4px;
-	line-height: 1;
-	flex-shrink: 0;
-}
-
-.env-remove:hover {
-	color: var(--nt-danger);
+.env-reveal svg {
+	width: 14px;
+	height: 14px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
 
 /* ── Collapsible overrides ────────────────────────────────────────────────── */
 
 .collapsible-header {
-	display: flex;
-	align-items: center;
 	justify-content: space-between;
-	width: 100%;
-	background: none;
-	border: none;
-	cursor: pointer;
-	padding: 0 0 12px 0;
-	color: var(--nt-fg);
-}
-
-.collapsible-header:hover .section-title {
-	color: var(--nt-fg);
-}
-
-.collapsible-chevron {
-	font-size: 10px;
-	color: var(--nt-text-secondary);
+	width: calc(100% + 16px);
+	margin: 0 -8px 8px;
+	padding: 0 8px;
+	color: var(--s-text);
+	font-size: 13px;
+	font-weight: 600;
 }
 
 .collapsible-content {
 	padding-top: 4px;
 }
 
-/* ── Buttons ──────────────────────────────────────────────────────────────── */
-
-.btn {
-	padding: 6px 14px;
-	border-radius: 5px;
-	font-size: 13px;
-	font-family: inherit;
-	font-weight: 500;
-	cursor: pointer;
-	border: 1px solid transparent;
-	transition:
-		background 0.15s ease,
-		border-color 0.15s ease,
-		opacity 0.15s ease;
-}
-
-.btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.btn-primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-	border-color: var(--nt-accent);
-}
-
-.btn-primary:hover:not(:disabled) {
-	filter: brightness(1.1);
-}
-
-.btn-ghost {
-	background: transparent;
-	color: var(--nt-fg);
-	border-color: var(--nt-border);
-}
-
-.btn-ghost:hover:not(:disabled) {
-	background: var(--nt-hover);
-}
-
-.btn-sm {
-	padding: 4px 10px;
-	font-size: 12px;
+.collapsible-content > .field-hint {
+	margin-bottom: 10px;
 }
 </style>

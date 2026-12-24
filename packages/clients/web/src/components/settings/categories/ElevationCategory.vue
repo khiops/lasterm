@@ -1,5 +1,5 @@
 <template>
-	<div class="elevation-category">
+	<div class="elevation-category surface-card">
 		<!-- Linux -->
 		<section class="settings-section settings-section--first">
 			<h3 class="section-title">Linux</h3>
@@ -165,12 +165,13 @@ function onCustomChange(key: string, value: unknown): void {
 .elevation-category {
 	display: flex;
 	flex-direction: column;
+	color: var(--s-text);
 }
 
 .settings-section {
 	margin-top: 24px;
 	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 }
 
 .settings-section--first {
@@ -183,8 +184,5 @@ function onCustomChange(key: string, value: unknown): void {
 	margin: 0 0 12px 0;
 	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 </style>

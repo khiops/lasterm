@@ -9,6 +9,7 @@ import { type App, createApp, h, nextTick } from "vue";
 import { useAgentManagerStore } from "../../../stores/agent-manager.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useToastStore } from "../../../stores/toast.js";
+import { hubFetch } from "../../../utils/hub-fetch.js";
 import AgentManagerCategory from "./AgentManagerCategory.vue";
 
 // No hub: every request the category makes as it opens gets nothing.
@@ -76,28 +77,70 @@ describe("Settings › Agents › versions that do not match", () => {
 });
 
 describe("Settings › Agents › Display language", () => {
-	it("asks to remove cached agents in French and cancellation does not prune them", async () => {
+	it("asks before removing unused agents: Cancel, Escape and a press beside remove nothing, the action removes once", async () => {
+		localStorage.setItem("lasterm_token", "test-token");
 		mount();
 		const language = useDisplayLanguageStore();
-		const previousConfirm = Object.getOwnPropertyDescriptor(window, "confirm");
-		const confirm = vi.fn(() => false);
-		Object.defineProperty(window, "confirm", { configurable: true, value: confirm });
-		const prune = vi.spyOn(useAgentManagerStore(), "pruneStale");
+		const asked = vi.mocked(hubFetch);
+		const posts = () =>
+			asked.mock.calls
+				.filter(([, init]) => init?.method !== undefined && init.method !== "GET")
+				.map(([url, init]) => [init?.method, new URL(String(url), "http://hub").pathname]);
+		asked.mockClear();
+		const card = () => document.querySelector<HTMLElement>(".confirm-dialog");
+		const settle = async () => {
+			for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+		};
+		const opener = () =>
+			[...root.querySelectorAll<HTMLButtonElement>(".agent-toolbar button")].find(
+				(control) => control.textContent?.trim() === "Supprimer les binaires obsolètes",
+			) as HTMLButtonElement;
+		const ask = async () => {
+			opener().focus();
+			opener().click();
+			await settle();
+			expect(card()?.textContent).toContain("Supprimer les binaires d’agent obsolètes du cache ?");
+		};
+		const buttons = () => [...(card()?.querySelectorAll("button") ?? [])];
 		try {
 			await language.choose("fr");
-			await nextTick();
-			const button = [...root.querySelectorAll<HTMLButtonElement>(".agent-toolbar button")].find(
-				(control) => control.textContent?.trim() === "Supprimer les binaires obsolètes",
-			);
-			expect(button).toBeDefined();
-			button?.click();
-			expect(confirm).toHaveBeenCalledExactlyOnceWith(
-				"Supprimer les binaires d’agent obsolètes du cache ?",
-			);
-			expect(prune).not.toHaveBeenCalled();
+			await settle();
+			await ask();
+			expect(buttons().map((b) => [b.textContent?.trim(), b.className])).toEqual([
+				["Annuler", expect.stringContaining("app-button--ordinary")],
+				["Supprimer les binaires obsolètes", expect.stringContaining("app-button--danger")],
+			]);
+			expect(document.activeElement?.textContent?.trim()).toBe("Annuler");
+			const refusals: Array<() => void> = [
+				() => buttons()[0]?.click(),
+				() =>
+					document.activeElement?.dispatchEvent(
+						new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+					),
+				() => {
+					const beside = card()?.parentElement;
+					beside?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+					beside?.click();
+				},
+			];
+			for (const refuse of refusals) {
+				if (card() === null) await ask();
+				refuse();
+				await settle();
+				expect(card()).toBeNull();
+				expect(posts()).toEqual([]);
+				expect(document.activeElement).toBe(opener());
+			}
+			await ask();
+			expect(posts()).toEqual([]);
+			const action = buttons()[1];
+			action?.click();
+			action?.click();
+			await settle();
+			expect(card()).toBeNull();
+			expect(posts()).toEqual([["POST", "/api/agents/prune"]]);
 		} finally {
-			if (previousConfirm) Object.defineProperty(window, "confirm", previousConfirm);
-			else Reflect.deleteProperty(window, "confirm");
+			localStorage.removeItem("lasterm_token");
 			await language.choose("system");
 		}
 	});

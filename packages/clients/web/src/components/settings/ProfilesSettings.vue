@@ -1,5 +1,5 @@
 <template>
-	<div ref="settingsEl" class="profiles-settings">
+	<div ref="settingsEl" class="profiles-settings surface-card">
 		<!-- ── Form view ──────────────────────────────────────────────────── -->
 		<ProfileForm
 			v-if="formMode !== 'list'"
@@ -12,9 +12,7 @@
 		<template v-else>
 			<div class="profiles-header">
 				<h3 class="profiles-title">{{ t('title') }}</h3>
-				<button type="button" class="btn btn-primary" @click="openCreate">
-					{{ t('add') }}
-				</button>
+				<AppButton kind="main" @click="openCreate">{{ t('add') }}</AppButton>
 			</div>
 
 			<div v-if="profilesStore.loading" class="profiles-loading">
@@ -33,27 +31,29 @@
 					class="profile-card"
 				>
 					<!-- Reorder controls -->
-					<div class="reorder-col" :aria-label="t('reorder')">
-						<button
-							type="button"
-							class="reorder-btn"
+					<div class="reorder-col" role="group" :aria-label="t('reorder')">
+						<AppButton
+							kind="quiet"
+							size="small"
+							icon
 							:disabled="index === 0"
+							:label="t('moveProfileUp')"
 							:title="t('moveUp')"
-							:aria-label="t('moveProfileUp')"
 							@click="moveUp(index)"
 						>
-							▲
-						</button>
-						<button
-							type="button"
-							class="reorder-btn"
+							<AppIcon name="up" />
+						</AppButton>
+						<AppButton
+							kind="quiet"
+							size="small"
+							icon
 							:disabled="index === profilesStore.profiles.length - 1"
+							:label="t('moveProfileDown')"
 							:title="t('moveDown')"
-							:aria-label="t('moveProfileDown')"
 							@click="moveDown(index)"
 						>
-							▼
-						</button>
+							<AppIcon name="down" />
+						</AppButton>
 					</div>
 
 					<!-- Icon -->
@@ -65,14 +65,18 @@
 					<div class="profile-info">
 						<div class="profile-name-row">
 							<span class="profile-name">{{ profile.name }}</span>
-							<span v-if="profile.elevated" class="elevated-badge" :title="t('elevated')">🔒</span>
+							<span
+								v-if="profile.elevated"
+								class="elevated-badge"
+								role="img"
+								:aria-label="t('elevated')"
+								:title="t('elevated')"
+							><AppIcon name="lock" /></span>
 						</div>
 						<span class="profile-shell">{{ profile.shell }}</span>
 						<div class="profile-badges">
-							<span class="badge" :class="`badge-os-${profile.supportedOs}`">
-								{{ osBadgeLabel(profile.supportedOs) }}
-							</span>
-							<span class="badge badge-mode">
+							<span class="badge">{{ osBadgeLabel(profile.supportedOs) }}</span>
+							<span class="badge">
 								{{ t(profile.mode === 'shell' ? 'shell' : 'process') }}
 							</span>
 						</div>
@@ -80,69 +84,55 @@
 
 					<!-- Actions -->
 					<div class="profile-actions">
-						<button
-							type="button"
-							class="action-btn"
-							:aria-label="t('editProfile')"
-							@click="openEdit(profile)"
-						>
+						<AppButton size="small" :label="t('editProfile')" @click="openEdit(profile)">
 							{{ t('edit') }}
-						</button>
-						<button
-							type="button"
-							class="action-btn action-btn-danger"
-							:aria-label="t('deleteProfile')"
-							@click="confirmDelete(profile)"
-						>
+						</AppButton>
+						<AppButton size="small" :label="t('deleteProfile')" @click="confirmDelete(profile)">
 							{{ t('delete') }}
-						</button>
+						</AppButton>
 					</div>
 				</li>
 			</ul>
 		</template>
 
 		<!-- ── Delete confirmation ────────────────────────────────────────── -->
-		<!-- biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions lint/a11y/noNoninteractiveElementInteractions: the backdrop, not a control; Esc closes the dialog (#637) -->
-		<div v-if="deletingProfile" class="delete-confirm-overlay" @click.self="deletingProfile = null">
-			<!-- biome-ignore lint/a11y/noNoninteractiveElementInteractions: the dialog's own keys, Esc and Tab kept inside it (#637) -->
-			<div
-				ref="confirmEl"
+		<Teleport to="body">
+			<DialogFrame
+				v-if="deletingProfile"
+				ref="confirmFrame"
 				class="delete-confirm-dialog"
 				role="alertdialog"
 				aria-modal="true"
-				aria-labelledby="delete-profile-title"
 				aria-describedby="delete-profile-message"
+				:title="t('deleteTitle')"
+				:layer="950"
+				@backdrop="deletingProfile = null"
 				@keydown="onConfirmKeydown"
 			>
-				<h4 id="delete-profile-title" class="delete-confirm-title">{{ t('deleteTitle') }}</h4>
 				<p id="delete-profile-message" class="delete-confirm-msg">
 					<InlineMessage :value="profilesSettingsMessages.deleteConfirm">
 						<template #name><strong>{{ deletingProfile.name }}</strong></template>
 					</InlineMessage>
 				</p>
-				<div class="delete-confirm-actions dialog-button-row">
-					<button
-						type="button"
-						class="btn btn-secondary delete-confirm-cancel"
-						@click="deletingProfile = null"
-					>{{ message(language.locale, dialogActions.cancel) }}</button>
-					<button
-						type="button"
-						class="btn btn-danger"
-						:disabled="deleteInProgress"
-						@click="doDelete"
-					>
+				<template #buttons>
+					<AppButton size="large" class="delete-confirm-cancel" @click="deletingProfile = null">
+						{{ message(language.locale, dialogActions.cancel) }}
+					</AppButton>
+					<AppButton size="large" kind="danger" :disabled="deleteInProgress" @click="doDelete">
 						{{ t(deleteInProgress ? 'deleting' : 'delete') }}
-					</button>
-				</div>
-			</div>
-		</div>
+					</AppButton>
+				</template>
+			</DialogFrame>
+		</Teleport>
 	</div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { computed, onMounted, ref } from "vue";
 import type { LaunchProfile, SupportedOs } from "@lasterm/shared";
+import AppButton from "../AppButton.vue";
+import AppIcon from "../AppIcon.vue";
+import DialogFrame from "../DialogFrame.vue";
 import InlineMessage from "../InlineMessage.vue";
 import ProfileForm from "./ProfileForm.vue";
 import { useModalFocus } from "../../composables/useModalFocus.js";
@@ -151,9 +141,11 @@ import { message } from "../../i18n/messages.js";
 import { profilesSettingsMessages } from "../../i18n/profile-navigation-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useProfilesStore } from "../../stores/profiles.js";
+import { useThemeStore } from "../../stores/theme.js";
 import { firstTabbable } from "../../utils/focusable.js";
 
 const profilesStore = useProfilesStore();
+const themeStore = useThemeStore();
 const language = useDisplayLanguageStore();
 
 function t(key: keyof typeof profilesSettingsMessages): string {
@@ -190,7 +182,8 @@ const deleteInProgress = ref(false);
 // answer; Esc cancels; Tab stays inside; and the keyboard comes back to the Delete button, or,
 // once the profile is gone with it, to the list's first control.
 const settingsEl = ref<HTMLElement | null>(null);
-const confirmEl = ref<HTMLElement | null>(null);
+const confirmFrame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const confirmEl = computed(() => confirmFrame.value?.card ?? null);
 const { onKeydown: onConfirmKeydown } = useModalFocus({
 	open: () => deletingProfile.value !== null,
 	root: confirmEl,
@@ -206,7 +199,7 @@ function confirmDelete(profile: LaunchProfile): void {
 }
 
 async function doDelete(): Promise<void> {
-	if (!deletingProfile.value) return;
+	if (!deletingProfile.value || deleteInProgress.value) return;
 	deleteInProgress.value = true;
 	try {
 		await profilesStore.deleteProfile(deletingProfile.value.id);
@@ -255,10 +248,9 @@ function profileIcon(profile: LaunchProfile): string {
 }
 
 function iconStyle(profile: LaunchProfile): Record<string, string> {
-	if (profile.color) {
-		return { background: profile.color + "33", color: profile.color };
-	}
-	return {};
+	if (!profile.color) return {};
+	const tint = themeStore.hostTint(profile.color);
+	return { background: tint.rest, color: tint.text };
 }
 
 function osBadgeLabel(os: SupportedOs): string {
@@ -285,29 +277,30 @@ onMounted(async () => {
 .profiles-settings {
 	display: flex;
 	flex-direction: column;
-	position: relative;
+	color: var(--s-text);
 }
 
 /* ── Header ──────────────────────────────────────────────────────────────── */
 
 .profiles-header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	margin-bottom: 16px;
+	gap: 8px;
+	margin-bottom: 8px;
 }
 
 .profiles-title {
 	margin: 0;
 	font-size: 15px;
-	font-weight: 700;
-	color: var(--nt-fg);
+	font-weight: 600;
 }
 
 /* ── Loading / empty ─────────────────────────────────────────────────────── */
 
 .profiles-loading {
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-size: 13px;
 	padding: 24px 0;
 	text-align: center;
@@ -321,13 +314,12 @@ onMounted(async () => {
 .empty-message {
 	margin: 0;
 	font-size: 14px;
-	color: var(--nt-fg);
 }
 
 .empty-sub {
 	margin: 4px 0 0;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 /* ── Profile list ────────────────────────────────────────────────────────── */
@@ -336,53 +328,23 @@ onMounted(async () => {
 	list-style: none;
 	margin: 0;
 	padding: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
 }
 
 .profile-card {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 10px;
-	padding: 10px 12px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	transition: border-color 0.15s ease;
+	padding: 10px 0;
 }
 
-.profile-card:hover {
-	border-color: var(--nt-accent);
+.profile-card + .profile-card {
+	border-top: 1px solid var(--s-line);
 }
-
-/* ── Reorder ─────────────────────────────────────────────────────────────── */
 
 .reorder-col {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
-}
-
-.reorder-btn {
-	background: none;
-	border: none;
-	color: var(--nt-text-secondary);
-	cursor: pointer;
-	font-size: 9px;
-	padding: 1px 3px;
-	line-height: 1;
-	border-radius: 3px;
-}
-
-.reorder-btn:hover:not(:disabled) {
-	color: var(--nt-fg);
-	background: var(--nt-border);
-}
-
-.reorder-btn:disabled {
-	opacity: 0.2;
-	cursor: not-allowed;
 }
 
 /* ── Icon ────────────────────────────────────────────────────────────────── */
@@ -394,7 +356,7 @@ onMounted(async () => {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	background: var(--nt-bg-surface);
+	background: var(--s-hover);
 	border-radius: 8px;
 	font-size: 18px;
 	font-family: monospace;
@@ -403,7 +365,7 @@ onMounted(async () => {
 /* ── Info ────────────────────────────────────────────────────────────────── */
 
 .profile-info {
-	flex: 1;
+	flex: 1 1 120px;
 	min-width: 0;
 	display: flex;
 	flex-direction: column;
@@ -417,18 +379,20 @@ onMounted(async () => {
 }
 
 .profile-name {
+	min-width: 0;
 	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
+	overflow-wrap: anywhere;
 }
 
 .elevated-badge {
-	font-size: 12px;
+	display: inline-flex;
+	color: var(--s-soft);
 }
 
 .profile-shell {
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-family: monospace;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -442,36 +406,11 @@ onMounted(async () => {
 }
 
 .badge {
-	display: inline-block;
 	padding: 1px 7px;
+	border: 1px solid var(--s-line);
 	border-radius: 10px;
-	font-size: 10px;
-	font-weight: 600;
-}
-
-.badge-os-linux {
-	background: color-mix(in srgb, var(--nt-yellow) 16%, transparent);
-	color: var(--nt-yellow);
-}
-
-.badge-os-darwin {
-	background: color-mix(in srgb, var(--nt-cyan) 16%, transparent);
-	color: var(--nt-cyan);
-}
-
-.badge-os-windows {
-	background: rgba(var(--nt-accent-rgb), 0.16);
-	color: var(--nt-accent);
-}
-
-.badge-os-any {
-	background: color-mix(in srgb, var(--nt-text-secondary) 16%, transparent);
-	color: var(--nt-text-secondary);
-}
-
-.badge-mode {
-	background: var(--nt-bg-surface);
-	color: var(--nt-text-secondary);
+	font-size: 11px;
+	color: var(--s-soft);
 }
 
 /* ── Actions ─────────────────────────────────────────────────────────────── */
@@ -482,63 +421,12 @@ onMounted(async () => {
 	flex-shrink: 0;
 }
 
-.action-btn {
-	padding: 4px 10px;
-	background: transparent;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-size: 12px;
-	font-family: inherit;
-	cursor: pointer;
-	transition:
-		background 0.15s ease,
-		border-color 0.15s ease;
-}
-
-.action-btn:hover {
-	background: var(--nt-hover);
-}
-
-.action-btn-danger:hover {
-	border-color: var(--nt-danger);
-	color: var(--nt-danger);
-	background: rgba(var(--nt-danger-rgb, 239, 68, 68), 0.08);
-}
-
-/* ── Delete confirm ──────────────────────────────────────────────────────── */
-
-.delete-confirm-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 950;
-}
-
-.delete-confirm-dialog {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 10px;
-	padding: 24px;
-	max-width: 380px;
-	width: 90%;
-	box-shadow: var(--nt-shadow);
-}
-
-.delete-confirm-title {
-	margin: 0 0 10px;
-	font-size: 15px;
-	font-weight: 700;
-	color: var(--nt-fg);
-}
-
 .delete-confirm-msg {
-	margin: 0 0 20px;
-	font-size: 13px;
-	color: var(--nt-text-secondary);
-	line-height: 1.5;
+	margin: 0;
+	color: var(--s-soft);
+}
+
+.delete-confirm-msg strong {
+	color: var(--s-text);
 }
 </style>

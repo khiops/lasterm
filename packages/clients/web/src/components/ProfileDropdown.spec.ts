@@ -6,6 +6,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, reactive } from "vue";
+import { useChannelsStore } from "../stores/channels.js";
 import { type HostVisibleProfile, useProfilesStore } from "../stores/profiles.js";
 import ProfileDropdown from "./ProfileDropdown.vue";
 
@@ -65,11 +66,22 @@ async function toggle(): Promise<void> {
 	await drawn();
 }
 
-async function key(name: string): Promise<void> {
-	document.activeElement?.dispatchEvent(
-		new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }),
-	);
+async function key(name: string, more: KeyboardEventInit = {}): Promise<KeyboardEvent> {
+	const event = new KeyboardEvent("keydown", {
+		key: name,
+		bubbles: true,
+		cancelable: true,
+		...more,
+	});
+	document.activeElement?.dispatchEvent(event);
 	await drawn();
+	return event;
+}
+
+/** What is started, and on which host. */
+function spawned() {
+	useChannelsStore().activeHostId = "h1";
+	return vi.spyOn(useChannelsStore(), "spawnChannel").mockResolvedValue(undefined as never);
 }
 
 const list = () => document.querySelector<HTMLElement>(".profile-dropdown");
@@ -88,13 +100,13 @@ describe("the profiles list", () => {
 	});
 
 	it("starts the profile chosen, once, and gives the keyboard back to its button", async () => {
-		const spawn = vi.spyOn(useProfilesStore(), "spawnFromProfile").mockReturnValue();
+		const spawn = spawned();
 		await toggle();
 		asked[0]?.reply([profile("bash"), profile("zsh")]);
 		await drawn();
 		await key("ArrowDown");
 		await key("Enter");
-		expect(spawn).toHaveBeenCalledExactlyOnceWith("zsh");
+		expect(spawn).toHaveBeenCalledExactlyOnceWith("h1", { launchProfileId: "zsh" });
 		expect(list()).toBeNull();
 		expect(document.activeElement).toBe(button);
 	});
@@ -130,7 +142,7 @@ describe("the profiles list", () => {
 	});
 
 	it("turns Run command into its field, with the keyboard, and Escape gives it back", async () => {
-		const run = vi.spyOn(useProfilesStore(), "spawnQuickCommand").mockReturnValue();
+		const run = spawned();
 		await toggle();
 		asked[0]?.reply([profile("bash")]);
 		await drawn();
@@ -147,7 +159,7 @@ describe("the profiles list", () => {
 	});
 
 	it("runs what was typed once, and closes", async () => {
-		const run = vi.spyOn(useProfilesStore(), "spawnQuickCommand").mockReturnValue();
+		const run = spawned();
 		await toggle();
 		asked[0]?.reply([]);
 		await drawn();
@@ -156,8 +168,19 @@ describe("the profiles list", () => {
 		if (field === null) throw new Error("no field");
 		field.value = "htop -d 5";
 		field.dispatchEvent(new Event("input", { bubbles: true }));
+		// These are the field's: the caret, a space, the end of a composed word.
+		for (const name of ["ArrowLeft", "ArrowUp", "Home", " "]) {
+			expect((await key(name)).defaultPrevented).toBe(false);
+		}
+		expect((await key("Enter", { isComposing: true })).defaultPrevented).toBe(false);
+		expect(document.activeElement).toBe(field);
+		expect(run).not.toHaveBeenCalled();
 		await key("Enter");
-		expect(run).toHaveBeenCalledExactlyOnceWith("htop -d 5");
+		expect(run).toHaveBeenCalledExactlyOnceWith("h1", {
+			shell: "htop",
+			args: ["-d", "5"],
+			directProcess: true,
+		});
 		expect(list()).toBeNull();
 		expect(document.activeElement).toBe(button);
 	});

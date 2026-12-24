@@ -8,7 +8,7 @@
 			:placeholder="message(language.locale, hostPickerMessages.typeCommand)"
 			autocomplete="off"
 			spellcheck="false"
-			@keydown.enter.prevent="submit"
+			@keydown.enter="submit"
 		/>
 	</div>
 </template>
@@ -35,7 +35,10 @@ onMounted(async () => {
 	inputRef.value?.focus();
 });
 
-function submit(): void {
+function submit(event: KeyboardEvent): void {
+	// Enter ends the composition of a word first.
+	if (event.isComposing) return;
+	event.preventDefault();
 	const trimmed = commandText.value.trim();
 	if (trimmed === "") return; // SC-29: no-op on empty
 	profilesStore.spawnQuickCommand(trimmed);

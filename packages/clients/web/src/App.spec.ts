@@ -2255,6 +2255,25 @@ describe("each action of the shortcut table, on its chord", () => {
 		expect(document.querySelector(".paste-confirm")).toBeNull();
 	});
 
+	it("keeps the Enter that chose Paste from the terminal once the question has gone", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const read = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("one\ntwo");
+		onTestFinished(() => {
+			desktop.mockRestore();
+			read.mockRestore();
+		});
+		await oneTerminal();
+		focusPane("P1");
+		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
+		await press("Enter");
+		await vi.waitFor(() => expect(document.querySelector(".paste-confirm")).not.toBeNull());
+		button("Cancel", document.querySelector(".paste-confirm") as Element)?.click();
+		await settle();
+		expect(document.querySelector(".paste-confirm")).toBeNull();
+		focusPane("P1");
+		expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	});
+
 	it("leaves the question unanswered while the Enter that chose Delete Host is held", async () => {
 		const { hub } = await mountWindow({
 			hosts: [

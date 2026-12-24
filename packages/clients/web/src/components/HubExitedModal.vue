@@ -1,29 +1,38 @@
 <template>
 	<Teleport to="body">
-		<div v-if="code !== undefined" class="hub-exit-overlay">
-			<div ref="root" class="hub-exit-dialog" role="alertdialog" aria-modal="true"
-				:aria-label="t(copy.title)" @keydown.stop="onKeydown">
-				<h3 class="hub-exit-title">{{ t(copy.title) }}</h3>
-				<p class="hub-exit-message">{{ hubExitMessage(code, language.locale) }}</p>
-				<p v-if="error" class="hub-exit-error">{{ t(copy[error.key], { detail: error.detail }) }}</p>
-				<div class="hub-exit-actions dialog-button-row">
-					<button class="btn btn-secondary" type="button" :disabled="busy" @click="quit">{{ t(copy.quit) }}</button>
-					<button class="btn btn-primary" type="button" :disabled="busy" @click="restart">
-						{{ t(restarting ? copy.restarting : copy.restart) }}
-					</button>
-				</div>
-			</div>
-		</div>
+		<DialogFrame
+			v-if="code !== undefined"
+			ref="frame"
+			class="hub-exit-dialog"
+			role="alertdialog"
+			aria-modal="true"
+			aria-describedby="hub-exit-message"
+			:title="t(copy.title)"
+			:layer="10001"
+			:width="440"
+			@keydown.stop="onKeydown"
+		>
+			<p id="hub-exit-message" class="hub-exit-message">{{ hubExitMessage(code, language.locale) }}</p>
+			<p v-if="error" class="hub-exit-error text-error" role="alert">{{ t(copy[error.key], { detail: error.detail }) }}</p>
+			<template #buttons>
+				<AppButton size="large" :disabled="busy" @click="quit">{{ t(copy.quit) }}</AppButton>
+				<AppButton size="large" kind="main" class="btn-primary" :disabled="busy" @click="restart">
+					{{ t(restarting ? copy.restarting : copy.restart) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { hubExitMessages as copy } from "../i18n/hub-exit-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { hubExitMessage } from "../utils/hub-exit.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 /** `undefined` while the hub runs; its exit code (or null) once it has died. */
 const props = defineProps<{ code: number | null | undefined }>();
@@ -34,7 +43,8 @@ const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 const error = ref<{ key: "restartError" | "quitError"; detail: string } | null>(null);
-const root = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const root = computed(() => frame.value?.card ?? null);
 const { onKeydown } = useModalFocus({
 	open: () => props.code !== undefined,
 	root,
@@ -75,42 +85,12 @@ async function quit(): Promise<void> {
 </script>
 
 <style scoped>
-.hub-exit-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10001;
-}
-
-.hub-exit-dialog {
-	width: 440px;
-	max-width: calc(100vw - 48px);
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	box-shadow: var(--nt-shadow);
-	padding: 16px 20px;
-}
-
-.hub-exit-title {
-	margin: 0 0 12px;
-	color: var(--nt-fg);
-	font-size: 14px;
-	font-weight: 600;
-}
-
-.hub-exit-message,
-.hub-exit-error {
-	margin: 0 0 12px;
-	font-size: 12px;
-	line-height: 1.45;
-	color: var(--nt-text-secondary);
+.hub-exit-message {
+	margin: 0;
+	color: var(--s-soft);
 }
 
 .hub-exit-error {
-	color: var(--nt-red, #e06c75);
+	margin: 12px 0 0;
 }
 </style>

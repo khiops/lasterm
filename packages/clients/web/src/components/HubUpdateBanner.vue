@@ -1,11 +1,15 @@
 <template>
 	<Teleport to="body">
 		<Transition name="hub-update">
-			<div v-if="hubUpdate.bannerVisible.value" class="hub-update-banner" role="status">
+			<div
+				v-if="hubUpdate.bannerVisible.value"
+				class="hub-update-banner app-float surface-float"
+				role="status"
+			>
 				<span class="hub-update-text">{{ message(language.locale, copy.hubUpdated) }}</span>
-				<button class="hub-update-reload" type="button" @click="hubUpdate.applyUpdate()">
+				<AppButton kind="main" class="hub-update-reload" @click="hubUpdate.applyUpdate()">
 					{{ message(language.locale, copy.reload) }}
-				</button>
+				</AppButton>
 			</div>
 		</Transition>
 	</Teleport>
@@ -16,6 +20,7 @@ import { useHubUpdate } from '../composables/useHubUpdate.js';
 import { bannerMessages as copy } from "../i18n/banner-messages.js";
 import { message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
 
 /** Offered, never forced: a visible tab reloads when its user says so (#560). */
 const hubUpdate = useHubUpdate();
@@ -32,36 +37,15 @@ const language = useDisplayLanguageStore();
 	display: flex;
 	align-items: center;
 	gap: 12px;
+	width: max-content;
 	max-width: calc(100vw - 40px);
-	padding: 8px 10px 8px 14px;
-	border: 1px solid var(--nt-accent);
-	border-radius: 6px;
-	background: var(--nt-sidebar);
-	color: var(--nt-fg);
-	box-shadow: var(--nt-shadow);
+	padding: 8px 8px 8px 14px;
 	font-size: 13px;
 	line-height: 1.4;
 }
 
 .hub-update-text {
 	min-width: 0;
-}
-
-.hub-update-reload {
-	flex-shrink: 0;
-	padding: 3px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	background: var(--nt-accent);
-	border: 1px solid var(--nt-accent);
-	border-radius: 4px;
-	color: var(--nt-accent-fg);
-	cursor: pointer;
-}
-
-.hub-update-reload:hover {
-	opacity: 0.85;
 }
 
 .hub-update-enter-active,

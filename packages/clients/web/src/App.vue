@@ -2622,6 +2622,7 @@ function onAddGroupFromRail(): void {
 
 async function onCreateGroupConfirmed(name?: string): Promise<void> {
 	if (!name?.trim()) return;
+	hostGroupDialogError.value = null;
 	hostGroupDialogError.value = await whyRefused(hostsStore.createHostGroup(name.trim()), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	createGroupDialogVisible.value = false;
@@ -2776,6 +2777,7 @@ function onRenameGroup(groupId: string): void {
 async function onRenameGroupConfirmed(newName?: string): Promise<void> {
 	const id = renameGroupId.value;
 	if (!id || !newName?.trim()) return;
+	hostGroupDialogError.value = null;
 	hostGroupDialogError.value = await whyRefused(hostsStore.renameHostGroup(id, newName.trim()), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	renameGroupId.value = null;
@@ -2792,6 +2794,7 @@ function onDeleteGroup(groupId: string): void {
 async function onDeleteGroupConfirmed(): Promise<void> {
 	const id = deleteGroupId.value;
 	if (!id) return;
+	hostGroupDialogError.value = null;
 	hostGroupDialogError.value = await whyRefused(hostsStore.deleteHostGroup(id), language.locale);
 	if (hostGroupDialogError.value !== null) return;
 	deleteGroupId.value = null;

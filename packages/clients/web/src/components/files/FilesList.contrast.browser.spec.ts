@@ -111,11 +111,22 @@ function reads(within: Element, state: string): void {
 			expect(getComputedStyle(at).opacity, `${what} is faded`).toBe("1");
 		}
 	}
+	for (const field of within.querySelectorAll<HTMLInputElement>("input.app-field")) {
+		expect(getComputedStyle(field).opacity, `${state}: a field is faded`).toBe("1");
+		expect(getComputedStyle(field, "::placeholder").opacity, `${state}: its placeholder`).toBe("1");
+	}
 	for (const field of within.querySelectorAll("input[placeholder]")) {
 		expect(textContrast(field, "::placeholder"), `${state}: a placeholder`).toBeGreaterThanOrEqual(
 			TEXT,
 		);
 	}
+}
+
+/** The keyboard on `el`, its ring shown. */
+async function focusOn(el: HTMLElement): Promise<void> {
+	await userEvent.keyboard("{Tab}");
+	el.focus();
+	expect(el.matches(":focus-visible"), `${el.className} has the keyboard`).toBe(true);
 }
 
 /** The contrast of a colour drawn on `ground`. */
@@ -153,12 +164,13 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			["the sorted header", one('[data-sort="name"]')],
 			["another header", one('[data-sort="size"]')],
 			["Upload", one("[data-files-upload]")],
-			["Download", one("[data-files-download]")],
 			["Clear selection", named(".files-actions", "Clear selection")],
 			["the options' line", one(".files-options__toggle")],
 			["Follow", one(".files-follow")],
 		] as const) {
 			await inEachState(el, (state) => reads(el, `${what}, ${state}`));
+			await focusOn(el);
+			reads(el, `${what}, focused`);
 		}
 		// Icons alone: their drawing takes the text's colour.
 		for (const el of [
@@ -178,7 +190,12 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		await inEachState(chosen, (state) => {
 			const ground = drawnGround(chosen);
 			const own = getComputedStyle(chosen, "::before");
-			expect([own.width, own.content], state).toEqual(["3px", '""']);
+			expect([own.width, own.height, own.left, own.content], state).toEqual([
+				"3px",
+				"16px",
+				"0px",
+				'""',
+			]);
 			expect(mark(own.backgroundColor, ground), `its mark, ${state}`).toBeGreaterThanOrEqual(MARK);
 			reads(chosen, `focused and selected, ${state}`);
 		});
@@ -201,6 +218,17 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		);
 	});
 
+	it("reads Download with a file selected", async () => {
+		await open(theme);
+		row("a.txt").click();
+		await settle();
+		const button = one("[data-files-download]");
+		expect(button.matches(":disabled")).toBe(false);
+		await inEachState(button, (state) => reads(button, `Download, ${state}`));
+		await focusOn(button);
+		reads(button, "Download, focused");
+	});
+
 	it("outlines what is pressed: pinned, and following", async () => {
 		await open(theme);
 		useFilesPanelStore().togglePin();
@@ -210,7 +238,9 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		for (const el of [one('.files-header [aria-pressed="true"]'), one(".files-follow")]) {
 			expect(el.getAttribute("aria-pressed")).toBe("true");
 			await inEachState(el, (state) => {
-				const edge = getComputedStyle(el).borderTopColor;
+				const drawn = getComputedStyle(el);
+				expect([drawn.borderTopStyle, drawn.borderTopWidth], state).toEqual(["solid", "1px"]);
+				const edge = drawn.borderTopColor;
 				expect(mark(edge, drawnGround(el)), `inside, ${state}`).toBeGreaterThanOrEqual(MARK);
 				expect(mark(edge, drawnGround(el.parentElement)), state).toBeGreaterThanOrEqual(MARK);
 				if (el.matches(".files-follow")) reads(el, `Following, ${state}`);
@@ -259,6 +289,25 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		row("www").dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
 		await settle();
 		expect(textContrast(one('input[aria-label="Path"]'))).toBeGreaterThanOrEqual(TEXT);
+	});
+
+	it("reads the header of a pinned panel, and of the writer's", async () => {
+		useFilesPanelStore().togglePin();
+		await open(theme, { attachedOnScreen: false });
+		const show = named(".files-header", "Show terminal");
+		await inEachState(show, (state) => reads(show, `Show terminal, ${state}`));
+		await focusOn(show);
+		reads(show, "Show terminal, focused");
+		unmountPanel();
+		openPanelStores();
+		const store = useFilesPanelStore();
+		store.close();
+		store.takeWriterPanel(ON_NAS, true);
+		store.openFor(null);
+		await open(theme, { form: "overlay" });
+		reads(one(".files-header"), "the writer's panel");
+		const dock = named(".files-header", "Dock here");
+		await inEachState(dock, (state) => reads(dock, `Dock here, ${state}`));
 	});
 
 	it("reads a listing on its way, one that failed, and one cut short", async () => {
@@ -315,9 +364,13 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			await inEachState(entry, (state) => reads(entry, `a column, ticked ${on}, ${state}`));
 		}
 		expect(one('[role="menu"]').textContent).toContain("A narrow panel shows fewer.");
+		const reset = one('[role="menuitem"]');
+		await inEachState(reset, (state) => reads(reset, `Reset columns, ${state}`));
 		one("[data-files-upload]").click();
 		await frames();
-		for (const el of document.querySelectorAll('[role="menuitem"]')) {
+		const uploads = [...document.querySelectorAll('[role="menuitem"]')];
+		expect(uploads.map((el) => el.textContent?.trim())).toEqual(["Files…", "Folder…"]);
+		for (const el of uploads) {
 			await inEachState(el, (state) => reads(el, `${el.textContent?.trim()}, ${state}`));
 		}
 	});

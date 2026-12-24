@@ -502,6 +502,9 @@ describe("the rows, 28 px each in their box and in their place (#1378)", () => {
 	it("shows whole the row the keyboard goes to", async () => {
 		const root = await mountBrowserIn(480, many());
 		const list = root.querySelector(".files-list") as HTMLElement;
+		// Ten rows in view: a page is nine.
+		list.style.flex = "0 0 280px";
+		await frames();
 		root.querySelector<HTMLElement>('.files-row[tabindex="0"]')?.focus();
 		const seen: (string | null | undefined)[] = [];
 		for (const key of ["{End}", "{Home}", "{PageDown}", "{PageDown}"]) {
@@ -515,14 +518,16 @@ describe("the rows, 28 px each in their box and in their place (#1378)", () => {
 			expect(box.top, key).toBeGreaterThanOrEqual(view.top - 0.5);
 			expect(box.bottom, key).toBeLessThanOrEqual(view.bottom + 0.5);
 		}
-		const step = Math.floor(list.clientHeight / 28) - 1;
-		expect(seen).toEqual([name(COUNT - 1), name(0), name(step), name(2 * step)]);
+		expect(seen).toEqual(["f4999", "f0000", "f0009", "f0018"]);
 	});
 
 	it("draws the rows in view after a free scroll, each where a click takes it", async () => {
 		const root = await mountBrowserIn(480, many());
 		const list = root.querySelector(".files-list") as HTMLElement;
-		for (const scrolled of [28 * 1_000 + 9, 28 * 3_333]) {
+		for (const [scrolled, wanted] of [
+			[28_009, "f1005"],
+			[93_324, "f3337"],
+		] as const) {
 			list.scrollTop = scrolled;
 			await frames();
 			const view = list.getBoundingClientRect();
@@ -531,15 +536,30 @@ describe("the rows, 28 px each in their box and in their place (#1378)", () => {
 				const index = Math.floor((y - view.top + scrolled) / 28);
 				expect(nameOf(document.elementFromPoint(x, y)), `at ${y - view.top}`).toBe(name(index));
 			}
-			// 2 px above the bottom edge of a row in the middle of the view.
-			const wanted = Math.ceil(scrolled / 28) + 4;
-			const edge = view.top + (wanted + 1) * 28 - scrolled - 2;
+			// 2 px above its bottom edge.
+			const aimed = [...root.querySelectorAll(".files-row")].find((el) => nameOf(el) === wanted);
+			const edge = (aimed as Element).getBoundingClientRect().bottom - 2;
 			(document.elementFromPoint(x, edge) as HTMLElement).click();
 			await settle();
 			expect([...root.querySelectorAll('.files-row[aria-selected="true"]')].map(nameOf)).toEqual([
-				name(wanted),
+				wanted,
 			]);
 		}
+	});
+
+	it("draws the rows of a list made taller, before any scroll", async () => {
+		await page.viewport(900, 1_000);
+		const root = await mountBrowserIn(480, many());
+		root.style.height = "200px";
+		const list = root.querySelector(".files-list") as HTMLElement;
+		list.scrollTop = 28 * 100;
+		await frames();
+		root.style.height = "980px";
+		await frames();
+		expect(list.clientHeight).toBeGreaterThan(800);
+		const view = list.getBoundingClientRect();
+		const last = document.elementFromPoint(view.left + 60, view.bottom - 5);
+		expect(nameOf(last)).toMatch(/^f01[23]\d$/);
 	});
 });
 
@@ -622,10 +642,11 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 				}
 			}
 			// Upload, Download, New folder, as they are read: by line, then from the left.
-			const places = [...root.querySelectorAll(".files-actions > button")].map((el) =>
-				el.getBoundingClientRect(),
-			);
-			expect(places).toHaveLength(3);
+			const places = [
+				"[data-files-upload]",
+				"[data-files-download]",
+				".files-actions__new-folder",
+			].map((each) => (root.querySelector(each) as Element).getBoundingClientRect());
 			for (const [i, box] of places.entries()) {
 				const before = places[i - 1];
 				if (before === undefined) continue;
@@ -634,6 +655,77 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		});
 	}
 
+	it.each(LANGUAGES)(
+		"keeps the header of the writer's panel inside, words whole, at 300 px: %s",
+		async (language) => {
+			await useDisplayLanguageStore().choose(language);
+			const store = useFilesPanelStore();
+			store.close();
+			store.takeWriterPanel(ON_NAS, true);
+			store.openFor(null);
+			const root = await mountPanel(BUNDLED_THEMES.nord as (typeof BUNDLED_THEMES)[string], {
+				form: "overlay",
+			});
+			const panel = (root.querySelector(".files-panel") as Element).getBoundingClientRect();
+			expect(root.querySelector(".files-header__owner")).not.toBeNull();
+			const controls = [...root.querySelectorAll(".files-header button")];
+			// Dock here, pin, maximize, close.
+			expect(controls).toHaveLength(4);
+			for (const control of controls) {
+				const box = control.getBoundingClientRect();
+				expect(box.left).toBeGreaterThanOrEqual(panel.left);
+				expect(box.right).toBeLessThanOrEqual(panel.right);
+				expect(control.scrollWidth).toBeLessThanOrEqual(control.clientWidth);
+			}
+		},
+	);
+
+	it.each(["{Enter}", " ", "{ArrowDown}"])(
+		"opens Upload's menu on its first entry with the key “%s”",
+		async (pressed) => {
+			const root = await mountDeep(300, false);
+			root.querySelector<HTMLElement>("[data-files-upload]")?.focus();
+			await userEvent.keyboard(pressed);
+			await frames();
+			expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+			expect(document.activeElement?.textContent?.trim()).toBe("Files…");
+		},
+	);
+
+	it("keeps the scope question's title and buttons in view while it scrolls", async () => {
+		useFilesPanelStore().setOptionsExpanded(true);
+		const root = await mountPanel(BUNDLED_THEMES.nord as (typeof BUNDLED_THEMES)[string], {
+			height: 380,
+		});
+		root.querySelector<HTMLElement>('.files-option input[role="switch"]')?.click();
+		await settle();
+		const options = root.querySelector(".files-options") as HTMLElement;
+		const question = root.querySelector(".files-scope") as HTMLElement;
+		// Warnings enough for the question not to fit.
+		for (let i = 0; i < 6; i++) {
+			const more = document.createElement("p");
+			more.textContent = "Everywhere also drops this host's own value, and this terminal's.";
+			question.querySelector(".files-scope__choices")?.before(more);
+		}
+		const title = question.querySelector(".files-scope__ask") as Element;
+		const buttons = question.querySelector(".files-scope__choices") as Element;
+		const view = options.getBoundingClientRect();
+		const start = question.getBoundingClientRect().top - view.top + options.scrollTop;
+		const room = question.offsetHeight - options.clientHeight;
+		expect(room).toBeGreaterThan(40);
+		for (const share of [0, 0.5, 1]) {
+			options.scrollTop = start + room * share;
+			await frames();
+			for (const el of [title, buttons]) {
+				const box = el.getBoundingClientRect();
+				expect(box.top, `${el.className} at ${share}`).toBeGreaterThanOrEqual(view.top - 1);
+				expect(box.bottom, `${el.className} at ${share}`).toBeLessThanOrEqual(view.bottom + 1);
+				const shown = document.elementFromPoint(box.left + 4, box.top + box.height / 2);
+				expect(el.contains(shown), `${el.className} is covered at ${share}`).toBe(true);
+			}
+		}
+	});
+
 	it("shows the last of twelve folders, the first by scrolling the path", async () => {
 		const root = await mountDeep(300, false);
 		const path = root.querySelector(".files-crumbs ol") as HTMLElement;
@@ -641,7 +733,7 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		const inView = (el: HTMLElement | undefined): boolean => {
 			const box = (el as HTMLElement).getBoundingClientRect();
 			const view = path.getBoundingClientRect();
-			return box.right <= view.right + 1 && box.right > view.left;
+			return box.right <= view.right + 1 && box.left >= view.left - 1;
 		};
 		expect(crumbs.at(-1)?.textContent?.trim()).toBe("a-long-folder-12");
 		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, false]);
@@ -691,13 +783,17 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 			);
 			await frames();
 			inside(menu());
-			const [first] = menu().querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]');
-			first?.click();
+			// A press takes the keyboard to the column pressed, not only to the first.
+			const third = menu().querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')[2];
+			await userEvent.click(third as HTMLElement);
 			await frames();
-			first?.click();
+			expect(third?.getAttribute("aria-checked")).toBe("false");
+			expect(document.activeElement).toBe(third);
+			await userEvent.keyboard("{Enter}");
 			await frames();
+			expect(third?.getAttribute("aria-checked")).toBe("true");
 			inside(menu());
-			expect(document.activeElement).toBe(first);
+			expect(document.activeElement).toBe(third);
 			await userEvent.keyboard("{Escape}");
 			await frames();
 			expect(menu()).toBeNull();

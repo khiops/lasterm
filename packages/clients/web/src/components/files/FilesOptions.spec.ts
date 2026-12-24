@@ -314,10 +314,41 @@ describe("a change asks its scope", () => {
 		const cancel = [...(question()?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent?.trim() === "Cancel",
 		) as HTMLButtonElement;
+		expect(question()?.contains(document.activeElement)).toBe(true);
 		cancel.click();
 		await settle();
+		expect(question()).toBeNull();
+		expect(document.activeElement).toBe(follow);
 		expect(follow.checked).toBe(true);
 		expect(writes).toEqual([]);
+	});
+
+	it("keeps the question of an option changed while another is being saved", async () => {
+		await mountOptions();
+		const answered = mocks.hubFetch.getMockImplementation() as NonNullable<
+			ReturnType<typeof mocks.hubFetch.getMockImplementation>
+		>;
+		let save: () => void = () => undefined;
+		const saved = new Promise<void>((resolve) => {
+			save = resolve;
+		});
+		mocks.hubFetch.mockImplementation(async (url, init) => {
+			if (init?.method === "PATCH") await saved;
+			return answered(url, init);
+		});
+		flip(switchOf("Follow the terminal's directory"));
+		await settle();
+		hostChoice()?.click();
+		await settle();
+		flip(switchOf("Verify uploads by SHA-256"));
+		await settle();
+		save();
+		await settle();
+		expect(writes.map((write) => write.body)).toContainEqual({
+			profile: { transferFollowCwd: false },
+		});
+		expect(question()?.getAttribute("aria-label")).toBe("Keep Verify uploads by SHA-256: Off for");
+		expect(hostChoice()?.disabled).toBe(false);
 	});
 
 	it("updates live when a value changes in Settings or another window", async () => {

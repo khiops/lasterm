@@ -13,6 +13,7 @@
 			:key="column"
 			:checked="chosen.includes(column)"
 			keep-open
+			@click="($event.currentTarget as HTMLElement).focus()"
 			@choose="emit('toggle', column)"
 		>
 			{{ message(language.locale, filesColumnMessages[column]) }}
@@ -35,7 +36,7 @@ import AppMenuItem from "../AppMenuItem.vue";
 
 /**
  * The columns the files list shows (#1209): one checkbox per column after Name, which leaves the
- * menu open, and Reset. It opens at the pointer or on the header that asked.
+ * menu open with the keyboard on it, and Reset. It opens at the pointer or on the header that asked.
  */
 defineProps<{
 	/** Where it is open, in the window's pixels, and the header that asked; null while closed. */

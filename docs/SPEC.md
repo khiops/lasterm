@@ -566,8 +566,8 @@ The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
   host's scope (`settingsStore.openAt`). Changes made elsewhere arrive through CONFIG_CHANGED.
 - **Looks.** The docked panel's ground is a pane's, at the terminal list's opacity
   (`rgba(var(--nt-card-rgb), var(--nt-sidebar-alpha))`), so it follows that opacity under Mica, Acrylic, a
-  see-through window or a wallpaper; floating or filling the tab, it is opaque. What asks has the opaque
-  ground of what floats over the window. The texts of its header, list, actions and options reach 4.5:1
+  see-through window or a wallpaper; floating or filling the tab, it is opaque. The question of an
+  option's scope has the opaque ground of what floats over the window. The texts of its header, list, actions and options reach 4.5:1
   on an opaque ground, 3:1 when disabled, and their marks 3:1, in every bundled theme
   (`FilesList.contrast.browser.spec.ts`).
 - **Keyboard and screen readers.** An `<aside>` landmark, "Files on <host>", with two regions, "Files"

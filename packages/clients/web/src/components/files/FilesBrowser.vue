@@ -26,8 +26,8 @@
 				:aria-label="t('path')"
 				spellcheck="false"
 				autocomplete="off"
-				@keydown.enter.prevent="submitPath"
-				@keydown.esc.prevent="stopEditing"
+				@keydown.enter="answer($event, submitPath)"
+				@keydown.esc="answer($event, stopEditing)"
 				@blur="stopEditing"
 			/>
 			<nav v-else class="files-crumbs" :aria-label="t('path')" @dblclick="startEditing">
@@ -244,11 +244,11 @@
 					:placeholder="t('folderName')"
 					spellcheck="false"
 					autocomplete="off"
-					@keydown.enter.prevent="createFolder"
-					@keydown.esc.prevent="stopNaming"
+					@keydown.enter="answer($event, createFolder)"
+					@keydown.esc="answer($event, stopNaming)"
 				/>
 				<AppButton size="small" @click="stopNaming">{{ message(language.locale, dialogActions.cancel) }}</AppButton>
-				<AppButton size="small" kind="main" :disabled="creating" @click="createFolder">
+				<AppButton size="small" kind="main" :disabled="creating || !canWrite" @click="createFolder">
 					{{ t('create') }}
 				</AppButton>
 			</template>
@@ -478,8 +478,8 @@ const names = computed(() => sorted.value.map((entry) => entry.name));
 const selection = useNameSelection(names);
 const now = ref(new Date());
 let sequence = 0;
-/** The folder to put the keyboard on once the next listing arrives: the one just left by Up. */
-let focusName: string | null = null;
+/** The entry to put the keyboard on once `folder` is listed: the folder left by Up, or one just made. */
+let focusNext: { name: string; folder: string | undefined } | null = null;
 
 const style = computed(() => pathStyleOf(props.hostOs, listing.value?.path ?? wanted.value ?? null));
 const shownPath = computed(() => listing.value?.path ?? wanted.value ?? null);
@@ -536,8 +536,9 @@ const failureText = computed(() => {
 async function load(): Promise<void> {
 	const mine = ++sequence;
 	const channelId = props.channelId;
+	const folder = wanted.value;
 	loading.value = true;
-	const answer = await listHostFiles(props.channelId, wanted.value, props.showHidden);
+	const answer = await listHostFiles(props.channelId, folder, props.showHidden);
 	if (mine !== sequence) return;
 	loading.value = false;
 	now.value = new Date();
@@ -556,10 +557,10 @@ async function load(): Promise<void> {
 	listing.value = answer.value;
 	listedFor.value = channelId;
 	selection.listed(`${channelId} ${answer.value.path}`);
-	const asked = focusName;
+	const asked = focusNext !== null && focusNext.folder === folder ? focusNext.name : null;
 	const want = asked ?? kept ?? null;
 	const named = want === null ? -1 : sorted.value.findIndex((entry) => entry.name === want);
-	focusName = null;
+	focusNext = null;
 	if (named !== -1) current.value = named;
 	else if (changed || current.value >= answer.value.entries.length) current.value = 0;
 	if (named !== -1 && asked !== null) void nextTick(() => focusRow(named));
@@ -595,8 +596,11 @@ function goUp(): void {
 	const to = parent.value;
 	if (from === null || to === null) return;
 	const crumb = crumbs.value.at(-1);
-	focusName = crumb === undefined ? null : crumb.label.replace(/\\$/, "");
 	browseTo(to);
+	focusNext =
+		crumb === undefined
+			? null
+			: { name: crumb.label.replace(/\\$/, ""), folder: wanted.value };
 }
 
 function openRow(index: number): void {
@@ -649,6 +653,13 @@ function startEditing(): void {
 
 function stopEditing(): void {
 	editingPath.value = false;
+}
+
+/** A key that answers a field, unless it is the input method's own, for a text still being composed. */
+function answer(event: KeyboardEvent, act: () => void): void {
+	if (event.isComposing) return;
+	event.preventDefault();
+	act();
 }
 
 function submitPath(): void {
@@ -737,6 +748,7 @@ watch(
 		widthObserver = new ResizeObserver(() => {
 			listWidth.value = el.clientWidth;
 			scrollbarWidth.value = el.offsetWidth - el.clientWidth;
+			onScroll();
 		});
 		widthObserver.observe(el);
 	},
@@ -1080,12 +1092,15 @@ const canWrite = computed(() => props.writer && listing.value !== null);
 const naming = ref(false);
 const newName = ref("");
 const creating = ref(false);
+/** Which opening of the field this is: a creation answers the one that asked, not a later one. */
+let namings = 0;
 const createFailure = ref<{ message: string } | null>(null);
 const nameInput = ref<HTMLInputElement | null>(null);
 const newFolderButton = ref<{ $el: HTMLButtonElement } | null>(null);
 const readerNoteId = useId();
 
 function startNaming(): void {
+	namings++;
 	createFailure.value = null;
 	newName.value = "";
 	naming.value = true;
@@ -1104,16 +1119,21 @@ function stopNaming(): void {
 async function createFolder(): Promise<void> {
 	const name = newName.value.trim();
 	const at = listing.value?.path;
-	if (name === "" || at === undefined || creating.value) return;
+	if (name === "" || at === undefined || creating.value || !canWrite.value) return;
+	const mine = namings;
+	const folder = wanted.value;
 	creating.value = true;
-	const answer = await createHostFolder(props.channelId, joinPath(at, name, style.value));
+	const made = await createHostFolder(props.channelId, joinPath(at, name, style.value));
 	creating.value = false;
-	if (!answer.ok) {
-		createFailure.value = answer;
+	const left = mine !== namings || !naming.value;
+	if (!made.ok) {
+		if (!left) createFailure.value = made;
 		return;
 	}
-	naming.value = false;
-	focusName = name;
+	if (!left) {
+		naming.value = false;
+		focusNext = { name, folder };
+	}
 	await load();
 }
 
@@ -1614,6 +1634,29 @@ defineExpose({ reload });
 	width: 3px;
 	border-radius: 2px;
 	background: var(--s-mark);
+}
+
+/* Forced colours drop shadows and fills: the row selected, where the files go, the edge with the keyboard. */
+@media (forced-colors: active) {
+	.files-row--selected::before {
+		forced-color-adjust: none;
+		background: Highlight;
+	}
+
+	.files-list-wrap--drop,
+	.files-row.files-row--drop {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+
+	.files-list-wrap--refused {
+		outline: 2px dashed GrayText;
+		outline-offset: -2px;
+	}
+
+	.files-resize:focus-visible {
+		outline: 2px solid Highlight;
+	}
 }
 
 .files-row__name {

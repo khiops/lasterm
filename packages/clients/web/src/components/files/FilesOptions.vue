@@ -307,9 +307,11 @@ async function choose(scope: ProfileWriteScope): Promise<void> {
 	if (plan === null) return;
 	saving.value = true;
 	const ok = await configStore.saveProfileWrite(plan);
-	saving.value = false;
 	if (!ok) useToastStore().show("error", t("saveFailed", { option: message(language.locale, scopedOptionMessages[change.key]) }));
 	await readLayers();
+	saving.value = false;
+	// Another option changed meanwhile: its question stays.
+	if (pending.value !== change) return;
 	pending.value = null;
 	void nextTick(() => controls.get(change.key)?.focus());
 }
@@ -416,14 +418,26 @@ function openSettings(): void {
 	border-radius: 10px;
 }
 
+/* Between them the question scrolls: its title and its buttons stay in view. */
+.files-scope__ask,
+.files-scope__choices {
+	position: sticky;
+	border-radius: 10px;
+	background: var(--s-ground);
+}
+
 .files-scope__ask {
+	top: 0;
 	margin: 0;
+	padding: 4px 0;
 	font-size: 12px;
 	font-weight: 600;
 	overflow-wrap: anywhere;
 }
 
 .files-scope__choices {
+	bottom: 0;
+	padding: 4px 0;
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;

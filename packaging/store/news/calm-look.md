@@ -1,7 +1,7 @@
-en: Lasterm has a calmer look: one background for the whole window, panes with rounded corners, one style of button, and a thin line around the terminal you are typing in. Your theme keeps its colours.
-fr: Lasterm adopte un style plus sobre : un seul fond pour toute la fenêtre, des volets aux coins arrondis, un seul style de bouton et un fin liseré autour du terminal où vous tapez. Votre thème garde ses couleurs.
-es: Lasterm tiene un aspecto más sereno: un solo fondo para toda la ventana, paneles con esquinas redondeadas, un solo estilo de botón y una línea fina alrededor del terminal en el que escribes. Tu tema conserva sus colores.
-de: Lasterm wirkt ruhiger: ein Hintergrund für das ganze Fenster, Bereiche mit runden Ecken, ein einheitlicher Schaltflächenstil und eine feine Linie um das Terminal, in dem Sie tippen. Ihr Design behält seine Farben.
-pt: O Lasterm tem um visual mais sóbrio: um só fundo para toda a janela, painéis com cantos arredondados, um único estilo de botão e uma linha fina em volta do terminal em que você digita. Seu tema mantém as cores.
-zh: Lasterm 的界面更加清爽：整个窗口使用同一种背景，窗格采用圆角，按钮样式统一，正在输入的终端周围有一条细线。您的主题颜色保持不变。
-ja: Lasterm の見た目がすっきりしました。ウィンドウ全体が一つの背景になり、ペインの角は丸く、ボタンの形は統一され、入力中のターミナルは細い線で囲まれます。テーマの色はそのままです。
+en: A new look for the whole app, calmer and easier to read. The colours of your theme do not change.
+fr: Un nouveau style pour toute l’application, plus sobre et plus lisible. Les couleurs de votre thème ne changent pas.
+es: Un nuevo aspecto para toda la aplicación, más sereno y más fácil de leer. Los colores de tu tema no cambian.
+de: Ein neues Aussehen für die ganze App, ruhiger und besser lesbar. Die Farben Ihres Designs ändern sich nicht.
+pt: Um novo visual para todo o aplicativo, mais sóbrio e mais fácil de ler. As cores do seu tema não mudam.
+zh: 整个应用采用全新外观，更清爽、更易读。您的主题颜色保持不变。
+ja: アプリ全体の見た目が新しくなり、すっきりと読みやすくなりました。テーマの色は変わりません。

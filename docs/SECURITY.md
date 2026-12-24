@@ -70,7 +70,7 @@
 | Crafted agent messages | Compromised remote | MEDIUM — protocol abuse | LOW | Validate all agent messages, size limits |
 | SSH credential theft | Read key files | HIGH — remote access | LOW (requires same user) | Use ssh-agent, never store passwords |
 | DoS via large frames | Agent sends huge output | LOW — hub OOM | LOW | 10 MB frame limit (`MAX_FRAME_SIZE`): a frame past it, or one that does not decode, closes that agent's connection and no other (#763). There is no backpressure: the hub never pauses an agent's stream (§ 4.3) |
-| DoS via large WebSocket messages | Local process connects to the hub | MEDIUM — hub unavailable, no access to content | LOW | Before AUTH succeeds, a message over 4 KiB is not decoded and closes its socket, and a connection that sent over 64 KiB is dropped. At any time, a message over 100 MiB closes its own socket (PROTOCOL.md § 4.1) |
+| DoS via large WebSocket messages | Local process connects to the hub | MEDIUM — hub unavailable, no access to content | LOW | Before AUTH succeeds, a message over 4 KiB is not decoded and closes its socket, and a connection still unauthenticated after a read that brings it over 64 KiB is dropped. At any time, a message over 100 MiB closes its own socket (PROTOCOL.md § 4.1) |
 | Multi-device token sharing | Token copied insecurely | MEDIUM | MEDIUM | For a browser on this machine, `lasterm pair` issues an 8-digit code valid for 60 seconds and usable once. No other device can pair yet (#193) |
 | Pairing code disclosure | Read `meta.db`, its WAL or a copy of it while a code is live, without reading the hub's memory | HIGH — the code is redeemed for a token | LOW | `meta.db` holds a keyed hash of the code, never the code, under a key that exists only in the hub's memory for one run (§ 2.3) |
 | Hub TLS key disclosure | Read `hub-tls-key.pem` | HIGH — the holder can impersonate the hub to every pinning client | LOW (requires same user) | chmod 600. **No supported rotation exists yet (#193)**, and clearing a client's pin revokes nothing. **The invariant: never clear a pin while the compromised key can still be served** — do that and the client pins the compromised identity again. Until then, stop the hub first, then replace the key at its source: delete `hub-tls-key.pem` and `hub-tls-generated-cert.pem` for a generated identity, or replace the configured pair for an operator-supplied one — deleting the generated files does nothing when a certificate is configured, since the hub reloads the same key. Start the hub, confirm the recorded fingerprint changed, and only then clear each client's pin and let it re-pin on a first contact you are watching. Every browser exception must be accepted again |
@@ -702,7 +702,7 @@ All incoming messages (from agent or UI) must be validated:
 | `cwd` | Non-empty string, no null bytes |
 | `env` | Object with string keys/values, max 100 entries |
 | Agent frame size | Max 10 MB total |
-| UI message size, fragments put together | Max 4 KiB before AUTH succeeds, 100 MiB after; before AUTH succeeds, the connection may send 64 KiB in all (PROTOCOL.md § 4.1) |
+| UI message size, fragments put together | Max 4 KiB before AUTH succeeds, 100 MiB after; a connection still unauthenticated past 64 KiB in all is dropped (PROTOCOL.md § 4.1) |
 
 ### 5.2 REST API
 

@@ -52,6 +52,7 @@ class Client {
 	readonly messages: ProtocolMessage[] = [];
 	/** The code of the hub's close frame; null for one without a code, undefined until one comes. */
 	closeCode: number | null | undefined;
+	closeReason = "";
 	/** How many of its WebSocket pings the hub answered. */
 	pongs = 0;
 	/** The connection itself has ended. */
@@ -136,7 +137,10 @@ class Client {
 			this.buffer = this.buffer.subarray(start + length);
 			if (opcode === BINARY) this.messages.push(decodeMessage(new Uint8Array(payload)));
 			if (opcode === PONG) this.pongs++;
-			if (opcode === CLOSE) this.closeCode = length >= 2 ? payload.readUInt16BE(0) : null;
+			if (opcode === CLOSE) {
+				this.closeCode = length >= 2 ? payload.readUInt16BE(0) : null;
+				this.closeReason = payload.subarray(2).toString();
+			}
 		}
 	}
 }
@@ -233,6 +237,7 @@ describe("the size of the messages the hub reads", () => {
 			send(refused);
 
 			await vi.waitFor(() => expect(refused.closeCode).toBe(1009));
+			expect(refused.closeReason).toBe("MESSAGE_TOO_LARGE");
 			expect(refused.messages).toEqual([]);
 			expect(failures()).toEqual([tooLarge]);
 			await other.ping();
@@ -251,6 +256,9 @@ describe("the size of the messages the hub reads", () => {
 		endless.write(frame(35_514, CONTINUATION));
 		endless.write(header(0, PING));
 		await vi.waitFor(() => expect(endless.pongs).toBe(1));
+		// The pong leaves before the bytes are counted: once the hub has answered
+		// another client since, a connection it had dropped would have ended.
+		await other.ping();
 		expect(endless.dropped).toBe(false);
 
 		endless.write(Buffer.from([CONTINUATION]));

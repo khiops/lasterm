@@ -499,9 +499,17 @@ describe("a list and the message that holds it", () => {
 		expect(decodeMessage(Uint8Array.of(0x90))).toEqual([]);
 	});
 
-	// 0xdd: a list whose length is the four bytes that follow. Mutation caught:
-	// no limit, which finds out only once the elements run out.
-	it("refuses, on its stated length, a list longer than the message", () => {
-		expect(() => decodeMessage(Uint8Array.of(0xdd, 0, 0, 1, 0))).toThrow(/array length/);
-	});
+	// 0xdd: a list whose length is the four bytes that follow; 0x81 0xa1 0x61: an
+	// object whose only key, "a", holds it. Mutations caught: no limit, which
+	// finds out only once the elements run out; a limit one above; a limit on the
+	// outermost list alone.
+	it.each([
+		["of five bytes", [0xdd, 0, 0, 0, 6]],
+		["of eight bytes, inside an object", [0x81, 0xa1, 0x61, 0xdd, 0, 0, 0, 9]],
+	])(
+		"refuses, on its stated length, a list one element longer than the message %s",
+		(_where, bytes) => {
+			expect(() => decodeMessage(Uint8Array.from(bytes))).toThrow(/array length/);
+		},
+	);
 });

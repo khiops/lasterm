@@ -26,6 +26,7 @@ import {
 	writtenItems,
 } from "../utils/download-plan.js";
 import { type FileEntryView, joinPath, type PathStyle } from "../utils/files-panel.js";
+import { archiveName, downloadArchive } from "../utils/host-archive.js";
 import { readHostTree } from "../utils/host-files.js";
 
 /** What the panel asks to download. */
@@ -41,6 +42,8 @@ export interface DownloadRequest {
 	readonly cutShort: boolean;
 	/** This machine runs Windows. */
 	readonly windows: boolean;
+	/** In a browser: one archive, which the browser downloads itself. */
+	readonly archive: boolean;
 }
 
 /** `lost`: the folders could not all be read, the host or the hub being gone. */
@@ -66,6 +69,8 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 	const problem = ref<"folder" | "start" | null>(null);
 	/** Why the start was refused, in the shell's words. */
 	const problemReason = ref<string | null>(null);
+	/** Why the hub refused the archive; its text follows the display language. */
+	const refusal = shallowRef<{ readonly message: string } | null>(null);
 	const names = ref<"rename" | "skip">("rename");
 	const existing = ref<ExistingAnswer | null>(null);
 
@@ -81,9 +86,14 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 			dir: asked.dir,
 			style: asked.style,
 			windows: asked.windows,
+			archive: asked.archive,
 			names: names.value,
 		});
 	});
+	/** The archive's name; null where files are written one by one. */
+	const archive = computed(() =>
+		request.value?.archive === true ? archiveName(request.value) : null,
+	);
 	const taken = computed(() => count.value?.taken ?? []);
 	const items = computed(() => writtenItems(plan.value?.items ?? [], taken.value, existing.value));
 	/** What the download will hold, as far as the answers given say. */
@@ -92,8 +102,9 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 	const longPaths = computed(
 		() =>
 			request.value?.windows === true &&
-			folder.value !== null &&
-			hasLongPath(items.value, folder.value.path),
+			(archive.value !== null || folder.value !== null) &&
+			// Wherever an archive is extracted, its own paths come on top.
+			hasLongPath(items.value, folder.value?.path ?? ""),
 	);
 
 	/** What the button still waits for, or why it has nothing to do; null when it can be pressed. */
@@ -101,14 +112,15 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		if (plan.value === null || plan.value.items.length === 0) {
 			return (plan.value?.renamed.length ?? 0) > 0 ? "skipped" : "nothing";
 		}
+		if (archive.value !== null) return null;
 		if (count.value === null) return "counting";
 		if (taken.value.length > 0 && existing.value === null) return "answer";
 		return written.value.files + written.value.folders === 0 ? "skipped" : null;
 	});
 
-	function open(asked: DownloadRequest, by: DownloadsEngine = downloadsEngine()): void {
+	function open(asked: DownloadRequest, by?: DownloadsEngine): void {
 		close();
-		engine = by;
+		engine = asked.archive ? null : (by ?? downloadsEngine());
 		request.value = asked;
 		void read();
 		void offer();
@@ -125,6 +137,7 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		count.value = null;
 		problem.value = null;
 		problemReason.value = null;
+		refusal.value = null;
 		names.value = "rename";
 		existing.value = null;
 		phase.value = "reading";
@@ -178,9 +191,10 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 
 	async function offer(): Promise<void> {
 		const asked = request.value;
+		if (engine === null) return;
 		try {
-			const offered = await engine?.offerFolder();
-			if (request.value !== asked || folder.value !== null || offered === undefined) return;
+			const offered = await engine.offerFolder();
+			if (request.value !== asked || folder.value !== null) return;
 			folder.value = offered;
 			if (offered === null) problem.value = "folder";
 			else void recount();
@@ -232,8 +246,30 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		void recount();
 	}
 
+	/** Start the archive. True once its ticket came and its link was followed: the card is then gone. */
+	async function startArchive(asked: DownloadRequest, name: string): Promise<boolean> {
+		if (plan.value === null || phase.value !== "ready" || blocked.value !== null) return false;
+		phase.value = "starting";
+		problem.value = null;
+		refusal.value = null;
+		const started = await downloadArchive(asked.hostId, name, plan.value);
+		if (started.kind === "failed") {
+			if (request.value === asked) {
+				phase.value = "ready";
+				problem.value = "start";
+				refusal.value = started;
+			}
+			return false;
+		}
+		if (request.value === asked) close();
+		return true;
+	}
+
 	/** Start it. True once the shell has taken it: the card is then gone. */
 	async function start(label: string): Promise<boolean> {
+		if (request.value !== null && archive.value !== null) {
+			return startArchive(request.value, archive.value);
+		}
 		const asked = request.value;
 		const into = folder.value;
 		const counted = count.value;
@@ -293,6 +329,8 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		blocked,
 		problem,
 		problemReason,
+		refusal,
+		archive,
 		names,
 		existing,
 		open,

@@ -1,8 +1,8 @@
 /**
  * The settings' lists and tools in a real browser (#1378): Profiles, Agents, Desktop, Elevation,
  * Environment, Keybindings and Logs. In every theme the texts of the scenes below read, each look of
- * control at rest, hovered and pressed; the options of a list are the browser's and are left out. The
- * import's controls show the keyboard's ring. In a small window, in every language, the dialogs keep
+ * control at rest, hovered and pressed. Left out: an open list, which the browser draws with the
+ * colours that base.css gives its options. The import's controls show the keyboard's ring. In a small window, in every language, the dialogs keep
  * their title and buttons in view.
  */
 import { DEFAULT_PROFILE, DISPLAY_LANGUAGES, type LaunchProfile } from "@lasterm/shared";
@@ -367,6 +367,14 @@ const PAGES: Record<string, () => Promise<void>> = {
 		const said = one(".keybinding-recorder").getAttribute("aria-describedby");
 		expect(one(`#${said}`).className, "what a screen reader says of it").toBe("keybinding-prompt");
 	},
+	"a shortcut ready to be saved": async () => {
+		await PAGES.Keybindings?.();
+		await userEvent.click(labelled("Change shortcut: Split Right"));
+		await settle();
+		await userEvent.keyboard("{Control>}{F9}{/Control}");
+		await settle();
+		one(".keybinding-recorder .app-button--main:enabled");
+	},
 };
 
 /** The import dialog, its files chosen, then refused by the hub, or accepted with no refusal. */
@@ -387,7 +395,7 @@ async function openImport(
 	await settle();
 	const [binary, manifest] = document.querySelectorAll<HTMLInputElement>('input[type="file"]');
 	for (const [input, name] of [
-		[binary, "lasterm-agent-linux-arm64"],
+		[binary, `lasterm-agent-linux-arm64${"_rebuilt".repeat(12)}`],
 		[manifest, "SHA256SUMS-0.30.0.txt"],
 	] as const) {
 		const files = new DataTransfer();
@@ -566,7 +574,7 @@ describe.each([
 				const whole = (when: string) => {
 					inView(card, `the dialog, ${when}`);
 					inView(one("h2", card), `the title, ${when}`);
-					const buttons = [...card.querySelectorAll(".app-button--large")];
+					const buttons = [...card.querySelectorAll(".dialog-frame__buttons button")];
 					expect(buttons).toHaveLength(2);
 					for (const button of buttons) inView(button, `${button.textContent}, ${when}`);
 					expect(

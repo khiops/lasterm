@@ -1125,7 +1125,55 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 					(await tree(filePath)).statusCode,
 					(await tree(path.join(folder, `${newName}-gone`))).statusCode,
 				]).toEqual([200, 409, 404]);
+				// An archive (#840): its ticket, a plan refused, one that does not parse, and
+				// the archive itself, one of its files missing. Then one that is cut.
+				const askArchive = (payload: object | string) =>
+					hub.inject({
+						method: "POST",
+						url: `/api/hosts/${treeHost?.id}/files/archive-ticket`,
+						headers: { ...bearer, "content-type": "application/json" },
+						payload,
+					});
+				const planned = (dest: string, source = filePath) => ({ source, dest, kind: "file" });
+				const plan = {
+					name: `${folderName}.zip`,
+					entries: [planned(fileName), planned(newName, path.join(folder, `${newName}-gone`))],
+					skipped: [{ source: folder, reason: newName }],
+				};
+				const archiveTicket = await askArchive(plan);
+				expect(archiveTicket.statusCode, archiveTicket.body).toBe(200);
+				const archiveTicketValue = (archiveTicket.json() as { ticket: string }).ticket;
+				const archiveUrl = (ticket: string) =>
+					`/api/hosts/${treeHost?.id}/files/archive?ticket=${ticket}`;
+				const archives = [
+					(await askArchive({ ...plan, entries: [planned(`../${fileName}`)] })).statusCode,
+					(await askArchive(`{"name": ${fileName}`)).statusCode,
+					(await hub.inject({ method: "GET", url: archiveUrl(archiveTicketValue) })).statusCode,
+					(await hub.inject({ method: "GET", url: archiveUrl(archiveTicketValue) })).statusCode,
+				];
+				expect(archives).toEqual([400, 400, 200, 401]);
 				expect(serverLog.shipped(from)).toEqual([]);
+				const cutTicket = ((await askArchive(plan)).json() as { ticket: string }).ticket;
+				vi.spyOn(HostFilesService.prototype, "archiveReader").mockResolvedValueOnce({
+					open: async () => {
+						throw new FileAccessError("FILE_ACCESS_FAILED", `the host said ${filePath}`);
+					},
+					answers: async () => false,
+				});
+				await hub
+					.inject({ method: "GET", url: archiveUrl(cutTicket) })
+					.then((response) => response.statusCode)
+					.catch(() => null);
+				expect(serverLog.shipped(from)).toEqual([
+					expect.objectContaining({
+						msg: "files: an archive was cut",
+						reason: "the connection to the host was lost",
+					}),
+				]);
+				for (const ticket of [archiveTicketValue, cutTicket]) {
+					expect(`${serverLog.text()}\n${log.text()}`).not.toContain(ticket);
+				}
+				from = serverLog.mark();
 				// A host's own words, and a failure nobody expected, may name the path. The
 				// first is answered and not logged, the second is logged by its name alone.
 				const reading = vi.spyOn(HostFilesService.prototype, "tree");

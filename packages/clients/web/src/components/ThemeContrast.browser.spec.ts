@@ -238,8 +238,7 @@ describe("filled controls' contrast (#1173)", () => {
 		await click("Change shortcut: Command Palette");
 
 		const recorder = document.querySelector(".keybinding-recorder");
-		const cancel = recorder?.querySelector<HTMLButtonElement>(".app-button--ordinary");
-		const save = recorder?.querySelector<HTMLButtonElement>(".app-button--main");
+		const [cancel, save] = recorder?.querySelectorAll<HTMLButtonElement>("button") ?? [];
 		if (!cancel || !save) throw new Error("Missing shortcut recorder actions");
 		expect([cancel.textContent?.trim(), save.textContent?.trim()]).toEqual(["Cancel", "Save"]);
 		expect([cancel.offsetHeight, save.offsetHeight]).toEqual([36, 36]);

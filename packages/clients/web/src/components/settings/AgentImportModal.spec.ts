@@ -62,6 +62,21 @@ describe("AgentImportModal", () => {
 		expect(document.activeElement).toBe(opener);
 	});
 
+	it("closes on its cross, named, and gives the keyboard back", async () => {
+		const { close } = mountDialog();
+		show.value = true;
+		await settle();
+		const cross = document.querySelector<HTMLElement>(
+			'[role="dialog"] button[aria-label="Close agent import"]',
+		);
+		if (cross === null) throw new Error("no cross");
+		cross.focus();
+		cross.click();
+		await settle();
+		expect(close).toHaveBeenCalledOnce();
+		expect(document.activeElement).toBe(opener);
+	});
+
 	it("keeps Tab inside", async () => {
 		mountDialog();
 		show.value = true;

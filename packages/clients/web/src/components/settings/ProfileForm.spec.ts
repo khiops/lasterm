@@ -226,9 +226,12 @@ it("outlines a name already taken, and not the one typed while the hub was refus
 		el<HTMLButtonElement>(".form-header-actions .app-button--main")?.click();
 		await nextTick();
 		await vi.waitFor(() => expect(refuse).not.toBeNull());
-		whileWaiting();
-		refuse?.();
-		refuse = null;
+		try {
+			whileWaiting();
+		} finally {
+			refuse?.();
+			refuse = null;
+		}
 		await vi.waitFor(() => expect(el('[role="alert"]')).not.toBeNull());
 		return el("#pf-name")?.getAttribute("aria-invalid");
 	};

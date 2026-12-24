@@ -1,7 +1,9 @@
 /**
  * The settings' lists and tools in a real browser (#1378): Profiles, Agents, Desktop, Elevation,
- * Environment, Keybindings and Logs. Every text reads in every theme and state, the keyboard's ring
- * shows, and the dialogs keep their title and buttons in view in a small window, in every language.
+ * Environment, Keybindings and Logs. In every theme the texts of the scenes below read, each look of
+ * control at rest, hovered and pressed; the options of a list are the browser's and are left out. The
+ * import's controls show the keyboard's ring. In a small window, in every language, the dialogs keep
+ * their title and buttons in view.
  */
 import { DEFAULT_PROFILE, DISPLAY_LANGUAGES, type LaunchProfile } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
@@ -269,6 +271,25 @@ const PAGES: Record<string, () => Promise<void>> = {
 		one(".update-error");
 	},
 	Elevation: () => mount(ElevationCategory, { scope: "global" }),
+	"a command of one's own for elevation": async () => {
+		await mount(ElevationCategory, { scope: "global" });
+		const cascade = useSettingsStore().cascade as unknown as Record<string, unknown>;
+		cascade.elevation = {
+			methodLinux: "custom",
+			customCommandLinux: "/usr/local/bin/my-elevate",
+		};
+		await settle();
+		expect(one<HTMLInputElement>("input:enabled").value).toBe("/usr/local/bin/my-elevate");
+	},
+	"unused agents being removed": async () => {
+		await mount(AgentManagerCategory);
+		vi.spyOn(useAgentManagerStore(), "pruneStale").mockReturnValue(new Promise(() => {}));
+		await userEvent.click(one(".agent-prune"));
+		await settle();
+		await userEvent.click(one(".app-button--danger"));
+		await settle();
+		one('.agent-prune[aria-disabled="true"]');
+	},
 	Environment: async () => {
 		await mount(EnvironmentCategory, { scope: "host" });
 		for (const state of ["inherited", "changed", "added", "removed", "removed-above"])
@@ -433,11 +454,12 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		if (name !== "Elevation") expect(looks.length, "controls read").toBeGreaterThan(0);
 	});
 
-	it("gives a drop zone in two states the strongest ground alone", async () => {
+	it("gives a drop zone pressed, or in two states, the strongest ground alone", async () => {
 		await PAGES["an accepted import, a file held over it"]?.();
 		useThemeStore().applyTheme(theme);
 		await settle();
-		const zone = one(".drop-zone--dragging");
+		const [zone, other] = document.querySelectorAll(".drop-zone--dragging");
+		if (zone === undefined || other === undefined) throw new Error("no two drop zones");
 		const plain = document.createElement("i");
 		plain.style.background = "var(--s-pressed)";
 		zone.parentElement?.append(plain);
@@ -445,6 +467,10 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		plain.remove();
 		await inEachState(zone, (state) => {
 			if (state !== "at rest") expect(drawnGround(zone), state).toEqual(strongest);
+		});
+		other.classList.remove("drop-zone--dragging");
+		await inEachState(other, (state) => {
+			if (state === "pressed") expect(drawnGround(other), "pressed alone").toEqual(strongest);
 		});
 	});
 
@@ -535,13 +561,21 @@ describe.each([
 				const [open, end] = DIALOGS[name]!;
 				await open(locale);
 				const card = one('[aria-modal="true"]');
+				expect(card.getAttribute("role")).toMatch(/^(alert)?dialog$/);
+				expect(card.getAttribute("aria-labelledby")).toBe(one("h2", card).id);
 				const whole = (when: string) => {
 					inView(card, `the dialog, ${when}`);
 					inView(one("h2", card), `the title, ${when}`);
 					const buttons = [...card.querySelectorAll(".app-button--large")];
 					expect(buttons).toHaveLength(2);
 					for (const button of buttons) inView(button, `${button.textContent}, ${when}`);
+					expect(
+						buttons.map((button) => /app-button--(\w+)/.exec(button.className)?.[1]),
+						"the harmless one, then the action",
+					).toEqual(["ordinary", expect.stringMatching(/^(main|danger)$/)]);
 					const [refuse, act] = buttons.map((button) => button.getBoundingClientRect());
+					expect(Math.min(refuse!.height, act!.height), "36 px or more").toBeGreaterThanOrEqual(36);
+					expect(card.getBoundingClientRect().right - act!.right, "at the right").toBeLessThan(24);
 					expect(
 						refuse!.right <= act!.left || refuse!.bottom <= act!.top,
 						`the action comes last, ${when}`,
@@ -552,10 +586,11 @@ describe.each([
 				whole("as it opens");
 				const wide = [...card.querySelectorAll("*")].filter(
 					(el) =>
-						["auto", "scroll"].includes(getComputedStyle(el).overflowX) &&
+						!el.matches("input, select, option") &&
+						getComputedStyle(el).overflowX !== "visible" &&
 						el.scrollWidth > el.clientWidth + 1,
 				);
-				expect(wide, "nothing scrolls sideways").toEqual([]);
+				expect(wide, "nothing scrolls sideways or is cut").toEqual([]);
 				const last = one(end);
 				last.scrollIntoView({ block: "end" });
 				for (let at = last.parentElement; at !== null && card.contains(at); at = at.parentElement)

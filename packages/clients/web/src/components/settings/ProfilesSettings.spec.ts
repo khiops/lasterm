@@ -132,6 +132,7 @@ describe("Deleting a profile", () => {
 		second.focus();
 		second.click();
 		await settle();
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
 		target()?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
 		target()?.click();
 		await settle();

@@ -11,6 +11,8 @@
 //!
 //! Nothing here logs a path or a name: they are the user's.
 
+use crate::download_disk::{name_taken, step_unsupported, Disk, FileId, Known, Seen};
+use crate::download_record::Answer;
 use crate::native_messages as messages;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -256,9 +258,36 @@ pub(crate) fn fetch<'a>(
     token: &str,
     cancel: &'a AtomicBool,
 ) -> Option<reqwest::Result<HubResponse<'a>>> {
-    let answer = unless_cancelled(cancel, async {
-        client.get(url).bearer_auth(token).send().await
-    })?;
+    send(client.get(url).bearer_auth(token), cancel)
+}
+
+/// Ask the hub for a file of the download `download`: whole, or from a byte on
+/// if its ETag is still the one given. None once `cancel` is set.
+pub(crate) fn fetch_part<'a>(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+    download: &str,
+    from: Option<(u64, &str)>,
+    cancel: &'a AtomicBool,
+) -> Option<reqwest::Result<HubResponse<'a>>> {
+    let mut request = client
+        .get(url)
+        .bearer_auth(token)
+        .header("X-Lasterm-Download", download);
+    if let Some((byte, etag)) = from {
+        request = request
+            .header(reqwest::header::RANGE, format!("bytes={byte}-"))
+            .header(reqwest::header::IF_RANGE, etag);
+    }
+    send(request, cancel)
+}
+
+fn send(
+    request: reqwest::RequestBuilder,
+    cancel: &AtomicBool,
+) -> Option<reqwest::Result<HubResponse<'_>>> {
+    let answer = unless_cancelled(cancel, async { request.send().await })?;
     Some(answer.map(|response| HubResponse {
         response,
         left: VecDeque::new(),
@@ -279,6 +308,16 @@ fn unless_cancelled<T>(cancel: &AtomicBool, work: impl Future<Output = T>) -> Op
             }
         }
     })
+}
+
+impl HubResponse<'_> {
+    /// The bytes a 206 says it holds.
+    pub fn content_range(&self) -> Option<&str> {
+        self.response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+    }
 }
 
 impl Read for HubResponse<'_> {
@@ -520,6 +559,198 @@ fn place(
             }
         }
         Err(error) => failed(error),
+    }
+}
+
+/// `name` with ` (2)`, ` (3)`… before its extension, the stem cut so the whole
+/// fits `MAX_NAME_BYTES`: the page's `withSuffix`. A folder has no extension.
+pub(crate) fn with_suffix(name: &str, number: u32, folder: bool) -> String {
+    let suffix = format!(" ({number})");
+    let dot = name.rfind('.').filter(|dot| *dot > 0 && !folder);
+    let (stem, extension) = name.split_at(dot.unwrap_or(name.len()));
+    let room = MAX_NAME_BYTES.saturating_sub(suffix.len() + extension.len());
+    if room == 0 {
+        let stem = cut_to_bytes(name, MAX_NAME_BYTES - suffix.len());
+        return format!("{stem}{suffix}");
+    }
+    format!("{}{suffix}{extension}", cut_to_bytes(stem, room))
+}
+
+/// An item of a download that is about to take its name.
+pub(crate) struct Placement<'a> {
+    /// The folder it goes in.
+    pub dir: &'a Path,
+    /// Its name in the plan.
+    pub name: &'a str,
+    pub answer: Option<Answer>,
+    /// The one file `Answer::Replace` covers.
+    pub agreed: Option<Known>,
+    /// Whether another item of the plan has a name.
+    pub plan_has: &'a dyn Fn(&str) -> bool,
+}
+
+/// What a placement came to.
+#[derive(Debug)]
+pub(crate) enum Settled {
+    Saved {
+        name: String,
+        /// The partial's name is still there, for the same file.
+        partial_left: bool,
+    },
+    /// The name is taken by what no answer covers: this file, or for None
+    /// something that is never replaced.
+    Asks(Option<Known>),
+    Skips,
+    Failed(std::io::Error),
+    /// `placing` refused: the disk was not touched.
+    Refused(std::io::Error),
+}
+
+/// Give the whole file `partial` its name, in one step, `placing` hearing each
+/// name before it is taken. The target is looked at again before every try, and
+/// replaced only while it is the very file agreed to; any other name is taken by
+/// a step that refuses a taken one.
+pub(crate) fn settle_file(
+    disk: &dyn Disk,
+    to_place: &Placement,
+    partial: &Path,
+    placing: &mut dyn FnMut(&str) -> std::io::Result<()>,
+) -> Settled {
+    let mut number = 1;
+    let mut attempt = 1;
+    let mut told: Option<String> = None;
+    loop {
+        let name = match free_name(to_place, &mut number, false) {
+            Some(name) => name,
+            None => return Settled::Asks(None),
+        };
+        let target = long_path(&to_place.dir.join(&name));
+        let seen = match disk.look(&target) {
+            Ok(seen) => seen,
+            Err(error) => return Settled::Failed(error),
+        };
+        let replaces = match (seen, to_place.answer) {
+            (Seen::Nothing, _) => false,
+            (Seen::File(Some(known)), Some(Answer::Replace)) if to_place.agreed == Some(known) => {
+                true
+            }
+            (_, Some(Answer::KeepBoth)) => {
+                number += 1;
+                continue;
+            }
+            (_, Some(Answer::Skip)) => return Settled::Skips,
+            (Seen::File(known), _) => return Settled::Asks(known),
+            (Seen::Folder | Seen::Other, _) => return Settled::Asks(None),
+        };
+        if told.as_ref() != Some(&name) {
+            if let Err(error) = placing(&name) {
+                return Settled::Refused(error);
+            }
+            told = Some(name.clone());
+        }
+        let taken = if replaces {
+            disk.replace(partial, &target).map(|()| false)
+        } else {
+            take_or_link(disk, partial, &target)
+        };
+        match taken {
+            Ok(partial_left) => return Settled::Saved { name, partial_left },
+            // Held by another program, or taken since the look above.
+            Err(error)
+                if attempt < PLACE_ATTEMPTS
+                    && (held_elsewhere(&error) || (name_taken(&error) && !replaces)) =>
+            {
+                attempt += 1;
+                disk.pause(PLACE_RETRY_PAUSE);
+            }
+            Err(error) => return Settled::Failed(error),
+        }
+    }
+}
+
+/// Create a folder of the plan, or go into the one that is there. `taken` is
+/// the name it was about to take when the app ended, if it was.
+pub(crate) fn settle_folder(
+    disk: &dyn Disk,
+    to_place: &Placement,
+    taken: Option<&str>,
+    placing: &mut dyn FnMut(&str) -> std::io::Result<()>,
+) -> Settled {
+    let saved = |name: String| Settled::Saved {
+        name,
+        partial_left: false,
+    };
+    if let Some(name) = taken {
+        if matches!(
+            disk.look(&long_path(&to_place.dir.join(name))),
+            Ok(Seen::Folder)
+        ) {
+            return saved(name.to_string());
+        }
+    }
+    let mut number = 1;
+    let mut attempt = 1;
+    loop {
+        let Some(name) = free_name(to_place, &mut number, true) else {
+            return Settled::Asks(None);
+        };
+        let target = long_path(&to_place.dir.join(&name));
+        match (disk.look(&target), to_place.answer) {
+            (Err(error), _) => return Settled::Failed(error),
+            (Ok(Seen::Nothing), _) => {}
+            (Ok(Seen::Folder), _) if number == 1 => return saved(name),
+            (Ok(_), Some(Answer::KeepBoth)) => {
+                number += 1;
+                continue;
+            }
+            (Ok(_), Some(Answer::Skip)) => return Settled::Skips,
+            (Ok(_), _) => return Settled::Asks(None),
+        }
+        if let Err(error) = placing(&name) {
+            return Settled::Refused(error);
+        }
+        match disk.create_folder(&target) {
+            Ok(()) => return saved(name),
+            Err(error) if attempt < PLACE_ATTEMPTS && name_taken(&error) => attempt += 1,
+            Err(error) => return Settled::Failed(error),
+        }
+    }
+}
+
+/// The name numbered `number`, or the first after it that no other item of the plan has.
+fn free_name(to_place: &Placement, number: &mut u32, folder: bool) -> Option<String> {
+    if *number == 1 {
+        return Some(to_place.name.to_string());
+    }
+    loop {
+        let name = with_suffix(to_place.name, *number, folder);
+        if !(to_place.plan_has)(&name) {
+            return Some(name);
+        }
+        *number = number.checked_add(1)?;
+    }
+}
+
+/// Take a free name for `partial`: by a rename that refuses a taken one, or
+/// where the file system has none, by a hard link, which refuses it too. True
+/// when the partial's own name could not be removed after a link.
+fn take_or_link(disk: &dyn Disk, partial: &Path, target: &Path) -> std::io::Result<bool> {
+    match disk.take_name(partial, target) {
+        Ok(()) => Ok(false),
+        Err(error) if step_unsupported(&error) => {
+            disk.link(partial, target)?;
+            Ok(disk.remove(partial).is_err())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether what is under a partial's name is the very file the app created
+/// there: its id, or before that was recorded, an empty file.
+pub(crate) fn is_the_partial(seen: Known, id: Option<FileId>) -> bool {
+    match id {
+        Some(id) => seen.id == id,
+        None => seen.size == 0,
     }
 }
 
@@ -1366,5 +1597,274 @@ Connection: close
             &RealOps,
         );
         assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    }
+
+    // ── The engine's placements, through the engine (#840) ──────────────────
+
+    use crate::download_disk::FileId;
+    use crate::download_engine::tests::{denied, Act, Bench, Op, Reply, Stopped, When};
+    use crate::download_engine::{Order, Status};
+
+    /// `a` is asked about and kept; its bytes and the partial's stay, and Keep
+    /// both then places the partial without asking the hub.
+    fn asked_then_kept_both(bench: &Bench, id: &str, there: &[u8], theirs: &[u8]) {
+        bench.until_status(id, Status::Asking);
+        assert_eq!(bench.items(id), ["asking"]);
+        assert_eq!(bench.read("a").unwrap(), there);
+        assert_eq!(bench.partials().len(), 1);
+        assert_eq!(bench.read(&bench.partials()[0]).unwrap(), theirs);
+        bench.hub.forget();
+        bench.answer(id, &[0], Answer::KeepBoth);
+        bench.until_status(id, Status::Ended);
+        assert_eq!(bench.hub.asked(), [""; 0]);
+        assert_eq!(bench.tree(), ["a", "a (2)"]);
+        assert_eq!(bench.read("a").unwrap(), there);
+        assert_eq!(bench.read("a (2)").unwrap(), theirs);
+    }
+
+    /// `a` on the host, its answer held until `release`.
+    fn held(theirs: &[u8]) -> Bench {
+        let bench = Bench::new();
+        bench.host_file("a", theirs, "ms1");
+        bench.hub.reply("a", [Reply::Hold(1)]);
+        bench
+    }
+
+    #[test]
+    fn engine_asks_about_a_file_that_appeared() {
+        for answer in [None, Some(Answer::Replace)] {
+            let bench = held(b"theirs");
+            let id = bench.start_counted(&["a"], answer);
+            bench.until("the request", |bench| bench.hub.open() == ["a"]);
+            bench.write("a", b"appeared");
+            bench.hub.release("a");
+            asked_then_kept_both(&bench, &id, b"appeared", b"theirs");
+        }
+    }
+
+    #[test]
+    fn engine_asks_about_a_file_that_changed() {
+        let bench = held(b"theirs");
+        bench.write("a", b"mine");
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until("the request", |bench| bench.hub.open() == ["a"]);
+        bench.write("a", b"mine, edited");
+        bench.hub.release("a");
+        asked_then_kept_both(&bench, &id, b"mine, edited", b"theirs");
+    }
+
+    /// Two files that differ by an id a double rounds to one number (#1344), the
+    /// first one's read back from the record.
+    #[test]
+    fn engine_tells_two_files_of_the_same_size_and_time_apart() {
+        let id_of = |file| FileId { volume: 42, file };
+        let mut bench = held(b"theirs");
+        bench.write("a", b"mine");
+        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_992));
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until("the request", |bench| bench.hub.open() == ["a"]);
+        bench.restart();
+        // Same bytes, size and time: only its id says it is another one.
+        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_993));
+        bench.order(&id, Order::Resume);
+        asked_then_kept_both(&bench, &id, b"mine", b"theirs");
+
+        // And the same one is replaced.
+        let mut bench = held(b"theirs");
+        bench.write("a", b"mine");
+        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_993));
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until("the request", |bench| bench.hub.open() == ["a"]);
+        bench.restart();
+        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_993));
+        bench.order(&id, Order::Resume);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.read("a").unwrap(), b"theirs");
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn engine_looks_again_after_waiting_for_a_held_file() {
+        let bench = Bench::new();
+        bench.host_file("a", b"theirs", "ms1");
+        bench.write("a", b"mine");
+        let target = bench.dest.join("a");
+        bench.disk.hook(move |op, when| match op {
+            Op::Replace(_) if when == When::Before => Act::Fail(denied()),
+            Op::Pause if when == When::Before => {
+                std::fs::write(&target, b"put there meanwhile").unwrap();
+                Act::Go
+            }
+            _ => Act::Go,
+        });
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until_status(&id, Status::Asking);
+        bench.disk.hook(|_, _| Act::Go);
+        asked_then_kept_both(&bench, &id, b"put there meanwhile", b"theirs");
+    }
+
+    /// `first` is saved as `name` by another download of the app, then `a` is
+    /// placed there.
+    fn saves_another(bench: &Bench, name: &str) {
+        bench.host_file(&format!("other/{name}"), b"first", "ms1");
+        let mut request = bench.request(&["x"]);
+        request.items[0].name = name.to_string();
+        request.items[0].source = format!("/home/me/other/{name}");
+        let id = bench.engine.start(request).unwrap();
+        bench.until("the other download", |bench| {
+            bench.status(&id) == Status::Ended
+        });
+        assert_eq!(bench.items(&id), ["saved"]);
+    }
+
+    #[test]
+    fn engine_asks_about_what_another_download_saved() {
+        // While this one runs.
+        let bench = held(b"theirs");
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until("the request", |bench| bench.hub.open() == ["a"]);
+        saves_another(&bench, "a");
+        bench.hub.release("a");
+        asked_then_kept_both(&bench, &id, b"first", b"theirs");
+
+        // Between the count and the click.
+        let bench = Bench::new();
+        bench.host_file("a", b"theirs", "ms1");
+        let mut request = bench.request(&["a"]);
+        let count = bench
+            .engine
+            .count(&request.folder_id, &request.items)
+            .unwrap();
+        request.count_id = Some(count.count_id);
+        request.existing = Some(Answer::Replace);
+        saves_another(&bench, "a");
+        let id = bench.engine.start(request).unwrap();
+        asked_then_kept_both(&bench, &id, b"first", b"theirs");
+    }
+
+    #[test]
+    fn engine_asks_about_what_another_saved_around_a_save_dialog() {
+        for saved_while_open in [true, false] {
+            let bench = Bench::new();
+            bench.host_file("a", b"theirs", "ms1");
+            let chosen = Some(bench.dest.join("a"));
+            bench.engine.save_dialog_opened();
+            let chosen = if saved_while_open {
+                saves_another(&bench, "a");
+                bench.engine.save_dialog_closed(chosen).unwrap()
+            } else {
+                let chosen = bench.engine.save_dialog_closed(chosen).unwrap();
+                saves_another(&bench, "a");
+                chosen
+            };
+            let id = bench.start_from_dialog("a", chosen);
+            asked_then_kept_both(&bench, &id, b"first", b"theirs");
+        }
+        // A file that was there is the one the dialog asked about.
+        let bench = Bench::new();
+        bench.host_file("a", b"theirs", "ms1");
+        bench.write("a", b"mine");
+        bench.engine.save_dialog_opened();
+        let chosen = bench.engine.save_dialog_closed(Some(bench.dest.join("a")));
+        let id = bench.start_from_dialog("a", chosen.unwrap());
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.read("a").unwrap(), b"theirs");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn engine_asks_about_what_another_saved_under_another_case() {
+        let bench = held(b"theirs");
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until("the request", |bench| bench.hub.open() == ["a"]);
+        saves_another(&bench, "A");
+        bench.hub.release("a");
+        bench.until_status(&id, Status::Asking);
+        assert_eq!(bench.read("a").unwrap(), b"first");
+        bench.hub.forget();
+        bench.answer(&id, &[0], Answer::KeepBoth);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.hub.asked(), [""; 0]);
+        assert_eq!(bench.tree(), ["A", "a (2)"]);
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn engine_fails_without_a_step_that_refuses_a_taken_name() {
+        let bench = Bench::new();
+        bench.host_file("a", b"theirs", "ms1");
+        let target = bench.dest.join("a");
+        bench.disk.hook(move |op, when| {
+            let refuses = matches!(op, Op::TakeName(_) | Op::Link(_));
+            if refuses && when == When::Before {
+                // Too late for the look before it.
+                std::fs::write(&target, b"appeared").unwrap();
+                return Act::Fail(std::io::ErrorKind::Unsupported.into());
+            }
+            Act::Go
+        });
+        let id = bench.start(&["a"]);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["failed"]);
+        assert_eq!(bench.read("a").unwrap(), b"appeared");
+        assert_eq!(bench.read(&bench.partials()[0]).unwrap(), b"theirs");
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn engine_takes_the_name_of_a_target_that_is_gone() {
+        let bench = held(b"theirs");
+        bench.write("a", b"mine");
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until("the request", |bench| bench.hub.open() == ["a"]);
+        std::fs::remove_file(bench.dest.join("a")).unwrap();
+        bench.hub.release("a");
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.tree(), ["a"]);
+        assert_eq!(bench.read("a").unwrap(), b"theirs");
+    }
+
+    #[test]
+    fn engine_cancel_as_a_file_is_placed() {
+        for existing in [false, true] {
+            // Between its last byte and its name.
+            let bench = Bench::new();
+            bench.host_file("a", b"theirs", "ms1");
+            if existing {
+                bench.write("a", b"mine");
+            }
+            let stopped = Stopped::at(&bench.disk, When::Before, |op| *op == Op::Sync);
+            let id = bench.start_counted(&["a"], Some(Answer::Replace));
+            stopped.arrived();
+            bench.cancel(&id);
+            stopped.go();
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["cancelled"]);
+            assert_eq!(bench.read("a"), existing.then(|| b"mine".to_vec()));
+            assert_eq!(bench.partials(), [""; 0]);
+
+            // Once it has its name.
+            let bench = Bench::new();
+            bench.host_file("a", b"theirs", "ms1");
+            if existing {
+                bench.write("a", b"mine");
+            }
+            let stopped = Stopped::at(&bench.disk, When::After, |op| {
+                matches!(op, Op::TakeName(_) | Op::Replace(_))
+            });
+            let id = bench.start_counted(&["a"], Some(Answer::Replace));
+            stopped.arrived();
+            let (engine, cancelled) = (bench.engine.clone(), id.clone());
+            let cancel = std::thread::spawn(move || {
+                let _ = engine.order(&cancelled, Order::Cancel { items: None });
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            stopped.go();
+            cancel.join().unwrap();
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["saved"]);
+            assert_eq!(bench.tree(), ["a"]);
+            assert_eq!(bench.read("a").unwrap(), b"theirs");
+        }
     }
 }

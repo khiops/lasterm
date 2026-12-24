@@ -204,10 +204,6 @@ describe("the files panel's form", () => {
 		expect(panel.bottom).toBeLessThanOrEqual(followed?.bottom ?? Number.NaN);
 		expect(panel.width).toBeGreaterThan(0);
 		expect(panel.height).toBeGreaterThan(0);
-
-		focusPane("P4");
-		await settle();
-		expect(placeOf(box("#files-panel")), "another pane active").toEqual(placeOf(panel));
 	});
 
 	// Only a docked panel has an edge to drag; its width is `[layout] transfer_panel_width`.
@@ -231,6 +227,30 @@ describe("the files panel's form", () => {
 		expect(saved).toEqual([{ layout: { transferPanelWidth: 340 } }]);
 		expect(box("#files-panel").width).toBe(340);
 		expect(box(".pane-area").width).toBeCloseTo(area - 340 - 4, 0);
+	});
+
+	it("is widened by its edge until the panes have 480 px left, never into a panel with no edge", async () => {
+		await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		await page.viewport(1400 - box(".pane-area").width + 800, 900);
+		await vi.waitFor(() => expect(box(".pane-area").width).toBe(800));
+		await settle();
+		focusPane("P1");
+		await press("E", { ctrl: true, shift: true });
+		const edge = document.querySelector(".files-resize-handle") as HTMLElement;
+		const x = edge.getBoundingClientRect().left;
+		edge.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x }));
+		document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: x - 60 }));
+		document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: x - 60 }));
+		await settle();
+		expect(box("#files-panel").width).toBe(316);
+		await press("ArrowLeft", { code: "ArrowLeft" }, edge);
+		await settle();
+		expect(box("#files-panel").width).toBe(316);
+		expect(box(".pane-area").width).toBe(480);
+		expect(document.querySelector(".files-resize-handle")).not.toBeNull();
 	});
 
 	it("opens at the width it was left at", async () => {

@@ -335,7 +335,6 @@ const dragPosition = ref<"top" | "bottom">("top");
 function onGroupDragStart(event: DragEvent, groupId: string): void {
 	dragGroupId.value = groupId;
 	event.dataTransfer?.setData("text/plain", groupId);
-	// Slight delay so the ghost image captures un-faded state
 	if (event.dataTransfer) {
 		event.dataTransfer.effectAllowed = "move";
 	}

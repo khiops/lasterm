@@ -1068,6 +1068,10 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		}
 		// A wrong colour is as none: the theme's own danger, not another kind of button.
 		expect(drawn[0]).toBe(drawn[1]);
+		const [danger, ordinary] = ["danger", "ordinary"].map(
+			(kind) => getComputedStyle(one(`.app-button--${kind}:not(.off)`)).color,
+		);
+		if (isBundled) expect(danger).not.toBe(ordinary);
 	});
 
 	/** The window with a tab of two terminals and an empty pane, and a tab of an ended one. */
@@ -1365,6 +1369,7 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			requestId: restart?.requestId,
 		});
 		await reads('[data-pane-id="P3"] .exit-status:has(.app-button)');
+		await reads('[data-pane-id="P3"] .exit-status__text');
 
 		useHostsStore().rememberDisconnectedByUser(HOST_B, true);
 		await reads('[data-pane-id="P4"] .detached-banner');
@@ -1445,6 +1450,7 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			const style = getComputedStyle(dot);
 			const full = (coloursIn(style.backgroundColor)[0]?.[3] ?? 0) > 0;
 			shapes.push([full, style.borderTopStyle, style.width].join(" "));
+			expect([style.opacity, style.visibility]).toEqual(["1", "visible"]);
 			const box = dot.getBoundingClientRect();
 			if (full || holder !== null)
 				await expectDrawnMark(
@@ -1488,7 +1494,10 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		await settle();
 		const tints: Record<string, Rgb> = {};
 		for (const [i, colour] of HOST_COLOURS.entries()) {
-			tints[colour] = drawnGround(one(`[data-host-id="host-${i}"] .badge`));
+			tints[`rail ${colour}`] = drawnGround(one(`[data-host-id="host-${i}"] .badge`));
+			tints[`tab ${colour}`] = drawnGround(
+				one(`.tab:has([data-tab-id="TAB${i}"]) .tab__host-initials`),
+			);
 			const drawn: Array<[string, string, string]> = [
 				["in the rail", `[data-host-id="host-${i}"]`, ".badge-initials"],
 				["in a tab", `.tab:has([data-tab-id="TAB${i}"])`, ".tab__host-initials"],
@@ -1527,10 +1536,32 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			}
 		}
 		// Each host keeps its own colour in its tint.
-		if (isBundled)
-			expect(new Set([tints["#0000ff"], tints["#ffff00"], tints["#808080"]].map(String)).size).toBe(
-				3,
-			);
+		for (const place of isBundled ? ["rail", "tab"] : []) {
+			const three = ["#0000ff", "#ffff00", "#808080"].map((c) => String(tints[`${place} ${c}`]));
+			expect(new Set(three).size, place).toBe(3);
+		}
+	});
+
+	it("reads the name of a group, and its count, while it is dragged", async () => {
+		await openWindow();
+		useChannelsStore().groups = [
+			{
+				id: "G",
+				hostId: HOST_A,
+				name: "Servers",
+				sortOrder: 0,
+				collapsed: false,
+				createdAt: "2026-12-24T00:00:00.000Z",
+			},
+		];
+		await settle();
+		const zone = one(".group-drag-zone");
+		zone.dispatchEvent(
+			new DragEvent("dragstart", { bubbles: true, dataTransfer: new DataTransfer() }),
+		);
+		await settle();
+		expectReadable(zone, "a group dragged", ".group-header__name", ".group-header__count");
+		zone.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
 	});
 
 	it("rings the field a tab or a listed terminal is renamed in", async () => {
@@ -1542,9 +1573,10 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			await userEvent.dblClick(one(name));
 			const input = await vi.waitFor(() => one(field));
 			expect(document.activeElement, field).toBe(input);
-			const { borderTopStyle, borderTopColor, borderLeftColor } = getComputedStyle(input);
-			expect([borderTopStyle, borderLeftColor], field).toEqual(["solid", borderTopColor]);
-			expectMark(borderTopColor, drawnGround(input.parentElement), field);
+			const { borderWidth, borderStyle, borderColor } = getComputedStyle(input);
+			// One value each: the four sides are alike.
+			expect([borderWidth, borderStyle], field).toEqual(["1px", "solid"]);
+			expectMark(borderColor, drawnGround(input.parentElement), field);
 			await userEvent.keyboard("{Escape}");
 		}
 	});

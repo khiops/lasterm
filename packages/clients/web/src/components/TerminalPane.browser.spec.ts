@@ -6,7 +6,7 @@
  */
 import { BUNDLED_THEMES, DISPLAY_LANGUAGES, type VisualProfile } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { type Ref, ref } from "vue";
 import "../styles/base.css";
@@ -377,10 +377,28 @@ describe("TerminalPane's header under what covers its terminal", () => {
 	});
 });
 
+describe("TerminalPane's search at the top", () => {
+	it("leaves the button that connects its host again to a click", async () => {
+		await openLook();
+		useHostsStore().rememberDisconnectedByUser(HOST, true);
+		await vi.waitFor(() => one(".detached-banner"));
+		press({ ctrlKey: true, shiftKey: true, key: "F" }, "\u0006");
+		await settle();
+		expect(one(".search-overlay").getBoundingClientRect().height).toBeGreaterThan(0);
+		const connect = one(".detached-banner .app-button");
+		expect(clickAtMiddleOf(connect)).toBe(connect);
+		const regex = one('.search-overlay button[title="Use Regular Expression"]');
+		expect(clickAtMiddleOf(regex).closest(".app-button")).toBe(regex);
+	});
+});
+
 describe("TerminalPane's search at the bottom", () => {
 	it.each(["bottom-right", "bottom-bar"] as const)(
 		"shows what is wrong with an expression, at the %s",
 		async (position) => {
+			const before = Array.from({ length: 15 }, (_, i) => ({ query: `search ${i}`, regex: false }));
+			localStorage.setItem("lasterm:search-history", JSON.stringify(before));
+			onTestFinished(() => localStorage.removeItem("lasterm:search-history"));
 			const config = useConfigStore();
 			config.uiConfig = { ...config.uiConfig, search: { ...config.uiConfig.search, position } };
 			await openLook();
@@ -392,7 +410,18 @@ describe("TerminalPane's search at the bottom", () => {
 			const error = await vi.waitFor(() => one(".search-overlay__regex-error"));
 			const [said, pane] = [error, one(".terminal-pane")].map((el) => el.getBoundingClientRect());
 			expect(said!.bottom).toBeLessThanOrEqual(pane!.bottom);
+			const input = one(".search-overlay__input");
+			expect(said!.bottom).toBeLessThanOrEqual(input.getBoundingClientRect().top);
 			expect(clickAtMiddleOf(error)).toBe(error);
+
+			// Its history, whole between the header and the field, however short the pane.
+			root.style.height = "180px";
+			await userEvent.fill(input, "");
+			const list = await vi.waitFor(() => one(".search-overlay__history"));
+			const place = list.getBoundingClientRect();
+			expect(place.height).toBeGreaterThan(40);
+			expect(place.bottom).toBeLessThanOrEqual(input.getBoundingClientRect().top);
+			expect(place.top).toBeGreaterThanOrEqual(one(".pane-header").getBoundingClientRect().bottom);
 		},
 	);
 });
@@ -522,7 +551,7 @@ describe("TerminalPane's active line and the environment's border", () => {
 			{ activeAt: ref(0) },
 		);
 		const theme = BUNDLED_THEMES["one-half-dark"]!;
-		useThemeStore().applyTheme({
+		useThemeStore().setGlobalTheme({
 			...theme,
 			colors: { ...theme.colors, background: "#757575" },
 			ui: { ...theme.ui, sidebar: "#757575", accent: "#ffffff" },
@@ -531,9 +560,11 @@ describe("TerminalPane's active line and the environment's border", () => {
 		const { left } = pane.getBoundingClientRect();
 		const at = await pixels();
 		for (const part of [".pane-header", ".terminal-container"]) {
-			const box = one(part).getBoundingClientRect();
-			const y = box.top + box.height / 2;
+			const y = one(part).getBoundingClientRect().top + 10;
 			const [line, beside] = [at(left + depth, y), at(left + depth + 2, y)];
+			// White at 15 % over the card, under the terminal alone.
+			const ground: Rgb = part === ".pane-header" ? [117, 117, 117] : [138, 138, 138];
+			expect(sameColour(beside, ground, 2), `${part}: ${beside}`).toBe(true);
 			expect(contrastRatio(line, beside), `${part}: ${line} on ${beside}`).toBeGreaterThanOrEqual(
 				3,
 			);
@@ -604,7 +635,8 @@ describe("TerminalPane's header", () => {
 		expect(header.getBoundingClientRect().width).toBe(width);
 	}
 
-	const shown = (el: Element | null) => (el?.getClientRects().length ?? 0) > 0;
+	const shown = (el: Element | null) =>
+		(el?.getClientRects().length ?? 0) > 0 && el!.checkVisibility({ visibilityProperty: true });
 	const chipIsCut = () => one(".transfer-chip__text").getBoundingClientRect().width < 20;
 
 	it("writes a title as it is", async () => {

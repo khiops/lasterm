@@ -199,6 +199,7 @@ export function textsIn(el: Element): Element[] {
 	return [el, ...el.querySelectorAll("*")].filter(
 		(at) =>
 			[...at.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim() !== "") &&
+			at.checkVisibility({ visibilityProperty: true }) &&
 			at.getClientRects().length > 0 &&
 			!at.classList.contains("visually-hidden"),
 	);

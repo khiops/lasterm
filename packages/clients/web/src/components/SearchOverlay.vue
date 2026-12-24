@@ -349,10 +349,10 @@ function toggleOption(key: keyof SearchOptions): void {
 	color: var(--s-soft);
 }
 
-/* Beside its line, which tells an error too. */
+/* Round its line, which tells an error too. */
 .search-overlay__input:focus {
 	outline: 2px solid var(--s-mark);
-	outline-offset: -1px;
+	outline-offset: 0;
 }
 
 .search-overlay__input--error {
@@ -435,7 +435,8 @@ function toggleOption(key: keyof SearchOptions): void {
 	left: 0;
 	right: 0;
 	margin-top: 2px;
-	max-height: 200px;
+	/* Within the terminal area (TerminalPane.vue), less a bar of two lines. */
+	max-height: min(200px, calc(100cqh - 72px));
 	overflow-y: auto;
 	background: var(--s-ground);
 	border: 1px solid var(--s-line);

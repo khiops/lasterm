@@ -577,7 +577,7 @@ import {
 	routeSettingsShortcut,
 	ShortcutPresses,
 } from './utils/shortcut-presses.js';
-import { filesPanelForm, filesPanelMaxWidth } from './utils/files-panel.js';
+import { DOCKED_PANES_MIN_WIDTH, filesPanelForm, filesPanelMaxWidth } from './utils/files-panel.js';
 import {
 	type FilesPart,
 	type FocusZone,
@@ -781,10 +781,20 @@ const filesPanelMax = computed(() => filesPanelMaxWidth(terminalBodyWidth.value)
 
 /** The gap between the panes and the docked panel, which the handle fills. */
 const FILES_HANDLE_WIDTH = 4;
+/** The widest its handle makes it: past what the panes keep, it would float and have no handle. */
+const filesPanelDragMax = computed(() =>
+	Math.max(
+		TRANSFER_PANEL_WIDTH_MIN,
+		Math.min(
+			filesPanelMax.value,
+			terminalBodyWidth.value - DOCKED_PANES_MIN_WIDTH - FILES_HANDLE_WIDTH,
+		),
+	),
+);
 const filesPanelResize = useResizable({
 	initialWidth: DEFAULT_TRANSFER_PANEL_WIDTH,
 	minWidth: TRANSFER_PANEL_WIDTH_MIN,
-	maxWidth: () => filesPanelMax.value,
+	maxWidth: () => filesPanelDragMax.value,
 	// Its edge faces the panes: dragging it towards them widens it.
 	grows: () => (filesPanelSide.value === 'right' ? -1 : 1),
 	onResizeEnd: (width) => saveLayout({ transferPanelWidth: width }),
@@ -809,7 +819,7 @@ function onFilesWidthKey(event: KeyboardEvent): void {
 	event.preventDefault();
 	const grows = filesPanelSide.value === 'right' ? -1 : 1;
 	const width = Math.min(
-		filesPanelMax.value,
+		filesPanelDragMax.value,
 		Math.max(TRANSFER_PANEL_WIDTH_MIN, filesPanelWidth.value + step * grows),
 	);
 	filesPanelResize.width.value = width;

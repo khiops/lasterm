@@ -2403,6 +2403,7 @@ function onDragEnd(): void {
 
 .terminal-area {
 	--pane-tint: transparent;
+	container-type: size;
 	position: relative;
 	flex: 1;
 	min-height: 0;
@@ -2449,6 +2450,11 @@ function onDragEnd(): void {
 	box-shadow:
 		1px 1px 0 var(--nt-card-line),
 		0 0 0 10000px rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
+}
+
+/* Under a strip at the top, whose buttons it would hide. */
+.terminal-area:has(> .detached-banner, > .unread-lines-bar) > .search-overlay--top-right {
+	top: 44px;
 }
 
 .tint-overlay {

@@ -1,34 +1,37 @@
 <template>
-	<!-- A question in the corner, which dims nothing: the window goes on being used beside it. -->
+	<!-- In the corner, with nothing drawn over the window: a press beside it goes to what is there. -->
 	<Teleport to="body">
-		<div v-if="request" class="wrd-backdrop" role="dialog" aria-modal="true" aria-labelledby="wrd-title">
-			<div class="wrd-card app-float surface-float">
-				<h2 id="wrd-title" class="wrd-title">{{ text(copy.dialogTitle) }}</h2>
-				<div class="wrd-content">
-					<p class="wrd-body">
-						<template v-for="(part, index) in requestParts" :key="index">
-							<code v-if="part === '{client}'" class="wrd-client-id">{{ request.fromClientId }}</code>
-							<code v-else-if="part === '{channel}'" class="wrd-channel-id">{{ channelLabel }}</code>
-							<template v-else>{{ part }}</template>
-						</template>
-					</p>
+		<DialogFrame
+			v-if="request"
+			class="wrd-card"
+			role="dialog"
+			aria-modal="true"
+			:title="text(copy.dialogTitle)"
+			:layer="900"
+			:width="340"
+		>
+			<p class="wrd-body">
+				<template v-for="(part, index) in requestParts" :key="index">
+					<code v-if="part === '{client}'" class="wrd-client-id">{{ request.fromClientId }}</code>
+					<code v-else-if="part === '{channel}'" class="wrd-channel-id">{{ channelLabel }}</code>
+					<template v-else>{{ part }}</template>
+				</template>
+			</p>
 
-					<div class="wrd-countdown-wrap" :title="countdownLabel">
-						<div
-							class="wrd-countdown-bar"
-							:style="{ width: `${(secondsLeft / AUTO_DENY_SECS) * 100}%` }"
-							:class="{ urgent: secondsLeft <= 5 }"
-						/>
-					</div>
-					<p class="wrd-countdown-label">{{ countdownLabel }}</p>
-				</div>
-
-				<div class="wrd-actions">
-					<AppButton size="large" class="wrd-deny" @click="handleDeny">{{ text(copy.deny) }}</AppButton>
-					<AppButton size="large" kind="main" class="wrd-allow" @click="handleAllow">{{ text(copy.allow) }}</AppButton>
-				</div>
+			<div class="wrd-countdown-wrap" :title="countdownLabel">
+				<div
+					class="wrd-countdown-bar"
+					:style="{ width: `${(secondsLeft / AUTO_DENY_SECS) * 100}%` }"
+					:class="{ urgent: secondsLeft <= 5 }"
+				/>
 			</div>
-		</div>
+			<p class="wrd-countdown-label">{{ countdownLabel }}</p>
+
+			<template #buttons>
+				<AppButton size="large" class="wrd-deny" @click="handleDeny">{{ text(copy.deny) }}</AppButton>
+				<AppButton size="large" kind="main" class="wrd-allow" @click="handleAllow">{{ text(copy.allow) }}</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -40,6 +43,7 @@ import { useWriteLockStore } from "../stores/writelock.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const AUTO_DENY_SECS = 30;
 
@@ -124,27 +128,17 @@ function autoDeny(): void {
 </script>
 
 <style scoped>
-.wrd-backdrop {
-	position: fixed;
-	inset: 0;
-	display: flex;
+/* The frame's backdrop, reached from its card: here it only places it. */
+:global(div.dialog-frame:has(> .wrd-card)) {
 	align-items: flex-end;
 	justify-content: flex-end;
-	box-sizing: border-box;
 	padding: 24px;
+	background: none;
 	pointer-events: none;
-	z-index: 900;
 }
 
-.wrd-card {
-	display: flex;
-	flex-direction: column;
-	width: min(340px, 100%);
-	max-height: 100%;
-	overflow: hidden;
-	font-size: 13px;
-	line-height: 1.45;
-	pointer-events: all;
+:deep(.wrd-card) {
+	pointer-events: auto;
 	animation: slide-in 0.2s ease-out;
 }
 
@@ -157,23 +151,6 @@ function autoDeny(): void {
 		transform: translateY(0);
 		opacity: 1;
 	}
-}
-
-.wrd-title {
-	flex-shrink: 0;
-	margin: 0;
-	padding: 16px 20px 0;
-	font-size: 15px;
-	font-weight: 600;
-	line-height: 1.35;
-}
-
-.wrd-content {
-	flex: 0 1 auto;
-	min-height: 0;
-	padding: 8px 20px 16px;
-	overflow: auto;
-	overflow-wrap: anywhere;
 }
 
 .wrd-body {
@@ -212,14 +189,5 @@ function autoDeny(): void {
 	color: var(--s-soft);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
-}
-
-.wrd-actions {
-	display: flex;
-	flex-shrink: 0;
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	gap: 8px;
-	padding: 0 20px 20px;
 }
 </style>

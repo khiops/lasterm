@@ -21,6 +21,8 @@ vi.mock("../composables/useHubUpdate.js", () => ({
 
 import { json, startHub } from "../App.doubles.fixture.js";
 import { useShortcutsOverlay } from "../composables/useShortcutsOverlay.js";
+import { appMessages } from "../i18n/app-messages.js";
+import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useAgentVerifyStore } from "../stores/agent-verify.js";
 import { useAuthPromptStore } from "../stores/auth-prompt.js";
 import { useDesktopUpdatesStore } from "../stores/desktopUpdates.js";
@@ -62,6 +64,8 @@ import UpdateDialog from "./UpdateDialog.vue";
 import WriteRequestDialog from "./WriteRequestDialog.vue";
 
 let app: App | null = null;
+const LANGUAGE_KEY = "lasterm:display-language";
+const languageBefore = localStorage.getItem(LANGUAGE_KEY);
 let still: HTMLStyleElement;
 
 beforeEach(() => {
@@ -77,6 +81,8 @@ afterEach(() => {
 	document.body.replaceChildren();
 	document.documentElement.removeAttribute("style");
 	vi.restoreAllMocks();
+	if (languageBefore === null) localStorage.removeItem(LANGUAGE_KEY);
+	else localStorage.setItem(LANGUAGE_KEY, languageBefore);
 });
 
 async function settle(): Promise<void> {
@@ -138,7 +144,7 @@ const recording = (n: number, ended = true): RecordingRow => ({
 	bytes: 2048,
 });
 
-const agentPrompt = (changed: boolean) => () =>
+const agentPrompt = (changed: "approval" | "pin" | false) => () =>
 	useAgentVerifyStore().handleAgentVerify({
 		type: "AGENT_BINARY_VERIFY",
 		promptId: "p1",
@@ -148,8 +154,9 @@ const agentPrompt = (changed: boolean) => () =>
 		remoteSha256: SHA,
 		os: "linux",
 		arch: "x64",
-		mismatch: false,
-		...(changed && { previousSha256: SHA }),
+		mismatch: changed === "pin",
+		...(changed === "approval" && { previousSha256: SHA }),
+		...(changed === "pin" && { pinnedSha256: SHA }),
 	});
 
 const hostKey = (first: boolean) => () =>
@@ -218,11 +225,14 @@ const refusals = () =>
 		.spyOn(globalThis, "fetch")
 		.mockResolvedValue(json({ error: { code: "X", message: LONG_TEXT } }, 500));
 
+const said = (key: LocalizedMessage, params?: Record<string, string>) =>
+	message(useDisplayLanguageStore().locale, key, params);
+
 const group = (more: Record<string, unknown>) => () =>
 	h(GroupActionDialog as Component, {
 		visible: true,
-		title: "A group",
-		message: LONG_TEXT,
+		title: said(appMessages.renameGroup),
+		message: said(appMessages.renameGroupPrompt, { name: LONG_NAME }),
 		confirmLabel: "Do it",
 		error: LONG_NAME,
 		...more,
@@ -259,7 +269,18 @@ const CASES: Record<string, Case> = {
 	"a changed agent": {
 		card: ".abv-card",
 		render: () => h(AgentBinaryVerify),
-		setup: agentPrompt(true),
+		setup: agentPrompt("approval"),
+		buttons: [
+			["Reject", "ordinary"],
+			["Trust Once", "ordinary"],
+			["Trust Permanently", "danger"],
+		],
+		first: "Reject",
+	},
+	"an agent unlike the one pinned": {
+		card: ".abv-card",
+		render: () => h(AgentBinaryVerify),
+		setup: agentPrompt("pin"),
 		buttons: [
 			["Reject", "ordinary"],
 			["Trust Once", "ordinary"],
@@ -296,6 +317,7 @@ const CASES: Record<string, Case> = {
 		card: ".apd-card",
 		render: () => h(AuthPromptDialog),
 		setup: () => useAuthPromptStore().handleAuthPrompt("h1", "passphrase", LONG_TEXT, "p1", 0),
+		fullest: () => userEvent.fill(one(".apd-input"), "a secret"),
 		buttons: [
 			["Cancel", "ordinary"],
 			["Submit", "main"],
@@ -347,7 +369,7 @@ const CASES: Record<string, Case> = {
 	},
 	"a group named": {
 		card: ".group-action-dialog",
-		render: group({ inputLabel: "Group name", inputValue: "ops" }),
+		render: () => group({ inputLabel: said(appMessages.newName), inputValue: "ops" })(),
 		buttons: [
 			["Cancel", "ordinary"],
 			["Do it", "main"],
@@ -381,7 +403,15 @@ const CASES: Record<string, Case> = {
 		card: ".rec-dialog",
 		render: () => h(RecordingsModal),
 		setup: recordings,
-		fullest: () => press(".rec-discard"),
+		fullest: async () => {
+			await press(".rec-discard");
+			const input = one(".rec-file") as HTMLInputElement;
+			const file = new File([""], `${LONG_NAME}.cast`);
+			Object.defineProperty(file, "size", { value: Number.MAX_SAFE_INTEGER });
+			Object.defineProperty(input, "files", { value: [file], configurable: true });
+			input.dispatchEvent(new Event("change"));
+			await vi.waitFor(() => one(".rec-file-error"));
+		},
 		buttons: [
 			["Open a .cast file…", "ordinary"],
 			["Close", "ordinary"],
@@ -407,6 +437,12 @@ const CASES: Record<string, Case> = {
 		card: ".update-dialog",
 		render: () => h(UpdateDialog),
 		setup: update,
+		fullest: async () => {
+			invoke.mockRejectedValue({ code: "STORE_FAILED", detail: LONG_TEXT });
+			await userEvent.click(document.querySelectorAll(".update-dialog .app-button")[1] as Element);
+			await vi.waitFor(() => one(".update-error"));
+			await settle();
+		},
 		buttons: [
 			["Later", "ordinary"],
 			["See what's new", "ordinary"],
@@ -433,11 +469,11 @@ describe("the row of buttons", () => {
 			await page.viewport(1000, 800);
 			await open(it);
 			const card = one(it.card);
-			const row = [...card.querySelectorAll(".dialog-frame__buttons .app-button")];
+			const row = [...card.querySelectorAll(".dialog-frame__buttons button")];
 			expect(row.map((el) => [el.textContent?.trim(), kindOf(el)])).toEqual(it.buttons);
 			for (const el of row) expect(el.getBoundingClientRect().height, "as high as F's").toBe(36);
-			expect(card.querySelector(".dialog-frame__close") !== null, "a cross").toBe(
-				it.cross === true,
+			expect(card.querySelectorAll(".dialog-frame__head button"), "a cross").toHaveLength(
+				it.cross ? 1 : 0,
 			);
 			if (it.first !== undefined)
 				expect(document.activeElement?.textContent?.trim()).toBe(it.first);
@@ -446,6 +482,44 @@ describe("the row of buttons", () => {
 			);
 		},
 	);
+});
+
+it("gives the questions outside a dialog's row the same order and kinds", async () => {
+	await page.viewport(1000, 800);
+	const rowOf = (selector: string) =>
+		[...document.querySelectorAll(`${selector} button`)].map((el) => {
+			expect(el.getBoundingClientRect().height, selector).toBe(36);
+			return [el.textContent?.trim(), kindOf(el)];
+		});
+	await mount(() => h("div", { style: "position: relative; height: 500px" }, [paste("cd")]));
+	expect(rowOf(".paste-confirm")).toEqual([
+		["Cancel", "ordinary"],
+		["Paste", "main"],
+	]);
+	// From the card, which has the keyboard, the answers come before what to remember.
+	await userEvent.tab();
+	expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+	await userEvent.tab();
+	expect(document.activeElement?.textContent?.trim()).toBe("Paste");
+
+	await mount(
+		() => h(WriteRequestDialog),
+		() => useWriteLockStore().handleWriteRequest("01ARZ3NDEKTSV4RRFFQ69G5FAV", "someone"),
+	);
+	expect(rowOf(".wrd-card")).toEqual([
+		["Deny", "ordinary"],
+		["Allow", "main"],
+	]);
+	expect(document.elementFromPoint(5, 5)?.closest(".dialog-frame"), "nothing over").toBeNull();
+	const backdrop = one(".wrd-card").parentElement as Element;
+	expect(getComputedStyle(backdrop).backgroundColor, "dims nothing").toBe("rgba(0, 0, 0, 0)");
+
+	await open(CASES["the recordings"]!);
+	await press(".rec-discard");
+	expect(rowOf(".rec-row__confirm")).toEqual([
+		["Keep", "ordinary"],
+		["Discard", "danger"],
+	]);
 });
 
 describe("leaving a dialog that has no cross", () => {
@@ -466,6 +540,11 @@ describe("leaving a dialog that has no cross", () => {
 				{ storeUpdate: true, onCancel: left, onSelect: chosen },
 			],
 			"a host deleted": [".delete-host-modal", DeleteHostModal, { hostId: "h1", onClose: left }],
+			"a group named": [
+				".group-action-dialog",
+				GroupActionDialog,
+				{ title: "t", message: "m", confirmLabel: "Rename", inputLabel: "Name", onClose: left },
+			],
 			"a group deleted": [
 				".group-action-dialog",
 				GroupActionDialog,
@@ -484,11 +563,13 @@ describe("leaving a dialog that has no cross", () => {
 		chosen.mockReset();
 	});
 
-	it.each(Object.keys(LEFT).flatMap((name) => Object.keys(leave).map((by) => [name, by] as const)))(
+	// In a name, Enter answers instead.
+	const ways = Object.keys(LEFT).flatMap((name) => Object.keys(leave).map((by) => [name, by]));
+	it.each(ways.filter(([name, by]) => !(name === "a group named" && by === "Enter")))(
 		"%s: by %s",
 		async (name, by) => {
 			await page.viewport(1000, 800);
-			const [card, component, props] = LEFT[name]!;
+			const [card, component, props] = LEFT[name as string]!;
 			const fetched = vi.spyOn(globalThis, "fetch");
 			await mount(
 				() => h(component, { visible: true, ...props }),
@@ -564,6 +645,16 @@ it("shows why the choice about known hosts was not saved, in a window too low fo
 	inView(one(".hkw-known-error"), "the refusal");
 });
 
+/** Read as they are written, line after line, once the row has wrapped. */
+function inOrder(buttons: Iterable<Element>, what: string): void {
+	const boxes = [...buttons].map((el) => el.getBoundingClientRect());
+	for (const [i, box] of boxes.entries()) {
+		const before = boxes[i - 1];
+		if (before !== undefined)
+			expect(box.top > before.top || box.left >= before.right, `in order, ${what}`).toBe(true);
+	}
+}
+
 const SIZES = [
 	[800, 600],
 	[360, 640],
@@ -579,6 +670,7 @@ describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))(
 			const card = one(it.card);
 			const parts = (size: string) => {
 				inView(card, `the dialog, ${size}`);
+				inOrder(card.querySelectorAll(".dialog-frame__buttons button"), size);
 				for (const part of card.querySelectorAll(
 					"h2, .dialog-frame__buttons .app-button, .dialog-frame__close",
 				))
@@ -594,6 +686,8 @@ describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))(
 				expect(content.scrollWidth, `cut on the side, ${size}`).toBeLessThanOrEqual(
 					content.clientWidth,
 				);
+				if (content.scrollHeight > content.clientHeight)
+					expect(getComputedStyle(content).overflowY, `scrolls, ${size}`).toBe("auto");
 				content.scrollTop = content.scrollHeight;
 				const last = content.lastElementChild as Element;
 				expect(last.getBoundingClientRect().bottom, `the end, ${size}`).toBeLessThanOrEqual(
@@ -606,7 +700,7 @@ describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))(
 		it("the notices and the write request stay in it", async () => {
 			await mount(
 				() => h("div", [h(ToastContainer), h(HubUpdateBanner), h(WriteRequestDialog)]),
-				() => useWriteLockStore().handleWriteRequest("01ARZ3NDEKTSV4RRFFQ69G5FAV", "someone"),
+				() => useWriteLockStore().handleWriteRequest("01ARZ3NDEKTSV4RRFFQ69G5FAV", LONG_NAME),
 				locale,
 			);
 			for (const [width, height] of SIZES) {
@@ -616,7 +710,7 @@ describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))(
 					".hub-update-banner",
 					".hub-update-reload",
 					".wrd-card",
-					".wrd-title",
+					".wrd-card h2",
 					".wrd-deny",
 					".wrd-allow",
 				])
@@ -646,25 +740,24 @@ it("keeps the paste question's buttons in view in a small pane, in every languag
 		);
 		inView(one(".paste-confirm"), "the question");
 		inView(one(".paste-confirm__title"), "its title");
+		inOrder(document.querySelectorAll(".paste-confirm__actions button"), `${width}, ${locale}`);
 		for (const el of document.querySelectorAll(".paste-confirm__actions button"))
 			inView(el, el.textContent?.trim() ?? "");
 	}
 });
 
-const paste = () =>
+const paste = (first = LONG_NAME) =>
 	h(PasteConfirm, {
-		pending: { id: 1, lines: 12, preview: [LONG_NAME, "make", "ls"], bracketed: false },
+		pending: { id: 1, lines: 12, preview: [first, "make", "ls"], bracketed: false },
 		hostLabel: LONG_NAME,
 	});
 
 describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
-	/** The looks already read: every dialog is on the same ground, so one of each is enough. */
-	const seen = new Set<string>();
-
 	/** Every text of `card` reads, then every control in every state. */
 	async function expectReadable(card: Element, what: string): Promise<void> {
 		useThemeStore().setGlobalTheme(theme);
 		await settle();
+		const seen = new Set<string>();
 		const reads = (el: Element, state: string, pseudo?: string) => {
 			const ratio = textContrast(el, pseudo);
 			const least = el.matches(":disabled, :disabled *") ? 3 : TEXT_CONTRAST_AA;
@@ -678,15 +771,34 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		expect(texts.length, what).toBeGreaterThan(0);
 		for (const el of texts) reads(el, "at rest");
 		for (const el of card.querySelectorAll("button:enabled, a, label, input.app-field, select")) {
-			if (seen.has(el.className)) continue;
-			seen.add(el.className);
+			const look = `${el.className} ${el.querySelector("input:checked") !== null}`;
+			if (seen.has(look)) continue;
+			seen.add(look);
 			await inEachState(el, (state) => {
+				if (state === "pressed") oneWash(el, `${what}, ${look}`);
 				if (el.textContent?.trim() || el instanceof HTMLInputElement) reads(el, state);
 				if (el instanceof HTMLInputElement && el.placeholder !== "")
 					reads(el, `${state}, its placeholder`, "::placeholder");
 				for (const icon of el.querySelectorAll("svg")) isSeen(icon, `${what}, an icon ${state}`);
 			});
 		}
+	}
+
+	/** Pressed, a button has its strongest colour and nothing under it; a choice has none. */
+	function oneWash(el: Element, what: string): void {
+		const css = getComputedStyle(el);
+		expect(css.backgroundImage, what).toBe("none");
+		if (el.matches(".app-field")) return;
+		const probe = document.createElement("i");
+		const kind = kindOf(el);
+		if (el.matches(".app-button"))
+			probe.style.background = `var(--s-${kind === "main" || kind === "danger" ? `${kind}-` : ""}pressed)`;
+		el.append(probe);
+		const strongest = getComputedStyle(probe).backgroundColor;
+		probe.remove();
+		expect(css.backgroundColor, what).toBe(strongest);
+		for (let up = el.parentElement; up && !up.matches(".app-float"); up = up.parentElement)
+			expect(getComputedStyle(up).backgroundColor, `under ${what}`).toBe("rgba(0, 0, 0, 0)");
 	}
 
 	/** A drawing, or a mark, on what is under it. */
@@ -740,8 +852,9 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		await mount(() => h("div", { style: "position: relative; height: 500px" }, [paste()]));
 		await expectReadable(one(".paste-confirm"), "a paste");
 
+		// Under the rail and in the settings, on the window's own ground.
 		await mount(() =>
-			h("div", { class: "surface-card", style: "background: var(--s-ground)" }, [
+			h("div", { style: "background: var(--nt-bg)" }, [
 				h("button", "a control"),
 				h(KeyHintStrip, { resolve: () => settingsKeyHints("menu", "other") }),
 			]),

@@ -465,7 +465,8 @@ describe("the update dialog's keyboard and names (AC-10)", () => {
 		expect(document.activeElement?.textContent?.trim()).toBe("Later");
 		expect(dialog()?.getAttribute("role")).toBe("dialog");
 		expect(dialog()?.getAttribute("aria-modal")).toBe("true");
-		expect(dialog()?.getAttribute("aria-labelledby")).toBe(dialog()?.querySelector("h2")?.id);
+		const name = document.getElementById(dialog()?.getAttribute("aria-labelledby") ?? "");
+		expect(name?.textContent).toBe("A new version of Lasterm has been published");
 		// Later is the first control and Update now the last: Shift+Tab goes round.
 		const tab = new KeyboardEvent("keydown", {
 			key: "Tab",

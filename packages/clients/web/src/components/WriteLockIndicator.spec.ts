@@ -148,7 +148,7 @@ describe("WriteRequestDialog", () => {
 		try {
 			await language.choose("ja");
 			await nextTick();
-			expect(document.querySelector(".wrd-title")?.textContent?.trim()).toBe(
+			expect(document.querySelector(".wrd-card h2")?.textContent?.trim()).toBe(
 				"書き込み権限のリクエスト",
 			);
 			expect(document.querySelector(".wrd-countdown-label")?.textContent?.trim()).toBe(

@@ -41,6 +41,8 @@ const hints = computed(() => {
 .key-hint-strip {
 	flex-shrink: 0;
 	container: key-hint-strip / inline-size;
+	/* The ground its colours are fitted to; the window gives its own, a wallpaper showing through. */
+	background: var(--s-ground);
 }
 
 .key-hint-strip__line {

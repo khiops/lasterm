@@ -1646,6 +1646,7 @@ describe("a paste waiting for an answer", () => {
 			hub.frames("INPUT").map((f) => [f.channelId, new TextDecoder().decode(f.data as Uint8Array)]);
 		const question = () => pane("P1")?.querySelector(".paste-confirm") ?? null;
 		focusPane("P1");
+		const there = new Set(document.querySelectorAll("*"));
 		const clipboardData = new DataTransfer();
 		clipboardData.setData("text/plain", "make\nmake install");
 		pane("P1")
@@ -1659,11 +1660,22 @@ describe("a paste waiting for an answer", () => {
 
 		const other = pane("P2")?.querySelector(".xterm") as Element;
 		expect(other.contains(elementShownAt(other)), "nothing covers the other pane").toBe(true);
+		const free = other.getBoundingClientRect();
+		for (const el of document.querySelectorAll("*")) {
+			const box = el.getBoundingClientRect();
+			const over =
+				box.left < free.right &&
+				box.right > free.left &&
+				box.top < free.bottom &&
+				box.bottom > free.top;
+			if (!there.has(el)) expect(over, `over it: ${el.className}`).toBe(false);
+		}
+		// What a real terminal does of a press: this one is a double.
+		const input = other.querySelector("textarea") as HTMLElement;
+		other.addEventListener("mouseup", () => input.focus(), { once: true });
 		await userEvent.click(other);
 		await settle();
-		// A real terminal takes the keyboard on that press; this one is a double.
-		expect(question()?.contains(document.activeElement), "the question lets go").toBe(false);
-		(other.querySelector("textarea") as HTMLElement).focus();
+		expect(document.activeElement).toBe(input);
 		await userEvent.keyboard("x");
 
 		expect(inputs()).toEqual([["T2", "x"]]);

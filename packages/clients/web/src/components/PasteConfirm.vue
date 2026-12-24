@@ -24,31 +24,31 @@
 			<p v-if="moreLines > 0" class="paste-confirm__more">
 				{{ t(isSingular(language.locale, moreLines) ? copy.moreOne : copy.moreOther, { lines: formatCount(language.formatLocale, moreLines) }) }}
 			</p>
-			<div class="paste-confirm__options">
-				<label class="app-check">
-					<input v-model="dontAsk" type="checkbox" />
-					{{ t(copy.dontAsk) }}
-				</label>
-				<div
-					class="paste-confirm__scope"
-					:class="{ 'paste-confirm__scope--off': !dontAsk }"
-					role="radiogroup"
-					:aria-label="t(copy.scope)"
-				>
-					<label class="app-check">
-						<input v-model="where" type="radio" value="host" :name="scopeName" @change="dontAsk = true" />
-						{{ hostLabel }}
-					</label>
-					<label class="app-check">
-						<input v-model="where" type="radio" value="global" :name="scopeName" @change="dontAsk = true" />
-						{{ t(copy.everywhere) }}
-					</label>
-				</div>
-			</div>
 		</div>
 		<div class="paste-confirm__actions">
 			<AppButton size="large" @click="emit('cancel')">{{ t(dialogActions.cancel) }}</AppButton>
 			<AppButton size="large" kind="main" @click="onPaste">{{ t(copy.paste) }}</AppButton>
+		</div>
+		<div class="paste-confirm__options">
+			<label class="app-check">
+				<input v-model="dontAsk" type="checkbox" />
+				{{ t(copy.dontAsk) }}
+			</label>
+			<div
+				class="paste-confirm__scope"
+				:class="{ 'paste-confirm__scope--off': !dontAsk }"
+				role="radiogroup"
+				:aria-label="t(copy.scope)"
+			>
+				<label class="app-check">
+					<input v-model="where" type="radio" value="host" :name="scopeName" @change="dontAsk = true" />
+					{{ hostLabel }}
+				</label>
+				<label class="app-check">
+					<input v-model="where" type="radio" value="global" :name="scopeName" @change="dontAsk = true" />
+					{{ t(copy.everywhere) }}
+				</label>
+			</div>
 		</div>
 	</div>
 </template>
@@ -191,7 +191,7 @@ defineExpose({ card });
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px 16px;
-	margin-top: 14px;
+	padding: 0 16px 14px;
 }
 
 .paste-confirm__scope {
@@ -210,6 +210,6 @@ defineExpose({ card });
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 8px;
-	padding: 0 16px 16px;
+	padding: 0 16px 14px;
 }
 </style>

@@ -27,8 +27,8 @@
 					</div>
 					<div v-if="discarding === row.id" class="rec-row__actions rec-row__confirm" role="group" :aria-label="message(language.locale, recordingsMessages.discardTitle, { name: row.title || copyLanguage(recordingsMessages.terminal) })">
 						<span class="rec-row__ask">{{ copyLanguage(recordingsMessages.discardWarning) }}</span>
-						<AppButton class="rec-keep" @click="keep(row)">{{ copyLanguage(recordingsMessages.keep) }}</AppButton>
-						<AppButton kind="danger" class="btn-danger" @click="confirmDiscard(row)">{{ copyLanguage(recordingsMessages.discard) }}</AppButton>
+						<AppButton size="large" class="rec-keep" @click="keep(row)">{{ copyLanguage(recordingsMessages.keep) }}</AppButton>
+						<AppButton size="large" kind="danger" class="btn-danger" @click="confirmDiscard(row)">{{ copyLanguage(recordingsMessages.discard) }}</AppButton>
 					</div>
 					<div v-else class="rec-row__actions">
 						<AppButton @click="replay(row)">{{ copyLanguage(recordingsMessages.replay) }}</AppButton>
@@ -68,6 +68,7 @@ import { type RecordingRow, useRecordingsStore } from "../stores/recordings.js";
 import { useToastStore } from "../stores/toast.js";
 import { formatSize } from "../utils/files-panel.js";
 import { fileChunks } from "../utils/cast-parse.js";
+import { topModalDialog } from "../utils/focusable.js";
 import AppButton from "./AppButton.vue";
 import CastPlayer from "./CastPlayer.vue";
 import DialogFrame from "./DialogFrame.vue";
@@ -175,7 +176,7 @@ async function confirmDiscard(row: RecordingRow): Promise<void> {
 	}
 	await nextTick();
 	// The row has gone with the keyboard: Escape and Tab go on working from Close.
-	if (document.activeElement === document.body) {
+	if (document.activeElement === document.body && topModalDialog() === root.value) {
 		root.value?.querySelector<HTMLElement>(".rec-close")?.focus();
 	}
 }

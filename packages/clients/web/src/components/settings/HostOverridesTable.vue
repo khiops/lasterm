@@ -172,11 +172,13 @@ async function readAgain(hostId: string): Promise<void> {
 	overrides.value = newMap;
 }
 
+/** The list changed last: disabled until the hub answers, it loses the keyboard. */
+let lastChanged: Element | null = null;
+
 async function handleOverrideChange(hostId: string, value: string): Promise<void> {
 	if (authStore.token === null) return;
 
-	// The list, disabled meanwhile, loses the keyboard.
-	const had = document.activeElement;
+	lastChanged = document.activeElement;
 	saving.value = new Set(saving.value).add(hostId);
 
 	try {
@@ -221,7 +223,7 @@ async function handleOverrideChange(hostId: string, value: string): Promise<void
 		const next = new Set(saving.value);
 		next.delete(hostId);
 		saving.value = next;
-		void nextTick(() => giveLostKeyboardBack(had));
+		if (next.size === 0) void nextTick(() => giveLostKeyboardBack(lastChanged));
 	}
 }
 

@@ -486,7 +486,7 @@ import {
 	useActiveWallpaper,
 } from './composables/useActiveWallpaper.js';
 import { useAutoSwitch } from './composables/useAutoSwitch.js';
-import { setWindowPlace, useModalFocus } from './composables/useModalFocus.js';
+import { giveLostKeyboardBack, setWindowPlace, useModalFocus } from './composables/useModalFocus.js';
 import { usePairingTheme } from './composables/usePairingTheme.js';
 import { useCommandPalette } from './composables/useCommandPalette.js';
 import { useHostRailResize } from './composables/useHostRailResize.js';
@@ -2402,6 +2402,15 @@ function windowPlace(): HTMLElement | null {
 }
 setWindowPlace(windowPlace);
 
+// A terminal deleted takes its row with it once the hub has answered, long after the menu it was
+// asked from gave the keyboard back to that row.
+watch(() => channelsStore.channels.length, () => {
+	const had = document.activeElement;
+	void nextTick(() => {
+		if (had?.isConnected === false) giveLostKeyboardBack(null);
+	});
+});
+
 /** Give the keyboard back to the focused pane; whether anything took it. */
 function focusActivePane(): boolean {
 	const target = activePaneTarget();
@@ -2593,10 +2602,9 @@ function closeSshPorts(): void {
 	const id = sshPortsHostId.value;
 	sshPortsHostId.value = null;
 	void nextTick(() => {
-		if (topModalDialog() !== null) return;
 		const badge = [...document.querySelectorAll<HTMLElement>('.badge-wrapper[data-host-id]')]
 			.find((element) => element.dataset.hostId === id);
-		(badge ?? document.querySelector<HTMLElement>('.add-host-btn'))?.focus();
+		giveLostKeyboardBack(badge ?? null);
 	});
 }
 

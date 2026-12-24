@@ -55,9 +55,14 @@ provide(SETTING_ROW_LABEL_ID, labelId);
 
 const isNonGlobal = computed(() => props.scope !== "global");
 
-// Reset, its button goes: the keyboard is on the row's own control.
+// Reset, its button goes: the keyboard is on the row's own control, or on the row when that one is
+// disabled.
 const resetEl = ref<HTMLElement | null>(null);
-useKeyboardAfter(() => isNonGlobal.value && props.isOverridden, resetEl, firstTabbable);
+useKeyboardAfter(() => isNonGlobal.value && props.isOverridden, resetEl, (row) => {
+	const control = firstTabbable(row);
+	if (control === null) row.tabIndex = -1;
+	return control ?? row;
+});
 
 /** And described by "Set here", when it is. */
 const stateId = `setting-state-${useId()}`;

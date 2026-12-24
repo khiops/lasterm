@@ -339,6 +339,11 @@ const { isDragging, onDragEnter, onDragOver, onDragLeave, onDrop } = useFileDrop
 	new Set([".ttf", ".otf", ".woff", ".woff2"]),
 );
 
+// A deleted font's card goes with its button, before the files of the others are loaded.
+watch(fonts, () => {
+	if (props.show) giveLostKeyboardBack(null);
+}, { flush: "post" });
+
 async function onDelete(family: string): Promise<void> {
 	error.value = null;
 	// Its files as listed before the delete: a font imported again under the same
@@ -368,8 +373,6 @@ async function onDelete(family: string): Promise<void> {
 		}
 	}
 	await configStore.loadFonts();
-	// Its card is gone with its button.
-	void nextTick(() => giveLostKeyboardBack(null));
 
 	if (props.modelValue === family) {
 		emit("update:modelValue", undefined);

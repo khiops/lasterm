@@ -2111,6 +2111,58 @@ describe("the keyboard, once what had it is gone", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 
+	it("is on the active tab after another one is closed from its own menu", async () => {
+		await mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: { tabs: ["T1", "T2"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })) },
+		});
+		const active = document.querySelector('[data-tab-id][aria-selected="true"]') as HTMLElement;
+		const other = document.querySelector('[data-tab-id][aria-selected="false"]') as HTMLElement;
+		other.focus();
+		expect(document.activeElement).toBe(other);
+		other.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		(button("Close", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(other.isConnected).toBe(false);
+		expect(document.activeElement).toBe(active);
+	});
+
+	it("is in the active pane after an ended terminal is deleted from its own menu", async () => {
+		await oneTerminal({
+			channels: [live("T1"), { ...live("T2"), status: "dead" }],
+			// Late, as a hub's is: the menu has given the keyboard back to the row by then.
+			answers: {
+				"DELETE /api/channels/T2": async () => {
+					await new Promise((done) => setTimeout(done, 100));
+					return json({});
+				},
+			},
+		});
+		const row = document.querySelector('[data-channel-id="T2"]') as HTMLElement;
+		row.focus();
+		expect(document.activeElement).toBe(row);
+		row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		(button("Delete", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await vi.waitFor(() => expect(row.isConnected).toBe(false));
+		await settle();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("is in the files panel that fills the tab after a menu whose opener has gone", async () => {
+		await oneTerminal({ hosts: HOSTS });
+		await maximizeFiles();
+		await openHostMenu();
+		badge()?.remove();
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(inFilesPanel()).toBe(true);
+	});
+
 	it("is in the active pane after Escape in a menu whose opener has gone", async () => {
 		await oneTerminal({ hosts: HOSTS });
 		await openHostMenu();
@@ -2158,35 +2210,49 @@ describe("the keyboard, once what had it is gone", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 
-	it("is in the form of the SSH ports after a port is refused, what was typed kept", async () => {
-		await oneTerminal({
-			hosts: HOSTS,
-			answers: {
-				[`GET /api/hosts/${HOST_B}/ssh-ports`]: () => json([]),
-				// Late enough for the browser to take the keyboard off the disabled button.
-				[`POST /api/hosts/${HOST_B}/ssh-ports`]: async () => {
-					await new Promise((done) => setTimeout(done, 100));
-					return json({ error: { code: "SSH_PORT_CLAIMED", message: "claimed" } }, 409);
+	it.each([
+		["added", "Add port", "POST", ""],
+		["changed", "Edit", "PATCH", "/rule"],
+	])(
+		"is in the form of the SSH ports after a port %s is refused, what was typed kept",
+		async (_, opens, method, path) => {
+			const rule = {
+				id: "rule",
+				enabled: false,
+				local_port: 22,
+				remote_host: "localhost",
+				remote_port: 22,
+				status: "disabled",
+			};
+			await oneTerminal({
+				hosts: HOSTS,
+				answers: {
+					[`GET /api/hosts/${HOST_B}/ssh-ports`]: () => json([rule]),
+					// Late enough for the browser to take the keyboard off the disabled button.
+					[`${method} /api/hosts/${HOST_B}/ssh-ports${path}`]: async () => {
+						await new Promise((done) => setTimeout(done, 100));
+						return json({ error: { code: "SSH_PORT_CLAIMED", message: "claimed" } }, 409);
+					},
 				},
-			},
-		});
-		await openHostMenu();
-		(button("SSH Ports…", menu() as Element) as HTMLElement).focus();
-		await userEvent.keyboard("{Enter}");
-		await settle();
-		const ports = document.querySelector(".ports-dialog") as Element;
-		(button("Add port", ports) as HTMLElement).click();
-		await settle();
-		const [, remote] = ports.querySelectorAll<HTMLInputElement>(".ports-fields input");
-		await userEvent.fill(remote as Element, "5522");
-		(button("Save port", ports) as HTMLElement).focus();
-		await userEvent.keyboard("{Enter}");
-		await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
-		await vi.waitFor(() => expect(ports.querySelector('[role="alert"]')).not.toBeNull());
-		await settle();
-		expect(document.activeElement).toBe(button("Save port", ports));
-		expect(remote?.value).toBe("5522");
-	});
+			});
+			await openHostMenu();
+			(button("SSH Ports…", menu() as Element) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			const ports = document.querySelector(".ports-dialog") as Element;
+			(button(opens, ports) as HTMLElement).click();
+			await settle();
+			const [, remote] = ports.querySelectorAll<HTMLInputElement>(".ports-fields input");
+			await userEvent.fill(remote as Element, "5522");
+			(button("Save port", ports) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+			await vi.waitFor(() => expect(ports.querySelector('[role="alert"]')).not.toBeNull());
+			await settle();
+			expect(document.activeElement).toBe(button("Save port", ports));
+			expect(remote?.value).toBe("5522");
+		},
+	);
 
 	it("is in the active pane after a press beside a dialog whose text was pressed first", async () => {
 		await oneTerminal();
@@ -2201,16 +2267,20 @@ describe("the keyboard, once what had it is gone", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 
-	it("is on the window's first control when there is no terminal", async () => {
-		await mountWindow();
+	it("is on the button that opens a terminal when there is none", async () => {
+		await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [] },
+		});
+
 		await runPaletteRow("Add Host");
 		await userEvent.keyboard("{Escape}");
 		await settle();
 		expect(dialogs()).toEqual([]);
-		expect(document.activeElement).not.toBe(document.body);
+		expect(document.activeElement?.matches(".pane-empty button")).toBe(true);
 	});
 
-	it("stays in the settings when a dialog over them closes and its button is gone", async () => {
+	it("is on the settings' page when a dialog over them closes and its button is gone", async () => {
 		await oneTerminal();
 		await press(",", { ctrl: true });
 		const panel = document.querySelector(".settings-panel") as HTMLElement;
@@ -2226,6 +2296,8 @@ describe("the keyboard, once what had it is gone", () => {
 		await userEvent.keyboard("{Escape}");
 		await settle();
 		expect(document.querySelector(".confirm-dialog")).toBeNull();
-		expect(panel.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement).toBe(
+			panel.querySelector(".settings-content :is(button, input, select)"),
+		);
 	});
 });

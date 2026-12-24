@@ -76,7 +76,7 @@ const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage) => localize(language.locale, key);
 
 // A modal alertdialog (#1189): the keyboard goes onto Cancel, the harmless answer; Esc cancels;
-// Tab stays inside; and the keyboard goes back to where it was. The window's shortcuts wait behind a modal dialog
+// Tab stays inside; and the keyboard goes where `giveKeyboardBack` says. The window's shortcuts wait behind a modal dialog
 // (#637, #1220).
 const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
 const dialogEl = computed(() => frame.value?.card ?? null);

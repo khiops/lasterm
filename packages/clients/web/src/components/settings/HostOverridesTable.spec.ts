@@ -125,6 +125,36 @@ describe("Per-Host Overrides", () => {
 		expect(document.activeElement).toBe(control);
 	});
 
+	it("gives it to the list changed last, once the hub has answered for both", async () => {
+		mocks.hubFetch.mockResolvedValue(hostProfiles());
+		await mount();
+		useHostsStore().hosts = [HOST, { ...HOST, id: "H2", label: "nas" } as Host];
+		await settle();
+		const answers: ((r: Response) => void)[] = [];
+		mocks.hubFetch.mockImplementation((_url: string, init?: RequestInit) =>
+			init?.method === "PUT"
+				? new Promise<Response>((done) => answers.push(done))
+				: Promise.resolve(hostProfiles("pin")),
+		);
+		const [first, second] = root.querySelectorAll<HTMLSelectElement>("select.override-select");
+		for (const list of [first, second]) {
+			list?.focus();
+			if (list) list.value = "pin";
+			list?.dispatchEvent(new Event("change"));
+			await settle();
+		}
+		const elsewhere = document.createElement("button");
+		document.body.append(elsewhere);
+		elsewhere.focus();
+		elsewhere.remove();
+		answers[0]?.(new Response(null, { status: 204 }));
+		await settle();
+		expect(document.activeElement).toBe(document.body);
+		answers[1]?.(new Response(null, { status: 204 }));
+		await settle();
+		expect(document.activeElement).toBe(second);
+	});
+
 	it("names the override in the active language and sends the unchanged default value", async () => {
 		mocks.hubFetch.mockResolvedValueOnce(hostProfiles());
 		await mount();

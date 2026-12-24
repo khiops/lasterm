@@ -255,6 +255,8 @@ it("keeps the keyboard in the dialog once a font is deleted with its card (#1441
 	const config = useConfigStore();
 	vi.mocked(config.loadFonts).mockImplementation(async () => {
 		config.fonts = IMPORTED.slice(1);
+		// The files of the other fonts, still loading.
+		await new Promise(() => {});
 	});
 	one(".font-card-delete").focus();
 	await userEvent.keyboard("{Enter}");

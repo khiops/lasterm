@@ -34,6 +34,23 @@ function initialFocus(dialog: HTMLElement): HTMLElement | null {
 	return initial && isTabbable(initial) ? initial : firstTabbable(dialog);
 }
 
+/**
+ * For a modal dialog that handles its own keyboard: `place` is where it goes when a dialog over it
+ * closes and what opened that one is gone.
+ */
+export function setDialogPlace(
+	root: Ref<HTMLElement | null>,
+	place: () => HTMLElement | null,
+): void {
+	watch(root, (now, before) => {
+		if (before) openDialogs.delete(before);
+		if (now) openDialogs.set(now, { initial: place, inertRoot: undefined, lastControl: null });
+	});
+	onUnmounted(() => {
+		if (root.value) openDialogs.delete(root.value);
+	});
+}
+
 /** Whether `el` can have the keyboard: the page itself never counts, nor what an open modal covers. */
 function canHaveKeyboard(el: Element | null, top: HTMLElement | null): el is HTMLElement {
 	if (!(el instanceof HTMLElement) || el === document.body) return false;

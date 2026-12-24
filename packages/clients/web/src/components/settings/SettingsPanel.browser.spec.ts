@@ -500,36 +500,84 @@ describe("the keyboard, once the button pressed is gone", () => {
 		await nextTick();
 	};
 
-	it("is on the row's own control after its reset", async () => {
-		await open({ scope: "host" });
-		const reset = one(".reset-button");
-		const row = reset.closest(".setting-row") as HTMLElement;
-		await use(reset);
-		expect(row.querySelector(".reset-button")).toBeNull();
-		expect(document.activeElement).toBe(row.querySelector("select"));
-	});
+	it.each(["host", "channel"] as const)(
+		"is on the row's own control after its reset: %s",
+		async (scope) => {
+			await open({ scope });
+			useSettingsStore().cascade!.terminal[scope] = { cursorStyle: "underline" };
+			await nextTick();
+			const reset = one(".reset-button");
+			const row = reset.closest(".setting-row") as HTMLElement;
+			await use(reset);
+			expect(row.querySelector(".reset-button")).toBeNull();
+			expect(document.activeElement).toBe(row.querySelector("select"));
+		},
+	);
 
-	it("is on the theme chosen after the reset of Appearance", async () => {
-		await open({ category: "appearance", scope: "host" });
-		const [inherited, own] = Object.values(BUNDLED_THEMES);
-		useThemeStore().currentTheme = inherited!;
-		useSettingsStore().cascade!.terminal.host = { theme: own!.name };
-		await nextTick();
-		await use(one(".scope-override-reset"));
-		expect(document.querySelector(".scope-override-reset")).toBeNull();
-		expect(document.activeElement?.matches(".theme-card")).toBe(true);
-		expect((document.activeElement as HTMLElement).title).toBe(inherited!.name);
-	});
+	it.each(["host", "channel"] as const)(
+		"is on the theme inherited after the reset of Appearance: %s",
+		async (scope) => {
+			await open({ category: "appearance", scope });
+			const [current, hosts, own] = Object.values(BUNDLED_THEMES);
+			useThemeStore().currentTheme = current!;
+			const { terminal } = useSettingsStore().cascade!;
+			terminal.host = { theme: hosts!.name };
+			terminal[scope] = { theme: own!.name };
+			const inherited = scope === "host" ? current : hosts;
+			await nextTick();
+			await use(one(".scope-override-reset"));
+			expect(document.querySelector(".scope-override-reset")).toBeNull();
+			expect(document.activeElement?.matches(".theme-card")).toBe(true);
+			expect((document.activeElement as HTMLElement).title).toBe(inherited!.name);
+		},
+	);
 
-	it("is on the first setting of Wallpaper after its reset", async () => {
+	it("is on the row whose own control is disabled, after its reset", async () => {
 		await open({ category: "wallpaper", scope: "host" });
-		useSettingsStore().cascade!.terminal.host = { wallpaperBlur: 3 };
+		useSettingsStore().cascade!.terminal.host = { backgroundMode: "solid", wallpaperBlur: 3 };
 		await nextTick();
-		await use(one(".scope-override-banner button"));
-		await vi.waitFor(() => expect(document.querySelector(".scope-override-banner")).toBeNull());
-		await nextTick();
-		expect(document.activeElement).toBe(one(".settings-content select"));
+		const row = [...document.querySelectorAll(".setting-row")].find(
+			(el) => el.querySelector('input[type="range"]:disabled') && el.querySelector(".reset-button"),
+		) as HTMLElement;
+		await use(row.querySelector(".reset-button") as HTMLElement);
+		expect(row.querySelector(".reset-button")).toBeNull();
+		expect(document.activeElement).toBe(row);
 	});
+
+	it("is on Save again once the hub has refused a theme", async () => {
+		await open({ category: "appearance" });
+		await use(one(".theme-picker-new"));
+		await userEvent.keyboard("mine");
+		let refuse = (_: Response) => {};
+		mocks.hubFetch.mockReturnValueOnce(
+			new Promise<Response>((done) => {
+				refuse = done;
+			}),
+		);
+		const save = [...document.querySelectorAll<HTMLElement>(".theme-editor button")].find(
+			(el) => el.textContent?.trim() === "Save",
+		) as HTMLButtonElement;
+		await use(save);
+		expect(save.disabled).toBe(true);
+		await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+		refuse(Response.json({ message: "refused" }, { status: 400 }));
+		await vi.waitFor(() => expect(save.disabled).toBe(false));
+		await nextTick();
+		expect(document.activeElement).toBe(save);
+	});
+
+	it.each(["host", "channel"] as const)(
+		"is on the first setting of Wallpaper after its reset: %s",
+		async (scope) => {
+			await open({ category: "wallpaper", scope });
+			useSettingsStore().cascade!.terminal[scope] = { wallpaperBlur: 3 };
+			await nextTick();
+			await use(one(".scope-override-banner button"));
+			await vi.waitFor(() => expect(document.querySelector(".scope-override-banner")).toBeNull());
+			await nextTick();
+			expect(document.activeElement).toBe(one(".settings-content select"));
+		},
+	);
 
 	it("is on the upload of Wallpaper after a picture is deleted", async () => {
 		await open({ category: "wallpaper" });

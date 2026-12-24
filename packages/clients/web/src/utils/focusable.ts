@@ -49,7 +49,7 @@ function isDisabled(el: HTMLElement): boolean {
 	return el.closest("fieldset[disabled]") !== null && el.closest("legend") === null;
 }
 
-/** Whether the browser lets `el` have the keyboard, by Tab or not: in the page, drawn, neither disabled nor inert. */
+/** Whether nothing keeps the keyboard from the control `el`: in the page, drawn, neither disabled nor inert. Not whether `el` is a control. */
 export function isFocusable(el: HTMLElement): boolean {
 	if (!el.isConnected || isDisabled(el)) return false;
 	if (el.closest("[inert]") !== null) return false;

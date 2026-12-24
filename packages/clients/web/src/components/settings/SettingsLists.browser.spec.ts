@@ -92,6 +92,9 @@ const machine = (id: string, more: Record<string, unknown> = {}) => ({
 	...more,
 });
 
+/** The agents the hub answers with, when not one in each state. */
+let targets: unknown[] | null = null;
+
 /** The hub: what each page asks it. */
 function answer(url: string, method: string): unknown {
 	if (url.includes("/agent-environment"))
@@ -109,7 +112,7 @@ function answer(url: string, method: string): unknown {
 	if (url.includes("/api/agents") && method === "GET")
 		return {
 			hub_version: "0.30.0",
-			targets: [
+			targets: targets ?? [
 				target("linux", "x64", "bundled"),
 				target("linux", "arm64", "cached"),
 				target("darwin", "x64", "stale"),
@@ -138,6 +141,7 @@ const toRecorder = (event: KeyboardEvent) => {
 };
 
 beforeEach(async () => {
+	targets = null;
 	window.addEventListener("keydown", toRecorder, true);
 	localStorage.setItem("lasterm_token", "test-token");
 	still = withoutTransitions();
@@ -217,6 +221,14 @@ const PAGES: Record<string, () => Promise<void>> = {
 		expect(one("#pf-name").getAttribute("aria-invalid")).toBe("true");
 		one(".env-reveal");
 		one(".override-automatic");
+	},
+	"a profile without its shell": async () => {
+		await mount(ProfilesSettings);
+		await userEvent.click(document.querySelectorAll('button[aria-label="Edit profile"]')[1]!);
+		await userEvent.fill(one("#pf-shell"), " ");
+		await userEvent.click(one(".app-button--main"));
+		await settle();
+		expect(one("#pf-shell").getAttribute("aria-invalid")).toBe("true");
 	},
 	Agents: async () => {
 		await mount(AgentManagerCategory, { desktopVersion: "0.28.0" });
@@ -302,6 +314,15 @@ const PAGES: Record<string, () => Promise<void>> = {
 		await settle();
 		expect(document.querySelectorAll(".drop-zone--dragging")).toHaveLength(2);
 	},
+	"an import with no agent to replace": async () => {
+		targets = [];
+		const show = ref(false);
+		await mount({ render: () => h(AgentImportModal, { show: show.value }) } as Component);
+		show.value = true;
+		await settle();
+		one(".modal-empty");
+		one(".agent-import-dialog select:disabled");
+	},
 	"the removal of unused agents": async () => {
 		await mount(AgentManagerCategory);
 		await userEvent.click(one(".agent-prune"));
@@ -322,6 +343,8 @@ const PAGES: Record<string, () => Promise<void>> = {
 		await settle();
 		one(".keybinding-recorder .text-error");
 		one(".keybinding-preview kbd");
+		const said = one(".keybinding-recorder").getAttribute("aria-describedby");
+		expect(one(`#${said}`).className, "what a screen reader says of it").toBe("keybinding-prompt");
 	},
 };
 
@@ -410,6 +433,21 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		if (name !== "Elevation") expect(looks.length, "controls read").toBeGreaterThan(0);
 	});
 
+	it("gives a drop zone in two states the strongest ground alone", async () => {
+		await PAGES["an accepted import, a file held over it"]?.();
+		useThemeStore().applyTheme(theme);
+		await settle();
+		const zone = one(".drop-zone--dragging");
+		const plain = document.createElement("i");
+		plain.style.background = "var(--s-pressed)";
+		zone.parentElement?.append(plain);
+		const strongest = drawnGround(plain);
+		plain.remove();
+		await inEachState(zone, (state) => {
+			if (state !== "at rest") expect(drawnGround(zone), state).toEqual(strongest);
+		});
+	});
+
 	it("rings each control of the agent import that has the keyboard", async () => {
 		await PAGES["the agent import"]?.();
 		useThemeStore().applyTheme(theme);
@@ -446,6 +484,7 @@ function inView(el: Element, what: string): void {
 	const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
 	expect(el.contains(middle), `${what} is not covered`).toBe(true);
 	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
+	expect(el.scrollHeight, `${what} is not cut below`).toBeLessThanOrEqual(el.clientHeight + 1);
 }
 
 /** Each dialog with more than fits, and what ends its content. */
@@ -502,6 +541,13 @@ describe.each([
 					const buttons = [...card.querySelectorAll(".app-button--large")];
 					expect(buttons).toHaveLength(2);
 					for (const button of buttons) inView(button, `${button.textContent}, ${when}`);
+					const [refuse, act] = buttons.map((button) => button.getBoundingClientRect());
+					expect(
+						refuse!.right <= act!.left || refuse!.bottom <= act!.top,
+						`the action comes last, ${when}`,
+					).toBe(true);
+					const cross = card.querySelector(".dialog-frame__close");
+					if (cross !== null) inView(cross, `the cross, ${when}`);
 				};
 				whole("as it opens");
 				const wide = [...card.querySelectorAll("*")].filter(
@@ -512,6 +558,9 @@ describe.each([
 				expect(wide, "nothing scrolls sideways").toEqual([]);
 				const last = one(end);
 				last.scrollIntoView({ block: "end" });
+				for (let at = last.parentElement; at !== null && card.contains(at); at = at.parentElement)
+					if (at.scrollTop > 0)
+						expect(getComputedStyle(at).overflowY, "scrolled by the wheel too").toBe("auto");
 				whole("scrolled to its end");
 				const box = last.getBoundingClientRect();
 				const row = one(".app-button--large", card).getBoundingClientRect();

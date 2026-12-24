@@ -110,6 +110,9 @@ describe("Deleting a profile", () => {
 		expect(document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(
 			"Delete Profile",
 		);
+		expect(
+			document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent?.trim(),
+		).toBe("Delete Zsh? This cannot be undone. Terminals using this profile will not be affected.");
 		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
 		expect(
 			[...dialog.querySelectorAll("button")].map((b) => [b.textContent?.trim(), b.className]),
@@ -117,6 +120,24 @@ describe("Deleting a profile", () => {
 			["Cancel", expect.stringContaining("app-button--ordinary")],
 			["Delete", expect.stringContaining("app-button--danger")],
 		]);
+	});
+
+	it.each([
+		["Cancel", () => document.querySelector<HTMLElement>(".delete-confirm-cancel")],
+		["a press beside", () => document.querySelector('[role="alertdialog"]')?.parentElement],
+	] as const)("deletes nothing on %s, and gives the keyboard back", async (_, target) => {
+		const { remove } = mountProfiles();
+		await settle();
+		const second = deleteButtons()[1] as HTMLButtonElement;
+		second.focus();
+		second.click();
+		await settle();
+		target()?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+		target()?.click();
+		await settle();
+		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+		expect(remove).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(second);
 	});
 
 	it("cancels on Esc, which it keeps, and gives the keyboard back to the Delete button", async () => {
@@ -151,9 +172,12 @@ describe("Deleting a profile", () => {
 		deleteButtons()[1]?.focus();
 		deleteButtons()[1]?.click();
 		await settle();
-		(document.querySelector(".app-button--danger") as HTMLButtonElement).click();
+		expect(remove).not.toHaveBeenCalled();
+		const action = document.querySelector(".app-button--danger") as HTMLButtonElement;
+		action.click();
+		action.click();
 		await settle();
-		expect(remove).toHaveBeenCalledWith("p2");
+		expect(remove.mock.calls).toEqual([["p2"]]);
 		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 		expect(root.contains(document.activeElement)).toBe(true);
 		expect(document.activeElement).not.toBe(document.body);

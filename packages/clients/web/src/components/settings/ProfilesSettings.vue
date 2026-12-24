@@ -191,7 +191,6 @@ const { onKeydown: onConfirmKeydown } = useModalFocus({
 		deletingProfile.value = null;
 	},
 	initial: () => confirmEl.value?.querySelector<HTMLElement>(".delete-confirm-cancel") ?? null,
-	raiseOnOpen: true,
 	fallback: () => firstTabbable(settingsEl.value),
 });
 

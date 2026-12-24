@@ -205,10 +205,35 @@ it("translates visible validation and accessible action names while keeping the 
 	type("#pf-name", "Named");
 	await nextTick();
 	expect(el("#pf-name")?.hasAttribute("aria-invalid"), "typed in").toBe(false);
-	expect(el('[role="alert"]')).toBeNull();
 	expect(
 		fetchSpy.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
 	).toBe(false);
+});
+
+it("outlines a name already taken, and not the one typed while the hub was refusing it", async () => {
+	mountForm(BARE);
+	let refuse: (() => void) | null = null;
+	fetchSpy.mockImplementation(async (_input, init) => {
+		if (init?.method !== "PUT") return new Response("[]");
+		await new Promise<void>((done) => {
+			refuse = done;
+		});
+		return new Response("{}", { status: 409 });
+	});
+	const save = async (whileWaiting: () => void) => {
+		type("#pf-name", "Taken");
+		await nextTick();
+		el<HTMLButtonElement>(".form-header-actions .app-button--main")?.click();
+		await nextTick();
+		await vi.waitFor(() => expect(refuse).not.toBeNull());
+		whileWaiting();
+		refuse?.();
+		refuse = null;
+		await vi.waitFor(() => expect(el('[role="alert"]')).not.toBeNull());
+		return el("#pf-name")?.getAttribute("aria-invalid");
+	};
+	expect(await save(() => {})).toBe("true");
+	expect(await save(() => type("#pf-name", "Free"))).toBeNull();
 });
 
 describe("ProfileForm save (#665)", () => {

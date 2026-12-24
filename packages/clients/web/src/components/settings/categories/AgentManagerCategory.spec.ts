@@ -9,6 +9,7 @@ import { type App, createApp, h, nextTick } from "vue";
 import { useAgentManagerStore } from "../../../stores/agent-manager.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useToastStore } from "../../../stores/toast.js";
+import { hubFetch } from "../../../utils/hub-fetch.js";
 import AgentManagerCategory from "./AgentManagerCategory.vue";
 
 // No hub: every request the category makes as it opens gets nothing.
@@ -77,9 +78,15 @@ describe("Settings › Agents › versions that do not match", () => {
 
 describe("Settings › Agents › Display language", () => {
 	it("asks before removing unused agents: Cancel, Escape and a press beside remove nothing, the action removes once", async () => {
+		localStorage.setItem("lasterm_token", "test-token");
 		mount();
 		const language = useDisplayLanguageStore();
-		const prune = vi.spyOn(useAgentManagerStore(), "pruneStale").mockResolvedValue(2);
+		const asked = vi.mocked(hubFetch);
+		const posts = () =>
+			asked.mock.calls
+				.filter(([, init]) => init?.method !== undefined && init.method !== "GET")
+				.map(([url, init]) => [init?.method, new URL(String(url), "http://hub").pathname]);
+		asked.mockClear();
 		const card = () => document.querySelector<HTMLElement>(".confirm-dialog");
 		const settle = async () => {
 			for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -110,24 +117,30 @@ describe("Settings › Agents › Display language", () => {
 					document.activeElement?.dispatchEvent(
 						new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
 					),
-				() => card()?.parentElement?.click(),
+				() => {
+					const beside = card()?.parentElement;
+					beside?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+					beside?.click();
+				},
 			];
 			for (const refuse of refusals) {
 				if (card() === null) await ask();
 				refuse();
 				await settle();
 				expect(card()).toBeNull();
-				expect(prune).not.toHaveBeenCalled();
+				expect(posts()).toEqual([]);
 				expect(document.activeElement).toBe(opener());
 			}
 			await ask();
+			expect(posts()).toEqual([]);
 			const action = buttons()[1];
 			action?.click();
 			action?.click();
 			await settle();
 			expect(card()).toBeNull();
-			expect(prune).toHaveBeenCalledOnce();
+			expect(posts()).toEqual([["POST", "/api/agents/prune"]]);
 		} finally {
+			localStorage.removeItem("lasterm_token");
 			await language.choose("system");
 		}
 	});

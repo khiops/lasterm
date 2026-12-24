@@ -521,7 +521,7 @@ const shellSuggestions = computed<string[]>(() => {
 // ── Error state ──────────────────────────────────────────────────────────────
 
 type FormError =
-	| { key: "nameRequired" | "shellRequired" | "duplicate" }
+	| { key: "nameRequired" | "shellRequired" | "duplicate"; value: string }
 	| { detail: string };
 const error = ref<FormError | null>(null);
 const errorMessage = computed(() => {
@@ -532,19 +532,13 @@ const errorMessage = computed(() => {
 		? current.detail
 		: message(language.locale, settingsRuntimeMessages.profileSave, { detail: current.detail });
 });
-/** The field the error is about, outlined with it. */
+/** The field that still holds the value refused, outlined with it. */
 const refusedField = computed(() => {
 	const current = error.value;
 	if (current === null || !("key" in current)) return null;
-	return current.key === "shellRequired" ? "shell" : "name";
+	const field = current.key === "shellRequired" ? "shell" : "name";
+	return form[field].trim() === current.value ? field : null;
 });
-// Typing in that field takes the refusal away, until the next save.
-watch(() => form.name, () => {
-	if (refusedField.value === "name") error.value = null;
-}, { flush: "sync" });
-watch(() => form.shell, () => {
-	if (refusedField.value === "shell") error.value = null;
-}, { flush: "sync" });
 const saving = ref(false);
 
 // ── Save ─────────────────────────────────────────────────────────────────────
@@ -574,15 +568,16 @@ async function handleSave(): Promise<void> {
 
 	// Validate
 	if (form.name.trim() === "") {
-		error.value = { key: "nameRequired" };
+		error.value = { key: "nameRequired", value: "" };
 		return;
 	}
 	if (form.shell.trim() === "") {
-		error.value = { key: "shellRequired" };
+		error.value = { key: "shellRequired", value: "" };
 		return;
 	}
 
 	saving.value = true;
+	const name = form.name.trim();
 	try {
 		// Build profile overrides (omit undefined/empty values)
 		const overrides: Partial<TerminalProfile> = {};
@@ -607,7 +602,7 @@ async function handleSave(): Promise<void> {
 		// What the form loaded: a field it shows empty is cleared only if this had one.
 		const stored = props.profile;
 		const body: LaunchProfileBody = {
-			name: form.name.trim(),
+			name,
 			shell: form.shell.trim(),
 			mode: form.mode,
 			supported_os: form.supportedOs,
@@ -636,7 +631,7 @@ async function handleSave(): Promise<void> {
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		if (msg.includes("409") || msg.toLowerCase().includes("duplicate")) {
-			error.value = { key: "duplicate" };
+			error.value = { key: "duplicate", value: name };
 		} else {
 			error.value = { detail: msg };
 		}

@@ -528,17 +528,37 @@ fn stop_record(record: &IdentityRecord, wait_bound: Duration) -> io::Result<Stop
         };
     }
 
+    wait_for_stop(&process, record, wait_bound)
+}
+
+/// Windows stops naming the image of a process it is ending before it signals the
+/// handle (#1256). That handle was checked and terminated: only its signal is
+/// waited for, and nothing else is asked about the process.
+#[cfg(windows)]
+fn wait_for_stop(
+    process: &ProcessReference,
+    _record: &IdentityRecord,
+    wait_bound: Duration,
+) -> io::Result<StopOutcome> {
+    Ok(if process.exits_within(wait_bound)? {
+        StopOutcome::Stopped
+    } else {
+        StopOutcome::StillRunningAtBound
+    })
+}
+
+#[cfg(not(windows))]
+fn wait_for_stop(
+    process: &ProcessReference,
+    record: &IdentityRecord,
+    wait_bound: Duration,
+) -> io::Result<StopOutcome> {
     let deadline = Instant::now() + wait_bound;
     loop {
-        match process.status(record) {
-            Ok(ProcessStatus::Gone) => return Ok(StopOutcome::Stopped),
-            Ok(ProcessStatus::Mismatch) => return Ok(StopOutcome::RecordDoesNotMatchLiveProcess),
-            Ok(ProcessStatus::Matching) => {}
-            // Windows may stop naming the image of a process it is ending before
-            // it signals the handle. That handle was checked and terminated:
-            // only its signal says the process is gone.
-            Err(_) if cfg!(windows) => {}
-            Err(error) => return Err(error),
+        match process.status(record)? {
+            ProcessStatus::Gone => return Ok(StopOutcome::Stopped),
+            ProcessStatus::Mismatch => return Ok(StopOutcome::RecordDoesNotMatchLiveProcess),
+            ProcessStatus::Matching => {}
         }
         if Instant::now() >= deadline {
             return Ok(StopOutcome::StillRunningAtBound);
@@ -766,6 +786,23 @@ impl ProcessReference {
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         match *self {}
+    }
+
+    /// Whether the process's handle is signalled within `bound`.
+    #[cfg(windows)]
+    fn exits_within(&self, bound: Duration) -> io::Result<bool> {
+        use windows_sys::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+        let Self::Windows(process) = self;
+        let millis = u32::try_from(bound.as_millis())
+            .unwrap_or(u32::MAX)
+            .min(INFINITE - 1);
+        match unsafe { WaitForSingleObject(process.0, millis) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            WAIT_FAILED => Err(io::Error::last_os_error()),
+            _ => Err(io::Error::other("unexpected process wait result")),
+        }
     }
 
     fn send_stop(&self, record: &IdentityRecord) -> io::Result<()> {
@@ -1525,37 +1562,38 @@ mod tests {
     /// signals the process's handle (#1256).
     #[cfg(windows)]
     #[test]
-    fn a_query_that_fails_after_the_termination_leaves_the_stop_waiting() {
+    fn a_query_that_fails_after_the_termination_does_not_fail_the_stop() {
         let state_dir = temp_dir();
         let (mut child, record) = running_process(test_socket("query-fails-after"));
-        // The check before the termination answers, the first query after it fails.
-        STATUS_QUERIES.set((1, 1));
+        // The check before the termination answers, every query after it fails.
+        STATUS_QUERIES.set((1, u32::MAX));
         write_live_record(&state_dir, &record).unwrap();
-        assert_eq!(
-            stop(&state_dir, &record.socket, Duration::from_secs(10)).unwrap(),
-            StopOutcome::Stopped
-        );
+        let outcome = stop(&state_dir, &record.socket, Duration::from_secs(10));
+        STATUS_QUERIES.set((0, 0));
+        assert_eq!(outcome.unwrap(), StopOutcome::Stopped);
         assert!(child.try_wait().unwrap().is_some());
         assert!(!live_record_path(&state_dir, &record.socket).exists());
         fs::remove_dir_all(state_dir).unwrap();
-        // Mutation caught: returning the query's error fails a stop whose
-        // process is going away.
+        // Mutation caught: asking about the image of a terminated process fails
+        // a stop whose process is going away.
     }
 
     #[cfg(windows)]
     #[test]
-    fn queries_that_fail_up_to_the_bound_never_report_a_stop() {
-        let state_dir = temp_dir();
-        let (mut child, record) = running_process(test_socket("query-fails-on"));
-        STATUS_QUERIES.set((1, u32::MAX));
-        write_live_record(&state_dir, &record).unwrap();
-        let outcome = stop(&state_dir, &record.socket, Duration::from_millis(100));
-        STATUS_QUERIES.set((0, 0));
-        assert_eq!(outcome.unwrap(), StopOutcome::StillRunningAtBound);
-        assert!(live_record_path(&state_dir, &record.socket).exists());
+    fn a_process_still_running_at_the_bound_is_not_stopped() {
+        let (mut child, record) = running_process(test_socket("still-running"));
+        let Validation::Matching(process) = validate_process(&record).unwrap() else {
+            panic!("the running process matches its record");
+        };
+        let begun = Instant::now();
+        let outcome = wait_for_stop(&process, &record, Duration::from_millis(200)).unwrap();
+        let waited = begun.elapsed();
+        child.kill().unwrap();
         child.wait().unwrap();
-        fs::remove_dir_all(state_dir).unwrap();
-        // Mutation caught: taking a failed query for a process that is gone.
+        assert_eq!(outcome, StopOutcome::StillRunningAtBound);
+        assert!(waited >= Duration::from_millis(150), "{waited:?}");
+        // Mutation caught: a wait that gives up at once, or takes the bound for
+        // an exit.
     }
 
     #[cfg(windows)]
@@ -1567,7 +1605,12 @@ mod tests {
         write_live_record(&state_dir, &record).unwrap();
         let error = stop(&state_dir, &record.socket, Duration::from_secs(10)).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(5));
-        assert!(child.try_wait().unwrap().is_none(), "nothing was terminated");
+        // A termination takes effect after the call that asks for it returns.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "nothing was terminated"
+        );
         assert!(live_record_path(&state_dir, &record.socket).exists());
         child.kill().unwrap();
         child.wait().unwrap();

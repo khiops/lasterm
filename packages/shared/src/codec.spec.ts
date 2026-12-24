@@ -489,3 +489,19 @@ describe("remote daemon session fact", () => {
 		});
 	});
 });
+
+describe("a list and the message that holds it", () => {
+	// Mutation caught: a limit below what a message can hold.
+	it("decodes a list with as many elements as its bytes allow", () => {
+		// 0x93: a list of three; 0x00: the number 0.
+		expect(decodeMessage(Uint8Array.of(0x93, 0, 0, 0))).toEqual([0, 0, 0]);
+		// 0x90: an empty list.
+		expect(decodeMessage(Uint8Array.of(0x90))).toEqual([]);
+	});
+
+	// 0xdd: a list whose length is the four bytes that follow. Mutation caught:
+	// no limit, which finds out only once the elements run out.
+	it("refuses, on its stated length, a list longer than the message", () => {
+		expect(() => decodeMessage(Uint8Array.of(0xdd, 0, 0, 1, 0))).toThrow(/array length/);
+	});
+});

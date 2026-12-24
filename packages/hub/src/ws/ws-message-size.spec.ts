@@ -26,14 +26,25 @@ const CLOSE = 0x88;
 /** The first fragment of a binary message, and a later one that does not end it. */
 const FRAGMENT = 0x02;
 const CONTINUATION = 0x00;
+const LAST_FRAGMENT = 0x80;
+
+const PING = 0x89;
+const PONG = 0x8a;
 
 /** The header of a masked client frame of `length` bytes; its mask is zero, so the payload goes as it is. */
 function header(length: number, opcode = BINARY): Buffer {
-	const head = Buffer.alloc(14);
+	const size = length < 126 ? 2 : length < 65_536 ? 4 : 10;
+	const head = Buffer.alloc(size + 4);
 	head[0] = opcode;
-	head[1] = 0x80 | 127;
-	head.writeBigUInt64BE(BigInt(length), 2);
+	head[1] = 0x80 | (size === 2 ? length : size === 4 ? 126 : 127);
+	if (size === 4) head.writeUInt16BE(length, 2);
+	if (size === 10) head.writeBigUInt64BE(BigInt(length), 2);
 	return head;
+}
+
+/** A whole frame of `length` bytes that hold no message. */
+function frame(length: number, opcode: number): Buffer {
+	return Buffer.concat([header(length, opcode), Buffer.alloc(length, 0xc1)]);
 }
 
 /** A WebSocket client that writes its frames itself, and may leave one unfinished. */
@@ -41,6 +52,8 @@ class Client {
 	readonly messages: ProtocolMessage[] = [];
 	/** The code of the hub's close frame; null for one without a code, undefined until one comes. */
 	closeCode: number | null | undefined;
+	/** How many of its WebSocket pings the hub answered. */
+	pongs = 0;
 	/** The connection itself has ended. */
 	dropped = false;
 	private buffer = Buffer.alloc(0);
@@ -65,7 +78,10 @@ class Client {
 			tls.once("data", (answer: Buffer) => {
 				tls.off("error", reject);
 				if (answer.toString().startsWith("HTTP/1.1 101")) resolve();
-				else reject(new Error(answer.toString()));
+				else {
+					tls.destroy();
+					reject(new Error(answer.toString()));
+				}
 			});
 		});
 		return new Client(tls);
@@ -119,6 +135,7 @@ class Client {
 			const payload = this.buffer.subarray(start, start + length);
 			this.buffer = this.buffer.subarray(start + length);
 			if (opcode === BINARY) this.messages.push(decodeMessage(new Uint8Array(payload)));
+			if (opcode === PONG) this.pongs++;
 			if (opcode === CLOSE) this.closeCode = length >= 2 ? payload.readUInt16BE(0) : null;
 		}
 	}
@@ -158,8 +175,11 @@ describe("the size of the messages the hub reads", () => {
 
 	afterEach(async () => {
 		for (const client of clients) client.destroy();
-		await server.close();
-		dbs.close();
+		try {
+			await server.close();
+		} finally {
+			dbs.close();
+		}
 	});
 
 	async function open(): Promise<Client> {
@@ -169,7 +189,11 @@ describe("the size of the messages the hub reads", () => {
 	}
 
 	const failures = () => security.filter((fields) => fields.event === "auth.failure");
-	const tooLarge = expect.objectContaining({ via: "ws", reason: "message_too_large" });
+	const tooLarge = expect.objectContaining({
+		via: "ws",
+		reason: "message_too_large",
+		sourceIp: "127.0.0.1",
+	});
 
 	// Mutation caught: a limit at or below what an AUTH may weigh, or `>=`.
 	it("accepts an AUTH as a window sends it, and one of exactly 4 KiB", async () => {
@@ -185,52 +209,73 @@ describe("the size of the messages the hub reads", () => {
 		expect(failures()).toEqual([]);
 	});
 
-	// The token is the right one: a hub that decoded the message would accept it.
-	// Mutation caught: decoding before the length is judged.
-	it("refuses a first message over 4 KiB without reading it, and answers its other clients", async () => {
-		const other = await open();
-		await other.authenticate();
-		const refused = await open();
-
-		refused.send(authOfSize(4097));
-
-		await vi.waitFor(() => expect(refused.closeCode).toBe(null));
-		expect(refused.messages).toEqual([{ type: "AUTH_FAIL", message: "Message too large" }]);
-		expect(failures()).toEqual([tooLarge]);
-		await other.ping();
-	});
-
-	// Mutation caught: judging only messages that have arrived whole, which
-	// leaves the connection open and the hub gathering.
+	// The first holds the right token: a hub that read it would accept it. The
+	// second does not decode: a hub that tried would answer MALFORMED_MESSAGE.
+	// Mutations caught: no limit; the length judged after the message is decoded;
+	// each fragment judged on its own.
 	it.each([
-		["one frame", [header(1024 * 1024), Buffer.alloc(65_536)]],
+		["an AUTH", (client: Client) => client.send(authOfSize(4097))],
+		["no message", (client: Client) => client.write(frame(4097, BINARY))],
 		[
-			"many small fragments",
-			Array.from({ length: 70 }, (_, i) =>
-				Buffer.concat([header(1000, i === 0 ? FRAGMENT : CONTINUATION), Buffer.alloc(1000)]),
-			),
+			"no message, in two fragments",
+			(client: Client) => {
+				client.write(frame(4000, FRAGMENT));
+				client.write(frame(97, LAST_FRAGMENT));
+			},
 		],
 	])(
-		"drops a connection that sends over 64 KiB before AUTH in %s, without waiting for the message to end",
-		async (_how, writes) => {
+		"closes a socket whose first message is over 4 KiB without reading it, and answers its other clients (%s)",
+		async (_what, send) => {
 			const other = await open();
 			await other.authenticate();
-			const endless = await open();
+			const refused = await open();
 
-			for (const bytes of writes) endless.write(bytes);
+			send(refused);
 
-			await vi.waitFor(() => expect(endless.dropped).toBe(true));
+			await vi.waitFor(() => expect(refused.closeCode).toBe(1009));
+			expect(refused.messages).toEqual([]);
 			expect(failures()).toEqual([tooLarge]);
 			await other.ping();
 		},
 	);
+
+	// An unfinished message, and the ping that is answered between its fragments:
+	// 65,530 bytes and 6. Mutations caught: `>=`, a limit a few bytes away, and
+	// judging only messages that arrived whole, which leaves the hub gathering.
+	it("lets a connection send 64 KiB before AUTH, and drops it at the next byte without an answer", async () => {
+		const other = await open();
+		await other.authenticate();
+		const endless = await open();
+
+		endless.write(frame(30_000, FRAGMENT));
+		endless.write(frame(35_514, CONTINUATION));
+		endless.write(header(0, PING));
+		await vi.waitFor(() => expect(endless.pongs).toBe(1));
+		expect(endless.dropped).toBe(false);
+
+		endless.write(Buffer.from([CONTINUATION]));
+
+		await vi.waitFor(() => expect(endless.dropped).toBe(true));
+		expect(endless.messages).toEqual([]);
+		expect(endless.closeCode).toBeUndefined();
+		expect(failures()).toEqual([tooLarge]);
+		await other.ping();
+	});
+
+	// Mutation caught: counting anew at each message that ends.
+	it("counts every message sent before AUTH, not only the last", async () => {
+		const client = await open();
+		for (let i = 0; i < 17; i++) client.write(frame(4000, BINARY));
+		await vi.waitFor(() => expect(client.dropped).toBe(true));
+		expect(failures()).toEqual([tooLarge]);
+	});
 
 	// Mutation caught: no longer counting once the hub has refused the socket,
 	// whose close handshake this client never answers.
 	it("drops a refused connection that goes on sending, and records one failure", async () => {
 		const refused = await open();
 		refused.send({ type: "PING" });
-		await vi.waitFor(() => expect(refused.closeCode).toBe(null));
+		await vi.waitFor(() => expect(refused.closeCode).toBeNull());
 		expect(refused.dropped).toBe(false);
 
 		refused.write(header(1024 * 1024));
@@ -240,10 +285,10 @@ describe("the size of the messages the hub reads", () => {
 		expect(failures()).toEqual([expect.objectContaining({ reason: "not_auth_first" })]);
 	});
 
-	// As many bytes as the largest upload a Windows host takes: 200,000 files
-	// with paths of 259 characters. Mutation caught: a limit after AUTH below
+	// As many bytes as 200,000 items with paths of 259 characters, in fewer and
+	// longer ones. Mutation caught: a limit after AUTH below
 	// it (the agent's 10 MB, say), or the limits before AUTH still holding.
-	it("reads the list of the largest upload", { timeout: 30_000 }, async () => {
+	it("reads the list of a very large upload", { timeout: 30_000 }, async () => {
 		const client = await open();
 		await client.authenticate();
 		const start = {
@@ -252,7 +297,7 @@ describe("the size of the messages the hub reads", () => {
 			channelId: CHANNEL_ID,
 			dir: "/srv",
 			items: Array.from({ length: 15_200 }, (_, i) => ({
-				relPath: String(i).padStart(4096, "a"),
+				relPath: `${"d".repeat(249)}/`.repeat(16) + String(i).padStart(96, "f"),
 				kind: "file",
 				size: 1,
 			})),

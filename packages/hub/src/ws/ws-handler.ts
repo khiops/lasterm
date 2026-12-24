@@ -77,23 +77,25 @@ export const WS_CLOSE_POLICY_VIOLATION = 1008;
  */
 export const WS_CLOSE_INTERNAL_ERROR = 1011;
 
+/** RFC 6455 "Message Too Big", as the WebSocket library closes for its own limit. */
+export const WS_CLOSE_MESSAGE_TOO_BIG = 1009;
+
 /**
- * The largest message the hub reads on its WebSocket. The largest a client
- * sends is a TRANSFER_START naming every item of an upload: 59 MiB for
- * `TRANSFER_MAX_ITEMS` files whose paths are the 259 characters Windows takes,
- * and more for the longer paths of a POSIX host. A larger one closes its socket
- * with 1009 (Message Too Big).
+ * The largest message the hub takes on its WebSocket. The largest a client
+ * sends is a TRANSFER_START, which names every item of an upload: 59 MiB, say,
+ * for `TRANSFER_MAX_ITEMS` paths of 259 ASCII characters. Its size follows the
+ * paths, so an upload with that many longer ones does not fit.
  */
 export const WS_MAX_MESSAGE_BYTES = 100 * 1024 * 1024;
 
-/** The largest message read before AUTH succeeds. An AUTH is under 200 bytes. */
+/** The largest message decoded before AUTH succeeds. An AUTH is under 200 bytes. */
 export const WS_MAX_UNAUTHENTICATED_MESSAGE_BYTES = 4 * 1024;
 
 /**
  * What a connection may send in all before AUTH succeeds, whole messages or
  * not: past it the connection is dropped, without waiting for the message to
- * end. Above the limit on one message, so that a client that sent one too large
- * is still told why.
+ * end. Above the limit on one message, so that a client that sent one a little
+ * too large is still told why.
  */
 export const WS_MAX_UNAUTHENTICATED_BYTES = 64 * 1024;
 
@@ -389,8 +391,10 @@ export async function registerWsRoutes(
 
 		// `WS_MAX_MESSAGE_BYTES` holds for every socket, and the library gathers a
 		// message whole before it hands it over: until AUTH succeeds, the bytes are
-		// counted as they arrive, on a socket being closed too. A request injected
-		// without a connection has none to count.
+		// counted as they arrive, on a socket being closed too. The library reads
+		// each chunk first, so a message that ends in the chunk that crosses the
+		// limit is still handled. A request injected without a connection has none
+		// to count.
 		const connection = req.raw.socket;
 		if (!authenticated && connection instanceof Socket) {
 			let received = 0;
@@ -415,8 +419,9 @@ export async function registerWsRoutes(
 			// Judged on its length alone: nothing of it is decoded.
 			if (!authenticated && raw.byteLength > WS_MAX_UNAUTHENTICATED_MESSAGE_BYTES) {
 				refuseTooLarge(raw.byteLength);
-				client.send({ type: "AUTH_FAIL", message: "Message too large" });
-				end();
+				// No AUTH_FAIL: a client takes it as a verdict on its token, which
+				// was not read.
+				end(WS_CLOSE_MESSAGE_TOO_BIG, "MESSAGE_TOO_LARGE");
 				return;
 			}
 

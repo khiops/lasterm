@@ -1878,6 +1878,7 @@
 		"transferListMessages.conflicts": "{upload}",
 		"transferListMessages.dismissUpload": "{upload}",
 		"transferListMessages.done": "{count}",
+		"transferListMessages.download": "",
 		"transferListMessages.empty": "",
 		"transferListMessages.emptyTerminal": "",
 		"transferListMessages.existingFolder": "",
@@ -1924,6 +1925,7 @@
 		"transferListMessages.unknownExisting": "",
 		"transferListMessages.unreadMany": "{count}",
 		"transferListMessages.unreadOne": "{count}",
+		"transferListMessages.upload": "",
 		"transferListMessages.verifying": ""
 	},
 	"transfer-messages.ts": {

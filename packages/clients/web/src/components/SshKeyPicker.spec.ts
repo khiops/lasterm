@@ -68,7 +68,9 @@ describe("SshKeyPicker upload (#768)", () => {
 		await nextTick();
 		await settle();
 
-		const input = document.body.querySelector<HTMLInputElement>(".ssh-picker-footer input");
+		const input = document.body.querySelector<HTMLInputElement>(
+			".ssh-picker-dialog input[type='file']",
+		);
 		if (!input) throw new Error("no file input");
 		const key = new File(["key"], "id_ed25519");
 		Object.defineProperty(input, "files", { value: [key], configurable: true });
@@ -95,10 +97,11 @@ describe("SshKeyPicker upload (#768)", () => {
 			await language.choose("de");
 			await nextTick();
 			const picker = document.body.querySelector(".ssh-picker-dialog");
-			expect(picker?.getAttribute("aria-label")).toBe("SSH-Schlüsselauswahl");
+			expect(picker?.querySelector("h2")?.textContent).toBe("SSH-Schlüsselauswahl");
 			expect(picker?.querySelector(".ssh-picker-breadcrumb")?.textContent).toContain("~/.ssh");
 			const key = picker?.querySelector<HTMLElement>(".key-card--selected");
 			expect(key?.textContent).toContain("id_ed25519");
+			expect(key?.classList).toContain("surface-row--selected");
 			expect(fetchSpy).toHaveBeenCalledTimes(2);
 			key?.click();
 			expect(select).toHaveBeenCalledExactlyOnceWith("~/.ssh/work/id_ed25519");
@@ -106,4 +109,18 @@ describe("SshKeyPicker upload (#768)", () => {
 			await language.choose("system");
 		}
 	});
+});
+
+it("SshKeyPicker ends with Close, then the upload, both ordinary", async () => {
+	vi.spyOn(globalThis, "fetch").mockResolvedValue(listing([]));
+	await openPicker();
+	expect(
+		[...document.body.querySelectorAll(".dialog-frame__buttons .app-button")].map((button) => [
+			button.textContent?.trim(),
+			/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
+		]),
+	).toEqual([
+		["Close", "ordinary"],
+		["+ Upload key", "ordinary"],
+	]);
 });

@@ -129,6 +129,8 @@ describe("recordings store", () => {
 	});
 
 	afterEach(() => {
+		// A store left trying to read the list would call the next test's hub.
+		useRecordingsStore().stopRetrying();
 		delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker;
 		window.localStorage.removeItem("lasterm:display-language");
 	});

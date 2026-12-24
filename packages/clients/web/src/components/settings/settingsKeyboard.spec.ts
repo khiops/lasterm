@@ -249,16 +249,15 @@ describe("Settings from the keyboard", () => {
 			"sidebarText",
 		];
 
-		/**
-		 * A theme with a colour of its own for each hidden field, and of the four optional ones a
-		 * success colour alone.
-		 */
-		function themeWith(name: string, digit: string): LastermTheme {
+		const OPTIONAL = ["badgeInfo", "badgeWarning", "badgeSuccess", "badgeDanger"];
+
+		/** A theme with a colour of its own for each hidden field, and `optional` alone of the four. */
+		function themeWith(name: string, digit: string, optional: string[] = []): LastermTheme {
 			const theme = structuredClone(BUNDLED_THEMES["one-half-dark"] as LastermTheme);
 			const ui = theme.ui as unknown as Record<string, string>;
 			for (const [i, field] of HIDDEN.entries()) ui[field] = `#${digit.repeat(5)}${i}`;
-			for (const field of ["badgeInfo", "badgeWarning", "badgeDanger"]) delete ui[field];
-			ui.badgeSuccess = `#${digit.repeat(6)}`;
+			for (const field of OPTIONAL) delete ui[field];
+			for (const field of optional) ui[field] = `#${digit.repeat(6)}`;
 			return { ...theme, name };
 		}
 		const hiddenOf = (theme: LastermTheme) =>
@@ -278,14 +277,17 @@ describe("Settings from the keyboard", () => {
 			field.dispatchEvent(new Event(event));
 		}
 
-		async function saved(): Promise<{ method: string; theme: LastermTheme }> {
+		async function saved(): Promise<{ to: string; theme: LastermTheme }> {
 			button("Save").click();
 			await settle();
 			const sent = mocks.hubFetch.mock.calls.find(
 				([url, init]) => String(url).includes("/api/themes") && init?.body !== undefined,
 			);
 			if (sent === undefined) throw new Error("no theme sent");
-			return { method: sent[1].method, theme: JSON.parse(sent[1].body) };
+			return {
+				to: `${sent[1].method} ${new URL(sent[0], "https://hub.test").pathname}`,
+				theme: JSON.parse(sent[1].body),
+			};
 		}
 		async function exported(): Promise<LastermTheme> {
 			const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:theme");
@@ -300,11 +302,10 @@ describe("Settings from the keyboard", () => {
 			return JSON.parse(await file.text());
 		}
 
+		const mine = themeWith("mine", "a", ["badgeWarning", "badgeSuccess"]);
+		const model = themeWith("model", "b", ["badgeInfo", "badgeDanger"]);
 		beforeEach(() => {
-			useThemeStore().availableThemes = ["first:c", "mine:a", "model:b"].map((each) => {
-				const [name, digit] = each.split(":") as [string, string];
-				return themeWith(name, digit);
-			});
+			useThemeStore().availableThemes = [themeWith("first", "c"), mine, model];
 		});
 		afterEach(() => {
 			vi.restoreAllMocks();
@@ -330,33 +331,46 @@ describe("Settings from the keyboard", () => {
 
 		const A = ["#aaaaa0", "#aaaaa1", "#aaaaa2", "#aaaaa3", "#aaaaa4", "#aaaaa5", "#aaaaa6"];
 		const B = ["#bbbbb0", "#bbbbb1", "#bbbbb2", "#bbbbb3", "#bbbbb4", "#bbbbb5", "#bbbbb6"];
-		const mine = themeWith("mine", "a");
+		const [a, b, typed, none] = ["#aaaaaa", "#bbbbbb", "#123456", undefined];
+		// The four optional colours, in OPTIONAL's order: each one typed, taken over and absent.
 		it.each([
-			["a theme made from another", { baseTheme: mine }, null, "POST", A, "#aaaaaa"],
-			["a theme edited", { theme: mine }, null, "PUT", A, "#aaaaaa"],
-			["a theme made from a model chosen", { baseTheme: mine }, "model", "POST", B, "#bbbbbb"],
-			["a theme edited, a model chosen", { theme: mine }, "model", "PUT", B, "#bbbbbb"],
+			["a theme made from another", { baseTheme: mine }, null, "badgeInfo", A, [typed, a, a, none]],
+			["a theme edited", { theme: mine }, null, "badgeDanger", A, [none, a, a, typed]],
+			[
+				"a theme made from a model chosen",
+				{ baseTheme: mine },
+				"model",
+				"badgeWarning",
+				B,
+				[b, typed, none, b],
+			],
+			[
+				"a theme edited, a model chosen",
+				{ theme: mine },
+				"model",
+				"badgeSuccess",
+				B,
+				[b, none, typed, b],
+			],
 		])(
 			"keeps the others in %s, saved and exported",
-			async (_, props, model, method, hidden, success) => {
+			async (_, props, from, field, hidden, optional) => {
 				await mount(ThemeEditor, props);
-				if (model !== null) write("#te-based-on", model, "change");
+				if (from !== null) write("#te-based-on", from, "change");
+				const name = "theme" in props ? "mine" : "fresh";
+				write("#te-name", name, "input");
+				write(`#te-ui-${field}`, "#123456", "input");
 				await nextTick();
-				write("#te-ui-badgeInfo", "#123456", "input");
 
 				const file = await exported();
 				const sent = await saved();
-				expect(sent.method).toBe(method);
+				expect(sent.to).toBe("theme" in props ? "PUT /api/themes/mine" : "POST /api/themes");
 				for (const theme of [file, sent.theme]) {
+					expect(theme.name).toBe(name);
 					expect(hiddenOf(theme)).toEqual(hidden);
 					expect(validateTheme(theme)).toEqual({ valid: true, errors: [] });
-					const { badgeInfo, badgeWarning, badgeSuccess, badgeDanger } = theme.ui;
-					expect([badgeInfo, badgeWarning, badgeSuccess, badgeDanger]).toEqual([
-						"#123456",
-						undefined,
-						success,
-						undefined,
-					]);
+					const ui = theme.ui as unknown as Record<string, string | undefined>;
+					expect(OPTIONAL.map((each) => ui[each])).toEqual(optional);
 				}
 			},
 		);

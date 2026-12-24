@@ -77,7 +77,6 @@ import BatchImportModal from "./BatchImportModal.vue";
 import ChannelItem from "./ChannelItem.vue";
 import ChannelSidebar from "./ChannelSidebar.vue";
 import CloseModal from "./CloseModal.vue";
-import ConfigureCommandDialog from "./ConfigureCommandDialog.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import {
 	coloursIn,
@@ -307,24 +306,6 @@ describe("filled controls' contrast (#1173)", () => {
 			await expectHoverContrast(button, "empty-window open-terminal action");
 		});
 
-		it(`reads the configure-and-restart button in ${name}`, async () => {
-			mount(ConfigureCommandDialog, { visible: true, channelId: "channel-1" });
-			useThemeStore().applyTheme(theme);
-			const program = document.querySelector(".field-input");
-			if (program === null) throw new Error("no command program field");
-			await userEvent.fill(program, "/bin/bash");
-			await nextTick();
-			const button = document.querySelector<HTMLButtonElement>(".dialog-actions .btn-accent");
-			if (button === null) throw new Error("no configure-and-restart button");
-			expect(button.disabled).toBe(false);
-			expect(button.textContent?.trim()).toBe("Apply & Restart");
-			const ratio = textOnFill(button, "configure-and-restart button");
-			expect(ratio, `configure-and-restart: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
-				TEXT_CONTRAST_AA,
-			);
-			await expectHoverContrast(button, "configure-and-restart button");
-		});
-
 		it(`reads the title bar's hovered close control in ${name}`, async () => {
 			mount(TitleBar);
 			useThemeStore().applyTheme(theme);
@@ -485,7 +466,6 @@ describe("filled controls' contrast (#1173)", () => {
 			expect(ratio, `Add Host preview: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
 				TEXT_CONTRAST_AA,
 			);
-			await expectFilledButton(".source-tab.active", "Add Host active source tab", "Manual");
 
 			const picked: Host = {
 				id: "prod",

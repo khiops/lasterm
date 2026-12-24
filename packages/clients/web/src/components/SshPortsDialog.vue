@@ -1,94 +1,92 @@
 <template>
 	<Teleport to="body">
-		<div class="ports-overlay" @click.self="emit('close')">
-			<section ref="root" class="ports-dialog" role="dialog" aria-modal="true"
-				aria-labelledby="ssh-ports-title" @keydown.stop="onKeydown">
-				<header class="ports-header">
-					<h2 id="ssh-ports-title">{{ text(copyMessages.title, { host: hostLabel }) }}</h2>
-					<div class="ports-actions">
-						<button class="btn btn-primary" type="button" :title="text(copyMessages.add)" :aria-label="text(copyMessages.add)"
-							:disabled="busy || Boolean(draft)" @click="add">
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-						</button>
-						<button class="btn" type="button" :title="text(copyMessages.close)" :aria-label="text(copyMessages.close)" @click="emit('close')">
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-						</button>
-					</div>
-				</header>
-				<p class="ports-description">
+		<DialogFrame
+			ref="frame"
+			class="ports-dialog"
+			role="dialog"
+			aria-modal="true"
+			:title="text(copyMessages.title, { host: hostLabel })"
+			:close-label="text(copyMessages.close)"
+			:layer="9000"
+			:width="660"
+			@close="emit('close')"
+			@backdrop="emit('close')"
+			@keydown.stop="onKeydown"
+		>
+			<div class="ports-content">
+				<p class="text-soft">
 					{{ text(copyMessages.description) }}
 				</p>
-				<p v-if="rules.some(rule => rule.status === 'reconnect_required')" class="ports-warning" role="status">
+				<p v-if="rules.some(rule => rule.status === 'reconnect_required')" class="ports-warning text-warning" role="status">
 					<span v-if="unusableJump">{{ text(copyMessages.bastion) }} </span>
 					{{ text(copyMessages.authorize, { action: connectionLabel }) }}
 				</p>
-				<p v-if="errorText" class="ports-warning" role="alert">{{ errorText }}</p>
-				<p v-if="loading" role="status">{{ text(copyMessages.loading) }}</p>
-				<p v-else-if="rules.length === 0" class="ports-description">{{ text(copyMessages.empty) }}</p>
+				<p v-if="loading" role="status" class="text-soft">{{ text(copyMessages.loading) }}</p>
+				<p v-else-if="rules.length === 0" class="text-soft">{{ text(copyMessages.empty) }}</p>
 				<ul v-else class="ports-list">
 					<li v-for="rule in rules" :key="rule.id" class="ports-rule">
 						<div class="ports-rule-line">
-							<input class="ports-enable" type="checkbox" :checked="rule.enabled" :disabled="busy"
-								:title="text(copyMessages.enable, { port: rule.local_port })" :aria-label="text(copyMessages.enable, { port: rule.local_port })"
-								@change="toggle(rule, $event)" />
+							<label class="ports-enable app-check">
+								<input type="checkbox" :checked="rule.enabled" :disabled="busy"
+									:title="text(copyMessages.enable, { port: rule.local_port })" :aria-label="text(copyMessages.enable, { port: rule.local_port })"
+									@change="toggle(rule, $event)" />
+							</label>
 							<div class="ports-endpoints">
 								<code>127.0.0.1:{{ rule.local_port }}</code>
-								<span class="ports-description">{{ text(copyMessages.to) }}</span>
+								<span class="text-soft">{{ text(copyMessages.to) }}</span>
 								<code>{{ endpoint(rule) }}</code>
 							</div>
-							<span class="ports-state" :data-status="rule.status">{{ text(statuses[rule.status]) }}</span>
-							<div class="ports-actions ports-rule-actions">
-								<button type="button" class="btn" :title="text(copyMessages.copyAddress)" :aria-label="text(copyMessages.copyAddress)"
+							<span class="ports-state" :class="statusKinds[rule.status] ?? 'text-soft'" :data-status="rule.status">{{ text(statuses[rule.status]) }}</span>
+							<div class="ports-rule-actions">
+								<AppButton icon :label="text(copyMessages.copyAddress)"
 									:disabled="busy || rule.status !== 'listening'" @click="copy(rule)">
-									<svg viewBox="0 0 24 24" aria-hidden="true">
+									<svg class="ports-icon" viewBox="0 0 24 24" aria-hidden="true">
 										<rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 4H6a2 2 0 0 0-2 2v10" />
 									</svg>
-								</button>
-								<button type="button" class="btn" :title="text(copyMessages.test)" :aria-label="text(copyMessages.test)"
+								</AppButton>
+								<AppButton icon :label="text(copyMessages.test)"
 									:disabled="busy || rule.status === 'reconnect_required'" @click="test(rule)">
-									<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
-								</button>
-								<button type="button" class="btn" :title="text(copyMessages.edit)" :aria-label="text(copyMessages.edit)" :disabled="busy" @click="edit(rule)">
-									<svg viewBox="0 0 24 24" aria-hidden="true">
-										<path d="m13.5 6.5 4 4M4 20l5-.9L20 8l-4-4L4.9 15Z" />
-									</svg>
-								</button>
-								<button type="button" class="btn btn-remove" :title="text(copyMessages.remove)" :aria-label="text(copyMessages.remove)" :disabled="busy"
-									@click="remove(rule)">
-									<svg viewBox="0 0 24 24" aria-hidden="true">
-										<path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6" />
-									</svg>
-								</button>
+									<svg class="ports-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
+								</AppButton>
+								<AppButton icon :label="text(copyMessages.edit)" :disabled="busy" @click="edit(rule)">
+									<AppIcon name="write" />
+								</AppButton>
+								<AppButton icon :label="text(copyMessages.remove)" :disabled="busy" @click="remove(rule)">
+									<AppIcon name="trash" />
+								</AppButton>
 							</div>
 						</div>
-						<p v-if="results[rule.id]" class="ports-result" role="status">{{ resultLabel(results[rule.id]!) }}</p>
+						<p v-if="results[rule.id]" class="ports-result"
+							:class="results[rule.id]!.result === 'connected' ? 'text-success' : 'text-error'" role="status">{{ resultLabel(results[rule.id]!) }}</p>
 					</li>
 				</ul>
-				<form v-if="draft" class="ports-form" @submit.prevent="save">
-					<div class="ports-fields">
-						<label>{{ text(copyMessages.remoteAddress) }}
-							<input ref="remoteAddress" v-model="draft.remoteHost" required maxlength="254" />
-						</label>
-						<label>{{ text(copyMessages.remotePort) }}
-							<input v-model="draft.remotePort" required type="number" min="1" max="65535"
-								@input="remotePortChanged($event)" />
-						</label>
-						<label>{{ text(copyMessages.localPort) }}
-							<input v-model="draft.localPort" required type="number" min="1" max="65535"
-								@input="draft.followsRemote = false" />
-						</label>
-					</div>
-					<div class="ports-actions">
-						<button class="btn btn-primary" type="submit" :title="text(copyMessages.save)" :aria-label="text(copyMessages.save)" :disabled="busy">
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
-						</button>
-						<button class="btn" type="button" :title="text(copyMessages.cancel)" :aria-label="text(copyMessages.cancel)" @click="draft = null">
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-						</button>
-					</div>
+				<form v-if="draft" id="ssh-port-form" class="ports-fields" @submit.prevent="save">
+					<label>{{ text(copyMessages.remoteAddress) }}
+						<input ref="remoteAddress" v-model="draft.remoteHost" class="app-field" required maxlength="254" />
+					</label>
+					<label>{{ text(copyMessages.remotePort) }}
+						<input v-model="draft.remotePort" class="app-field" required type="number" min="1" max="65535"
+							@input="remotePortChanged($event)" />
+					</label>
+					<label>{{ text(copyMessages.localPort) }}
+						<input v-model="draft.localPort" class="app-field" required type="number" min="1" max="65535"
+							@input="draft.followsRemote = false" />
+					</label>
 				</form>
-			</section>
-		</div>
+			</div>
+			<template #buttons>
+				<p v-if="errorText" class="ports-warning ports-error text-error" role="alert">{{ errorText }}</p>
+				<template v-if="draft">
+					<AppButton key="cancel" size="large" @click="draft = null">{{ text(copyMessages.cancel) }}</AppButton>
+					<AppButton key="save" size="large" kind="main" type="submit" form="ssh-port-form" :disabled="busy">
+						{{ text(copyMessages.save) }}
+					</AppButton>
+				</template>
+				<AppButton v-else key="add" size="large" class="ports-add" :disabled="busy" @click="add">
+					<AppIcon name="plus" />{{ text(copyMessages.add) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -105,6 +103,9 @@ import { topModalDialog } from "../utils/focusable.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { type RuntimeDiagnostic, runtimeDiagnostic, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const props = defineProps<{
 	hostId: string;
@@ -124,7 +125,8 @@ const connectionLabel = computed(() =>
 	text(props.connectionAction === "Connect" ? hostContextMessages.connect : hostContextMessages.reconnect),
 );
 
-const root = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const root = computed(() => frame.value?.card ?? null);
 const rules = ref<SshPortView[]>([]);
 const results = ref<Record<string, SshPortTestResult>>({});
 const loading = ref(true);
@@ -156,6 +158,7 @@ const { onKeydown } = useModalFocus({
 	open: () => true,
 	root,
 	inertRoot: () => root.value?.parentElement ?? null,
+	initial: () => root.value?.querySelector<HTMLElement>(".ports-add") ?? null,
 	close: () => emit("close"),
 });
 
@@ -167,6 +170,14 @@ const statuses: Record<SshPortStatus, LocalizedMessage> = {
 	listening: copyMessages.listening,
 	port_in_use: copyMessages.inUse,
 	listen_failed: copyMessages.listenFailed,
+};
+
+/** The colour of a state that is good news, or asks for something; any other is soft. */
+const statusKinds: Partial<Record<SshPortStatus, string>> = {
+	reconnect_required: "text-warning",
+	listening: "text-success",
+	port_in_use: "text-error",
+	listen_failed: "text-error",
 };
 
 function request(suffix = "", method = "GET", data?: Partial<SshPortInput>): Promise<Response> {
@@ -340,40 +351,35 @@ async function copy(rule: SshPortView): Promise<void> {
 </script>
 
 <style scoped>
-.ports-overlay {
-	position: fixed;
-	inset: 0;
-	z-index: 9000;
-	display: grid;
-	place-items: center;
-	background: var(--nt-overlay-heavy);
-}
-.ports-dialog {
-	width: min(660px, calc(100vw - 32px));
-	max-height: calc(100vh - 48px);
-	overflow: auto;
-	padding: 20px;
+.ports-content {
 	display: grid;
 	gap: 12px;
-	background: var(--nt-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	box-shadow: var(--nt-shadow);
 }
-h2, p { margin: 0; }
-h2 { font-size: 15px; }
-.ports-description, .ports-result { font-size: 12px; }
-.ports-warning { font-size: 12px; padding: 8px 0; }
-.ports-list { list-style: none; padding: 0; margin: 0; }
-.ports-rule { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--nt-border); }
-.ports-header, .ports-actions, .ports-fields {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 8px;
+
+p {
+	margin: 0;
 }
-.ports-header { justify-content: space-between; }
+
+.ports-content > p,
+.ports-warning,
+.ports-state,
+.ports-result {
+	font-size: 12px;
+}
+
+.ports-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.ports-rule {
+	display: grid;
+	gap: 6px;
+	padding: 10px 0;
+	border-top: 1px solid var(--s-line);
+}
+
 .ports-rule-line {
 	display: grid;
 	grid-template-columns: max-content minmax(0, 1fr) 8rem max-content;
@@ -381,57 +387,88 @@ h2 { font-size: 15px; }
 	align-items: center;
 	gap: 8px 12px;
 }
-.ports-enable { grid-area: enable; justify-self: start; }
-.ports-endpoints { grid-area: endpoints; overflow-wrap: anywhere; }
-.ports-endpoints span { margin-inline: 5px; }
-.ports-state { grid-area: status; font-size: 12px; }
-.ports-rule-actions { grid-area: actions; justify-self: end; flex-wrap: nowrap; gap: 4px; }
-.ports-result { text-align: end; }
+
+.ports-enable {
+	grid-area: enable;
+	justify-self: start;
+}
+
+.ports-endpoints {
+	grid-area: endpoints;
+	overflow-wrap: anywhere;
+}
+
+.ports-endpoints span {
+	margin-inline: 5px;
+}
+
+.ports-state {
+	grid-area: status;
+}
+
+.ports-rule-actions {
+	grid-area: actions;
+	display: flex;
+	justify-self: end;
+	gap: 4px;
+}
+
+.ports-result {
+	text-align: end;
+}
+
 @media (max-width: 580px) {
 	.ports-rule-line {
 		grid-template-columns: minmax(0, 1fr) max-content;
-		grid-template-areas: "enable status" "endpoints actions";
+		grid-template-areas:
+			"enable status"
+			"endpoints endpoints"
+			"actions actions";
 	}
-	.ports-state { justify-self: end; }
+
+	.ports-state {
+		justify-self: end;
+	}
 }
-.ports-form { display: grid; gap: 12px; }
-.ports-fields { align-items: flex-end; }
-.ports-fields label { display: grid; gap: 4px; font-size: 12px; }
-.ports-fields label:first-child { flex: 1; }
-.ports-fields input {
-	background: var(--nt-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	padding: 6px 8px;
-	width: 100%;
+
+.ports-fields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--s-line);
 }
-.ports-fields input[type="number"] { width: 7em; }
-.btn {
-	display: inline-grid;
-	place-items: center;
-	width: 30px;
-	height: 30px;
-	padding: 0;
-	border: 0;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-fg);
-	cursor: pointer;
+
+.ports-fields label {
+	display: grid;
+	gap: 5px;
+	font-size: 12px;
 }
-.btn svg {
-	width: 16px;
-	height: 16px;
+
+.ports-fields label:first-child {
+	flex: 1 1 14em;
+}
+
+.ports-fields input[type="number"] {
+	width: 8em;
+}
+
+/* Why the last change was refused, beside the buttons, whatever the list has scrolled to. */
+.ports-error {
+	flex: 1 0 100%;
+	max-height: 9em;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.ports-icon {
+	width: 14px;
+	height: 14px;
 	fill: none;
 	stroke: currentColor;
-	stroke-width: 1.8;
+	stroke-width: 2;
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
-.btn-primary { background: var(--nt-accent); color: var(--nt-accent-fg); }
-.btn:not(.btn-primary, :disabled):hover { background: var(--nt-tab-hover); }
-.btn-remove:not(:disabled):hover { color: var(--nt-danger); }
-.btn-primary:not(:disabled):hover { box-shadow: inset 0 0 0 1px currentColor; }
-.btn:focus-visible { outline: 2px solid var(--nt-accent); outline-offset: 2px; }
-.btn:disabled { opacity: 0.5; cursor: default; }
 </style>

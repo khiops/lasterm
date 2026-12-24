@@ -65,14 +65,22 @@ it("manages and copies the selected host's rules", async () => {
 
 	async function click(label: string): Promise<void> {
 		const button = [...document.querySelectorAll<HTMLButtonElement>(".ports-dialog button")].find(
-			(element) => element.getAttribute("aria-label") === label,
+			(element) => (element.getAttribute("aria-label") ?? element.textContent?.trim()) === label,
 		);
 		if (!button || button.disabled) throw new Error(`Unavailable action ${label}`);
-		expect(button.title).toBe(label);
-		expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		// A drawing alone says its name when hovered.
+		if (button.textContent?.trim() === "") {
+			expect(button.title).toBe(label);
+			expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		}
 		button.click();
 		await nextTick();
 	}
+	const buttonRow = () =>
+		[...document.querySelectorAll(".dialog-frame__buttons .app-button")].map((button) => [
+			button.textContent?.trim(),
+			/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
+		]);
 	const inputField = (label: string) => {
 		const field = [...document.querySelectorAll<HTMLLabelElement>(".ports-fields label")]
 			.find((element) => element.textContent?.trim() === label)
@@ -108,7 +116,12 @@ it("manages and copies the selected host's rules", async () => {
 		}
 	}
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
+	expect(buttonRow()).toEqual([["Add port", "ordinary"]]);
 	await click("Add port");
+	expect(buttonRow()).toEqual([
+		["Cancel", "ordinary"],
+		["Save port", "main"],
+	]);
 	expect(inputField("Remote address").value).toBe("127.0.0.1");
 	expect(document.activeElement).toBe(inputField("Remote address"));
 	change(inputField("Remote port"), "5522");

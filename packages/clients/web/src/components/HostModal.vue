@@ -1,622 +1,627 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
-			<div
-				ref="dialogEl"
-				class="dialog-content host-modal"
-				role="dialog"
-				aria-modal="true"
-				:aria-label="t(editHost ? 'edit' : 'add')"
-				@keydown="onKeydown"
-			>
-				<div class="dialog-header">
-					<h3 class="dialog-title">
-						{{ t(editHost ? 'edit' : 'add') }}
-					</h3>
-					<button class="dialog-close" :aria-label="t('close')" @click="$emit('close')">
-						&times;
-					</button>
+		<DialogFrame
+			v-if="visible"
+			ref="frame"
+			class="host-modal"
+			role="dialog"
+			aria-modal="true"
+			:title="t(editHost ? 'edit' : 'add')"
+			:close-label="t('close')"
+			:layer="10000"
+			:width="520"
+			@close="$emit('close')"
+			@backdrop="$emit('close')"
+			@keydown="onKeydown"
+		>
+			<!-- Host Preview (A4) -->
+			<template v-if="form.label.trim()" #icon>
+				<div
+					class="preview-badge"
+					:style="{ background: hostColor, color: readableForeground(hostColor) }"
+				>
+					<img
+						v-if="form.iconType === 'image' && form.iconValue"
+						:src="form.iconValue"
+						alt=""
+						class="preview-icon-img"
+					/>
+					<template v-else-if="form.iconType === 'emoji' && form.iconValue">
+						{{ form.iconValue }}
+					</template>
+					<template v-else>
+						{{ previewInitials }}
+					</template>
 				</div>
+			</template>
 
-				<!-- Host Preview (A4) -->
-				<div v-if="form.label.trim()" class="host-preview">
-					<div
-						class="preview-badge"
-						:style="{ background: hostColor, color: readableForeground(hostColor) }"
-					>
-						<img
-							v-if="form.iconType === 'image' && form.iconValue"
-							:src="form.iconValue"
-							class="preview-icon-img"
-						/>
-						<template v-else-if="form.iconType === 'emoji' && form.iconValue">
-							{{ form.iconValue }}
-						</template>
-						<template v-else>
-							{{ previewInitials }}
-						</template>
-					</div>
-					<span class="preview-label">{{ form.label }}</span>
-				</div>
-
-				<div class="dialog-body">
-					<!-- Source selector (only for add) -->
-					<div v-if="!editHost" class="field">
-						<label class="field-label">{{ t('source') }}</label>
-						<div class="source-tabs">
-							<button
-								:class="['source-tab', { active: source === 'manual' }]"
-								@click="source = 'manual'"
-							>
-								{{ t('manual') }}
-							</button>
-							<button
-								:class="[
-									'source-tab',
-									{ active: source === 'ssh-config' },
-								]"
-								@click="onSelectSshConfig"
-							>
-								{{ t('fromSsh') }}
-							</button>
-						</div>
-					</div>
-
-					<!-- SSH config dropdown (when source = ssh-config) -->
-					<div v-if="source === 'ssh-config'" class="field">
-						<label class="field-label">{{ t('sshHost') }}</label>
-						<div v-if="sshConfigHasInclude" class="warning-banner">
-							{{ t('sshInclude') }}
-						</div>
-						<select
-							v-if="!loadingSshConfig"
-							v-model="selectedSshConfigHost"
-							class="field-select"
-							@change="applySshConfigEntry(selectedSshConfigHost)"
+			<div class="host-form">
+				<!-- Source selector (only for add) -->
+				<div v-if="!editHost" class="field">
+					<div id="host-source-label">{{ t('source') }}</div>
+					<div class="source-tabs" role="group" aria-labelledby="host-source-label">
+						<AppButton
+							kind="quiet"
+							:class="['source-tab', { active: source === 'manual' }]"
+							:aria-pressed="source === 'manual'"
+							@click="source = 'manual'"
 						>
-							<option value="">{{ t('selectHost') }}</option>
+							{{ t('manual') }}
+						</AppButton>
+						<AppButton
+							kind="quiet"
+							:class="['source-tab', { active: source === 'ssh-config' }]"
+							:aria-pressed="source === 'ssh-config'"
+							@click="onSelectSshConfig"
+						>
+							{{ t('fromSsh') }}
+						</AppButton>
+					</div>
+				</div>
+
+				<!-- SSH config dropdown (when source = ssh-config) -->
+				<div v-if="source === 'ssh-config'" class="field">
+					<label for="host-ssh-config">{{ t('sshHost') }}</label>
+					<div v-if="sshConfigHasInclude" class="warning-banner text-warning">
+						{{ t('sshInclude') }}
+					</div>
+					<select
+						id="host-ssh-config"
+						v-if="!loadingSshConfig"
+						v-model="selectedSshConfigHost"
+						class="field-select app-field"
+						@change="applySshConfigEntry(selectedSshConfigHost)"
+					>
+						<option value="">{{ t('selectHost') }}</option>
+						<option
+							v-for="entry in serverHosts"
+							:key="entry.name"
+							:value="entry.name"
+						>
+							{{ entry.name }} ({{
+								entry.hostname ?? t('noHostname')
+							}})
+						</option>
+					</select>
+					<span v-else class="field-hint text-soft">
+						{{ t('loadingSsh') }}
+					</span>
+					<!-- Why the hub could not read it (#734); choosing this source again retries. -->
+					<span v-if="sshConfigError" class="field-error ssh-config-error text-error" role="alert">
+						{{ errorText(sshConfigError) }}
+					</span>
+					<AppButton
+						v-if="!loadingSshConfig"
+						class="batch-import-link"
+						@click="$emit('batch-import')"
+					>
+						{{ t('batchImport') }}
+					</AppButton>
+				</div>
+
+				<!-- Name -->
+				<div class="field">
+					<label for="host-name">{{ t('name') }}</label>
+					<input
+						id="host-name"
+						v-model="form.label"
+						type="text"
+						class="field-input app-field"
+						placeholder="prod-server"
+						:aria-invalid="labelError !== null"
+						maxlength="64"
+					/>
+					<span v-if="labelError" class="field-error text-error">
+						{{ errorText(labelError) }}
+					</span>
+				</div>
+
+				<!-- Group selector -->
+				<div class="field">
+					<label for="host-group">{{ t('group') }}</label>
+					<div class="field-row">
+						<select
+							id="host-group"
+							v-if="!showNewGroup"
+							v-model="form.hostGroup"
+							class="field-select app-field"
+						>
+							<option value="">{{ t('ungrouped') }}</option>
 							<option
-								v-for="entry in serverHosts"
-								:key="entry.name"
-								:value="entry.name"
+								v-for="g in groups"
+								:key="g.id"
+								:value="g.id"
 							>
-								{{ entry.name }} ({{
-									entry.hostname ?? t('noHostname')
-								}})
+								{{ g.name }}
 							</option>
 						</select>
-						<span v-else class="field-hint">
-							{{ t('loadingSsh') }}
-						</span>
-						<!-- Why the hub could not read it (#734); choosing this source again retries. -->
-						<span v-if="sshConfigError" class="field-error ssh-config-error" role="alert">
-							{{ errorText(sshConfigError) }}
-						</span>
+						<AppButton v-if="!showNewGroup" class="new-group" @click="showNewGroup = true">
+							{{ t('newGroup') }}
+						</AppButton>
+						<input
+							v-if="showNewGroup"
+							id="host-group"
+							v-model="newGroupName"
+							type="text"
+							class="field-input app-field"
+							:placeholder="t('groupName')"
+							maxlength="32"
+						/>
+						<AppButton v-if="showNewGroup" class="new-group-cancel" @click="showNewGroup = false">
+							{{ message(language.locale, dialogActions.cancel) }}
+						</AppButton>
+					</div>
+				</div>
+
+				<!-- Modal Tabs (B3). The local host has no connection to set up:
+				     it keeps its terminal settings and its identity (#656). -->
+				<div class="modal-tabs">
+					<div class="tab-headers" role="tablist">
 						<button
-							v-if="!loadingSshConfig"
-							class="btn-link batch-import-link"
-							@click="$emit('batch-import')"
+							v-if="form.type === 'ssh'"
+							id="tab-connection"
+							role="tab"
+							:aria-selected="activeTab === 'connection'"
+							:aria-controls="'panel-connection'"
+							:class="['tab-header', 'surface-row', { 'surface-row--selected': activeTab === 'connection' }]"
+							@click="activeTab = 'connection'"
 						>
-							{{ t('batchImport') }}
+							{{ t('connection') }}
+							<span v-if="connectionTabHasError" class="tab-error-dot" />
+						</button>
+						<button
+							id="tab-terminal"
+							role="tab"
+							:aria-selected="activeTab === 'terminal'"
+							:aria-controls="'panel-terminal'"
+							:class="['tab-header', 'surface-row', { 'surface-row--selected': activeTab === 'terminal' }]"
+							@click="activeTab = 'terminal'"
+						>
+							{{ t('terminal') }}
+						</button>
+						<button
+							id="tab-appearance"
+							role="tab"
+							:aria-selected="activeTab === 'appearance'"
+							:aria-controls="'panel-appearance'"
+							:class="['tab-header', 'surface-row', { 'surface-row--selected': activeTab === 'appearance' }]"
+							@click="activeTab = 'appearance'"
+						>
+							{{ t('appearance') }}
 						</button>
 					</div>
 
-					<!-- Name -->
-					<div class="field">
-						<label class="field-label">{{ t('name') }}</label>
-						<input
-							v-model="form.label"
-							type="text"
-							class="field-input"
-							placeholder="prod-server"
-							maxlength="64"
-						/>
-						<span v-if="labelError" class="field-error">
-							{{ errorText(labelError) }}
-						</span>
-					</div>
-
-					<!-- Group selector -->
-					<div class="field">
-						<label class="field-label">{{ t('group') }}</label>
-						<div class="group-selector">
-							<select
-								v-if="!showNewGroup"
-								v-model="form.hostGroup"
-								class="field-select"
-							>
-								<option value="">{{ t('ungrouped') }}</option>
-								<option
-									v-for="g in groups"
-									:key="g.id"
-									:value="g.id"
-								>
-									{{ g.name }}
-								</option>
-							</select>
-							<button
-								v-if="!showNewGroup"
-								class="btn-link"
-								@click="showNewGroup = true"
-							>
-								{{ t('newGroup') }}
-							</button>
+					<!-- Connection tab panel -->
+					<div
+						v-if="form.type === 'ssh'"
+						id="panel-connection"
+						v-show="activeTab === 'connection'"
+						role="tabpanel"
+						aria-labelledby="tab-connection"
+						:aria-hidden="activeTab !== 'connection'"
+						class="tab-panel"
+					>
+						<!-- Quick connect (A1) — only in manual mode -->
+						<div v-if="source === 'manual'" class="field">
+							<label for="host-quick-connect">{{ t('quickConnect') }}</label>
 							<input
-								v-if="showNewGroup"
-								v-model="newGroupName"
+								id="host-quick-connect"
+								v-model="quickConnect"
 								type="text"
-								class="field-input"
-								:placeholder="t('groupName')"
-								maxlength="32"
+								class="field-input app-field"
+								placeholder="user@hostname:port"
 							/>
-							<button
-								v-if="showNewGroup"
-								class="btn-link"
-								@click="showNewGroup = false"
-							>
-								{{ message(language.locale, dialogActions.cancel) }}
-							</button>
-						</div>
-					</div>
-
-					<!-- Modal Tabs (B3). The local host has no connection to set up:
-					     it keeps its terminal settings and its identity (#656). -->
-					<div class="modal-tabs">
-						<div class="tab-headers" role="tablist">
-							<button
-								v-if="form.type === 'ssh'"
-								id="tab-connection"
-								role="tab"
-								:aria-selected="activeTab === 'connection'"
-								:aria-controls="'panel-connection'"
-								:class="['tab-header', { active: activeTab === 'connection' }]"
-								@click="activeTab = 'connection'"
-							>
-								{{ t('connection') }}
-								<span v-if="connectionTabHasError" class="tab-error-dot" />
-							</button>
-							<button
-								id="tab-terminal"
-								role="tab"
-								:aria-selected="activeTab === 'terminal'"
-								:aria-controls="'panel-terminal'"
-								:class="['tab-header', { active: activeTab === 'terminal' }]"
-								@click="activeTab = 'terminal'"
-							>
-								{{ t('terminal') }}
-							</button>
-							<button
-								id="tab-appearance"
-								role="tab"
-								:aria-selected="activeTab === 'appearance'"
-								:aria-controls="'panel-appearance'"
-								:class="['tab-header', { active: activeTab === 'appearance' }]"
-								@click="activeTab = 'appearance'"
-							>
-								{{ t('appearance') }}
-							</button>
+							<span class="field-hint text-soft">{{ t('quickConnectHint') }}</span>
 						</div>
 
-						<!-- Connection tab panel -->
-						<div
-							v-if="form.type === 'ssh'"
-							id="panel-connection"
-							v-show="activeTab === 'connection'"
-							role="tabpanel"
-							aria-labelledby="tab-connection"
-							:aria-hidden="activeTab !== 'connection'"
-							class="tab-panel"
-						>
-							<!-- Quick connect (A1) — only in manual mode -->
-							<div v-if="source === 'manual'" class="field">
-								<label class="field-label">{{ t('quickConnect') }}</label>
+						<div class="form-row">
+							<div class="field flex-2">
+								<label for="host-address">{{ t('hostname') }}</label>
 								<input
-									v-model="quickConnect"
+									id="host-address"
+									v-model="form.sshHost"
 									type="text"
-									class="field-input"
-									placeholder="user@hostname:port"
+									class="field-input app-field"
+									placeholder="192.168.1.100"
+									:aria-invalid="!form.sshHost"
 								/>
-								<span class="field-hint">{{ t('quickConnectHint') }}</span>
+								<span v-if="!form.sshHost && connectionTabHasError" class="field-error text-error">{{ t('hostnameRequired') }}</span>
 							</div>
-
-							<div class="form-row">
-								<div class="field flex-2">
-									<label class="field-label">{{ t('hostname') }}</label>
-									<input
-										v-model="form.sshHost"
-										type="text"
-										class="field-input"
-										placeholder="192.168.1.100"
-									/>
-									<span v-if="!form.sshHost && connectionTabHasError" class="field-error">{{ t('hostnameRequired') }}</span>
-								</div>
-								<div class="field flex-1">
-									<label class="field-label">{{ t('port') }}</label>
-									<!-- Text, not a number field: its value is what was typed, where
-									     a number field gives "" for both empty and "1e" (#901). -->
-									<input
-										:value="portText"
-										type="text"
-										inputmode="numeric"
-										class="field-input"
-										placeholder="22"
-										:aria-invalid="portError !== null"
-										@input="onPortInput($event)"
-									/>
-									<span v-if="portError" class="field-error">{{ t('portInvalid') }}</span>
-								</div>
-							</div>
-
-							<div class="field">
-								<label class="field-label">{{ t('username') }}</label>
+							<div class="field flex-1">
+								<label for="host-port">{{ t('port') }}</label>
+								<!-- Text, not a number field: its value is what was typed, where
+								     a number field gives "" for both empty and "1e" (#901). -->
 								<input
-									v-model="form.sshUser"
-									type="text"
-									class="field-input"
-									placeholder="deploy"
-								/>
-							</div>
-
-							<div class="field">
-								<label class="field-label">{{ t('proxy') }}</label>
-								<input
-									v-model="form.sshProxy"
-									list="host-proxy-options"
-									class="field-input"
-									type="text"
-									:placeholder="t('proxyPlaceholder')"
-									spellcheck="false"
-									autocapitalize="off"
-								/>
-								<datalist id="host-proxy-options">
-									<option
-										v-for="candidate in proxyCandidates"
-										:key="candidate.id"
-										:value="candidate.id"
-									>{{ candidate.label }}</option>
-								</datalist>
-								<p class="field-hint auth-note">
-									{{ proxyHint }}
-								</p>
-							</div>
-
-							<div class="field">
-								<label class="field-label" for="host-connect-timeout">{{ t('timeout') }}</label>
-								<!-- Text, as the port: digits only, 20 to 120 (#1034). -->
-								<input
-									id="host-connect-timeout"
-									v-model="form.connectTimeout"
+									id="host-port"
+									:value="portText"
 									type="text"
 									inputmode="numeric"
-									class="field-input"
-									:placeholder="t('default')"
-									:aria-invalid="connectTimeoutError !== null"
+									class="field-input app-field"
+									placeholder="22"
+									:aria-invalid="portError !== null"
+									@input="onPortInput($event)"
 								/>
-								<span v-if="connectTimeoutError" class="field-error">{{ t('timeoutInvalid') }}</span>
-								<p class="field-hint auth-note">
-									{{ t('timeoutHint') }}
-								</p>
-							</div>
-
-							<div class="field">
-								<label class="field-label">{{ t('keepAgent') }}</label>
-								<select v-model="form.sshRemoteDaemon" class="field-select" :disabled="connectedThroughRemoteDaemon">
-									<option value="">{{ t('global') }}</option>
-									<option value="yes">{{ t('keepYes') }}</option>
-									<option value="no">{{ t('keepNo') }}</option>
-								</select>
-								<p class="field-hint auth-note">
-									{{ keepAgentHint }}
-								</p>
-								<p v-if="form.os !== 'windows'" class="field-hint auth-note">
-									<InlineMessage :value="hostModalMessages.enableLinger">
-										<template #command><code>loginctl enable-linger</code></template>
-									</InlineMessage>
-								</p>
-								<p v-if="connectedThroughRemoteDaemon" class="field-hint auth-note">
-									{{ t('stopAgent', { action: message(language.locale, hostContextMessages.stopDaemon) }) }}
-								</p>
-								<p v-if="otherOwnerChannels" class="field-hint auth-note">
-									{{ t(isSingular(language.locale, otherOwnerChannels) ? 'otherOwnersOne' : 'otherOwnersOther',
-										{ count: formatCount(language.formatLocale, otherOwnerChannels) }) }}
-								</p>
-								<p v-if="sftpUnavailable" class="field-hint auth-note">
-									{{ t('noSftp') }}
-								</p>
-								<p v-if="socketForwardingRefused" class="field-hint auth-note">
-									<InlineMessage :value="hostModalMessages.noForward">
-										<template #allow><code>AllowStreamLocalForwarding</code></template>
-										<template #disable><code>DisableForwarding</code></template>
-										<template #config><code>sshd_config</code></template>
-										<template #guide>
-											<a :href="EXTERNAL_LINKS.keepingTheAgentRunning" target="_blank" rel="noopener noreferrer">{{ t('sshGuide') }}</a>
-										</template>
-									</InlineMessage>
-								</p>
-								<p v-if="remoteDaemonUnavailable" class="field-hint auth-note">
-									{{ message(language.locale, hostRailMessages.daemonUnavailable, { reason: remoteDaemonUnavailable }) }}
-								</p>
-							</div>
-
-							<div class="field">
-								<label class="field-label">{{ t('auth') }}</label>
-								<select v-model="form.sshAuth" class="field-select">
-									<option value="key">{{ t('key') }}</option>
-									<option value="agent">{{ t('agent') }}</option>
-									<option value="password">
-										{{ t('password') }}
-									</option>
-								</select>
-								<p v-if="form.sshAuth === 'agent'" class="field-hint auth-note">{{ t('agentHint') }}</p>
-								<p v-if="form.sshAuth === 'password'" class="field-hint auth-note">{{ t('passwordHint') }}</p>
-							</div>
-
-							<div v-if="form.sshAuth === 'key'" class="field">
-								<label class="field-label">{{ t('keyPath') }}</label>
-								<div style="display: flex; gap: 6px;">
-									<input
-										v-model="form.sshKeyPath"
-										type="text"
-										class="field-input"
-										placeholder="~/.ssh/id_ed25519"
-										style="flex: 1;"
-									/>
-									<button class="browse-btn" type="button" @click="showKeyPicker = true">
-										{{ t('browse') }}
-									</button>
-								</div>
-								<SshKeyPicker
-									:show="showKeyPicker"
-									:model-value="form.sshKeyPath"
-									@update:model-value="form.sshKeyPath = $event"
-									@close="showKeyPicker = false"
-								/>
-							</div>
-
-							<!-- System (OS + Architecture) -->
-							<div class="form-row">
-								<div class="field flex-1">
-									<label class="field-label">{{ t('os') }}</label>
-									<select v-model="form.os" class="field-select">
-										<option :value="null">{{ t('autoDetect') }}</option>
-										<option value="linux">Linux</option>
-										<option value="darwin">macOS</option>
-										<option value="windows">Windows</option>
-									</select>
-								</div>
-								<div class="field flex-1">
-									<label class="field-label">{{ t('architecture') }}</label>
-									<select v-model="form.arch" class="field-select">
-										<option :value="null">{{ t('autoDetect') }}</option>
-										<option value="x64">x64 (AMD64)</option>
-										<option value="arm64">ARM64</option>
-									</select>
-								</div>
-							</div>
-
-						<!-- Test Connection -->
-							<div class="field field-test">
-								<button
-									class="btn btn-test"
-									:disabled="!form.sshHost || testing || portError !== null || connectTimeoutError !== null"
-									@click="testConnectionInline"
-								>
-									{{ t(testing ? 'testing' : 'test') }}
-								</button>
-								<span
-									v-if="testResult"
-									:class="
-										testResult.ok ? 'test-ok' : 'test-fail'
-									"
-								>
-									{{
-										testResult.ok
-											? t('connected')
-											: errorText(testResult.message, testResult.code)
-									}}
-								</span>
-								<span
-									v-if="testResult?.ok && testPlatform"
-									class="test-platform"
-									:class="{ 'test-platform-warning': testPlatform.warning }"
-								>
-									{{ testPlatform.text }}
-								</span>
+								<span v-if="portError" class="field-error text-error">{{ t('portInvalid') }}</span>
 							</div>
 						</div>
 
-						<!-- Terminal tab panel -->
-						<div
-							id="panel-terminal"
-							v-show="activeTab === 'terminal'"
-							role="tabpanel"
-							aria-labelledby="tab-terminal"
-							:aria-hidden="activeTab !== 'terminal'"
-							class="tab-panel"
-						>
-							<div class="field">
-								<label class="field-label" for="host-default-shell">{{ t('defaultShell') }}</label>
-								<select
-									id="host-default-shell"
-									v-model="defaultProfileId"
-									class="field-select"
-									:disabled="defaultShellChoices.length === 0"
-								>
-									<option value="">{{ automaticLabel }}</option>
-									<option
-										v-for="profile in defaultShellChoices"
-										:key="profile.id"
-										:value="profile.id"
-									>
-										{{ profile.name }}
-									</option>
-								</select>
-								<span v-if="hostProfilesError" class="field-error">{{ errorText(hostProfilesError) }}</span>
-								<p v-else class="field-hint auth-note">{{ defaultShellHint }}</p>
-							</div>
-							<div class="field">
-								<label class="field-label">{{ t('elevation') }}</label>
-								<select v-model="form.elevationMethod" class="field-select">
-									<option value="">{{ t('globalDefault') }}</option>
-									<option value="sudo">sudo</option>
-									<option value="doas">doas</option>
-									<option value="pkexec">pkexec</option>
-									<option value="gsudo">gsudo</option>
-									<option value="custom">{{ t('custom') }}</option>
-								</select>
-							</div>
-							<div v-if="form.elevationMethod === 'custom'" class="field">
-								<label class="field-label">{{ t('elevationCommand') }}</label>
+						<div class="field">
+							<label for="host-user">{{ t('username') }}</label>
+							<input
+								id="host-user"
+								v-model="form.sshUser"
+								type="text"
+								class="field-input app-field"
+								placeholder="deploy"
+							/>
+						</div>
+
+						<div class="field">
+							<label for="host-proxy">{{ t('proxy') }}</label>
+							<input
+								id="host-proxy"
+								v-model="form.sshProxy"
+								list="host-proxy-options"
+								class="field-input app-field"
+								type="text"
+								:placeholder="t('proxyPlaceholder')"
+								spellcheck="false"
+								autocapitalize="off"
+							/>
+							<datalist id="host-proxy-options">
+								<option
+									v-for="candidate in proxyCandidates"
+									:key="candidate.id"
+									:value="candidate.id"
+								>{{ candidate.label }}</option>
+							</datalist>
+							<p class="field-hint auth-note text-soft">
+								{{ proxyHint }}
+							</p>
+						</div>
+
+						<div class="field">
+							<label for="host-connect-timeout">{{ t('timeout') }}</label>
+							<!-- Text, as the port: digits only, 20 to 120 (#1034). -->
+							<input
+								id="host-connect-timeout"
+								v-model="form.connectTimeout"
+								type="text"
+								inputmode="numeric"
+								class="field-input app-field"
+								:placeholder="t('default')"
+								:aria-invalid="connectTimeoutError !== null"
+							/>
+							<span v-if="connectTimeoutError" class="field-error text-error">{{ t('timeoutInvalid') }}</span>
+							<p class="field-hint auth-note text-soft">
+								{{ t('timeoutHint') }}
+							</p>
+						</div>
+
+						<div class="field">
+							<label for="host-keep-agent">{{ t('keepAgent') }}</label>
+							<select id="host-keep-agent" v-model="form.sshRemoteDaemon" class="field-select app-field" :disabled="connectedThroughRemoteDaemon">
+								<option value="">{{ t('global') }}</option>
+								<option value="yes">{{ t('keepYes') }}</option>
+								<option value="no">{{ t('keepNo') }}</option>
+							</select>
+							<p class="field-hint auth-note text-soft">
+								{{ keepAgentHint }}
+							</p>
+							<p v-if="form.os !== 'windows'" class="field-hint auth-note text-soft">
+								<InlineMessage :value="hostModalMessages.enableLinger">
+									<template #command><code>loginctl enable-linger</code></template>
+								</InlineMessage>
+							</p>
+							<p v-if="connectedThroughRemoteDaemon" class="field-hint auth-note text-soft">
+								{{ t('stopAgent', { action: message(language.locale, hostContextMessages.stopDaemon) }) }}
+							</p>
+							<p v-if="otherOwnerChannels" class="field-hint auth-note text-soft">
+								{{ t(isSingular(language.locale, otherOwnerChannels) ? 'otherOwnersOne' : 'otherOwnersOther',
+									{ count: formatCount(language.formatLocale, otherOwnerChannels) }) }}
+							</p>
+							<p v-if="sftpUnavailable" class="field-hint auth-note text-soft">
+								{{ t('noSftp') }}
+							</p>
+							<p v-if="socketForwardingRefused" class="field-hint auth-note text-soft">
+								<InlineMessage :value="hostModalMessages.noForward">
+									<template #allow><code>AllowStreamLocalForwarding</code></template>
+									<template #disable><code>DisableForwarding</code></template>
+									<template #config><code>sshd_config</code></template>
+									<template #guide>
+										<a :href="EXTERNAL_LINKS.keepingTheAgentRunning" target="_blank" rel="noopener noreferrer">{{ t('sshGuide') }}</a>
+									</template>
+								</InlineMessage>
+							</p>
+							<p v-if="remoteDaemonUnavailable" class="field-hint auth-note text-soft">
+								{{ message(language.locale, hostRailMessages.daemonUnavailable, { reason: remoteDaemonUnavailable }) }}
+							</p>
+						</div>
+
+						<div class="field">
+							<label for="host-auth">{{ t('auth') }}</label>
+							<select id="host-auth" v-model="form.sshAuth" class="field-select app-field">
+								<option value="key">{{ t('key') }}</option>
+								<option value="agent">{{ t('agent') }}</option>
+								<option value="password">
+									{{ t('password') }}
+								</option>
+							</select>
+							<p v-if="form.sshAuth === 'agent'" class="field-hint auth-note text-soft">{{ t('agentHint') }}</p>
+							<p v-if="form.sshAuth === 'password'" class="field-hint auth-note text-soft">{{ t('passwordHint') }}</p>
+						</div>
+
+						<div v-if="form.sshAuth === 'key'" class="field">
+							<label for="host-key-path">{{ t('keyPath') }}</label>
+							<div class="field-row">
 								<input
-									v-model="form.customCommand"
+									id="host-key-path"
+									v-model="form.sshKeyPath"
 									type="text"
-									class="field-input"
-									:placeholder="t('commandExample')"
+									class="field-input app-field"
+									placeholder="~/.ssh/id_ed25519"
 								/>
+								<AppButton class="browse-btn" @click="showKeyPicker = true">
+									{{ t('browse') }}
+								</AppButton>
 							</div>
-							<!-- Whether to trust what a remote machine's agent imposes: the
-							     local host is not one. -->
-							<div v-if="form.type === 'ssh'" class="field">
-								<label class="field-label">{{ t('remoteHints') }}</label>
-								<select
-									v-model="form.trustRemoteHints"
-									class="field-select"
-								>
-									<option value="apply">{{ t('apply') }}</option>
-									<option value="ask">{{ t('ask') }}</option>
-									<option value="ignore">{{ t('ignore') }}</option>
+							<SshKeyPicker
+								:show="showKeyPicker"
+								:model-value="form.sshKeyPath"
+								@update:model-value="form.sshKeyPath = $event"
+								@close="showKeyPicker = false"
+							/>
+						</div>
+
+						<!-- System (OS + Architecture) -->
+						<div class="form-row">
+							<div class="field flex-1">
+								<label for="host-os">{{ t('os') }}</label>
+								<select id="host-os" v-model="form.os" class="field-select app-field">
+									<option :value="null">{{ t('autoDetect') }}</option>
+									<option value="linux">Linux</option>
+									<option value="darwin">macOS</option>
+									<option value="windows">Windows</option>
+								</select>
+							</div>
+							<div class="field flex-1">
+								<label for="host-arch">{{ t('architecture') }}</label>
+								<select id="host-arch" v-model="form.arch" class="field-select app-field">
+									<option :value="null">{{ t('autoDetect') }}</option>
+									<option value="x64">x64 (AMD64)</option>
+									<option value="arm64">ARM64</option>
 								</select>
 							</div>
 						</div>
 
-						<!-- Appearance tab panel -->
-						<div
-							id="panel-appearance"
-							v-show="activeTab === 'appearance'"
-							role="tabpanel"
-							aria-labelledby="tab-appearance"
-							:aria-hidden="activeTab !== 'appearance'"
-							class="tab-panel"
-						>
-							<!-- Host Identity -->
-							<div class="field-group">
-								<div class="field-group-label">{{ t('identity') }}</div>
-								<div v-if="form.iconType !== 'image'" class="field">
-									<label class="field-label">{{ t('color') }}</label>
-									<div class="identity-color-row">
-										<input
-											type="color"
-											class="identity-color-input"
-											:value="hostColor"
-											@input="form.color = ($event.target as HTMLInputElement).value"
-										/>
-										<button
-											v-if="form.color"
-											type="button"
-											class="btn btn-secondary btn-sm"
-											@click="form.color = ''"
-										>{{ t('reset') }}</button>
-									</div>
-								</div>
-								<div class="field">
-									<label class="field-label">{{ t('iconType') }}</label>
-									<div class="identity-icon-type-row">
-										<label class="radio-label">
-											<input type="radio" v-model="form.iconType" value="auto" />
-											{{ t('initials') }}
-										</label>
-										<label class="radio-label">
-											<input type="radio" v-model="form.iconType" value="emoji" />
-											{{ t('emoji') }}
-										</label>
-										<label class="radio-label">
-											<input type="radio" v-model="form.iconType" value="image" />
-											{{ t('image') }}
-										</label>
-									</div>
-								</div>
-								<div v-if="form.iconType !== 'auto'" class="field">
-								<label class="field-label" for="icon-value">
-									{{ t(form.iconType === 'emoji' ? 'emoji' : 'image') }}
-								</label>
-								<div
-									v-if="form.iconType === 'emoji'"
-									class="emoji-input-wrap"
-									@focusout="onEmojiWrapFocusOut"
-								>
-									<input
-										id="icon-value"
-										v-model="form.iconValue"
-										type="text"
-										class="field-input"
-										:placeholder="t('emojiExample')"
-										@blur="onEmojiBlur()"
-										@focus="showEmojiPicker = true"
-									/>
-									<button
-										type="button"
-										class="emoji-toggle"
-										:aria-expanded="showEmojiPicker"
-										:aria-label="t('emojiPicker')"
-										@click="showEmojiPicker = !showEmojiPicker"
-									>
-										&#x1F600;
-									</button>
-									<EmojiPicker
-										v-if="showEmojiPicker"
-										ref="emojiPickerRef"
-										:model-value="form.iconValue"
-										@update:model-value="form.iconValue = $event"
-										@close="showEmojiPicker = false"
-									/>
-								</div>
-								<div v-else class="identity-color-row">
-									<input
-										id="icon-value"
-										ref="iconFileInput"
-										type="file"
-										accept="image/png,image/jpeg,image/gif,image/webp"
-										class="icon-file-input"
-										@change="onIconFilePicked"
-									/>
-									<button type="button" class="btn btn-secondary btn-sm" @click="iconFileInput?.click()">
-										{{ t('chooseImage') }}
-									</button>
-									<button
-										v-if="form.iconValue"
-										type="button"
-										class="btn btn-secondary btn-sm"
-										@click="form.iconValue = ''"
-									>{{ t('remove') }}</button>
-								</div>
-								<span v-if="form.iconType === 'emoji'" class="field-hint">{{ t('emojiHint') }}</span>
-								<span
-									v-if="form.iconType === 'image' && form.iconValue && !isDisplayableIconImage(form.iconValue)"
-									class="field-error"
-								>{{ t('iconWebAddress') }}</span>
-								<span v-if="form.iconType === 'image' && iconError !== null" class="field-error">{{ t('imageFailed', { detail: iconError }) }}</span>
-							</div>
-							</div>
-							<VisualProfileSettings v-model="visualProfile" :host-color="hostColor" />
+					<!-- Test Connection -->
+						<div class="field field-test">
+							<AppButton
+								class="btn-test"
+								:disabled="!form.sshHost || testing || portError !== null || connectTimeoutError !== null"
+								@click="testConnectionInline"
+							>
+								{{ t(testing ? 'testing' : 'test') }}
+							</AppButton>
+							<span
+								v-if="testResult"
+								:class="
+									testResult.ok ? 'test-ok text-success' : 'test-fail text-error'
+								"
+							>
+								{{
+									testResult.ok
+										? t('connected')
+										: errorText(testResult.message, testResult.code)
+								}}
+							</span>
+							<span
+								v-if="testResult?.ok && testPlatform"
+								class="test-platform"
+								:class="testPlatform.warning ? 'text-warning' : 'text-soft'"
+							>
+								{{ testPlatform.text }}
+							</span>
 						</div>
 					</div>
-				</div>
 
-				<div class="dialog-actions dialog-button-row">
-					<span v-if="saveError" class="save-error" role="alert">{{ errorText(saveError) }}</span>
-					<button class="btn btn-secondary" @click="$emit('close')">
-						{{ message(language.locale, dialogActions.cancel) }}
-					</button>
-					<button
-						class="btn btn-primary"
-						:disabled="!canSave || saving"
-						@click="onSave"
+					<!-- Terminal tab panel -->
+					<div
+						id="panel-terminal"
+						v-show="activeTab === 'terminal'"
+						role="tabpanel"
+						aria-labelledby="tab-terminal"
+						:aria-hidden="activeTab !== 'terminal'"
+						class="tab-panel"
 					>
-						{{ t(saving ? 'saving' : editHost ? 'save' : 'add') }}
-					</button>
+						<div class="field">
+							<label for="host-default-shell">{{ t('defaultShell') }}</label>
+							<select
+								id="host-default-shell"
+								v-model="defaultProfileId"
+								class="field-select app-field"
+								:disabled="defaultShellChoices.length === 0"
+							>
+								<option value="">{{ automaticLabel }}</option>
+								<option
+									v-for="profile in defaultShellChoices"
+									:key="profile.id"
+									:value="profile.id"
+								>
+									{{ profile.name }}
+								</option>
+							</select>
+							<span v-if="hostProfilesError" class="field-error text-error">{{ errorText(hostProfilesError) }}</span>
+							<p v-else class="field-hint auth-note text-soft">{{ defaultShellHint }}</p>
+						</div>
+						<div class="field">
+							<label for="host-elevation">{{ t('elevation') }}</label>
+							<select id="host-elevation" v-model="form.elevationMethod" class="field-select app-field">
+								<option value="">{{ t('globalDefault') }}</option>
+								<option value="sudo">sudo</option>
+								<option value="doas">doas</option>
+								<option value="pkexec">pkexec</option>
+								<option value="gsudo">gsudo</option>
+								<option value="custom">{{ t('custom') }}</option>
+							</select>
+						</div>
+						<div v-if="form.elevationMethod === 'custom'" class="field">
+							<label for="host-elevation-command">{{ t('elevationCommand') }}</label>
+							<input
+								id="host-elevation-command"
+								v-model="form.customCommand"
+								type="text"
+								class="field-input app-field"
+								:placeholder="t('commandExample')"
+							/>
+						</div>
+						<!-- Whether to trust what a remote machine's agent imposes: the
+						     local host is not one. -->
+						<div v-if="form.type === 'ssh'" class="field">
+							<label for="host-remote-hints">{{ t('remoteHints') }}</label>
+							<select
+								id="host-remote-hints"
+								v-model="form.trustRemoteHints"
+								class="field-select app-field"
+							>
+								<option value="apply">{{ t('apply') }}</option>
+								<option value="ask">{{ t('ask') }}</option>
+								<option value="ignore">{{ t('ignore') }}</option>
+							</select>
+						</div>
+					</div>
+
+					<!-- Appearance tab panel -->
+					<div
+						id="panel-appearance"
+						v-show="activeTab === 'appearance'"
+						role="tabpanel"
+						aria-labelledby="tab-appearance"
+						:aria-hidden="activeTab !== 'appearance'"
+						class="tab-panel"
+					>
+						<!-- Host Identity -->
+						<div class="field-group">
+							<h3>{{ t('identity') }}</h3>
+							<div v-if="form.iconType !== 'image'" class="field">
+								<label for="host-color">{{ t('color') }}</label>
+								<div class="field-row">
+									<input
+										id="host-color"
+										type="color"
+										class="app-field"
+										:value="hostColor"
+										@input="form.color = ($event.target as HTMLInputElement).value"
+									/>
+									<AppButton
+										v-if="form.color"
+										@click="form.color = ''"
+									>{{ t('reset') }}</AppButton>
+								</div>
+							</div>
+							<div class="field">
+								<div id="host-icon-type">{{ t('iconType') }}</div>
+								<div class="app-segments" role="radiogroup" aria-labelledby="host-icon-type">
+									<label>
+										<input type="radio" v-model="form.iconType" value="auto" />
+										{{ t('initials') }}
+									</label>
+									<label>
+										<input type="radio" v-model="form.iconType" value="emoji" />
+										{{ t('emoji') }}
+									</label>
+									<label>
+										<input type="radio" v-model="form.iconType" value="image" />
+										{{ t('image') }}
+									</label>
+								</div>
+							</div>
+							<div v-if="form.iconType !== 'auto'" class="field">
+							<label for="icon-value">
+								{{ t(form.iconType === 'emoji' ? 'emoji' : 'image') }}
+							</label>
+							<div
+								v-if="form.iconType === 'emoji'"
+								class="emoji-input-wrap"
+								@focusout="onEmojiWrapFocusOut"
+							>
+								<input
+									id="icon-value"
+									v-model="form.iconValue"
+									type="text"
+									class="field-input app-field"
+									:placeholder="t('emojiExample')"
+									@blur="onEmojiBlur()"
+									@focus="showEmojiPicker = true"
+								/>
+								<AppButton
+									icon
+									class="emoji-toggle"
+									:aria-expanded="showEmojiPicker"
+									:label="t('emojiPicker')"
+									@click="showEmojiPicker = !showEmojiPicker"
+								>
+									&#x1F600;
+								</AppButton>
+								<EmojiPicker
+									v-if="showEmojiPicker"
+									ref="emojiPickerRef"
+									:model-value="form.iconValue"
+									@update:model-value="form.iconValue = $event"
+									@close="showEmojiPicker = false"
+								/>
+							</div>
+							<div v-else class="field-row">
+								<input
+									id="icon-value"
+									ref="iconFileInput"
+									type="file"
+									accept="image/png,image/jpeg,image/gif,image/webp"
+									class="icon-file-input"
+									@change="onIconFilePicked"
+								/>
+								<AppButton @click="iconFileInput?.click()">
+									{{ t('chooseImage') }}
+								</AppButton>
+								<AppButton
+									v-if="form.iconValue"
+									@click="form.iconValue = ''"
+								>{{ t('remove') }}</AppButton>
+							</div>
+							<span v-if="form.iconType === 'emoji'" class="field-hint text-soft">{{ t('emojiHint') }}</span>
+							<span
+								v-if="form.iconType === 'image' && form.iconValue && !isDisplayableIconImage(form.iconValue)"
+								class="field-error text-error"
+							>{{ t('iconWebAddress') }}</span>
+							<span v-if="form.iconType === 'image' && iconError !== null" class="field-error text-error">{{ t('imageFailed', { detail: iconError }) }}</span>
+						</div>
+						</div>
+						<VisualProfileSettings
+							v-model="visualProfile"
+							:host-color="hostColor"
+							:host="hostToSave"
+							:group-name="groupToSave"
+						/>
+					</div>
 				</div>
 			</div>
-		</div>
+
+			<template #buttons>
+				<span v-if="saveError" class="save-error text-error" role="alert">{{ errorText(saveError) }}</span>
+				<AppButton size="large" class="btn-cancel" @click="$emit('close')">
+					{{ message(language.locale, dialogActions.cancel) }}
+				</AppButton>
+				<AppButton
+					size="large"
+					kind="main"
+					class="btn-primary"
+					:disabled="!canSave || saving"
+					@click="onSave"
+				>
+					{{ t(saving ? 'saving' : editHost ? 'save' : 'add') }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -640,6 +645,8 @@ import { EXTERNAL_LINKS } from "../utils/external-links.js";
 import { resolveEmojiShortcode } from "../utils/emoji-shortcodes.js";
 import { iconImageFromFile, isDisplayableIconImage } from "../utils/host-icon.js";
 import { runtimeErrorText } from "../utils/runtime-error.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 import VisualProfileSettings from "./VisualProfileSettings.vue";
 import EmojiPicker from "./EmojiPicker.vue";
 import InlineMessage from "./InlineMessage.vue";
@@ -656,13 +663,27 @@ const emit = defineEmits<{
 	"batch-import": [];
 }>();
 
-const dialogEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
 const { onKeydown } = useModalFocus({
 	raiseOnOpen: true,
 	open: () => props.visible,
-	root: dialogEl,
+	root: computed(() => frame.value?.card ?? null),
 	close: () => emit("close"),
 });
+
+/** What a host has before it is added. */
+const NEW_HOST: Host = {
+	id: "",
+	type: "ssh",
+	label: "",
+	iconType: "auto",
+	trustRemoteHints: "apply",
+	sortOrder: 0,
+	os: null,
+	arch: null,
+	createdAt: "",
+	updatedAt: "",
+};
 
 const hostsStore = useHostsStore();
 const language = useDisplayLanguageStore();
@@ -847,6 +868,28 @@ const hostColor = computed(() =>
 	getHostColor({ color: form.value.color, label: form.value.label }),
 );
 
+/**
+ * The host as a save of the form now would leave it, for the preview of its banner: an empty
+ * address is none, which the banner says as "localhost".
+ */
+const hostToSave = computed<Host>(() => {
+	const { sshHost, ...stored } = props.editHost ?? NEW_HOST;
+	return {
+		...stored,
+		label: form.value.label.trim(),
+		color: hostColor.value,
+		sshUser: form.value.sshUser,
+		...(form.value.sshHost !== "" && { sshHost: form.value.sshHost }),
+	};
+});
+
+/** The name of the group that save would put it in: the one being typed, else the one chosen. */
+const groupToSave = computed(() => {
+	const typed = showNewGroup.value ? newGroupName.value.trim() : "";
+	if (typed !== "") return typed;
+	return groups.value.find((group) => group.id === form.value.hostGroup)?.name ?? null;
+});
+
 // Visual profile state — initialized from editHost.profileJson
 const visualProfile = ref<VisualProfile>((() => {
 	if (props.editHost?.profileJson) {
@@ -980,426 +1023,160 @@ function profileChange(): { profile_json?: string } {
 </script>
 
 <style scoped>
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
+.host-form {
+	display: grid;
+	gap: 14px;
 }
 
-.dialog-content.host-modal {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 0;
-	min-width: 420px;
-	max-width: 520px;
-	width: 100%;
-	box-shadow: var(--nt-shadow);
-	max-height: 85vh;
-	display: flex;
-	flex-direction: column;
-}
-
-.dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px 0;
-}
-
-.dialog-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.dialog-close {
-	background: none;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 18px;
-	cursor: pointer;
-	padding: 0 4px;
-	line-height: 1;
-}
-
-.dialog-close:hover {
-	color: var(--nt-fg);
-}
-
-.dialog-body {
-	padding: 16px 20px;
-	overflow-y: auto;
-	flex: 1;
-}
-
-.dialog-actions {
-	padding: 12px 20px 16px;
-	border-top: 1px solid var(--nt-border);
-}
-
-/* Why the hub refused the save (#703), beside the buttons that retry it. */
-.save-error {
-	flex: 1;
-	min-width: 0;
-	font-size: 12px;
-	color: var(--nt-red, #e06c75);
-	overflow-wrap: anywhere;
+.tab-panel,
+.field-group {
+	display: grid;
+	gap: 14px;
 }
 
 .field {
-	margin-bottom: 12px;
-}
-
-.field-label {
-	display: block;
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	margin-bottom: 4px;
-}
-
-.field-input,
-.field-select {
-	width: 100%;
-	padding: 6px 8px;
+	display: grid;
+	align-content: start;
+	justify-items: start;
+	gap: 5px;
+	min-width: 0;
 	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-tab-bar);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	outline: none;
-	transition: border-color 0.15s;
 }
 
-.field-input:focus,
-.field-select:focus {
-	border-color: var(--nt-accent);
+.field > :is(input:not([type="color"]), select) {
+	width: 100%;
 }
 
-.field-error {
-	display: block;
-	font-size: 11px;
-	color: var(--nt-red, #e06c75);
-	margin-top: 3px;
+.auth-note {
+	margin: 0;
 }
 
-.field-hint {
-	font-size: 11px;
-	color: var(--nt-text-secondary);
+/* Why the hub refused the save (#703), above the buttons that retry it. */
+.save-error {
+	flex: 1 0 100%;
+	max-height: 9em;
+	overflow: auto;
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.form-row,
+.field-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 14px 12px;
+	width: 100%;
+}
+
+.field-row {
+	gap: 8px;
+}
+
+.flex-1 {
+	flex: 1 1 7em;
+}
+
+.flex-2 {
+	flex: 2 1 14em;
+}
+
+.field-row > :is(input:not([type="color"]), select) {
+	flex: 1 1 10em;
+}
+
+.source-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+/* A label longer than its place goes to a second line. */
+.field .batch-import-link {
+	height: auto;
+	min-height: 30px;
+	max-width: 100%;
+	padding-block: 5px;
+	line-height: 1.3;
+	white-space: normal;
 }
 
 .icon-file-input {
 	display: none;
 }
 
-.auth-note {
-	margin-top: 4px;
-	margin-bottom: 0;
-	font-style: italic;
-}
-
 .field-test {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px 10px;
+	gap: 6px 10px;
 }
 
 .test-platform {
 	flex-basis: 100%;
-	font-size: 12px;
-	color: var(--nt-fg-muted);
-}
-
-.test-platform-warning {
-	color: var(--nt-yellow, #e5c07b);
-}
-
-.form-row {
-	display: flex;
-	gap: 12px;
-}
-
-.flex-1 {
-	flex: 1;
-}
-
-.flex-2 {
-	flex: 2;
-}
-
-.source-tabs {
-	display: flex;
-	gap: 0;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	overflow: hidden;
-}
-
-.source-tab {
-	flex: 1;
-	padding: 5px 10px;
-	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-tab-bar);
-	color: var(--nt-text-secondary);
-	border: none;
-	cursor: pointer;
-	transition:
-		background 0.12s,
-		color 0.12s;
-}
-
-.source-tab + .source-tab {
-	border-left: 1px solid var(--nt-border);
-}
-
-.source-tab.active {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.group-selector {
-	display: flex;
-	gap: 8px;
-	align-items: center;
-}
-
-.group-selector .field-select,
-.group-selector .field-input {
-	flex: 1;
-}
-
-.btn-link {
-	background: none;
-	border: none;
-	color: var(--nt-accent);
-	font-size: 12px;
-	font-family: inherit;
-	cursor: pointer;
-	padding: 0;
-	white-space: nowrap;
-}
-
-.btn-link:hover {
-	text-decoration: underline;
-}
-
-.batch-import-link {
-	display: block;
-	margin-top: 6px;
-	font-size: 11px;
-}
-
-:is(.btn-sm, .btn-test) {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	border: none;
-	border-radius: 4px;
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-	cursor: pointer;
-	transition: box-shadow 0.12s;
-}
-
-:is(.btn-sm, .btn-test):hover {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
-
-:is(.btn-sm, .btn-test):disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.browse-btn {
-	padding: 6px 10px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	background: var(--nt-tab-hover);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	cursor: pointer;
-	white-space: nowrap;
-	flex-shrink: 0;
-	transition: background 0.12s;
-}
-
-.browse-btn:hover {
-	background: rgba(var(--nt-fg-rgb), 0.12);
-}
-
-.warning-banner {
-	padding: 6px 10px;
-	font-size: 11px;
-	color: var(--nt-yellow, #e5c07b);
-	background: rgba(229, 192, 123, 0.1);
-	border: 1px solid var(--nt-yellow, #e5c07b);
-	border-radius: 4px;
-	margin-bottom: 8px;
-}
-
-.test-ok {
-	font-size: 12px;
-	color: var(--nt-green, #98c379);
-}
-
-.test-fail {
-	font-size: 12px;
-	color: var(--nt-red, #e06c75);
-}
-
-.modal-tabs {
-	margin-top: 8px;
-	border-top: 1px solid var(--nt-border);
-	padding-top: 8px;
 }
 
 .tab-headers {
 	display: flex;
-	gap: 0;
-	border-bottom: 1px solid var(--nt-border);
-	margin-bottom: 12px;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-bottom: 14px;
+	padding-bottom: 8px;
+	border-bottom: 1px solid var(--s-line);
 }
 
 .tab-header {
-	position: relative;
-	flex: 1;
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 500;
-	background: none;
+	height: 30px;
+	padding: 0 12px;
 	border: none;
-	border-bottom: 2px solid transparent;
-	color: var(--nt-text-secondary);
+	border-radius: 8px;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
 	cursor: pointer;
-	transition: color 0.12s, border-color 0.12s;
 }
 
-.tab-header:hover {
-	color: var(--nt-fg);
-}
-
-.tab-header.active {
-	color: var(--nt-accent);
-	border-bottom-color: var(--nt-accent);
+.tab-header.surface-row--selected {
+	box-shadow: inset 0 -2px 0 0 var(--s-mark);
 }
 
 .tab-error-dot {
 	display: inline-block;
 	width: 6px;
 	height: 6px;
-	background: var(--nt-red, #e06c75);
-	border-radius: 50%;
 	margin-left: 4px;
+	border-radius: 50%;
+	background: var(--s-danger);
 	vertical-align: middle;
 }
 
-.tab-panel {
-	min-height: 120px;
-}
-
 .field-group {
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	padding: 12px 14px;
 	margin-bottom: 14px;
 }
 
-.field-group-label {
-	font-size: 11px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.05em;
-	color: var(--nt-text-secondary);
-	margin-bottom: 10px;
-}
-
-.identity-color-row {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-}
-
-.identity-color-input {
-	width: 40px;
-	height: 30px;
-	padding: 2px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	cursor: pointer;
-}
-
-.identity-icon-type-row {
-	display: flex;
-	gap: 16px;
-	flex-wrap: wrap;
-}
-
-.radio-label {
-	display: flex;
-	align-items: center;
-	gap: 6px;
+.field-group h3 {
+	margin: 0;
 	font-size: 13px;
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.btn-sm {
-	padding: 3px 10px;
-	font-size: 12px;
-}
-
-.host-preview {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	padding: 10px 20px;
-	border-bottom: 1px solid var(--nt-border);
+	font-weight: 600;
 }
 
 .preview-badge {
 	width: 32px;
 	height: 32px;
-	border-radius: 6px;
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
+	margin-top: -4px;
+	flex-shrink: 0;
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	border-radius: 9px;
 	font-size: 12px;
 	font-weight: 600;
-	flex-shrink: 0;
 }
 
 .preview-icon-img {
 	width: 100%;
 	height: 100%;
-	border-radius: 6px;
+	border-radius: 9px;
 	object-fit: cover;
-}
-
-.preview-label {
-	font-size: 13px;
-	font-weight: 500;
-	color: var(--nt-fg);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .emoji-input-wrap {
@@ -1407,6 +1184,7 @@ function profileChange(): { profile_json?: string } {
 	display: flex;
 	align-items: center;
 	gap: 6px;
+	width: 100%;
 }
 
 .emoji-input-wrap .field-input {
@@ -1414,22 +1192,6 @@ function profileChange(): { profile_json?: string } {
 }
 
 .emoji-toggle {
-	flex-shrink: 0;
-	width: 32px;
-	height: 32px;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	background: var(--nt-bg-raised, #2a2a2a);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	cursor: pointer;
 	font-size: 1rem;
-	padding: 0;
-	transition: background 0.1s;
-}
-
-.emoji-toggle:hover {
-	background: var(--nt-hover, rgba(255, 255, 255, 0.1));
 }
 </style>

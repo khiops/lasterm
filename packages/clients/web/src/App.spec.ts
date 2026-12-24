@@ -464,9 +464,7 @@ describe("an empty pane's host, and a new tab", () => {
 
 		await click("Add a host", document.querySelector(".vacant-pane") ?? document);
 
-		expect(document.querySelector(".host-modal .dialog-title")?.textContent?.trim()).toBe(
-			"Add Host",
-		);
+		expect(document.querySelector(".host-modal h2")?.textContent?.trim()).toBe("Add Host");
 	});
 
 	// With the bar showing one host's tabs, the tab in front taking a terminal on another host,
@@ -1516,7 +1514,7 @@ describe("the window's shortcuts", () => {
 		]);
 		expect(test?.matches(":disabled")).toBe(true);
 		expect(host.contains(document.activeElement)).toBe(true);
-		expect(document.activeElement).toBe(host.querySelector(".dialog-close"));
+		expect(document.activeElement).toBe(host.querySelector(".dialog-frame__close"));
 		await press("Escape");
 		expect(host.isConnected).toBe(false);
 		expect(document.activeElement).toBe(add);
@@ -4060,7 +4058,7 @@ it("keeps SSH Ports behind a password prompt when the menu action arrives late",
 
 	await click("SSH Ports…");
 	expect(dialogs()).toContain("SSH Ports · bravo");
-	expect(document.querySelector<HTMLElement>(".ports-overlay")?.inert).toBe(true);
+	expect(document.querySelector(".ports-dialog")?.parentElement?.inert).toBe(true);
 	expect(document.activeElement).toBe(password);
 	await press("Tab", {}, document.body);
 	expect(document.activeElement).toBe(password);

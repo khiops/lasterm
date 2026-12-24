@@ -13,7 +13,7 @@
  * The border colour's "Use host color" box is read on the component, mounted (#663).
  */
 
-import type { BorderStyle, VisualPreset, VisualProfile } from "@lasterm/shared";
+import type { BorderStyle, Host, VisualPreset, VisualProfile } from "@lasterm/shared";
 import { createPinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
@@ -393,6 +393,20 @@ describe("DEFAULT_VISUAL_PROFILE — initial state", () => {
 describe("border colour: Use host color (#663)", () => {
 	const HOST_COLOR = "#3fa9f5";
 
+	const HOST: Host = {
+		id: "web",
+		type: "ssh",
+		label: "Web-01",
+		iconType: "auto",
+		color: HOST_COLOR,
+		trustRemoteHints: "apply",
+		sortOrder: 0,
+		os: null,
+		arch: null,
+		createdAt: "",
+		updatedAt: "",
+	};
+
 	let app: App | null = null;
 	let root: HTMLElement | null = null;
 
@@ -417,6 +431,8 @@ describe("border colour: Use host color (#663)", () => {
 				h(VisualProfileSettings, {
 					modelValue: model.value,
 					hostColor: HOST_COLOR,
+					host: HOST,
+					groupName: "Production",
 					"onUpdate:modelValue": (value: VisualProfile) => {
 						emitted.push(value);
 						model.value = value;
@@ -513,6 +529,41 @@ describe("border colour: Use host color (#663)", () => {
 		input.value = "#00ff88";
 		input.dispatchEvent(new Event("input"));
 		expect(emitted.at(-1)?.border.color).toBe("#00ff88");
+	});
+
+	// The preview is a small pane: it wears the profile as a pane does (#1378).
+	it("previews the banner, the border and the tint chosen, and follows each change", async () => {
+		const { model } = mountSettings({ style: "none", color: "" });
+		const preview = () => root?.querySelector<HTMLElement>(".tint-preview");
+		const banner = () => preview()?.querySelector<HTMLElement>(".environment-banner") ?? null;
+		const tint = () => preview()?.querySelector<HTMLElement>(".tint-preview__tint") ?? null;
+		expect([banner(), tint(), preview()?.style.borderLeft]).toEqual([null, null, ""]);
+
+		model.value = {
+			...model.value,
+			banner: { enabled: true, text: "Prod – {host}", bgColor: "#112233", textColor: "#ddeeff" },
+			border: { style: "strong", color: "" },
+			tint: { enabled: true, color: "#102030", opacity: 10 },
+		};
+		await nextTick();
+		expect(banner()?.textContent?.trim()).toBe("Prod – Web-01");
+		expect(banner()?.style.backgroundColor).toBe("#112233");
+		expect(banner()?.style.color).toBe("#ddeeff");
+		expect(preview()?.style.borderRight).toBe(`3px solid ${HOST_COLOR}`);
+		expect(tint()?.style.backgroundColor).toBe("rgba(16, 32, 48, 0.1)");
+
+		model.value = {
+			...model.value,
+			banner: { ...model.value.banner, bgColor: "#445566", textColor: "#000000" },
+			border: { style: "subtle", color: "#abcdef" },
+			tint: { ...model.value.tint, color: "#ff0000", opacity: 5 },
+		};
+		await nextTick();
+		expect(banner()?.style.backgroundColor).toBe("#445566");
+		expect(banner()?.style.color).toBe("#000000");
+		expect(preview()?.style.borderLeft).toBe("2px solid #abcdef");
+		expect(preview()?.style.borderRight).toBe("");
+		expect(tint()?.style.backgroundColor).toBe("rgba(255, 0, 0, 0.05)");
 	});
 
 	it("offers no colour while the border is off", () => {

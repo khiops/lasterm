@@ -63,7 +63,7 @@ async function importBody(keepRemoteDaemon: boolean): Promise<Array<Record<strin
 		daemonOption.dispatchEvent(new Event("change"));
 		await nextTick();
 	}
-	const submit = document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-primary");
+	const submit = document.body.querySelector<HTMLButtonElement>(".batch-import-modal .btn-primary");
 	if (!submit) throw new Error("no import button");
 	submit.click();
 	await settle();
@@ -106,7 +106,9 @@ describe("BatchImportModal remote daemon choice", () => {
 			);
 		await mountModal();
 		await settle();
-		const submit = document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-primary")!;
+		const submit = document.body.querySelector<HTMLButtonElement>(
+			".batch-import-modal .btn-primary",
+		)!;
 		expect(submit.textContent?.trim()).toBe("Import 1 host");
 		submit.click();
 		await settle();
@@ -129,4 +131,20 @@ describe("BatchImportModal remote daemon choice", () => {
 			await language.choose("system");
 		}
 	});
+});
+
+it("ends with Cancel, then Import as its one main button", async () => {
+	vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(sshConfigResponse());
+	await mountModal();
+	await settle();
+	expect(
+		[...document.body.querySelectorAll(".dialog-frame__buttons button")].map((button) => [
+			button.textContent?.trim(),
+			/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
+		]),
+	).toEqual([
+		["Cancel", "ordinary"],
+		["Import 1 host", "main"],
+	]);
+	expect(document.body.querySelectorAll(".batch-import-modal .app-button--main")).toHaveLength(1);
 });

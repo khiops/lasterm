@@ -1,0 +1,425 @@
+/**
+ * The hosts' forms in a real browser (#1378): every text reads in every theme and state, and in a
+ * small window, with long content in every language, the title and the buttons stay in view.
+ */
+import { DISPLAY_LANGUAGES, type Host } from "@lasterm/shared";
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { type App, type Component, createApp, h, nextTick, ref } from "vue";
+import "../styles/base.css";
+
+vi.mock("../services/ws-client.js", () =>
+	import("../App.doubles.fixture.js").then((m) => m.wsClientModule),
+);
+
+import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
+import { useHostsStore } from "../stores/hosts.js";
+import { TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
+import BatchImportModal from "./BatchImportModal.vue";
+import ConfigureCommandDialog from "./ConfigureCommandDialog.vue";
+import {
+	drawnGround,
+	EVERY_THEME,
+	inEachState,
+	textContrast,
+	textsIn,
+	withoutTransitions,
+} from "./calm-look.fixture.js";
+import HostModal from "./HostModal.vue";
+import SshKeyPicker from "./SshKeyPicker.vue";
+import SshPortsDialog from "./SshPortsDialog.vue";
+
+const LONG_NAME = "a-server-with-a-rather-long-name.in-a-subdomain.of-some-company.example";
+const REFUSED = `${LONG_NAME} was refused by the hub`;
+const STAMP = "2026-12-24T00:00:00.000Z";
+
+const HOST: Host = {
+	id: "web",
+	type: "ssh",
+	label: "Web-01",
+	iconType: "auto",
+	color: "#3fa9f5",
+	trustRemoteHints: "ask",
+	sortOrder: 0,
+	sshHost: "10.0.0.8",
+	sshAuth: "key",
+	sshKeyPath: "~/.ssh/id_ed25519",
+	os: null,
+	arch: null,
+	createdAt: STAMP,
+	updatedAt: STAMP,
+	profileJson: JSON.stringify({
+		visualProfile: {
+			preset: "custom",
+			banner: { enabled: true, text: "Prod – {host}", bgColor: "#7a1f1f", textColor: "#ffffff" },
+			border: { style: "strong", color: "#ff0000" },
+			tint: { enabled: true, color: "#ff0000", opacity: 5 },
+		},
+	}),
+};
+
+const STATUSES = [
+	"disabled",
+	"waiting",
+	"reconnect_required",
+	"starting",
+	"listening",
+	"port_in_use",
+	"listen_failed",
+];
+
+/** What the hub answers: enough of everything for each list to be longer than a small window. */
+function answer(path: string, method: string): Response {
+	const refusal = () =>
+		Response.json({ error: { code: "REFUSED", message: REFUSED } }, { status: 409 });
+	if (path === "/api/ssh-config")
+		return Response.json({
+			has_include: true,
+			entries: Array.from({ length: 20 }, (_, i) => ({
+				name: i === 0 ? "app" : `${i}-${LONG_NAME}`,
+				hostname: "10.0.0.8",
+				port: 22 + i,
+				user: null,
+				identity_file: null,
+				proxy_jump: i === 1 ? "app" : null,
+				is_git_host: i === 2,
+			})),
+		});
+	if (path === "/api/ssh-keys")
+		return Response.json({
+			path: "",
+			entries: [
+				{ name: "work", type: "directory", items: 3 },
+				...["ED25519", "ECDSA", "RSA", "DSA", "SK-SSH-ED448"].map((algorithm) => ({
+					name: `id_${algorithm}`,
+					type: "key",
+					algorithm,
+					bits: 4096,
+					encrypted: true,
+					mtime: STAMP,
+					fingerprint: "SHA256:ABCDEFGHIJKLMNOPQRST",
+				})),
+				...Array.from({ length: 10 }, (_, i) => ({ name: `${i}-${LONG_NAME}`, type: "key" })),
+			],
+		});
+	if (path.endsWith("/test"))
+		return Response.json({
+			result: path.includes("rule-4") ? "connected" : "failed",
+			checked_at: STAMP,
+			diagnostic: "timeout",
+		});
+	if (path.endsWith("/ssh-ports") && method === "GET")
+		return Response.json(
+			STATUSES.map((status, i) => ({
+				id: `rule-${i}`,
+				remote_host: LONG_NAME,
+				remote_port: 80,
+				local_port: 9000 + i,
+				enabled: i > 0,
+				status,
+			})),
+		);
+	return method === "GET" ? Response.json([]) : refusal();
+}
+
+let app: App | null = null;
+let still: HTMLStyleElement;
+
+beforeEach(() => {
+	still = withoutTransitions();
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+		answer(new URL(String(url), location.href).pathname, init?.method ?? "GET"),
+	);
+});
+
+afterEach(async () => {
+	still.remove();
+	await userEvent.unhover(document.body);
+	app?.unmount();
+	app = null;
+	document.body.replaceChildren();
+	document.documentElement.removeAttribute("style");
+	vi.restoreAllMocks();
+});
+
+async function settle(): Promise<void> {
+	await nextTick();
+	await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+}
+
+const one = (selector: string): HTMLElement => {
+	const found = document.querySelector<HTMLElement>(selector);
+	if (found === null) throw new Error(`no ${selector}`);
+	return found;
+};
+
+/** Press it from the page, wherever it is. */
+async function press(selector: string): Promise<void> {
+	one(selector).click();
+	await settle();
+}
+
+async function type(selector: string, value: string): Promise<void> {
+	const field = one(selector) as HTMLInputElement;
+	field.value = value;
+	field.dispatchEvent(new Event("input", { bubbles: true }));
+	await settle();
+}
+
+/** Open a form as its parent does: put on the page, then shown. */
+async function open(
+	component: Component,
+	props: Record<string, unknown>,
+	shown: string | null,
+	locale: string,
+): Promise<void> {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const visible = ref(false);
+	const root = document.createElement("div");
+	document.body.appendChild(root);
+	app = createApp({
+		render: () => h(component, shown === null ? props : { ...props, [shown]: visible.value }),
+	});
+	app.use(pinia);
+	useHostsStore().hosts = [HOST];
+	await useDisplayLanguageStore().choose(locale);
+	app.mount(root);
+	visible.value = true;
+	await settle();
+}
+
+type Form = { card: string; open: (locale: string) => Promise<void> };
+
+const editHost = (tab: string) => async (locale: string) => {
+	await open(HostModal, { editHost: HOST }, "visible", locale);
+	await press(`#tab-${tab}`);
+};
+
+const FORMS: Record<string, Form> = {
+	"a new host, with what is wrong in it": {
+		card: ".host-modal",
+		open: async (locale) => {
+			await open(HostModal, { editHost: null }, "visible", locale);
+			await press(".source-tab:last-child");
+			await vi.waitFor(() => one("#host-ssh-config"));
+			await type("#host-port", "none");
+			await type("#host-connect-timeout", "1");
+		},
+	},
+	"a host's connection, its save refused": {
+		card: ".host-modal",
+		open: async (locale) => {
+			await editHost("connection")(locale);
+			await press(".host-modal .btn-primary");
+			await vi.waitFor(() => one(".save-error"));
+		},
+	},
+	"a host's terminal": { card: ".host-modal", open: editHost("terminal") },
+	"a host's appearance": { card: ".host-modal", open: editHost("appearance") },
+	"the emoji picker": {
+		card: ".host-modal",
+		open: async (locale) => {
+			await editHost("appearance")(locale);
+			await press('#panel-appearance [value="emoji"]');
+			await press(".emoji-toggle");
+			await vi.waitFor(() => one(".emoji-picker"));
+		},
+	},
+	"the import from the SSH config, refused": {
+		card: ".batch-import-modal",
+		open: async (locale) => {
+			await open(BatchImportModal, {}, "show", locale);
+			await vi.waitFor(() => one(".entry-row"));
+			await press(".entry-row input");
+			await press(".batch-import-modal .btn-primary");
+			await vi.waitFor(() => one(".import-result"));
+		},
+	},
+	"a terminal's command": {
+		card: ".configure-command",
+		open: async (locale) => {
+			await open(ConfigureCommandDialog, { channelId: "dead" }, "visible", locale);
+			const channels = useChannelsStore();
+			channels.channels = [{ id: "dead", sessionId: "s", status: "dead" }] as never;
+			vi.spyOn(channels, "updateChannelConfig").mockResolvedValue(false);
+			await type("#command-program", "/bin/bash");
+			await press(".btn-restart");
+			await vi.waitFor(() => one(".field-error"));
+		},
+	},
+	"the key picker": {
+		card: ".ssh-picker-dialog",
+		open: async (locale) => {
+			await open(SshKeyPicker, { modelValue: "~/.ssh/id_RSA" }, "show", locale);
+			await vi.waitFor(() => one(".key-card--key"));
+			await press(".key-card-delete");
+		},
+	},
+	"the SSH ports, one being added and refused": {
+		card: ".ports-dialog",
+		open: async (locale) => {
+			await open(
+				SshPortsDialog,
+				{ hostId: "web", hostLabel: LONG_NAME, connectionAction: "Reconnect", unusableJump: true },
+				null,
+				locale,
+			);
+			await vi.waitFor(() => one(".ports-rule"));
+			for (const rule of [4, 6]) {
+				await press(`.ports-rule:nth-child(${rule + 1}) .ports-rule-actions button:nth-child(2)`);
+				await vi.waitFor(() => one(`.ports-rule:nth-child(${rule + 1}) .ports-result`));
+			}
+			await press(".ports-add");
+			const [address, remote] = document.querySelectorAll<HTMLInputElement>(".ports-fields input");
+			for (const [field, value] of [
+				[address, "db"],
+				[remote, "5432"],
+			] as const) {
+				if (field === undefined) throw new Error("no field for a port");
+				field.value = value;
+				field.dispatchEvent(new Event("input", { bubbles: true }));
+			}
+			await settle();
+			await press('.ports-dialog [type="submit"]');
+			await vi.waitFor(() => one(".ports-error"));
+		},
+	},
+};
+
+// ─── Every text reads ────────────────────────────────────────────────────────
+
+const isOff = (el: Element) =>
+	el.matches(":disabled") ||
+	el.closest("button:disabled") !== null ||
+	el.closest("label")?.querySelector("input:disabled") != null;
+
+/** Each text of `el` reads, a field's own included. The banner's preview is in the user's colours. */
+function expectReadable(el: Element, state: string): void {
+	const wrong: string[] = [];
+	const check = (at: Element, pseudo?: string) => {
+		const ratio = textContrast(at, pseudo);
+		if (ratio < (isOff(at) ? 3 : TEXT_CONTRAST_AA))
+			wrong.push(
+				`"${at.textContent?.trim() || at.id}"${pseudo ?? ""} ${state}: ${ratio.toFixed(2)}`,
+			);
+	};
+	for (const at of textsIn(el)) if (at.closest(".tint-preview") === null) check(at);
+	for (const at of [el, ...el.querySelectorAll("input, select")]) {
+		if (at.getClientRects().length === 0) continue;
+		if (at.matches("select, input:not([type]), [type='text'], [type='number']"))
+			check(at, at.matches(":placeholder-shown") ? "::placeholder" : undefined);
+	}
+	expect(wrong).toEqual([]);
+}
+
+const ACTED_ON =
+	"button:enabled, label.app-check:has(input:enabled), .app-segments label, .surface-row, .app-field:enabled";
+
+describe.each(Object.entries(EVERY_THEME))("in %s", (_name, theme) => {
+	it.each(Object.entries(FORMS))("reads %s", async (_form, form) => {
+		await page.viewport(1000, 800);
+		await form.open("en-US");
+		useThemeStore().setGlobalTheme(theme);
+		await settle();
+		const card = document.querySelector(".emoji-picker") ?? one(form.card);
+		expect(textsIn(card).length).toBeGreaterThan(5);
+		expectReadable(card, "at rest");
+		for (const el of card.querySelectorAll(ACTED_ON)) {
+			if (el.getClientRects().length === 0) continue;
+			// A list repeats its rows: the first of each look is enough.
+			if (el.closest(".key-card:nth-child(n + 8), .entry-row:nth-child(n + 5)") !== null) continue;
+			if (el.closest(".ports-rule:nth-child(n + 3)") !== null) continue;
+			if (el.matches(".emoji-cell:nth-child(n + 2)")) continue;
+			const twoStates = el.matches(".surface-row--selected");
+			await inEachState(el, (state) => {
+				expectReadable(el, state);
+				if (state === "pressed" || (twoStates && state === "hovered"))
+					if (el.matches(".surface-row")) expectStrongest(el, state);
+			});
+		}
+	});
+});
+
+/** Pressed, or in two states at once, a row has the strongest ground of its surface, alone. */
+function expectStrongest(row: Element, state: string): void {
+	const parent = row.parentElement as Element;
+	const probe = document.createElement("i");
+	probe.style.background = "var(--s-pressed)";
+	parent.append(probe);
+	const strongest = drawnGround(probe).map(Math.round);
+	probe.remove();
+	expect(drawnGround(row).map(Math.round), `${row.textContent?.trim()} ${state}`).toEqual(
+		strongest,
+	);
+}
+
+it.each([
+	["one-half-light", [250, 250, 250], "rgb(56, 58, 66)"],
+	["dracula", [40, 42, 54], "rgb(248, 248, 242)"],
+])("previews a pane on the terminal colours of %s", async (name, ground, text) => {
+	await FORMS["a host's appearance"]?.open("en-US");
+	const theme = EVERY_THEME[name];
+	if (theme === undefined) throw new Error(`no theme ${name}`);
+	useThemeStore().setGlobalTheme(theme);
+	await settle();
+	const terminal = one(".tint-preview__terminal");
+	const tint = one(".tint-preview__tint");
+	expect(getComputedStyle(tint).backgroundColor).toBe("rgba(255, 0, 0, 0.05)");
+	expect(drawnGround(terminal).map(Math.round)).toEqual(ground);
+	expect(getComputedStyle(terminal).color).toBe(text);
+	expect(getComputedStyle(one(".tint-preview .environment-banner")).textTransform).toBe("none");
+});
+
+// ─── The size of the window ──────────────────────────────────────────────────
+
+/** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
+function inView(el: Element, what: string): void {
+	const box = el.getBoundingClientRect();
+	expect(box.width * box.height, `${what} is drawn`).toBeGreaterThan(0);
+	expect(box.left, `${what}, left`).toBeGreaterThanOrEqual(0);
+	expect(box.top, `${what}, top`).toBeGreaterThanOrEqual(0);
+	expect(box.right, `${what}, right`).toBeLessThanOrEqual(window.innerWidth);
+	expect(box.bottom, `${what}, bottom`).toBeLessThanOrEqual(window.innerHeight);
+	const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+	expect(el.contains(middle), `${what} is not covered`).toBe(true);
+	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
+}
+
+describe.each([
+	[800, 600],
+	[360, 640],
+])("in a window of %i by %i", (width, height) => {
+	describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))("in %s", (locale) => {
+		it.each(Object.entries(FORMS))("keeps in view %s", async (_form, form) => {
+			await page.viewport(width, height);
+			await form.open(locale);
+			const card = one(form.card);
+			const content = one(`${form.card} .dialog-frame__content`);
+			const always = () => {
+				inView(card, "the dialog");
+				inView(one(`${form.card} h2`), "the title");
+				for (const button of card.querySelectorAll(".dialog-frame__buttons .app-button"))
+					inView(button, `"${button.textContent?.trim()}"`);
+				for (const said of card.querySelectorAll(".dialog-frame__buttons [role]"))
+					inView(said, "what went wrong");
+			};
+			always();
+			// What does not fit scrolls, downwards only, to its very end.
+			expect(content.scrollWidth, "nothing beside").toBeLessThanOrEqual(content.clientWidth);
+			expect(content.clientHeight, "room for the form").toBeGreaterThan(120);
+			content.scrollTop = content.scrollHeight;
+			await settle();
+			const last = [...content.querySelectorAll("input, select, button, p, code")]
+				.filter((el) => el.getClientRects().length > 0)
+				.at(-1);
+			if (last === undefined) throw new Error("nothing in the form");
+			expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+				content.getBoundingClientRect().bottom + 1,
+			);
+			always();
+		});
+	});
+});

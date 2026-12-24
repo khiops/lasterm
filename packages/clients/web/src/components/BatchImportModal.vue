@@ -1,155 +1,120 @@
 <template>
 	<Teleport to="body">
-		<div v-if="show" class="dialog-overlay" @click.self="close">
-			<div class="dialog-content batch-import-modal">
-				<div class="dialog-header">
-					<h3 class="dialog-title">{{ text(copy.title) }}</h3>
-					<button class="dialog-close" :aria-label="text(copy.close)" @click="close">
-						&times;
-					</button>
-				</div>
-
-				<div class="dialog-body">
-					<!-- Loading state -->
-					<div v-if="loading" class="loading-text">
-						{{ text(copy.loading) }}
-					</div>
-
-					<!-- Error state -->
-					<div v-else-if="fetchError" class="error-banner">
-						{{ errorText(fetchError) }}
-					</div>
-
-					<!-- Empty state -->
-					<div
-						v-else-if="entries.length === 0"
-						class="empty-text"
-					>
-						{{ text(copy.empty) }}
-					</div>
-
-					<!-- Entry list -->
-					<template v-else>
-						<!-- Include directive warning -->
-						<div
-							v-if="hasIncludeDirective"
-							class="info-banner"
-						>
-								{{ text(copy.include, { directive: "Include" }) }}
-						</div>
-
-						<!-- Conflict error -->
-						<div
-							v-if="conflictError"
-							class="error-banner"
-						>
-								{{ errorText(conflictError) }}
-						</div>
-
-						<!-- Success message -->
-							<div v-if="importedCount !== null" class="success-banner">
-								{{ countText(importedCount, copy.importedOne, copy.importedMany) }}
-						</div>
-
-						<!-- Select all / none -->
-						<div class="select-controls">
-							<button
-								class="btn-link"
-								@click="selectAllServers"
-							>
-									{{ text(copy.selectAll) }}
-							</button>
-							<span class="select-sep">|</span>
-							<button class="btn-link" @click="selectNone">
-									{{ text(copy.selectNone) }}
-							</button>
-						</div>
-
-						<label class="field-hint auth-note remote-daemon-option">
-							<input v-model="keepRemoteDaemon" type="checkbox" :disabled="importing" />
-								{{ text(copy.keepAgent) }}
-						</label>
-						<p class="field-hint auth-note">
-								{{ text(copy.agentNote) }}
-						</p>
-
-						<!-- Host entries -->
-						<div class="entry-list">
-							<label
-								v-for="entry in entries"
-								:key="entry.name"
-								class="entry-row"
-								:class="{
-									'entry-git': entry.isGitHost,
-									'entry-disabled': importing,
-								}"
-							>
-								<input
-									v-model="checked"
-									type="checkbox"
-									:value="entry.name"
-									:disabled="importing"
-									class="entry-checkbox"
-								/>
-								<span class="entry-name">{{
-									entry.name
-								}}</span>
-								<span
-									v-if="entry.hostname"
-									class="entry-hostname"
-								>
-									{{ entry.hostname
-									}}{{
-										entry.port !== 22
-											? `:${entry.port}`
-											: ""
-									}}
-								</span>
-								<span
-									v-if="entry.isGitHost"
-									class="entry-hint"
-								>
-									{{ text(copy.gitHost) }}
-								</span>
-								<!-- ProxyJump dependency warning -->
-								<span
-									v-if="proxyWarnings.has(entry.name)"
-									class="entry-proxy-warn"
-								>
-									{{ text(copy.proxyRequired, { host: proxyWarnings.get(entry.name) ?? "", directive: "ProxyJump" }) }}
-								</span>
-							</label>
-						</div>
-					</template>
-				</div>
-
-				<div
-					v-if="!loading && !fetchError && entries.length > 0"
-					class="dialog-actions dialog-button-row"
-				>
-					<button class="btn btn-secondary" @click="close">
-							{{ text(copy.cancel) }}
-					</button>
-					<button
-						class="btn btn-primary"
-						:disabled="checkedCount === 0 || importing"
-						@click="onImport"
-					>
-						{{
-							importing
-									? text(copy.importing)
-									: countText(checkedCount, copy.importOne, copy.importMany)
-						}}
-					</button>
-				</div>
+		<DialogFrame
+			v-if="show"
+			ref="frame"
+			class="batch-import-modal"
+			role="dialog"
+			aria-modal="true"
+			:title="text(copy.title)"
+			:close-label="text(copy.close)"
+			:layer="10000"
+			:width="560"
+			@close="close"
+			@backdrop="close"
+			@keydown="onKeydown"
+		>
+			<!-- Loading state -->
+			<div v-if="loading" class="empty-text text-soft">
+				{{ text(copy.loading) }}
 			</div>
-		</div>
+
+			<!-- Error state -->
+			<div v-else-if="fetchError" class="error-banner text-error">
+				{{ errorText(fetchError) }}
+			</div>
+
+			<!-- Empty state -->
+			<div v-else-if="entries.length === 0" class="empty-text text-soft">
+				{{ text(copy.empty) }}
+			</div>
+
+			<!-- Entry list -->
+			<template v-else>
+				<!-- Include directive warning -->
+				<div v-if="hasIncludeDirective" class="info-banner text-warning">
+					{{ text(copy.include, { directive: "Include" }) }}
+				</div>
+
+				<label class="app-check remote-daemon-option">
+					<input v-model="keepRemoteDaemon" type="checkbox" :disabled="importing" />
+					{{ text(copy.keepAgent) }}
+				</label>
+				<p class="agent-note text-soft">
+					{{ text(copy.agentNote) }}
+				</p>
+
+				<!-- Select all / none -->
+				<div class="select-controls">
+					<AppButton size="small" @click="selectAllServers">
+						{{ text(copy.selectAll) }}
+					</AppButton>
+					<AppButton size="small" @click="selectNone">
+						{{ text(copy.selectNone) }}
+					</AppButton>
+				</div>
+
+				<!-- Host entries -->
+				<div class="entry-list">
+					<label
+						v-for="entry in entries"
+						:key="entry.name"
+						class="entry-row app-check"
+						:class="{ 'surface-row': !importing, 'entry-git': entry.isGitHost }"
+					>
+						<input
+							v-model="checked"
+							type="checkbox"
+							:value="entry.name"
+							:disabled="importing"
+						/>
+						<span class="entry-text">
+							<span class="entry-name">{{ entry.name }}</span>
+							<span v-if="entry.hostname">
+								{{ entry.hostname }}{{ entry.port !== 22 ? `:${entry.port}` : "" }}
+							</span>
+							<span v-if="entry.isGitHost">{{ text(copy.gitHost) }}</span>
+							<!-- ProxyJump dependency warning -->
+							<span
+								v-if="proxyWarnings.has(entry.name)"
+								:class="{ 'text-warning': !importing }"
+							>
+								{{ text(copy.proxyRequired, { host: proxyWarnings.get(entry.name) ?? "", directive: "ProxyJump" }) }}
+							</span>
+						</span>
+					</label>
+				</div>
+			</template>
+
+			<template v-if="!loading && !fetchError && entries.length > 0" #buttons>
+				<!-- How the import went, beside the buttons that retry it. -->
+				<div v-if="conflictError" class="import-result error-banner text-error" role="alert">
+					{{ errorText(conflictError) }}
+				</div>
+				<div v-if="importedCount !== null" class="import-result success-banner text-success" role="status">
+					{{ countText(importedCount, copy.importedOne, copy.importedMany) }}
+				</div>
+				<AppButton size="large" class="btn-cancel" @click="close">
+					{{ text(copy.cancel) }}
+				</AppButton>
+				<AppButton
+					size="large"
+					kind="main"
+					class="btn-primary"
+					:disabled="checkedCount === 0 || importing"
+					@click="onImport"
+				>
+					{{ importing ? text(copy.importing) : countText(checkedCount, copy.importOne, copy.importMany) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import type { SshConfigEntry } from "@lasterm/shared";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import { batchImportMessages as copy } from "../i18n/ssh-import-messages.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
@@ -157,6 +122,8 @@ import { hubFetch } from "../utils/hub-fetch.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type SshConfigWireAnswer, sshConfigEntryFromWire } from "../utils/ssh-config.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const props = defineProps<{
 	show: boolean;
@@ -169,6 +136,14 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore();
 const language = useDisplayLanguageStore();
+
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => props.show,
+	root: computed(() => frame.value?.card ?? null),
+	close,
+	raiseOnOpen: true,
+});
 
 type MessageParameters = Readonly<Record<string, string | number>>;
 type Notice = { key: LocalizedMessage; parameters?: MessageParameters } | {
@@ -381,195 +356,62 @@ watch(
 </script>
 
 <style scoped>
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.dialog-content.batch-import-modal {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 0;
-	min-width: 420px;
-	max-width: 560px;
-	width: 100%;
-	box-shadow: var(--nt-shadow);
-	max-height: 85vh;
-	display: flex;
-	flex-direction: column;
-}
-
-.dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px 0;
-}
-
-.dialog-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.dialog-close {
-	background: none;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 18px;
-	cursor: pointer;
-	padding: 0 4px;
-	line-height: 1;
-}
-
-.dialog-close:hover {
-	color: var(--nt-fg);
-}
-
-.dialog-body {
-	padding: 16px 20px;
-	overflow-y: auto;
-	flex: 1;
-}
-
-.dialog-actions {
-	padding: 12px 20px 16px;
-	border-top: 1px solid var(--nt-border);
-}
-
-.loading-text,
 .empty-text {
-	font-size: 13px;
-	color: var(--nt-text-secondary);
-	text-align: center;
 	padding: 24px 0;
+	text-align: center;
 }
 
 .info-banner {
-	padding: 6px 10px;
-	font-size: 11px;
-	color: var(--nt-accent);
-	background: rgba(var(--nt-accent-rgb), 0.08);
-	border: 1px solid var(--nt-accent);
-	border-radius: 4px;
-	margin-bottom: 10px;
+	margin-bottom: 12px;
 }
 
-.error-banner {
-	padding: 6px 10px;
-	font-size: 11px;
-	color: var(--nt-red, #e06c75);
-	background: rgba(224, 108, 117, 0.1);
-	border: 1px solid var(--nt-red, #e06c75);
-	border-radius: 4px;
-	margin-bottom: 10px;
-}
-
-.success-banner {
-	padding: 6px 10px;
-	font-size: 11px;
-	color: var(--nt-green, #98c379);
-	background: rgba(152, 195, 121, 0.1);
-	border: 1px solid var(--nt-green, #98c379);
-	border-radius: 4px;
-	margin-bottom: 10px;
+.agent-note {
+	margin: 6px 0 14px 25px;
+	font-size: 12px;
 }
 
 .select-controls {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 6px;
-	align-items: center;
 	margin-bottom: 8px;
 }
 
-.select-sep {
-	color: var(--nt-text-secondary);
-	font-size: 11px;
-}
-
-.btn-link {
-	background: none;
-	border: none;
-	color: var(--nt-accent);
-	font-size: 11px;
-	font-family: inherit;
-	cursor: pointer;
-	padding: 0;
-}
-
-.btn-link:hover {
-	text-decoration: underline;
-}
-
 .entry-list {
-	display: flex;
-	flex-direction: column;
+	display: grid;
 	gap: 2px;
-	max-height: 320px;
-	overflow-y: auto;
 }
 
 .entry-row {
+	padding: 6px 8px;
+	border-radius: 8px;
+}
+
+.entry-text {
 	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 5px 8px;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: background 0.1s;
-	font-size: 12px;
-}
-
-.entry-row:hover {
-	background: var(--nt-tab-hover);
-}
-
-.entry-disabled {
-	opacity: 0.6;
-	pointer-events: none;
-}
-
-.entry-checkbox {
-	accent-color: var(--nt-accent);
-	flex-shrink: 0;
+	flex-wrap: wrap;
+	gap: 2px 10px;
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 
 .entry-name {
 	font-weight: 500;
-	color: var(--nt-fg);
-	white-space: nowrap;
 }
 
-.entry-hostname {
-	color: var(--nt-text-secondary);
-	font-size: 11px;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+/* While the import runs, the row's own colour is that of what is disabled. */
+.entry-row.surface-row .entry-text {
+	color: var(--s-soft);
 }
 
-.entry-hint {
-	color: var(--nt-text-secondary);
-	font-size: 11px;
-	font-style: italic;
-	white-space: nowrap;
+.entry-row.surface-row:not(.entry-git) .entry-name {
+	color: var(--s-text);
 }
 
-.entry-git .entry-name {
-	color: var(--nt-text-secondary);
-}
-
-.entry-proxy-warn {
-	color: var(--nt-yellow, #e5c07b);
-	font-size: 10px;
-	white-space: nowrap;
-	margin-left: auto;
+.import-result {
+	flex: 1 0 100%;
+	max-height: 9em;
+	overflow: auto;
+	overflow-wrap: anywhere;
 }
 </style>

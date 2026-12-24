@@ -1,90 +1,86 @@
-
 <template>
 	<Teleport to="body">
-		<div v-if="show" class="dialog-overlay" @click.self="emit('close')">
-			<div
-				ref="dialogEl"
-				class="ssh-picker-dialog"
-				role="dialog"
-				aria-modal="true"
-				:aria-label="text(copy.title)"
-				@keydown="onKeydown"
-				@dragenter="onDragEnter"
-				@dragover="onDragOver"
-				@dragleave="onDragLeave"
-				@drop="onDrop"
-			>
+		<DialogFrame
+			v-if="show"
+			ref="frame"
+			class="ssh-picker-dialog"
+			role="dialog"
+			aria-modal="true"
+			:title="text(copy.title)"
+			:close-label="text(copy.close)"
+			:layer="10000"
+			:width="560"
+			@close="emit('close')"
+			@backdrop="emit('close')"
+			@keydown="onKeydown"
+			@dragenter="onDragEnter"
+			@dragover="onDragOver"
+			@dragleave="onDragLeave"
+			@drop="onDrop"
+		>
+			<template #top>
 				<!-- Drag overlay -->
 				<div v-if="isDragging" class="ssh-picker-drop-overlay">
-					<svg class="ssh-picker-drop-icon" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-						<circle cx="12" cy="16" r="7" stroke="currentColor" stroke-width="2"/>
-						<path d="M18 16h10M26 12v4M22 12v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-					</svg>
+					<AppIcon name="upload" class="ssh-picker-drop-icon" />
 					<div class="ssh-picker-drop-hint">{{ text(copy.drop) }}</div>
-					<div class="ssh-picker-drop-note">{{ text(copy.permissions, { command: "chmod 600" }) }}</div>
-				</div>
-
-				<!-- Header -->
-				<div class="dialog-header">
-					<span class="dialog-title">{{ text(copy.title) }}</span>
-					<button class="dialog-close" :title="text(copy.close)" @click="emit('close')">
-						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-							<path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-						</svg>
-					</button>
+					<div class="text-soft">{{ text(copy.permissions, { command: "chmod 600" }) }}</div>
 				</div>
 
 				<!-- Breadcrumb -->
 				<div class="ssh-picker-breadcrumb">
-					<button class="breadcrumb-seg" @click="navigateTo('')">~/.ssh</button>
+					<AppButton kind="quiet" size="small" class="breadcrumb-seg" @click="navigateTo('')">~/.ssh</AppButton>
 					<template v-for="(seg, idx) in breadcrumbSegments" :key="idx">
-						<span class="breadcrumb-sep">/</span>
-						<button class="breadcrumb-seg" @click="navigateTo(breadcrumbSegments.slice(0, idx + 1).join('/'))">
+						<span class="text-soft">/</span>
+						<AppButton
+							kind="quiet"
+							size="small"
+							class="breadcrumb-seg"
+							@click="navigateTo(breadcrumbSegments.slice(0, idx + 1).join('/'))"
+						>
 							{{ seg }}
-						</button>
+						</AppButton>
 					</template>
-					<span v-if="breadcrumbSegments.length > 0" class="breadcrumb-sep">/</span>
 				</div>
+			</template>
 
-				<!-- Body -->
-				<div class="ssh-picker-body">
-					<div v-if="loading" class="ssh-picker-empty">{{ text(copy.loading) }}</div>
-					<div v-else-if="entries.length === 0" class="ssh-picker-empty">
-						{{ text(copy.empty, { upload: text(copy.upload) }) }}
-					</div>
-					<div v-else class="ssh-picker-list">
-						<SshKeyCard
-							v-for="entry in entries"
-							:key="entry.name"
-							:entry="entry"
-							:selected="isSelected(entry)"
-							@select="onSelect(entry)"
-							@delete="onDelete(entry)"
-						/>
-					</div>
-				</div>
-
-				<!-- Footer -->
-				<div class="ssh-picker-footer">
-					<button class="ssh-picker-add-btn" :disabled="uploading" @click="fileInput?.click()">
-						{{ text(uploading ? copy.uploading : copy.upload) }}
-					</button>
-					<input
-						ref="fileInput"
-						type="file"
-						multiple
-						style="display: none"
-						@change="onFileInputChange"
-					/>
-				</div>
+			<!-- Body -->
+			<div v-if="loading" class="ssh-picker-empty text-soft">{{ text(copy.loading) }}</div>
+			<div v-else-if="entries.length === 0" class="ssh-picker-empty text-soft">
+				{{ text(copy.empty, { upload: text(copy.upload) }) }}
 			</div>
-		</div>
+			<div v-else class="ssh-picker-list">
+				<SshKeyCard
+					v-for="entry in entries"
+					:key="entry.name"
+					:entry="entry"
+					:selected="isSelected(entry)"
+					@select="onSelect(entry)"
+					@delete="onDelete(entry)"
+				/>
+			</div>
+
+			<template #buttons>
+				<AppButton size="large" class="ssh-picker-add-btn" :disabled="uploading" @click="fileInput?.click()">
+					{{ text(uploading ? copy.uploading : copy.upload) }}
+				</AppButton>
+				<input
+					ref="fileInput"
+					type="file"
+					multiple
+					style="display: none"
+					@change="onFileInputChange"
+				/>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
 import type { SshKeyEntry } from "@lasterm/shared";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
+import DialogFrame from "./DialogFrame.vue";
 import SshKeyCard from "./SshKeyCard.vue";
 import { useFileDrop } from "../composables/useFileDrop.js";
 import { useModalFocus } from "../composables/useModalFocus.js";
@@ -123,11 +119,11 @@ const entries = ref<SshKeyEntry[]>([]);
 const loading = ref(false);
 const uploading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
-const dialogEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
 const { onKeydown } = useModalFocus({
 	raiseOnOpen: true,
 	open: () => props.show,
-	root: dialogEl,
+	root: computed(() => frame.value?.card ?? null),
 	close: () => emit("close"),
 });
 
@@ -251,171 +247,61 @@ async function onFileInputChange(event: Event): Promise<void> {
 </script>
 
 <style scoped>
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.ssh-picker-dialog {
+/* The dropped files' veil covers the card, which the frame draws. */
+:deep(.ssh-picker-dialog) {
 	position: relative;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 0;
-	width: 100%;
-	max-width: 560px;
-	box-shadow: var(--nt-shadow);
-	display: flex;
-	flex-direction: column;
 }
 
 .ssh-picker-drop-overlay {
 	position: absolute;
 	inset: 0;
-	background: rgba(var(--nt-accent-rgb, 99 102 241), 0.12);
-	border: 2px dashed var(--nt-accent);
-	border-radius: 8px;
+	z-index: 10;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
-	z-index: 10;
+	padding: 20px;
+	border: 2px dashed var(--s-mark);
+	border-radius: 11px;
+	background: var(--s-ground);
+	text-align: center;
 	pointer-events: none;
 }
 
 .ssh-picker-drop-icon {
-	color: var(--nt-accent);
+	width: 28px;
+	height: 28px;
 }
 
 .ssh-picker-drop-hint {
 	font-size: 14px;
 	font-weight: 600;
-	color: var(--nt-accent);
-}
-
-.ssh-picker-drop-note {
-	font-size: 11px;
-	color: var(--nt-fg-muted);
-}
-
-.dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px;
-	border-bottom: 1px solid var(--nt-border);
-	flex-shrink: 0;
-}
-
-.dialog-title {
-	font-size: 15px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.dialog-close {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	color: var(--nt-fg-muted);
-	cursor: pointer;
-	transition: color 0.15s ease, border-color 0.15s ease;
-}
-
-.dialog-close:hover {
-	color: var(--nt-fg);
-	border-color: var(--nt-border);
 }
 
 .ssh-picker-breadcrumb {
 	display: flex;
-	align-items: center;
-	gap: 2px;
-	padding: 8px 16px;
-	border-bottom: 1px solid var(--nt-border);
 	flex-shrink: 0;
 	flex-wrap: wrap;
+	align-items: center;
+	max-height: 25%;
+	overflow: auto;
+	padding: 6px 12px 0;
 }
 
 .breadcrumb-seg {
-	font-size: 12px;
+	max-width: 100%;
 	font-family: ui-monospace, "SFMono-Regular", monospace;
-	color: var(--nt-accent);
-	background: transparent;
-	border: none;
-	padding: 2px 4px;
-	border-radius: 3px;
-	cursor: pointer;
-	transition: background 0.15s ease;
-}
-
-.breadcrumb-seg:hover {
-	background: rgba(var(--nt-accent-rgb, 99 102 241), 0.1);
-}
-
-.breadcrumb-sep {
 	font-size: 12px;
-	color: var(--nt-fg-muted);
-	user-select: none;
-}
-
-.ssh-picker-body {
-	padding: 12px 16px;
-	overflow-y: auto;
-	max-height: 380px;
 }
 
 .ssh-picker-empty {
 	padding: 24px 0;
 	text-align: center;
-	color: var(--nt-fg-muted);
-	font-size: 13px;
-	font-style: italic;
 }
 
 .ssh-picker-list {
-	display: flex;
-	flex-direction: column;
+	display: grid;
 	gap: 8px;
-}
-
-.ssh-picker-footer {
-	padding: 12px 16px;
-	border-top: 1px solid var(--nt-border);
-	flex-shrink: 0;
-}
-
-.ssh-picker-add-btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	background: rgba(var(--nt-fg-rgb), 0.06);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-fg);
-	cursor: pointer;
-	transition: background 0.15s ease;
-}
-
-.ssh-picker-add-btn:hover:not(:disabled) {
-	background: rgba(var(--nt-fg-rgb), 0.12);
-}
-
-.ssh-picker-add-btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
 }
 </style>

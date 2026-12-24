@@ -183,6 +183,11 @@ const DOWNLOADS: Record<string, () => void | Promise<void>> = {
 		await settle();
 		useDownloadCardStore().existing = "replace";
 	},
+	"a download that failed to start": async () => {
+		askDownload();
+		await settle();
+		useDownloadCardStore().problem = "start";
+	},
 	"a download that starts": async () => {
 		askDownload();
 		await settle();
@@ -311,6 +316,7 @@ describe("the cards' texts read (#1378)", () => {
 		] as unknown as NonNullable<typeof transfers.dropHover>["decision"][]) {
 			transfers.setDropHover({ ...hover, decision });
 			await settle();
+			expect(textsIn(card()).length, decision.kind).toBeGreaterThan(0);
 			for (const el of textsIn(card())) expectReads(el, decision.kind);
 			expect(getComputedStyle(card()).backgroundColor, "its ground").toBe(ground);
 			expect(card().querySelector("button")).toBeNull();
@@ -330,6 +336,9 @@ describe("the cards' texts read (#1378)", () => {
 		transfers.noteRefusal("p1", ON_NAS, "reader");
 		await settle();
 		await expectReadable(card(), "refused");
+		transfers.noteRefusal("p1", ON_NAS, "off");
+		await settle();
+		await expectReadable(card(), "refused, off");
 		transfers.clearRefusal();
 		for (const [what, show] of Object.entries(UPLOADS)) {
 			show();
@@ -394,6 +403,10 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		await useDisplayLanguageStore().choose(locale);
 		const panel = root.querySelector(".files-browser") as Element;
 		ask({ problems: refusedNames(200) }, { dir: LONG_DIR });
+		await settle();
+		expect(document.activeElement?.className, "the keyboard").toContain("app-button--main");
+		expect(shownCard().querySelectorAll("li code"), "names shown").toHaveLength(20);
+		expect(shownCard().querySelector("li:last-child")?.textContent).toContain("180");
 		await expectKept(panel, "200 names to skip");
 		ask({}, { dir: LONG_DIR });
 		await expectKept(panel, "a long destination");
@@ -419,6 +432,15 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		askDownload({ entries: [entry("www", "directory")], archive: true });
 		await settle();
 		await expectKept(panel, "an archive of 12,000 files and as many folders");
+	});
+
+	it("scrolls with the wheel", async () => {
+		await mountPanel(DARK, { width: 300 });
+		ask({}, { dir: LONG_DIR });
+		await settle();
+		const content = shownCard().querySelector(".files-question__content") as HTMLElement;
+		await userEvent.wheel(content, { delta: { y: 200 } });
+		await vi.waitFor(() => expect(content.scrollTop).toBeGreaterThan(0));
 	});
 
 	it("in a panel whose transfers take all they can", async () => {

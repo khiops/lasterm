@@ -901,7 +901,7 @@ describe("the upload's card (#1378)", () => {
 				[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map((el) =>
 					[
 						el.textContent?.trim(),
-						...(el.classList.contains("app-button--main") ? ["main"] : []),
+						...(/app-button--(main|quiet|danger)/.exec(el.className)?.slice(1) ?? []),
 						...(el.disabled ? ["disabled"] : []),
 						...(el === document.activeElement ? ["keyboard"] : []),
 					].join(", "),
@@ -924,7 +924,17 @@ describe("the upload's card (#1378)", () => {
 		await flush();
 		expect(foot().slice(0, 1)).toEqual(["Cancel"]);
 		expect(foot()[1]).toContain("Starting…, main, disabled");
-		expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+		expect(button("Choose folder…")).toBeDefined();
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId: socket.sent.find((msg) => msg.type === "TRANSFER_START")?.requestId,
+			code: "X",
+			message: "no room",
+		});
+		await flush();
+		const said = root.querySelector('.files-question__foot [role="alert"]');
+		expect(said?.textContent).toContain("no room");
+		expect(foot()).toHaveLength(2);
 	});
 
 	it("offers names a host refuses to be left out, main too, and no other folder", async () => {
@@ -935,11 +945,9 @@ describe("the upload's card (#1378)", () => {
 				["aux.txt", 3],
 			]),
 		);
-		const [cancel, main] = foot();
-		expect([cancel, foot().length]).toEqual(["Cancel", 2]);
-		expect(main).toMatch(/, main, keyboard$/);
+		expect(foot()).toEqual(["Cancel", "Skip those, main, keyboard"]);
 		expect(button("Choose folder…")).toBeUndefined();
-		button(main?.split(",")[0] ?? "")?.click();
+		button("Skip those")?.click();
 		await flush();
 		expect(foot()[1]).toContain(", main, disabled");
 		const start = socket.sent.find((msg) => msg.type === "TRANSFER_START");

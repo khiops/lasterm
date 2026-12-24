@@ -1,6 +1,6 @@
 <template>
 	<!-- A question of the files panel, in the panel or over a pane (#1378): its title and its buttons
-	     stay in view, what it says scrolls between them. It dims nothing around it. -->
+	     stay in view wherever they fit, what it says scrolls between them. It dims nothing around it. -->
 	<div
 		ref="card"
 		class="files-question app-float surface-float"
@@ -113,8 +113,12 @@ defineExpose({ card });
 	padding: 4px 12px 12px;
 }
 
+/* What just failed is said here, in view whatever the content is scrolled to. */
 .files-question__foot > :slotted(p) {
+	max-height: calc(4 * 1.4em);
 	margin: 0 0 8px;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
 }
 
 .files-question__buttons {

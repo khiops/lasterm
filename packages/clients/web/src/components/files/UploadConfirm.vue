@@ -43,7 +43,6 @@
 				{{ t(copy.resume, { upload: transfers.pendingJoins }) }}
 			</p>
 			<p v-if="limit !== null" :class="p.limits.refuse ? 'text-error' : 'text-warning'" role="alert">{{ limit }}</p>
-			<p v-if="transfers.pendingError !== null" class="text-error" role="alert">{{ transfers.pendingError }}</p>
 			<template v-if="p.problems.length > 0">
 				<p class="text-warning">
 					{{ t(isSingular(language.locale, p.problems.length) ? copy.oneBadName : copy.otherBadNames, { count: number(p.problems.length), host: hostLabel }) }}
@@ -80,6 +79,9 @@
 			</div>
 		</template>
 
+		<template #foot>
+			<p v-if="transfers.pendingError !== null" class="text-error" role="alert">{{ transfers.pendingError }}</p>
+		</template>
 		<template #buttons>
 			<AppButton v-if="p.phase === 'counting'" ref="primary" @click="cancel">{{ t(dialogActions.cancel) }}</AppButton>
 			<AppButton v-else-if="p.limits.refuse" ref="primary" @click="cancel">{{ t(appMessages.close) }}</AppButton>

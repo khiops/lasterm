@@ -25,10 +25,6 @@
 				<span class="download-card__to">{{ t(copy.to) }} <code>{{ store.folder?.path ?? "…" }}</code></span>
 				<AppButton size="small" :disabled="starting" @click="store.changeFolder()">{{ t(copy.change) }}</AppButton>
 			</div>
-			<p v-if="store.problem !== null" class="text-error" role="alert">
-				{{ store.refusal?.message ?? t(store.problem === "folder" ? copy.folderProblem : copy.startProblem) }}
-				{{ store.problemReason }}
-			</p>
 			<p>{{ summary }}</p>
 			<p v-if="store.archive !== null">
 				{{ t(copy.archiveFile, { name: store.archive }) }}<br />
@@ -82,6 +78,10 @@
 		</template>
 
 		<template #foot>
+			<p v-if="store.problem !== null && plan && !plan.tooMany" class="text-error" role="alert">
+				{{ store.refusal?.message ?? t(store.problem === "folder" ? copy.folderProblem : copy.startProblem) }}
+				{{ store.problemReason }}
+			</p>
 			<p v-if="reason !== null" :id="reasonId" class="text-soft" role="status">{{ reason }}</p>
 		</template>
 		<template #buttons>

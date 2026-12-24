@@ -67,8 +67,11 @@ export interface TreeBackend {
 
 /** A host's folders for one walk. */
 export interface TreeReader extends TreeBackend {
-	/** Whether the host still answers, asked after a failure that does not say. */
-	answers(): Promise<boolean>;
+	/**
+	 * Whether the host still answers, asked after a failure that does not say. Fails
+	 * once `signal` is aborted, after which nothing more is asked.
+	 */
+	answers(signal: AbortSignal): Promise<boolean>;
 	/** Let go of what the walk held open. */
 	close(): void;
 }
@@ -184,7 +187,7 @@ export async function walkTree(
 		) {
 			throw error;
 		}
-		if (error.code === "FILE_ACCESS_FAILED" && !(await reader.answers())) {
+		if (error.code === "FILE_ACCESS_FAILED" && !(await reader.answers(signal))) {
 			throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost", {
 				cause: error,
 			});

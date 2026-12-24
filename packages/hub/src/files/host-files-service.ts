@@ -276,15 +276,19 @@ class RemoteFiles implements FileBackend {
 						return exec.treeFolder(dir);
 					});
 				}),
-			answers: async () => {
+			answers: async (signal) => {
 				if (this.shared.lost) return false;
+				signal.throwIfAborted();
 				if (
 					this.support()?.offered !== false &&
 					(await within(SFTP_ANSWER_MS, this.sftp.answers()))
 				) {
 					return true;
 				}
-				return inTurn(() => exec.answers());
+				return inTurn(async () => {
+					signal.throwIfAborted();
+					return exec.answers();
+				});
 			},
 			close: () => loop?.release(),
 		};

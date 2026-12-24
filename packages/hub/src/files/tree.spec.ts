@@ -513,13 +513,13 @@ describe("what a failure that does not say may mean (#840)", () => {
 	});
 
 	it.skipIf(windowsMachine)(
-		"asks whether the host answers in the one session it may take",
+		"asks whether the host answers in its turn, one command at a time",
 		async () => {
 			/** How many commands ran each time another was asked for. */
-			const beside = new Set<number>();
+			const beside: number[] = [];
 			const h = await start(execKind("posix"), {
 				allowExec: (running) => {
-					beside.add(running);
+					beside.push(running);
 					return running === 0;
 				},
 				// The folder that holds "cut" alone is cut short.
@@ -535,7 +535,8 @@ describe("what a failure that does not say may mean (#840)", () => {
 			}
 			writeFileSync(h.local("d3", "cut"), "x");
 			expect(kindsOf(await entriesOf(h))).toEqual(expected);
-			expect([...beside]).toEqual([0]);
+			// The folder asked for, the 12 it holds, and the question to the host.
+			expect(beside).toEqual(Array(14).fill(0));
 		},
 	);
 
@@ -790,6 +791,40 @@ describe("a tree nobody waits for, or too large (#840)", () => {
 		await (await leaving).left;
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(asked).toEqual(["LSTAT"]);
+	});
+
+	it("asks its host nothing more once its client left, the question to a silent one included", async () => {
+		const wait = globalThis.setTimeout;
+		vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) =>
+			wait(run, ms === 10_000 ? 400 : ms)) as typeof setTimeout);
+		let commands = 0;
+		let asked = (): void => {};
+		const asking = new Promise<void>((resolve) => {
+			asked = resolve;
+		});
+		const h = await start(sftpKind(machineStyle), {
+			sftpServer: {
+				allowExec: () => {
+					commands++;
+					return false;
+				},
+				before: (request, path) => {
+					if (request === "REALPATH") {
+						asked();
+						return new Promise(() => {});
+					}
+					return request === "OPENDIR" && lastName(path) === "fails" ? "EIO" : undefined;
+				},
+			},
+		});
+		mkdirSync(h.local("fails"));
+		const client = await leavingClient(h);
+		await asking;
+		client.leave();
+		await client.left;
+		await new Promise((resolve) => wait(resolve, 700));
+		// The folder's own, tried after SFTP failed it.
+		expect(commands).toBe(1);
 	});
 
 	it("reads no more of a large folder once its client left, over SFTP", async () => {

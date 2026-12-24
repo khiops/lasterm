@@ -2961,7 +2961,8 @@ The tree reads the host as the content route does, never through its agent. The 
 when the folder itself cannot be listed (409 `LINK_NOT_FOLLOWED` when it is a link, 400
 `UNSUPPORTED_PATH` for the list of a Windows host's drives), when the host is lost on the way (409
 `HOST_NOT_CONNECTED`), and past 100,000 files, 200,000 entries or 64 MiB of answer (413
-`TOO_MANY_ITEMS`). Once its client has left, nothing more is read.
+`TOO_MANY_ITEMS`). Once its client has left, the hub lists no other folder;
+what it had already asked of the host may run to its end.
 
 **`X-Lasterm-Download`**, 1 to 64 characters of `A-Z a-z 0-9 _ -` (400 `VALIDATION_ERROR`
 otherwise), names the download a content request belongs to: the open responses of one token, or of

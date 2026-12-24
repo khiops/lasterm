@@ -515,7 +515,7 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 							sftp.status(id, codes.EOF);
 							return;
 						}
-						void Promise.resolve(options.before?.("READDIR", ""))
+						void allowed("READDIR", "")
 							.then(() =>
 								Promise.all(
 									batch.map(async (name) => {
@@ -538,11 +538,13 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 									}),
 								),
 							)
-							.then((names) =>
-								sftp.name(
-									id,
-									names.filter((name) => name !== null),
-								),
+							.then(
+								(names) =>
+									sftp.name(
+										id,
+										names.filter((name) => name !== null),
+									),
+								(error) => status(id, error),
 							);
 					});
 					// A NAME answer to REALPATH or READLINK carries no attributes.
@@ -562,8 +564,9 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 								: windowsView && /^\/\/[^/]/.test(path)
 									? `/${path}`
 									: path;
-						void Promise.resolve(options.before?.("REALPATH", path)).then(() =>
-							sftp.name(id, [{ filename: real, longname: real, attrs: noAttrs }]),
+						void allowed("REALPATH", path).then(
+							() => sftp.name(id, [{ filename: real, longname: real, attrs: noAttrs }]),
+							(error) => status(id, error),
 						);
 					});
 					sftp.on("READLINK", (id, path) => {

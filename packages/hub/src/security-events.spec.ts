@@ -1126,8 +1126,8 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 					(await tree(path.join(folder, `${newName}-gone`))).statusCode,
 				]).toEqual([200, 409, 404]);
 				expect(serverLog.shipped(from)).toEqual([]);
-				// A host's own words, and a failure nobody expected, may name the path: these
-				// are logged as errors, without it.
+				// A host's own words, and a failure nobody expected, may name the path. The
+				// first is answered and not logged, the second is logged by its name alone.
 				const reading = vi.spyOn(HostFilesService.prototype, "tree");
 				const failures = [];
 				for (const failure of [
@@ -1139,6 +1139,12 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 				}
 				reading.mockRestore();
 				expect(failures).toEqual([502, 500]);
+				expect(serverLog.shipped(from)).toContainEqual(
+					expect.objectContaining({
+						errorName: "Error",
+						msg: "files: download failed unexpectedly",
+					}),
+				);
 				from = serverLog.mark();
 				expect(`${serverLog.text()}\n${log.text()}`).not.toContain(ticketValue);
 

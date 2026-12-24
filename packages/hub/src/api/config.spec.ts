@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import TOML from "@iarna/toml";
 import { TRANSFER_PROFILE_KEYS, UI_SECTION_KEYS } from "@lasterm/shared";
 import * as fileReplacement from "@lasterm/shared/dist/replace-file.js";
 import type { FastifyInstance } from "fastify";
@@ -1125,11 +1126,22 @@ font_size = 15
 			["with a header", "# mine\n[appearance] # here\n\n[appearance.opacity]\nsidebar = 65\n"],
 			["without a header", "[appearance.opacity]\nsidebar = 65\n\n[terminal]\nfont_size = 15\n"],
 			["with Windows' line ends", "[appearance]\r\n\r\n[appearance.opacity]\r\nsidebar = 65\r\n"],
+			["with a header in quotes", '["appearance"]\n\n["appearance"."opacity"]\nsidebar = 65\n'],
+			["with no end to its last line", "[appearance.opacity]\nsidebar = 65"],
+			[
+				"with dotted keys",
+				"appearance.opacity.sidebar = 65\nappearance.auto_switch.enabled = true\n",
+			],
+			[
+				"with a string that looks like its header",
+				'[terminal.env]\nNOTE = """\n[appearance]\n"""\n\n[appearance]\nopacity = { sidebar = 65 }\n',
+			],
 		])(
 			"switches the auto-switch on, then off with a theme, in a profile that had none: %s",
 			async (_, before) => {
 				if (before !== "") writeFileSync(file(), before);
 				expect((await save({ autoSwitch: { enabled: true } })).statusCode).toBe(200);
+				expect(restarted().autoSwitch.enabled).toBe(true);
 				const off = await save({ theme: "one-half-light", autoSwitch: { enabled: false } });
 				expect(off.statusCode).toBe(200);
 				expect(restarted()).toMatchObject({
@@ -1138,10 +1150,21 @@ font_size = 15
 					...(before !== "" && { opacity: { sidebar: 65 } }),
 				});
 				const text = readFileSync(file(), "utf8");
-				for (const line of before.split(/(?<=\n)/)) expect(text).toContain(line);
+				for (const line of before.split(/(?<=\n)/))
+					if (!line.includes("enabled")) expect(text).toContain(line);
+				expect(TOML.parse(text).terminal).toEqual(TOML.parse(before).terminal);
 				if (before.includes("\r\n")) expect(text.replaceAll("\r\n", "")).not.toContain("\n");
 			},
 		);
+
+		it("leaves what the file holds as it is, whether a key is removed or added", async () => {
+			const before = "[appearance.opacity]\nsidebar = 65 # mine  \n\n\n";
+			writeFileSync(file(), before);
+			expect((await save({ theme: null })).statusCode).toBe(200);
+			expect(readFileSync(file(), "utf8")).toBe(before);
+			expect((await save({ theme: "nord" })).statusCode).toBe(200);
+			expect(readFileSync(file(), "utf8")).toBe(`${before}\n[appearance]\ntheme = "nord"\n`);
+		});
 
 		it("changes only the keys given of the opacity and the scrollbar", async () => {
 			writeFileSync(file(), BEFORE);

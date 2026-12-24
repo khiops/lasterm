@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
+import { registerFileArchiveRoutes } from "../api/file-archive.js";
 import { registerFileContentRoutes } from "../api/file-content.js";
 import { registerFileRoutes } from "../api/files.js";
 import type { SftpServerOptions } from "../session/sftp-server.fixture.js";
@@ -98,14 +99,24 @@ async function listed(server: FastifyInstance, dir: string): Promise<unknown> {
 	return response.json();
 }
 
+/** Take an archive's ticket for its route, as the hub's own hook does. */
+export function takeArchiveTickets(server: FastifyInstance, tickets: DownloadTickets): void {
+	server.decorateRequest("downloadGrant", null);
+	server.addHook("onRequest", async (request) => {
+		const { ticket } = request.query as { ticket?: string };
+		const { hostId } = request.params as { hostId?: string };
+		if (ticket === undefined || hostId === undefined) return;
+		request.downloadGrant = tickets.take(ticket, "archive", hostId);
+	});
+}
+
 /** Download responses holding their host, as the session manager counts them. */
 let holding = 0;
 
 export async function serverFor(files: HostFilesService): Promise<FastifyInstance> {
 	const server = Fastify({ logger: false, forceCloseConnections: true });
-	registerFileContentRoutes(server, {
-		files,
-		tickets: new DownloadTickets(),
+	const tickets = new DownloadTickets();
+	const holds = {
 		responseOpening: () => () => {},
 		responseOpen: () => {
 			holding++;
@@ -115,7 +126,10 @@ export async function serverFor(files: HostFilesService): Promise<FastifyInstanc
 				released = true;
 			};
 		},
-	});
+	};
+	registerFileContentRoutes(server, { files, tickets, ...holds });
+	takeArchiveTickets(server, tickets);
+	registerFileArchiveRoutes(server, { files, tickets, ...holds });
 	registerFileRoutes(server, { files, writerCheck: () => "holder" });
 	await server.ready();
 	return server;

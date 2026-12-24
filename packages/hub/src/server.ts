@@ -9,6 +9,7 @@ import Fastify from "fastify";
 import { registerAgentRoutes } from "./api/agents.js";
 import { registerChannelRoutes } from "./api/channels.js";
 import { registerConfigRoutes } from "./api/config.js";
+import { registerFileArchiveRoutes } from "./api/file-archive.js";
 import { registerFileContentRoutes, TICKET_ROUTES } from "./api/file-content.js";
 import { registerFileRoutes } from "./api/files.js";
 import { registerFontRoutes } from "./api/fonts.js";
@@ -378,6 +379,11 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			security: server.security,
 		});
 
+		const ticketInvalid = (reply: FastifyReply): FastifyReply =>
+			reply
+				.code(401)
+				.send({ error: "TICKET_INVALID", message: "The download ticket is not valid" });
+
 		server.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {
 			// CORS preflight is handled by @fastify/cors — skip auth.
 			if (request.method === "OPTIONS") return;
@@ -396,7 +402,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			// A browser's ordinary download carries no header: a GET on exactly a
 			// download route, with no bearer, passes on a ticket made for that
 			// route's kind and host (#840). Any other request carrying a ticket is
-			// judged by its bearer below, which never consumes a ticket.
+			// judged by its bearer below, which never consumes a ticket, but on the
+			// archive route, where nothing but a ticket passes.
 			const ticketRoute = TICKET_ROUTES[routePath];
 			const ticket = (request.query as { ticket?: unknown } | null)?.ticket;
 			if (
@@ -413,7 +420,9 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 				const grant =
 					hostId === null ? null : downloadTickets.take(ticket, ticketRoute.kind, hostId);
 				if (grant !== null) {
-					// A ticket of logs is worth what its token is worth now (#1339).
+					// Whatever answers this request, a refusal included.
+					reply.raw.once("close", grant.release);
+					// A ticket is worth what its token is worth now.
 					const verdict =
 						typeof grant.tokenHash === "string"
 							? judgeCredential(
@@ -432,10 +441,9 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 						return;
 					}
 				}
-				return reply
-					.code(401)
-					.send({ error: "TICKET_INVALID", message: "The download ticket is not valid" });
+				return ticketInvalid(reply);
 			}
+			if (ticketRoute?.kind === "archive" && request.method === "GET") return ticketInvalid(reply);
 
 			// WebSocket auth is handled at the message level (AUTH → AUTH_OK/AUTH_FAIL),
 			// not at the HTTP upgrade level.
@@ -692,6 +700,12 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			files: hostFiles,
 			tickets: downloadTickets,
 			responseOpen: (hostId, download) => activeSessionManager.downloadOpened(hostId, download),
+			responseOpening: (hostId) => activeSessionManager.downloadOpening(hostId),
+		});
+		registerFileArchiveRoutes(server, {
+			files: hostFiles,
+			tickets: downloadTickets,
+			responseOpen: (hostId) => activeSessionManager.downloadOpened(hostId),
 			responseOpening: (hostId) => activeSessionManager.downloadOpening(hostId),
 		});
 		registerTransferRoutes(server, {

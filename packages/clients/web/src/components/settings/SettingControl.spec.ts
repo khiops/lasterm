@@ -8,6 +8,7 @@ import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import "../../styles/base.css";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useThemeStore } from "../../stores/theme.js";
 import SettingControl from "./SettingControl.vue";
@@ -53,7 +54,7 @@ const switchInput = (): HTMLInputElement =>
 /** A dark and a light theme, with the keyboard's ring each draws: their accent. */
 const RINGS = [
 	["one-half-dark", "2px solid #61afef"],
-	["solarized-light", "2px solid #268bd2"],
+	["solarized-light", "2px solid #2279b6"],
 ] as const;
 
 function applyTheme(name: string): void {
@@ -138,7 +139,7 @@ describe("the switch", () => {
 		(theme, ring) => {
 			applyTheme(theme);
 			mountRow("toggle", false);
-			const track = root.querySelector(".toggle-track") as HTMLElement;
+			const track = root.querySelector(".app-switch__track") as HTMLElement;
 			expect(outlineOf(track)).not.toBe(ring);
 			keyboardOn(switchInput());
 			expect(outlineOf(track)).toBe(ring);

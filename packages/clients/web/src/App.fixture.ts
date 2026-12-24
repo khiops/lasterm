@@ -71,6 +71,10 @@ export interface WindowSetup {
 	session?: Record<string, string>;
 	/** Returns once mounted, without waiting for the startup to finish (a test holding its replies). */
 	noWait?: boolean;
+	/** The browser is not paired yet: no token is kept. Returns once mounted, as `noWait`. */
+	unpaired?: boolean;
+	/** The hub refuses the token kept. Returns once mounted, as `noWait`. */
+	refused?: boolean;
 	/** Answers the hub gives from the start, by "METHOD /path" (`FakeHub.answers`). */
 	answers?: Record<string, Answer>;
 }
@@ -104,6 +108,7 @@ export async function mountWindow(setup: WindowSetup = {}): Promise<MountedWindo
 	hub.hosts = setup.hosts ?? [{ id: HOST_A, label: "alpha", type: "local" }];
 	hub.hostGroups = setup.hostGroups ?? [];
 	hub.channels = setup.channels ?? [];
+	hub.acceptsToken = setup.refused !== true;
 	hub.ui = { onChannelDead: "readonly", ...(setup.ui ?? {}) };
 	for (const [request, answer] of Object.entries(setup.answers ?? {}))
 		hub.answers.set(request, answer);
@@ -125,19 +130,19 @@ export async function mountWindow(setup: WindowSetup = {}): Promise<MountedWindo
 	for (const [key, value] of Object.entries(setup.storage ?? {})) localStorage.setItem(key, value);
 	for (const [key, value] of Object.entries(setup.session ?? {}))
 		sessionStorage.setItem(key, value);
-	localStorage.setItem("lasterm_token", "a".repeat(64));
+	if (setup.unpaired !== true) localStorage.setItem("lasterm_token", "a".repeat(64));
 
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	useThemeStore().initialize();
-	expect(useAuthStore().token).not.toBeNull();
+	expect(useAuthStore().token === null).toBe(setup.unpaired === true);
 	root = document.createElement("div");
 	root.id = "app";
 	document.body.appendChild(root);
 	app = createApp({ render: () => h(App) });
 	app.use(pinia);
 	app.mount(root);
-	if (setup.noWait === true) return { hub, root };
+	if (setup.noWait || setup.unpaired || setup.refused) return { hub, root };
 	await vi.waitFor(() => {
 		if (root?.querySelector(".app-layout") === null) throw new Error("the window is not ready");
 	});

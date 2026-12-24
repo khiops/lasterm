@@ -2512,6 +2512,7 @@ pub(crate) fn link_folder(link: &Path, target: &Path) {
 }
 
 #[cfg(unix)]
+#[expect(clippy::disallowed_methods, reason = "a test's own folder")]
 pub(crate) fn link_folder(link: &Path, target: &Path) {
     std::os::unix::fs::symlink(target, link).unwrap();
 }

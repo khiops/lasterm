@@ -164,12 +164,17 @@ pub(crate) async fn download_destination(
 #[tauri::command]
 pub(crate) async fn pick_download_folder(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     downloads: tauri::State<'_, Downloads>,
 ) -> Result<Option<Folder>, String> {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
-    app.dialog().file().pick_folder(move |folder| {
-        let _ = tx.blocking_send(folder);
-    });
+    // Of the window, so that a click on it does not hide the dialog behind it.
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .pick_folder(move |folder| {
+            let _ = tx.blocking_send(folder);
+        });
     let Some(selected) = rx.recv().await else {
         return Err("DIALOG_CLOSED: the folder dialog did not answer".to_string());
     };
@@ -196,6 +201,7 @@ pub(crate) struct ChosenFile {
 #[tauri::command]
 pub(crate) async fn pick_download_file(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     downloads: tauri::State<'_, Downloads>,
     name: String,
 ) -> Result<Option<ChosenFile>, String> {
@@ -203,6 +209,7 @@ pub(crate) async fn pick_download_file(
     downloads.0.save_dialog_opened();
     app.dialog()
         .file()
+        .set_parent(&window)
         .set_title(messages::SAVE_DOWNLOAD.text(crate::native_locale(&app)))
         .set_file_name(&name)
         .save_file(move |path| {

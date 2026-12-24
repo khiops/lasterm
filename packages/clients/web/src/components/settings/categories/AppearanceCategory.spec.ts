@@ -14,9 +14,10 @@ import { hubFetch } from "../../../utils/hub-fetch.js";
 import AppearanceCategory from "./AppearanceCategory.vue";
 
 // No hub: the theme picker's requests get nothing.
-vi.mock("../../../utils/hub-fetch.js", () => ({
-	hubFetch: vi.fn(async () => new Response("[]", { status: 404 })),
+const mocks = vi.hoisted(() => ({
+	hubFetch: vi.fn(async (_url: string, _init?: RequestInit) => new Response("[]", { status: 404 })),
 }));
+vi.mock("../../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 let app: App | null = null;
 let root: HTMLElement;
@@ -52,6 +53,7 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	vi.restoreAllMocks();
+	mocks.hubFetch.mockClear();
 });
 
 describe("Appearance › Host rail › Badge size", () => {
@@ -95,7 +97,7 @@ describe("Appearance › Host rail › Badge size", () => {
 		};
 		await nextTick();
 		expect(radio("Small").checked).toBe(true);
-		expect(radio("Small").closest("label")?.classList.contains("badge-size-option--on")).toBe(true);
+		expect(radio("Small").closest("label")?.classList.contains("segmented-option--on")).toBe(true);
 	});
 
 	it("updates the radio group's accessible label and option names without changing stored values", async () => {
@@ -153,6 +155,76 @@ describe("Appearance › Keyboard › Show key hints", () => {
 		configStore.uiConfig = { onChannelDead: "readonly", keyboard: { keyHints: false } };
 		await nextTick();
 		expect(keyHintsSwitch()?.checked).toBe(false);
+	});
+});
+
+// Appearance › Settings › Settings open (#1390): one window's dialog, so global only.
+describe("Appearance › Settings open", () => {
+	// A chosen language stays in the storage.
+	afterEach(() => localStorage.clear());
+
+	function placement(label: string): HTMLInputElement | null {
+		const group = root.querySelector('[role="radiogroup"][aria-label="Settings open"]');
+		const option = [...(group?.querySelectorAll("label") ?? [])].find(
+			(l) => l.textContent?.trim() === label,
+		);
+		return option?.querySelector("input") ?? null;
+	}
+
+	it("is offered at global scope, on the right by default", () => {
+		mount("global");
+		expect(placement("On the right")?.checked).toBe(true);
+		expect(placement("In the centre")?.checked).toBe(false);
+		const row = placement("On the right")?.closest(".setting-row");
+		expect(row?.querySelector(".setting-label")?.textContent).toBe("Settings open");
+	});
+
+	it.each(["host", "channel"] as const)("is not offered at %s scope", (scope) => {
+		mount(scope);
+		expect(root.querySelector('input[name="settings-placement"]')).toBeNull();
+	});
+
+	it("applies the choice at once and saves it with the appearance", async () => {
+		mount("global");
+		placement("In the centre")?.click();
+		expect(useThemeStore().appearance.settingsPlacement).toBe("centre");
+		await nextTick();
+		expect(placement("In the centre")?.checked).toBe(true);
+		placement("On the right")?.click();
+		await vi.waitFor(() =>
+			expect(
+				mocks.hubFetch.mock.calls
+					.filter(([, init]) => init?.method === "PUT")
+					.map(([url, init]) => [new URL(url, "http://x").pathname, init?.body]),
+			).toEqual([
+				["/api/config/appearance", '{"settingsPlacement":"centre"}'],
+				["/api/config/appearance", '{"settingsPlacement":"right"}'],
+			]),
+		);
+	});
+
+	it.each([
+		["fr", "Ouverture des paramètres", "À droite", "Au centre"],
+		["es", "Apertura de la configuración", "A la derecha", "En el centro"],
+		["de", "Einstellungen öffnen sich", "Rechts", "In der Mitte"],
+		["pt-BR", "Abertura das configurações", "À direita", "No centro"],
+		["zh-Hans", "设置打开位置", "右侧", "居中"],
+		["ja", "設定を開く位置", "右側", "中央"],
+	] as const)("names the choice in %s", async (locale, group, right, centre) => {
+		localStorage.clear();
+		mount("global");
+		await useDisplayLanguageStore().choose(locale);
+		await nextTick();
+		const choice = root
+			.querySelector('input[name="settings-placement"]')
+			?.closest('[role="radiogroup"]');
+		expect(choice?.getAttribute("aria-label")).toBe(group);
+		expect(choice?.closest(".setting-row")?.querySelector(".setting-label")?.textContent).toBe(
+			group,
+		);
+		expect(
+			[...(choice?.querySelectorAll("label") ?? [])].map((l) => l.textContent?.trim()),
+		).toEqual([right, centre]);
 	});
 });
 

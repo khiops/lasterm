@@ -5,6 +5,7 @@
 			<div
 				v-if="visible"
 				class="settings-overlay"
+				:class="{ 'settings-overlay--centre': themeStore.appearance.settingsPlacement === 'centre' }"
 				@mousedown.self="$emit('close')"
 			>
 				<Transition name="settings-slide">
@@ -136,6 +137,7 @@ import { firstTabbable, trapTab } from '../../utils/focusable.js';
 import { controlKindOf, type KeyHint, settingsKeyHints } from '../../utils/key-hints.js';
 import { useHostsStore } from '../../stores/hosts.js';
 import { type Scope, useSettingsStore } from '../../stores/settings.js';
+import { useThemeStore } from '../../stores/theme.js';
 import { useToastStore } from '../../stores/toast.js';
 import AboutModal from '../AboutModal.vue';
 import KeyHintStrip from '../KeyHintStrip.vue';
@@ -172,6 +174,7 @@ const settingsStore = useSettingsStore();
 const hostsStore = useHostsStore();
 const channelsStore = useChannelsStore();
 const toastStore = useToastStore();
+const themeStore = useThemeStore();
 const language = useDisplayLanguageStore();
 const copy = (key: LocalizedMessage) => message(language.locale, key);
 
@@ -411,6 +414,31 @@ watch(
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
+}
+
+/* In the middle, where the window has room for the panel and a margin round it; a narrower
+   window keeps the panel on the right. 744px is the panel's 680px and two 32px margins; under
+   480px of height the margins would leave the detail no room. */
+@media (min-width: 744px) and (min-height: 480px) {
+	.settings-overlay--centre {
+		justify-content: center;
+		align-items: center;
+		padding: 32px;
+	}
+
+	.settings-overlay--centre .settings-panel {
+		box-sizing: border-box;
+		height: min(100%, 640px);
+		max-width: 100%;
+		border: 1px solid var(--nt-border);
+		border-radius: 12px;
+	}
+
+	/* No slide in from an edge: the overlay's fade is enough. */
+	.settings-overlay--centre .settings-slide-enter-from,
+	.settings-overlay--centre .settings-slide-leave-to {
+		transform: none;
+	}
 }
 
 .settings-header {

@@ -29,6 +29,38 @@
 				@select="onThemeSelect"
 			/>
 
+			<!-- Where Settings opens (global scope only: one window's dialog) -->
+			<section v-if="scope === 'global'" class="settings-section">
+				<h3 class="section-title">{{ text(settingsMessages.title) }}</h3>
+				<SettingRow
+					:label="text(copy.settingsPlacement)"
+					:scope="scope"
+					:is-overridden="true"
+				>
+					<div
+						class="segmented"
+						role="radiogroup"
+						:aria-label="text(copy.settingsPlacement)"
+					>
+						<label
+							v-for="option in PLACEMENT_OPTIONS"
+							:key="option.value"
+							class="segmented-option"
+							:class="{ 'segmented-option--on': placement === option.value }"
+						>
+							<input
+								type="radio"
+								name="settings-placement"
+								:value="option.value"
+								:checked="placement === option.value"
+								@change="onPlacementChange(option.value)"
+							/>
+							{{ text(option.label) }}
+						</label>
+					</div>
+				</SettingRow>
+			</section>
+
 			<!-- Auto-Switch (global scope only) -->
 			<section v-if="scope === 'global'" class="settings-section">
 				<h3 class="section-title">{{ text(copy.autoSwitch) }}</h3>
@@ -119,15 +151,15 @@
 					:is-overridden="true"
 				>
 					<div
-						class="badge-size"
+						class="segmented"
 						role="radiogroup"
 						:aria-label="text(copy.badgeSize)"
 					>
 						<label
 							v-for="option in BADGE_SIZE_OPTIONS"
 							:key="option.value"
-							class="badge-size-option"
-							:class="{ 'badge-size-option--on': badgeSize === option.value }"
+							class="segmented-option"
+							:class="{ 'segmented-option--on': badgeSize === option.value }"
 						>
 							<input
 								type="radio"
@@ -178,6 +210,7 @@ import SettingControl from "../SettingControl.vue";
 import { useAutoSwitch } from "../../../composables/useAutoSwitch.js";
 import { appearanceMessages as copy } from "../../../i18n/appearance-messages.js";
 import { type LocalizedMessage, message } from "../../../i18n/messages.js";
+import { settingsMessages } from "../../../i18n/settings-messages.js";
 import { useConfigStore } from "../../../stores/config.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useThemeStore } from "../../../stores/theme.js";
@@ -425,6 +458,22 @@ function onScrollbarChange(value: unknown) {
 	});
 }
 
+// ── Settings placement ────────────────────────────────────────────────
+
+const PLACEMENT_OPTIONS: {
+	label: LocalizedMessage;
+	value: AppearanceConfig["settingsPlacement"];
+}[] = [
+	{ label: copy.onTheRight, value: "right" },
+	{ label: copy.inTheCentre, value: "centre" },
+];
+
+const placement = computed(() => themeStore.appearance.settingsPlacement);
+
+function onPlacementChange(settingsPlacement: AppearanceConfig["settingsPlacement"]) {
+	void themeStore.updateAppearance({ settingsPlacement });
+}
+
 // ── Host rail ─────────────────────────────────────────────────────────
 
 const BADGE_SIZE_OPTIONS: { label: LocalizedMessage; value: HostRailBadgeSize }[] = [
@@ -510,9 +559,9 @@ function onKeyHintsToggle(value: unknown) {
 	color: var(--nt-accent);
 }
 
-/* Badge size: segments, the chosen one filled with the accent, as the exit
+/* One choice among a few: segments, the chosen one filled with the accent, as the exit
    card's "Always do this" scopes are. */
-.badge-size {
+.segmented {
 	display: inline-flex;
 	flex-shrink: 0;
 	border: 1px solid var(--nt-border);
@@ -520,7 +569,7 @@ function onKeyHintsToggle(value: unknown) {
 	overflow: hidden;
 }
 
-.badge-size-option {
+.segmented-option {
 	position: relative;
 	padding: 4px 12px;
 	font-size: 12px;
@@ -529,22 +578,22 @@ function onKeyHintsToggle(value: unknown) {
 	cursor: pointer;
 }
 
-.badge-size-option + .badge-size-option {
+.segmented-option + .segmented-option {
 	border-left: 1px solid var(--nt-border);
 }
 
-.badge-size-option:not(.badge-size-option--on):hover {
+.segmented-option:not(.segmented-option--on):hover {
 	background: var(--nt-hover);
 }
 
-.badge-size-option--on {
+.segmented-option--on {
 	background: var(--nt-accent);
 	color: var(--nt-accent-fg);
 }
 
 /* The radio itself is not drawn; the segment is. It stays in the page for the
    keyboard and screen readers. */
-.badge-size-option input {
+.segmented-option input {
 	position: absolute;
 	inset: 0;
 	margin: 0;
@@ -552,8 +601,13 @@ function onKeyHintsToggle(value: unknown) {
 	cursor: pointer;
 }
 
-.badge-size-option:has(input:focus-visible) {
+.segmented-option:has(input:focus-visible) {
 	outline: 2px solid var(--nt-accent);
 	outline-offset: -2px;
+}
+
+/* On the chosen segment, filled with the accent, the ring takes the text's colour. */
+.segmented-option--on:has(input:focus-visible) {
+	outline-color: var(--nt-accent-fg);
 }
 </style>

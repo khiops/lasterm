@@ -2938,6 +2938,12 @@ mod a_name_of_another_kind {
             step.go();
             bench.until_status(&id, Status::Ended);
             assert_eq!(bench.items(&id), ["saved", "failed"]);
+            // Refused by the engine, not by the system.
+            let why = bench.view(&id).items[1].reason.clone();
+            assert_eq!(
+                why.as_deref(),
+                Some("Its folder is now a link, which Lasterm does not follow")
+            );
             let lengths: Vec<u64> = std::fs::read_dir(&moved)
                 .unwrap()
                 .map(|entry| entry.unwrap().metadata().unwrap().len())

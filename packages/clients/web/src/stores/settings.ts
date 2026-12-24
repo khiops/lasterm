@@ -225,6 +225,21 @@ export const useSettingsStore = defineStore("settings", () => {
 		return undefined;
 	}
 
+	/**
+	 * What a scope's page shows: the value set there, else the one it inherits. For the terminals'
+	 * settings this is not the resolved value, which follows the selected terminal's own.
+	 */
+	function getEffective(scope: Scope, section: string, path: string): unknown {
+		if (!cascade.value) return undefined;
+		const inherited =
+			section !== "terminal"
+				? getResolved(section, path)
+				: scope === "global"
+					? getNestedValue(cascade.value.terminal.defaults, path)
+					: inheritedFrom(scope, section, path)?.value;
+		return getValue(scope, section, path) ?? inherited;
+	}
+
 	// ─── Mutations ────────────────────────────────────────────────────────
 
 	const pendingUpdates = new Map<string, ReturnType<typeof setTimeout>>();
@@ -420,6 +435,7 @@ export const useSettingsStore = defineStore("settings", () => {
 		isOverridden,
 		inheritedFrom,
 		getResolved,
+		getEffective,
 		updateSetting,
 		resetSetting,
 	};

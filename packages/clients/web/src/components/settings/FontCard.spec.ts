@@ -3,12 +3,11 @@
  * never reached, with a delete button that showed only under the mouse. Choosing the font is a
  * button now, and the delete button shows whenever the keyboard is on the card.
  */
-import { BUNDLED_THEMES, type FontFamily } from "@lasterm/shared";
-import { createPinia, setActivePinia } from "pinia";
+import type { FontFamily } from "@lasterm/shared";
+import { createPinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
-import { useThemeStore } from "../../stores/theme.js";
 import FontCard from "./FontCard.vue";
 
 const FAMILY = { family: "Iosevka Term", files: [] } as unknown as FontFamily;
@@ -20,7 +19,6 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root?.remove();
-	document.documentElement.removeAttribute("style");
 });
 
 function mountCard(selected: boolean) {
@@ -37,6 +35,7 @@ function mountCard(selected: boolean) {
 const select = (): HTMLButtonElement =>
 	root.querySelector(".font-card-select") as HTMLButtonElement;
 
+// Its delete button with the keyboard on the card or the mouse, its ring: FontCard.browser.spec.ts.
 describe("FontCard", () => {
 	it("chooses the font with a button the keyboard reaches, which says whether it is chosen", () => {
 		const { onSelect } = mountCard(true);
@@ -84,26 +83,5 @@ describe("FontCard", () => {
 		} finally {
 			await language.choose("system");
 		}
-	});
-
-	// Its delete button with the keyboard on the card, or the mouse: FontCard.browser.spec.ts.
-	it.each([
-		["one-half-dark", "2px solid #61afef"],
-		["solarized-light", "2px solid #268bd2"],
-	])("draws the keyboard's ring from the theme: %s", (theme, ring) => {
-		setActivePinia(createPinia());
-		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
-		mountCard(false);
-		const outline = (): string => {
-			const style = getComputedStyle(select());
-			return `${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor}`;
-		};
-		expect(outline()).not.toBe(ring);
-		select().focus();
-		// happy-dom keeps computed styles until the DOM changes, and a focus change is not one.
-		const mark = document.createComment("");
-		document.body.append(mark);
-		mark.remove();
-		expect(outline()).toBe(ring);
 	});
 });

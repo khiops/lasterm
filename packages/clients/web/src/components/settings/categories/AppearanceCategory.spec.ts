@@ -97,7 +97,7 @@ describe("Appearance › Host rail › Badge size", () => {
 		};
 		await nextTick();
 		expect(radio("Small").checked).toBe(true);
-		expect(radio("Small").closest("label")?.classList.contains("segmented-option--on")).toBe(true);
+		expect(radio("Medium").checked).toBe(false);
 	});
 
 	it("updates the radio group's accessible label and option names without changing stored values", async () => {

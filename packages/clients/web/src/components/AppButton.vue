@@ -59,7 +59,6 @@ withDefaults(defineProps<Base & ({ icon: true; label: string } | { icon?: false;
 	letter-spacing: normal;
 	white-space: nowrap;
 	cursor: pointer;
-	transition: background 0.1s;
 }
 
 .app-button:hover {

@@ -185,6 +185,16 @@ export function themeColour(name: string, within: Element = document.body): Rgb 
 	return [r, g, b];
 }
 
+/** One of the washes or grounds of the surface `within` is on, as a background the browser computes. */
+export function washOf(name: string, within: Element): string {
+	const probe = document.createElement("i");
+	probe.style.background = `var(${name})`;
+	within.append(probe);
+	const colour = getComputedStyle(probe).backgroundColor;
+	probe.remove();
+	return colour;
+}
+
 /** The contrast of a text on what it is drawn on, with every opacity over it. */
 export function textContrast(el: Element, pseudo?: string): number {
 	const [r, g, b, alpha] = textColour(el, pseudo);
@@ -204,6 +214,30 @@ export function textsIn(el: Element): Element[] {
 			at.getClientRects().length > 0 &&
 			!at.classList.contains("visually-hidden"),
 	);
+}
+
+/** What is typed or chosen in each field within `el`, and what an empty one shows, read as a text is. */
+export function fieldContrasts(el: Element): Array<[what: string, contrast: number]> {
+	return [
+		...el.querySelectorAll<HTMLInputElement>('.app-field:is(input:not([type="color"]), select)'),
+	].map((field) =>
+		field.value === "" && field.matches("input")
+			? [`placeholder ${field.placeholder}`, textContrast(field, "::placeholder")]
+			: [`typed ${field.value}`, textContrast(field)],
+	);
+}
+
+/** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
+export function inView(el: Element, what: string): void {
+	const box = el.getBoundingClientRect();
+	expect(box.width * box.height, `${what} is drawn`).toBeGreaterThan(0);
+	expect(box.left, `${what}, left`).toBeGreaterThanOrEqual(0);
+	expect(box.top, `${what}, top`).toBeGreaterThanOrEqual(0);
+	expect(box.right, `${what}, right`).toBeLessThanOrEqual(window.innerWidth);
+	expect(box.bottom, `${what}, bottom`).toBeLessThanOrEqual(window.innerHeight);
+	const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+	expect(el.contains(middle), `${what} is not covered`).toBe(true);
+	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
 }
 
 async function mouse(

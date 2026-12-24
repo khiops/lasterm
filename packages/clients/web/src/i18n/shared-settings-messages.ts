@@ -4,6 +4,15 @@ import { profileFormMessages } from "./profile-form-messages.js";
 import { terminalNavigationMessages } from "./terminal-navigation-messages.js";
 
 export const settingRowMessages = {
+	overridden: [
+		"Set here",
+		"Réglé ici",
+		"Definido aquí",
+		"Hier festgelegt",
+		"Definido aqui",
+		"在此处设置",
+		"ここで設定",
+	],
 	inherited: [
 		"(inherited: {value})",
 		"(hérité : {value})",

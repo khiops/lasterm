@@ -223,20 +223,21 @@ const containerClass = computed(() => {
 	];
 });
 
+// Both give up their part of the gap between them, in proportion.
 const firstStyle = computed(() => {
 	if (props.node.type !== "split") return {};
 	const r = props.node.ratio;
 	return props.node.direction === "vertical"
-		? { flexBasis: `${r * 100}%`, flexGrow: 0, flexShrink: 0, minWidth: 0 }
-		: { flexBasis: `${r * 100}%`, flexGrow: 0, flexShrink: 0, minHeight: 0 };
+		? { flexBasis: `${r * 100}%`, flexGrow: 0, flexShrink: 1, minWidth: 0 }
+		: { flexBasis: `${r * 100}%`, flexGrow: 0, flexShrink: 1, minHeight: 0 };
 });
 
 const secondStyle = computed(() => {
 	if (props.node.type !== "split") return {};
 	const r = props.node.ratio;
 	return props.node.direction === "vertical"
-		? { flexBasis: `${(1 - r) * 100}%`, flexGrow: 0, flexShrink: 0, minWidth: 0 }
-		: { flexBasis: `${(1 - r) * 100}%`, flexGrow: 0, flexShrink: 0, minHeight: 0 };
+		? { flexBasis: `${(1 - r) * 100}%`, flexGrow: 0, flexShrink: 1, minWidth: 0 }
+		: { flexBasis: `${(1 - r) * 100}%`, flexGrow: 0, flexShrink: 1, minHeight: 0 };
 });
 
 // ---------------------------------------------------------------------------

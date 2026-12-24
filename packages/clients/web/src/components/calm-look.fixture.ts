@@ -196,19 +196,24 @@ export function textsIn(el: Element): Element[] {
 	);
 }
 
-async function mouse(type: "mousePressed" | "mouseReleased" | "mouseMoved", el: Element | null) {
+async function mouse(
+	type: "mousePressed" | "mouseReleased" | "mouseMoved",
+	el: Element | null,
+	{ aside = 0, held = type === "mousePressed" } = {},
+) {
 	// The page under test is a frame of the runner's, which may scale it to fit.
 	const frame = window.frameElement?.getBoundingClientRect();
 	const scale = frame === undefined ? 1 : frame.width / window.innerWidth;
 	const box = el?.getBoundingClientRect();
 	const at = {
-		x: box === undefined ? 0 : (frame?.left ?? 0) + (box.left + box.width / 2) * scale,
+		x: box === undefined ? 0 : (frame?.left ?? 0) + (box.left + box.width / 2 + aside) * scale,
 		y: box === undefined ? 0 : (frame?.top ?? 0) + (box.top + box.height / 2) * scale,
 	};
 	await cdp().send("Input.dispatchMouseEvent", {
 		type,
 		...at,
-		button: type === "mouseMoved" ? "none" : "left",
+		button: type === "mouseMoved" && !held ? "none" : "left",
+		buttons: held ? 1 : 0,
 		clickCount: type === "mouseMoved" ? 0 : 1,
 	});
 }
@@ -232,6 +237,21 @@ export async function inEachState(
 	read("pressed");
 	await mouse("mouseMoved", null);
 	await mouse("mouseReleased", null);
+}
+
+/** Run `read` while `el` is dragged, the pointer `aside` pixels to its right. */
+export async function whileDragged(
+	el: Element,
+	aside: number,
+	read: () => void | Promise<void>,
+): Promise<void> {
+	await mouse("mouseMoved", el);
+	await mouse("mousePressed", el);
+	const start = el.getBoundingClientRect().left;
+	await mouse("mouseMoved", el, { aside, held: true });
+	await read();
+	await mouse("mouseReleased", el, { aside: aside - (el.getBoundingClientRect().left - start) });
+	await mouse("mouseMoved", null);
 }
 
 /** No transition, so that a state reads as it settles. */

@@ -329,7 +329,7 @@ CREATE TABLE transfers (
   token_id    TEXT,                    -- the paired device that holds the bytes; NULL without auth
   dest_dir    TEXT NOT NULL,           -- normalised for the host
   path_style  TEXT NOT NULL,           -- 'posix' | 'windows'
-  direction   TEXT NOT NULL DEFAULT 'upload',                     -- 'download' later
+  direction   TEXT NOT NULL DEFAULT 'upload',                     -- 'upload' alone
   state       TEXT NOT NULL,           -- 'running' | 'interrupted' | 'done' | 'discarded'
   on_conflict TEXT NOT NULL,           -- 'ask' | 'replace' | 'keep_both' | 'skip'
   verify      INTEGER NOT NULL DEFAULT 0,  -- SHA-256 over SSH commands (transfer_verify)

@@ -28,9 +28,11 @@ import {
 	WINDOWS_ROOT,
 } from "./host-paths.js";
 import {
+	type FolderBounds,
 	REPLACEMENT_CHARACTER,
 	type TreeBackend,
 	type TreeItem,
+	tooManyItems,
 	treeItemOf,
 	unreadable,
 } from "./tree.js";
@@ -234,7 +236,7 @@ export class SftpFileBackend implements FileBackend, TreeBackend {
 	}
 
 	/** What a folder holds, for a download of it (#840): nothing asked of its links. */
-	treeFolder(dir: string): Promise<readonly TreeItem[] | "gone"> {
+	treeFolder(dir: string, { signal, most }: FolderBounds): Promise<readonly TreeItem[] | "gone"> {
 		const what = "The folder could not be listed";
 		return this.run(async (session) => {
 			const folder = await this.lstatOrNull(session, dir);
@@ -254,11 +256,12 @@ export class SftpFileBackend implements FileBackend, TreeBackend {
 				if (isMissing(error) && (await this.lstatOrNull(session, dir)) === null) return "gone";
 				throw await this.explain(session, error, dir, what);
 			}
-			const items = await mapLimited(
-				found.filter(({ filename }) => filename !== "." && filename !== ".."),
-				LINK_CONCURRENCY,
-				(entry) => this.treeItem(session, dir, entry),
-			);
+			const entries = found.filter(({ filename }) => filename !== "." && filename !== "..");
+			if (entries.length > most) throw tooManyItems();
+			const items = await mapLimited(entries, LINK_CONCURRENCY, (entry) => {
+				signal.throwIfAborted();
+				return this.treeItem(session, dir, entry);
+			});
 			return items.filter((item) => item !== null);
 		}, what);
 	}

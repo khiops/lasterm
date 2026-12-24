@@ -42,6 +42,18 @@ export interface TreeEntry {
 	readonly code?: TreeCode;
 }
 
+/** What bounds the reading of one folder. */
+export interface FolderBounds {
+	/** Aborted once nobody waits for the tree. */
+	readonly signal: AbortSignal;
+	/** How many entries the whole tree may hold: a folder of more is not looked at. */
+	readonly most: number;
+}
+
+export function tooManyItems(): FileAccessError {
+	return new FileAccessError("TOO_MANY_ITEMS", "The folder holds more than one download can take");
+}
+
 /** One way to a host's folders. */
 export interface TreeBackend {
 	/**
@@ -50,7 +62,7 @@ export interface TreeBackend {
 	 * tell, and any other failure by its code: `NOT_FOUND` from a backend that
 	 * cannot tell a folder that went from one it may not see.
 	 */
-	treeFolder(dir: string): Promise<readonly TreeItem[] | "gone">;
+	treeFolder(dir: string, bounds: FolderBounds): Promise<readonly TreeItem[] | "gone">;
 }
 
 /** A host's folders for one walk. */
@@ -123,10 +135,7 @@ class Answer {
 			this.files > this.limits.files ||
 			this.bytes > this.limits.bytes
 		) {
-			throw new FileAccessError(
-				"TOO_MANY_ITEMS",
-				"The folder holds more than one download can take",
-			);
+			throw tooManyItems();
 		}
 	}
 
@@ -157,6 +166,7 @@ export async function walkTree(
 	limits: TreeLimits = TREE_LIMITS,
 ): Promise<{ path: string; entries: readonly TreeEntry[] }> {
 	const answer = new Answer(root, limits);
+	const bounds: FolderBounds = { signal, most: limits.entries };
 	const waiting: Folder[] = [{ path: root, entry: null }];
 
 	/** A folder that could not be read; throws what ends the whole walk. */
@@ -166,7 +176,8 @@ export async function walkTree(
 		if (
 			entry === null ||
 			!(error instanceof FileAccessError) ||
-			error.code === "HOST_NOT_CONNECTED"
+			error.code === "HOST_NOT_CONNECTED" ||
+			error.code === "TOO_MANY_ITEMS"
 		) {
 			throw error;
 		}
@@ -184,7 +195,7 @@ export async function walkTree(
 	const visit = async (folder: Folder): Promise<void> => {
 		let items: readonly TreeItem[] | "gone";
 		try {
-			items = await reader.treeFolder(folder.path);
+			items = await reader.treeFolder(folder.path, bounds);
 		} catch (error) {
 			await failed(folder, error);
 			return;

@@ -22,7 +22,14 @@ import {
 	pathStyleOf,
 	WINDOWS_ROOT,
 } from "./host-paths.js";
-import { REPLACEMENT_CHARACTER, type TreeBackend, type TreeItem, unreadable } from "./tree.js";
+import {
+	type FolderBounds,
+	REPLACEMENT_CHARACTER,
+	type TreeBackend,
+	type TreeItem,
+	tooManyItems,
+	unreadable,
+} from "./tree.js";
 
 /** The OS this hub runs on, as a host's `os` names it. */
 export function localHostOs(platform: NodeJS.Platform = process.platform): HostOs {
@@ -128,7 +135,10 @@ export class LocalFileBackend implements FileBackend, TreeBackend {
 	}
 
 	/** What a folder holds, for a download of it (#840): one `lstat` per entry, no link followed. */
-	async treeFolder(dir: string): Promise<readonly TreeItem[] | "gone"> {
+	async treeFolder(
+		dir: string,
+		{ signal, most }: FolderBounds,
+	): Promise<readonly TreeItem[] | "gone"> {
 		const what = "The folder could not be listed";
 		let names: string[];
 		try {
@@ -140,7 +150,9 @@ export class LocalFileBackend implements FileBackend, TreeBackend {
 			if (isGone(error)) return "gone";
 			throw localFailure(error, what);
 		}
+		if (names.length > most) throw tooManyItems();
 		const items = await mapLimited(names, STAT_CONCURRENCY, async (name) => {
+			signal.throwIfAborted();
 			try {
 				const stats = await fs.lstat(joinHostPath(dir, name, this.style));
 				const kind = kindOf(stats);

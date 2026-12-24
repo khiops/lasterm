@@ -2205,7 +2205,8 @@ option does nothing. A full disk fails the file with `NO_SPACE`, its temporary r
 
 **Holding the host's connection.** A running or queued upload holds its host's connection as a
 terminal does: an acquisition with only an upload behind it is not abandoned, an outdated remote
-daemon is not retired while one runs there (§ 3.17, #805) and is retired once the last one ends,
+daemon is not retired while one runs there (§ 3.17, #805) and is retired once the last one ends
+(unless a download still holds the host, § 6 Downloads),
 and Disconnect, Reconnect, `DELETE /api/sessions/:id`, Stop keeping an agent and Replace answer 409
 `TRANSFERS_WOULD_STOP` with `transfers`, the count, until the request says to stop them (§ 6).
 Forced, they become `interrupted`, and a retry resumes them. The local host's uploads go through
@@ -2919,6 +2920,7 @@ of the terminal included; the write lock plays no part.
 |--------|------|------|--------------|
 | GET | `/api/channels/:id/files/content` | ● or ticket | `?path=` → the file's bytes. One regular file: a link is refused, not followed |
 | GET | `/api/hosts/:hostId/files/content` | ● or ticket | The same by host, for a download that outlives its terminal |
+| GET | `/api/hosts/:hostId/files/tree` | ● | `?path=` → `{ path, entries: [{ rel_path, kind, size, mtime, code? }] }`: everything the folder holds, below |
 | POST | `/api/channels/:id/files/content-ticket` | ● | `{ path }` → `{ ticket, expires_in: 60 }` |
 | POST | `/api/hosts/:hostId/files/content-ticket` | ● | The same by host |
 
@@ -2941,6 +2943,29 @@ answers 200 with the whole file.
 before any header and answers 409 `FILE_CHANGED` when the looks disagree; a larger one keeps its last
 64 KiB until the second look agrees, and otherwise closes the connection before them, so the client
 holds fewer bytes than `Content-Length` promised.
+
+**A folder** is downloaded file by file, from its tree: every entry once, hidden ones included, with
+no cap of 5,000 per folder. `rel_path` is the entry's path under the folder, `/` between names, each
+name character for character as the host gives it; a folder comes before what it holds. `size` and
+`mtime` are a listing's. `kind` is `file`, `directory`, `link` (listed, never entered; what the
+content route refuses as `LINK_NOT_FOLLOWED`), `other` (a socket, a device…) or `unreadable`, with a
+`code`: a folder that could not be listed or an entry whose kind could not be read, with the reason
+of the errors below, and an entry the content route could not be asked for, with that route's own
+refusal: `VALIDATION_ERROR` for an absolute path over 4096 characters, `UNSUPPORTED_PATH` for a form
+it does not take (`%x%` on Windows) or a name that is no text (it holds U+FFFD; two such names may
+read the same, and each is an entry). The rest of the tree goes on. An entry known to have gone since
+its folder was listed is left out; where the host cannot tell that from one it refuses, as over SSH
+commands on a POSIX host, it is `unreadable`.
+
+The tree reads the host as the content route does, never through its agent. The whole request fails
+when the folder itself cannot be listed (409 `LINK_NOT_FOLLOWED` when it is a link, 400
+`UNSUPPORTED_PATH` for the list of a Windows host's drives), when the host is lost on the way (409
+`HOST_NOT_CONNECTED`), and past 100,000 files, 200,000 entries or 64 MiB of answer (413
+`TOO_MANY_ITEMS`). It stops when its client leaves.
+
+**`X-Lasterm-Download`**, 1 to 64 characters of `A-Z a-z 0-9 _ -` (400 `VALIDATION_ERROR`
+otherwise), names the download a content request belongs to: the open responses of one token with
+the same value count as one download. A response without it, or reached by a ticket, counts for itself.
 
 **Tickets** let a browser's ordinary download, which carries no header, reach the content route. A
 ticket is made through the bearer for one host and one path, is used once, within 60 s, on the
@@ -2965,9 +2990,17 @@ it), then up to eight 64 KiB READs at once, none asked while the client is not r
 is held for the whole read. SSH commands: a `sh` script, or an encoded PowerShell calling .NET only,
 prints a marker the hub chose for that read, a `size mtime` line (on POSIX by the path just after the file is opened; on Windows the open stream's length and the time by path), exactly the bytes asked
 for, then a second `size mtime` line; the hub looks for the marker in the first 64 KiB, past whatever
-the account's shell printed first. A client that leaves stops the read. An open download response
-holds its host's connection as an upload does: a gesture that would close it is refused,
-naming "1 download", until it is told to stop it (`force`, `stop_transfers`).
+the account's shell printed first. A client that leaves stops the read.
+
+**Holding the host.** A download with an open response holds its host's connection as an upload
+does: a gesture that would close it is refused, naming "1 download", until it is told to stop it
+(`force`, `stop_transfers`), and the host is not deleted. A yes covers what runs when it is carried
+out. To Disconnect, Reconnect, Stop keeping an agent, Replace or `DELETE /api/sessions/:id`, it means
+that the connection closes under the open responses, which end short of their `Content-Length`; what
+the client saved can go on once the host is connected again, by a range with `If-Range`.
+By itself the hub also keeps the host, rather than retire its outdated daemon (§ 3.17), while a
+response is being opened and for 20 s after the last one closed, so that a folder's download finds
+its host between two files. Those 20 s are in no question and delay no gesture.
 
 #### Transfers
 

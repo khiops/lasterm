@@ -195,6 +195,11 @@ describe.each(RUNNING)("the tree of a folder over $name (#840)", (kind) => {
 			// One separator between the folder and the name.
 			const long = "n".repeat(4097 - folder.length - 1);
 			mkdirSync(h.local(...names), { recursive: true });
+			if (!windowsMachine) {
+				// Removed from within: Linux refuses its absolute path.
+				const top = h.local();
+				restore.push(() => execFileSync("rm", ["-rf", names[0] ?? ""], { cwd: top }));
+			}
 			for (const name of [long.slice(0, 200), "short"]) {
 				if (windowsMachine) mkdirSync(h.local(...names, name));
 				else execFileSync("mkdir", [name], { cwd: h.local(...names) });
@@ -407,8 +412,7 @@ describe("a tree nobody waits for, or too large (#840)", () => {
 	);
 
 	it("refuses a tree over its limits", async () => {
-		const limits = { files: 3, entries: 5, bytes: 1000 };
-		const h = await start(LOCAL, { treeLimits: limits });
+		const h = await start(LOCAL, { treeLimits: { files: 3, entries: 5, bytes: 1000 } });
 		const refused = async () => {
 			const response = await ask(h);
 			return response.statusCode === 200 ? 200 : [response.statusCode, response.json().error.code];
@@ -421,9 +425,9 @@ describe("a tree nobody waits for, or too large (#840)", () => {
 		rmSync(h.local("d1"), { recursive: true });
 		expect(await refused()).toEqual([413, "TOO_MANY_ITEMS"]);
 		rmSync(h.local("d2", "fourth"));
-		for (const name of ["d3", "d4"]) mkdirSync(h.local(name));
+		mkdirSync(h.local("d2", "d3", "d4"), { recursive: true });
 		expect(await refused()).toEqual([413, "TOO_MANY_ITEMS"]);
-		for (const name of ["d3", "d4"]) rmSync(h.local(name), { recursive: true });
+		rmSync(h.local("d2", "d3"), { recursive: true });
 		expect(await refused()).toBe(200);
 		for (const name of ["a", "b"]) rmSync(h.local(name));
 		for (const letter of ["x", "y"]) {

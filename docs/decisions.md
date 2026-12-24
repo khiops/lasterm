@@ -419,7 +419,7 @@ NODE-SQLITE (#893).
 - **meta.db, not a file of its own.** Two tables, `transfers` and `transfer_items`, added by an
   additive migration (026): a downgraded hub opens the database as one ahead of its migrations and
   never names them, and the host cascade removes an upload with its host. No CHECK on states or
-  kinds, so that a later one (`download`) needs no table rebuild. The terminal is not a reference:
+  kinds, so that a later one needs no table rebuild. The terminal is not a reference:
   an upload outlives it, and a purged terminal must not take a resumable upload with it.
 - **What is written, and how often.** A state change at once, batched per turn in one transaction;
   a file's acknowledged prefix only every 8 MiB or 2 s, since a write per 1 MiB chunk of a gigabyte

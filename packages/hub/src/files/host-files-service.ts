@@ -249,8 +249,12 @@ class RemoteFiles implements FileBackend {
 		const exec =
 			loop === null ? this.exec : this.exec.through((script, ms) => loop.run(script, ms));
 		return {
-			treeFolder: (dir) =>
-				this.either((backend) => (backend === this.sftp ? this.sftp : exec).treeFolder(dir)),
+			treeFolder: (dir, bounds) =>
+				this.either((backend) => {
+					if (backend === this.sftp) return this.sftp.treeFolder(dir, bounds);
+					bounds.signal.throwIfAborted();
+					return exec.treeFolder(dir);
+				}),
 			answers: async () => {
 				if (this.shared.lost) return false;
 				if (this.support()?.offered !== false && (await this.sftp.answers())) return true;
@@ -586,7 +590,7 @@ export class HostFilesService {
 function localTreeReader(): TreeReader {
 	const backend = new LocalFileBackend();
 	return {
-		treeFolder: (dir) => backend.treeFolder(dir),
+		treeFolder: (dir, bounds) => backend.treeFolder(dir, bounds),
 		answers: async () => true,
 		close: () => {},
 	};

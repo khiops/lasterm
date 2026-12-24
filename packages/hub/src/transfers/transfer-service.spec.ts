@@ -381,7 +381,7 @@ describe("retry and cancel", () => {
 			).rejects.toMatchObject({ code: "ITEM_NOT_SENDING" });
 		}));
 
-	it("retry sends again only what failed, was cancelled or interrupted: a placed file never twice", () =>
+	it("retry sends again only what failed, a cancelled file only by its own, a placed one never twice", () =>
 		on(kind, async (h, s) => {
 			let fail = true;
 			s.world.wrap = (backend) => ({
@@ -403,6 +403,7 @@ describe("retry and cancel", () => {
 				file("f/ok.txt", data),
 				file("f/flaky.txt", data),
 				file("other.txt", data),
+				file("f/stopped.txt", data),
 			]);
 			await sendFile(s, transferId, "f/ok.txt", data);
 			await waitState(s, transferId, "f/ok.txt", "placed");
@@ -414,18 +415,37 @@ describe("retry and cancel", () => {
 			await waitFor(() => expect(temporaries(h, h.at("f"))).toEqual([]));
 			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 3 });
 			await waitState(s, transferId, "other.txt", "cancelled");
+			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 4 });
+			await waitState(s, transferId, "f/stopped.txt", "cancelled");
+			const cancelled = () =>
+				itemsOf(s, transferId).flatMap((item) =>
+					item.state === "cancelled" ? [item.item_id] : [],
+				);
+
+			// The upload's retry: its failed file only.
+			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+			expect(cancelled()).toEqual([3, 4]);
+			await expect(sendFile(s, transferId, "f/flaky.txt", data)).rejects.toMatchObject({
+				code: "NO_SPACE",
+			});
+			await waitState(s, transferId, "f/flaky.txt", "failed");
 
 			fail = false;
 			const opensBefore = new Map(s.world.opened);
-			// The folder's retry: its failed file only, never its placed one.
+			// The folder's retry: its failed file only, neither its placed one nor its cancelled one.
 			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: 0 });
 			await sendFile(s, transferId, "f/flaky.txt", data);
 			await waitState(s, transferId, "f/flaky.txt", "placed");
-			expect(itemOf(s, transferId, "other.txt").state).toBe("cancelled");
-			// The upload's retry: the cancelled one.
-			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
-			await sendFile(s, transferId, "other.txt", data);
-			await waitState(s, transferId, "other.txt", "placed");
+			expect(cancelled()).toEqual([3, 4]);
+			// Each cancelled file's own retry.
+			for (const [scope, path] of [
+				[3, "other.txt"],
+				[4, "f/stopped.txt"],
+			] as const) {
+				await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope });
+				await sendFile(s, transferId, path, data);
+				await waitState(s, transferId, path, "placed");
+			}
 			const openedAgain = [...s.world.opened].filter(
 				([path, count]) => count > (opensBefore.get(path) ?? 0),
 			);

@@ -634,7 +634,10 @@ export class TransferService {
 		this.schedulePump();
 	}
 
-	/** TRANSFER_RETRY: send again what failed, was cancelled or interrupted under a scope. */
+	/**
+	 * TRANSFER_RETRY: send again what failed or was interrupted under a scope. What was
+	 * cancelled is left alone, unless the scope is that very item (#1447).
+	 */
 	async retry(requester: TransferRequester, msg: TransferRetryMessage): Promise<void> {
 		const upload = this.controlled(requester, msg);
 		if (upload === null) return;
@@ -643,7 +646,9 @@ export class TransferService {
 			return this.refuseControl(requester, msg.transferId, "ITEM_NOT_FOUND", "No item has that id");
 		const again = scoped.filter(
 			(item) =>
-				item.state === "failed" || item.state === "cancelled" || item.state === "interrupted",
+				item.state === "failed" ||
+				item.state === "interrupted" ||
+				(item.state === "cancelled" && item.id === msg.scope),
 		);
 		if (again.length === 0) return;
 		if (!this.deps.isConnected(upload.hostId, upload.hostType)) {

@@ -490,7 +490,8 @@ NODE-SQLITE (#893).
   only Keep both or Skip. Every outcome (`replaced`, `kept_both` with its name, `skipped`, `merged`)
   is said per item, so a saved policy never acts unseen. "Always do this" stays the client's write
   through `planProfileWrite`, as for `when_ended`: the hub's answer is about this upload only.
-- **Placed is final.** Retry re-queues failed, cancelled and interrupted files only. A file whose
+- **Placed is final.** Retry re-queues failed and interrupted files only, and a cancelled one when it
+  is the file named: "Retry N failed" never sends what a person stopped (#1447). A file whose
   window left keeps its temporary and resumes from the contiguous prefix the host acknowledged; the
   same drop again joins the upload rather than starting a second one beside it.
 - **Verified where the bytes go through a shell.** Over SSH commands the hub hashes what it sends and

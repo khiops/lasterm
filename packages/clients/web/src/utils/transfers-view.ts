@@ -390,17 +390,17 @@ export function isFullyPlaced(counts: UploadCounts): boolean {
 		counts.files > 0 &&
 		count(counts.states, "placed") === counts.files &&
 		!needsAttention(counts) &&
+		count(counts.states, "cancelled") === 0 &&
 		retriable(counts) === 0
 	);
 }
 
-/** How many files under a node a Retry would send again. */
+/**
+ * How many files the Retry of a folder, or of a whole upload, sends again: what the person
+ * cancelled is left alone, and has a Retry of its own.
+ */
 export function retriable(counts: UploadCounts): number {
-	return (
-		count(counts.states, "failed") +
-		count(counts.states, "cancelled") +
-		count(counts.states, "interrupted")
-	);
+	return count(counts.states, "failed") + count(counts.states, "interrupted");
 }
 
 /** How many files under a node a Cancel would stop. */

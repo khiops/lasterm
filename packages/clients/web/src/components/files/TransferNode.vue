@@ -20,7 +20,7 @@
 			<span :id="nameId" class="node__name" :title="node.item.relPath">{{ node.name }}</span>
 			<span class="node__state">{{ text }}</span>
 			<AppButton
-				v-if="retry && retryCount > 0"
+				v-if="retry && (retryCount > 0 || cancelledItself)"
 				:id="retryId"
 				kind="quiet"
 				size="small"
@@ -28,7 +28,7 @@
 				data-node-retry
 				@click="retry(node.item.itemId)"
 			>
-				{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
+				{{ isFolder && retryCount > 0 ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
 			</AppButton>
 			<AppButton
 				v-if="cancel && cancelCount > 0"
@@ -126,6 +126,12 @@ const counted = computed<UploadCounts>(() =>
 		: props.node.counts,
 );
 const retryCount = computed(() => retriable(counted.value));
+/** A file, or a download's folder without files, that was cancelled: only its own Retry takes it again. */
+const cancelledItself = computed(
+	() =>
+		props.node.item.state === "cancelled" &&
+		(!isFolder.value || (props.direction === "download" && props.node.counts.files === 0)),
+);
 const cancelCount = computed(() => cancellable(counted.value));
 const percent = computed(() => percentOf({ bytes: props.node.item.size, acked: props.node.item.acked }));
 const shownChildren = computed(() => props.node.children.slice(0, shown.value));

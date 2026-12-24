@@ -2005,7 +2005,7 @@ conflict, of how many ("7 of 120"). Or it answers
 | `failed` | With its `reason` and `code`; its temporary removed. Retry sends it again |
 | `skipped` | Left out, as an answer or `on_conflict` said |
 | `conflict` | Something has its name at the destination: it waits for an answer, the others go on |
-| `cancelled` | Stopped, its temporary removed. Retry sends it again |
+| `cancelled` | Stopped, its temporary removed. A Retry of that file sends it again |
 | `interrupted` | Stopped by the window that sent it leaving, by the connection ending, or by the hub stopping; its temporary kept. Retry or a resume takes it up again |
 
 `outcome` is `placed`, `replaced`, `kept_both` (with `final_name`), `skipped`, and for a folder
@@ -2063,10 +2063,11 @@ or `"upload"`, the whole upload.
   An existing folder is never replaced: it is merged into, and each file in it that exists is a
   conflict of its own. "Always do this" is the client's: it writes `transfer_on_conflict` for the
   host or everywhere with `planProfileWrite` (`@lasterm/shared`), as Settings does, then answers.
-- RETRY queues again the `failed`, `cancelled` and `interrupted` files under the scope, and the
-  folders they are in that need it; a placed file is never sent again. One with a kept temporary
-  resumes where the host's bytes end; a whole one is only placed. The host is connected first if it
-  is not.
+- RETRY queues again the `failed` and `interrupted` files under the scope, and the folders they are
+  in that need it. A `cancelled` file is queued again only when the scope is that file: the retry of
+  a folder or of the whole upload leaves it alone. A placed file is never sent again. One with a
+  kept temporary resumes where the host's bytes end; a whole one is only placed. The host is
+  connected first if it is not.
 - CANCEL stops what is queued, sending, in conflict or interrupted under the scope, and removes
   their temporaries. Placed files stay where they are.
 

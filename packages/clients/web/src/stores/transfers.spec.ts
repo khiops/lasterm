@@ -863,6 +863,155 @@ describe("a re-drop after a reload", () => {
 	});
 });
 
+describe("the upload's card (#1378)", () => {
+	/** A folder whose content is told once `tell` is called. */
+	function slowFolder(files: [string, number][]) {
+		let tell = () => {};
+		const told = new Promise<void>((resolve) => (tell = resolve));
+		const whole = folder("docs", files);
+		const slow: DirectoryHandleLike = {
+			...whole,
+			async *values() {
+				await told;
+				yield* whole.values();
+			},
+		};
+		return { slow, tell };
+	}
+
+	/** The card over the pane, for what was dropped on it. */
+	async function dropped(handle: DirectoryHandleLike) {
+		const root = document.createElement("div");
+		document.body.appendChild(root);
+		const app = createApp(UploadConfirm, { place: "pane", paneId: "p1" });
+		app.mount(root);
+		onTestFinished(() => {
+			app.unmount();
+			root.remove();
+		});
+		void useTransfersStore().begin(target({ confirm: true }), [rootFromDirectoryHandle(handle)]);
+		await flush();
+		const button = (label: string) =>
+			[...root.querySelectorAll("button")].find((el) => el.textContent?.trim() === label);
+		return {
+			root,
+			button,
+			/** Its buttons in order, the one with the keyboard marked. */
+			foot: () =>
+				[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map((el) =>
+					[
+						el.textContent?.trim(),
+						...(el.classList.contains("app-button--main") ? ["main"] : []),
+						...(el.disabled ? ["disabled"] : []),
+						...(el === document.activeElement ? ["keyboard"] : []),
+					].join(", "),
+				),
+		};
+	}
+
+	it("Cancel alone while it counts, then Cancel and Upload, which gets the keyboard", async () => {
+		const { slow, tell } = slowFolder([["a.txt", 3]]);
+		const { root, button, foot } = await dropped(slow);
+		expect(foot()).toEqual(["Cancel, keyboard"]);
+		expect(button("Choose folder…")).toBeUndefined();
+		tell();
+		await flush();
+		expect(foot()).toEqual(["Cancel", "Upload, main, keyboard"]);
+		expect(button("Choose folder…")?.closest(".files-question__to")?.textContent).toContain(
+			"/home/pi",
+		);
+		button("Upload")?.click();
+		await flush();
+		expect(foot().slice(0, 1)).toEqual(["Cancel"]);
+		expect(foot()[1]).toContain("Starting…, main, disabled");
+		expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+	});
+
+	it("offers names a host refuses to be left out, main too, and no other folder", async () => {
+		useHostsStore().hosts = [{ id: HOST, label: "AD", os: "windows" } as never];
+		const { button, foot } = await dropped(
+			folder("docs", [
+				["a.txt", 3],
+				["aux.txt", 3],
+			]),
+		);
+		const [cancel, main] = foot();
+		expect([cancel, foot().length]).toEqual(["Cancel", 2]);
+		expect(main).toMatch(/, main, keyboard$/);
+		expect(button("Choose folder…")).toBeUndefined();
+		button(main?.split(",")[0] ?? "")?.click();
+		await flush();
+		expect(foot()[1]).toContain(", main, disabled");
+		const start = socket.sent.find((msg) => msg.type === "TRANSFER_START");
+		expect(start?.type === "TRANSFER_START" && start.items.map((item) => item.relPath)).toEqual([
+			"docs",
+			"docs/a.txt",
+		]);
+	});
+
+	it("Close alone, with the keyboard, for more files than an upload takes: nothing starts it", async () => {
+		const { slow, tell } = slowFolder(
+			Array.from({ length: 100_001 }, (_, i): [string, number] => [`f${i}`, 0]),
+		);
+		const { root, button, foot } = await dropped(slow);
+		tell();
+		await vi.waitFor(() => expect(foot()).toEqual(["Close, keyboard"]), { timeout: 20_000 });
+		expect(root.textContent).toContain("100,000");
+		expect([...root.querySelectorAll("button")].map((el) => el.textContent?.trim())).toEqual([
+			"Close",
+		]);
+		expect(root.querySelector("input")).toBeNull();
+		button("Close")?.click();
+		await flush();
+		expect(root.querySelector('[role="dialog"]')).toBeNull();
+		expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toEqual([]);
+	}, 30_000);
+
+	it("uploads to the folder typed and taken, an empty one changing nothing", async () => {
+		const { root, button, foot } = await dropped(folder("docs", [["a.txt", 3]]));
+		const typed = async (dir: string) => {
+			button("Choose folder…")?.click();
+			await flush();
+			const input = root.querySelector<HTMLInputElement>('input[type="text"]');
+			if (input === null) throw new Error("no folder to type");
+			expect(document.activeElement).toBe(input);
+			expect(button("Choose folder…")).toBeUndefined();
+			input.value = dir;
+			input.dispatchEvent(new Event("input"));
+			button("Use this folder")?.click();
+			await flush();
+			expect(foot()[1]).toBe("Upload, main, keyboard");
+		};
+		await typed("  ");
+		expect(root.textContent).toContain("› /home/pi");
+		await typed("/srv/<b>new</b>");
+		// A path stays text.
+		expect(root.textContent).toContain("› /srv/<b>new</b>");
+		button("Upload")?.click();
+		await flush();
+		const start = socket.sent.find((msg) => msg.type === "TRANSFER_START");
+		expect(start?.type === "TRANSFER_START" && start.dir).toBe("/srv/<b>new</b>");
+	});
+
+	it.each(["host", "global"])("choosing where (%s) ticks Don't ask again", async (where) => {
+		const { root } = await dropped(folder("docs", [["a.txt", 3]]));
+		const box = root.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		expect(box?.checked).toBe(false);
+		const radio = root.querySelector<HTMLInputElement>(`input[type="radio"][value="${where}"]`);
+		// The host is the one preset: choosing it again tells nothing, the other one first does.
+		if (where === "host") {
+			root.querySelector<HTMLInputElement>('input[value="global"]')?.click();
+			await flush();
+			box?.click();
+			await flush();
+			expect(box?.checked).toBe(false);
+		}
+		radio?.click();
+		await flush();
+		expect([box?.checked, radio?.checked]).toEqual([true, true]);
+	});
+});
+
 describe("an upload another window sends", () => {
 	it("is read whole the first time it is heard of, and sends nothing", async () => {
 		mocks.hubFetch.mockResolvedValue(

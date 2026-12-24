@@ -144,6 +144,71 @@ afterEach(() => {
 	root.remove();
 });
 
+/** The buttons at the card's foot, in order: their words, whether main, whether they can be pressed. */
+const foot = () =>
+	[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map((el) => [
+		el.textContent?.trim(),
+		el.classList.contains("app-button--main") ? "main" : "ordinary",
+		el.disabled ? "disabled" : "enabled",
+	]);
+
+describe("the card's buttons (#1378)", () => {
+	it("Cancel alone while it reads, then Cancel and the download, the keyboard left alone", async () => {
+		let give = (_: FilesAnswer<FolderTree>) => {};
+		mocks.readHostTree.mockReturnValue(new Promise((resolve) => (give = resolve)));
+		await open([folder("www")]);
+		expect(foot()).toEqual([["Cancel", "ordinary", "enabled"]]);
+		expect(button("Change…")).toBeUndefined();
+		expect(document.activeElement).toBe(card());
+		const elsewhere = document.createElement("input");
+		root.append(elsewhere);
+		elsewhere.focus();
+		give({ ok: true, value: { entries: [] } });
+		await settle();
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "enabled"],
+			["Download 1 folder", "main", "enabled"],
+		]);
+		expect(document.activeElement).toBe(elsewhere);
+	});
+
+	it("both disabled while it starts, and Change… with them, which is beside the destination", async () => {
+		let started = () => {};
+		shell.start = () => new Promise<void>((resolve) => (started = resolve));
+		await open([file("a.txt"), file("b.txt")]);
+		const change = button("Change…") as HTMLButtonElement;
+		expect(change.closest(".files-question__to")?.textContent).toContain(DOWNLOADS.path);
+		expect(change.disabled).toBe(false);
+		startButton().click();
+		await settle();
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "disabled"],
+			["Download 2 files", "main", "disabled"],
+		]);
+		expect(change.disabled).toBe(true);
+		started();
+		await settle();
+		expect(card()).toBeNull();
+	});
+
+	it("Cancel, then Read again, once the host is lost", async () => {
+		trees["/srv/app/www"] = "HOST_NOT_CONNECTED";
+		await open([folder("www")]);
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "enabled"],
+			["Read again", "main", "enabled"],
+		]);
+		expect(button("Change…")).toBeUndefined();
+	});
+
+	it("Close alone for more than one download takes", async () => {
+		trees["/srv/app/www"] = "TOO_MANY_ITEMS";
+		await open([folder("www")]);
+		expect(foot()).toEqual([["Close", "ordinary", "enabled"]]);
+		expect(button("Change…")).toBeUndefined();
+	});
+});
+
 describe("waits for an answer about existing files", () => {
 	const TAKEN: TakenName[] = [{ index: 0, by: "file" }];
 	const ASK_FIRST = "Choose what to do with what already exists first.";

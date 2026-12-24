@@ -1,60 +1,57 @@
 <template>
 	<!-- Before anything is written (#840): what will be saved, where, and what will be missing.
 	     Esc and Cancel write nothing, while the folders are read too. -->
-	<div
+	<FilesQuestion
 		v-if="request"
-		ref="card"
-		class="files-card download-card"
-		role="dialog"
+		ref="frame"
+		class="download-card"
+		place="panel"
 		:aria-labelledby="titleId"
-		tabindex="-1"
-		data-own-escape
 		@keydown.esc.stop.prevent="cancel"
 	>
-		<p :id="titleId" class="download-card__title">
-			{{ t(copy.title, { what, host: request.hostLabel, folder: request.dir }) }}
-		</p>
+		<template #title>
+			<span :id="titleId">{{ t(copy.title, { what, host: request.hostLabel, folder: request.dir }) }}</span>
+		</template>
 
-		<p v-if="store.phase === 'reading'" class="files-card__text" role="status">{{ t(copy.reading) }}</p>
-		<p v-else-if="store.phase === 'lost'" class="files-card__text files-card__text--warn" role="alert">
+		<p v-if="store.phase === 'reading'" role="status">{{ t(copy.reading) }}</p>
+		<p v-else-if="store.phase === 'lost'" class="text-error" role="alert">
 			{{ t(copy.notRead, { reason: store.failure?.message ?? "" }) }}
 		</p>
-		<p v-else-if="plan?.tooMany" class="files-card__text files-card__text--warn" role="alert">
+		<p v-else-if="plan?.tooMany" class="text-error" role="alert">
 			{{ t(copy.tooMany, { files: number(TRANSFER_MAX_FILES), entries: number(DOWNLOAD_MAX_ENTRIES) }) }}
 		</p>
 		<template v-else-if="plan">
-			<p v-if="store.archive === null" class="files-card__text download-card__to">
-				<span>{{ t(copy.to) }}</span>
-				<code>{{ store.folder?.path ?? "…" }}</code>
-				<button type="button" class="files-btn" :disabled="starting" @click="store.changeFolder()">{{ t(copy.change) }}</button>
-			</p>
-			<p v-if="store.problem !== null" class="files-card__text files-card__text--warn" role="alert">
+			<div v-if="store.archive === null" class="files-question__to">
+				<span class="download-card__to">{{ t(copy.to) }} <code>{{ store.folder?.path ?? "…" }}</code></span>
+				<AppButton size="small" :disabled="starting" @click="store.changeFolder()">{{ t(copy.change) }}</AppButton>
+			</div>
+			<p v-if="store.problem !== null" class="text-error" role="alert">
 				{{ store.refusal?.message ?? t(store.problem === "folder" ? copy.folderProblem : copy.startProblem) }}
 				{{ store.problemReason }}
 			</p>
-			<p class="files-card__text">{{ summary }}</p>
-			<p v-if="store.archive !== null" class="files-card__text">
+			<p>{{ summary }}</p>
+			<p v-if="store.archive !== null">
 				{{ t(copy.archiveFile, { name: store.archive }) }}<br />
 				{{ t(copy.archiveHow) }}
 			</p>
-			<p v-if="store.large" class="files-card__text files-card__text--warn">
+			<p v-if="store.large" class="text-warning">
 				{{ t(copy.large, { files: files(store.written.files), size: size(store.written.bytes) }) }}
 			</p>
-			<p v-if="request.cutShort" class="files-card__text files-card__text--warn">{{ t(copy.cutShort) }}</p>
-			<p v-if="store.longPaths" class="files-card__text">{{ t(copy.longPaths) }}</p>
+			<p v-if="request.cutShort" class="text-warning">{{ t(copy.cutShort) }}</p>
+			<p v-if="store.longPaths">{{ t(copy.longPaths) }}</p>
 
 			<fieldset v-if="store.taken.length > 0" class="download-card__question" :disabled="starting">
 				<legend class="download-card__legend">{{ t(copy.existingQuestion) }}</legend>
-				<p v-if="existingFiles > 0" class="files-card__text files-card__text--warn">
+				<p v-if="existingFiles > 0" class="text-warning">
 					{{ counted(existingFiles, copy.existsOne, copy.existsMany) }}
 				</p>
-				<div v-if="otherKind.length > 0" class="files-card__text">
-					<span class="files-card__text--warn">{{ counted(otherKind.length, copy.otherKindOne, copy.otherKindMany) }}</span>
+				<div v-if="otherKind.length > 0" class="download-card__missing">
+					<span class="text-warning">{{ counted(otherKind.length, copy.otherKindOne, copy.otherKindMany) }}</span>
 					<DownloadCardNames :names="otherKind" />
 					<template v-if="store.existing === 'replace' || store.existing === 'ask'">{{ t(copy.askedLater) }}</template>
 				</div>
 				<div class="download-card__answers">
-					<label v-for="[answer, text] in ANSWERS" :key="answer" class="download-card__answer">
+					<label v-for="[answer, text] in ANSWERS" :key="answer" class="app-check">
 						<input v-model="store.existing" type="radio" :value="answer" :name="existingName" />
 						{{ t(text) }}
 					</label>
@@ -65,7 +62,7 @@
 				<legend class="download-card__legend">{{ namesText }}</legend>
 				<DownloadCardNames :names="plan.renamed.map((name) => `${name.path} → ${name.name}`)" />
 				<div class="download-card__answers">
-					<label v-for="[answer, text] in NAME_ANSWERS" :key="answer" class="download-card__answer">
+					<label v-for="[answer, text] in NAME_ANSWERS" :key="answer" class="app-check">
 						<input
 							type="radio"
 							:value="answer"
@@ -78,38 +75,32 @@
 				</div>
 			</fieldset>
 
-			<div v-for="missing in left" :key="missing.text" class="files-card__text">
+			<div v-for="missing in left" :key="missing.text" class="download-card__missing">
 				{{ missing.text }}
 				<DownloadCardNames :names="missing.names" />
 			</div>
 		</template>
 
-		<div class="files-card__actions">
-			<button
-				v-if="store.phase === 'lost'"
-				type="button"
-				class="files-btn files-btn--primary"
-				@click="store.readAgain()"
-			>
-				{{ t(copy.readAgain) }}
-			</button>
-			<button
+		<template #foot>
+			<p v-if="reason !== null" :id="reasonId" class="text-soft" role="status">{{ reason }}</p>
+		</template>
+		<template #buttons>
+			<AppButton :disabled="starting" @click="cancel">
+				{{ t(plan?.tooMany ? appMessages.close : dialogActions.cancel) }}
+			</AppButton>
+			<AppButton v-if="store.phase === 'lost'" kind="main" @click="store.readAgain()">{{ t(copy.readAgain) }}</AppButton>
+			<AppButton
 				v-else-if="plan && !plan.tooMany"
-				type="button"
-				class="files-btn files-btn--primary"
+				kind="main"
 				data-download-start
 				:disabled="store.blocked !== null || starting"
 				:aria-describedby="reason !== null ? reasonId : undefined"
 				@click="start"
 			>
 				{{ t(store.archive === null ? copy.download : copy.downloadArchive, { what: written }) }}
-			</button>
-			<button type="button" class="files-btn" :disabled="starting" @click="cancel">
-				{{ t(plan?.tooMany ? appMessages.close : dialogActions.cancel) }}
-			</button>
-		</div>
-		<p v-if="reason !== null" :id="reasonId" class="download-card__reason" role="status">{{ reason }}</p>
-	</div>
+			</AppButton>
+		</template>
+	</FilesQuestion>
 </template>
 
 <script setup lang="ts">
@@ -128,7 +119,9 @@ import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadCardStore } from "../../stores/download-card.js";
 import { DOWNLOAD_MAX_ENTRIES, type ExistingAnswer } from "../../utils/download-plan.js";
 import { formatSize } from "../../utils/files-panel.js";
+import AppButton from "../AppButton.vue";
 import DownloadCardNames from "./DownloadCardNames.vue";
+import FilesQuestion from "./FilesQuestion.vue";
 
 const emit = defineEmits<{
 	/** The card went: the keyboard goes back where it was. */
@@ -230,7 +223,8 @@ const reason = computed(() => {
 	return blocked === "counting" && store.problem !== null ? null : t(copy[blocked]);
 });
 
-const card = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof FilesQuestion> | null>(null);
+const card = computed(() => frame.value?.card ?? null);
 
 // The card takes the keyboard when it opens. Later it only takes back a focus that a control of
 // its own lost by going: the person may be typing elsewhere while large folders are read.
@@ -255,59 +249,21 @@ async function start(): Promise<void> {
 </script>
 
 <style scoped>
-.files-card {
-	margin: 8px;
-	padding: 10px 12px;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	box-shadow: var(--nt-shadow);
-	font-size: 12px;
-}
-
-/* A short panel scrolls the card rather than squeezing the list out. */
-.download-card {
-	flex: 0 1 auto;
-	min-height: 120px;
-	max-height: 65%;
-	overflow-y: auto;
-}
-
-.download-card:focus {
-	outline: none;
-}
-
-.download-card__title {
-	margin: 0 0 8px;
-	font-size: 13px;
-	font-weight: 600;
-	overflow-wrap: anywhere;
-}
-
-.files-card__text {
-	margin: 0 0 8px;
-	line-height: 1.4;
-	overflow-wrap: anywhere;
-}
-
-.files-card__text--warn {
-	font-weight: 600;
-}
-
 .download-card__to {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 4px 6px;
+	flex: 1;
+	min-width: 0;
 }
 
 .download-card__question {
 	min-width: 0;
 	margin: 0 0 8px;
 	padding: 6px 8px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
+}
+
+.download-card__question > p {
+	margin: 0 0 6px;
 }
 
 .download-card__legend {
@@ -318,55 +274,11 @@ async function start(): Promise<void> {
 .download-card__answers {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 4px 12px;
-	margin-top: 4px;
+	gap: 6px 14px;
+	margin-top: 6px;
 }
 
-.download-card__answer {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	cursor: pointer;
-}
-
-.files-card__actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-}
-
-.download-card__reason {
-	margin: 6px 0 0;
-	font-size: 11px;
-}
-
-.files-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 3px 10px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.files-btn--primary {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.files-btn:disabled {
-	opacity: 0.5;
-	cursor: default;
-}
-
-.files-btn:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
+.download-card__missing {
+	margin: 0 0 8px;
 }
 </style>

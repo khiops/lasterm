@@ -419,7 +419,7 @@
 			</div>
 			<!-- The keys of the rail, the list or the tab bar while the keyboard is in one of
 			     them: under the rail and the list, never over a terminal (#639). -->
-			<KeyHintStrip class="zone-key-hints" :resolve="windowKeyHints" />
+			<KeyHintStrip class="zone-key-hints surface-ground" :resolve="windowKeyHints" />
 			</div>
 		</template>
 	</div>
@@ -3166,10 +3166,15 @@ function activePaneOf(tabId: string): string | null {
 	return layout.activePaneIds.value[tabId] ?? findFirstLeafPaneId(root);
 }
 
-/** Whether the active pane needs telling from others: a tab showing two terminals or more. */
+/**
+ * Whether the active pane needs telling from others: a tab showing two terminals or more, one
+ * whose shell has yet to start not being one.
+ */
 function tabHasSeveralTerminals(tabId: string): boolean {
 	const root = layout.layouts.value[tabId];
-	return root !== null && root !== undefined && collectTerminalChannelIds(root).length > 1;
+	if (root === null || root === undefined) return false;
+	const started = (id: string) => channelsStore.pendingHostOf(id) === undefined;
+	return collectTerminalChannelIds(root).filter(started).length > 1;
 }
 
 /**
@@ -3317,6 +3322,10 @@ body,
 	grid-row: 2;
 	min-width: 0;
 	background: rgba(var(--nt-ground-rgb), var(--nt-sidebar-alpha));
+	/* On the window's ground, with its texts and without a line. */
+	--nt-border: transparent;
+	--nt-text-muted: var(--s-soft);
+	--nt-text-secondary: var(--s-text);
 }
 
 .resize-handle {

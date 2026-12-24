@@ -608,27 +608,32 @@ describe("the window's one ground", () => {
 			expect(sameColour(drawn(x, count.top + 2), [24, 24, 37], 1), `at ${x}`).toBe(true);
 	});
 
-	it("takes each area's own opacity, over one colour", async () => {
-		await openFull();
-		useThemeStore().applyOpacity({ terminal: 100, sidebar: 70, hostRail: 90, tabBar: 50 });
-		// As the desktop draws it over the window's material.
-		document.querySelector(".app-root")?.classList.add("app-root--transparent");
-		const layers = await layersAt(areas());
-		const ALPHA: Record<string, number> = {
-			"the title bar": 1,
-			"the title bar's last row": 1,
-			"the overflow count": 1,
-			"the rail": 0.9,
-			"the rail's last column": 0.9,
-			"the list's first column": 0.7,
-			"the list": 0.7,
-			"the list's last column": 0.7,
-		};
-		for (const [area, { alpha, colour }] of Object.entries(layers)) {
-			expect(alpha, area).toBeCloseTo(ALPHA[area] ?? 0.5, 1);
-			expect(sameColour(colour, [24, 24, 37], 4), `${area}: ${colour}`).toBe(true);
-		}
-	});
+	it.each(Object.entries(GROUNDS))(
+		"takes each area's own opacity, over one colour, in %s",
+		async (name, ground) => {
+			await openFull();
+			const theme = AWKWARD_THEMES[name];
+			if (theme !== undefined) useThemeStore().applyTheme(theme);
+			useThemeStore().applyOpacity({ terminal: 100, sidebar: 70, hostRail: 90, tabBar: 50 });
+			// As the desktop draws it over the window's material.
+			document.querySelector(".app-root")?.classList.add("app-root--transparent");
+			const layers = await layersAt(areas());
+			const ALPHA: Record<string, number> = {
+				"the title bar": 1,
+				"the title bar's last row": 1,
+				"the overflow count": 1,
+				"the rail": 0.9,
+				"the rail's last column": 0.9,
+				"the list's first column": 0.7,
+				"the list": 0.7,
+				"the list's last column": 0.7,
+			};
+			for (const [area, { alpha, colour }] of Object.entries(layers)) {
+				expect(alpha, area).toBeCloseTo(ALPHA[area] ?? 0.5, 1);
+				expect(sameColour(colour, ground, 4), `${area}: ${colour}`).toBe(true);
+			}
+		},
+	);
 
 	it("lies once under a gap, an edge and a card's rounded corner, and not under a terminal", async () => {
 		await sideBySide();
@@ -687,6 +692,8 @@ describe("the cards", () => {
 		]);
 
 		// The line on each side, and a corner of 10 px: on its diagonal, 3 px in.
+		const card = pane("P2")?.querySelector(".app-card") as Element;
+		expect(getComputedStyle(card).borderRadius).toBe("10px");
 		const drawn = await pixels();
 		const line = themeColour("--nt-card-line");
 		const middle: Point = [second.left + second.width / 2, second.top + second.height / 2];
@@ -776,6 +783,43 @@ describe("the active terminal's line", () => {
 			},
 		});
 		expect(await marked("P1", "V1")).toEqual([false, false]);
+		// The empty pane is a card as the others.
+		const empty = cardOf("V1");
+		const drawn = await pixels();
+		const line = themeColour("--nt-card-line");
+		expect(sameColour(drawn(empty.left, empty.top + 200), line, 1)).toBe(true);
+		expect(sameColour(drawn(empty.left + 200, empty.top), line, 1)).toBe(true);
+	});
+
+	it("goes once one of the two terminals is detached, or while the second has yet to start", async () => {
+		const { hub } = await sideBySide();
+		focusPane("P1");
+		await settle();
+		expect(await marked("P1")).toEqual([true]);
+		pane("P2")
+			?.querySelector(".terminal-area")
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		const detach = [...document.querySelectorAll<HTMLElement>(".context-menu__item")].find(
+			(item) => item.textContent?.trim() === "Detach",
+		);
+		detach?.click();
+		await settle();
+		const picker = document.querySelector(".vacant-pane");
+		expect(picker, "an empty pane").not.toBeNull();
+		focusPane("P1");
+		await settle();
+		expect(await marked("P1")).toEqual([false]);
+
+		hub.answersSpawns = false;
+		picker?.querySelector<HTMLElement>(".picker-row")?.click();
+		await settle();
+		expect(document.querySelector(".vacant-pane")).toBeNull();
+		const panes = [...document.querySelectorAll<HTMLElement>("[data-pane-id]")].map(
+			(el) => el.dataset.paneId as string,
+		);
+		expect(panes).toHaveLength(2);
+		expect(await marked(...panes)).toEqual([false, false]);
 	});
 });
 
@@ -805,6 +849,26 @@ describe("the floating files panel's top", () => {
 		await settle();
 		expect(document.querySelectorAll(".tab")).toHaveLength(0);
 		expect(top()).toBe(29);
+	});
+});
+
+describe("the search bar across the foot of a pane", () => {
+	it("keeps every button inside a pane too narrow for one line", async () => {
+		await page.viewport(1000, 700);
+		await sideBySide({ ui: { search: { position: "bottom-bar" } } });
+		focusPane("P1");
+		await press("F", { ctrl: true, shift: true });
+		const card = cardOf("P1");
+		expect(card.width).toBeLessThan(384);
+		const bar = pane("P1")?.querySelector(".search-overlay") as Element;
+		const buttons = [...bar.querySelectorAll(".app-button")];
+		expect(buttons.length).toBe(7);
+		for (const button of buttons) {
+			const drawn = button.getBoundingClientRect();
+			expect(drawn.left, button.className).toBeGreaterThan(card.left);
+			expect(drawn.right, button.className).toBeLessThan(card.right);
+			expect(drawn.bottom, button.className).toBeLessThan(card.bottom);
+		}
 	});
 });
 
@@ -867,17 +931,22 @@ describe("the handles between the cards, and the window's close button", () => {
 		},
 	);
 
-	it("a splitter dragged past its stop keeps its mark until the drag ends", async () => {
-		await sideBySide();
-		const handle = document.querySelector(".pane-splitter") as HTMLElement;
-		const mark = themeColour("--nt-ground-mark");
-		await whileDragged(handle, -5000, async () => {
-			await settle();
-			expect(handle.getBoundingClientRect().left).toBeGreaterThan(0);
-			expect(background(handle)).toBe(`rgb(${mark.join(", ")})`);
-		});
-		expect(background(handle)).toBe("rgb(24, 24, 37)");
-	});
+	it.each([".pane-splitter", ".files-resize-handle"])(
+		"%s dragged past its stop keeps its mark until the drag ends",
+		async (selector) => {
+			await sideBySide();
+			focusPane("P1");
+			await press("E", { ctrl: true, shift: true });
+			const handle = document.querySelector(selector) as HTMLElement;
+			const mark = themeColour("--nt-ground-mark");
+			await whileDragged(handle, -5000, async () => {
+				await settle();
+				expect(handle.getBoundingClientRect().left).toBeGreaterThan(0);
+				expect(background(handle)).toBe(`rgb(${mark.join(", ")})`);
+			});
+			expect(background(handle)).toBe("rgb(24, 24, 37)");
+		},
+	);
 
 	it("the close button turns red under the pointer", async () => {
 		desktop.on = true;

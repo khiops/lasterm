@@ -102,9 +102,19 @@ export const transferMessages = {
 		"{count} 个失败",
 		"{count} 件失敗",
 	],
-	conflict: [
+	/** On a pane's header, which has less room than the panel. */
+	conflictChip: [
 		"{count} to decide",
 		"{count} à décider",
+		"{count} por resolver",
+		"{count} offen",
+		"{count} a decidir",
+		"{count} 个待处理",
+		"{count} 件の判断待ち",
+	],
+	conflict: [
+		"{count} to decide",
+		"{count} en attente de décision",
 		"{count} por resolver",
 		"{count} offen",
 		"{count} a decidir",

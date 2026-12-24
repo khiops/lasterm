@@ -78,7 +78,7 @@
 							:class="{
 								'badge--ring': grid && host.id === hostsStore.selectedHostId,
 							}"
-							:style="{ backgroundColor: badgeGround(host) }"
+							:style="tintOf(host)"
 						>
 							<img
 								v-if="host.iconType === 'image' && host.iconValue"
@@ -88,7 +88,6 @@
 							<span
 								v-else
 								class="badge-initials"
-								:style="{ color: tintOf(host).text }"
 								>{{
 									host.iconType === 'emoji' && host.iconValue
 										? host.iconValue
@@ -363,15 +362,10 @@ function groupTitle(section: HostGroupSection): string {
 
 const grid = computed(() => props.columns > 1);
 
-/** The tint of a host's own colour its badge is drawn in (#1378). */
-function tintOf(host: Host): ReturnType<typeof themeStore.hostTint> {
-	return themeStore.hostTint(getHostColor(host));
-}
-
-/** The selected host's badge is a shade stronger than the others. */
-function badgeGround(host: Host): string {
-	const tint = tintOf(host);
-	return host.id === hostsStore.selectedHostId ? tint.raised : tint.rest;
+/** The tint of a host's own colour its badge is drawn in, stronger once hovered or selected (#1378). */
+function tintOf(host: Host): Record<string, string> {
+	const { rest, raised, text } = themeStore.hostTint(getHostColor(host));
+	return { "--badge-rest": rest, "--badge-raised": raised, color: text };
 }
 
 /** The badge size's geometry, for the stylesheet. */
@@ -851,8 +845,9 @@ onMounted(() => {
 }
 
 .badge-wrapper.selected .badge,
-.badge-wrapper:not(.selected):hover .badge {
+.badge-wrapper:hover .badge {
 	border-radius: var(--rail-squircle);
+	background: var(--badge-raised);
 }
 
 /* The keyboard's badge (#637): a ring in the theme's accent, apart from the selection's. */
@@ -897,6 +892,10 @@ onMounted(() => {
 }
 
 .badge {
+	/* Set from script on this element (tintOf). */
+	--badge-rest: initial;
+	--badge-raised: initial;
+	background: var(--badge-rest);
 	width: var(--rail-badge);
 	height: var(--rail-badge);
 	border-radius: 50%;

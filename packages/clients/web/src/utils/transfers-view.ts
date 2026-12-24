@@ -637,7 +637,7 @@ export function chipFor(
 	}
 	if (deciding > 0) {
 		return {
-			text: `⚠ ${counted(transferMessages.conflict, deciding, display)}`,
+			text: `⚠ ${counted(transferMessages.conflictChip, deciding, display)}`,
 			warn: true,
 			label: label("deciding", deciding),
 		};

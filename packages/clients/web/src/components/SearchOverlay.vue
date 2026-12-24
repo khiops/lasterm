@@ -320,6 +320,8 @@ function toggleOption(key: keyof SearchOptions): void {
 
 .search-overlay__input-row {
 	display: flex;
+	/* A pane too narrow for one line takes two: no button is cut. */
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 4px;
 }

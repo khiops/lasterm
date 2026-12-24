@@ -260,7 +260,8 @@ describe("HostRail local badge (#656)", () => {
 	it("draws a tint of the colour, and the emoji, saved for the local host", async () => {
 		const { hostsStore } = mountRail();
 		const disc = (): HTMLElement => badge("local").querySelector(".badge") as HTMLElement;
-		const before = disc().style.backgroundColor;
+		const tint = () => disc().style.getPropertyValue("--badge-rest");
+		const before = tint();
 		// The host as the hub answers its update, which the store puts in the list.
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(
 			new Response(
@@ -289,7 +290,7 @@ describe("HostRail local badge (#656)", () => {
 		await nextTick();
 		expect(before).not.toBe("#462e1e");
 		// One part of #ff8800 in the ground of the default theme.
-		expect(disc().style.backgroundColor).toBe("#462e1e");
+		expect(tint()).toBe("#462e1e");
 		expect(disc().querySelector(".badge-initials")?.textContent).toBe("🚀");
 	});
 });

@@ -14,7 +14,12 @@ import {
 } from "../utils/colour.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
-import { optionalHex, surfaceVariables, hostTint as tintOf } from "../utils/surface-colours.js";
+import {
+	optionalHex,
+	solid,
+	surfaceVariables,
+	hostTint as tintOf,
+} from "../utils/surface-colours.js";
 import { useAuthStore } from "./auth.js";
 
 export { contrastRatio, hexToRgb, hexToRgba, readableForeground, readableText, TEXT_CONTRAST_AA };
@@ -166,7 +171,8 @@ export const useThemeStore = defineStore("theme", () => {
 		);
 		root.setProperty("--nt-border", theme.ui.border);
 		root.setProperty("--nt-accent", theme.ui.accent);
-		root.setProperty("--nt-badge", theme.ui.badge);
+		// Opaque, as the text drawn on it is chosen for.
+		root.setProperty("--nt-badge", solid(theme.ui.badge));
 		root.setProperty("--nt-scrollbar-thumb", theme.ui.scrollbarThumb);
 		root.setProperty("--nt-scrollbar-track", theme.ui.scrollbarTrack);
 		root.setProperty("--nt-search-highlight", theme.ui.searchHighlight);

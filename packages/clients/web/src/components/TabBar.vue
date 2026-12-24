@@ -844,6 +844,16 @@ function onTabDragEnd(): void {
 	cursor: pointer;
 }
 
+/* The end of the tab, past its close button, or alone there without one: it selects as the rest does. */
+.tab__select::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 6px;
+}
+
 /* The keyboard's tab (#637): a ring in the theme's accent, inside the tab. */
 .tab__select:focus {
 	outline: none;
@@ -992,10 +1002,6 @@ function onTabDragEnd(): void {
 	padding: 0 4px;
 }
 
-.tab-bar__add-group .tab-bar__add--chevron {
-	width: 18px;
-}
-
 /* Hidden tabs beyond an edge (#1200). Zero-width sticky anchors keep the cue out of the
    layout: the bar keeps its height and its tabs their width. The counter is a text-and-arrow
    button on a fade, not the profile menu's boxed ▾ beside the + button. */
@@ -1028,16 +1034,29 @@ function onTabDragEnd(): void {
 	pointer-events: auto;
 }
 
-/* The ground under the counter whatever its state, so its own washes stay off it. */
-.tab-bar .tab-bar__edge .tab-bar__more--left {
+/* The fade lies under the counter, whose own ground tells its state. */
+.tab-bar__edge .tab-bar__more::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+}
+
+.tab-bar__edge .tab-bar__more--left {
 	left: 0;
 	padding-right: 18px;
+}
+
+.tab-bar__edge .tab-bar__more--left::before {
 	background: linear-gradient(to right, var(--s-ground) 60%, transparent);
 }
 
-.tab-bar .tab-bar__edge .tab-bar__more--right {
+.tab-bar__edge .tab-bar__more--right {
 	right: 0;
 	padding-left: 18px;
+}
+
+.tab-bar__edge .tab-bar__more--right::before {
 	background: linear-gradient(to left, var(--s-ground) 60%, transparent);
 }
 

@@ -125,6 +125,25 @@ describe("TerminalPane failure, drawn", () => {
 		expect(clickAtMiddleOf(button("Retry")!)).toBe(button("Retry"));
 		expect(clickAtMiddleOf(button("Close")!)).toBe(button("Close"));
 	});
+
+	it("keeps its buttons in a narrow pane, however long a word the reason holds", async () => {
+		freshWindow();
+		useChannelsStore().registerPendingSpawn("pending-1", HOST);
+		mount({ channel: ref<string | null>("pending-1") });
+		sized();
+		root.style.width = "150px";
+		await vi.waitFor(() => expect(spawns()).toHaveLength(1));
+		spawnRefused("SPAWN_FAILED", `/srv/${"a-very-long-name".repeat(8)}`);
+		await vi.waitFor(() => expect(button("Retry")).toBeDefined());
+
+		const pane = one(".terminal-pane").getBoundingClientRect();
+		for (const label of ["Retry", "Close"]) {
+			const box = button(label)!.getBoundingClientRect();
+			expect(box.left, label).toBeGreaterThanOrEqual(pane.left);
+			expect(box.right, label).toBeLessThanOrEqual(pane.right);
+			expect(clickAtMiddleOf(button(label)!)).toBe(button(label));
+		}
+	});
 });
 
 describe("TerminalPane exit card, drawn (#927)", () => {
@@ -311,50 +330,61 @@ describe("TerminalPane's header under what covers its terminal", () => {
 
 	it("is drawn as before when the connection is lost, which veils the terminal", async () => {
 		await openLook();
+		const [header, terminal] = [one(".pane-header"), one(".terminal-container")];
 		const before = await pixels();
+		expect(drawnOver(before, header).length).toBeGreaterThan(100);
+		const place = header.getBoundingClientRect();
 		useSessionStore().connected = false;
 		await vi.waitFor(() => one(".reconnecting-overlay"));
 		const after = await pixels();
-		const [header, terminal] = [one(".pane-header"), one(".terminal-container")];
+		expect(header.getBoundingClientRect()).toEqual(place);
 		expect(drawnOver(after, header)).toEqual(drawnOver(before, header));
 		expect(drawnOver(after, terminal)).not.toEqual(drawnOver(before, terminal));
 	});
 });
 
 describe("TerminalPane drawn at the size another client gives its terminal", () => {
-	it("draws one layer under the terminal, the ground beside it, and a line between", async () => {
-		// The ground, the card and the terminal in one colour.
-		const theme = BUNDLED_THEMES["one-half-dark"]!;
-		useThemeStore().applyTheme({ ...theme, ui: { ...theme.ui, sidebar: theme.colors.background } });
-		useThemeStore().applyOpacity({ terminal: 60, sidebar: 100, hostRail: 100, tabBar: 80 });
-		mountPane(ref(T), "live");
-		sized();
-		root.style.cssText += "; position: absolute; top: 0; left: 0";
-		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
-		attachOk(T, "", { cols: 20, rows: 5 });
-		await settle();
-		const xterm = one(".xterm") as HTMLElement;
-		xterm.style.height = "90px";
-		const container = one(".terminal-container");
-		const [box, room] = [xterm.getBoundingClientRect(), container.getBoundingClientRect()];
-		expect(box.right).toBeLessThan(room.right - 40);
+	it.each<[string, string, Rgb]>([
+		["the terminal's colour", "#282c34", [40, 44, 52]],
+		["another colour", "#803030", [128, 48, 48]],
+	])(
+		"draws one layer under it, the ground beside it in %s, and a line between",
+		async (_, sidebar, ground) => {
+			const theme = BUNDLED_THEMES["one-half-dark"]!;
+			useThemeStore().applyTheme({ ...theme, ui: { ...theme.ui, sidebar } });
+			useThemeStore().applyOpacity({ terminal: 60, sidebar: 100, hostRail: 100, tabBar: 80 });
+			mountPane(ref(T), "live");
+			sized();
+			root.style.cssText += "; position: absolute; top: 0; left: 0";
+			await vi.waitFor(() => expect(attaches()).toHaveLength(1));
+			attachOk(T, "", { cols: 20, rows: 5 });
+			await settle();
+			const xterm = one(".xterm") as HTMLElement;
+			xterm.style.height = "90px";
+			const container = one(".terminal-container");
+			const [box, room] = [xterm.getBoundingClientRect(), container.getBoundingClientRect()];
+			expect(box.right).toBeLessThan(room.right - 40);
 
-		const drawn = await layersAt({
-			terminal: [box.left + 100, box.top + 40],
-			right: [box.right + 20, box.top + 40],
-			below: [box.left + 100, box.bottom + 40],
-			line: [box.right, box.top + 40],
-		});
-		const card: Rgb = [40, 44, 52];
-		expect(drawn.terminal?.alpha).toBeCloseTo(0.6, 1);
-		expect(sameColour(drawn.terminal!.colour, card, 4)).toBe(true);
-		for (const beside of [drawn.right!, drawn.below!]) {
-			expect(beside.alpha).toBeCloseTo(0.8, 1);
-			expect(sameColour(beside.colour, card, 4), beside.colour.join()).toBe(true);
-		}
-		expect(sameColour(drawn.line!.colour, themeColour("--nt-card-line"))).toBe(true);
-		expect(sameColour(drawn.line!.colour, card, 4)).toBe(false);
-	});
+			const drawn = await layersAt({
+				terminal: [box.left + 100, box.top + 40],
+				right: [box.right + 20, box.top + 40],
+				below: [box.left + 100, box.bottom + 40],
+				"line at its right": [box.right, box.top + 40],
+				"line under it": [box.left + 100, box.bottom],
+			});
+			const card: Rgb = [40, 44, 52];
+			expect(drawn.terminal?.alpha).toBeCloseTo(0.6, 1);
+			expect(sameColour(drawn.terminal!.colour, card, 4)).toBe(true);
+			for (const beside of [drawn.right!, drawn.below!]) {
+				expect(beside.alpha).toBeCloseTo(0.8, 1);
+				expect(sameColour(beside.colour, ground, 4), beside.colour.join()).toBe(true);
+			}
+			for (const side of ["line at its right", "line under it"]) {
+				expect(sameColour(drawn[side]!.colour, themeColour("--nt-card-line")), side).toBe(true);
+				expect(sameColour(drawn[side]!.colour, card, 4), side).toBe(false);
+			}
+		},
+	);
 
 	it("scrolls when it is smaller than the terminal", async () => {
 		await openLook(); // 100 columns of 9 px, in 400 px
@@ -362,6 +392,10 @@ describe("TerminalPane drawn at the size another client gives its terminal", () 
 		expect(container.scrollWidth).toBeGreaterThan(container.clientWidth);
 		await userEvent.wheel(container, { delta: { x: 50, y: 0 } });
 		await vi.waitFor(() => expect(container.scrollLeft).toBe(50));
+		(one(".xterm") as HTMLElement).style.height = "900px";
+		expect(container.scrollHeight).toBeGreaterThan(container.clientHeight);
+		await userEvent.wheel(container, { delta: { x: 0, y: 40 } });
+		await vi.waitFor(() => expect(container.scrollTop).toBe(40));
 		// The text's inset, the columns and the scrollbar.
 		expect(one(".xterm").getBoundingClientRect().width).toBe(6 + 900 + 12);
 	});
@@ -500,38 +534,55 @@ describe("TerminalPane's header", () => {
 			const wider = letters.measureText("abcdefghijklmnopqrstuvwxyz").width / 146.7;
 			const wordsFit = Math.ceil((500 * Math.max(1, wider)) / 10) * 10;
 
+			const actions = [...header.querySelectorAll<HTMLElement>(".wl-action-btn")];
+			expect(actions).toHaveLength(2);
+			const chip = one(".transfer-chip");
+			await widen(header, 1000);
+			const words = actions.map((action) => action.innerText.trim());
+			const [chipWords, chipName] = [one(".transfer-chip__text").textContent, chip.ariaLabel];
+			expect(Math.min(...words.map((word) => word.length))).toBeGreaterThan(1);
+
 			const steps: string[] = [];
-			for (let width = 1000; width >= 300; width -= 10) {
+			for (let width = 1000; width >= 200; width -= 10) {
 				await widen(header, width);
 				const dropped = [
 					!shown(header.querySelector(".wl-label")) && "word",
-					!shown(header.querySelector(".wl-action-text")) && "labels",
+					![...header.querySelectorAll(".wl-action-text")].some(shown) && "labels",
 					chipIsCut() && "chip",
 				].filter((step) => step !== false);
 				if (steps.at(-1) !== dropped.join()) steps.push(dropped.join());
-				if (width === wordsFit) expect(dropped, `at ${width} px`).not.toContain("labels");
+				if (width >= wordsFit)
+					expect([...header.querySelectorAll(".wl-action-text")].map(shown), `${width} px`).toEqual(
+						[true, true],
+					);
+				// Narrower still, only the order in which the parts give way is looked at.
+				if (width < 300) continue;
 
-				// Whatever the width: nothing cut but the title, and the same height.
+				// Whatever the width: nothing cut but the title, everything there, and the same height.
+				expect(shown(header.querySelector(".pane-rec")), `${width} px`).toBe(true);
+				expect(shown(header.querySelector(".files-button")), `${width} px`).toBe(true);
 				expect(header.scrollWidth, `${width} px`).toBeLessThanOrEqual(header.clientWidth);
 				expect(header.getBoundingClientRect().height).toBe(28);
 			}
-			const whole = ["", "word", "word,labels", "word,labels,chip"];
-			expect(steps).toEqual(whole.slice(0, steps.length));
-			expect(steps.length).toBeGreaterThanOrEqual(3);
+			expect(steps).toEqual(["", "word", "word,labels", "word,labels,chip"]);
+			await widen(header, 300);
 
 			// At 300 px, both actions are there and say what they do.
-			const actions = [...header.querySelectorAll<HTMLElement>(".wl-action-btn")];
-			expect(actions).toHaveLength(2);
-			const right = header.getBoundingClientRect().right;
+			expect(actions.map((action) => action.ariaLabel)).toEqual(words);
+			const around = header.getBoundingClientRect();
 			for (const action of actions) {
-				expect(action.getAttribute("aria-label")).not.toBe("");
-				expect(action.getBoundingClientRect().width).toBe(24);
-				expect(action.getBoundingClientRect().right).toBeLessThanOrEqual(right);
+				const box = action.getBoundingClientRect();
+				expect([box.width, box.height]).toEqual([24, 24]);
+				expect(box.right).toBeLessThanOrEqual(around.right);
+				expect(box.top).toBeGreaterThanOrEqual(around.top);
+				expect(box.bottom).toBeLessThanOrEqual(around.bottom);
 			}
-			const chip = one(".transfer-chip");
-			expect(chip.textContent?.trim().startsWith("⚠")).toBe(true);
-			expect(chip.getAttribute("aria-label")?.length).toBeGreaterThan(8);
+			expect(chipWords?.trim().startsWith("⚠")).toBe(true);
+			expect(one(".transfer-chip__text").textContent).toBe(chipWords);
 			expect(one(".transfer-chip__text").getBoundingClientRect().width).toBeGreaterThan(8);
+			// Its name is the whole sentence the wide header gives, on the pointer too.
+			expect([chip.ariaLabel, (chip as HTMLElement).title]).toEqual([chipName, chipName]);
+			expect(chipName?.length).toBeGreaterThan(chipWords?.length ?? 0);
 		},
 	);
 
@@ -578,5 +629,6 @@ describe("TerminalPane's header", () => {
 		activeAt.value = 0;
 		await settle();
 		expect(seen(), "active").toBe(true);
+		expect(places()).toEqual(before);
 	});
 });

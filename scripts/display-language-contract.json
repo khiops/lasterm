@@ -1838,6 +1838,7 @@
 		"transferChipMessages.running.other": "{count},{percent}",
 		"transferMessages.cancelled": "{count}",
 		"transferMessages.conflict": "{count}",
+		"transferMessages.conflictChip": "{count}",
 		"transferMessages.failed": "{count}",
 		"transferMessages.interrupted": "{count}",
 		"transferMessages.keptUntil": "{date},{summary}",

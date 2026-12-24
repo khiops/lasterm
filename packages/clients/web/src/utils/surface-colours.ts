@@ -35,7 +35,7 @@ export function optionalHex(value: unknown): string | undefined {
 }
 
 /** A required colour of a theme, without the alpha it may carry. */
-function solid(value: string): string {
+export function solid(value: string): string {
 	return optionalHex(value) ?? "#808080";
 }
 
@@ -61,7 +61,7 @@ function worst(text: string, grounds: readonly string[]): number {
 	return Math.min(...grounds.map((ground) => contrastRatio(rgb(text), rgb(ground))));
 }
 
-/** The nearest colour to `colour` that reads on every one of `grounds`, else black or white, whichever reads best. */
+/** `colour`, darkened or lightened by small steps until it reads on every one of `grounds`; else black or white, whichever reads best. */
 function fit(colour: string, grounds: readonly string[], min: number): string {
 	let candidate = colour;
 	// A change made for one ground can undo another's: a few rounds settle it, or nothing does.

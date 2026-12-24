@@ -52,6 +52,19 @@ describe("AppButton", () => {
 		},
 	);
 
+	it("draws each kind on its own ground", () => {
+		const GROUNDS = {
+			main: "rgb(1, 1, 1)",
+			ordinary: "rgb(2, 2, 2)",
+			quiet: "rgba(0, 0, 0, 0)",
+			danger: "rgb(3, 3, 3)",
+		};
+		form.style.cssText =
+			"--s-main: rgb(1, 1, 1); --s-hover: rgb(2, 2, 2); --s-danger-rest: rgb(3, 3, 3)";
+		for (const kind of KINDS)
+			expect(getComputedStyle(mount({ kind })).backgroundColor, kind).toBe(GROUNDS[kind]);
+	});
+
 	it("clicks once, without submitting the form it is in", () => {
 		const onClick = vi.fn();
 		mount({ onClick }).click();

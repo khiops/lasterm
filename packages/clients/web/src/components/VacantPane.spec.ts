@@ -413,7 +413,9 @@ describe("CommandPalette's rows", () => {
 			const icon = el.querySelector(".palette-item-icon");
 			return {
 				label: el.querySelector(".palette-item-label")?.textContent ?? "",
-				picture: icon?.querySelector("svg.app-icon path") ? "drawing" : (icon?.textContent ?? ""),
+				picture:
+					(icon?.querySelector("svg.app-icon path") ? "drawing" : "") +
+					(icon?.textContent?.trim() ?? ""),
 				kind: el.querySelector(".palette-item-type")?.textContent ?? null,
 			};
 		});
@@ -422,6 +424,8 @@ describe("CommandPalette's rows", () => {
 	it("show a drawing, or the emoji the user chose, and no kind under a heading that says it", async () => {
 		await open([]);
 		const actions = under("Actions");
+		const offered = useCommandPalette().results.value.filter(({ type }) => type === "action");
+		expect(actions.map(({ label }) => label)).toEqual(offered.map(({ label }) => label));
 		expect(actions.length).toBeGreaterThan(3);
 		for (const { label, picture, kind } of actions) {
 			expect([label, picture, kind]).toEqual([label, "drawing", null]);
@@ -443,5 +447,21 @@ describe("CommandPalette's rows", () => {
 		expect(recent.map(({ kind }) => kind)).toEqual(["Channel", "Profile", null, null]);
 		const host = [...document.querySelectorAll(".palette-item")][3];
 		expect(host?.querySelector(".host-pick-row__label")?.textContent).toBe("web-2");
+	});
+
+	it("open a terminal on a recent host with the keyboard, as on any host", async () => {
+		const openOnHost = vi.fn();
+		await open(["action:files-show", "host:web-2"]);
+		useCommandPalette().onOpenHost.value = openOnHost;
+		onTestFinished(() => {
+			useCommandPalette().onOpenHost.value = null;
+		});
+		const input = document.querySelector(".palette-input") as HTMLInputElement;
+		keydown(input, "ArrowDown");
+		await nextTick();
+		const lit = document.querySelector(".palette-item.selected");
+		expect(lit).toBe(document.querySelectorAll(".palette-item")[1]);
+		keydown(input, "Enter");
+		expect(openOnHost).toHaveBeenCalledExactlyOnceWith("web-2");
 	});
 });

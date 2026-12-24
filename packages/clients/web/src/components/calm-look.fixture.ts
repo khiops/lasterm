@@ -96,8 +96,8 @@ export function drawnGround(el: Element | null): Rgb {
 	const layers: Array<[...Rgb, number]> = [];
 	for (let at = el; at !== null; at = at.parentElement) {
 		const style = getComputedStyle(at);
-		if (style.backgroundImage.startsWith("linear-gradient")) {
-			const wash = coloursIn(style.backgroundImage);
+		for (const image of style.backgroundImage.split("linear-gradient(").slice(1)) {
+			const wash = coloursIn(image);
 			if (new Set(wash.map(String)).size !== 1) throw new Error("a gradient, not a wash");
 			layers.push(...wash.slice(0, 1));
 		}
@@ -174,11 +174,11 @@ function textColour(el: Element, pseudo?: string): [number, number, number, numb
 	return colour;
 }
 
-/** A colour of the theme, by the name of its variable. */
-export function themeColour(name: string): Rgb {
+/** A colour of the theme, or of the surface `within` is on, by the name of its variable. */
+export function themeColour(name: string, within: Element = document.body): Rgb {
 	const probe = document.createElement("i");
 	probe.style.color = `var(${name})`;
-	document.body.appendChild(probe);
+	within.appendChild(probe);
 	const [r, g, b] = textColour(probe);
 	probe.remove();
 	return [r, g, b];
@@ -227,24 +227,31 @@ async function mouse(
 }
 
 /**
- * Run `read` with `el` at rest, under the pointer, then pressed; the press ends away from it, so
- * that it clicks nothing.
+ * Run `read` with `el` at rest, under the pointer, then pressed unless `press` is off; the press
+ * ends away from it, so that it clicks nothing.
  */
 export async function inEachState(
 	el: Element,
-	read: (state: "at rest" | "hovered" | "pressed") => void,
+	read: (state: "at rest" | "hovered" | "pressed") => void | Promise<void>,
+	{ press = true } = {},
 ): Promise<void> {
 	el.scrollIntoView({ block: "nearest", inline: "nearest" });
 	await mouse("mouseMoved", null);
-	read("at rest");
+	await read("at rest");
 	await mouse("mouseMoved", el);
 	if (!el.matches(":hover")) throw new Error("the pointer is not over the element");
-	read("hovered");
-	await mouse("mousePressed", el);
-	if (!el.matches(":active")) throw new Error("the element is not pressed");
-	read("pressed");
+	await read("hovered");
+	if (press) {
+		await mouse("mousePressed", el);
+		try {
+			if (!el.matches(":active")) throw new Error("the element is not pressed");
+			await read("pressed");
+		} finally {
+			await mouse("mouseMoved", null);
+			await mouse("mouseReleased", null);
+		}
+	}
 	await mouse("mouseMoved", null);
-	await mouse("mouseReleased", null);
 }
 
 /** Run `read` while `el` is dragged, the pointer `aside` pixels to its right. */
@@ -256,10 +263,13 @@ export async function whileDragged(
 	await mouse("mouseMoved", el);
 	await mouse("mousePressed", el);
 	const start = el.getBoundingClientRect().left;
-	await mouse("mouseMoved", el, { aside, held: true });
-	await read();
-	await mouse("mouseReleased", el, { aside: aside - (el.getBoundingClientRect().left - start) });
-	await mouse("mouseMoved", null);
+	try {
+		await mouse("mouseMoved", el, { aside, held: true });
+		await read();
+	} finally {
+		await mouse("mouseReleased", el, { aside: aside - (el.getBoundingClientRect().left - start) });
+		await mouse("mouseMoved", null);
+	}
 }
 
 /** No transition, so that a state reads as it settles. */

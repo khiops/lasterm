@@ -6,10 +6,11 @@
 /// <reference types="@vitest/browser-playwright" />
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useConfigStore } from "../stores/config.js";
 import "../styles/base.css";
+import { inEachState, pixels, withoutTransitions } from "./calm-look.fixture.js";
 import TabBar from "./TabBar.vue";
 
 let app: App | null = null;
@@ -27,6 +28,7 @@ afterEach(() => {
 });
 
 async function mountBar(count: number, widthPx: number): Promise<HTMLElement> {
+	await page.viewport(1000, 600);
 	ids.value = Array.from({ length: count }, (_, i) => `t${i}`);
 	active.value = 0;
 	dropped.length = 0;
@@ -228,6 +230,22 @@ describe("TabBar hidden-tab counters (#1200)", () => {
 		expect(Number(counter(bar, "right")?.textContent)).toBe(before + 1);
 	});
 
+	it("shows on its count that it is hovered, then pressed", async () => {
+		const bar = await mountBar(20, 600);
+		bar.style.cssText +=
+			"; --s-hover: rgb(1, 1, 1); --s-selected: rgb(1, 1, 1); --s-pressed: rgb(2, 2, 2)";
+		await settle();
+		const more = counter(bar, "right") as HTMLElement;
+		const still = withoutTransitions();
+		const grounds: string[] = [];
+		await inEachState(more, () => {
+			grounds.push(getComputedStyle(more).backgroundColor);
+			expect(getComputedStyle(more).backgroundImage).toBe("none");
+		});
+		still.remove();
+		expect(grounds).toEqual(["rgba(0, 0, 0, 0)", "rgb(1, 1, 1)", "rgb(2, 2, 2)"]);
+	});
+
 	it("is not the profile menu's chevron, and takes no layout width", async () => {
 		const bar = await mountBar(20, 600);
 		await settle();
@@ -286,9 +304,18 @@ describe("a tab and its close button", () => {
 					new DragEvent(type, { bubbles: true, cancelable: true, clientX, dataTransfer: data }),
 				);
 
+			// The colours over the third tab's left edge, where the mark is drawn.
+			bar.style.setProperty("--s-mark", "rgb(255, 0, 0)");
+			const edge = async () => {
+				const at = await pixels();
+				const y = whole.top + whole.height / 2;
+				return [-1, 0, 1].map((by) => at(Math.floor(whole.left) + by, y).join());
+			};
+			expect(await edge()).not.toContain("255,0,0");
 			send("dragover", (nameMiddle + middle) / 2);
 			await nextTick();
 			expect(third.classList.contains("tab--drop-before")).toBe(true);
+			expect(await edge()).toContain("255,0,0");
 			send("drop", (nameMiddle + middle) / 2);
 			send("dragover", middle + 2);
 			await nextTick();
@@ -306,6 +333,27 @@ describe("a tab and its close button", () => {
 							["T9", 3],
 						],
 			);
+		},
+	);
+
+	it.each([true, false])(
+		"is selected by a click on its very end, its close button shown: %s",
+		async (closeButton) => {
+			const bar = await mountBar(3, 720);
+			useConfigStore().uiConfig.tabs = { closeButton } as never;
+			await settle();
+			const second = tabs(bar)[1] as HTMLElement;
+			expect(second.querySelector(".tab__close")?.getClientRects()).toHaveLength(
+				closeButton ? 1 : 0,
+			);
+			const box = second.getBoundingClientRect();
+			for (const inset of [1, 5]) {
+				active.value = 0;
+				await nextTick();
+				const position = { x: box.width - inset, y: box.height / 2 };
+				await userEvent.click(second, { position });
+				expect(active.value, `${inset} px from the end`).toBe(1);
+			}
 		},
 	);
 

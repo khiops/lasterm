@@ -62,6 +62,7 @@ import { useConfigStore } from "../stores/config.js";
 import { useHostVerifyStore } from "../stores/host-verify.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useNotificationStore } from "../stores/notifications.js";
+import { useProfilesStore } from "../stores/profiles.js";
 import { useSessionStore } from "../stores/session.js";
 import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
 import { useWriteLockStore } from "../stores/writelock.js";
@@ -81,9 +82,11 @@ import {
 	EVERY_THEME,
 	inEachState,
 	over,
+	pixels,
 	type Rgb,
 	textContrast,
 	textsIn,
+	themeColour,
 	withoutTransitions,
 } from "./calm-look.fixture.js";
 import DeleteHostModal from "./DeleteHostModal.vue";
@@ -868,6 +871,10 @@ describe("the older-agent mark's contrast (#1184)", () => {
 // Every colour below is worked out from a theme that was not written for it, a user's own
 // included, so each is read as the browser draws it, on what is under it.
 
+/** What a text, and a mark or a disabled text, must reach (WCAG 2, AA). */
+const READABLE = 4.5;
+const MARK = 3;
+
 const HOST_COLOURS = [
 	"#e5534b",
 	"#f59e0b",
@@ -895,15 +902,18 @@ const one = (selector: string, within: ParentNode = document): HTMLElement => {
 	return found;
 };
 
-function expectReadable(within: Element, what: string): void {
+/** Every text of `within` reads, those of `shown` among them. */
+function expectReadable(within: Element, what: string, ...shown: string[]): void {
 	const texts = textsIn(within);
 	expect(texts.length, `${what}: no text`).toBeGreaterThan(0);
+	for (const selector of shown)
+		expect(texts, `${what}: ${selector}`).toContain(one(selector, within));
 	for (const el of texts) {
 		const ratio = textContrast(el);
 		expect(
 			ratio,
 			`${what}, "${el.textContent?.trim()}": ${ratio.toFixed(2)}`,
-		).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		).toBeGreaterThanOrEqual(READABLE);
 	}
 }
 
@@ -916,7 +926,14 @@ function drawnOn(css: string, ground: Rgb): number {
 
 function expectMark(css: string, ground: Rgb, what: string): void {
 	const ratio = drawnOn(css, ground);
-	expect(ratio, `${what}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(GRAPHIC_CONTRAST);
+	expect(ratio, `${what}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(MARK);
+}
+
+/** The mark is on screen: beside a point, as an edge can fall between two pixels, a colour apart from the ground. */
+async function expectDrawnMark([x, y]: [number, number], ground: Rgb, what: string) {
+	const at = await pixels();
+	const best = Math.max(...[-1, 0, 1].map((by) => contrastRatio(at(x, y + by), ground)));
+	expect(best, `${what}, on screen: ${best.toFixed(2)}`).toBeGreaterThanOrEqual(MARK);
 }
 
 /** A held space bar, which presses the button with the keyboard. */
@@ -974,19 +991,31 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			const ring = getComputedStyle(el);
 			expect([ring.outlineStyle, ring.outlineWidth], `${el.textContent}`).toEqual(["solid", "2px"]);
 			expectMark(ring.outlineColor, drawnGround(el.parentElement), `${el.textContent}, its ring`);
+			await userEvent.hover(el);
+			expectMark(
+				getComputedStyle(el).outlineColor,
+				drawnGround(el.parentElement),
+				`${el.textContent}, its ring under the pointer`,
+			);
 		}
 		for (const el of live) {
 			await inEachState(el, (state) => {
 				const ratio = textContrast(el);
 				expect(ratio, `${el.textContent} ${state}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
-					TEXT_CONTRAST_AA,
+					READABLE,
 				);
 			});
 		}
 		for (const el of document.querySelectorAll(".off")) {
-			const ratio = textContrast(el);
-			expect(ratio, `${el.textContent}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
-				GRAPHIC_CONTRAST,
+			await inEachState(
+				el,
+				(state) => {
+					const ratio = textContrast(el);
+					expect(ratio, `${el.textContent} ${state}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
+						MARK,
+					);
+				},
+				{ press: false },
 			);
 		}
 	});
@@ -1019,9 +1048,11 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		mount(buttons);
 		for (const badgeDanger of [42, undefined, "#8a1c1c"]) {
 			await showTheme({ ...theme, ui: { ...theme.ui, badgeDanger } } as typeof theme);
-			for (const el of document.querySelectorAll(".app-button--danger:not(.off)"))
+			const destructive = document.querySelectorAll(".app-button--danger:not(.off)");
+			expect(destructive).toHaveLength(2);
+			for (const el of destructive)
 				expect(textContrast(el), `${el.textContent}, ${badgeDanger}`).toBeGreaterThanOrEqual(
-					TEXT_CONTRAST_AA,
+					READABLE,
 				);
 		}
 	});
@@ -1057,42 +1088,95 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 	it("reads the rows of the list, the tabs, the empty pane and the palette, and their marks, in every state", async () => {
 		await openWindow();
 		const rows = {
-			"a tab": ".tab",
-			"a listed terminal": ".channel-item",
-			"an empty pane's row": ".picker-row",
-			"a palette row": ".palette-item",
-		};
-		for (const [what, selector] of Object.entries(rows)) {
-			if (selector === ".palette-item") await press("P", { ctrl: true, shift: true });
-			for (const lit of [false, true]) {
-				const suffix = lit ? "" : ":not(.surface-row--selected)";
-				const row = one(`${selector}${lit ? ".surface-row--selected" : suffix}`);
-				const grounds: string[] = [];
-				const marks: Array<[string, Rgb]> = [];
-				await inEachState(row, (state) => {
-					expectReadable(row, `${what}, ${lit ? "selected, " : ""}${state}`);
+			"a tab": [".tab", ".tab__label"],
+			"a listed terminal": [".channel-item", ".channel-item__label"],
+			"an empty pane's row": [".picker-row", ".host-pick-row__label"],
+			"a palette row": [".palette-item", ".palette-item-label"],
+		} as const;
+		for (const [what, [selector, name]] of Object.entries(rows)) {
+			const inPalette = selector === ".palette-item";
+			if (inPalette) await press("P", { ctrl: true, shift: true });
+			const grounds: Record<string, string> = {};
+			for (const lit of ["", "selected, "]) {
+				const row = one(
+					`${selector}${lit ? ".surface-row--selected" : ":not(.surface-row--selected)"}:has(${name})`,
+				);
+				await inEachState(row, async (state) => {
+					expectReadable(row, `${what}, ${lit}${state}`, name);
 					const ground = drawnGround(row);
-					grounds.push(ground.join());
-					const pill = row.querySelector(".channel-item__pill");
-					if (row.classList.contains("surface-row--selected"))
-						marks.push([
-							pill === null
-								? getComputedStyle(row).boxShadow
-								: getComputedStyle(pill).backgroundColor,
-							ground,
-						]);
+					grounds[lit + state] = ground.join();
+					if (lit === "") return;
+					const [box, pill] = [row, row.querySelector(".channel-item__pill")].map((el) =>
+						el?.getBoundingClientRect(),
+					) as [DOMRect, DOMRect | undefined];
+					// A pill at the row's side, a line under a tab, or a line around the row.
+					const mark: [number, number] =
+						pill !== undefined
+							? [pill.left + pill.width / 2, pill.top + pill.height / 2]
+							: selector === ".tab"
+								? [box.left + box.width / 2, box.bottom - 1]
+								: [box.left + box.width / 2, box.top];
+					await expectDrawnMark(mark, ground, `${what}, its mark ${state}`);
 				});
-				if (lit) {
-					expect(marks, `${what}: its mark`).toHaveLength(3);
-					for (const [css, ground] of marks) expectMark(css, ground, `${what}, its mark`);
-					// Selected and hovered is the strongest ground, and pressed adds nothing to it.
-					expect(grounds[2], what).toBe(grounds[1]);
-				}
-				// The palette lights the row under the pointer.
-				const distinct = lit || selector === ".palette-item" ? 2 : 3;
-				if (isBundled) expect(new Set(grounds).size, `${what}, ${grounds}`).toBe(distinct);
 			}
+			// The strongest ground tells a press, and a row selected and hovered; washes never add up.
+			expect(grounds["selected, hovered"], what).toBe(grounds.pressed);
+			expect(grounds["selected, pressed"], what).toBe(grounds.pressed);
+			const four = ["at rest", "hovered", "selected, at rest", "pressed"]
+				// The palette selects the row under the pointer.
+				.filter((state) => !(inPalette && state === "hovered"))
+				.map((state) => grounds[state]);
+			if (isBundled) expect(new Set(four).size, `${what}, ${four}`).toBe(four.length);
 		}
+	});
+
+	it("reads the first row of each kind in the palette, and the row that adds a host, in every state", async () => {
+		await openWindow();
+		const add = one(".picker-row--add");
+		await inEachState(add, (state) => expectReadable(add, `the row that adds a host, ${state}`));
+		vi.spyOn(useProfilesStore(), "loadHostProfiles").mockResolvedValue();
+		useProfilesStore().hostProfiles = [
+			{
+				id: "PROFILE",
+				name: "PowerShell",
+				shell: "pwsh",
+				mode: "shell",
+				elevated: false,
+				supportedOs: "any",
+				iconType: "auto",
+				sortOrder: 0,
+				effectiveSort: 0,
+				createdAt: "2026-12-24T00:00:00.000Z",
+				updatedAt: "2026-12-24T00:00:00.000Z",
+			},
+		];
+		await press("P", { ctrl: true, shift: true });
+		const first = [...document.querySelectorAll<HTMLElement>(".palette-group-label")]
+			.map((heading) => heading.nextElementSibling)
+			.filter((row): row is HTMLElement => row?.matches(".palette-item") ?? false);
+		const texts = first.map((row) => row.textContent ?? "");
+		for (const name of ["PowerShell", "alpha", "T1"])
+			expect(
+				texts.some((text) => text.includes(name)),
+				`${name} in ${texts}`,
+			).toBe(true);
+		for (const row of first)
+			await inEachState(row, (state) => {
+				expectReadable(row, `${row.textContent?.trim()}, ${state}`);
+				// Two texts, one strong and one soft, the same in every state.
+				const [strong, soft] = ["--s-text", "--s-soft"].map((name) =>
+					themeColour(name, row).join(),
+				);
+				for (const [selector, colour] of [
+					[".palette-item-label", strong],
+					[".palette-item-desc", soft],
+				] as const) {
+					const text = row.querySelector(selector);
+					if (text === null) continue;
+					const drawn = coloursIn(getComputedStyle(text).color)[0]?.slice(0, 3).join();
+					expect(drawn, `${text.textContent}, ${state}`).toBe(colour);
+				}
+			});
 	});
 
 	it("reads what is typed in the palette, its hosts, its hint and its lack of an answer", async () => {
@@ -1106,13 +1190,15 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			drawnGround(palette),
 			"the field's focus",
 		);
-		expect(textContrast(input, "::placeholder"), "the hint").toBeGreaterThanOrEqual(
-			TEXT_CONTRAST_AA,
-		);
+		expect(textContrast(input, "::placeholder"), "the hint").toBeGreaterThanOrEqual(READABLE);
 		await userEvent.fill(input, "@beta");
 		await settle(2);
-		expectReadable(one(".palette-item .host-pick-row", palette), "a host in the palette");
-		expect(textContrast(input), "the text typed").toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		expectReadable(
+			one(".palette-item .host-pick-row", palette),
+			"a host in the palette",
+			".host-pick-row__label",
+		);
+		expect(textContrast(input), "the text typed").toBeGreaterThanOrEqual(READABLE);
 		await userEvent.fill(input, "nothing has this name");
 		await settle(2);
 		expectReadable(one(".palette-empty", palette), "no answer");
@@ -1142,10 +1228,8 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		const bar = one(".search-overlay");
 		expectReadable(bar, "the search bar");
 		const input = one(".search-overlay__input");
-		expect(textContrast(input), "the text typed").toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
-		expect(textContrast(input, "::placeholder"), "the hint").toBeGreaterThanOrEqual(
-			TEXT_CONTRAST_AA,
-		);
+		expect(textContrast(input), "the text typed").toBeGreaterThanOrEqual(READABLE);
+		expect(textContrast(input, "::placeholder"), "the hint").toBeGreaterThanOrEqual(READABLE);
 		for (const said of [".search-overlay__match-count", ".search-overlay__regex-error"])
 			expect(textsIn(bar), said).toContain(one(said));
 	});
@@ -1175,11 +1259,27 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		for (const id of ["T1", "T3"]) {
 			const row = one(`.channel-item[data-channel-id="${id}"]`);
 			expect(row.querySelector(".channel-item__bell-badge")?.textContent).toMatch(/^[32]$/);
-			await inEachState(row, (state) => expectReadable(row, `the terminal ${id}, ${state}`));
+			await inEachState(row, (state) =>
+				expectReadable(row, `the terminal ${id}, ${state}`, ".channel-item__label"),
+			);
 		}
 		expect(one('[data-channel-id="T3"]').classList).toContain("channel-item--dead");
 		const badge = one(".tab .tab__bell-badge");
 		await inEachState(badge, (state) => expectReadable(badge, `a tab's bells, ${state}`));
+
+		// A colour the theme makes transparent is drawn whole, as its text is chosen for.
+		await showTheme({ ...theme, ui: { ...theme.ui, sidebar: "#ffffff", badge: "#00000000" } });
+		for (const bells of [badge, one(".channel-item__bell-badge")])
+			expectReadable(bells, "bells of a transparent colour");
+	});
+
+	it("reads the keys shown under the rail and the list, with no line over them", async () => {
+		await openWindow();
+		await press("F6", { ctrl: true });
+		const keys = one(".zone-key-hints");
+		expectReadable(keys, "the keys of the zone", "kbd");
+		const line = getComputedStyle(one(".key-hint-strip__line")).borderTopColor;
+		expect(coloursIn(line)[0]?.[3], line).toBe(0);
 	});
 
 	it("reads the files panel's texts on its card", async () => {
@@ -1244,6 +1344,19 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			requestId: spawn?.requestId,
 		});
 		await reads(".terminal-error__box");
+
+		one(".terminal-error__box .app-button").click();
+		await settle();
+		const again = hub.frames("SPAWN").at(-1);
+		expect(again?.requestId).not.toBe(spawn?.requestId);
+		hub.hear({
+			type: "ERROR",
+			code: "AUTH_CANCELLED",
+			message: "Authentication cancelled by user",
+			hostId: again?.hostId,
+			requestId: again?.requestId,
+		});
+		await reads(".terminal-error--not-connected .terminal-error__box");
 
 		useSessionStore().connected = false;
 		await reads('[data-pane-id="P1"] .reconnecting-text');
@@ -1330,27 +1443,37 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 				["in the rail", `[data-host-id="host-${i}"]`, ".badge-initials"],
 				["in a tab", `.tab:has([data-tab-id="TAB${i}"])`, ".tab__host-initials"],
 			];
+			const grounds: string[] = [];
 			for (const selected of [false, true]) {
-				if (selected) {
-					one(`[data-tab-id="TAB${i}"]`).click();
-					useHostsStore().selectHost(`host-${i}`);
-					await settle(2);
-				}
+				const shown = selected ? i : (i + 1) % HOST_COLOURS.length;
+				one(`[data-tab-id="TAB${shown}"]`).click();
+				useHostsStore().selectHost(`host-${shown}`);
+				await settle(2);
+				expect(one(`[data-tab-id="TAB${i}"]`).ariaSelected).toBe(String(selected));
+				expect(one(`[data-host-id="host-${i}"]`).ariaPressed).toBe(String(selected));
 				for (const [where, whole, initials] of drawn) {
 					await inEachState(one(whole), (state) => {
-						if (state === "pressed") return;
+						if (where === "in the rail") grounds.push(drawnGround(one(`${whole} .badge`)).join());
 						const ratio = textContrast(one(`${whole} ${initials}`));
 						expect(
 							ratio,
 							`${colour} ${where}, ${selected ? "selected, " : ""}${state}: ${ratio.toFixed(2)}`,
-						).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+						).toBeGreaterThanOrEqual(READABLE);
 					});
 				}
 			}
-			if (colour === "#ffff00" && theme.type === "dark") {
-				const badge = drawnGround(one(`[data-host-id="host-${i}"] .badge`));
-				expect(badge).not.toEqual([255, 255, 0]);
-				expect(badge).not.toEqual(drawnGround(one(".host-rail")));
+			if (colour !== "#ffff00") continue;
+			// At rest, then the one stronger tint however the host is hovered, selected or pressed.
+			expect(new Set(grounds.slice(1)).size, grounds.join(" | ")).toBe(1);
+			if (isBundled) expect(grounds[1]).not.toBe(grounds[0]);
+			if (theme.type !== "dark") continue;
+			for (const badge of [
+				`[data-host-id="host-${i}"] .badge`,
+				`.tab:has([data-tab-id="TAB${i}"]) .tab__host-initials`,
+			]) {
+				const tint = drawnGround(one(badge));
+				expect(tint, badge).not.toEqual([255, 255, 0]);
+				expect(tint, badge).not.toEqual(drawnGround(one(".host-rail")));
 			}
 		}
 	});
@@ -1383,12 +1506,20 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 				{ background: "var(--nt-ground)" },
 			);
 			await showTheme();
-			const badge = one(".badge-wrapper.selected .badge");
-			const mark =
-				columns === 1
-					? getComputedStyle(one(".selection-pill")).backgroundColor
-					: getComputedStyle(badge).boxShadow;
-			expectMark(mark, drawnGround(badge.parentElement), `${columns} columns`);
+			const host = one(".badge-wrapper.selected");
+			await inEachState(host, async (state) => {
+				const [badge, pill] = [one(".badge", host), host.querySelector(".selection-pill")].map(
+					(el) => el?.getBoundingClientRect(),
+				) as [DOMRect, DOMRect | undefined];
+				// The pill at the rail's edge, or the ring, past a gap of 2 px round the badge.
+				expect(pill === undefined).toBe(columns === 3);
+				const x = pill === undefined ? badge.left - 3 : pill.left + pill.width / 2;
+				await expectDrawnMark(
+					[x, badge.top + badge.height / 2],
+					drawnGround(host),
+					`${columns} columns, ${state}`,
+				);
+			});
 		}
 	});
 });

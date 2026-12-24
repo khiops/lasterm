@@ -13,6 +13,7 @@ import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useThemeStore } from "../stores/theme.js";
+import "../styles/base.css";
 import ChannelSidebar from "./ChannelSidebar.vue";
 
 const STAMP = "2026-09-28T00:00:00.000Z";
@@ -153,7 +154,7 @@ describe("ChannelSidebar keyboard", () => {
 
 	it.each([
 		["one-half-dark", "2px solid #61afef"],
-		["solarized-light", "2px solid #268bd2"],
+		["solarized-light", "2px solid #2279b6"],
 	])("draws the keyboard's ring from the theme: %s", (theme, ring) => {
 		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
 		mountSidebar();
@@ -220,5 +221,19 @@ describe("ChannelSidebar, the ungrouped group's name", () => {
 			expect.stringMatching(/\/api\/channels\/o1$/),
 			expect.objectContaining({ method: "PATCH", body: '{"group_id":null}' }),
 		);
+	});
+});
+
+describe("ChannelSidebar's bin", () => {
+	it("is a drawing, with a name, and no emoji", async () => {
+		const { channelsStore } = mountSidebar();
+		channelsStore.channels = channelsStore.channels.map((c) =>
+			c.id === "g1" ? { ...c, status: "dead" as const } : c,
+		);
+		await nextTick();
+		const bin = root.querySelector(".sidebar-header__clear-btn");
+		expect(bin?.querySelector("svg.app-icon path")).not.toBeNull();
+		expect(bin?.textContent?.trim()).toBe("");
+		expect(bin?.getAttribute("aria-label")).not.toBe("");
 	});
 });

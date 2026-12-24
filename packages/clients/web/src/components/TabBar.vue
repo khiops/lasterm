@@ -1,7 +1,7 @@
 <template>
 	<div
 		ref="tabBarEl"
-		class="tab-bar"
+		class="tab-bar surface-ground"
 		role="tablist"
 		:aria-label="t('openTerminals')"
 		data-focus-zone="tabs"
@@ -13,8 +13,8 @@
 	>
 		<!-- Zero-width, sticky anchors: the fades and counters overlay the bar's edges and cost no height or width. -->
 		<div v-if="hiddenLeft > 0" class="tab-bar__edge tab-bar__edge--left">
-			<button
-				type="button"
+			<AppButton
+				kind="quiet"
 				class="tab-bar__more tab-bar__more--left"
 				:aria-label="moreLabel(hiddenLeft, 'left')"
 				:title="moreLabel(hiddenLeft, 'left')"
@@ -22,99 +22,121 @@
 			>
 				<svg class="tab-bar__more-arrow" viewBox="0 0 8 12" aria-hidden="true"><path d="M6 1 1.5 6 6 11" /></svg>
 				<span>{{ formatCount(language.formatLocale, hiddenLeft) }}</span>
-			</button>
+			</AppButton>
 		</div>
-		<button
+		<!-- One tab: the button that selects it, and beside it the one that closes it. Whatever
+		     measures a tab measures the two together. -->
+		<div
 			v-for="{ tab, index: idx } in visibleTabs"
 			:key="tab.id"
-			role="tab"
-			:aria-selected="idx === activeTabIndex"
-			:draggable="editingTabId !== tab.id"
-			:class="['tab', { 'tab--active': idx === activeTabIndex, 'tab--drop-before': dropInsertIndex === idx, 'tab--drop-after': dropInsertIndex === idx + 1 && idx === lastVisibleIndex, 'tab--dragging': dragTabId === tab.id, 'tab--host-edge': hostMarkerStyle === 'edge' && hostMarkers.has(tab.id) }]"
+			role="presentation"
+			:class="['tab', 'surface-row', { 'surface-row--selected': idx === activeTabIndex, 'tab--active': idx === activeTabIndex, 'tab--drop-before': dropInsertIndex === idx, 'tab--drop-after': dropInsertIndex === idx + 1 && idx === lastVisibleIndex, 'tab--dragging': dragTabId === tab.id, 'tab--host-edge': hostMarkerStyle === 'edge' && hostMarkers.has(tab.id) }]"
 			:style="hostMarkers.get(tab.id) ? { '--tab-host-color': hostMarkers.get(tab.id)?.color } : undefined"
-			:title="tabTooltip(tab.id)"
-			:tabindex="tab.id === rovingTabId ? 0 : -1"
-			:data-tab-id="tab.id"
-			data-zone-item
-			@click="emit('select-tab', idx)"
-			@focus="keyboardTabId = tab.id"
-			@keydown="onTabKeydown($event, tab.id, idx)"
 			@mousedown.middle.prevent="emit('close-tab', idx)"
 			@contextmenu.prevent="onTabContextMenu(tab.id, $event)"
-			@dragstart="onTabDragStart(tab.id, $event)"
-			@dragend="onTabDragEnd"
 		>
-			<span v-if="isWelcomeTab(tab.id)" class="tab__welcome-star" :title="t('welcomeTab')">&#x2605;</span>
-			<span
-				v-if="hostMarkerStyle === 'dot' && hostMarkers.has(tab.id)"
-				class="tab__host-dot"
-				:aria-label="hostMarkerLabel(tab.id)"
-			></span>
-			<span
-				v-else-if="hostMarkerStyle === 'initials' && hostMarkers.has(tab.id)"
-				class="tab__host-initials"
-				:style="{ color: hostMarkers.get(tab.id)?.foreground }"
-				:aria-label="hostMarkerLabel(tab.id)"
-			>{{ hostMarkers.get(tab.id)?.initials }}</span>
-			<input
-				v-if="editingTabId === tab.id"
-				:ref="setEditInput"
-				v-model="editValue"
-				class="tab-rename-input"
-				@keydown.enter="commitRename"
-				@keydown.escape="cancelRename"
-				@blur="commitRename"
-				@click.stop
-			/>
-			<span v-else class="tab__label" @dblclick="startRename(tab.id)">{{ tabLabel(tab.id) }}</span>
-			<span
-				v-if="tabRecords(tab.id)"
-				class="tab__rec-dot"
-				role="img"
-				:aria-label="t('recording')"
-				:title="t('recordingTerminal')"
-			></span>
-			<span
-				v-if="notificationStore.activityDots.get(getActiveChannelId(tab.id) ?? '') && idx !== activeTabIndex"
-				class="tab__activity-dot"
-				:aria-label="t('newActivity')"
-			></span>
-			<span
-				v-if="(notificationStore.bellCounts.get(getActiveChannelId(tab.id) ?? '') ?? 0) > 0"
-				class="tab__bell-badge"
-			>{{ formatCount(language.formatLocale, notificationStore.bellCounts.get(getActiveChannelId(tab.id) ?? '') ?? 0) }}</span>
-			<span
+			<button
+				type="button"
+				role="tab"
+				class="tab__select"
+				:aria-selected="idx === activeTabIndex"
+				:draggable="editingTabId !== tab.id"
+				:title="tabTooltip(tab.id)"
+				:tabindex="tab.id === rovingTabId ? 0 : -1"
+				:data-tab-id="tab.id"
+				data-zone-item
+				@click="emit('select-tab', idx)"
+				@focus="keyboardTabId = tab.id"
+				@keydown="onTabKeydown($event, tab.id, idx)"
+				@dragstart="onTabDragStart(tab.id, $event)"
+				@dragend="onTabDragEnd"
+			>
+				<span v-if="isWelcomeTab(tab.id)" class="tab__welcome-star" :title="t('welcomeTab')">&#x2605;</span>
+				<span
+					v-if="hostMarkerStyle === 'dot' && hostMarkers.has(tab.id)"
+					class="tab__host-dot"
+					:aria-label="hostMarkerLabel(tab.id)"
+				></span>
+				<span
+					v-else-if="hostMarkerStyle === 'initials' && hostMarkers.has(tab.id)"
+					class="tab__host-initials"
+					:style="hostMarkers.get(tab.id)?.[idx === activeTabIndex ? 'raised' : 'rest']"
+					:aria-label="hostMarkerLabel(tab.id)"
+				>{{ hostMarkers.get(tab.id)?.initials }}</span>
+				<input
+					v-if="editingTabId === tab.id"
+					:ref="setEditInput"
+					v-model="editValue"
+					class="tab-rename-input"
+					@keydown.enter="commitRename"
+					@keydown.escape="cancelRename"
+					@blur="commitRename"
+					@click.stop
+				/>
+				<span v-else class="tab__label" @dblclick="startRename(tab.id)">{{ tabLabel(tab.id) }}</span>
+				<span
+					v-if="tabRecords(tab.id)"
+					class="tab__rec-dot"
+					role="img"
+					:aria-label="t('recording')"
+					:title="t('recordingTerminal')"
+				></span>
+				<span
+					v-if="notificationStore.activityDots.get(getActiveChannelId(tab.id) ?? '') && idx !== activeTabIndex"
+					class="tab__activity-dot"
+					:aria-label="t('newActivity')"
+				></span>
+				<span
+					v-if="(notificationStore.bellCounts.get(getActiveChannelId(tab.id) ?? '') ?? 0) > 0"
+					class="tab__bell-badge"
+				>{{ formatCount(language.formatLocale, notificationStore.bellCounts.get(getActiveChannelId(tab.id) ?? '') ?? 0) }}</span>
+			</button>
+			<AppButton
 				v-show="showCloseButton"
+				kind="quiet"
+				size="small"
+				icon
 				class="tab__close"
-				role="button"
-				:aria-label="t('closeByName', { label: getTabLabel(tab.id) })"
+				:label="t('closeByName', { label: getTabLabel(tab.id) })"
 				:title="t('closeTab')"
-				@click.stop="emit('close-tab', idx)"
-			>×</span>
-		</button>
+				tabindex="-1"
+				@click="emit('close-tab', idx)"
+			>
+				<AppIcon name="close" />
+			</AppButton>
+		</div>
 
 		<!-- Split "+" button: left part spawns, right chevron opens profile dropdown -->
 		<div class="tab-bar__add-group">
-			<button
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				class="tab-bar__add tab-bar__add--main"
-				:aria-label="t('openNewTerminal')"
+				:label="t('openNewTerminal')"
 				:title="shortcutLabel('tab.new') ? t('newTerminalShortcut', { shortcut: shortcutLabel('tab.new') }) : t('openNewTerminal')"
 				@click="emit('add-tab')"
-			>+</button>
-			<button
-				ref="chevronBtnEl"
+			>
+				<AppIcon name="plus" />
+			</AppButton>
+			<AppButton
+				ref="chevronBtn"
+				kind="quiet"
+				size="small"
+				icon
 				class="tab-bar__add tab-bar__add--chevron"
-				:aria-label="t('launchProfile')"
-				:title="t('launchProfile')"
+				:label="t('launchProfile')"
 				aria-haspopup="menu"
 				:aria-expanded="profileDropdownVisible"
 				@click.stop="toggleProfileDropdown"
-			>▾</button>
+			>
+				<AppIcon name="down" />
+			</AppButton>
 		</div>
 
 		<div v-if="hiddenRight > 0" class="tab-bar__edge tab-bar__edge--right">
-			<button
-				type="button"
+			<AppButton
+				kind="quiet"
 				class="tab-bar__more tab-bar__more--right"
 				:aria-label="moreLabel(hiddenRight, 'right')"
 				:title="moreLabel(hiddenRight, 'right')"
@@ -122,12 +144,12 @@
 			>
 				<span>{{ formatCount(language.formatLocale, hiddenRight) }}</span>
 				<svg class="tab-bar__more-arrow" viewBox="0 0 8 12" aria-hidden="true"><path d="M2 1 6.5 6 2 11" /></svg>
-			</button>
+			</AppButton>
 		</div>
 
 		<ProfileDropdown
 			:visible="profileDropdownVisible"
-			:anchor-el="chevronBtnEl"
+			:anchor-el="chevronBtn?.$el ?? null"
 			:host-id="activeHostId"
 			@close="profileDropdownVisible = false"
 		/>
@@ -162,7 +184,7 @@ import { type ComponentPublicInstance, computed, nextTick, onBeforeUnmount, onMo
 import type { Host } from "@lasterm/shared";
 import { truncateTitle } from "@lasterm/shared";
 import type { Tab } from "../composables/useLayout.js";
-import { getColorFromLabel, getInitials } from "../composables/useHostIcon.js";
+import { getHostColor, getInitials } from "../composables/useHostIcon.js";
 import { useRename } from "../composables/useRename.js";
 import { formatCount, isSingular, message } from "../i18n/messages.js";
 import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
@@ -172,11 +194,13 @@ import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { useRecordingsStore } from "../stores/recordings.js";
-import { readableForeground } from "../stores/theme.js";
+import { useThemeStore } from "../stores/theme.js";
 import { shortcutLabel, TAB_NUMBERS } from "../utils/app-shortcuts.js";
 import { shortcutRowMessages } from "../i18n/shortcut-messages.js";
 import { listMove } from "../utils/focus-zones.js";
 import { tabToSwitchTo } from "../utils/tab-switch.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 import ProfileDropdown from "./ProfileDropdown.vue";
 import TabContextMenu from "./TabContextMenu.vue";
 
@@ -185,6 +209,7 @@ const configStore = useConfigStore();
 const hostsStore = useHostsStore();
 const notificationStore = useNotificationStore();
 const recordings = useRecordingsStore();
+const themeStore = useThemeStore();
 const language = useDisplayLanguageStore();
 
 function t(key: keyof typeof terminalNavigationMessages, parameters?: Readonly<Record<string, string>>): string {
@@ -193,7 +218,7 @@ function t(key: keyof typeof terminalNavigationMessages, parameters?: Readonly<R
 
 // Profile dropdown state
 const profileDropdownVisible = ref(false);
-const chevronBtnEl = ref<HTMLElement | null>(null);
+const chevronBtn = ref<ComponentPublicInstance | null>(null);
 const activeHostId = computed(() => channelsStore.activeHostId);
 
 function toggleProfileDropdown(): void {
@@ -295,17 +320,28 @@ const marksHosts = computed(() => {
 	});
 });
 
+/** A tab's host: its own colour, and the tints its initials take on a tab at rest and on the active one. */
+interface HostMarker {
+	color: string;
+	rest: { backgroundColor: string; color: string };
+	raised: { backgroundColor: string; color: string };
+	initials: string;
+	label: string;
+}
+
 /** The marker each tab carries, by tab id — resolved once per render. */
 const hostMarkers = computed(() => {
-	const markers = new Map<string, { color: string; foreground: string; initials: string; label: string }>();
+	const markers = new Map<string, HostMarker>();
 	if (!marksHosts.value) return markers;
 	for (const { tab } of visibleTabs.value) {
 		const host = hostOfTab(tab.id);
 		if (host === null) continue;
-		const color = host.color || getColorFromLabel(host.label);
+		const color = getHostColor(host);
+		const tint = themeStore.hostTint(color);
 		markers.set(tab.id, {
 			color,
-			foreground: readableForeground(color),
+			rest: { backgroundColor: tint.rest, color: tint.text },
+			raised: { backgroundColor: tint.raised, color: tint.text },
 			initials: getInitials(host.label),
 			label: host.label,
 		});
@@ -317,7 +353,7 @@ const hostMarkers = computed(() => {
 // Tooltips: the shortcuts, from the table the window runs them from (#637)
 // -------------------------------------------------------------------------
 //
-// The tab's × keeps no chord: `pane.close`'s closes the focused pane, not the tab, and the
+// The tab's close button keeps no chord: `pane.close`'s closes the focused pane, not the tab, and the
 // palette's Close Tab has none.
 
 const switchTooltip = computed(() => {
@@ -447,9 +483,14 @@ function onWheel(e: WheelEvent): void {
 	}
 }
 
-/** The tab buttons in bar order. */
-function tabButtons(): HTMLElement[] {
-	return [...(tabBarEl.value?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? [])];
+/** The tabs in bar order, each whole: its name's button and its close button. */
+function tabBoxes(): HTMLElement[] {
+	return [...(tabBarEl.value?.querySelectorAll<HTMLElement>(".tab") ?? [])];
+}
+
+/** The button of a tab that selects it, which carries its id and takes its focus. */
+function selectButton(tab: HTMLElement): HTMLElement | null {
+	return tab.querySelector<HTMLElement>("[data-tab-id]");
 }
 
 /** Scroll the active tab into view whenever it changes. */
@@ -458,7 +499,7 @@ watch(
 	async () => {
 		await nextTick();
 		const id = props.tabs[props.activeTabIndex]?.id;
-		const tab = tabButtons().find((el) => el.dataset.tabId === id);
+		const tab = tabBoxes().find((el) => selectButton(el)?.dataset.tabId === id);
 		tab?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
 	},
 );
@@ -485,7 +526,7 @@ function hiddenTabs(): { left: HTMLElement[]; right: HTMLElement[] } {
 	const none = { left: [], right: [] };
 	if (!el) return none;
 	const box = el.getBoundingClientRect();
-	const tabs = tabButtons().map((tab) => ({ tab, rect: tab.getBoundingClientRect() }));
+	const tabs = tabBoxes().map((tab) => ({ tab, rect: tab.getBoundingClientRect() }));
 	const anyLeft = tabs.some(({ rect }) => rect.left < box.left - 1);
 	const anyRight = tabs.some(({ rect }) => rect.right > box.right + 1);
 	const left = tabs.filter(({ rect }) => rect.left < box.left - 1 || (anyLeft && rect.left < box.left + EDGE_RESERVE));
@@ -521,8 +562,9 @@ function revealHidden(side: "left" | "right"): void {
 	hidden.scrollIntoView({ block: "nearest", inline: side === "left" ? "start" : "end", behavior: "smooth" });
 	// The counter goes with the last hidden tab; its focus goes to that tab rather than to nothing.
 	if (last) {
-		keyboardTabId.value = hidden.dataset.tabId ?? null;
-		hidden.focus({ preventScroll: true });
+		const button = selectButton(hidden);
+		keyboardTabId.value = button?.dataset.tabId ?? null;
+		button?.focus({ preventScroll: true });
 	}
 }
 
@@ -533,7 +575,7 @@ function observeBar(): void {
 	if (!resizeObserver || !tabBarEl.value) return;
 	resizeObserver.disconnect();
 	resizeObserver.observe(tabBarEl.value);
-	for (const tab of tabButtons()) resizeObserver.observe(tab);
+	for (const tab of tabBoxes()) resizeObserver.observe(tab);
 }
 
 onMounted(() => {
@@ -655,18 +697,13 @@ const dropInsertIndex = ref<number | null>(null);
  * Returns the index at which a new tab would be inserted.
  */
 function getDropInsertIndex(event: DragEvent): number {
-	const el = tabBarEl.value;
 	const pastTheEnd = lastVisibleIndex.value === -1 ? props.tabs.length : lastVisibleIndex.value + 1;
-	if (!el) return pastTheEnd;
 
-	// Iterate over tab buttons to find the insertion point. A button's position
+	// Iterate over the tabs to find the insertion point. A tab's position
 	// on screen is not its position in the list when the bar shows one host's
 	// tabs, so the answer is the index that tab has in the full list.
-	const buttons = Array.from(el.querySelectorAll<HTMLElement>("[role=tab]"));
-	for (let i = 0; i < buttons.length; i++) {
-		const btn = buttons[i];
-		if (!btn) continue;
-		const rect = btn.getBoundingClientRect();
+	for (const [i, tab] of tabBoxes().entries()) {
+		const rect = tab.getBoundingClientRect();
 		const midX = rect.left + rect.width / 2;
 		if (event.clientX < midX) return visibleTabs.value[i]?.index ?? pastTheEnd;
 	}
@@ -750,8 +787,7 @@ function onTabDragEnd(): void {
 .tab-bar {
 	display: flex;
 	align-items: stretch;
-	background: rgba(var(--nt-tab-bar-rgb), var(--nt-tab-bar-alpha));
-	border-bottom: 1px solid var(--nt-border);
+	background: rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
 	overflow-x: auto;
 	overflow-y: hidden;
 	flex-shrink: 0;
@@ -773,47 +809,58 @@ function onTabDragEnd(): void {
 	--tab-host-color: initial;
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	padding: 0 10px 0 12px;
 	min-width: 80px;
 	max-width: 180px;
-	background: var(--nt-host-rail);
-	border: none;
-	border-right: 1px solid var(--nt-border);
-	color: var(--nt-text-secondary);
+	padding-right: 6px;
+	border-radius: 8px 8px 0 0;
 	font-size: 12px;
-	font-family: inherit;
-	cursor: pointer;
 	white-space: nowrap;
-	overflow: hidden;
 	transition: background 0.1s, color 0.1s;
 	position: relative;
 	/* Content width up to max-width, then shrinking with the others down to min-width. */
 	flex: 0 1 auto;
 }
 
-.tab:hover {
-	background: var(--nt-bg);
-	color: var(--nt-sidebar-text);
-}
-
+/* The active tab's mark, along its bottom edge. */
 .tab--active {
-	background: var(--nt-border);
-	color: var(--nt-fg);
-	border-bottom: 2px solid var(--nt-accent);
+	box-shadow: inset 0 -2px 0 0 var(--s-mark);
 }
 
-.tab--active:hover {
-	background: var(--nt-border);
+.tab__select {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: 1 1 auto;
+	align-self: stretch;
+	min-width: 0;
+	padding: 0 4px 0 12px;
+	border: none;
+	border-radius: inherit;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	white-space: nowrap;
+	overflow: hidden;
+	cursor: pointer;
+}
+
+/* The end of the tab, past its close button, or alone there without one: it selects as the rest does. */
+.tab__select::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 6px;
 }
 
 /* The keyboard's tab (#637): a ring in the theme's accent, inside the tab. */
-.tab:focus {
+.tab__select:focus {
 	outline: none;
 }
 
-.tab:focus-visible {
-	outline: 2px solid var(--nt-accent);
+.tab__select:focus-visible {
+	outline: 2px solid var(--s-mark);
 	outline-offset: -2px;
 }
 
@@ -828,7 +875,7 @@ function onTabDragEnd(): void {
 	top: 4px;
 	bottom: 4px;
 	width: 2px;
-	background: var(--nt-accent, #6495ed);
+	background: var(--s-mark);
 	z-index: 10;
 }
 
@@ -839,14 +886,14 @@ function onTabDragEnd(): void {
 	top: 4px;
 	bottom: 4px;
 	width: 2px;
-	background: var(--nt-accent, #6495ed);
+	background: var(--s-mark);
 	z-index: 10;
 }
 
 .tab__welcome-star {
 	flex-shrink: 0;
 	font-size: 10px;
-	color: var(--nt-accent);
+	color: var(--s-mark);
 	line-height: 1;
 }
 
@@ -858,15 +905,15 @@ function onTabDragEnd(): void {
 	text-align: left;
 }
 
-/* The host marker. It sits before the label so a glance down the bar reads a
-   column of hosts, and it takes the host's own colour — the same one the host
-   rail uses, so the two agree. */
+/* The host marker. It sits before the label so a glance along the bar reads the
+   hosts, and it takes the host's own colour, or the tint of it the host rail
+   draws the badge in, so the two agree. */
 .tab__host-dot {
 	flex-shrink: 0;
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: var(--tab-host-color, var(--nt-accent));
+	background: var(--tab-host-color, var(--s-mark));
 }
 
 .tab__host-initials {
@@ -877,8 +924,6 @@ function onTabDragEnd(): void {
 	font-weight: 600;
 	line-height: 14px;
 	letter-spacing: 0.02em;
-	color: var(--nt-bright-white, #fff);
-	background: var(--tab-host-color, var(--nt-accent));
 }
 
 /* The host's colour costs no width at all: the tab keeps its size and takes
@@ -886,7 +931,13 @@ function onTabDragEnd(): void {
    active tab draws its own accent — two lines sharing one edge is two signals
    nobody can tell apart. */
 .tab--host-edge {
-	box-shadow: inset 0 2px 0 0 var(--tab-host-color, var(--nt-accent));
+	box-shadow: inset 0 2px 0 0 var(--tab-host-color, var(--s-mark));
+}
+
+.tab--host-edge.tab--active {
+	box-shadow:
+		inset 0 2px 0 0 var(--tab-host-color, var(--s-mark)),
+		inset 0 -2px 0 0 var(--s-mark);
 }
 
 .tab__rec-dot {
@@ -919,23 +970,11 @@ function onTabDragEnd(): void {
 	text-align: center;
 }
 
+/* The drawing is 14px; the target around it is not. A close that misses lands
+   on the tab, which selects it instead — the gesture appears to do nothing,
+   and is tried again. */
 .tab__close {
-	flex-shrink: 0;
-	/* The glyph is 16px; the target around it is not. A close that misses lands
-	   on the tab, which selects it instead — the gesture appears to do nothing,
-	   and is tried again. The negative margin keeps the tab the size it was. */
-	width: 24px;
-	height: 24px;
-	margin: -4px -4px -4px 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	border-radius: 3px;
-	font-size: 14px;
-	line-height: 1;
 	opacity: 0;
-	color: var(--nt-text-secondary);
-	transition: opacity 0.1s, background 0.1s, color 0.1s;
 }
 
 .tab:hover .tab__close,
@@ -943,53 +982,24 @@ function onTabDragEnd(): void {
 	opacity: 1;
 }
 
-.tab__close:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-badge);
-}
-
 .tab-rename-input {
 	flex: 1;
 	background: transparent;
-	border: none;
-	border-bottom: 1px solid var(--nt-tab-hover);
+	border: 1px solid var(--s-mark);
+	border-radius: 4px;
 	color: inherit;
 	font: inherit;
 	outline: none;
 	width: 100%;
-	padding: 0;
+	padding: 0 3px;
 	min-width: 0;
 }
 
 .tab-bar__add-group {
 	display: flex;
-	flex-shrink: 0;
-	align-self: stretch;
-}
-
-.tab-bar__add {
-	background: transparent;
-	border: none;
-	color: var(--nt-tab-hover);
-	line-height: 1;
-	cursor: pointer;
-	display: flex;
 	align-items: center;
-	justify-content: center;
-	transition: color 0.1s, background 0.1s;
-	align-self: stretch;
-}
-
-.tab-bar__add--main {
-	width: 32px;
-	font-size: 18px;
-}
-
-.tab-bar__add--chevron {
-	width: 16px;
-	font-size: 11px;
-	border-left: 1px solid var(--nt-border);
-	padding: 0 2px;
+	flex-shrink: 0;
+	padding: 0 4px;
 }
 
 /* Hidden tabs beyond an edge (#1200). Zero-width sticky anchors keep the cue out of the
@@ -1012,34 +1022,46 @@ function onTabDragEnd(): void {
 	right: 0;
 }
 
-.tab-bar__more {
+.tab-bar__edge .tab-bar__more {
 	position: absolute;
 	top: 0;
-	bottom: 0;
-	display: flex;
-	align-items: center;
+	height: 100%;
 	gap: 4px;
 	padding: 0 8px;
-	border: none;
-	background: transparent;
-	color: var(--nt-host-rail-text);
-	font: inherit;
+	border-radius: 0;
 	font-size: 11px;
 	font-variant-numeric: tabular-nums;
-	cursor: pointer;
 	pointer-events: auto;
 }
 
-.tab-bar__more--left {
-	left: 0;
-	padding-right: 18px;
-	background: linear-gradient(to right, var(--nt-host-rail) 60%, transparent);
+/* The fade lies under the counter, whose own ground tells its state. */
+.tab-bar__edge .tab-bar__more::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
 }
 
-.tab-bar__more--right {
+.tab-bar__edge .tab-bar__more--left {
+	left: 0;
+	padding-right: 18px;
+}
+
+.tab-bar__edge .tab-bar__more--left::before {
+	background: linear-gradient(to right, var(--s-ground) 60%, transparent);
+}
+
+.tab-bar__edge .tab-bar__more--right {
 	right: 0;
 	padding-left: 18px;
-	background: linear-gradient(to left, var(--nt-host-rail) 60%, transparent);
+}
+
+.tab-bar__edge .tab-bar__more--right::before {
+	background: linear-gradient(to left, var(--s-ground) 60%, transparent);
+}
+
+.tab-bar__edge .tab-bar__more:focus-visible {
+	outline-offset: -2px;
 }
 
 .tab-bar__more-arrow {
@@ -1050,23 +1072,5 @@ function onTabDragEnd(): void {
 	stroke-width: 1.5;
 	stroke-linecap: round;
 	stroke-linejoin: round;
-}
-
-.tab-bar__more:hover {
-	color: var(--nt-accent);
-}
-
-.tab-bar__more:focus {
-	outline: none;
-}
-
-.tab-bar__more:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: -2px;
-}
-
-.tab-bar__add:hover {
-	color: var(--nt-accent);
-	background: var(--nt-bg);
 }
 </style>

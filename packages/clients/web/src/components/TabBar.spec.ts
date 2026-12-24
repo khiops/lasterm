@@ -13,6 +13,7 @@ import { useConfigStore } from "../stores/config.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useThemeStore } from "../stores/theme.js";
 import { shortcutLabel } from "../utils/app-shortcuts.js";
+import "../styles/base.css";
 import TabBar from "./TabBar.vue";
 
 let app: App | null = null;
@@ -86,6 +87,9 @@ function tab(id: string): HTMLElement {
 	if (!el) throw new Error(`no tab ${id}`);
 	return el as HTMLElement;
 }
+
+/** The whole tab: the button that selects it, and the one that closes it beside it. */
+const whole = (id: string): HTMLElement => tab(id).closest(".tab") as HTMLElement;
 
 /** The tabs that take Tab. */
 function tabStops(): string[] {
@@ -161,8 +165,19 @@ describe("TabBar keyboard", () => {
 		await press("Delete");
 		expect(closeTab).toHaveBeenCalledExactlyOnceWith(1);
 		// Its × emits the same.
-		(tab("t2").querySelector(".tab__close") as HTMLElement).click();
+		(whole("t2").querySelector(".tab__close") as HTMLElement).click();
 		expect(closeTab).toHaveBeenLastCalledWith(2);
+	});
+
+	// #1378: the two are side by side, so a click on one is never a click on the other.
+	it("closes a tab that is not selected without selecting it, no button inside another", () => {
+		const { selectTab, closeTab } = mountBar(["t0", "t1", "t2"], 0);
+		const close = whole("t2").querySelector(".tab__close") as HTMLElement;
+		expect(close).toBeInstanceOf(HTMLButtonElement);
+		close.click();
+		expect(closeTab).toHaveBeenCalledExactlyOnceWith(2);
+		expect(selectTab).not.toHaveBeenCalled();
+		expect(root.querySelectorAll("button button, [role=tab] [role=button]")).toHaveLength(0);
 	});
 
 	it("moves among the tabs the bar shows only", async () => {
@@ -197,7 +212,7 @@ describe("TabBar keyboard", () => {
 
 	it.each([
 		["one-half-dark", "2px solid #61afef"],
-		["solarized-light", "2px solid #268bd2"],
+		["solarized-light", "2px solid #2279b6"],
 	])("draws the keyboard's ring from the theme: %s", (theme, ring) => {
 		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
 		mountBar(["t0", "t1"]);
@@ -255,7 +270,7 @@ describe("TabBar tooltips", () => {
 	// Ctrl+Shift+W closes the focused pane, not the tab: the × does not claim it.
 	it("keep the tab's × to what it does, without a chord it does not run", () => {
 		mountBar(["t0"]);
-		const close = tab("t0").querySelector(".tab__close");
+		const close = whole("t0").querySelector(".tab__close");
 		expect(close?.getAttribute("title")).toBe("Close tab");
 	});
 
@@ -471,8 +486,8 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 		tab("t2").dispatchEvent(dragEvent("dragstart", data));
 		await nextTick();
 		await closeTabs("t0");
-		expect(tab("t2").classList.contains("tab--dragging")).toBe(true);
-		expect(tab("t1").classList.contains("tab--dragging")).toBe(false);
+		expect(whole("t2").classList.contains("tab--dragging")).toBe(true);
+		expect(whole("t1").classList.contains("tab--dragging")).toBe(false);
 		// Left of every tab's middle (happy-dom lays them all out at 0): before the first.
 		tab("t1").dispatchEvent(dragEvent("drop", data, -1));
 		expect(reorderTab).toHaveBeenCalledExactlyOnceWith(1, 0);
@@ -564,7 +579,7 @@ describe("TabBar, with the tabs settings changed", () => {
 	it("tabs.hostMarker edge colours the tab's top edge and draws no dot or initials", async () => {
 		await onTwoHosts("edge");
 		expect(root.querySelectorAll(".tab--host-edge")).toHaveLength(2);
-		expect(tab("t0").style.getPropertyValue("--tab-host-color")).toBe("#ff0000");
+		expect(whole("t0").style.getPropertyValue("--tab-host-color")).toBe("#ff0000");
 		expect(root.querySelectorAll(".tab__host-dot, .tab__host-initials")).toHaveLength(0);
 	});
 
@@ -573,7 +588,7 @@ describe("TabBar, with the tabs settings changed", () => {
 		expect(
 			root.querySelectorAll(".tab__host-dot, .tab__host-initials, .tab--host-edge"),
 		).toHaveLength(0);
-		expect(tab("t0").style.getPropertyValue("--tab-host-color")).toBe("");
+		expect(whole("t0").style.getPropertyValue("--tab-host-color")).toBe("");
 	});
 
 	it("tabs.hostMarker dot draws a dot on each tab", async () => {

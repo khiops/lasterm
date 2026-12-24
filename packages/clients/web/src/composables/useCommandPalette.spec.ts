@@ -306,7 +306,7 @@ describe("useCommandPalette", () => {
 				id: "host:h1",
 				label: "Test",
 				type: "host",
-				icon: "X",
+				icon: "close",
 				payload: "h1",
 			});
 			expect(palette.isOpen.value).toBe(false);
@@ -527,7 +527,7 @@ describe("useCommandPalette", () => {
 			const palette = useCommandPalette();
 			const handler = vi.fn();
 			palette.onExternalAction.value = handler;
-			palette.execute({ id: "action:add-host", label: "Add Host", type: "action", icon: "➕" });
+			palette.execute({ id: "action:add-host", label: "Add Host", type: "action", icon: "host" });
 			expect(handler).toHaveBeenCalledWith("action:add-host");
 		});
 	});
@@ -646,7 +646,7 @@ describe("useCommandPalette", () => {
 				id: "host:h1",
 				label: "Test",
 				type: "host",
-				icon: "🖥",
+				icon: "host",
 				payload: "h1",
 			});
 			expect(mockPushRecent).toHaveBeenCalledWith("host:h1");
@@ -755,7 +755,7 @@ describe("useCommandPalette", () => {
 				id: "profile:p1",
 				label: "Python REPL",
 				type: "profile",
-				icon: "▶",
+				icon: "play",
 				payload: "p1",
 			});
 
@@ -776,10 +776,10 @@ describe("useCommandPalette", () => {
 			palette.search("~");
 
 			const item = palette.results.value.find((r) => r.type === "profile");
-			expect(item?.icon).toBe("🐍");
+			expect(item?.emoji).toBe("🐍");
 		});
 
-		it("profile item uses default icon when iconType is not emoji", () => {
+		it("profile item is drawn when iconType is not emoji", () => {
 			const profilesStore = useProfilesStore();
 			profilesStore.hostProfiles = [makeProfile("p1", "Bash")];
 
@@ -787,7 +787,7 @@ describe("useCommandPalette", () => {
 			palette.search("~");
 
 			const item = palette.results.value.find((r) => r.type === "profile");
-			expect(item?.icon).toBe("▶");
+			expect([item?.icon, item?.emoji]).toEqual(["play", undefined]);
 		});
 	});
 
@@ -895,7 +895,7 @@ describe("useCommandPalette", () => {
 				id: `${type}:${id}`,
 				label: id,
 				type,
-				icon: "",
+				icon: "host",
 				payload: id,
 			});
 			const arranged = arrangeForDisplay(
@@ -913,7 +913,7 @@ describe("useCommandPalette", () => {
 				id: "host:alpha",
 				label: "Alpha",
 				type: "host",
-				icon: "",
+				icon: "host",
 				payload: "alpha",
 				section: { id: "group:prod", name: "Prod" },
 			};

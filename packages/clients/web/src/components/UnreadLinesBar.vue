@@ -1,10 +1,18 @@
 <template>
-	<div v-if="show" class="unread-lines-bar">
+	<div v-if="show" class="unread-lines-bar surface-float">
 		<span class="unread-lines-text">{{ displayCount }}</span>
-		<button class="unread-lines-btn" @click="emit('mark-read')">{{ message(language.locale, copy.markRead) }}</button>
-		<button class="unread-lines-btn unread-lines-btn--jump" :aria-label="message(language.locale, copy.jumpToBottom)" @click="emit('jump-to-bottom')">
+		<AppButton size="small" class="unread-lines-btn" @click="emit('mark-read')">
+			{{ message(language.locale, copy.markRead) }}
+		</AppButton>
+		<AppButton
+			kind="main"
+			size="small"
+			class="unread-lines-btn unread-lines-btn--jump"
+			:aria-label="message(language.locale, copy.jumpToBottom)"
+			@click="emit('jump-to-bottom')"
+		>
 			{{ message(language.locale, copy.jump) }}
-		</button>
+		</AppButton>
 	</div>
 </template>
 
@@ -13,6 +21,7 @@ import { computed } from "vue";
 import { bannerMessages as copy } from "../i18n/banner-messages.js";
 import { formatCount, isSingular, message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
 
 const props = defineProps<{
 	lineCount: number;
@@ -45,41 +54,13 @@ const displayCount = computed(() => {
 	justify-content: center;
 	gap: 12px;
 	padding: 4px 12px;
-	background: rgba(0, 0, 0, 0.7);
-	backdrop-filter: blur(4px);
+	background: var(--s-ground);
+	border-bottom: 1px solid var(--s-line);
 	font-size: 12px;
-	color: var(--nt-fg, #e0e0e0);
+	color: var(--s-text);
 }
 
 .unread-lines-text {
 	font-weight: 500;
-}
-
-.unread-lines-btn {
-	padding: 2px 10px;
-	font-size: 11px;
-	font-family: inherit;
-	font-weight: 500;
-	background: var(--nt-tab-hover, #333);
-	color: var(--nt-fg, #e0e0e0);
-	border: 1px solid var(--nt-border, #444);
-	border-radius: 3px;
-	cursor: pointer;
-	transition: background 0.12s;
-}
-
-.unread-lines-btn:hover {
-	background: var(--nt-border, #555);
-}
-
-.unread-lines-btn--jump {
-	background: var(--nt-accent, #6495ed);
-	border-color: var(--nt-accent, #6495ed);
-	color: var(--nt-accent-fg, #11111b);
-}
-
-.unread-lines-btn--jump:hover {
-	background: var(--nt-accent, #6495ed);
-	box-shadow: inset 0 0 0 1px currentColor;
 }
 </style>

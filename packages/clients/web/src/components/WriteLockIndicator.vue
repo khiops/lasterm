@@ -1,34 +1,44 @@
 <template>
-	<div v-if="!isDead" class="wl-indicator" :class="stateClass" :title="tooltip">
-		<span class="wl-dot" aria-hidden="true" />
-		<span class="wl-label">{{ label }}</span>
+	<!-- No box of its own: its parts are the header's, which fits them to its width
+	     (usePaneHeaderFit). -->
+	<div v-if="!isDead" class="wl-indicator" :class="stateClass">
+		<span class="wl-dot" role="img" :aria-label="tooltip" :title="tooltip" />
+		<span v-if="label" class="wl-label" :title="tooltip">{{ label }}</span>
 
-		<button
-			v-if="isReader && channelId && !isDead"
+		<AppButton
+			v-if="isReader"
+			size="small"
 			class="wl-action-btn"
-			@click="handleClaim"
+			:aria-label="text(copy.request)"
 			:title="text(copy.requestTitle)"
+			@click="handleClaim"
 		>
-			{{ text(copy.request) }}
-		</button>
+			<AppIcon name="write" />
+			<span class="wl-action-text">{{ text(copy.request) }}</span>
+		</AppButton>
 
-		<button
-			v-if="isReader && channelId && !isDead"
+		<AppButton
+			v-if="isReader && !isFree"
+			size="small"
 			class="wl-action-btn wl-force"
-			@click="handleForce"
+			:aria-label="text(copy.force)"
 			:title="text(copy.forceTitle)"
+			@click="handleForce"
 		>
-			{{ text(copy.force) }}
-		</button>
+			<AppIcon name="force" />
+			<span class="wl-action-text">{{ text(copy.force) }}</span>
+		</AppButton>
 
-		<button
-			v-if="isCurrentWriter && channelId && !isDead"
-			class="wl-action-btn wl-release"
-			@click="handleRelease"
+		<AppButton
+			v-if="isCurrentWriter"
+			kind="quiet"
+			size="small"
+			class="wl-release"
 			:title="text(copy.releaseTitle)"
+			@click="handleRelease"
 		>
 			{{ text(copy.release) }}
-		</button>
+		</AppButton>
 	</div>
 </template>
 
@@ -39,8 +49,11 @@ import { writeLockMessages as copy } from "../i18n/write-lock-messages.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 
 const props = defineProps<{
+	/** The pane's terminal; null until it has started. */
 	channelId: string | null;
 	isDead?: boolean;
 }>();
@@ -75,6 +88,8 @@ const hasHolder = computed(() => lockState.value?.holder !== null && lockState.v
 // hub's grace (#846): nobody writes meanwhile, and taking it is still possible.
 const isReserved = computed(() => !hasHolder.value && lockState.value?.reserved === true);
 
+const isFree = computed(() => !isCurrentWriter.value && !hasHolder.value && !isReserved.value);
+
 const stateClass = computed(() => {
 	if (isCurrentWriter.value) return "state-writer";
 	if (hasHolder.value) return "state-reader";
@@ -82,11 +97,11 @@ const stateClass = computed(() => {
 	return "state-free";
 });
 
+/** The state's word, beside the dot, where this window cannot write for another's sake. */
 const label = computed(() => {
-	if (isCurrentWriter.value) return text(copy.writer);
+	if (isCurrentWriter.value) return null;
 	if (hasHolder.value) return text(copy.reader);
-	if (isReserved.value) return text(copy.reconnecting);
-	return text(copy.noLock);
+	return isReserved.value ? text(copy.reconnecting) : null;
 });
 
 const tooltip = computed(() => {
@@ -114,83 +129,80 @@ function handleRelease(): void {
 
 <style scoped>
 .wl-indicator {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 3px 8px;
-	border-radius: 4px;
-	font-size: 11px;
-	font-weight: 500;
-	user-select: none;
-	background: rgba(0, 0, 0, 0.2);
+	display: contents;
 }
 
+/* Four shapes, so that no state is told by its colour alone: full while this window writes, a
+   ring while another does, a dashed ring while that one reconnects, a small ring for nobody. */
 .wl-dot {
-	width: 7px;
-	height: 7px;
+	box-sizing: border-box;
+	width: 10px;
+	height: 10px;
 	border-radius: 50%;
 	flex-shrink: 0;
 }
 
 .state-writer .wl-dot {
-	background: var(--nt-green);
-	box-shadow: 0 0 6px var(--nt-green);
+	background: var(--nt-card-live);
 }
 
-.state-writer .wl-label {
-	color: var(--nt-lock-fg);
+/* Forced colours draw no ground but the system's: the full dot takes the text's colour. */
+@media (forced-colors: active) {
+	.state-writer .wl-dot {
+		background: CanvasText;
+	}
 }
 
 .state-reader .wl-dot {
-	background: var(--nt-text-secondary);
-}
-
-.state-reader .wl-label {
-	color: var(--nt-lock-fg);
-}
-
-.state-free .wl-dot {
-	background: var(--nt-tab-hover);
-}
-
-.state-free .wl-label {
-	color: var(--nt-lock-fg);
+	border: 2px solid var(--s-soft);
 }
 
 .state-reserved .wl-dot {
-	background: var(--nt-yellow);
+	border: 2px dashed var(--nt-card-waiting);
 }
 
-.state-reserved .wl-label {
-	color: var(--nt-lock-fg);
+.state-free .wl-dot {
+	width: 7px;
+	height: 7px;
+	border: 1px solid var(--s-soft);
 }
 
-.wl-action-btn {
-	height: 18px;
-	padding: 0 6px;
-	background: var(--nt-border);
-	border: 1px solid var(--nt-tab-hover);
-	border-radius: 3px;
-	color: var(--nt-border-fg);
-	font-size: 10px;
-	cursor: pointer;
-	transition: background 0.12s, color 0.12s;
+.wl-label {
+	flex-shrink: 0;
+	font-size: 11px;
+	font-weight: 500;
 	white-space: nowrap;
-	line-height: 1;
+	user-select: none;
 }
 
-.wl-action-btn:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-tab-hover-fg);
+/* A header short of room gives up the word, then the actions' own words. */
+.pane-header[data-drops~="word"] .wl-label,
+.pane-header[data-drops~="labels"] .wl-action-text {
+	display: none;
 }
 
-.wl-force {
-	border-color: var(--nt-badge);
-	color: var(--nt-border-fg);
+.pane-header[data-drops~="labels"] .wl-action-btn {
+	width: 24px;
+	padding: 0;
 }
 
+/* Its place is kept, and Tab reaches it, while it does not show: on a pane that is not the
+   active one, until the pane is hovered or the keyboard is in its header. A pointer cannot find
+   it hidden, since a mouse shows it on its way there. */
 .wl-release {
-	border-color: var(--nt-yellow);
-	color: var(--nt-border-fg);
+	opacity: 0;
+}
+
+.terminal-pane--active .wl-release,
+.terminal-pane:hover .wl-release,
+.pane-header:has(:focus-visible) .wl-release {
+	opacity: 1;
+}
+
+/* A finger hovers nothing, even on a machine that has a mouse too. */
+@media (any-pointer: coarse), (any-hover: none) {
+	.wl-release {
+		opacity: 1;
+	}
 }
 </style>

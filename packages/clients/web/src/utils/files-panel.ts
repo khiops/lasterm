@@ -72,7 +72,7 @@ export interface PanelFormFacts {
 	readonly windowWidth: number;
 	/** The width the panes and a docked panel share: the terminal area below the tab bar. */
 	readonly areaWidth: number;
-	/** The panel's own width. */
+	/** The width the panel takes from the panes: its own, and its handle's. */
 	readonly panelWidth: number;
 	/**
 	 * The panel shows only because it follows the writer's (#838): a reader's window, whose user

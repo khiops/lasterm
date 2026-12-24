@@ -21,7 +21,7 @@ HIGHLIGHTS
 • Eine Hostleiste: ein Symbol, eine Farbe und ein Statuspunkt für jeden Host, in den Gruppen und der Reihenfolge Ihrer Wahl.
 • Tabs, geteilte Bereiche und Suche in einem oder allen Bereichen.
 • Startprofile: Shell, Umgebung, Arbeitsverzeichnis und erhöhte Rechte mit sudo, doas, pkexec oder gsudo.
-• Neun Designs, pro Host und pro Terminal, mit Mica und Acrylic unter Windows 11.
+• Elf Designs, pro Host und pro Terminal, mit Mica und Acrylic unter Windows 11.
 • Kein Konto und keine Telemetrie: Lasterm sendet nichts über Sie, Ihren Computer oder Ihre Terminals. Updates kommen über den Store.
 
 Open Source unter der AGPL-3.0.
@@ -35,7 +35,7 @@ Open Source unter der AGPL-3.0.
 - Eine Hostleiste mit dem Status jedes Hosts auf einen Blick
 - Tabs, geteilte Bereiche und Suche in allen Bereichen
 - Startprofile mit Umgebung, Arbeitsverzeichnis und erhöhten Rechten
-- Neun Designs, pro Host und pro Terminal; Mica und Acrylic unter Windows 11
+- Elf Designs, pro Host und pro Terminal; Mica und Acrylic unter Windows 11
 - Kein Konto, keine Telemetrie
 
 ## Suchbegriffe (höchstens 7, je 40 Zeichen)

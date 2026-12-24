@@ -560,14 +560,16 @@ The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
   its terminal, collapsed to one line ("Options · Ask if a file exists · Following · Verify", Verify
   only on a host without SFTP), expanded to one row per value with where it comes from (everywhere,
   the host, this terminal). A change of a per-host value writes nothing until a scope is chosen
-  ("Keep … for: <host> · Everywhere · Cancel", Esc puts the control back), says first which nearer
+  ("Keep … for: Cancel · Everywhere · <host>", Esc puts the control back), says first which nearer
   override the write drops, and writes through `planProfileWrite`. `show_hidden` and `open_on_drag`
   are global and apply at once. "All file transfer settings…" opens Settings › File transfer at the
   host's scope (`settingsStore.openAt`). Changes made elsewhere arrive through CONFIG_CHANGED.
-- **Looks.** The panel's ground is the terminal list's, `rgba(var(--nt-sidebar-rgb),
-  var(--nt-sidebar-alpha))`, so it follows the list's opacity under Mica, Acrylic, a see-through window
-  or a wallpaper; every card that asks or warns has the exit card's opaque ground, checked in every
-  bundled theme (`FilesPanel.spec.ts`).
+- **Looks.** The docked panel's ground is a pane's, at the terminal list's opacity
+  (`rgba(var(--nt-card-rgb), var(--nt-sidebar-alpha))`), so it follows that opacity under Mica, Acrylic, a
+  see-through window or a wallpaper; floating or filling the tab, it is opaque. The question of an
+  option's scope has the opaque ground of what floats over the window. The texts of its header, list, actions and options reach 4.5:1
+  on an opaque ground, 3:1 when disabled, and their marks 3:1, in every bundled theme
+  (`FilesList.contrast.browser.spec.ts`).
 - **Keyboard and screen readers.** An `<aside>` landmark, "Files on <host>", with two regions, "Files"
   and "Transfers, all hosts"; a fifth F6 zone, `files`, after the pane on the right and before it on
   the left, in which F6 goes from Files to Transfers before leaving it; Esc in it goes back to the pane,
@@ -593,7 +595,7 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   when a program is in the foreground or the terminal shows another host (#834). A terminal's
   destination is its directory as the hub last said it, else the folder its panel opens at, read when
   the drag comes over it and fixed once shown.
-- **Pickers.** "Upload files…" and "Upload folder…" in the panel (to the folder shown), the palette's
+- **Pickers.** "Files…" and "Folder…" in the menu of the panel's "Upload" button (to the folder shown), the palette's
   "Files: Upload to this terminal's directory…" and the pane menu's "Upload files here…":
   `showOpenFilePicker({ multiple: true })` and `showDirectoryPicker()` where the browser has them, an
   `<input type=file>` (`webkitdirectory` for a folder) elsewhere (`utils/upload-pick.ts`).

@@ -637,6 +637,8 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 				expect(box.width, `${what}`).toBeGreaterThanOrEqual(20);
 				expect(box.left, `${what}`).toBeGreaterThanOrEqual(panel.left);
 				expect(box.right, `${what}`).toBeLessThanOrEqual(panel.right);
+				expect(box.top, `${what}`).toBeGreaterThanOrEqual(panel.top);
+				expect(box.bottom, `${what}`).toBeLessThanOrEqual(panel.bottom);
 				if (control.matches("button")) {
 					expect(control.scrollWidth, `${what} is cut`).toBeLessThanOrEqual(control.clientWidth);
 				}
@@ -675,6 +677,8 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 				const box = control.getBoundingClientRect();
 				expect(box.left).toBeGreaterThanOrEqual(panel.left);
 				expect(box.right).toBeLessThanOrEqual(panel.right);
+				expect(box.top).toBeGreaterThanOrEqual(panel.top);
+				expect(box.bottom).toBeLessThanOrEqual(panel.bottom);
 				expect(control.scrollWidth).toBeLessThanOrEqual(control.clientWidth);
 			}
 		},
@@ -729,6 +733,28 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 				expect(el.contains(shown), `${el.className} is covered at ${share}`).toBe(true);
 			}
 		}
+	});
+
+	it("keeps the question's title and buttons apart in a very low panel, its files at their least", async () => {
+		useFilesPanelStore().setOptionsExpanded(true);
+		useFilesPanelStore().setTransfersShare(0.7);
+		const root = await mountPanel(BUNDLED_THEMES.nord as (typeof BUNDLED_THEMES)[string], {
+			height: 450,
+		});
+		root.querySelector<HTMLElement>('.files-option input[role="switch"]')?.click();
+		await frames();
+		const [view, title, buttons] = [
+			".files-options",
+			".files-scope__ask",
+			".files-scope__choices",
+		].map((each) => (root.querySelector(each) as Element).getBoundingClientRect()) as [
+			DOMRect,
+			DOMRect,
+			DOMRect,
+		];
+		expect(title.top).toBeGreaterThanOrEqual(view.top);
+		expect(title.bottom).toBeLessThanOrEqual(buttons.top);
+		expect(buttons.bottom).toBeLessThanOrEqual(view.bottom);
 	});
 
 	it("shows the last of twelve folders, the first by scrolling the path", async () => {

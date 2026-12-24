@@ -272,11 +272,12 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			named(".files-actions", "Cancel"),
 			named(".files-actions", "Create"),
 		]) {
-			await inEachState(el, (state) =>
-				el === field
-					? expect(textContrast(el, "::placeholder"), state).toBeGreaterThanOrEqual(TEXT)
-					: reads(el, `the field's button, ${state}`),
-			);
+			await inEachState(el, (state) => {
+				if (el !== field) return reads(el, `the field's button, ${state}`);
+				expect(textContrast(el, "::placeholder"), state).toBeGreaterThanOrEqual(TEXT);
+				expect(getComputedStyle(el).opacity, `the empty field, ${state}`).toBe("1");
+				expect(getComputedStyle(el, "::placeholder").opacity, state).toBe("1");
+			});
 		}
 		field.value = "www";
 		field.dispatchEvent(new Event("input"));
@@ -308,6 +309,8 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		reads(one(".files-header"), "the writer's panel");
 		const dock = named(".files-header", "Dock here");
 		await inEachState(dock, (state) => reads(dock, `Dock here, ${state}`));
+		await focusOn(dock);
+		reads(dock, "Dock here, focused");
 	});
 
 	it("reads a listing on its way, one that failed, and one cut short", async () => {
@@ -334,6 +337,10 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		useFilesPanelStore().setOptionsExpanded(true);
 		await open(theme, { height: 1_200 });
 		expect(one(".files-option--dim").textContent).toContain("this host has SFTP");
+		const reason = [...one(".files-option--dim").querySelectorAll("*")].filter(
+			(el) => el.children.length === 0 && el.textContent?.includes("this host has SFTP"),
+		);
+		expect(reason.map((el) => el.checkVisibility())).toEqual([true]);
 		one('.files-option--dim input[role="switch"]').click();
 		await settle();
 		reads(part(), "an option waits for its scope");
@@ -362,6 +369,10 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		for (const on of ["true", "false"]) {
 			const entry = one(`[role="menuitemcheckbox"][aria-checked="${on}"]`);
 			await inEachState(entry, (state) => reads(entry, `a column, ticked ${on}, ${state}`));
+			expect(
+				[...entry.querySelectorAll("svg")].map((el) => el.checkVisibility()),
+				`the tick, ${on}`,
+			).toEqual(on === "true" ? [true] : []);
 		}
 		expect(one('[role="menu"]').textContent).toContain("A narrow panel shows fewer.");
 		const reset = one('[role="menuitem"]');

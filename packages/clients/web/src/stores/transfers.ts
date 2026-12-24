@@ -1784,7 +1784,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 	}
 
 	/**
-	 * "Upload files…", "Upload folder…", the palette's and the pane's: the picker first, while
+	 * Files or a folder picked in the files panel, the palette or a pane: the picker first, while
 	 * the click's activation lasts, then the destination (the terminal's directory unless a folder
 	 * is given), then as a drop.
 	 */

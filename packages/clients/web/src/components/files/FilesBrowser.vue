@@ -478,8 +478,8 @@ const names = computed(() => sorted.value.map((entry) => entry.name));
 const selection = useNameSelection(names);
 const now = ref(new Date());
 let sequence = 0;
-/** The entry to put the keyboard on once `folder` is listed: the folder left by Up, or one just made. */
-let focusNext: { name: string; folder: string | undefined } | null = null;
+/** The entry to put the keyboard on once its parent is listed: the folder left by Up, in the folder asked for, or one just made, in the path it was made in. */
+let focusNext: { name: string; asked?: string | undefined; path?: string } | null = null;
 
 const style = computed(() => pathStyleOf(props.hostOs, listing.value?.path ?? wanted.value ?? null));
 const shownPath = computed(() => listing.value?.path ?? wanted.value ?? null);
@@ -557,7 +557,10 @@ async function load(): Promise<void> {
 	listing.value = answer.value;
 	listedFor.value = channelId;
 	selection.listed(`${channelId} ${answer.value.path}`);
-	const asked = focusNext !== null && focusNext.folder === folder ? focusNext.name : null;
+	const here =
+		focusNext !== null &&
+		(focusNext.path === undefined ? focusNext.asked === folder : focusNext.path === answer.value.path);
+	const asked = here ? (focusNext?.name ?? null) : null;
 	const want = asked ?? kept ?? null;
 	const named = want === null ? -1 : sorted.value.findIndex((entry) => entry.name === want);
 	focusNext = null;
@@ -600,7 +603,7 @@ function goUp(): void {
 	focusNext =
 		crumb === undefined
 			? null
-			: { name: crumb.label.replace(/\\$/, ""), folder: wanted.value };
+			: { name: crumb.label.replace(/\\$/, ""), asked: wanted.value };
 }
 
 function openRow(index: number): void {
@@ -1129,8 +1132,9 @@ async function createFolder(): Promise<void> {
 	const name = newName.value.trim();
 	const at = listing.value?.path;
 	if (name === "" || at === undefined || creating.value || !canWrite.value) return;
+	// The lock as it stands now: the property follows it one drawing later.
+	if (!writeLockStore.isWriter(props.channelId)) return;
 	const mine = namings;
-	const folder = wanted.value;
 	creating.value = true;
 	const made = await createHostFolder(props.channelId, joinPath(at, name, style.value));
 	creating.value = false;
@@ -1141,7 +1145,7 @@ async function createFolder(): Promise<void> {
 	}
 	if (!left) {
 		naming.value = false;
-		focusNext = { name, folder };
+		focusNext = { name, path: at };
 	}
 	await load();
 }
@@ -1370,8 +1374,11 @@ function onCardDone(): void {
 
 async function connect(): Promise<void> {
 	if (props.hostId === null) return;
+	const before = sequence;
 	const answer = await hostsStore.connectHost(props.hostId);
 	if (!answer.ok) {
+		// Asked again meanwhile: what the panel shows is newer than this refusal.
+		if (before !== sequence) return;
 		failure.value = { code: "HOST_NOT_CONNECTED", message: hostConnectionFailure(answer) };
 		return;
 	}
@@ -1665,6 +1672,12 @@ defineExpose({ reload });
 
 	.files-resize:focus-visible {
 		outline: 2px solid Highlight;
+	}
+
+	.files-follow[aria-pressed="true"] {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
 	}
 }
 

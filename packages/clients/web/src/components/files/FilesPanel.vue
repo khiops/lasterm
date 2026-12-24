@@ -414,8 +414,13 @@ function onSplitDown(event: PointerEvent): void {
 	box-shadow: var(--nt-shadow);
 }
 
-.files-panel--sheet:not(.files-panel--maximized) .files-header__title {
-	display: none;
+/* The system's colours leave a pressed button its shape alone, which is that of any other. */
+@media (forced-colors: active) {
+	.files-header :deep([aria-pressed="true"]) {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+	}
 }
 
 .files-announce {

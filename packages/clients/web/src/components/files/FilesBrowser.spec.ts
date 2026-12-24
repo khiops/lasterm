@@ -14,6 +14,7 @@ import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
+import { useHostsStore } from "../../stores/hosts.js";
 import { useToastStore } from "../../stores/toast.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
@@ -863,6 +864,8 @@ describe("the list and the path bar", () => {
 
 describe("a new folder", () => {
 	it("is the writer's: created where the panel is, then listed", async () => {
+		useAuthStore().clientId = "ME";
+		useWriteLockStore().handleWriteLock(A, "ME");
 		useFilesPanelStore().browse(A, "/home/pi");
 		mocks.createHostFolder.mockResolvedValue({ ok: true, value: { path: "/home/pi/new" } });
 		mountBrowser();
@@ -1669,8 +1672,11 @@ describe("column headers, sorting, widths and the columns chosen (#1209)", () =>
 			const modified = [...menu.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')][1];
 			modified?.click();
 			await settle();
+			expect(header("Modified").style.display).toBe("none");
+			expect(document.querySelector('[role="menu"]')?.contains(document.activeElement)).toBe(true);
 			key(modified as HTMLElement, leave);
 			await settle();
+			expect(document.querySelector('[role="menu"]')).toBeNull();
 			expect(document.activeElement).toBe(sortButton("Name"));
 		},
 	);
@@ -1854,14 +1860,18 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 		expect(document.activeElement).toBe(uploadButton());
 	});
 
-	it("says a picker that fails, starts nothing, and opens again at once", async () => {
-		pickers.showOpenFilePicker = async () => {
+	it.each([
+		["Files…", 0],
+		["Folder…", 1],
+	])("says %s's picker that fails, starts nothing, and opens again at once", async (_, at) => {
+		const refuse = async () => {
 			throw new Error("blocked by a policy");
 		};
+		Object.assign(pickers, { showOpenFilePicker: refuse, showDirectoryPicker: refuse });
 		const { wire } = hub();
 		mountBrowser();
 		await settle();
-		(await openUpload())[0]?.click();
+		(await openUpload())[at]?.click();
 		await settle();
 		expect(toasts()).toHaveLength(1);
 		expect(toasts()[0]).toContain("blocked by a policy");
@@ -1872,18 +1882,26 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 	});
 
 	it.each([
-		["leaves the keyboard on Upload when the upload starts at once", false],
-		["leaves the keyboard to the card that asks first", true],
-	])("%s", async (_, confirm) => {
+		["leaves the keyboard on Upload when the files' upload starts at once", 0, false],
+		["leaves the keyboard on Upload when the folder's upload starts at once", 1, false],
+		["leaves the keyboard to the card that asks first for files", 0, true],
+		["leaves the keyboard to the card that asks first for a folder", 1, true],
+	])("%s", async (_, at, confirm) => {
 		const transfers = useTransfersStore();
 		useChannelsStore().registerChannelHost(A, "H");
-		pickers.showOpenFilePicker = async () => [
-			{
-				kind: "file",
-				name: "a.txt",
-				getFile: async () => new File(["abc"], "a.txt", { lastModified: 1 }),
+		const picked = {
+			kind: "file",
+			name: "a.txt",
+			getFile: async () => new File(["abc"], "a.txt", { lastModified: 1 }),
+		};
+		pickers.showOpenFilePicker = async () => [picked];
+		pickers.showDirectoryPicker = async () => ({
+			kind: "directory",
+			name: "site",
+			async *values() {
+				yield picked;
 			},
-		];
+		});
 		const { wire, accept } = hub();
 		transfers.setTerminalSettings(A, {
 			drop: null,
@@ -1893,7 +1911,7 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 		});
 		mountBrowser();
 		await settle();
-		(await openUpload())[0]?.click();
+		(await openUpload())[at]?.click();
 		if (confirm) {
 			await vi.waitFor(() => expect(transfers.pending?.phase).toBe("ready"));
 			await settle();
@@ -1902,7 +1920,7 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 				document.activeElement,
 			);
 			expect(document.activeElement?.textContent?.trim()).toBe("Upload");
-			expect(document.activeElement?.closest(".files-actions")).toBeNull();
+			expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
 		} else {
 			await vi.waitFor(() =>
 				expect(wire.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(1),
@@ -2190,6 +2208,79 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 		await settle();
 		expect(rows()).toEqual(["a", "lasterm"]);
 		expect(document.activeElement).not.toBe(rowEl("lasterm"));
+	});
+
+	it("follows the folder made to the path it was made in, whatever is asked for meanwhile", async () => {
+		const at = (path: string, entries: ReturnType<typeof folder>[]) =>
+			({ ok: true, value: { path, entries, truncated: 0 } }) as const;
+		mountBrowser();
+		await settle();
+		// /srv is asked for and not answered yet: the folder is made in the one still shown.
+		mocks.listHostFiles.mockReturnValue(new Promise(() => undefined));
+		useFilesPanelStore().browse(A, "/srv");
+		await settle();
+		mocks.createHostFolder.mockImplementation(async () => {
+			mocks.listHostFiles.mockResolvedValue(at("/srv", [folder("a"), folder("notes")]));
+			return { ok: true, value: { path: "/home/pi/notes" } };
+		});
+		await typeName("notes");
+		createButton().click();
+		await settle();
+		expect(mocks.createHostFolder).toHaveBeenCalledExactlyOnceWith(A, "/home/pi/notes");
+		expect(rows()).toEqual(["a", "notes"]);
+		expect(document.activeElement).not.toBe(rowEl("notes"));
+		// Another name of the folder shown answers with its one path.
+		mocks.createHostFolder.mockImplementation(async () => {
+			mocks.listHostFiles.mockResolvedValue(at("/srv", [folder("a"), folder("new")]));
+			return { ok: true, value: { path: "/srv/new" } };
+		});
+		useFilesPanelStore().browse(A, "/srv/a/..");
+		await settle();
+		await typeName("new");
+		createButton().click();
+		await settle();
+		expect(document.activeElement).toBe(rowEl("new"));
+	});
+
+	it("creates nothing once the lock has gone, before the panel is drawn again", async () => {
+		mountBrowser();
+		await settle();
+		await typeName("new");
+		useWriteLockStore().handleWriteLock(A, "ANOTHER");
+		createButton().click();
+		await settle();
+		expect(mocks.createHostFolder).not.toHaveBeenCalled();
+	});
+
+	it("keeps the folder listed since when a connection asked before is refused", async () => {
+		const listed = await mocks.listHostFiles(A, undefined, false);
+		mocks.listHostFiles.mockResolvedValue({ ok: false, code: "HOST_NOT_CONNECTED", message: "x" });
+		let refuse: (value: never) => void = () => undefined;
+		vi.spyOn(useHostsStore(), "connectHost").mockReturnValue(
+			new Promise((resolve) => {
+				refuse = resolve;
+			}) as never,
+		);
+		mountBrowser();
+		await settle();
+		const press = (name: string) =>
+			[...root.querySelectorAll<HTMLButtonElement>(".files-failure button")]
+				.find((el) => el.textContent?.trim() === name)
+				?.click();
+		press("Connect");
+		mocks.listHostFiles.mockResolvedValue(listed);
+		press("Retry");
+		await settle();
+		const shown = rows();
+		expect(shown.length).toBeGreaterThan(0);
+		refuse({
+			ok: false,
+			status: 504,
+			body: { error: { code: "TIMEOUT", message: "late" } },
+		} as never);
+		await settle();
+		expect(root.querySelector(".files-failure")).toBeNull();
+		expect(rows()).toEqual(shown);
 	});
 
 	it.each([

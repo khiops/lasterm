@@ -286,13 +286,14 @@ const choicesThatDrop = computed(() => choices.value.filter((choice) => choice.d
 function ask(key: ScopedOptionKey, value: unknown): void {
 	if (value === effective(key) && pending.value?.key !== key) return;
 	pending.value = value === effective(key) ? null : { key, value };
-	if (pending.value === null) return;
-	void nextTick(() => {
-		const group = Array.isArray(question.value) ? question.value[0] : question.value;
-		[...(group?.querySelectorAll<HTMLElement>("button") ?? [])].at(-1)?.focus({ preventScroll: true });
-		// Whole: the button alone in view would lie over the title.
-		group?.scrollIntoView({ block: "nearest" });
-	});
+	if (pending.value !== null) void nextTick(enterQuestion);
+}
+
+function enterQuestion(): void {
+	const group = Array.isArray(question.value) ? question.value[0] : question.value;
+	[...(group?.querySelectorAll<HTMLElement>("button") ?? [])].at(-1)?.focus({ preventScroll: true });
+	// Whole: the button alone in view would lie over the title.
+	group?.scrollIntoView({ block: "nearest" });
 }
 
 /** Cancel, or Esc: nothing written, the control shows the value again, the keyboard on it. */
@@ -312,8 +313,14 @@ async function choose(scope: ProfileWriteScope): Promise<void> {
 	if (!ok) useToastStore().show("error", t("saveFailed", { option: message(language.locale, scopedOptionMessages[change.key]) }));
 	await readLayers();
 	saving.value = false;
-	// Another option changed meanwhile: its question stays.
-	if (pending.value !== change) return;
+	const next = pending.value;
+	if (next !== change) {
+		// Another option changed meanwhile: its question stays, and its buttons take the keyboard
+		// only now, unless it has gone on elsewhere.
+		await nextTick();
+		if (next !== null && document.activeElement === controls.get(next.key)) enterQuestion();
+		return;
+	}
 	pending.value = null;
 	void nextTick(() => controls.get(change.key)?.focus());
 }
@@ -338,8 +345,9 @@ function openSettings(): void {
 <style scoped>
 .files-options {
 	border-top: 1px solid var(--s-line);
-	flex-shrink: 0;
-	max-height: 45%;
+	min-height: 0;
+	/* In a very low panel, the height a question's title and buttons need, or what there is. */
+	max-height: max(45%, 120px);
 	overflow-y: auto;
 }
 

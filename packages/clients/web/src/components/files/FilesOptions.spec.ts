@@ -340,6 +340,7 @@ describe("a change asks its scope", () => {
 		await settle();
 		hostChoice()?.click();
 		await settle();
+		switchOf("Verify uploads by SHA-256").focus();
 		flip(switchOf("Verify uploads by SHA-256"));
 		await settle();
 		save();
@@ -349,6 +350,8 @@ describe("a change asks its scope", () => {
 		});
 		expect(question()?.getAttribute("aria-label")).toBe("Keep Verify uploads by SHA-256: Off for");
 		expect(hostChoice()?.disabled).toBe(false);
+		// Its buttons could not take the keyboard while the other was being saved.
+		expect(document.activeElement).toBe(hostChoice());
 	});
 
 	it("updates live when a value changes in Settings or another window", async () => {

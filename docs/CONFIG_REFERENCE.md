@@ -230,7 +230,7 @@ of these tables apply to every key its file leaves out.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| enabled | boolean | `false` | Auto-switch theme based on system dark/light preference |
+| enabled | boolean | `false` | Auto-switch theme based on system dark/light preference. Switching it off in Settings also saves the theme it had picked as `theme` |
 | dark_theme | string | `"catppuccin-mocha"` | Theme to apply in dark mode |
 | light_theme | string | `"one-half-light"` | Theme to apply in light mode |
 

@@ -32,6 +32,8 @@ export interface HostRow {
 	/** Whether it is set to keep an agent; unset otherwise. */
 	ssh_remote_daemon?: boolean;
 	ssh_proxy_spec?: string;
+	/** Its settings, as the hub keeps them: a JSON object. */
+	profile_json?: string;
 }
 
 /** A terminal as `GET /api/channels` lists it. */
@@ -368,6 +370,7 @@ function hostListing(host: HostRow): Record<string, unknown> {
 		os: host.os ?? null,
 		...(host.ssh_remote_daemon !== undefined && { ssh_remote_daemon: host.ssh_remote_daemon }),
 		...(host.ssh_proxy_spec !== undefined && { ssh_proxy_spec: host.ssh_proxy_spec }),
+		...(host.profile_json !== undefined && { profile_json: host.profile_json }),
 		arch: null,
 		created_at: AT,
 		updated_at: AT,
@@ -440,6 +443,25 @@ export function xtermInput(event: KeyboardEvent): string | null {
 	return event.altKey ? `\u001b${event.key}` : event.key;
 }
 
+/** The options of the xterm each pane holds now, by its element. */
+const optionsOf = new WeakMap<Element, Record<string, unknown>>();
+
+/**
+ * The background of a pane's terminal, by the pane's id: the one its xterm draws with, and, when
+ * it is not the same, the one the pane paints under it.
+ */
+export function terminalGround(paneId: string): string | undefined {
+	const element = document.querySelector(`[data-pane-id="${paneId}"] .xterm`);
+	if (element === null) return undefined;
+	const drawn = (optionsOf.get(element)?.theme as { background?: string } | undefined)?.background;
+	const painted = element.parentElement?.style.getPropertyValue("--terminal-ground-rgb") ?? "";
+	const hex = `#${painted
+		.split(", ")
+		.map((v) => Number(v).toString(16).padStart(2, "0"))
+		.join("")}`;
+	return drawn === hex ? drawn : `${drawn} on ${hex}`;
+}
+
 /**
  * Stands in for `@xterm/xterm`. It opens as xterm does, a `.xterm` element holding the hidden
  * textarea that takes the keyboard, so that a pane can be focused. Each key typed there goes to
@@ -482,6 +504,7 @@ export const xtermModule = {
 			});
 			element.appendChild(textarea);
 			parent.appendChild(element);
+			optionsOf.set(element, this.options);
 			this.element = element;
 			this.textarea = textarea;
 		}

@@ -11,7 +11,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import type TOML from "@iarna/toml";
+import TOML from "@iarna/toml";
 import type {
 	AgentConfig,
 	AppActionId,
@@ -530,8 +530,46 @@ function camelToSnake(s: string): string {
 function setTomlKey(toml: string, section: string, key: string, value: unknown): string {
 	const snakeSection = section.split(".").map(camelToSnake).join(".");
 	const path = `${snakeSection}.${camelToSnake(key)}`;
+	const text = lacksFirstKey(toml, path) ? withFirstKey(toml, path) : toml;
 	// null = remove key (pass undefined to toml-edit)
-	return keepLineEnds(toml, edit(toml, path, value === null ? undefined : value));
+	return keepLineEnds(toml, edit(text, path, value === null ? undefined : value));
+}
+
+/**
+ * Whether the section of a key to write holds tables and nothing else, as `[appearance]` once
+ * only `[appearance.opacity]` was saved: the editor then fails to give it a key of its own.
+ */
+function lacksFirstKey(toml: string, path: string): boolean {
+	const names = path.split(".");
+	const key = names.pop() ?? "";
+	const isTable = (value: unknown): value is Record<string, unknown> =>
+		typeof value === "object" &&
+		value !== null &&
+		!(value instanceof Date) &&
+		(!Array.isArray(value) || (value.length > 0 && value.every(isTable)));
+	let section: unknown;
+	try {
+		section = TOML.parse(toml);
+	} catch {
+		return false; // The editor says what is wrong with it.
+	}
+	for (const name of names) section = isTable(section) ? section[name] : undefined;
+	if (!isTable(section) || key in section) return false;
+	const values = Object.values(section);
+	return values.length > 0 && values.every(isTable);
+}
+
+/** Write a key under its section's header, or a new one, for the editor to give it its value. */
+function withFirstKey(toml: string, path: string): string {
+	const at = path.lastIndexOf(".");
+	const section = path.slice(0, at);
+	const line = `${path.slice(at + 1)} = 0`;
+	const header = new RegExp(
+		`^[ \\t]*\\[[ \\t]*${section.replaceAll(".", "\\.")}[ \\t]*\\].*$`,
+		"m",
+	);
+	if (header.test(toml)) return toml.replace(header, (found) => `${found.trimEnd()}\n${line}`);
+	return `${toml.trimEnd()}\n\n[${section}]\n${line}\n`;
 }
 
 /**
@@ -1118,6 +1156,23 @@ export class ConfigResolver {
 	 */
 	async saveGlobalKey(section: string, key: string, value: unknown): Promise<void> {
 		this.editConfigFile((toml) => setTomlKey(toml, section, key, value));
+	}
+
+	/**
+	 * Write appearance settings to config.toml, all in one write: a stop leaves the file with all
+	 * of them or none. A table (autoSwitch, opacity, scrollbar) changes only the keys given; with
+	 * no key given, the file is left alone.
+	 */
+	saveAppearance(update: Record<string, unknown>): void {
+		const keys = Object.entries(update).flatMap(([key, value]): [string, string, unknown][] =>
+			typeof value === "object" && value !== null && !Array.isArray(value)
+				? Object.entries(value).map(([subKey, sub]) => [`appearance.${key}`, subKey, sub])
+				: [["appearance", key, value]],
+		);
+		if (keys.length === 0) return;
+		this.editConfigFile((toml) =>
+			keys.reduce((text, [section, key, value]) => setTomlKey(text, section, key, value), toml),
+		);
 	}
 
 	/**

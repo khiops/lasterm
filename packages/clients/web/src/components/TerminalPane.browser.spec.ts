@@ -252,3 +252,25 @@ describe("TerminalPane REC mark, drawn (#80)", () => {
 		});
 	}
 });
+
+describe("TerminalPane colours, drawn (#1382)", () => {
+	// The text's colours come from xterm, the ground under it from the pane: both are those of its
+	// host's theme, over a window in the global one.
+	it("paints the ground of its host's theme, whatever the window's", async () => {
+		mountPane(ref(T), "live", {
+			setUp: () => {
+				useHostsStore().hosts = [host(HOST, "pi", JSON.stringify({ theme: "nord" }))];
+				const themes = useThemeStore();
+				themes.availableThemes = Object.values(BUNDLED_THEMES);
+				themes.setGlobalTheme(BUNDLED_THEMES["one-half-light"]!);
+			},
+		});
+		sized();
+		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
+
+		const ground = () => getComputedStyle(one(".terminal-container")).backgroundColor;
+		expect(ground()).toBe("rgb(46, 52, 64)");
+		useHostsStore().hosts = [host(HOST, "pi")];
+		await vi.waitFor(() => expect(ground()).toBe("rgb(250, 250, 250)"));
+	});
+});

@@ -63,8 +63,8 @@
 							:theme="theme"
 							:is-active="(props.activeThemeName ?? themeStore.currentTheme?.name) === theme.name"
 							:is-custom="!BUNDLED_THEME_NAMES.has(theme.name)"
-							@preview="themeStore.previewHover($event)"
-							@preview-clear="themeStore.clearPreview()"
+							@preview="onPreview"
+							@preview-clear="onPreviewClear(theme)"
 							@select="$emit('select', $event)"
 							@edit="$emit('edit-theme', $event)"
 						/>
@@ -112,6 +112,20 @@ const searchQuery = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
 const importError = ref<(() => string) | null>(null);
 const errorText = computed(() => importError.value?.() ?? null);
+
+/** The card whose theme is previewed: another one leaving the list ends no preview. */
+let previewed: string | null = null;
+
+function onPreview(theme: LastermTheme): void {
+	previewed = theme.name;
+	themeStore.previewHover(theme);
+}
+
+function onPreviewClear(theme: LastermTheme): void {
+	if (previewed !== theme.name) return;
+	previewed = null;
+	themeStore.clearPreview();
+}
 
 function triggerImport() {
 	importError.value = null;

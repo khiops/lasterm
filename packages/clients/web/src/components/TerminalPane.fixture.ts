@@ -399,7 +399,7 @@ vi.mock("../composables/useResolvedProfile.js", async () => {
 				if (readsAtOnce.value) read();
 			});
 			xterm.profiles.push({ hostId, channelId, profile, resolvedFor, readsAtOnce, read });
-			return { profile, resolvedFor, reload: async () => read() };
+			return { profile, resolvedFor, channelTheme: ref(undefined), reload: async () => read() };
 		},
 	};
 });

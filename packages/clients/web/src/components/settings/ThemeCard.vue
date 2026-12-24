@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount } from "vue";
 import type { LastermTheme } from "@lasterm/shared";
 import { message } from "../../i18n/messages.js";
 import { themeCardMessages as copy } from "../../i18n/theme-card-messages.js";
@@ -55,12 +55,15 @@ const props = defineProps<{
 	isCustom?: boolean;
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
 	preview: [theme: LastermTheme];
 	"preview-clear": [];
 	select: [theme: LastermTheme];
 	edit: [theme: LastermTheme];
 }>();
+
+// A card gone from under the pointer, or with the focus, says neither mouseleave nor blur.
+onBeforeUnmount(() => emit("preview-clear"));
 
 const language = useDisplayLanguageStore();
 const cardStyle = computed(() => ({

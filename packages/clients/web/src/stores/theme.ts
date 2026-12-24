@@ -16,14 +16,17 @@ export const useThemeStore = defineStore("theme", () => {
 	const currentTheme = ref<LastermTheme | null>(null);
 	const previewTheme = ref<LastermTheme | null>(null);
 
-	/**
-	 * Scope-level theme override (host or channel).
-	 * When set, clearPreview reverts to this instead of the global currentTheme.
-	 */
+	/** The own theme of the terminal in front, its host's or its own; null when it has none. */
 	const scopeOverride = ref<LastermTheme | null>(null);
 
-	/** The active theme (preview if hovering, otherwise current). */
-	const activeTheme = computed(() => previewTheme.value ?? currentTheme.value);
+	/**
+	 * The theme in force, the one the window shows: a preview, else the own theme of the terminal
+	 * in front, else the global one. Every change of one of the three goes through `showActive`, so
+	 * a global change never covers the other two (#1382).
+	 */
+	const activeTheme = computed(
+		() => previewTheme.value ?? scopeOverride.value ?? currentTheme.value,
+	);
 
 	// ── Terminal theme callbacks ────────────────────────────────────────
 
@@ -212,11 +215,20 @@ export const useThemeStore = defineStore("theme", () => {
 		}
 	}
 
+	function showActive(): void {
+		if (activeTheme.value !== null) applyTheme(activeTheme.value);
+	}
+
 	// ── Set current theme and apply ─────────────────────────────────────
 
-	async function setTheme(theme: LastermTheme): Promise<void> {
+	/** Change the global theme, behind a preview or the own theme of the terminal in front. */
+	function setGlobalTheme(theme: LastermTheme): void {
 		currentTheme.value = theme;
-		applyTheme(theme);
+		showActive();
+	}
+
+	async function setTheme(theme: LastermTheme): Promise<void> {
+		setGlobalTheme(theme);
 
 		// Disable auto-switch on manual selection (SC-14)
 		const update: Partial<AppearanceConfig> = { theme: theme.name };
@@ -251,7 +263,7 @@ export const useThemeStore = defineStore("theme", () => {
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		rafId = requestAnimationFrame(() => {
 			previewTheme.value = theme;
-			applyTheme(theme);
+			showActive();
 			rafId = null;
 		});
 	}
@@ -260,14 +272,14 @@ export const useThemeStore = defineStore("theme", () => {
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		rafId = requestAnimationFrame(() => {
 			previewTheme.value = null;
-			const revertTo = scopeOverride.value ?? currentTheme.value;
-			if (revertTo !== null) applyTheme(revertTo);
+			showActive();
 			rafId = null;
 		});
 	}
 
 	function setScopeOverride(theme: LastermTheme | null): void {
 		scopeOverride.value = theme;
+		showActive();
 	}
 
 	// ── Appearance config (opacity, scrollbar, auto-switch) ─────────────
@@ -301,8 +313,8 @@ export const useThemeStore = defineStore("theme", () => {
 		root.setProperty("--nt-tab-bar-alpha", String(opacity.tabBar / 100));
 
 		// Re-broadcast xterm theme so terminals pick up the new background alpha
-		if (currentTheme.value) {
-			const xtermTheme = toXtermTheme(currentTheme.value.colors);
+		if (activeTheme.value) {
+			const xtermTheme = toXtermTheme(activeTheme.value.colors);
 			for (const cb of terminalThemeCallbacks) {
 				cb(xtermTheme);
 			}
@@ -349,10 +361,7 @@ export const useThemeStore = defineStore("theme", () => {
 		await loadAppearance();
 		if (!appearance.value.autoSwitch.enabled) {
 			const saved = availableThemes.value.find((t) => t.name === appearance.value.theme);
-			if (saved) {
-				currentTheme.value = saved;
-				applyTheme(saved);
-			}
+			if (saved) setGlobalTheme(saved);
 		}
 		applyOpacity(appearance.value.opacity);
 		applyScrollbar(appearance.value.scrollbar);
@@ -384,10 +393,7 @@ export const useThemeStore = defineStore("theme", () => {
 
 	function initialize(): void {
 		const defaultTheme = BUNDLED_THEMES[DEFAULT_THEME_NAME];
-		if (defaultTheme !== undefined) {
-			currentTheme.value = defaultTheme;
-			applyTheme(defaultTheme);
-		}
+		if (defaultTheme !== undefined) setGlobalTheme(defaultTheme);
 		applyOpacity(appearance.value.opacity);
 		applyScrollbar(appearance.value.scrollbar);
 	}
@@ -405,6 +411,7 @@ export const useThemeStore = defineStore("theme", () => {
 		applyOpacity,
 		applyScrollbar,
 		updateAppearance,
+		setGlobalTheme,
 		setTheme,
 		previewHover,
 		clearPreview,

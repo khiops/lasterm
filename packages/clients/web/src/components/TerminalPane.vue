@@ -482,7 +482,7 @@ let askAgainOnNewSocket = false;
 
 const hostsStore = useHostsStore();
 
-// Per-host theme override (SC-03) from host.profileJson: the host of the
+// The host's own theme (SC-03), from host.profileJson: the host of the
 // terminal shown now, as its profile says now (#997).
 const hostThemeName = computed<string | undefined>(() => {
 	const paneHost = paneHostId.value;
@@ -497,10 +497,16 @@ const hostThemeName = computed<string | undefined>(() => {
 	}
 });
 
-const { profile: resolvedProfile, resolvedFor, reload: reloadProfile } = useResolvedProfile(
+const {
+	profile: resolvedProfile,
+	resolvedFor,
+	channelTheme,
+	reload: reloadProfile,
+} = useResolvedProfile(
 	computed(() => paneHostId.value),
 	computed(() => props.channelId ?? undefined),
 );
+const ownThemeName = computed(() => channelTheme.value ?? hostThemeName.value);
 
 const {
 	init,
@@ -526,7 +532,7 @@ const {
 	attachPending,
 	confirmPaste,
 	cancelPaste,
-} = useTerminal(terminalContainer, sessionStore.wsClient, resolvedProfile.value, hostThemeName, {
+} = useTerminal(terminalContainer, sessionStore.wsClient, resolvedProfile.value, ownThemeName, {
 	pasteWarning: () => resolvedProfile.value.pasteWarning,
 });
 
@@ -2346,8 +2352,10 @@ function onDragEnd(): void {
 	   which multiplied the two — 69 % asked for, 90 % on screen — and that
 	   element stops on a whole row, leaving a strip along the bottom with no
 	   tint at all. Its background is taken back in base.css so this one is
-	   alone, and the pane is of one piece. */
-	background: rgba(var(--nt-bg-rgb), var(--nt-terminal-alpha));
+	   alone, and the pane is of one piece. Its colour is that of the pane's own
+	   theme, set by useTerminal: the window's is the terminal in front's (#1382). */
+	--terminal-ground-rgb: var(--nt-bg-rgb);
+	background: rgba(var(--terminal-ground-rgb), var(--nt-terminal-alpha));
 	position: relative;
 	z-index: 2;
 }
@@ -2364,7 +2372,7 @@ function onDragEnd(): void {
 }
 
 .terminal-container--follows :deep(.xterm) {
-	background: rgba(var(--nt-bg-rgb), var(--nt-terminal-alpha));
+	background: rgba(var(--terminal-ground-rgb), var(--nt-terminal-alpha));
 	box-shadow: 1px 1px 0 var(--nt-border);
 }
 

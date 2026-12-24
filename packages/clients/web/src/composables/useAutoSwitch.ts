@@ -19,10 +19,7 @@ export function useAutoSwitch() {
 		if (!enabled.value || !mediaQuery) return;
 		const targetName = mediaQuery.matches ? darkThemeName.value : lightThemeName.value;
 		const theme = themeStore.availableThemes.find((t) => t.name === targetName);
-		if (theme) {
-			themeStore.currentTheme = theme;
-			themeStore.applyTheme(theme);
-		}
+		if (theme) themeStore.setGlobalTheme(theme);
 	}
 
 	function start(): void {
@@ -32,10 +29,7 @@ export function useAutoSwitch() {
 			if (!enabled.value) return;
 			const targetName = e.matches ? darkThemeName.value : lightThemeName.value;
 			const theme = themeStore.availableThemes.find((t) => t.name === targetName);
-			if (theme) {
-				themeStore.currentTheme = theme;
-				themeStore.applyTheme(theme);
-			}
+			if (theme) themeStore.setGlobalTheme(theme);
 		};
 		mediaQuery.addEventListener("change", handler);
 		applyCurrentPreference();

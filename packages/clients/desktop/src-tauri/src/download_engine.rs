@@ -2183,7 +2183,7 @@ impl Engine {
         let expired: Vec<(String, PathBuf)> = {
             let mut inner = self.lock();
             let keep_days = inner.keep_days;
-            if keep_days.is_none_or(|days| days == 0) {
+            if keep_days.unwrap_or(0) == 0 {
                 return;
             }
             if inner

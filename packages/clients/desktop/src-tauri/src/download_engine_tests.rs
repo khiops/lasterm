@@ -4108,35 +4108,37 @@ mod removes_only_its_partials {
 #[test]
 #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
 fn leaves_an_unreadable_record() {
-    let mut bench = Bench::new();
-    bench.host_file("a", &bytes(MIB, 22), "ms1");
-    bench.hub.always(Some(Reply::Hold(100 * KIB)));
-    let first = bench.start(&["a"]);
-    bench.until("some bytes", |bench| {
-        bench.view(&first).items[0].written > 0
-    });
-    bench.order(&first, NOW);
-    bench.until_status(&first, Status::Paused);
-    bench.kill();
-    let partials = bench.partials();
-    let record = bench.record_files()[0].clone();
-    // One line that cannot be read, others after it.
-    let text = std::fs::read_to_string(&record).unwrap();
-    let broken = text.replacen("\"do\":\"created\"", "\"do\":\"???\"", 1);
-    assert_ne!(text, broken);
-    std::fs::write(&record, &broken).unwrap();
-    std::fs::write(bench.records().join("empty.jsonl"), b"").unwrap();
-    bench.restart();
-    bench.set(2, 7);
-    bench.advance(Duration::from_millis(30 * DAY));
-    assert_eq!(bench.engine.whole().downloads, []);
-    assert_eq!(std::fs::read_to_string(&record).unwrap(), broken);
-    assert_eq!(bench.record_files().len(), 2);
-    assert_eq!(bench.partials(), partials);
-    bench.hub.always(None);
-    let second = bench.start(&["a"]);
-    bench.until_status(&second, Status::Ended);
-    assert_eq!(bench.items(&second), ["saved"]);
+    // What comes after the first one needs it, nothing needs the second.
+    for line in ["created", "mode"] {
+        let mut bench = Bench::new();
+        bench.host_file("a", &bytes(MIB, 22), "ms1");
+        bench.hub.always(Some(Reply::Hold(100 * KIB)));
+        let first = bench.start(&["a"]);
+        bench.until("some bytes", |bench| {
+            bench.view(&first).items[0].written > 0
+        });
+        bench.order(&first, NOW);
+        bench.until_status(&first, Status::Paused);
+        bench.kill();
+        let partials = bench.partials();
+        let record = bench.record_files()[0].clone();
+        let text = std::fs::read_to_string(&record).unwrap();
+        let broken = text.replacen(&format!("\"do\":\"{line}\""), "\"do\":\"???\"", 1);
+        assert_ne!(text, broken);
+        std::fs::write(&record, &broken).unwrap();
+        std::fs::write(bench.records().join("empty.jsonl"), b"").unwrap();
+        bench.restart();
+        bench.set(2, 7);
+        bench.advance(Duration::from_millis(30 * DAY));
+        assert_eq!(bench.engine.whole().downloads, []);
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), broken);
+        assert_eq!(bench.record_files().len(), 2);
+        assert_eq!(bench.partials(), partials);
+        bench.hub.always(None);
+        let second = bench.start(&["a"]);
+        bench.until_status(&second, Status::Ended);
+        assert_eq!(bench.items(&second), ["saved"]);
+    }
 }
 
 mod does_nothing_it_cannot_record {

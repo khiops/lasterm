@@ -143,27 +143,35 @@ describe("AgentImportModal", () => {
 			box.click();
 			await settle();
 		};
-		await choose(binary, [new File(["one"], "lasterm-agent-linux-arm64")]);
-		await choose(manifest, [new File(["one"], "SHA256SUMS-0.27.3.txt")]);
-		await tick();
-		expect([box.checked, submit?.disabled]).toEqual([true, false]);
-
-		// The same name again: another file all the same.
-		await choose(binary, [new File(["two"], "lasterm-agent-linux-arm64")]);
-		expect([box.checked, submit?.disabled], "binary replaced").toEqual([false, true]);
-		await tick();
-		expect([box.checked, submit?.disabled]).toEqual([true, false]);
-
-		await choose(manifest, [new File(["two"], "SHA256SUMS-0.27.3.txt")]);
-		expect([box.checked, submit?.disabled], "manifest replaced").toEqual([false, true]);
-		await tick();
-		expect([box.checked, submit?.disabled]).toEqual([true, false]);
-
-		await choose(manifest, []);
-		expect([box.checked, submit?.disabled], "manifest removed").toEqual([false, true]);
-		await tick();
-		await choose(manifest, [new File(["three"], "SHA256SUMS-0.27.3.txt")]);
-		expect([box.checked, submit?.disabled], "manifest added").toEqual([false, true]);
+		const drop = async (zone: number, file: File): Promise<void> => {
+			const event = new Event("drop", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
+			dialog.querySelectorAll(".drop-zone")[zone]?.dispatchEvent(event);
+			await settle();
+		};
+		const agent = (content: string) => new File([content], "lasterm-agent-linux-arm64");
+		const sums = (content: string) => new File([content], "SHA256SUMS-0.27.3.txt");
+		await choose(binary, [agent("one")]);
+		await choose(manifest, [sums("one")]);
+		// The same name again is another file all the same.
+		for (const [what, change, complete] of [
+			["binary replaced", () => choose(binary, [agent("two")])],
+			["manifest replaced", () => choose(manifest, [sums("two")])],
+			["binary dropped", () => drop(0, agent("three"))],
+			["manifest dropped", () => drop(1, sums("three"))],
+			["binary removed", () => choose(binary, []), () => choose(binary, [agent("four")])],
+			["manifest removed", () => choose(manifest, []), () => choose(manifest, [sums("four")])],
+		] as [string, () => Promise<void>, (() => Promise<void>)?][]) {
+			await tick();
+			expect([box.checked, submit?.disabled], `before: ${what}`).toEqual([true, false]);
+			await change();
+			expect([box.checked, submit?.disabled], what).toEqual([false, true]);
+			if (complete === undefined) continue;
+			await tick();
+			expect([box.checked, submit?.disabled], `ticked, ${what}`).toEqual([true, true]);
+			await complete();
+			expect([box.checked, submit?.disabled], `added after: ${what}`).toEqual([false, true]);
+		}
 		await tick();
 		expect([box.checked, submit?.disabled]).toEqual([true, false]);
 	});

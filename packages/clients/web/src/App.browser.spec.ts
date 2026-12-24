@@ -2153,6 +2153,37 @@ describe("the keyboard, once what had it is gone", () => {
 		else expect(paneWithKeyboard()).toBe("P1");
 	});
 
+	it.each([
+		[
+			"in the field of the name once deleting a host asks for it",
+			{ code: "TERMINALS_WOULD_END", message: "2 terminals", terminals: 2, unreachable: 0 },
+			"input",
+		],
+		[
+			"on Delete once deleting a host is refused",
+			{ code: "HOST_BUSY", message: "busy" },
+			".btn-danger",
+		],
+	])("is %s", async (_, error, place) => {
+		const { hub } = await oneTerminal({ hosts: HOSTS });
+		// Late enough for the browser to take the keyboard off the disabled button.
+		hub.answers.set(`DELETE /api/hosts/${HOST_B}`, async () => {
+			await new Promise((done) => setTimeout(done, 100));
+			return json({ error }, 409);
+		});
+		await openHostMenu();
+		(button("Delete", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		const question = document.querySelector(".delete-host-modal") as Element;
+		(button("Delete", question) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+		await vi.waitFor(() => expect(question.querySelector('input, [role="alert"]')).not.toBeNull());
+		await settle();
+		expect(document.activeElement).toBe(question.querySelector(place));
+	});
+
 	it.each(["Add Host", "Import SSH Config"])(
 		"is in the active pane after %s, opened from the palette, is closed",
 		async (row) => {

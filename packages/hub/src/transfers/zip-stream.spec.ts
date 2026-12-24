@@ -10,6 +10,7 @@ import {
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { ExecFileBackend } from "../files/exec-files.js";
 import {
 	execKind,
 	HOST,
@@ -49,6 +50,14 @@ function read(zip: Buffer): Entry[] {
 		expect(zip.readUInt32LE(local)).toBe(0x04034b50);
 		const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
 		expect(zip.toString("utf8", local + 30, local + 30 + zip.readUInt16LE(local + 26))).toBe(name);
+		expect(zip.readUInt16LE(local + 6)).toBe(zip.readUInt16LE(at + 8));
+		if (name.endsWith("/")) expect(zip.readUInt32LE(at + 38)).toBe(0x10);
+		else {
+			const descriptor = [0x08074b50, crc, size, size];
+			expect([0, 4, 8, 12].map((field) => zip.readUInt32LE(start + size + field))).toEqual(
+				descriptor,
+			);
+		}
 		entries.push({ name, bytes: zip.toString("utf8", start, start + size), crc });
 		at = nameEnd + zip.readUInt16LE(at + 30);
 	}
@@ -275,6 +284,14 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 			expect(hex(end, 76)).toBe("504b05060000000002000200" + "7e000000" + "ffffffff" + "0000");
 		});
 
+		it("65,536 entries of an archive a browser receives", async () => {
+			await start(LOCAL);
+			const zip = await archive(Array.from({ length: 65_536 }, (_, index) => folder(`${index}`)));
+			const end = zip.subarray(-98);
+			expect(hex(end, 0, 4)).toBe("504b0606");
+			expect(hex(end, 24, 40)).toBe("00000100000000000000010000000000");
+		});
+
 		it("a file past 4 GiB", async () => {
 			const [local, descriptor, , , first] = await partsOf([4_294_967_301, 0]);
 			expect(hex(local, 18, 30)).toBe("ffffffffffffffff01001400");
@@ -413,6 +430,60 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 				await vi.waitFor(() => expect(harness.holding()).toBe(0));
 			},
 		);
+
+		it("nothing once the host is lost just after it answered", async () => {
+			await start(execKind(machineStyle));
+			const { client, server } = harness.host as NonNullable<ReadHarness["host"]>;
+			const answers = vi.spyOn(ExecFileBackend.prototype, "answers");
+			onTestFinished(() => answers.mockRestore());
+			answers.mockImplementation(async () => {
+				const closed = new Promise<void>((resolve) => client.once("close", () => resolve()));
+				server.drop();
+				await closed;
+				return true;
+			});
+			writeFileSync(harness.local("large.bin"), Buffer.alloc(LARGE));
+			const receiving = await begin([file("large.bin"), file("missing")]);
+			const { bytes, whole } = await receiving.rest();
+			expect(answers).toHaveBeenCalledTimes(1);
+			expect(whole).toBe(false);
+			expect(() => read(bytes)).toThrow("not a whole ZIP");
+		});
+
+		it("no question more to a host whose client left during one", async () => {
+			// The time a silent SFTP server is given, 10 s, shortened.
+			const wait = globalThis.setTimeout;
+			const timers = vi.spyOn(globalThis, "setTimeout");
+			timers.mockImplementation(((run: () => void, ms?: number) =>
+				wait(run, ms === 10_000 ? 400 : ms)) as typeof setTimeout);
+			onTestFinished(() => timers.mockRestore());
+			let commands = 0;
+			let asked = false;
+			harness = await sftpKind(machineStyle).start({
+				sftpServer: {
+					allowExec: () => {
+						commands++;
+						return false;
+					},
+					before: (request) => {
+						if (request !== "REALPATH") return request === "LSTAT" ? "EIO" : undefined;
+						asked = true;
+						return new Promise(() => {});
+					},
+				},
+			});
+			started = harness;
+			const url = await urlFor([file("fails")]);
+			await harness.server.listen({ port: 0, host: "127.0.0.1" });
+			const { port } = harness.server.server.address() as AddressInfo;
+			const request = http.get({ host: "127.0.0.1", port, path: url });
+			request.on("error", () => {});
+			await vi.waitFor(() => expect(asked).toBe(true));
+			request.destroy();
+			await new Promise((resolve) => wait(resolve, 900));
+			// The file's own, tried after SFTP failed it.
+			expect(commands).toBe(1);
+		});
 
 		it.each([LOCAL, ...remote])(
 			"nothing to a client that left, whose reading stops, over $name",

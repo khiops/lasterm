@@ -2975,8 +2975,8 @@ so does an archive.
 - `name`, the archive's own: one file name of at most 255 characters, in UTF-16 units, as are the
   lengths below;
 - `entries`, each `{ source, dest, kind }`: the path on the host, the path in the archive with `/`
-  between names, and `file` or `directory`. A `dest` is relative (`C:/` starts none), at most 4096
-  characters, without an empty, `.` or `..` name, a backslash, a control character or half a
+  between names, and `file` or `directory`. A `dest` is relative (none is `C:` or starts with `C:/`),
+  at most 4096 characters, without an empty, `.` or `..` name, a backslash, a control character or half a
   surrogate pair; none comes twice, and the folder each is in is an entry of the plan;
 - `skipped`, each `{ source, reason }`: what the client already left out, and why, in words.
 
@@ -3021,7 +3021,9 @@ most 4 archives, waiting for their request, opening or being sent; one more answ
 request that used it is refused, or the archive ends. Tickets of files and of archives are counted
 apart.
 
-**Errors**, before the first byte, answer `{ error: { code, message } }` as the routes above, and also:
+**Errors**, before the first byte, answer `{ error: { code, message } }` as the routes above, and also
+those below. A refused credential, a ticket or a bearer, answers `{ error: "<code>", message }`, as on
+every route.
 
 | Status | Code | Meaning |
 |--------|------|---------|

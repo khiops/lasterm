@@ -18,8 +18,9 @@ import { answerFailure, contentDisposition, refuse } from "./file-content.js";
  * plan, and the ticket it gives is the only way to `GET
  * /api/hosts/:hostId/files/archive`.
  *
- * Until the archive has begun, a failure is a refusal. After, a lost host ends
- * the connection: a chunked answer that ends normally is a whole archive.
+ * A host that cannot be reached when the archive is asked for is a refusal. One
+ * lost later, at its first file included, ends the connection: a chunked answer
+ * that ends normally is a whole archive.
  *
  * Neither a path, a name nor a ticket is logged, a body that does not parse
  * included: its error quotes it.
@@ -111,7 +112,10 @@ export function registerFileArchiveRoutes(server: FastifyInstance, deps: FileArc
 			};
 			reply.raw.once("close", finish);
 			// A client that left before the listener: nothing else would say so.
-			if (reply.raw.destroyed) finish();
+			if (reply.raw.destroyed) {
+				finish();
+				return reply;
+			}
 			let reader: ArchiveReader;
 			let endOpening = (): void => {};
 			try {

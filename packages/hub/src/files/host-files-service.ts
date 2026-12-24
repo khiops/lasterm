@@ -306,11 +306,14 @@ class RemoteFiles implements FileBackend {
 	): Promise<boolean> {
 		if (this.shared.lost) return false;
 		signal.throwIfAborted();
-		if (this.support()?.offered !== false && (await within(SFTP_ANSWER_MS, this.sftp.answers()))) {
-			return true;
+		let answered =
+			this.support()?.offered !== false && (await within(SFTP_ANSWER_MS, this.sftp.answers()));
+		if (!answered) {
+			signal.throwIfAborted();
+			answered = await command();
 		}
-		signal.throwIfAborted();
-		return command();
+		// The connection may have gone just after the answer.
+		return answered && !this.shared.lost;
 	}
 
 	private async either<T>(request: (backend: FileBackend) => Promise<T>): Promise<T> {

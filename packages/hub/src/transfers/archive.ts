@@ -99,8 +99,8 @@ export function readPlan(
 		if (
 			typeof dest !== "string" ||
 			dest.length > MAX_PATH_LENGTH ||
-			// Absolute on Windows, even when its plan has a folder of that name.
-			/^[a-z]:\//i.test(dest) ||
+			// Absolute on Windows. A folder `C:` is one too: its entry is `C:/`.
+			/^[a-z]:(\/|$)/i.test(dest) ||
 			!dest.split("/").every(isName)
 		) {
 			throw invalid("An entry's dest must be a relative path of plain names");
@@ -245,6 +245,7 @@ export async function* archiveStream(
 			close();
 		}
 	}
+	signal.throwIfAborted();
 	if (leftOut.length > 0) {
 		const lines = leftOut.map(({ source, reason }) => `${oneLine(source)}\t${oneLine(reason)}\n`);
 		const list = Buffer.from(lines.join(""), "utf8");

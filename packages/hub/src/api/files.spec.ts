@@ -985,15 +985,24 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 				label: "pi",
 				sshHost: "pi@pi.test",
 			});
+			writeFileSync(join(root, "files", "p.txt"), "P");
+			const ofFile = await ticketFor(at("p.txt"));
+			expect(await status(`/api/hosts/${localHostId}/files/archive?ticket=${ofFile}`)).toBe(401);
+			expect(await status(`/api/hosts/${localHostId}/files/content?ticket=${ofFile}`)).toBe(200);
 			const elsewhere = await archiveUrl();
 			expect(await status(elsewhere.replace(localHostId, pi.id))).toBe(401);
 			expect(await status(elsewhere.replace("/archive", "/content"))).toBe(401);
+			const [, query] = elsewhere.split("?");
+			expect(await status(`/api/channels/${CHANNEL}/files/content?${query}`)).toBe(401);
 			expect(await status(elsewhere)).toBe(200);
 
 			vi.useFakeTimers({ toFake: ["Date"] });
 			try {
-				const late = await archiveUrl();
-				vi.setSystemTime(Date.now() + 60_000);
+				const [inTime, late] = [await archiveUrl(), await archiveUrl()];
+				const now = Date.now();
+				vi.setSystemTime(now + 59_000);
+				expect(await status(inTime)).toBe(200);
+				vi.setSystemTime(now + 60_000);
 				expect(await status(late)).toBe(401);
 			} finally {
 				vi.useRealTimers();
@@ -1015,7 +1024,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			["a NUL", ["a\0b"]],
 			["an empty segment", ["d/", "d//b"]],
 			["empty", [""]],
-			["absolute", ["/b", "C:/b", "z:/b"]],
+			["absolute", ["/b", "C:/b", "C:", "z:"]],
 			["a backslash", ["a\\b"]],
 			["a line break", ["a\nb"]],
 			["half a surrogate pair", ["a\ud800"]],
@@ -1025,13 +1034,13 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			["under a folder the plan does not have", ["e/b"]],
 		])("a dest: %s", async (_what, dests) => {
 			await start();
-			const around = [...["d", "C:", "z:"].map((dest) => item(dest, "directory")), item("f")];
+			const around = [item("d", "directory"), item("f")];
 			expect((await askArchive({ entries: [...around, item("d/b")] })).statusCode).toBe(200);
 			for (const dest of dests) {
-				expect(await refusal(askArchive({ entries: [...around, item(dest)] })), dest).toEqual([
-					400,
-					"INVALID_PLAN",
-				]);
+				const kind = dest.endsWith(":") ? "directory" : "file";
+				expect(await refusal(askArchive({ entries: [...around, item(dest, kind)] })), dest).toEqual(
+					[400, "INVALID_PLAN"],
+				);
 			}
 		});
 
@@ -1107,10 +1116,8 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			const files = Array.from({ length: 100_001 }, (_, index) => item(`${index}`));
 			expect(await refusal(askArchive({ entries: files }))).toEqual([413, "TOO_MANY_ITEMS"]);
 			const skipped = Array.from({ length: 100_001 }, () => ({ source: "/a", reason: "a link" }));
-			expect(await refusal(askArchive({ entries: files.slice(2), skipped }))).toEqual([
-				200,
-				undefined,
-			]);
+			const most = { entries: files.slice(1), skipped: skipped.slice(1) };
+			expect(await refusal(askArchive(most))).toEqual([200, undefined]);
 			expect(await refusal(askArchive({ entries: files.slice(1), skipped }))).toEqual([
 				413,
 				"TOO_MANY_ITEMS",
@@ -1149,6 +1156,9 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 				rejectUnauthorized: false,
 			});
 			request.on("error", () => {});
+			onTestFinished(() => {
+				request.destroy();
+			});
 			await new Promise<void>((resolve) => {
 				request.once("response", (response) => {
 					response.on("error", () => {});
@@ -1167,7 +1177,6 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			onTestFinished(() => {
 				open();
 				reader.mockRestore();
-				request.destroy();
 			});
 			reader.mockImplementationOnce(async () => {
 				await gate;
@@ -1268,20 +1277,26 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			const port = (server.server.address() as AddressInfo).port;
 			const url = await archiveUrl(plan, bearer(phone.token));
 			const before = [await archiveUrl({}, bearer(phone.token)), await fileUrl(phone.token)];
-			const received = await new Promise<{ whole: boolean; length: number }>((resolve, reject) => {
-				const options = { rejectUnauthorized: false };
-				httpsGet(`https://127.0.0.1:${port}${url}`, options, (response) => {
-					let length = 0;
-					response.once("data", () => {
-						revokeToken(dbs.meta, phone.id);
-					});
-					response.on("data", (chunk: Buffer) => {
-						length += chunk.length;
-					});
-					response.on("close", () => resolve({ whole: response.complete, length }));
-				}).on("error", reject);
-			});
+			const received = await new Promise<{ whole: boolean; length: number; end: Buffer }>(
+				(resolve, reject) => {
+					const options = { rejectUnauthorized: false };
+					httpsGet(`https://127.0.0.1:${port}${url}`, options, (response) => {
+						let length = 0;
+						response.once("data", () => {
+							revokeToken(dbs.meta, phone.id);
+						});
+						let end = Buffer.alloc(0);
+						response.on("data", (chunk: Buffer) => {
+							length += chunk.length;
+							end = Buffer.concat([end, chunk]).subarray(-22);
+						});
+						response.on("close", () => resolve({ whole: response.complete, length, end }));
+					}).on("error", reject);
+				},
+			);
 			expect(received.whole).toBe(true);
+			// The record that makes a ZIP whole, with its one file.
+			expect(received.end.toString("hex", 0, 12)).toBe("504b05060000000001000100");
 			expect(received.length).toBeGreaterThan(32 * 1024 * 1024);
 			for (const ticket of before) expect(await answer(ticket)).toEqual(invalid);
 

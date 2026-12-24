@@ -2,9 +2,10 @@
 	<div ref="tablistEl" class="scope-tabs" role="tablist" :aria-label="message(language.locale, settingsNavigationMessages.scope)" @keydown="onKeydown">
 		<button
 			role="tab"
-			class="scope-tab"
+			type="button"
+			class="scope-tab surface-row"
 			data-scope="global"
-			:class="{ active: modelValue === 'global' }"
+			:class="{ 'surface-row--selected': modelValue === 'global' }"
 			:aria-selected="modelValue === 'global'"
 			:tabindex="modelValue === 'global' ? 0 : -1"
 			@click="emit('update:modelValue', 'global')"
@@ -14,11 +15,13 @@
 		<button
 			v-if="showHost"
 			role="tab"
-			class="scope-tab"
+			type="button"
+			class="scope-tab surface-row"
 			data-scope="host"
-			:class="{ active: modelValue === 'host' }"
+			:class="{ 'surface-row--selected': modelValue === 'host' }"
 			:aria-selected="modelValue === 'host'"
 			:tabindex="modelValue === 'host' ? 0 : -1"
+			:title="message(language.locale, settingsNavigationMessages.host, { name: hostName ?? '—' })"
 			@click="emit('update:modelValue', 'host')"
 		>
 			{{ message(language.locale, settingsNavigationMessages.host, { name: hostName ?? "—" }) }}
@@ -26,11 +29,13 @@
 		<button
 			v-if="showChannel"
 			role="tab"
-			class="scope-tab"
+			type="button"
+			class="scope-tab surface-row"
 			data-scope="channel"
-			:class="{ active: modelValue === 'channel' }"
+			:class="{ 'surface-row--selected': modelValue === 'channel' }"
 			:aria-selected="modelValue === 'channel'"
 			:tabindex="modelValue === 'channel' ? 0 : -1"
+			:title="message(language.locale, settingsNavigationMessages.channel, { name: channelName ?? '—' })"
 			@click="emit('update:modelValue', 'channel')"
 		>
 			{{ message(language.locale, settingsNavigationMessages.channel, { name: channelName ?? "—" }) }}
@@ -88,41 +93,45 @@ function onKeydown(event: KeyboardEvent): void {
 <style scoped>
 .scope-tabs {
 	display: flex;
-	gap: 0;
-	border-bottom: 1px solid var(--nt-border);
-	flex-shrink: 0;
-	padding: 0 20px;
+	gap: 4px;
+	min-width: 0;
 }
 
 .scope-tab {
-	position: relative;
-	padding: 10px 16px;
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--nt-text-secondary);
-	background: transparent;
+	flex: 0 1 auto;
+	min-width: 0;
+	height: 30px;
+	padding: 0 12px;
 	border: none;
-	cursor: pointer;
+	border-radius: 8px;
+	font: inherit;
 	white-space: nowrap;
-	transition: color 0.15s ease;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
 }
 
-.scope-tab:hover {
-	color: var(--nt-fg);
+/* A terminal's name is the longest, and gives way first; "Global" is always whole. */
+.scope-tab[data-scope="global"] {
+	flex-shrink: 0;
 }
 
-.scope-tab.active {
-	color: var(--nt-accent);
+.scope-tab[data-scope="host"] {
+	min-width: 72px;
 }
 
-.scope-tab.active::after {
-	content: "";
-	position: absolute;
-	bottom: -1px;
-	left: 0;
-	right: 0;
-	height: 2px;
-	background: var(--nt-accent);
-	border-radius: 1px 1px 0 0;
+.scope-tab[data-scope="channel"] {
+	/* So much more than the host's that nothing is taken from it: a fraction of a pixel cuts a name. */
+	flex-shrink: 1000000;
+	min-width: 72px;
+}
+
+.scope-tab.surface-row--selected {
+	font-weight: 500;
+	box-shadow: inset 0 -2px 0 var(--s-mark);
+}
+
+.scope-tab:focus-visible {
+	outline-offset: -2px;
 }
 </style>

@@ -194,6 +194,33 @@ describe("loadUiConfig", () => {
 		expect(store.uiConfigLoaded).toBe(true);
 		expect(store.uiConfig.tabs).toEqual({ scope: "perHost" });
 	});
+
+	it("keeps the answer asked for last when an earlier one comes after it", async () => {
+		useAuthStore().setToken("a".repeat(64));
+		const store = useConfigStore();
+		const answers: ((days: number) => void)[] = [];
+		mocks.hubFetch.mockImplementation(
+			() =>
+				new Promise((resolve) =>
+					answers.push((days) =>
+						resolve(
+							new Response(
+								JSON.stringify({
+									onChannelDead: "readonly",
+									transfer: { keepUnfinishedDownloadsDays: days },
+								}),
+							),
+						),
+					),
+				),
+		);
+		const loads = [store.loadUiConfig(), store.loadUiConfig()];
+		answers[1]?.(0);
+		await loads[1];
+		answers[0]?.(7);
+		await loads[0];
+		expect(store.uiConfig.transfer?.keepUnfinishedDownloadsDays).toBe(0);
+	});
 });
 
 // The old "don't ask again" about deleting an ended terminal is carried

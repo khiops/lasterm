@@ -3,13 +3,11 @@
  * panel's keys reached it: Esc did nothing, and Tab walked out behind it. It is a modal dialog now:
  * the keyboard goes into it, Esc closes it and gives the keyboard back, and Tab stays inside.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useAgentManagerStore } from "../../stores/agent-manager.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
-import { useThemeStore } from "../../stores/theme.js";
 import AgentImportModal from "./AgentImportModal.vue";
 
 let app: App | null = null;
@@ -64,6 +62,21 @@ describe("AgentImportModal", () => {
 		expect(document.activeElement).toBe(opener);
 	});
 
+	it("closes on its cross, named, and gives the keyboard back", async () => {
+		const { close } = mountDialog();
+		show.value = true;
+		await settle();
+		const cross = document.querySelector<HTMLElement>(
+			'[role="dialog"] button[aria-label="Close agent import"]',
+		);
+		if (cross === null) throw new Error("no cross");
+		cross.focus();
+		cross.click();
+		await settle();
+		expect(close).toHaveBeenCalledOnce();
+		expect(document.activeElement).toBe(opener);
+	});
+
 	it("keeps Tab inside", async () => {
 		mountDialog();
 		show.value = true;
@@ -102,6 +115,67 @@ describe("AgentImportModal", () => {
 		}
 	});
 
+	it("asks again for the confirmation when a file to import changes", async () => {
+		const { agents } = mountDialog();
+		agents.targets = [
+			{
+				os: "linux",
+				arch: "arm64",
+				triple: "aarch64-unknown-linux-musl",
+				status: "missing",
+				expectedVersion: "0.27.3",
+			},
+		];
+		show.value = true;
+		await settle();
+		const dialog = document.querySelector(".agent-import-dialog") as HTMLElement;
+		const [binary, manifest] = [
+			...dialog.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+		] as [HTMLInputElement, HTMLInputElement];
+		const box = dialog.querySelector(".attestation input") as HTMLInputElement;
+		const submit = [...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1);
+		const choose = async (input: HTMLInputElement, files: File[]): Promise<void> => {
+			Object.defineProperty(input, "files", { configurable: true, value: files });
+			input.dispatchEvent(new Event("change"));
+			await settle();
+		};
+		const tick = async (): Promise<void> => {
+			box.click();
+			await settle();
+		};
+		const drop = async (zone: number, file: File): Promise<void> => {
+			const event = new Event("drop", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
+			dialog.querySelectorAll(".drop-zone")[zone]?.dispatchEvent(event);
+			await settle();
+		};
+		const agent = (content: string) => new File([content], "lasterm-agent-linux-arm64");
+		const sums = (content: string) => new File([content], "SHA256SUMS-0.27.3.txt");
+		await choose(binary, [agent("one")]);
+		await choose(manifest, [sums("one")]);
+		// The same name again is another file all the same.
+		for (const [what, change, complete] of [
+			["binary replaced", () => choose(binary, [agent("two")])],
+			["manifest replaced", () => choose(manifest, [sums("two")])],
+			["binary dropped", () => drop(0, agent("three"))],
+			["manifest dropped", () => drop(1, sums("three"))],
+			["binary removed", () => choose(binary, []), () => choose(binary, [agent("four")])],
+			["manifest removed", () => choose(manifest, []), () => choose(manifest, [sums("four")])],
+		] as [string, () => Promise<void>, (() => Promise<void>)?][]) {
+			await tick();
+			expect([box.checked, submit?.disabled], `before: ${what}`).toEqual([true, false]);
+			await change();
+			expect([box.checked, submit?.disabled], what).toEqual([false, true]);
+			if (complete === undefined) continue;
+			await tick();
+			expect([box.checked, submit?.disabled], `ticked, ${what}`).toEqual([true, true]);
+			await complete();
+			expect([box.checked, submit?.disabled], `added after: ${what}`).toEqual([false, true]);
+		}
+		await tick();
+		expect([box.checked, submit?.disabled]).toEqual([true, false]);
+	});
+
 	it("localizes consent and rejection without changing the selected agent, files, or diagnostic", async () => {
 		const { agents, language } = mountDialog();
 		agents.targets = [
@@ -124,7 +198,9 @@ describe("AgentImportModal", () => {
 			await language.choose("fr");
 			await settle();
 			const dialog = document.querySelector(".agent-import-dialog") as HTMLElement;
-			expect(dialog.getAttribute("aria-label")).toBe("Importer un agent");
+			expect(
+				document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent?.trim(),
+			).toBe("Importer un agent");
 			expect(dialog.querySelector(".attestation")?.textContent).toContain(
 				"Elle ne prouve pas l’authenticité du binaire.",
 			);
@@ -140,9 +216,12 @@ describe("AgentImportModal", () => {
 				input.dispatchEvent(new Event("change"));
 			}
 			await settle();
-			const submit = [...dialog.querySelectorAll<HTMLButtonElement>(".dialog-footer button")].find(
-				(button) => button.textContent?.trim() === "Importer",
-			)!;
+			const [submit, before] = [...dialog.querySelectorAll<HTMLButtonElement>("button")].reverse();
+			expect([before, submit].map((b) => [b?.textContent?.trim(), b?.className])).toEqual([
+				["Fermer", expect.stringContaining("app-button--ordinary")],
+				["Importer", expect.stringContaining("app-button--main")],
+			]);
+			if (submit === undefined) throw new Error("no Import");
 			expect(submit.disabled).toBe(true);
 			dialog.querySelector<HTMLInputElement>(".attestation input")?.click();
 			await settle();
@@ -165,41 +244,6 @@ describe("AgentImportModal", () => {
 			);
 		} finally {
 			await language.choose("system");
-		}
-	});
-
-	// Teleported out of Settings, it does not have the panel's ring: it draws its own, on every control.
-	it.each([
-		["one-half-dark", "2px solid #61afef"],
-		["solarized-light", "2px solid #268bd2"],
-	])("draws the keyboard's ring from the theme: %s", async (theme, ring) => {
-		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
-		mountDialog();
-		show.value = true;
-		await settle();
-		const dialog = document.querySelector(".agent-import-dialog") as HTMLElement;
-		const controls = [
-			...dialog.querySelectorAll<HTMLElement>(
-				'button:not(:disabled), select:not(:disabled), input[type="checkbox"], [tabindex="0"]',
-			),
-		];
-		expect(controls.map((el) => el.className || el.tagName)).toEqual(
-			expect.arrayContaining(["dialog-close", "drop-zone", "INPUT"]),
-		);
-		const outline = (el: Element): string => {
-			const style = getComputedStyle(el);
-			return `${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor}`;
-		};
-		for (const control of controls) {
-			control.focus();
-			// happy-dom keeps computed styles until the DOM changes, and a focus change is not one.
-			const mark = document.createComment("");
-			document.body.append(mark);
-			mark.remove();
-			expect(outline(control), control.className || control.tagName).toBe(ring);
-			// Only where the keyboard is.
-			const other = controls.find((el) => el !== control) as HTMLElement;
-			expect(outline(other), `${other.className || other.tagName} unfocused`).not.toBe(ring);
 		}
 	});
 });

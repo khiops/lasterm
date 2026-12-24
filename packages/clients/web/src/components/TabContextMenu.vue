@@ -1,94 +1,52 @@
 <template>
-	<Teleport to="body">
-		<div
-			v-if="visible"
-			ref="menuEl"
-			class="ctx-menu"
-			:style="{ left: `${x}px`, top: `${y}px` }"
-			@click.stop
-		>
-			<!-- Rename -->
-			<button
-				class="ctx-item"
-				:disabled="!tab"
-				@click="onRename"
-			>{{ t(copy.rename) }}</button>
+	<AppMenu class="ctx-menu" :open="visible" :x="x" :y="y" :label="label" @close="emit('close')">
+		<AppMenuItem :disabled="!tab" @choose="say('rename')">{{ t(copy.rename) }}</AppMenuItem>
+		<AppMenuItem :disabled="!tab || !isCustomTitle" @choose="say('reset-title')">
+			{{ t(copy.resetDynamic) }}
+		</AppMenuItem>
 
-			<!-- Reset Title to Dynamic -->
-			<button
-				class="ctx-item"
-				:disabled="!tab || !isCustomTitle"
-				@click="onResetTitle"
-			>{{ t(copy.resetDynamic) }}</button>
+		<hr />
 
-			<div class="ctx-sep" />
+		<AppMenuItem :disabled="!tab" @choose="say('configure-command')">
+			{{ t(copy.configureCommand) }}
+		</AppMenuItem>
+		<AppMenuItem :disabled="!tab" @choose="say('set-welcome')">
+			{{ t(isWelcome ? copy.unsetWelcome : copy.setWelcome) }}
+		</AppMenuItem>
 
-			<!-- Configure Command -->
-			<button
-				class="ctx-item"
-				:disabled="!tab"
-				@click="onConfigureCommand"
-			>{{ t(copy.configureCommand) }}</button>
+		<hr />
 
-			<!-- Welcome tab toggle -->
-			<button
-				class="ctx-item"
-				:disabled="!tab"
-				@click="onSetWelcome"
-			>{{ t(isWelcome ? copy.unsetWelcome : copy.setWelcome) }}</button>
+		<AppMenuItem :disabled="!tab" @choose="say('split-right')">
+			{{ t(terminalMessages.splitRight) }}
+		</AppMenuItem>
+		<AppMenuItem :disabled="!tab" @choose="say('split-down')">
+			{{ t(terminalMessages.splitDown) }}
+		</AppMenuItem>
 
-			<div class="ctx-sep" />
+		<hr />
 
-			<!-- Splits -->
-			<button
-				class="ctx-item"
-				:disabled="!tab"
-				@click="onSplitRight"
-			>{{ t(terminalMessages.splitRight) }}</button>
-
-			<button
-				class="ctx-item"
-				:disabled="!tab"
-				@click="onSplitDown"
-			>{{ t(terminalMessages.splitDown) }}</button>
-
-			<div class="ctx-sep" />
-
-			<!-- Close actions -->
-			<button
-				class="ctx-item"
-				:disabled="!tab"
-				@click="onClose"
-			>{{ t(appMessages.close) }}</button>
-
-			<button
-				class="ctx-item"
-				:disabled="tabCount <= 1"
-				@click="onCloseOthers"
-			>{{ t(copy.closeOthers) }}</button>
-
-			<button
-				class="ctx-item"
-				:disabled="tabIndex >= tabCount - 1"
-				@click="onCloseToRight"
-			>{{ t(copy.closeRight) }}</button>
-
-			<button
-				class="ctx-item"
-				@click="onCloseAll"
-			>{{ t(copy.closeAll) }}</button>
-		</div>
-	</Teleport>
+		<AppMenuItem :disabled="!tab" @choose="emit('close-tab', tabIndex)">
+			{{ t(appMessages.close) }}
+		</AppMenuItem>
+		<AppMenuItem :disabled="tabCount <= 1" @choose="emit('close-others', tabIndex)">
+			{{ t(copy.closeOthers) }}
+		</AppMenuItem>
+		<AppMenuItem :disabled="tabIndex >= tabCount - 1" @choose="emit('close-to-right', tabIndex)">
+			{{ t(copy.closeRight) }}
+		</AppMenuItem>
+		<AppMenuItem @choose="emit('close-all')">{{ t(copy.closeAll) }}</AppMenuItem>
+	</AppMenu>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
 import type { Tab } from "../composables/useLayout.js";
 import { appMessages } from "../i18n/app-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { terminalMessages } from "../i18n/terminal-messages.js";
 import { terminalNavigationMessages as copy } from "../i18n/terminal-navigation-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppMenu from "./AppMenu.vue";
+import AppMenuItem from "./AppMenuItem.vue";
 
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage) => message(language.locale, key);
@@ -97,6 +55,8 @@ const props = defineProps<{
 	visible: boolean;
 	x: number;
 	y: number;
+	/** The tab's name, which the menu is announced by. */
+	label: string;
 	tab: Tab | null;
 	/** The channelId of the active pane in the tab (resolved by parent). */
 	activeChannelId: string | null;
@@ -120,124 +80,11 @@ const emit = defineEmits<{
 	"configure-command": [channelId: string];
 }>();
 
-const menuEl = ref<HTMLElement | null>(null);
-
-function onClickOutside(event: MouseEvent): void {
-	if (menuEl.value && !menuEl.value.contains(event.target as Node)) {
-		emit("close");
-	}
-}
-
-onMounted(() => {
-	document.addEventListener("mousedown", onClickOutside, true);
-});
-
-onUnmounted(() => {
-	document.removeEventListener("mousedown", onClickOutside, true);
-});
-
-// ── Action handlers ─────────────────────────────────────────────────────
-
-function onRename(): void {
-	if (props.tab && props.activeChannelId !== null) {
-		emit("rename", props.activeChannelId);
-	}
-	emit("close");
-}
-
-function onResetTitle(): void {
-	if (props.tab && props.activeChannelId !== null) {
-		emit("reset-title", props.activeChannelId);
-	}
-	emit("close");
-}
-
-function onSetWelcome(): void {
-	if (props.tab && props.activeChannelId !== null) {
-		emit("set-welcome", props.activeChannelId);
-	}
-	emit("close");
-}
-
-function onConfigureCommand(): void {
-	if (props.tab && props.activeChannelId !== null) {
-		emit("configure-command", props.activeChannelId);
-	}
-	emit("close");
-}
-
-function onSplitRight(): void {
-	if (props.tab && props.activeChannelId !== null) {
-		emit("split-right", props.activeChannelId);
-	}
-	emit("close");
-}
-
-function onSplitDown(): void {
-	if (props.tab && props.activeChannelId !== null) {
-		emit("split-down", props.activeChannelId);
-	}
-	emit("close");
-}
-
-function onClose(): void {
-	emit("close-tab", props.tabIndex);
-	emit("close");
-}
-
-function onCloseOthers(): void {
-	emit("close-others", props.tabIndex);
-	emit("close");
-}
-
-function onCloseToRight(): void {
-	emit("close-to-right", props.tabIndex);
-	emit("close");
-}
-
-function onCloseAll(): void {
-	emit("close-all");
-	emit("close");
+/** Say what was chosen, for the terminal of the tab's active pane. */
+function say(
+	what: "rename" | "reset-title" | "split-right" | "split-down" | "set-welcome" | "configure-command",
+): void {
+	if (props.tab === null || props.activeChannelId === null) return;
+	(emit as (event: string, channelId: string) => void)(what, props.activeChannelId);
 }
 </script>
-
-<style scoped>
-.ctx-menu {
-	position: fixed;
-	z-index: 9999;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	padding: 4px 0;
-	min-width: 200px;
-	box-shadow: var(--nt-shadow);
-}
-
-.ctx-item {
-	display: block;
-	width: 100%;
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	color: var(--nt-fg);
-	background: transparent;
-	border: none;
-	cursor: pointer;
-	text-align: left;
-	transition: background 0.08s;
-}
-
-.ctx-item:hover:not(:disabled) {
-	background: var(--nt-tab-hover);
-}
-
-.ctx-item:disabled {
-	opacity: 0.4;
-	pointer-events: none;
-}
-
-.ctx-sep {
-	border-top: 1px solid var(--nt-border);
-	margin: 4px 0;
-}
-</style>

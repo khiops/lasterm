@@ -7,7 +7,7 @@
  */
 import { BUNDLED_THEMES, DEFAULT_PROFILE, type Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, reactive } from "vue";
 import "../../styles/base.css";
 
@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../utils/host-files.js", () => ({
 	listHostFiles: mocks.listHostFiles,
 	createHostFolder: vi.fn(),
+	readHostTree: vi.fn(),
 	HUB_UNREACHABLE: "HUB_UNREACHABLE",
 }));
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
@@ -27,9 +28,12 @@ import type { PaneBox } from "../../composables/usePaneBox.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useThemeStore } from "../../stores/theme.js";
+import { useTransfersStore } from "../../stores/transfers.js";
+import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { FilesPanelForm } from "../../utils/files-panel.js";
 import { initHubPort } from "../../utils/hub-url.js";
 import FilesPanel from "./FilesPanel.vue";
@@ -196,8 +200,53 @@ describe("the panel's two parts", () => {
 		expect(
 			transfersPart().querySelector(".transfers__toggle")?.textContent?.replace(/\s+/g, " ").trim(),
 		).toBe("Transfers · all hosts · none");
-		expect(transfersPart().textContent).toContain("No uploads.");
+		expect(transfersPart().textContent).toContain("No transfers.");
 	});
+
+	it.each([
+		["open", true],
+		["opened by it", false],
+	])(
+		"shows a download of a closed terminal, whatever the filter, the panel %s",
+		async (_, open) => {
+			HTMLElement.prototype.togglePopover ??= () => false;
+			const inSight = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+			const shell = new ShellDownloads();
+			shell.whole = {
+				rev: 1,
+				downloads: [
+					listedDownload("near", ["waiting"], { hostId: RPI, terminal: ON_RPI }),
+					listedDownload("other", ["waiting"], { hostId: AD, terminal: ON_AD }),
+					listedDownload("logs", ["waiting"], { hostId: AD, terminal: ON_AD }),
+				],
+			};
+			const stop = useDownloadsStore().follow(shell);
+			onTestFinished(() => {
+				stop();
+				inSight.mockRestore();
+			});
+			const transfers = useTransfersStore();
+			transfers.setFilter("terminal");
+			const names = () =>
+				[...transfersPart().querySelectorAll("[data-download-row]")].map((one) =>
+					one.getAttribute("data-transfer-id"),
+				);
+			if (open) {
+				await mountPanel();
+				await settle();
+				// The filter shows the neighbour alone.
+				expect(names()).toEqual(["near"]);
+			} else await settle();
+			useFilesPanelStore().setChannelsInTabs(new Set([ON_RPI]));
+			transfers.showTransfers(ON_AD, "logs");
+			if (!open) await mountPanel();
+			await settle();
+			const row = transfersPart().querySelector('[data-transfer-id="logs"]');
+			expect(row?.textContent).toContain("logs/");
+			expect(inSight.mock.contexts).toEqual([row]);
+			expect(document.activeElement).toBe(row);
+		},
+	);
 
 	it("says there is no terminal when the focused pane is empty", async () => {
 		useFilesPanelStore().setFocused(null);
@@ -414,8 +463,8 @@ describe("the writer's panel a reader follows", () => {
 
 // ─── Colours ─────────────────────────────────────────────────────────────────
 //
-// The panel's ground is the terminal list's, at its opacity; whatever asks or warns sits on the
-// exit card's opaque ground, so it reads over a wallpaper, Mica, Acrylic or a see-through window.
+// The panel's ground is the terminal list's, at its opacity; what asks sits on the opaque
+// ground of what floats, so it reads over a wallpaper, Mica, Acrylic or a see-through window.
 // Checked here in a dark and a light theme, the panel at 80 % opacity; their contrast in every
 // bundled theme, in FilesPanel.browser.spec.ts.
 
@@ -424,10 +473,8 @@ describe("the panel's grounds and cards", () => {
 		/** The card's ground, at the terminal list's 80 %. */
 		docked: string;
 		floating: string;
-		/** The exit card's: the theme's background, opaque. */
-		opaque: string;
-		text: string;
-		border: string;
+		/** The question's: what floats over the window, opaque. */
+		question: string;
 		shadow: string;
 	}
 
@@ -437,9 +484,7 @@ describe("the panel's grounds and cards", () => {
 			{
 				docked: "rgba(40, 44, 52, 0.8)",
 				floating: "#282c34",
-				opaque: "rgb(40, 44, 52)",
-				text: "#dcdfe4",
-				border: "#3e4452",
+				question: "#33373f",
 				shadow: "0 4px 24px rgba(0, 0, 0, 0.6)",
 			},
 		],
@@ -448,9 +493,7 @@ describe("the panel's grounds and cards", () => {
 			{
 				docked: "rgba(253, 246, 227, 0.8)",
 				floating: "#fdf6e3",
-				opaque: "rgb(253, 246, 227)",
-				text: "#5f747b",
-				border: "#d6ceb0",
+				question: "#fdf6e3",
 				shadow: "0 4px 24px rgba(0, 0, 0, 0.15)",
 			},
 		],
@@ -481,24 +524,17 @@ describe("the panel's grounds and cards", () => {
 	);
 
 	it.each(DRAWN)(
-		"draws its cards on the exit card's opaque ground, under a shadow: %s",
+		"draws its question on an opaque ground, under a shadow, and its failure on its own: %s",
 		async (theme, drawn) => {
 			applyTheme(theme);
 			await mountWithCards();
-			const cards = [...root.querySelectorAll(".files-card")];
-			// The listing's failure, and the question an option's change asks.
-			expect(cards.map((card) => card.getAttribute("role"))).toEqual(["alert", "group"]);
-			for (const card of cards) {
-				const style = getComputedStyle(card);
-				expect(style.backgroundColor).toBe(drawn.opaque);
-				expect(style.color).toBe(drawn.text);
-				expect([style.borderTopWidth, style.borderTopStyle, style.borderTopColor]).toEqual([
-					"1px",
-					"solid",
-					drawn.border,
-				]);
-				expect(style.boxShadow).toBe(drawn.shadow);
-			}
+			const question = getComputedStyle(root.querySelector(".files-scope") as Element);
+			expect(question.backgroundColor).toBe(drawn.question);
+			expect(question.boxShadow).toBe(drawn.shadow);
+			expect([question.borderTopWidth, question.borderTopStyle]).toEqual(["1px", "solid"]);
+			const failure = root.querySelector('[role="alert"]') as Element;
+			expect(failure.textContent).toContain("is not connected.");
+			expect(getComputedStyle(failure).boxShadow).not.toBe(drawn.shadow);
 		},
 	);
 });

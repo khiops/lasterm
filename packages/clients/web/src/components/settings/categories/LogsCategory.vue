@@ -1,5 +1,5 @@
 <template>
-	<div class="logs-category">
+	<div class="logs-category surface-card">
 		<section class="logs-section">
 			<h3 :id="titleId" class="section-title">{{ text(copy.detailed) }}</h3>
 			<p class="note">
@@ -7,11 +7,9 @@
 				<template v-if="state?.byHand === null">{{ text(copy.endsAlone) }}</template>
 			</p>
 
-			<p v-if="store.readError !== null" class="logs-error" role="alert">
+			<p v-if="store.readError !== null" class="logs-error text-error" role="alert">
 				<span>{{ text(copy.readFailed, { detail: store.readError }) }}</span>
-				<button class="logs-button" type="button" @click="store.read()">
-					{{ text(copy.retry) }}
-				</button>
+				<AppButton size="small" @click="store.read()">{{ text(copy.retry) }}</AppButton>
 			</p>
 			<p v-else-if="state === null" class="note">{{ text(copy.loading) }}</p>
 
@@ -22,27 +20,23 @@
 				</p>
 
 				<div class="all-machines">
-					<button
+					<AppButton
 						ref="allOnEl"
-						class="logs-button"
-						type="button"
 						:disabled="onCount === state.machines.length"
 						@click="turnAll(true)"
 					>
 						{{ text(copy.allOn) }}
-					</button>
-					<button
+					</AppButton>
+					<AppButton
 						ref="allOffEl"
-						class="logs-button"
-						type="button"
 						:disabled="onCount === 0 && state.byHand === null"
 						@click="turnAll(false)"
 					>
 						{{ text(copy.allOff) }}
-					</button>
+					</AppButton>
 					<span class="note" role="status">{{ countText }}</span>
 				</div>
-				<p v-if="EVERY_MACHINE in store.switchErrors" class="logs-error" role="alert">
+				<p v-if="EVERY_MACHINE in store.switchErrors" class="logs-error text-error" role="alert">
 					{{ text(copy.switchFailed, { detail: store.switchErrors[EVERY_MACHINE] ?? "" }) }}
 				</p>
 
@@ -59,7 +53,7 @@
 									<WithFile :text="stateText(row)" />
 								</p>
 							</div>
-							<p v-if="row.id in store.switchErrors" class="logs-error" role="alert">
+							<p v-if="row.id in store.switchErrors" class="logs-error text-error" role="alert">
 								{{ text(copy.switchFailed, { detail: store.switchErrors[row.id] ?? "" }) }}
 							</p>
 						</div>
@@ -89,34 +83,28 @@
 							{{ text(copy.notConnected) }}
 						</p>
 						<p v-else-if="row.logsDir !== null" class="note"><code>{{ row.logsDir }}</code></p>
-						<p v-if="row.id in store.downloadFailures" class="logs-error" role="alert">
+						<p v-if="row.id in store.downloadFailures" class="logs-error text-error" role="alert">
 							{{ store.downloadFailures[row.id]?.message }}
 						</p>
 					</div>
-					<button
-						v-if="row.id === LOCAL_MACHINE && runsInTauri"
-						class="logs-button"
-						type="button"
-						@click="openFolder"
-					>
+					<AppButton v-if="row.id === LOCAL_MACHINE && runsInTauri" @click="openFolder">
 						{{ text(copy.openFolder) }}
-					</button>
+					</AppButton>
 					<!-- While it waits it keeps the keyboard, which a disabled button loses. -->
-					<button
+					<AppButton
 						v-else
 						:id="`${titleId}-${row.id}-download`"
-						class="logs-button"
-						type="button"
+						class="logs-download"
 						:aria-labelledby="`${titleId}-${row.id}-download ${titleId}-${row.id}-files`"
 						:disabled="row.id !== LOCAL_MACHINE && !row.agentConnected"
 						:aria-disabled="store.downloading.has(row.id) || undefined"
 						@click="store.download(row.id)"
 					>
 						{{ text(copy.download) }}
-					</button>
+					</AppButton>
 				</li>
 			</ul>
-			<p v-if="folderError !== null" class="logs-error" role="alert">{{ folderError }}</p>
+			<p v-if="folderError !== null" class="logs-error text-error" role="alert">{{ folderError }}</p>
 
 			<div class="files-kept">
 				<div class="machine-text">
@@ -125,7 +113,7 @@
 				</div>
 				<input
 					id="agent-log-files-kept"
-					class="files-kept-input"
+					class="files-kept-input app-field"
 					type="number"
 					min="0"
 					:max="MAX_AGENT_LOG_FILES_KEPT"
@@ -136,13 +124,11 @@
 					@change="saveFilesKept"
 				/>
 			</div>
-			<p v-if="filesKeptUnread !== null" class="logs-error" role="alert">
+			<p v-if="filesKeptUnread !== null" class="logs-error text-error" role="alert">
 				<span>{{ text(copy.filesKeptReadFailed, { detail: filesKeptUnread }) }}</span>
-				<button class="logs-button" type="button" @click="readFilesKept">
-					{{ text(copy.retry) }}
-				</button>
+				<AppButton size="small" @click="readFilesKept">{{ text(copy.retry) }}</AppButton>
 			</p>
-			<p v-if="filesKeptErrorText" class="logs-error" role="alert">{{ filesKeptErrorText }}</p>
+			<p v-if="filesKeptErrorText" class="logs-error text-error" role="alert">{{ filesKeptErrorText }}</p>
 		</section>
 	</div>
 </template>
@@ -153,7 +139,7 @@ import {
 	type LoggingSettings,
 	MAX_AGENT_LOG_FILES_KEPT,
 } from "@lasterm/shared";
-import { computed, type FunctionalComponent, h, nextTick, onMounted, onUnmounted, ref, useId } from "vue";
+import { type ComponentPublicInstance, computed, type FunctionalComponent, h, nextTick, onMounted, onUnmounted, ref, useId } from "vue";
 import { agentManagerMessages } from "../../../i18n/agent-manager-messages.js";
 import { logsMessages as copy } from "../../../i18n/logs-messages.js";
 import { formatCount, type LocalizedMessage, message } from "../../../i18n/messages.js";
@@ -165,6 +151,7 @@ import { hubFetch } from "../../../utils/hub-fetch.js";
 import { hubBaseUrl, isTauriRuntime } from "../../../utils/hub-url.js";
 import { hubRefusal } from "../../../utils/hub-answer.js";
 import { runtimeDiagnostic } from "../../../utils/runtime-error.js";
+import AppButton from "../../AppButton.vue";
 import HostBadge from "../../HostBadge.vue";
 import SettingControl from "../SettingControl.vue";
 
@@ -264,11 +251,13 @@ function stateText(machine: MachineLogging): string {
 	}
 }
 
-const allOnEl = ref<HTMLButtonElement | null>(null);
-const allOffEl = ref<HTMLButtonElement | null>(null);
+const allOnEl = ref<ComponentPublicInstance | null>(null);
+const allOffEl = ref<ComponentPublicInstance | null>(null);
 
 async function turnAll(on: boolean): Promise<void> {
-	const [pressed, other] = on ? [allOnEl.value, allOffEl.value] : [allOffEl.value, allOnEl.value];
+	const [pressed, other] = (on ? [allOnEl, allOffEl] : [allOffEl, allOnEl]).map(
+		(button) => button.value?.$el as HTMLButtonElement | undefined,
+	);
 	const focused = document.activeElement === pressed;
 	await store.turn(on);
 	await nextTick();
@@ -361,38 +350,39 @@ async function saveFilesKept(event: Event): Promise<void> {
 </script>
 
 <style scoped>
+.logs-category {
+	color: var(--s-text);
+}
+
 .logs-section + .logs-section {
 	margin-top: 24px;
 	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 }
 
 .section-title {
 	margin: 0;
 	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
 .note {
 	margin: 2px 0 0;
 	font-size: 12px;
 	line-height: 1.45;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .section-title + .note {
 	margin-top: 4px;
 }
 
-/* The switch says on or off; the light themes' green and yellow are too pale to read. */
+/* The switch says on or off: these add when it ends, or why it does not run yet. */
 .note--until,
 .note--no_end,
 .note--not_connected,
 .note--older_agent {
-	color: var(--nt-fg);
+	color: var(--s-text);
 }
 
 code {
@@ -403,16 +393,15 @@ code {
 .by-hand {
 	margin: 10px 0;
 	padding: 10px 12px;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	background: var(--nt-bg-surface);
-	color: var(--nt-text-secondary);
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
+	color: var(--s-soft);
 	font-size: 12px;
 	line-height: 1.45;
 }
 
 .by-hand b {
-	color: var(--nt-fg);
+	color: var(--s-text);
 }
 
 .all-machines {
@@ -427,49 +416,29 @@ code {
 	margin: 0 0 0 4px;
 }
 
-.logs-button {
-	flex-shrink: 0;
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	color: var(--nt-fg);
-	background: rgba(var(--nt-fg-rgb, 171, 178, 191), 0.06);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	cursor: pointer;
-	transition: background 0.15s ease;
-}
-
-.logs-button:hover:not(:disabled, [aria-disabled="true"]) {
-	background: var(--nt-hover);
-}
-
-.logs-button:disabled,
-.logs-button[aria-disabled="true"] {
-	opacity: 0.5;
-	cursor: not-allowed;
+/* A download under way keeps the keyboard on its button, which a disabled one loses. */
+.machines .logs-download[aria-disabled="true"] {
+	background: transparent;
+	color: var(--s-disabled);
+	cursor: default;
 }
 
 .machines {
 	margin: 10px 0 0;
 	padding: 0;
 	list-style: none;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
 }
 
 .machines li {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	padding: 9px 12px;
+	padding: 9px 0;
 	font-size: 12px;
-	color: var(--nt-fg);
 }
 
 .machines li + li {
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 }
 
 .machine-text {
@@ -484,10 +453,6 @@ code {
 	align-items: center;
 	gap: 8px;
 	margin: 12px 0;
-	padding: 9px 11px;
-	border: 1px solid var(--nt-red);
-	border-radius: 6px;
-	color: var(--nt-fg);
 	font-size: 12px;
 	line-height: 1.4;
 	overflow-wrap: anywhere;
@@ -503,17 +468,9 @@ code {
 	gap: 16px;
 	margin-top: 14px;
 	font-size: 13px;
-	color: var(--nt-fg);
 }
 
 .files-kept-input {
 	width: 80px;
-	padding: 4px 8px;
-	font: inherit;
-	font-size: 12px;
-	color: var(--nt-fg);
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
 }
 </style>

@@ -370,6 +370,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 	/** What a resume found of an upload's files, while a changed file waits for its answer. */
 	const resumeWork = new Map<string, ResumeWork>();
 	let seq = 0;
+	/** Shared with the downloads (#840), so that a terminal's transfers keep the order they started in. */
+	const nextSeq = (): number => ++seq;
 
 	const uploads = computed<readonly UploadView[]>(() => records.value);
 
@@ -412,7 +414,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			get label() {
 				return label();
 			},
-			seq: keepSeq ?? ++seq,
+			seq: keepSeq ?? nextSeq(),
 			rate: 0,
 			index: new Map(record.items.map((item, i) => [item.itemId, i])),
 			samples: [],
@@ -744,15 +746,16 @@ export const useTransfersStore = defineStore("transfers", () => {
 	}
 
 	/** The panel open on the terminal an upload came from, its Transfers part expanded. */
-	const expandRequest = ref<{ channelId: string; at: number } | null>(null);
+	const expandRequest = ref<{ channelId: string; rowId: string | null; at: number } | null>(null);
 
-	function showTransfers(channelId: string | null): void {
+	/** One row of it with `rowId`, or the first. */
+	function showTransfers(channelId: string | null, rowId: string | null = null): void {
 		const panel = useFilesPanelStore();
 		const inTabs = channelId !== null && panel.channelsInTabs.has(channelId);
 		panel.openFor(inTabs ? channelId : null);
 		panel.setTransfersCollapsed(false);
 		if (channelId !== null)
-			expandRequest.value = { channelId, at: (expandRequest.value?.at ?? 0) + 1 };
+			expandRequest.value = { channelId, rowId, at: (expandRequest.value?.at ?? 0) + 1 };
 	}
 
 	let registeredOn: IWsClient | null = null;
@@ -1781,7 +1784,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 	}
 
 	/**
-	 * "Upload files…", "Upload folder…", the palette's and the pane's: the picker first, while
+	 * Files or a folder picked in the files panel, the palette or a pane: the picker first, while
 	 * the click's activation lasts, then the destination (the terminal's directory unless a folder
 	 * is given), then as a drop.
 	 */
@@ -1917,6 +1920,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		quitPending,
 		cancelQuitWhenFinished,
 		expandRequest,
+		nextSeq,
 		setWsClient,
 		registerHandlers,
 		setSeamsForTests,

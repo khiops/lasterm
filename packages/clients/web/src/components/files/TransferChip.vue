@@ -1,5 +1,5 @@
 <template>
-	<!-- A pane's uploads (#837): its own terminal's only, whether or not the panel shows them;
+	<!-- A pane's uploads (#837) and downloads (#840): its own terminal's only, whether or not the panel shows them;
 	     it opens the panel on this pane, its group expanded. -->
 	<AppButton
 		v-if="chip"
@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { chipFor } from "../../utils/transfers-view.js";
 import AppButton from "../AppButton.vue";
@@ -24,10 +25,13 @@ import AppButton from "../AppButton.vue";
 const props = defineProps<{ channelId: string | null }>();
 
 const transfers = useTransfersStore();
+const downloads = useDownloadsStore();
 const language = useDisplayLanguageStore();
 
 const chip = computed(() =>
-	props.channelId === null ? null : chipFor(transfers.uploads, props.channelId, language),
+	props.channelId === null
+		? null
+		: chipFor([...transfers.uploads, ...downloads.rows], props.channelId, language),
 );
 
 function onClick(): void {

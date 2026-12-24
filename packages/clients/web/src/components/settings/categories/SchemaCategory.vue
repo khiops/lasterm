@@ -53,23 +53,13 @@ const filteredSchema = computed(() =>
 		);
 		if (!sibling) return false;
 		const { storeSection, storeKey } = storeFor(sibling);
-		const current = settingsStore.getValue(props.scope, storeSection, storeKey);
+		const current = settingsStore.getEffective(props.scope, storeSection, storeKey);
 		return current === def.showWhen.value;
 	}),
 );
 
 function storeFor(def: SettingDefinition) {
 	return toStoreParams(def);
-}
-
-function getValueForDef(def: SettingDefinition): unknown {
-	const { storeSection, storeKey } = storeFor(def);
-	return settingsStore.getValue(props.scope, storeSection, storeKey);
-}
-
-function getResolvedForDef(def: SettingDefinition): unknown {
-	const { storeSection, storeKey } = storeFor(def);
-	return settingsStore.getResolved(storeSection, storeKey);
 }
 
 function isOverriddenForDef(def: SettingDefinition): boolean {
@@ -99,10 +89,8 @@ function handleReset(def: SettingDefinition) {
 }
 
 function displayValue(def: SettingDefinition): unknown {
-	if (props.scope === "global" || isOverriddenForDef(def)) {
-		return getValueForDef(def) ?? getResolvedForDef(def);
-	}
-	return getResolvedForDef(def);
+	const { storeSection, storeKey } = storeFor(def);
+	return settingsStore.getEffective(props.scope, storeSection, storeKey);
 }
 
 /**
@@ -143,7 +131,7 @@ function disabledFor(def: SettingDefinition): { disabled: boolean; reason?: stri
 	const sibling = settingsSchema.find((s) => s.key === key && s.section === section);
 	if (!sibling) return { disabled: false };
 	const { storeSection, storeKey } = storeFor(sibling);
-	const current = settingsStore.getValue(props.scope, storeSection, storeKey);
+	const current = settingsStore.getEffective(props.scope, storeSection, storeKey);
 	if (current !== value) return { disabled: false };
 	const localized = def.category === "tabs" && def.key === "hostMarker"
 		? message(language.locale, sharedSchemaDescriptions.hostMarkerDisabled)
@@ -171,10 +159,12 @@ function controlBindings(def: SettingDefinition): Record<string, unknown> {
 		? message(language.locale, transferSchemaMessages.homeFolder)
 		: def.placeholder;
 	return {
+		inherited: !isOverriddenForDef(def),
 		...(opts !== undefined && { options: opts }),
 		...(def.min !== undefined && { min: def.min }),
 		...(def.max !== undefined && { max: def.max }),
 		...(def.step !== undefined && { step: def.step }),
+		...(def.commitOnChange && { commitOnChange: true }),
 		...(placeholder !== undefined && { placeholder }),
 	};
 }
@@ -215,20 +205,13 @@ function groupHeading(index: number): string | null {
 <style scoped>
 /* As the other categories' section titles. */
 .schema-group {
-	margin: 24px 0 4px;
-	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
-	font-size: 13px;
+	margin: 28px 0 4px;
+	color: var(--s-text);
+	font-size: 14px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
-/* At the top of the page there is nothing to separate it from. */
 .schema-group:first-child {
-	margin-top: 0;
-	padding-top: 0;
-	border-top: none;
+	margin-top: 8px;
 }
 </style>

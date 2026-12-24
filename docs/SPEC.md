@@ -270,7 +270,8 @@ Local daemon, single process, binds to 127.0.0.1.
 - Gives a browser several files and folders as one ZIP (`api/file-archive.ts`,
   `transfers/archive.ts`), through a ticket that holds the exact plan. It is read as it is sent and
   never kept on the hub; a file that fails is left out and listed in it, and a lost host cuts the
-  connection rather than end a short archive. No client asks for one yet
+  connection rather than end a short archive. The files panel asks for one in a browser, whose own
+  download manager receives it
 - Lists everything a folder holds (`files/tree.ts`), for a client that downloads it file by file: read
   as the files are, never through the agent; what cannot be read is said, never left out
 - A download with an open response holds its host's connection, as an upload does; its responses
@@ -349,23 +350,38 @@ gesture after the hub died leaves without asking it. Once leaving is decided, th
 within 5 s even when the window's main thread, which carries out the exit and shows the dialogs,
 no longer runs: a dialog is shown only after that thread answered.
 
-**Downloads to the desktop (#840).** "Download…" in the files panel calls `pick_download_target`,
-the native save dialog, then `download_hub_file_to`, which streams the hub's bytes over the pinned
-connection (no total time limit, 60 s without a byte ends it) into a partial,
-`.<name>.<16 hex>.lasterm-download`, created exclusively beside the target. Once whole it is placed:
-over the target only when the dialog asked about replacing it and the target is still the file it
-was then, otherwise without replacing (a hard link, or an exclusive copy where hard links are
-unsupported); a name taken meanwhile keeps the partial and says so. The page hears
-`download-progress` and `download-ended`, never the bytes. A browser hands the content route's
-ticketed URL to its own download manager. A cancel ends a wait for the hub within a moment;
-a write to the disk under way finishes first, and once the file is being placed, it can no longer be
-cancelled. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
-answer alone may come without a length, and is placed only once it ended normally. These two are not
-recorded: a quit or crash during one leaves its partial beside the target.
+**A machine's logs on the desktop (#1339).** "Download" in Settings › Logs calls
+`pick_download_target`, the native save dialog, then `download_hub_file_to`, which streams the hub's
+bytes over the pinned connection (no total time limit, 60 s without a byte ends it) into a partial,
+`.<name>.<16 hex>.lasterm-download`, created exclusively beside the target. The answer may come
+without a length, and is placed only once it ended normally: over the target only when the dialog
+asked about replacing it and the target is still the file it was then, otherwise without replacing (a
+hard link, or an exclusive copy where hard links are unsupported); a name taken meanwhile keeps the
+partial and says so. The page hears `download-progress` and `download-ended`, never the bytes. A
+cancel ends a wait for the hub within a moment; a write to the disk under way finishes first, and once
+the file is being placed, it can no longer be cancelled. It is not recorded: a quit or crash leaves
+its partial beside the target.
+
+**Downloads from the files panel (#840).** A browser hands one file to its own download manager, by the
+content route's ticketed URL; several files, or folders, come to it as one ZIP, whose name and content
+the card below shows first (`utils/host-archive.ts`). In the desktop app, files and folders go through
+the shell's engine (below), and the panel shows them in Transfers with the uploads
+(`stores/downloads.ts`):
+- **One file** asks where with the system's save dialog, and starts.
+- **Anything else** shows a card first (`DownloadCard.vue`). The page reads each folder chosen with the
+  tree route, through the shell's `read_host_tree`: unlike the page's other requests, which end
+  after 25 s, it may take a day, since the hub answers once the whole folder is read;
+  `cancel_host_tree`, or a new document in the window, ends it. The card then says what the download
+  holds, what is left out (links, what could not be read) and which names Windows refuses, with the
+  ones they take; asks what to do with names already there; and starts.
+- **A download outlives its terminal's pane.** Its row stays in Transfers, under the terminal it was
+  started from.
+- **"Show in folder"** (`reveal_download`) opens the destination. On Windows, for a file
+  downloaded alone, it selects the file found there under its name, if any. The path comes from the engine's record.
 
 **The desktop's download engine (#840, decisions.md DOWNLOADS-DESKTOP).** The shell
-(`src-tauri/src/download_engine.rs`) can run a whole plan of files and folders by itself; nothing in
-the interface starts one yet. The page gives the plan and orders, and shows what the shell says.
+(`src-tauri/src/download_engine.rs`) runs a whole plan of files and folders by itself. The page gives
+the plan and orders, and shows what the shell says.
 - **The page's side.** `download_destination` or `pick_download_folder` gives a folder as an opaque
   id and a text to show, `count_download` says what the plan would meet there, `start_host_download`
   starts, and `order_download` pauses, resumes, retries, cancels, answers, dismisses or discards.
@@ -547,14 +563,16 @@ The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
   its terminal, collapsed to one line ("Options · Ask if a file exists · Following · Verify", Verify
   only on a host without SFTP), expanded to one row per value with where it comes from (everywhere,
   the host, this terminal). A change of a per-host value writes nothing until a scope is chosen
-  ("Keep … for: <host> · Everywhere · Cancel", Esc puts the control back), says first which nearer
+  ("Keep … for: Cancel · Everywhere · <host>", Esc puts the control back), says first which nearer
   override the write drops, and writes through `planProfileWrite`. `show_hidden` and `open_on_drag`
   are global and apply at once. "All file transfer settings…" opens Settings › File transfer at the
   host's scope (`settingsStore.openAt`). Changes made elsewhere arrive through CONFIG_CHANGED.
-- **Looks.** The panel's ground is the terminal list's, `rgba(var(--nt-sidebar-rgb),
-  var(--nt-sidebar-alpha))`, so it follows the list's opacity under Mica, Acrylic, a see-through window
-  or a wallpaper; every card that asks or warns has the exit card's opaque ground, checked in every
-  bundled theme (`FilesPanel.spec.ts`).
+- **Looks.** The docked panel's ground is a pane's, at the terminal list's opacity
+  (`rgba(var(--nt-card-rgb), var(--nt-sidebar-alpha))`), so it follows that opacity under Mica, Acrylic, a
+  see-through window or a wallpaper; floating or filling the tab, it is opaque. The question of an
+  option's scope has the opaque ground of what floats over the window. The texts of its header, list, actions and options reach 4.5:1
+  on an opaque ground, 3:1 when disabled, and their marks 3:1, in every bundled theme
+  (`FilesList.contrast.browser.spec.ts`).
 - **Keyboard and screen readers.** An `<aside>` landmark, "Files on <host>", with two regions, "Files"
   and "Transfers, all hosts"; a fifth F6 zone, `files`, after the pane on the right and before it on
   the left, in which F6 goes from Files to Transfers before leaving it; Esc in it goes back to the pane,
@@ -580,7 +598,7 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   when a program is in the foreground or the terminal shows another host (#834). A terminal's
   destination is its directory as the hub last said it, else the folder its panel opens at, read when
   the drag comes over it and fixed once shown.
-- **Pickers.** "Upload files…" and "Upload folder…" in the panel (to the folder shown), the palette's
+- **Pickers.** "Files…" and "Folder…" in the menu of the panel's "Upload" button (to the folder shown), the palette's
   "Files: Upload to this terminal's directory…" and the pane menu's "Upload files here…":
   `showOpenFilePicker({ multiple: true })` and `showDirectoryPicker()` where the browser has them, an
   `<input type=file>` (`webkitdirectory` for a folder) elsewhere (`utils/upload-pick.ts`).

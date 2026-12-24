@@ -4,10 +4,12 @@
 
 use crate::download_disk::{Disk, RealDisk};
 use crate::download_engine::{
-    Ask, Count, Engine, Folder, Notice, Order, Report, StartRequest, Update, WaitsFor, Whole, World,
+    Ask, Count, Engine, Folder, Notice, Order, Report, Reveal, StartRequest, Update, WaitsFor,
+    Whole, World,
 };
 use crate::download_record::PlanItem;
 use crate::downloads;
+use crate::logs_folder;
 use crate::native_messages as messages;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -94,14 +96,8 @@ impl World for AppWorld {
 
     fn ask(&self, host_id: &str, path: &str) -> Result<Ask, WaitsFor> {
         let (port, client) = self.client().map_err(|_| WaitsFor::Hub)?;
-        let url = crate::download_url(
-            port,
-            &crate::Wanted::HostFile {
-                host_id: host_id.to_string(),
-                path: path.to_string(),
-            },
-        )
-        .map_err(|_| WaitsFor::Hub)?;
+        let url =
+            crate::host_url(port, host_id, "files/content", path).map_err(|_| WaitsFor::Hub)?;
         let token = crate::lasterm_config_dir()
             .and_then(|config| crate::hub_auth_token_in(&config))
             .ok()
@@ -168,12 +164,17 @@ pub(crate) async fn download_destination(
 #[tauri::command]
 pub(crate) async fn pick_download_folder(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     downloads: tauri::State<'_, Downloads>,
 ) -> Result<Option<Folder>, String> {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
-    app.dialog().file().pick_folder(move |folder| {
-        let _ = tx.blocking_send(folder);
-    });
+    // Of the window, so that a click on it does not hide the dialog behind it.
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .pick_folder(move |folder| {
+            let _ = tx.blocking_send(folder);
+        });
     let Some(selected) = rx.recv().await else {
         return Err("DIALOG_CLOSED: the folder dialog did not answer".to_string());
     };
@@ -200,6 +201,7 @@ pub(crate) struct ChosenFile {
 #[tauri::command]
 pub(crate) async fn pick_download_file(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     downloads: tauri::State<'_, Downloads>,
     name: String,
 ) -> Result<Option<ChosenFile>, String> {
@@ -207,6 +209,7 @@ pub(crate) async fn pick_download_file(
     downloads.0.save_dialog_opened();
     app.dialog()
         .file()
+        .set_parent(&window)
         .set_title(messages::SAVE_DOWNLOAD.text(crate::native_locale(&app)))
         .set_file_name(&name)
         .save_file(move |path| {
@@ -251,6 +254,25 @@ pub(crate) async fn order_download(
     order: Order,
 ) -> Result<(), String> {
     off_the_main_thread(&downloads, move |engine| engine.order(&id, order)).await?
+}
+
+/// "Show in folder": a file downloaded alone selected in its folder, else the destination.
+#[tauri::command]
+pub(crate) async fn reveal_download(
+    app: tauri::AppHandle,
+    downloads: tauri::State<'_, Downloads>,
+    id: String,
+) -> Result<(), String> {
+    off_the_main_thread(&downloads, move |engine| {
+        let shown = match engine.to_reveal(&id)? {
+            Reveal::File(file) => logs_folder::select(&file),
+            Reveal::Folder(folder) => logs_folder::show(&folder),
+        };
+        shown.map_err(|error| {
+            messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(crate::native_locale(&app), error)
+        })
+    })
+    .await?
 }
 
 /// The hub's `[transfer]` settings, each time the page reads them. No unfinished

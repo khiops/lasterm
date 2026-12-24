@@ -21,6 +21,7 @@ import { startHub } from "../App.doubles.fixture.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
+import { inView } from "./calm-look.fixture.js";
 import DialogFrame from "./DialogFrame.vue";
 import PairingCodeGenerator from "./PairingCodeGenerator.vue";
 import PairingScreen from "./PairingScreen.vue";
@@ -56,19 +57,6 @@ const one = (selector: string): HTMLElement => {
 	if (found === null) throw new Error(`no ${selector}`);
 	return found;
 };
-
-/** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
-function inView(el: Element, what: string): void {
-	const box = el.getBoundingClientRect();
-	expect(box.width * box.height, `${what} is drawn`).toBeGreaterThan(0);
-	expect(box.left, `${what}, left`).toBeGreaterThanOrEqual(0);
-	expect(box.top, `${what}, top`).toBeGreaterThanOrEqual(0);
-	expect(box.right, `${what}, right`).toBeLessThanOrEqual(window.innerWidth);
-	expect(box.bottom, `${what}, bottom`).toBeLessThanOrEqual(window.innerHeight);
-	const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-	expect(el.contains(middle), `${what} is not covered`).toBe(true);
-	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
-}
 
 const LONG_NAME = "a-server-with-a-rather-long-name.in-a-subdomain.of-some-company.example";
 const LONG_TEXT = Array.from({ length: 40 }, (_, i) => `${i} ${LONG_NAME}`).join(" ");

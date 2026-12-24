@@ -1,17 +1,17 @@
 <template>
-	<div class="keybindings-category">
+	<div class="keybindings-category surface-card">
 		<p class="keybindings-description">
 			{{ t(editCopy.intro) }}
 		</p>
-		<p v-if="store.status !== 'ready'" class="keybinding-status" role="status">{{ t(editCopy[store.status]) }}</p>
-		<p v-if="store.snapshot?.diagnostic" class="keybinding-status" role="status">{{ store.snapshot.diagnostic }}</p>
+		<p v-if="store.status !== 'ready'" class="keybinding-status text-soft" role="status">{{ t(editCopy[store.status]) }}</p>
+		<p v-if="store.snapshot?.diagnostic" class="keybinding-status text-warning" role="status">{{ store.snapshot.diagnostic }}</p>
 		<!-- The overlay lists these too, with the keys inside each area, and searches them (#639). -->
-		<button type="button" class="keybindings-overlay-link" @click="shortcutsOverlay.open()">
+		<AppButton class="keybindings-overlay-link" @click="shortcutsOverlay.open()">
 			{{ message(language.locale, keybindingCategoryMessages.searchAll) }}
 			<span class="keybinding-keys">
 				<kbd v-for="k in shortcutKeys('help.shortcuts')" :key="k">{{ k }}</kbd>
 			</span>
-		</button>
+		</AppButton>
 		<div
 			v-for="group in keybindingGroups"
 			:key="group.name"
@@ -33,40 +33,38 @@
 					</span>
 				</div>
 				<div v-if="binding.action" class="keybinding-actions">
-					<button v-for="control in controls" :key="control.kind" type="button" class="keybinding-action"
-						:aria-label="`${t(editCopy[control.kind])}: ${binding.label}`" :title="t(editCopy[control.kind])"
+					<AppButton v-for="control in controls" :key="control.kind" class="keybinding-action"
+						kind="quiet" size="small" icon
+						:label="`${t(editCopy[control.kind])}: ${binding.label}`" :title="t(editCopy[control.kind])"
 						:disabled="(!canEdit(binding.action) && !keepsReturnFocus(binding.action, control.kind)) || (control.kind === 'disable' && !binding.keys.length)"
 						:aria-disabled="keepsReturnFocus(binding.action, control.kind) && !canEdit(binding.action) ? true : undefined"
 						@click="operate(binding.action, control.kind, $event)">
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path :d="control.path" /></svg>
-					</button>
+					</AppButton>
 				</div>
-				<p v-if="binding.action && store.operations[binding.action]" class="keybinding-status keybinding-row-result" role="status">
+				<p v-if="binding.action && store.operations[binding.action]" class="keybinding-status keybinding-row-result"
+					:class="resultTone(binding.action)" role="status">
 					{{ resultText(binding.action) }}
 				</p>
 			</div>
 		</div>
 	</div>
 	<Teleport to="body">
-		<div v-if="draft" class="keybinding-backdrop">
-			<!-- biome-ignore lint/a11y/noNoninteractiveElementInteractions: the modal traps Tab and handles Escape -->
-			<div ref="recorderRoot" class="keybinding-recorder" role="dialog" aria-modal="true"
-				aria-labelledby="keybinding-recorder-title" aria-describedby="keybinding-recorder-prompt"
-				@keydown="onRecorderKeydown">
-				<h3 id="keybinding-recorder-title">{{ actionName(draft.id) }}</h3>
-				<p id="keybinding-recorder-prompt">{{ t(editCopy.capture) }}</p>
-				<div class="keybinding-preview" aria-live="polite">
-					<kbd v-for="part in draft.label" :key="part">{{ part }}</kbd>
-				</div>
-				<p v-if="draft.problem" class="keybinding-status" role="status">{{ draft.problem }}</p>
-				<p v-if="store.operations[draft.id] && !draft.problem" class="keybinding-status" role="status">{{ resultText(draft.id) }}</p>
-				<div class="dialog-button-row">
-					<button type="button" class="btn btn-secondary" @click="closeRecorder">{{ t(dialogActions.cancel) }}</button>
-					<button type="button" class="btn btn-primary" :disabled="!draft.value || !!draft.problem || !canEdit(draft.id)"
-						@click="saveDraft">{{ t(profileFormMessages.save) }}</button>
-				</div>
+		<DialogFrame v-if="draft" ref="recorderFrame" class="keybinding-recorder" role="dialog" aria-modal="true"
+			aria-describedby="keybinding-recorder-prompt" :title="actionName(draft.id)" :layer="10000" :width="390"
+			@keydown="onRecorderKeydown">
+			<p id="keybinding-recorder-prompt" class="keybinding-prompt">{{ t(editCopy.capture) }}</p>
+			<div class="keybinding-preview" aria-live="polite">
+				<kbd v-for="part in draft.label" :key="part">{{ part }}</kbd>
 			</div>
-		</div>
+			<p v-if="draft.problem" class="keybinding-status text-error" role="status">{{ draft.problem }}</p>
+			<p v-if="store.operations[draft.id] && !draft.problem" class="keybinding-status" :class="resultTone(draft.id)" role="status">{{ resultText(draft.id) }}</p>
+			<template #buttons>
+				<AppButton size="large" @click="closeRecorder">{{ t(dialogActions.cancel) }}</AppButton>
+				<AppButton size="large" kind="main" :disabled="!draft.value || !!draft.problem || !canEdit(draft.id)"
+					@click="saveDraft">{{ t(profileFormMessages.save) }}</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -74,7 +72,7 @@
 // The app's shortcuts are shown from the table the window and the terminals read (#631, #637),
 // under the names it gives them (#639).
 import { validateShortcutOverrides } from "@lasterm/shared";
-import { computed, nextTick, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref } from "vue";
 import { useModalFocus } from "../../../composables/useModalFocus.js";
 import { useShortcutsOverlay } from "../../../composables/useShortcutsOverlay.js";
 import { dialogActions } from "../../../i18n/dialog-messages.js";
@@ -100,6 +98,8 @@ import { localizedShortcutGroups } from "../../../utils/key-hints.js";
 import { topModalDialog } from "../../../utils/focusable.js";
 import { captureShortcut } from "../../../utils/shortcut-capture.js";
 import { installShortcutRecorder } from "../../../utils/shortcut-presses.js";
+import AppButton from "../../AppButton.vue";
+import DialogFrame from "../../DialogFrame.vue";
 
 const shortcutsOverlay = useShortcutsOverlay();
 const language = useDisplayLanguageStore();
@@ -111,7 +111,8 @@ const controls = [
 	{ kind: "reset", path: "M5 10a8 8 0 1 1 1 7M5 4v6h6" },
 ] as const;
 const draft = ref<{ id: AppActionId; value: string | null; label: string[]; problem: string | null } | null>(null);
-const recorderRoot = ref<HTMLElement | null>(null);
+const recorderFrame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const recorderRoot = computed(() => recorderFrame.value?.card ?? null);
 let returnTo: HTMLElement | null = null;
 let returnCategory: HTMLElement | null = null;
 const returnAction = ref<AppActionId | null>(null);
@@ -162,6 +163,16 @@ function resultText(id: AppActionId): string {
 		case "confirmed": return t(editCopy.saved);
 		case "unknown": return t(editCopy.unknown);
 		case "refused": return result.detail ?? t(editCopy.refused);
+	}
+}
+
+/** A colour for how a save went, beside the words that say it. */
+function resultTone(id: AppActionId): string {
+	switch (store.operations[id]?.kind) {
+		case "confirmed": return "text-success";
+		case "unknown": return "text-warning";
+		case "refused": return "text-error";
+		default: return "text-soft";
 	}
 }
 
@@ -320,66 +331,47 @@ const keybindingGroups = computed<KeybindingGroup[]>(() => [
 	display: flex;
 	flex-direction: column;
 	gap: 20px;
+	color: var(--s-text);
 }
 
 .keybindings-description {
 	margin: 0;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	line-height: 1.5;
 }
 
 .keybindings-overlay-link {
 	align-self: flex-start;
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
+	height: auto;
+	min-height: 30px;
+	max-width: 100%;
 	margin-top: -8px;
-	padding: 4px 8px;
-	background: transparent;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-accent);
-	font-size: 12px;
-	font-family: inherit;
-	cursor: pointer;
-}
-
-.keybindings-overlay-link:hover {
-	background: var(--nt-hover);
-}
-
-.keybinding-group {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
+	padding-block: 3px;
+	line-height: 1.3;
+	white-space: normal;
 }
 
 .keybinding-group-title {
-	margin: 0 0 8px;
-	font-size: 12px;
+	margin: 0 0 4px;
+	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
 .keybinding-row {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto 84px;
+	grid-template-columns: minmax(min-content, 1fr) auto 80px;
 	align-items: center;
 	gap: 8px;
-	padding: 6px 8px;
-	border-radius: 4px;
+	padding: 5px 0;
 }
 
-.keybinding-row:hover {
-	background: var(--nt-border);
+.keybinding-row + .keybinding-row {
+	border-top: 1px solid var(--s-line);
 }
 
 .keybinding-label {
 	font-size: 13px;
-	color: var(--nt-fg);
 }
 
 .keybinding-keys {
@@ -397,36 +389,19 @@ const keybindingGroups = computed<KeybindingGroup[]>(() => [
 	gap: 4px;
 }
 
-.keybinding-action {
-	display: grid;
-	place-items: center;
-	width: 25px;
-	height: 25px;
-	padding: 3px;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	color: var(--nt-text-secondary);
+/* A shortcut being saved keeps the keyboard on its button, which a disabled one loses. */
+.keybinding-actions .keybinding-action[aria-disabled="true"] {
 	background: transparent;
-	cursor: pointer;
-}
-
-.keybinding-action:hover:not(:disabled, [aria-disabled="true"]) {
-	border-color: var(--nt-border);
-	color: var(--nt-fg);
-	background: var(--nt-hover);
-}
-
-.keybinding-action:disabled, .keybinding-action[aria-disabled="true"] {
-	opacity: .45;
+	color: var(--s-disabled);
 	cursor: default;
 }
 
 .keybinding-action svg {
-	width: 16px;
-	height: 16px;
+	width: 14px;
+	height: 14px;
 	fill: none;
 	stroke: currentColor;
-	stroke-width: 1.7;
+	stroke-width: 2;
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
@@ -434,52 +409,36 @@ const keybindingGroups = computed<KeybindingGroup[]>(() => [
 .keybinding-status,
 .keybinding-state {
 	margin: 0;
-	color: var(--nt-text-secondary);
 	font-size: 12px;
 	line-height: 1.45;
 	overflow-wrap: anywhere;
+}
+
+.keybinding-state {
+	color: var(--s-soft);
 }
 
 .keybinding-row-result {
 	grid-column: 1 / -1;
 }
 
-.keybinding-backdrop {
-	position: fixed;
-	inset: 0;
-	display: grid;
-	place-items: center;
-	background: var(--nt-overlay);
-	z-index: 10000;
-}
-
-.keybinding-recorder {
-	width: min(390px, calc(100vw - 32px));
-	padding: 20px;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	box-shadow: var(--nt-shadow);
-	color: var(--nt-fg);
-}
-
-.keybinding-recorder h3 {
-	margin: 0 0 6px;
-	font-size: 16px;
-}
-
-.keybinding-recorder p {
+.keybinding-prompt {
 	margin: 0 0 12px;
+	color: var(--s-soft);
 }
 
 .keybinding-preview {
+	flex-wrap: wrap;
 	min-height: 22px;
-	margin-bottom: 12px;
+}
+
+.keybinding-preview + .keybinding-status {
+	margin-top: 12px;
 }
 
 @media (max-width: 560px) {
 	.keybinding-row {
-		grid-template-columns: minmax(70px, 1fr) minmax(75px, auto) auto;
+		grid-template-columns: minmax(min-content, 1fr) auto auto;
 	}
 	.keybinding-actions {
 		gap: 0;
@@ -488,23 +447,27 @@ const keybindingGroups = computed<KeybindingGroup[]>(() => [
 
 .keybinding-alias {
 	display: inline-flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
 	align-items: center;
 	gap: 4px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
+/* No wash of its own: a key cap also stands on a button, which has one. */
 kbd {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	box-sizing: border-box;
 	min-width: 22px;
 	height: 22px;
 	padding: 0 6px;
-	background: var(--nt-host-rail);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-text-secondary);
+	border: 1px solid var(--s-line);
+	border-bottom-color: var(--s-edge);
+	border-radius: 5px;
+	color: var(--s-soft);
 	font-size: 11px;
 	font-family: ui-monospace, monospace;
 	line-height: 1;

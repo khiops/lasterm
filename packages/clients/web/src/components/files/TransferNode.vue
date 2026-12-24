@@ -1,63 +1,76 @@
 <template>
-	<!-- A file or a folder of an upload (#837): its state in words; a folder sums what it holds,
-	     expands into it, and collapses to one line once everything in it is placed. -->
-	<li
-		class="node"
-		role="treeitem"
-		:aria-expanded="isFolder && !placedFolder ? open : undefined"
-		:aria-level="depth + 1"
-	>
+	<!-- A file or a folder of an upload (#837) or a download (#840): its state in words; a folder sums what it holds,
+	     expands into it, and collapses to one line once everything in it is there. -->
+	<li class="node">
 		<div class="node__row" :class="{ 'node__row--warn': warn }">
-			<button
+			<AppButton
 				v-if="isFolder && !placedFolder"
-				type="button"
+				kind="quiet"
+				size="small"
+				icon
 				class="node__expand"
-				:aria-label="t(open ? copy.collapseFolder : copy.expandFolder, { name: node.name })"
+				:aria-expanded="open"
+				:label="t(open ? copy.collapseFolder : copy.expandFolder, { name: node.name })"
 				@click="open = !open"
 			>
 				<FilesIcon :name="open ? 'chevron-down' : 'chevron-right'" />
-			</button>
+			</AppButton>
 			<span v-else class="node__space" aria-hidden="true" />
 			<FilesIcon :name="isFolder ? 'folder' : 'file'" />
-			<span class="node__name" :title="node.item.relPath">{{ node.name }}</span>
+			<span :id="nameId" class="node__name" :title="node.item.relPath">{{ node.name }}</span>
 			<span class="node__state">{{ text }}</span>
-			<template v-if="mayControl">
-				<button v-if="retryCount > 0" type="button" class="node__btn" @click="transfers.retry(transferId, node.item.itemId)">
-					{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
-				</button>
-				<button v-if="cancelCount > 0" type="button" class="node__btn" @click="transfers.cancel(transferId, node.item.itemId)">
-					{{ t(dialogActions.cancel) }}
-				</button>
-			</template>
+			<AppButton
+				v-if="retry && retryCount > 0"
+				:id="retryId"
+				kind="quiet"
+				size="small"
+				:aria-labelledby="`${retryId} ${nameId}`"
+				data-node-retry
+				@click="retry(node.item.itemId)"
+			>
+				{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
+			</AppButton>
+			<AppButton
+				v-if="cancel && cancelCount > 0"
+				:id="cancelId"
+				kind="quiet"
+				size="small"
+				:aria-labelledby="`${cancelId} ${nameId}`"
+				data-node-cancel
+				@click="cancel(node.item.itemId)"
+			>
+				{{ t(dialogActions.cancel) }}
+			</AppButton>
 		</div>
 		<div v-if="!isFolder && node.item.state === 'sending'" class="node__bar" aria-hidden="true">
 			<div class="node__fill" :style="{ width: `${percent}%` }" />
 		</div>
-		<ul v-if="isFolder && open && !placedFolder" class="node__children" role="group">
+		<ul v-if="isFolder && open && !placedFolder" class="node__children">
 			<TransferNode
 				v-for="child in shownChildren"
 				:key="child.item.itemId"
 				:node="child"
-				:transfer-id="transferId"
-				:may-control="mayControl"
-				:depth="depth + 1"
+				:direction="direction"
+				:retry="retry"
+				:cancel="cancel"
 			/>
 			<li v-if="node.children.length > shownChildren.length" class="node__more">
-				{{ t(uploadPreflightMessages.more, { count: number(node.children.length - shownChildren.length) }) }}
+				<AppButton kind="quiet" size="small" @click="shown += ROWS_SHOWN">
+					{{ t(uploadPreflightMessages.more, { count: number(node.children.length - shownChildren.length) }) }}
+				</AppButton>
 			</li>
 		</ul>
 	</li>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { filesBrowserMessages } from "../../i18n/files-browser-messages.js";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
-import { useTransfersStore } from "../../stores/transfers.js";
 import {
 	cancellable,
 	folderText,
@@ -66,43 +79,56 @@ import {
 	percentOf,
 	retriable,
 	type TreeNode,
+	type UploadCounts,
 } from "../../utils/transfers-view.js";
+import AppButton from "../AppButton.vue";
 import FilesIcon from "./FilesIcon.vue";
 
 const props = defineProps<{
 	node: TreeNode;
-	transferId: string;
-	mayControl: boolean;
-	depth: number;
+	direction: "upload" | "download";
+	/** Send, or fetch, an item again, and stop one: absent for a reader. */
+	retry?: ((itemId: number) => void) | undefined;
+	cancel?: ((itemId: number) => void) | undefined;
 }>();
 
-/** The most rows a folder draws; the rest are counted. */
+/** The rows a folder draws first, and as many more each time they are asked for. */
 const ROWS_SHOWN = 200;
 
-const transfers = useTransfersStore();
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 const number = (count: number) => formatCount(language.formatLocale, count);
 const open = ref(false);
+const shown = ref(ROWS_SHOWN);
+// A button's name ends with its item's: a list of them reads as more than "Retry, Retry".
+const nameId = useId();
+const retryId = useId();
+const cancelId = useId();
 
 const isFolder = computed(() => props.node.item.kind === "dir");
 const placedFolder = computed(() => isFolder.value && isFullyPlaced(props.node.counts));
 const text = computed(() =>
 	isFolder.value
 		? props.node.counts.files === 0
-			? itemText(props.node.item, language)
+			? itemText(props.node.item, language, props.direction)
 			: folderText(props.node.counts, language)
-		: itemText(props.node.item, language),
+		: itemText(props.node.item, language, props.direction),
 );
 const warn = computed(() => {
 	const states = props.node.counts.states;
 	return (states.failed ?? 0) + (states.conflict ?? 0) > 0 || props.node.item.state === "failed";
 });
-const retryCount = computed(() => retriable(props.node.counts));
-const cancelCount = computed(() => cancellable(props.node.counts));
+/** A folder that holds no file is fetched, retried and cancelled as itself in a download. */
+const counted = computed<UploadCounts>(() =>
+	props.direction === "download" && isFolder.value && props.node.counts.files === 0
+		? { files: 1, bytes: 0, acked: 0, states: { [props.node.item.state]: 1 } }
+		: props.node.counts,
+);
+const retryCount = computed(() => retriable(counted.value));
+const cancelCount = computed(() => cancellable(counted.value));
 const percent = computed(() => percentOf({ bytes: props.node.item.size, acked: props.node.item.acked }));
-const shownChildren = computed(() => props.node.children.slice(0, ROWS_SHOWN));
+const shownChildren = computed(() => props.node.children.slice(0, shown.value));
 </script>
 
 <style scoped>
@@ -112,37 +138,20 @@ const shownChildren = computed(() => props.node.children.slice(0, ROWS_SHOWN));
 
 .node__row {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px;
+	gap: 0 4px;
 	min-width: 0;
-	padding: 1px 0;
-}
-
-.node__row--warn .node__state {
-	color: var(--nt-badge-warning, var(--nt-badge));
-	font-weight: 600;
-}
-
-.node__expand {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-	width: 16px;
-	height: 16px;
-	padding: 0;
-	border: none;
-	background: transparent;
-	color: inherit;
-	cursor: pointer;
+	min-height: 24px;
 }
 
 .node__space {
-	width: 16px;
+	width: 24px;
 	flex-shrink: 0;
 }
 
 .node__name {
+	flex: 1 1 60px;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -150,38 +159,26 @@ const shownChildren = computed(() => props.node.children.slice(0, ROWS_SHOWN));
 }
 
 .node__state {
-	flex-shrink: 0;
+	min-width: 0;
 	margin-left: auto;
-	color: var(--nt-text-secondary);
+	overflow-wrap: anywhere;
+	color: var(--s-soft);
 }
 
-.node__btn {
-	flex-shrink: 0;
-	padding: 0 6px;
-	border: 1px solid var(--nt-border);
-	border-radius: 3px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 11px;
-	cursor: pointer;
-}
-
-.node__expand:focus-visible,
-.node__btn:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
+.node__row--warn .node__state {
+	color: var(--s-warning);
+	font-weight: 600;
 }
 
 .node__bar {
 	height: 2px;
-	margin: 0 0 2px 36px;
-	background: var(--nt-border);
+	margin: 0 0 2px 46px;
+	background: var(--s-hover);
 }
 
 .node__fill {
 	height: 100%;
-	background: var(--nt-accent);
+	background: var(--s-mark);
 }
 
 .node__children {
@@ -192,6 +189,16 @@ const shownChildren = computed(() => props.node.children.slice(0, ROWS_SHOWN));
 
 .node__more {
 	padding: 1px 0 1px 20px;
-	color: var(--nt-text-secondary);
+}
+
+@media (forced-colors: active) {
+	.node__bar {
+		outline: 1px solid CanvasText;
+	}
+
+	.node__fill {
+		forced-color-adjust: none;
+		background: Highlight;
+	}
 }
 </style>

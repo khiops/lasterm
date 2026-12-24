@@ -171,9 +171,9 @@ The rail's width follows from its columns and its badge size: `12 + n·badge + (
 | open_on_drag | boolean | `true` | Dragging files over the window opens the panel |
 | max_concurrent | integer (1–3) | `2` | Transfers run at once; the others wait their turn |
 | show_hidden | boolean | `false` | The panel lists dot files |
-| keep_unfinished_downloads_days | integer (0–365) | `7` | Days the desktop app keeps a paused or interrupted folder download after its last byte or order; `0` for no limit. Without effect until the app offers folder downloads |
+| keep_unfinished_downloads_days | integer (0–365) | `7` | Days the desktop app keeps a paused or interrupted download after its last byte or order; `0` for no limit |
 
-Global only: Settings › File transfer › Panel, but for `keep_unfinished_downloads_days`, which has no control there. A value `PUT /api/config/ui` would refuse is not read from this file either, and leaves the default. What a terminal does with dropped files is in `[terminal]` (`transfer_*`), which a host or a terminal can override.
+Global only: Settings › File transfer › Panel. A value `PUT /api/config/ui` would refuse is not read from this file either, and leaves the default. What a terminal does with dropped files is in `[terminal]` (`transfer_*`), which a host or a terminal can override.
 
 ---
 
@@ -219,7 +219,7 @@ Manual edits take effect when the hub restarts or after the next successful shor
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | theme | string | `"catppuccin-mocha"` | UI theme name |
-| settings_placement | `"right"` \| `"centre"` | `"right"` | Where Settings opens: as a panel against the right edge, or as a dialog in the middle of the window. In a window narrower than 744px or shorter than 480px, on the right. Settings › Appearance › Settings open |
+| settings_placement | `"right"` \| `"centre"` | `"right"` | Where Settings opens: at the right, with the rest of the window in view, or in the middle of the window. In a window narrower than 640px it fills the window; in a wider one shorter than 480px it is on the right. Settings › Appearance › Settings open |
 
 **New installations.** The first start of a release build creates this file with `theme = "lasterm-dark"`, and
 `enabled = true`, `dark_theme = "lasterm-dark"` and `light_theme = "lasterm-light"` under `[appearance.auto_switch]`:

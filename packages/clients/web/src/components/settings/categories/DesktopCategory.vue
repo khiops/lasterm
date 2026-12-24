@@ -1,5 +1,5 @@
 <template>
-	<div class="desktop-category">
+	<div class="desktop-category surface-card">
 		<SettingRow
 			:label="t('closeBehavior')"
 			:description="t('closeBehaviorHelp')"
@@ -13,7 +13,7 @@
 					:options="closeBehaviorOptions"
 					@update:model-value="onCloseBehaviorChange"
 				/>
-				<p v-if="closeBehaviorError" class="close-behavior-error" role="alert">
+				<p v-if="closeBehaviorError" class="close-behavior-error text-error" role="alert">
 					{{ t(closeBehaviorError.key, { detail: closeBehaviorError.detail }) }}
 				</p>
 			</div>
@@ -33,7 +33,7 @@
 					:disabled="savingExplorer"
 					@update:model-value="onExplorerVisibilityChange"
 				/>
-				<p v-if="explorerError !== null" class="close-behavior-error" role="alert">
+				<p v-if="explorerError !== null" class="close-behavior-error text-error" role="alert">
 					{{ t('explorerSaveFailed', { detail: explorerError }) }}
 				</p>
 			</div>
@@ -54,8 +54,8 @@
 						:disabled="savingMode"
 						@update:model-value="onModeChange"
 					/>
-					<p v-if="update.loadError" class="update-error" role="alert">{{ update.loadError }}</p>
-					<p v-if="modeError !== null" class="update-error" role="alert">{{ t('updateSaveFailed', { detail: modeError }) }}</p>
+					<p v-if="update.loadError" class="update-error text-error" role="alert">{{ update.loadError }}</p>
+					<p v-if="modeError !== null" class="update-error text-error" role="alert">{{ t('updateSaveFailed', { detail: modeError }) }}</p>
 				</div>
 			</SettingRow>
 
@@ -65,30 +65,24 @@
 
 			<SettingRow :label="t('check')" scope="global" :is-overridden="true">
 				<div class="update-check">
-					<button
-						class="update-button"
-						type="button"
-						data-update-check
-						:disabled="update.checking === 'running'"
-						@click="onCheck"
-					>
+					<AppButton data-update-check :disabled="update.checking === 'running'" @click="onCheck">
 						{{ t('check') }}
-					</button>
+					</AppButton>
 					<p class="update-status">{{ statusLine }}</p>
 					<div v-if="update.offer" class="update-offer">
 						<span>{{ t('available') }}</span>
-						<button class="update-button" type="button" data-update-opener @click="updates.openFromSettings()">
+						<AppButton data-update-opener @click="updates.openFromSettings()">
 							{{ t('updateNow') }}
-						</button>
-						<button class="update-button" type="button" @click="onWhatsNew">{{ t('whatsNew') }}</button>
+						</AppButton>
+						<AppButton @click="onWhatsNew">{{ t('whatsNew') }}</AppButton>
 					</div>
-					<p v-if="update.checkError" class="update-error">
+					<p v-if="update.checkError" class="update-error text-error">
 						{{ update.checkFailedAt
 							? t('checkFailedTime', { detail: update.checkError, date: when(update.checkFailedAt) })
 							: t('checkFailed', { detail: update.checkError }) }}
 					</p>
-					<p v-if="checkPressError" class="update-error" role="alert">{{ checkPressError }}</p>
-					<p v-if="linkError" class="update-error" role="alert">{{ linkError }}</p>
+					<p v-if="checkPressError" class="update-error text-error" role="alert">{{ checkPressError }}</p>
+					<p v-if="linkError" class="update-error text-error" role="alert">{{ linkError }}</p>
 				</div>
 			</SettingRow>
 		</template>
@@ -112,6 +106,7 @@ import {
 } from "../../../utils/close-behavior.js";
 import { commandError, type UpdateMode, updateCommands } from "../../../utils/desktop-updates.js";
 import { readExplorerMenuVisible, saveExplorerMenuVisible } from "../../../utils/desktop-explorer-menu.js";
+import AppButton from "../../AppButton.vue";
 import SettingControl from "../SettingControl.vue";
 import SettingRow from "../SettingRow.vue";
 
@@ -260,11 +255,15 @@ function errorMessage(error: unknown): string {
 </script>
 
 <style scoped>
+.desktop-category {
+	color: var(--s-text);
+}
+
 .close-behavior-error,
 .update-error {
 	margin: 4px 0 0;
-	color: var(--nt-danger);
 	font-size: 12px;
+	overflow-wrap: anywhere;
 }
 
 .update-control {
@@ -273,13 +272,12 @@ function errorMessage(error: unknown): string {
 
 .update-status {
 	margin: 4px 0 0;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-size: 12px;
 }
 
 .update-version {
 	font-size: 12px;
-	color: var(--nt-fg);
 }
 
 .update-check {
@@ -296,27 +294,5 @@ function errorMessage(error: unknown): string {
 	align-items: center;
 	gap: 8px;
 	font-size: 12px;
-	color: var(--nt-fg);
-}
-
-.update-button {
-	padding: 4px 10px;
-	font-size: 12px;
-	font-family: inherit;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.update-button:disabled {
-	cursor: default;
-	opacity: 0.6;
-}
-
-.update-button:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
 }
 </style>

@@ -288,9 +288,9 @@ describe("an upload's row", () => {
 		expect(uploadsReportOf([])).toEqual({ inProgress: 0, waiting: 0, failed: 0, percent: null });
 	});
 
-	it("says the quit or the restart the desktop holds for these uploads", () => {
-		expect(quitPendingText("quit")).toBe("Lasterm will quit when these uploads end");
-		expect(quitPendingText("restart")).toBe("Lasterm will restart when these uploads end");
+	it("says the quit or the restart the desktop holds for these transfers", () => {
+		expect(quitPendingText("quit")).toBe("Lasterm will quit when these transfers end");
+		expect(quitPendingText("restart")).toBe("Lasterm will restart when these transfers end");
 		expect(quitPendingText(null)).toBeNull();
 	});
 });
@@ -368,11 +368,13 @@ describe("the interrupted uploads (#837)", () => {
 			"not a date",
 		]);
 		expect(until?.toISOString()).toBe("2026-11-12T09:00:00.000Z");
-		expect(foldedText(4, until)).toBe("4 interrupted uploads · kept until 12 Nov");
-		expect(foldedText(1, null)).toBe("1 interrupted upload");
+		expect(foldedText(4, 0, until)).toBe("4 interrupted uploads · kept until 12 Nov");
+		expect(foldedText(1, 0, null)).toBe("1 interrupted upload");
 		const french = { locale: "fr", formatLocale: "fr-FR" };
-		expect(foldedText(1, null, french)).toBe("1 envoi interrompu");
-		expect(foldedText(4, until, french)).toBe("4 envois interrompus · conservés jusqu’au 12 nov.");
+		expect(foldedText(1, 0, null, french)).toBe("1 envoi interrompu");
+		expect(foldedText(4, 0, until, french)).toBe(
+			"4 envois interrompus · conservés jusqu’au 12 nov.",
+		);
 		expect(keptUntil([null, undefined])).toBeNull();
 	});
 

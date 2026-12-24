@@ -1695,15 +1695,16 @@ impl Engine {
     // ── Orders ──────────────────────────────────────────────────────────────
 
     pub fn order(self: &Arc<Self>, id: &str, order: Order) -> Result<(), String> {
-        self.order_while(id, order, |_| true)
+        self.order_while(id, order, |_, _| true)
     }
 
-    /// `order`, unless `holds` is no longer true of the download when it is taken.
+    /// `order`, unless `holds` is no longer true of the download, and of the days
+    /// set, when it is taken.
     fn order_while(
         self: &Arc<Self>,
         id: &str,
         order: Order,
-        holds: impl Fn(&Live) -> bool,
+        holds: impl Fn(&Live, Option<u32>) -> bool,
     ) -> Result<(), String> {
         let at = self.world.wall();
         let resumes = matches!(order, Order::Resume | Order::Retry { .. });
@@ -1716,9 +1717,10 @@ impl Engine {
             !resumes || self.disk().is_folder(&long_path(&root))
         };
         let mut inner = self.lock();
+        let keep_days = inner.keep_days;
         let live = inner
             .find(id)
-            .filter(|live| holds(live))
+            .filter(|live| holds(live, keep_days))
             .ok_or("UNKNOWN_DOWNLOAD: it is no longer there")?;
         let known = |items: &Option<Vec<u32>>, live: &Live| {
             let count = live.download.items.len();
@@ -2172,16 +2174,18 @@ impl Engine {
     fn discard_expired(self: &Arc<Self>) {
         let now = self.world.now();
         let wall = self.world.wall();
-        let days = self.lock().keep_days.filter(|days| *days > 0);
-        let Some(days) = days else {
-            return;
-        };
-        let is_expired = |live: &Live| {
+        let is_expired = |live: &Live, keep_days: Option<u32>| {
             matches!(live.download.mode, Mode::Paused | Mode::Interrupted(_))
-                && wall.saturating_sub(live.download.last) > u64::from(days) * DAY_MS
+                && keep_days.is_some_and(|days| {
+                    days > 0 && wall.saturating_sub(live.download.last) > u64::from(days) * DAY_MS
+                })
         };
         let expired: Vec<(String, PathBuf)> = {
             let mut inner = self.lock();
+            let keep_days = inner.keep_days;
+            if keep_days.is_none_or(|days| days == 0) {
+                return;
+            }
             if inner
                 .expiry_seen
                 .is_some_and(|seen| now.saturating_sub(seen) < IDLE_TICK)
@@ -2192,7 +2196,7 @@ impl Engine {
             inner
                 .live
                 .iter()
-                .filter(|live| is_expired(live))
+                .filter(|live| is_expired(live, keep_days))
                 .map(|live| {
                     let head = &live.download.head;
                     (head.id.clone(), head.root.clone())
@@ -2202,7 +2206,7 @@ impl Engine {
         for (id, root) in expired {
             if self.disk().is_folder(&long_path(&root)) {
                 // Not recorded, it is tried again at the next look; resumed
-                // meanwhile, it stays.
+                // meanwhile, or kept longer, it stays.
                 let _ = self.order_while(&id, Order::Discard, is_expired);
             }
         }

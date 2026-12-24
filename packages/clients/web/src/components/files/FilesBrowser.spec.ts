@@ -1165,6 +1165,7 @@ describe("Download… (#840)", () => {
 		await nextTick();
 		expect(downloadButton().textContent?.trim()).toBe("Download 2 items…");
 		expect(downloadButton().disabled).toBe(true);
+		expect(reason()).toBe("Downloading folders works in the Lasterm app for now");
 	});
 });
 
@@ -1204,6 +1205,7 @@ describe("the selection (#840)", () => {
 		click("b.txt");
 		await nextTick();
 		expect(selected()).toEqual(["b.txt"]);
+		expect(rowEl("a.txt").getAttribute("aria-selected")).toBe("false");
 		click("d.txt", { ctrlKey: true });
 		await nextTick();
 		expect(selected()).toEqual(["b.txt", "d.txt"]);
@@ -1268,8 +1270,8 @@ describe("the selection (#840)", () => {
 	it("selects several entries, kept by name through a refresh and ended by a folder change", async () => {
 		click("b.txt");
 		click("d.txt", { ctrlKey: true });
-		// A new first row moves every index; one of the two is gone.
-		entries = ["0.txt", "a.txt", "c.txt", "d.txt", "e.txt"].map(file);
+		// One of the two is gone, and the other is a row lower.
+		entries = ["0.txt", "a.txt", "aa.txt", "c.txt", "d.txt", "e.txt"].map(file);
 		root.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')?.click();
 		await settle();
 		expect(selected()).toEqual(["d.txt"]);
@@ -1290,6 +1292,8 @@ describe("the selection (#840)", () => {
 			const text = root.querySelector(".download-card")?.textContent ?? "none";
 			key(root.querySelector(".download-card") as HTMLElement, "Escape");
 			await settle();
+			// The card gone, the keyboard is back on the list.
+			expect(document.activeElement).toBe(currentRow());
 			return text;
 		};
 		key(currentRow(), "a", { ctrlKey: true });

@@ -503,6 +503,47 @@ describe("says what will be missing", () => {
 		expect(button("Close")).toBeDefined();
 	});
 
+	it("takes exactly 100,000 files, and exactly 200,000 entries", async () => {
+		trees["/srv/app/big"] = many(100_000, (index) => ({
+			relPath: `f${index}`,
+			kind: "file",
+			size: 0,
+		}));
+		await open([folder("big")]);
+		expect(startButton().textContent?.trim()).toBe("Download 100,000 files");
+		// The selected folder counts among the entries, and so does the file.
+		trees["/srv/app/big"] = many(199_998, (index) => ({
+			relPath: `l${index}`,
+			kind: "link",
+			size: null,
+		}));
+		await open([folder("big"), file("a.txt")]);
+		expect(startButton().textContent?.trim()).toBe("Download 1 file");
+	});
+
+	it("puts each folder's content under it, whichever is read first", async () => {
+		const reads = new Map<string, (entries: TreeEntry[]) => void>();
+		mocks.readHostTree.mockImplementation(
+			(_host, path) =>
+				new Promise((resolve) =>
+					reads.set(path, (entries) => resolve({ ok: true, value: { entries } })),
+				),
+		);
+		await open([folder("one"), folder("two")]);
+		reads.get("/srv/app/two")?.([{ relPath: "b", kind: "file", size: 1 }]);
+		await settle();
+		reads.get("/srv/app/one")?.([{ relPath: "a", kind: "file", size: 1 }]);
+		await settle();
+		startButton().click();
+		await settle();
+		expect(shell.started[0]?.items.map(({ source, path }) => [source, path])).toEqual([
+			["/srv/app/one", "one"],
+			["/srv/app/one/a", "one/a"],
+			["/srv/app/two", "two"],
+			["/srv/app/two/b", "two/b"],
+		]);
+	});
+
 	it("an empty folder alone can be downloaded", async () => {
 		await open([folder("empty")]);
 		expect(startButton().textContent?.trim()).toBe("Download 1 folder");
@@ -545,6 +586,27 @@ describe("says what will be missing", () => {
 		expect(startButton().textContent?.trim()).toBe("Download 1 file");
 	});
 
+	it("asks again for the folder to offer with Read again, and says when there is none", async () => {
+		const problem = "This folder cannot be used. Choose another one.";
+		trees["/srv/app/one"] = "HOST_NOT_CONNECTED";
+		shell.offerFolder = () => Promise.reject("gone");
+		await open([folder("one")]);
+		trees["/srv/app/one"] = [{ relPath: "a", kind: "file", size: 1 }];
+		button("Read again")?.click();
+		await settle();
+		expect(text()).toContain(problem);
+		// Read again after another loss, once the folder can be offered.
+		useDownloadCardStore().close();
+		trees["/srv/app/one"] = "HOST_NOT_CONNECTED";
+		await open([folder("one")]);
+		trees["/srv/app/one"] = [{ relPath: "a", kind: "file", size: 1 }];
+		shell.offerFolder = async () => ({ id: "D1", path: "C:\\Users\\pi\\Downloads" });
+		button("Read again")?.click();
+		await settle();
+		expect(startButton().disabled).toBe(false);
+		expect(text()).not.toContain(problem);
+	});
+
 	it("says that the host is lost without waiting for the other reading", async () => {
 		const left: AbortSignal[] = [];
 		mocks.readHostTree.mockImplementation((_host, path, signal) => {
@@ -564,6 +626,8 @@ describe("says what will be missing", () => {
 		mocks.readHostTree.mockImplementation(() => new Promise(() => {}));
 		await open([folder("slow")]);
 		expect(document.activeElement).toBe(card());
+		const title = document.getElementById(card()?.getAttribute("aria-labelledby") ?? "none");
+		expect(title?.textContent).toContain("Download slow from raspberrypi");
 		expect(root.querySelector('[role="status"]')?.textContent).toBe("Reading the folders…");
 	});
 

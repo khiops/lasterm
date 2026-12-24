@@ -450,6 +450,8 @@ describe("interrupted downloads", () => {
 		transfers.showTransfers(ON_AD, "other");
 		await settle();
 		expect(inSight.mock.contexts).toEqual([root.querySelector('[data-transfer-id="other"]')]);
+		// The row itself, not a button of it, which a held Enter would press.
+		expect(document.activeElement).toBe(root.querySelector('[data-transfer-id="other"]'));
 		inSight.mockRestore();
 	});
 

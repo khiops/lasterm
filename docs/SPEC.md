@@ -368,12 +368,12 @@ content route's ticketed URL. In the desktop app, files and folders go through t
 - **Anything else** shows a card first (`DownloadCard.vue`). The page reads each folder chosen with the
   tree route, through the shell's `read_host_tree`: unlike the page's other requests, which end
   after 25 s, it may take a day, since the hub answers once the whole folder is read;
-  `cancel_host_tree`, or a new document in the window, ends it. The card then says what the download holds, what is left out (links, what could not be read) and which names
-  Windows refuses, with the ones they take; asks what to do with names already there; and starts.
+  `cancel_host_tree`, or a new document in the window, ends it. The card then says what the download
+  holds, what is left out (links, what could not be read) and which names Windows refuses, with the ones they take; asks what to do with names already there; and starts.
 - **A download outlives its terminal's pane.** Its row stays in Transfers, under the terminal it was
   started from.
-- **"Show in folder"** (`reveal_download`) selects a file downloaded alone, and opens the destination
-  otherwise. The path comes from the engine's record.
+- **"Show in folder"** (`reveal_download`) opens the destination. On Windows, a file downloaded alone
+  is selected there while it is still under its name. The path comes from the engine's record.
 
 **The desktop's download engine (#840, decisions.md DOWNLOADS-DESKTOP).** The shell
 (`src-tauri/src/download_engine.rs`) runs a whole plan of files and folders by itself. The page gives

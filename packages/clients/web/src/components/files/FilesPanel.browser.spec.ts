@@ -608,6 +608,16 @@ describe("the pause buttons' text", () => {
 			expect(seen()).toBeNull();
 		});
 
+		it("stay when the focus leaves with the pointer on them, until Esc", async () => {
+			main().focus();
+			await userEvent.hover(main());
+			main().blur();
+			await settle();
+			expect(seen()).toBe(PAUSE);
+			await userEvent.keyboard("{Escape}");
+			expect(seen()).toBeNull();
+		});
+
 		it("show on focus, and stay when the pointer leaves", async () => {
 			main().focus();
 			await settle();

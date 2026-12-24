@@ -189,6 +189,12 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		}
 	}
 
+	/** "Read again": what was chosen, and the folder to offer when none could be. */
+	function readAgain(): void {
+		void read();
+		if (folder.value === null) void offer();
+	}
+
 	/** "Change…": the system's dialog; leaving it changes nothing. */
 	async function changeFolder(): Promise<void> {
 		const asked = request.value;
@@ -207,8 +213,9 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		const mine = ++counting;
 		count.value = null;
 		existing.value = null;
-		problem.value = null;
 		const into = folder.value;
+		// Without a folder, why there is none stays said.
+		if (into !== null) problem.value = null;
 		const items = plan.value?.items;
 		if (engine === null || into === null || items === undefined || plan.value?.tooMany) return;
 		try {
@@ -290,7 +297,7 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		existing,
 		open,
 		close,
-		readAgain: read,
+		readAgain,
 		changeFolder,
 		answerNames,
 		start,

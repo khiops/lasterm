@@ -290,7 +290,8 @@ export interface TreeNode {
 
 /**
  * Items as a tree, from its roots; conflicts and failures first at each level. A folder of a
- * download can itself fail or wait for an answer: it counts beside the files it holds.
+ * download can itself fail or wait for an answer: it counts beside the files it holds. So does
+ * one without files that was cancelled, which nothing else would show.
  */
 export function buildTree(
 	items: readonly UploadItemView[],
@@ -310,8 +311,12 @@ export function buildTree(
 		const children = orderNodes(entry.children.map(build));
 		const { kind, state } = entry.item;
 		const own = kind === "file" ? countItems([entry.item]) : null;
-		const asks = direction === "download" && (state === "failed" || state === "conflict");
 		const counts = children.map((child) => child.counts);
+		const asks =
+			direction === "download" &&
+			(state === "failed" ||
+				state === "conflict" ||
+				(state === "cancelled" && counts.every((held) => held.files === 0)));
 		if (own === null && asks) counts.push({ files: 0, bytes: 0, acked: 0, states: { [state]: 1 } });
 		return {
 			item: entry.item,
@@ -379,10 +384,13 @@ export function folderText(counts: UploadCounts, display = english): string {
 	].join(", ");
 }
 
-/** A folder whose every file is placed: one line, collapsed. */
+/** A folder whose every file is placed, and with nothing in it to retry: one line, collapsed. */
 export function isFullyPlaced(counts: UploadCounts): boolean {
 	return (
-		counts.files > 0 && count(counts.states, "placed") === counts.files && !needsAttention(counts)
+		counts.files > 0 &&
+		count(counts.states, "placed") === counts.files &&
+		!needsAttention(counts) &&
+		retriable(counts) === 0
 	);
 }
 

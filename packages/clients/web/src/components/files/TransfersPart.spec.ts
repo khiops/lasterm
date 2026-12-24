@@ -327,11 +327,11 @@ describe("downloads", () => {
 		/** What a browser does of a click: its count within a double click. */
 		const click = (detail: number) =>
 			main()?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
-		/** What a browser does of Enter held on a button: a click for each press not prevented. */
-		const enter = (repeat: boolean) => {
+		/** What a browser does of Enter, or Space, held on a button: a click for each press not prevented. */
+		const press = (key: string, repeat: boolean) => {
 			const button = main();
 			const event = new KeyboardEvent("keydown", {
-				key: "Enter",
+				key,
 				repeat,
 				bubbles: true,
 				cancelable: true,
@@ -341,7 +341,8 @@ describe("downloads", () => {
 
 		it.each([
 			["a double click", () => click(1), () => click(2)],
-			["Enter held", () => enter(false), () => enter(true)],
+			["Enter held", () => press("Enter", false), () => press("Enter", true)],
+			["Space held", () => press(" ", false), () => press(" ", true)],
 		])("%s leaves it pausing, the focus on Pause now", async (_, first, second) => {
 			await say(onAd(["under_way", "waiting"]));
 			main()?.focus();
@@ -511,6 +512,25 @@ describe("downloads", () => {
 		expect(textOf(row().querySelector(".node__children .node__row"))).toBe(
 			"lockedfailed: deniedRetry 1 failed",
 		);
+	});
+
+	it("keeps a cancelled empty folder in sight, to be retried, once the files are saved", async () => {
+		await say(
+			onAd(
+				[
+					{ kind: "directory", name: "logs", state: "saved" },
+					{ name: "a.log", parent: 0, state: "saved" },
+					{ kind: "directory", name: "empty", parent: 0, state: "cancelled" },
+				],
+				{ status: "ended" },
+			),
+		);
+		(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+		await settle();
+		(row().querySelector(".node__expand") as HTMLButtonElement).click();
+		await settle();
+		(row().querySelector(".node__children .node__btn") as HTMLButtonElement).click();
+		expect(shell.orders.map(([, order]) => order)).toEqual([{ order: "retry", items: [2] }]);
 	});
 
 	it("shows the rest of a long tree, and of a long list of questions, as it is asked for", async () => {

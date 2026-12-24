@@ -310,10 +310,17 @@ watch(
 		if (downloads.interrupted.some((row) => row.id === rowId)) transfers.showInterrupted();
 		await nextTick();
 		const row =
-			rowId === null ? null : body.value?.querySelector(`[data-transfer-id="${CSS.escape(rowId)}"]`);
+			rowId === null
+				? null
+				: body.value?.querySelector<HTMLElement>(`[data-transfer-id="${CSS.escape(rowId)}"]`);
 		(row ?? body.value?.querySelector(`[data-transfer-channel="${CSS.escape(channelId)}"]`))?.scrollIntoView(
 			{ block: "nearest" },
 		);
+		// The keyboard goes with it, on the row: on its first button, a held Enter would press that.
+		if (row) {
+			row.tabIndex = -1;
+			row.focus({ preventScroll: true });
+		}
 	},
 	{ immediate: true },
 );

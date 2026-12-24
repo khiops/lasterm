@@ -402,17 +402,7 @@ export function registerConfigRoutes(
 			}
 		}
 
-		for (const [key, value] of Object.entries(body)) {
-			if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-				// Nested object (autoSwitch, opacity, scrollbar) — write each sub-key
-				for (const [subKey, subValue] of Object.entries(value as Record<string, unknown>)) {
-					await configResolver.saveGlobalKey(`appearance.${key}`, subKey, subValue);
-				}
-			} else {
-				// Flat key (theme, settingsPlacement)
-				await configResolver.saveGlobalKey("appearance", key, value);
-			}
-		}
+		configResolver.saveAppearance(body);
 
 		announce({ scope: "appearance" });
 		return { ok: true };

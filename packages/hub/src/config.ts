@@ -11,6 +11,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import type TOML from "@iarna/toml";
 import type {
 	AgentConfig,
@@ -62,7 +63,7 @@ import {
 	validateCustomCommand,
 } from "@lasterm/shared";
 import { replaceFileSync } from "@lasterm/shared/dist/replace-file.js";
-import { edit, initSync } from "@rainbowatcher/toml-edit-js";
+import { edit, initSync, parse } from "@rainbowatcher/toml-edit-js";
 import { KeybindingError, loadKeybindings, writeKeybinding } from "./config-keybindings.js";
 import {
 	configFilePath,
@@ -531,7 +532,52 @@ function setTomlKey(toml: string, section: string, key: string, value: unknown):
 	const snakeSection = section.split(".").map(camelToSnake).join(".");
 	const path = `${snakeSection}.${camelToSnake(key)}`;
 	// null = remove key (pass undefined to toml-edit)
-	return keepLineEnds(toml, edit(toml, path, value === null ? undefined : value));
+	const edited =
+		value === null ? edit(toml, path, undefined) : edit(withFirstKey(toml, path), path, value);
+	return keepLineEnds(toml, edited);
+}
+
+/**
+ * The text with a key written in, when its section holds tables and nothing else, as `[appearance]`
+ * once only `[appearance.opacity]` was saved: the editor fails to give such a section its first
+ * key. Any other text comes back as it is.
+ */
+function withFirstKey(toml: string, path: string): string {
+	const names = path.split(".");
+	const key = names.pop() ?? "";
+	const isTable = (value: unknown): value is Record<string, unknown> =>
+		typeof value === "object" &&
+		value !== null &&
+		(!Array.isArray(value) || (value.length > 0 && value.every(isTable)));
+	// The editor's own reader: it refuses a table given twice, which TOML.parse takes.
+	const read = (text: string): unknown => {
+		try {
+			return parse(text);
+		} catch {
+			return undefined;
+		}
+	};
+	const wanted = read(toml);
+	if (wanted === undefined) return toml; // The editor says what is wrong with it.
+	let section: unknown = wanted;
+	for (const name of names) section = isTable(section) ? section[name] : undefined;
+	if (!isTable(section) || key in section) return toml;
+	const values = Object.values(section);
+	if (values.length === 0 || !values.every(isTable)) return toml;
+
+	// Under its header, else under a new one: where the file then reads as before with this key, so
+	// never in a string that looks like a header. A section written with dotted keys or in braces
+	// has no such place, and the editor adds to it by itself.
+	section[key] = 0;
+	const ended = toml.endsWith("\n") ? toml : `${toml}\n`;
+	const lines = ended.split(/(?<=\n)/);
+	const places = lines.flatMap((line, i) =>
+		/^[ \t]*\[/.test(line)
+			? [[...lines.slice(0, i + 1), `${key} = 0\n`, ...lines.slice(i + 1)].join("")]
+			: [],
+	);
+	places.push(`${ended}\n[${names.join(".")}]\n${key} = 0\n`);
+	return places.find((text) => isDeepStrictEqual(read(text), wanted)) ?? toml;
 }
 
 /**
@@ -1122,6 +1168,23 @@ export class ConfigResolver {
 	 */
 	async saveGlobalKey(section: string, key: string, value: unknown): Promise<void> {
 		this.editConfigFile((toml) => setTomlKey(toml, section, key, value));
+	}
+
+	/**
+	 * Write appearance settings to config.toml, all in one write: a stop leaves the file with all
+	 * of them or none. A table (autoSwitch, opacity, scrollbar) changes only the keys given; with
+	 * no key given, the file is left alone.
+	 */
+	saveAppearance(update: Record<string, unknown>): void {
+		const keys = Object.entries(update).flatMap(([key, value]): [string, string, unknown][] =>
+			typeof value === "object" && value !== null && !Array.isArray(value)
+				? Object.entries(value).map(([subKey, sub]) => [`appearance.${key}`, subKey, sub])
+				: [["appearance", key, value]],
+		);
+		if (keys.length === 0) return;
+		this.editConfigFile((toml) =>
+			keys.reduce((text, [section, key, value]) => setTomlKey(text, section, key, value), toml),
+		);
 	}
 
 	/**

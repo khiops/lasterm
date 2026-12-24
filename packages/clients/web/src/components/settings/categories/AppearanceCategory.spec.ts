@@ -10,6 +10,7 @@ import { useConfigStore } from "../../../stores/config.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import type { Scope } from "../../../stores/settings.js";
 import { useThemeStore } from "../../../stores/theme.js";
+import { hubFetch } from "../../../utils/hub-fetch.js";
 import AppearanceCategory from "./AppearanceCategory.vue";
 
 // No hub: the theme picker's requests get nothing.
@@ -291,5 +292,70 @@ describe("Appearance › Theme cards", () => {
 		search.value = "nord";
 		search.dispatchEvent(new Event("input"));
 		await vi.waitFor(() => expect(ground()).toBe("#1e1e2e"));
+	});
+});
+
+describe("Appearance › Follow the system", () => {
+	const PAIR = { darkTheme: "nord", lightTheme: "solarized-light" };
+
+	/** The settings with the switch as given, the system in one mode, and the switch then clicked. */
+	async function clickedSwitch(enabled: boolean, dark: boolean, pair = PAIR) {
+		vi.spyOn(window, "matchMedia").mockReturnValue({
+			matches: dark,
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		} as unknown as MediaQueryList);
+		mount("global");
+		const theme = useThemeStore();
+		theme.availableThemes = Object.values(BUNDLED_THEMES);
+		theme.initialize();
+		// The terminal in front has a theme of its own, which is not the global one.
+		theme.setScopeOverride(BUNDLED_THEMES.dracula!);
+		theme.appearance = {
+			...theme.appearance,
+			theme: "catppuccin-mocha",
+			autoSwitch: { enabled, ...pair },
+		};
+		await nextTick();
+		vi.mocked(hubFetch).mockClear();
+		const row = [...root.querySelectorAll(".setting-row")].find((r) =>
+			r.textContent?.includes("Follow"),
+		);
+		row?.querySelector<HTMLElement>('[role="switch"], input[type="checkbox"]')?.click();
+		await nextTick();
+		const sent = vi
+			.mocked(hubFetch)
+			.mock.calls.filter(([url]) => String(url).endsWith("/api/config/appearance"))
+			.map(([, init]) => [init?.method, JSON.parse(String(init?.body))]);
+		return { theme, sent };
+	}
+
+	// The saved theme is the one chosen before following: left alone, the next start would bring it
+	// back (#1383).
+	it.each([
+		["dark", true, "nord"],
+		["light", false, "solarized-light"],
+	])(
+		"keeps the theme picked for the %s mode, saved with the switch, when switched off",
+		async (_mode, dark, picked) => {
+			const { theme, sent } = await clickedSwitch(true, dark);
+			expect(sent).toEqual([["PUT", { theme: picked, autoSwitch: { enabled: false, ...PAIR } }]]);
+			expect(theme.appearance.theme).toBe(picked);
+			expect(theme.currentTheme?.name).toBe(picked);
+		},
+	);
+
+	it("keeps the theme shown when the one to follow no longer exists, and is switched off", async () => {
+		const pair = { ...PAIR, lightTheme: "deleted" };
+		const { sent } = await clickedSwitch(true, false, pair);
+		expect(sent).toEqual([
+			["PUT", { theme: "catppuccin-mocha", autoSwitch: { enabled: false, ...pair } }],
+		]);
+	});
+
+	it("leaves the saved theme alone when switched on", async () => {
+		const { theme, sent } = await clickedSwitch(false, true);
+		expect(sent).toEqual([["PUT", { autoSwitch: { enabled: true, ...PAIR } }]]);
+		expect(theme.appearance.theme).toBe("catppuccin-mocha");
 	});
 });

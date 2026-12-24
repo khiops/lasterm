@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import TOML from "@iarna/toml";
 import { TRANSFER_PROFILE_KEYS, UI_SECTION_KEYS } from "@lasterm/shared";
 import * as fileReplacement from "@lasterm/shared/dist/replace-file.js";
 import type { FastifyInstance } from "fastify";
@@ -1083,6 +1084,167 @@ describe("config writes — CONFIG_CHANGED to every client", () => {
 			payload: { settingsPlacement: "right" },
 		});
 		expect(await afterRestart()).toEqual(["right", "nord"]);
+	});
+
+	describe("the appearance", () => {
+		const file = (): string => join(tempDir, "config.toml");
+		const BEFORE = `[appearance]
+theme = "nord"
+
+[appearance.auto_switch]
+enabled = true
+dark_theme = "nord"
+light_theme = "solarized-light"
+
+[appearance.opacity]
+terminal = 90
+sidebar = 65
+
+[appearance.scrollbar]
+style = "thin"
+width_thin = 9
+
+[terminal]
+font_size = 15
+`;
+		const save = (payload: Record<string, unknown>) =>
+			miniServer.inject({ method: "PUT", url: "/api/config/appearance", payload });
+		/** What the next start reads. */
+		const restarted = () => {
+			const started = new ConfigResolver(metaDal);
+			started.loadFromFile(tempDir);
+			return started.getCascade().appearance;
+		};
+		/** The writes let through before the hub stops, for the time of `run`. */
+		async function stoppedAfter(allowed: number, run: () => Promise<void>): Promise<number> {
+			const replace = fileReplacement.replaceFileSync;
+			let writes = 0;
+			const stopped = vi
+				.spyOn(fileReplacement, "replaceFileSync")
+				.mockImplementation((from, to) => {
+					if (++writes > allowed) throw new Error("the hub stopped");
+					replace(from, to);
+				});
+			try {
+				await run();
+			} finally {
+				stopped.mockRestore();
+			}
+			return writes;
+		}
+
+		// Switching "follow the system" off saves the theme it had picked: a stop between two writes
+		// would keep one without the other (#1383).
+		it("saves the theme and the auto-switch in one write", async () => {
+			writeFileSync(file(), BEFORE);
+			const writes = await stoppedAfter(1, async () => {
+				const res = await save({
+					theme: "dracula",
+					autoSwitch: { enabled: false, lightTheme: "one-half-light" },
+				});
+				expect(res.statusCode).toBe(200);
+			});
+			expect(writes).toBe(1);
+			expect(announced).toEqual([{ type: "CONFIG_CHANGED", scope: "appearance" }]);
+			const cascade = await miniServer.inject({ method: "GET", url: "/api/config/cascade" });
+			expect(cascade.json().appearance).toEqual(JSON.parse(JSON.stringify(restarted())));
+			expect(readFileSync(file(), "utf8")).toContain("[terminal]\nfont_size = 15\n");
+			expect(restarted()).toMatchObject({
+				theme: "dracula",
+				// A key left out keeps its value.
+				autoSwitch: { enabled: false, darkTheme: "nord", lightTheme: "one-half-light" },
+				opacity: { terminal: 90, sidebar: 65 },
+				scrollbar: { style: "thin", widthThin: 9 },
+			});
+		});
+
+		// A profile that never chose a theme has tables under [appearance], and no key of its own.
+		it.each([
+			["a new one", ""],
+			["with a header", "# mine\n[appearance] # here\n\n[appearance.opacity]\nsidebar = 65\n"],
+			["without a header", "[appearance.opacity]\nsidebar = 65\n\n[terminal]\nfont_size = 15\n"],
+			["with Windows' line ends", "[appearance]\r\n\r\n[appearance.opacity]\r\nsidebar = 65\r\n"],
+			["with a header in quotes", '["appearance"]\n\n["appearance"."opacity"]\nsidebar = 65\n'],
+			["with no end to its last line", "[appearance.opacity]\nsidebar = 65"],
+			[
+				"with dotted keys",
+				"appearance.opacity.sidebar = 65\nappearance.auto_switch.enabled = true\n",
+			],
+			[
+				"with a string that looks like its header",
+				'[terminal.env]\nNOTE = """\n[appearance]\n"""\n\n[appearance]\nopacity = { sidebar = 65 }\n',
+			],
+		])(
+			"switches the auto-switch on, then off with a theme, in a profile that had none: %s",
+			async (_, before) => {
+				if (before !== "") writeFileSync(file(), before);
+				expect((await save({ autoSwitch: { enabled: true } })).statusCode).toBe(200);
+				expect(restarted().autoSwitch.enabled).toBe(true);
+				const off = await save({ theme: "one-half-light", autoSwitch: { enabled: false } });
+				expect(off.statusCode).toBe(200);
+				expect(restarted()).toMatchObject({
+					theme: "one-half-light",
+					autoSwitch: { enabled: false },
+					...(before !== "" && { opacity: { sidebar: 65 } }),
+				});
+				const text = readFileSync(file(), "utf8");
+				for (const line of before.split(/(?<=\n)/))
+					if (!line.includes("enabled")) expect(text).toContain(line);
+				expect(TOML.parse(text).terminal).toEqual(TOML.parse(before).terminal);
+				if (before.includes("\r\n")) expect(text.replaceAll("\r\n", "")).not.toContain("\n");
+			},
+		);
+
+		it("leaves what the file holds as it is, whether a key is removed or added", async () => {
+			const before = "[appearance.opacity]\nsidebar = 65 # mine  \n\n\n";
+			writeFileSync(file(), before);
+			expect((await save({ theme: null })).statusCode).toBe(200);
+			expect(readFileSync(file(), "utf8")).toBe(before);
+			expect((await save({ theme: "nord" })).statusCode).toBe(200);
+			expect(readFileSync(file(), "utf8")).toBe(`${before}\n[appearance]\ntheme = "nord"\n`);
+		});
+
+		it("changes only the keys given of the opacity and the scrollbar", async () => {
+			writeFileSync(file(), BEFORE);
+			const writes = await stoppedAfter(1, async () => {
+				await save({ opacity: { terminal: 80 }, scrollbar: { style: "wide" } });
+			});
+			expect(writes).toBe(1);
+			expect(restarted()).toMatchObject({
+				theme: "nord",
+				autoSwitch: { enabled: true, darkTheme: "nord", lightTheme: "solarized-light" },
+				opacity: { terminal: 80, sidebar: 65 },
+				scrollbar: { style: "wide", widthThin: 9 },
+			});
+		});
+
+		it("keeps the file as it was when the write fails", async () => {
+			writeFileSync(file(), BEFORE);
+			const writes = await stoppedAfter(0, async () => {
+				const res = await save({ theme: "dracula", autoSwitch: { enabled: false } });
+				expect(res.statusCode).toBe(500);
+			});
+			expect(writes).toBe(1);
+			expect(announced).toEqual([]);
+			expect(readFileSync(file(), "utf8")).toBe(BEFORE);
+		});
+
+		it("writes nothing for a request that gives no key", async () => {
+			const writes = await stoppedAfter(0, async () => {
+				expect((await save({ opacity: {} })).statusCode).toBe(200);
+				writeFileSync(file(), BEFORE);
+				expect((await save({ opacity: {} })).statusCode).toBe(200);
+			});
+			expect(writes).toBe(0);
+		});
+
+		// The file changed by hand since the hub read it: the hub reads it again, and says so truly.
+		it("takes a value the file already had", async () => {
+			writeFileSync(file(), BEFORE);
+			expect((await save({ theme: "nord" })).statusCode).toBe(200);
+			const cascade = await miniServer.inject({ method: "GET", url: "/api/config/cascade" });
+			expect(cascade.json().appearance.theme).toBe("nord");
+		});
 	});
 
 	it("announces the global terminal profile", async () => {

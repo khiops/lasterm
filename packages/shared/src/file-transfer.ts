@@ -92,6 +92,8 @@ export interface TransferConfig {
 	maxConcurrent?: number;
 	/** The panel lists dot files. Default: false */
 	showHidden?: boolean;
+	/** Days an unfinished folder download is kept, 0 to 365; 0 for no limit. Default: 7 */
+	keepUnfinishedDownloadsDays?: number;
 }
 
 export const DEFAULT_TRANSFER_CONFIG: Required<TransferConfig> = {
@@ -99,6 +101,7 @@ export const DEFAULT_TRANSFER_CONFIG: Required<TransferConfig> = {
 	openOnDrag: true,
 	maxConcurrent: 2,
 	showHidden: false,
+	keepUnfinishedDownloadsDays: 7,
 };
 
 export const TRANSFER_CONFIG_KEYS = [
@@ -106,6 +109,7 @@ export const TRANSFER_CONFIG_KEYS = [
 	"openOnDrag",
 	"maxConcurrent",
 	"showHidden",
+	"keepUnfinishedDownloadsDays",
 ] as const;
 
 export type TransferConfigKey = (typeof TRANSFER_CONFIG_KEYS)[number];
@@ -120,6 +124,19 @@ export function isTransferMaxConcurrent(value: unknown): value is number {
 	);
 }
 
+/** The most days an unfinished download is kept, when there is a limit. */
+export const KEEP_UNFINISHED_DOWNLOADS_DAYS_LIMIT = 365;
+
+/** How long unfinished downloads are kept: whole days up to the limit, 0 for as long as it takes. */
+export function isKeepUnfinishedDownloadsDays(value: unknown): value is number {
+	return (
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value >= 0 &&
+		value <= KEEP_UNFINISHED_DOWNLOADS_DAYS_LIMIT
+	);
+}
+
 /** The values each `[transfer]` key accepts. Each rule is unit-tested beside this table. */
 export const TRANSFER_CONFIG_VALIDATORS: Readonly<
 	Record<TransferConfigKey, (value: unknown) => boolean>
@@ -128,6 +145,7 @@ export const TRANSFER_CONFIG_VALIDATORS: Readonly<
 	openOnDrag: isBoolean,
 	maxConcurrent: isTransferMaxConcurrent,
 	showHidden: isBoolean,
+	keepUnfinishedDownloadsDays: isKeepUnfinishedDownloadsDays,
 };
 
 // ─── [layout] transfer_panel_width ───────────────────────────────────────────

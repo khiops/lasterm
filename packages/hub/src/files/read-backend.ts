@@ -1,6 +1,6 @@
-import { promises as fs } from "node:fs";
+import { type BigIntStats, promises as fs } from "node:fs";
 import type { Readable } from "node:stream";
-import { FileAccessError, REASONS } from "./host-files.js";
+import { FileAccessError, linkNotFollowed, REASONS } from "./host-files.js";
 import { localFailure } from "./local-files.js";
 
 /**
@@ -60,10 +60,6 @@ export function notAFile(what: string): FileAccessError {
 	return new FileAccessError("NOT_A_FILE", `${what}: ${REASONS.NOT_A_FILE}`);
 }
 
-export function linkNotFollowed(what: string): FileAccessError {
-	return new FileAccessError("LINK_NOT_FOLLOWED", `${what}: ${REASONS.LINK_NOT_FOLLOWED}`);
-}
-
 export function fileChanged(what: string): FileAccessError {
 	return new FileAccessError("FILE_CHANGED", `${what}: ${REASONS.FILE_CHANGED}`);
 }
@@ -77,7 +73,8 @@ export const LOCAL_READ_HIGH_WATER = 64 * 1024;
  * The hub's own file system, as the hub's OS user. A link is what `lstat` says
  * is a symbolic link (on Windows, what libuv reports as one: a symlink or a
  * junction); the opened file must be the one the `lstat` saw, by inode,
- * device, size and modification time.
+ * device, size and modification time. Ids are read whole: Windows' are past
+ * 2^53, where two files' ids round to the same number.
  */
 export class LocalReadBackend implements ReadBackend {
 	constructor(
@@ -94,9 +91,9 @@ export class LocalReadBackend implements ReadBackend {
 	) {}
 
 	async open(path: string): Promise<OpenedFile> {
-		let before: import("node:fs").Stats;
+		let before: BigIntStats;
 		try {
-			before = await fs.lstat(path);
+			before = await fs.lstat(path, { bigint: true });
 		} catch (error) {
 			throw localFailure(error, WHAT);
 		}
@@ -110,13 +107,13 @@ export class LocalReadBackend implements ReadBackend {
 			throw localFailure(error, WHAT);
 		}
 		try {
-			const opened = await handle.stat();
+			const opened = await handle.stat({ bigint: true });
 			if (
 				!opened.isFile() ||
 				opened.ino !== before.ino ||
 				opened.dev !== before.dev ||
 				opened.size !== before.size ||
-				Math.trunc(opened.mtimeMs) !== Math.trunc(before.mtimeMs)
+				mtimeOf(opened) !== mtimeOf(before)
 			) {
 				throw fileChanged(WHAT);
 			}
@@ -135,8 +132,19 @@ export class LocalReadBackend implements ReadBackend {
 	}
 }
 
-function lookOf(stats: import("node:fs").Stats): FileLook {
-	return { size: stats.size, mtime: String(Math.trunc(stats.mtimeMs)), unit: "ms" };
+function lookOf(stats: BigIntStats): FileLook {
+	return { size: Number(stats.size), mtime: mtimeOf(stats), unit: "ms" };
+}
+
+/**
+ * The modification time in whole milliseconds, as `Stats.mtimeMs` truncated
+ * gives it, its rounding included: it is in the ETags clients keep.
+ */
+function mtimeOf({ mtimeNs }: BigIntStats): string {
+	const perSecond = 1_000_000_000n;
+	const nanos = ((mtimeNs % perSecond) + perSecond) % perSecond;
+	const seconds = (mtimeNs - nanos) / perSecond;
+	return String(Math.trunc(Number(seconds) * 1000 + Number(nanos) / 1_000_000));
 }
 
 class LocalOpenedFile implements OpenedFile {
@@ -168,7 +176,7 @@ class LocalOpenedFile implements OpenedFile {
 	async recheck(): Promise<FileLook> {
 		await this.beforeRecheck?.();
 		try {
-			return lookOf(await this.handle.stat());
+			return lookOf(await this.handle.stat({ bigint: true }));
 		} catch (error) {
 			throw localFailure(error, WHAT);
 		}

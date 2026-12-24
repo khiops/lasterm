@@ -9,6 +9,7 @@ import {
 	type FileKind,
 	isHiddenName,
 	type LinkKind,
+	linkNotFollowed,
 	mapLimited,
 	REASONS,
 	rootEntry,
@@ -21,6 +22,14 @@ import {
 	pathStyleOf,
 	WINDOWS_ROOT,
 } from "./host-paths.js";
+import {
+	type FolderBounds,
+	REPLACEMENT_CHARACTER,
+	type TreeBackend,
+	type TreeItem,
+	tooManyItems,
+	unreadable,
+} from "./tree.js";
 
 /** The OS this hub runs on, as a host's `os` names it. */
 export function localHostOs(platform: NodeJS.Platform = process.platform): HostOs {
@@ -78,6 +87,14 @@ function kindOf(stats: Stats | Dirent): FileKind {
 	return "other";
 }
 
+function isGone(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+function isoTimeOf(stats: Stats): string | null {
+	return Number.isFinite(stats.mtimeMs) ? new Date(stats.mtimeMs).toISOString() : null;
+}
+
 function linkKindOf(stats: Stats): LinkKind {
 	if (stats.isDirectory()) return "directory";
 	if (stats.isFile()) return "file";
@@ -89,7 +106,7 @@ function linkKindOf(stats: Stats): LinkKind {
  * the OS user the local agent runs terminals as, so it reads what they can.
  * No SSH, no agent.
  */
-export class LocalFileBackend implements FileBackend {
+export class LocalFileBackend implements FileBackend, TreeBackend {
 	private readonly style: PathStyle;
 
 	constructor(os: HostOs = localHostOs()) {
@@ -115,6 +132,44 @@ export class LocalFileBackend implements FileBackend {
 		);
 		// An entry that went between the listing and its stat is no longer there.
 		return entries.filter((entry): entry is FileEntry => entry !== null);
+	}
+
+	/** What a folder holds, for a download of it (#840): one `lstat` per entry, no link followed. */
+	async treeFolder(
+		dir: string,
+		{ signal, most }: FolderBounds,
+	): Promise<readonly TreeItem[] | "gone"> {
+		const what = "The folder could not be listed";
+		let names: string[];
+		try {
+			const folder = await fs.lstat(dir);
+			if (folder.isSymbolicLink()) throw linkNotFollowed(what);
+			signal.throwIfAborted();
+			names = await fs.readdir(dir);
+		} catch (error) {
+			if (error instanceof FileAccessError || signal.aborted) throw error;
+			if (isGone(error)) return "gone";
+			throw localFailure(error, what);
+		}
+		if (names.length > most) throw tooManyItems();
+		const items = await mapLimited(names, STAT_CONCURRENCY, async (name) => {
+			signal.throwIfAborted();
+			try {
+				const stats = await fs.lstat(joinHostPath(dir, name, this.style));
+				const kind = kindOf(stats);
+				return {
+					name,
+					kind: kind === "symlink" ? ("link" as const) : kind,
+					size: kind === "directory" ? null : stats.size,
+					mtime: isoTimeOf(stats),
+				};
+			} catch (error) {
+				// A name that is no text is not found under what it reads as.
+				if (isGone(error) && !name.includes(REPLACEMENT_CHARACTER)) return null;
+				return unreadable(name, localFailure(error, what).code);
+			}
+		});
+		return items.filter((item) => item !== null);
 	}
 
 	async stat(path: string): Promise<FileEntry> {
@@ -166,7 +221,7 @@ export class LocalFileBackend implements FileBackend {
 			name,
 			kind,
 			size: kind === "directory" ? null : stats.size,
-			mtime: Number.isFinite(stats.mtimeMs) ? new Date(stats.mtimeMs).toISOString() : null,
+			mtime: isoTimeOf(stats),
 			// Node makes up a Windows mode from the read-only attribute alone: a folder without x.
 			mode: this.style === "windows" ? null : stats.mode,
 			// Node reads no owner name, nor Windows attributes: the agent does (#1201).

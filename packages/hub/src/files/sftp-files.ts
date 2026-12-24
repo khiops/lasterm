@@ -14,6 +14,7 @@ import {
 	isHiddenName,
 	type LinkKind,
 	linkKindOfMode,
+	linkNotFollowed,
 	mapLimited,
 	REASONS,
 	rootEntry,
@@ -26,6 +27,15 @@ import {
 	parentOf,
 	WINDOWS_ROOT,
 } from "./host-paths.js";
+import {
+	type FolderBounds,
+	REPLACEMENT_CHARACTER,
+	type TreeBackend,
+	type TreeItem,
+	tooManyItems,
+	treeItemOf,
+	unreadable,
+} from "./tree.js";
 
 /** How long a host's SFTP session stays open with nothing asked of it (#832). */
 export const SFTP_IDLE_MS = 60_000;
@@ -34,6 +44,7 @@ export const SFTP_IDLE_MS = 60_000;
 const LINK_CONCURRENCY = 32;
 
 /** SFTP version 3 status codes (draft-ietf-secsh-filexfer-02). */
+const END_OF_FOLDER = 1;
 const NO_SUCH_FILE = 2;
 const PERMISSION_DENIED = 3;
 
@@ -170,7 +181,7 @@ export function sftpPathOf(path: string, style: PathStyle): string {
  * "exists" or "not a folder", and Win32-OpenSSH answers most failures with the
  * generic one, so a failure is explained by a `stat` of the path.
  */
-export class SftpFileBackend implements FileBackend {
+export class SftpFileBackend implements FileBackend, TreeBackend {
 	constructor(
 		private readonly shared: SharedSftp,
 		private readonly style: PathStyle,
@@ -223,6 +234,74 @@ export class SftpFileBackend implements FileBackend {
 				),
 			);
 		}, "The folder could not be listed");
+	}
+
+	/** What a folder holds, for a download of it (#840): nothing asked of its links. */
+	treeFolder(dir: string, { signal, most }: FolderBounds): Promise<readonly TreeItem[] | "gone"> {
+		const what = "The folder could not be listed";
+		return this.run(async (session) => {
+			const folder = await this.lstatOrNull(session, dir);
+			if (folder === null) return "gone";
+			if (!hasType(folder.mode)) {
+				// It may be a link: another way to the host may tell.
+				throw new FileAccessError(
+					"FILE_ACCESS_FAILED",
+					`${what}: the SFTP server did not say it is a folder`,
+				);
+			}
+			if (folder.isSymbolicLink()) throw linkNotFollowed(what);
+			if (!folder.isDirectory()) {
+				throw new FileAccessError("NOT_A_DIRECTORY", `${what}: ${REASONS.NOT_A_DIRECTORY}`);
+			}
+			signal.throwIfAborted();
+			let entries: FileEntryWithStats[];
+			try {
+				entries = await this.readFolder(session, dir, { signal, most });
+			} catch (error) {
+				if (error instanceof FileAccessError || signal.aborted) throw error;
+				// Win32-OpenSSH gives most failures its generic code: whether it went is asked.
+				if (statusOf(error) !== undefined && (await this.lstatOrNull(session, dir)) === null) {
+					return "gone";
+				}
+				throw this.failure(error, what);
+			}
+			const items = await mapLimited(entries, LINK_CONCURRENCY, (entry) => {
+				signal.throwIfAborted();
+				return this.treeItem(session, dir, entry);
+			});
+			return items.filter((item) => item !== null);
+		}, what);
+	}
+
+	/** The entries of `dir`, one answer of the server after another, within `bounds`. */
+	private async readFolder(
+		session: SftpSession,
+		dir: string,
+		{ signal, most }: FolderBounds,
+	): Promise<FileEntryWithStats[]> {
+		const { channel } = session;
+		const handle = await sftpRequest<Buffer>(session, (done) => {
+			channel.opendir(this.wire(dir), done);
+		});
+		const entries: FileEntryWithStats[] = [];
+		try {
+			for (;;) {
+				signal.throwIfAborted();
+				const read = await sftpRequest<FileEntryWithStats[]>(session, (done) => {
+					channel.readdir(handle, done);
+				});
+				for (const entry of read) entries.push(entry);
+				if (entries.length > most) throw tooManyItems();
+			}
+		} catch (error) {
+			if (statusOf(error) !== END_OF_FOLDER) throw error;
+			return entries;
+		} finally {
+			// Nothing waits for it, and a channel that closed took the handle with it.
+			void sftpRequest<void>(session, (done) => {
+				channel.close(handle, (error) => done(error, undefined));
+			}).catch(() => {});
+		}
 	}
 
 	stat(path: string): Promise<FileEntry> {
@@ -371,6 +450,48 @@ export class SftpFileBackend implements FileBackend {
 		}
 	}
 
+	/**
+	 * An entry of `treeFolder`; null for one that is no longer there. One listed
+	 * without its type is asked for by itself, and is unreadable without one still.
+	 */
+	private async treeItem(
+		session: SftpSession,
+		dir: string,
+		{ filename, attrs }: FileEntryWithStats,
+	): Promise<TreeItem | null> {
+		let known: Stats | FileEntryWithStats["attrs"] = attrs;
+		if (!hasType(known.mode)) {
+			try {
+				known = await sftpRequest<Stats>(session, (done) => {
+					session.channel.lstat(this.wire(joinHostPath(dir, filename, this.style)), done);
+				});
+			} catch (error) {
+				if (statusOf(error) === undefined) throw error;
+				if (isMissing(error) && !filename.includes(REPLACEMENT_CHARACTER)) return null;
+				return unreadable(
+					filename,
+					statusOf(error) === PERMISSION_DENIED ? "PERMISSION_DENIED" : "FILE_ACCESS_FAILED",
+				);
+			}
+			if (!hasType(known.mode)) return unreadable(filename, "FILE_ACCESS_FAILED");
+		}
+		return treeItemOf(entryFromMode(filename, known.mode, known.size ?? null, known.mtime));
+	}
+
+	/** Whether the server still answers over this session: any reply, a refusal included. */
+	async answers(): Promise<boolean> {
+		try {
+			await this.shared.use((session) =>
+				sftpRequest<string>(session, (done) => {
+					session.channel.realpath(".", done);
+				}),
+			);
+			return true;
+		} catch (error) {
+			return statusOf(error) !== undefined;
+		}
+	}
+
 	private async entry(
 		session: SftpSession,
 		path: string,
@@ -392,6 +513,11 @@ export class SftpFileBackend implements FileBackend {
 		]);
 		return { ...entry, ...(target !== undefined ? { linkTarget: target } : {}), linkKind };
 	}
+}
+
+/** Whether a mode says what an entry is: a server may leave it out, or give the permissions alone. */
+function hasType(mode: number | undefined): boolean {
+	return mode !== undefined && (mode & 0o170000) !== 0;
 }
 
 /** What Win32-OpenSSH lists at its root: a drive per entry, named `C:` (#832). */

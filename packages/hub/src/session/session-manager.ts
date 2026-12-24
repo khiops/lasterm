@@ -92,6 +92,7 @@ import {
 } from "./channel-lifecycle-manager.js";
 import { inventoryFacts } from "./daemon-inventory.js";
 import { requestDaemonStop } from "./daemon-stop.js";
+import { DownloadHolds } from "./download-holds.js";
 import {
 	type HostConnectionFacts,
 	terminalsEndedByDisconnect,
@@ -444,8 +445,11 @@ export class SessionManager {
 	private readonly agentMgr: AgentConnectionManager;
 	/** The uploads to each host (#833): they hold its connection as its terminals do. */
 	private transfers: HostTransfers | null = null;
-	/** Download responses being sent, per host (#840). */
-	private readonly downloadsOpen = new Map<string, number>();
+	/** The downloads that read from each host (#840). */
+	private readonly downloads = new DownloadHolds((hostId) => {
+		// An upload still running says when it ends.
+		if (this.transfersOn(hostId) === 0) this.transfersEnded(hostId);
+	});
 	/** Replaces an agent older than this hub once it holds nothing of it (#805). */
 	private readonly retirement: AgentRetirement;
 	/**
@@ -670,6 +674,7 @@ export class SessionManager {
 			release: (hostId, agent) => this.releaseAgent(hostId, agent),
 			startLocalAgent: (hostId, sessionId) => this.startLocalAgentAgain(hostId, sessionId),
 			transfersOn: (hostId) => this.transfersOn(hostId),
+			downloadHolds: (hostId) => this.downloads.holds(hostId),
 			reconnectIfDropped: (hostId) => this.reconnectAfterUnconfirmedStop(hostId),
 		});
 		this.lifecycle.onAgentMayBeIdle = (hostId) => {
@@ -932,6 +937,7 @@ export class SessionManager {
 
 	async shutdown(): Promise<void> {
 		this.lifecycle.stopInventoryEndRetries();
+		this.downloads.shutdown();
 		// Abort all in-flight acquisitions before awaiting agent close so no
 		// connect/start continuation can outlive a slow agent teardown.
 		Acq.shutdownAll(this.ctx);
@@ -3287,7 +3293,7 @@ export class SessionManager {
 		return { connected: false, reason: notResumedReason(failure) };
 	}
 
-	/** A host's last running upload ended: an outdated agent that waited for it may go now (#805). */
+	/** A host's last running upload ended, or its last download's hold: an outdated agent that waited for it may go now (#805). */
 	transfersEnded(hostId: string): void {
 		void this.retirement.retireIfIdle(hostId);
 	}
@@ -4603,31 +4609,31 @@ export class SessionManager {
 
 	/**
 	 * How many transfers hold this host: uploads running or queued (#833), and
-	 * download responses being sent (#840).
+	 * downloads with a response being sent (#840).
 	 */
 	private transfersOn(hostId: string): number {
 		return (this.transfers?.activeOn(hostId) ?? 0) + this.downloadsOn(hostId);
 	}
 
-	/** How many download responses from this host are being sent (#840). */
+	/** How many downloads have a response from this host being sent (#840). */
 	private downloadsOn(hostId: string): number {
-		return this.downloadsOpen.get(hostId) ?? 0;
+		return this.downloads.count(hostId);
 	}
 
-	/** Count a download response from a host until the returned function is called (#840). */
-	downloadOpened(hostId: string): () => void {
-		this.downloadsOpen.set(hostId, this.downloadsOn(hostId) + 1);
-		let released = false;
-		return () => {
-			if (released) return;
-			released = true;
-			const left = this.downloadsOn(hostId) - 1;
-			if (left > 0) this.downloadsOpen.set(hostId, left);
-			else {
-				this.downloadsOpen.delete(hostId);
-				if (this.transfersOn(hostId) === 0) this.transfersEnded(hostId);
-			}
-		};
+	/**
+	 * Count a download response from a host until the returned function is
+	 * called; those of the same `download` count once (#840).
+	 */
+	downloadOpened(hostId: string, download?: string): () => void {
+		return this.downloads.opened(hostId, download);
+	}
+
+	/**
+	 * Keep the hub from letting go of a host by itself until the returned
+	 * function is called: a download response from it is being opened (#840).
+	 */
+	downloadOpening(hostId: string): () => void {
+		return this.downloads.opening(hostId);
 	}
 
 	/** "1 upload", "2 downloads", "1 upload and 2 downloads": what would stop on this host. */

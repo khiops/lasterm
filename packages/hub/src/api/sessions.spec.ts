@@ -2564,6 +2564,23 @@ describe("POST stop-keeping", () => {
 				transfers: 1,
 				downloads: 1,
 			});
+			const other = sm.downloadOpened(hostId, "token folder");
+			const again = sm.downloadOpened(hostId, "token folder");
+			try {
+				const disconnect = await server.inject({
+					method: "DELETE",
+					url: `/api/sessions/${f.ctx.sessions.get(hostId)?.id}`,
+				});
+				expect(disconnect.json().error).toEqual({
+					code: "TRANSFERS_WOULD_STOP",
+					message: "2 downloads on this host would stop. Send force=true to stop them.",
+					transfers: 2,
+					downloads: 2,
+				});
+			} finally {
+				other();
+				again();
+			}
 		} finally {
 			release();
 		}

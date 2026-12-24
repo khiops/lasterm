@@ -158,6 +158,35 @@ describe("file transfer's keys round-trip", () => {
 		expect(fresh.layout.transferPanelWidth).toBe(420);
 	});
 
+	it("keep unfinished downloads", async () => {
+		const save = (days: unknown) =>
+			server.inject({
+				method: "PUT",
+				url: "/api/config/ui",
+				payload: { transfer: { keepUnfinishedDownloadsDays: days } },
+			});
+		const served = async () =>
+			(await server.inject({ method: "GET", url: "/api/config/ui" })).json<UiConfig>().transfer
+				.keepUnfinishedDownloadsDays;
+		expect(await served()).toBe(7);
+
+		for (const days of [0, 7, 365]) {
+			expect((await save(days)).statusCode, String(days)).toBe(200);
+			expect(await served(), String(days)).toBe(days);
+			expect(configToml()).toMatch(
+				new RegExp(`\\[transfer\\][^[]*keep_unfinished_downloads_days = ${days}\\b`),
+			);
+			expect(loadUiConfig(configDir).transfer.keepUnfinishedDownloadsDays).toBe(days);
+		}
+
+		expect((await save(30)).statusCode).toBe(200);
+		for (const days of [366, -1, 1.5, "7"]) {
+			expect((await save(days)).statusCode, JSON.stringify(days)).toBe(400);
+			expect(await served(), JSON.stringify(days)).toBe(30);
+			expect(configToml()).toMatch(/keep_unfinished_downloads_days = 30\b/);
+		}
+	});
+
 	it("without the [experimental] switch of an older config.toml, neither served nor taken back", async () => {
 		const old = "[experimental]\nfile_transfer = false\n";
 		writeFileSync(join(configDir, "config.toml"), old);

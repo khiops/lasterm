@@ -6,12 +6,11 @@ import {
 	type SftpSession,
 	sftpRequest,
 } from "../session/ssh-file-transport.js";
-import { FileAccessError, REASONS } from "./host-files.js";
+import { FileAccessError, linkNotFollowed, REASONS } from "./host-files.js";
 import type { PathStyle } from "./host-paths.js";
 import {
 	type FileLook,
 	fileChanged,
-	linkNotFollowed,
 	notAFile,
 	type OpenedFile,
 	type ReadBackend,

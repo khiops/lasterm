@@ -12,12 +12,11 @@ import {
 	WINDOWS_REPLY_MARKER,
 } from "../session/ssh-file-transport.js";
 import { posixScript, windowsScript } from "./exec-files.js";
-import { FileAccessError, REASONS } from "./host-files.js";
+import { FileAccessError, linkNotFollowed, REASONS } from "./host-files.js";
 import type { PathStyle } from "./host-paths.js";
 import {
 	type FileLook,
 	fileChanged,
-	linkNotFollowed,
 	notAFile,
 	type OpenedFile,
 	type ReadBackend,

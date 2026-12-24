@@ -1,6 +1,7 @@
 import type { HostOs } from "@lasterm/shared";
 import type { Client as SshClient } from "ssh2";
 import { readRemoteSystem, type SftpSupport } from "../session/agent-deployer.js";
+import { PowerShellLoop } from "../session/powershell-loop.js";
 import {
 	AGENT_FILES_BUDGET_MS,
 	AgentBudget,
@@ -25,13 +26,20 @@ import {
 	isDefinitive,
 	REASONS,
 } from "./host-files.js";
-import { normaliseHostPath, type PathStyle, parentOf, pathStyleOf } from "./host-paths.js";
+import {
+	normaliseHostPath,
+	type PathStyle,
+	parentOf,
+	pathStyleOf,
+	WINDOWS_ROOT,
+} from "./host-paths.js";
 import { LocalFileBackend, localHostOs } from "./local-files.js";
 import { LocalUploadBackend } from "./local-upload.js";
 import { LocalReadBackend, type OpenedFile, type ReadBackend } from "./read-backend.js";
 import { SFTP_IDLE_MS, SftpFileBackend, SharedSftp } from "./sftp-files.js";
 import { SftpReadBackend } from "./sftp-read.js";
 import { SftpUploadBackend } from "./sftp-upload.js";
+import { type TreeEntry, type TreeLimits, type TreeReader, walkTree } from "./tree.js";
 import type { UploadBackend } from "./upload-backend.js";
 
 /** What the service reads of a host's SSH connection: an `SshAgent`, connected. */
@@ -66,7 +74,15 @@ export interface HostFilesDeps {
 	 */
 	startFolder?(channelId: string): StartFolderSettings;
 	/** The local host's files; the hub's own file system unless a spec says otherwise. */
-	local?: { backend: FileBackend; os: HostOs; upload?: UploadBackend; read?: ReadBackend };
+	local?: {
+		backend: FileBackend;
+		os: HostOs;
+		upload?: UploadBackend;
+		read?: ReadBackend;
+		tree?: TreeReader;
+	};
+	/** What one tree may hold, `TREE_LIMITS` by default. */
+	treeLimits?: TreeLimits;
 	/** How long a host's SFTP session stays open unused; `SFTP_IDLE_MS` by default. */
 	sftpIdleMs?: number;
 	/** Told the bytes each download read over SSH commands received, for tests (#840). */
@@ -85,6 +101,17 @@ export interface StartFolderSettings {
 	readonly fallbackDir: string;
 	/** The variables the terminal's SPAWN would carry, read before the host's own environment. */
 	readonly env: Readonly<Record<string, string>>;
+}
+
+/** How long an SFTP server has to say it still answers, before the host is asked over SSH commands. */
+const SFTP_ANSWER_MS = 10_000;
+
+/** What `answer` says, or false once `ms` went by without it. */
+function within(ms: number, answer: Promise<boolean>): Promise<boolean> {
+	return new Promise((resolve, reject) => {
+		const late = setTimeout(() => resolve(false), ms);
+		answer.then(resolve, reject).finally(() => clearTimeout(late));
+	});
 }
 
 /** The errors that say the fallback folder cannot be opened, rather than that the host cannot be reached. */
@@ -224,6 +251,49 @@ class RemoteFiles implements FileBackend {
 		return this.either<OpenedFile>((backend) => (backend === this.sftp ? sftp : exec).open(path));
 	}
 
+	/**
+	 * The folders of this host for one walk (#840). On Windows, those read over
+	 * SSH commands are read by one PowerShell, let go of with the walk. One
+	 * command at a time: each takes a session of the connection, whose number the
+	 * host bounds (`MaxSessions`).
+	 */
+	treeReader(): TreeReader {
+		const loop = this.style === "windows" ? new PowerShellLoop(this.client) : null;
+		const exec =
+			loop === null ? this.exec : this.exec.through((script, ms) => loop.run(script, ms));
+		let last: Promise<unknown> = Promise.resolve();
+		const inTurn = <T>(command: () => Promise<T>): Promise<T> => {
+			const turn = last.then(command);
+			last = turn.catch(() => {});
+			return turn;
+		};
+		return {
+			treeFolder: (dir, bounds) =>
+				this.either((backend) => {
+					if (backend === this.sftp) return this.sftp.treeFolder(dir, bounds);
+					return inTurn(async () => {
+						bounds.signal.throwIfAborted();
+						return exec.treeFolder(dir);
+					});
+				}),
+			answers: async (signal) => {
+				if (this.shared.lost) return false;
+				signal.throwIfAborted();
+				if (
+					this.support()?.offered !== false &&
+					(await within(SFTP_ANSWER_MS, this.sftp.answers()))
+				) {
+					return true;
+				}
+				return inTurn(async () => {
+					signal.throwIfAborted();
+					return exec.answers();
+				});
+			},
+			close: () => loop?.release(),
+		};
+	}
+
 	private async either<T>(request: (backend: FileBackend) => Promise<T>): Promise<T> {
 		const support = this.support();
 		let sftpSaid: string;
@@ -266,6 +336,7 @@ export class HostFilesService {
 		os: HostOs;
 		upload: UploadBackend;
 		read: ReadBackend;
+		tree: TreeReader;
 	};
 	private readonly sftpIdleMs: number;
 	private readonly remotes = new WeakMap<SshClient, RemoteFiles>();
@@ -277,6 +348,7 @@ export class HostFilesService {
 			...local,
 			upload: local.upload ?? new LocalUploadBackend(local.os),
 			read: local.read ?? new LocalReadBackend(),
+			tree: local.tree ?? localTreeReader(),
 		};
 		this.sftpIdleMs = deps.sftpIdleMs ?? SFTP_IDLE_MS;
 	}
@@ -356,6 +428,29 @@ export class HostFilesService {
 				? await this.local.read.open(resolved.path)
 				: await (await this.remote(resolved.hostId)).openForRead(resolved.path);
 		return { hostId: resolved.hostId, path: resolved.path, style: resolved.style, file };
+	}
+
+	/**
+	 * Everything the folder `path` of a host holds (#840), read the way
+	 * `openForRead` reads its files and never through the agent, until `signal`
+	 * is aborted.
+	 */
+	async tree(
+		hostId: string,
+		path: string,
+		signal: AbortSignal,
+	): Promise<{ path: string; entries: readonly TreeEntry[] }> {
+		const target = await this.downloadTarget({ hostId }, path);
+		if (target.style === "windows" && target.path === WINDOWS_ROOT) {
+			throw new FileAccessError("UNSUPPORTED_PATH", "The list of drives is not a folder");
+		}
+		const reader =
+			target.hostType === "local" ? this.local.tree : (await this.remote(hostId)).treeReader();
+		try {
+			return await walkTree(reader, target.path, target.style, signal, this.deps.treeLimits);
+		} finally {
+			reader.close();
+		}
 	}
 
 	/** The host a download target names; `ChannelNotFound` or `HostNotFound` otherwise. */
@@ -519,6 +614,16 @@ export class HostFilesService {
 		}
 		return detected;
 	}
+}
+
+/** The hub's own folders. */
+function localTreeReader(): TreeReader {
+	const backend = new LocalFileBackend();
+	return {
+		treeFolder: (dir, bounds) => backend.treeFolder(dir, bounds),
+		answers: async () => true,
+		close: () => {},
+	};
 }
 
 function normalised(path: string, style: PathStyle): string {

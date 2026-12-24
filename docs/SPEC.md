@@ -267,7 +267,11 @@ Local daemon, single process, binds to 127.0.0.1.
 - Never delivers whole a file seen to change while it is read: a second look before the last 64 KiB
 - A browser's ordinary download reaches the route through a one-use, 60 s ticket made through the
   bearer; the desktop writes the bytes itself (Downloads to the desktop, below)
-- An open download response holds its host's connection, as an upload does
+- Lists everything a folder holds (`files/tree.ts`), for a client that downloads it file by file: read
+  as the files are, never through the agent; what cannot be read is said, never left out
+- A download with an open response holds its host's connection, as an upload does; its responses
+  count once (`X-Lasterm-Download`), and the hub does not let go of the host by itself until 20 s
+  after the last (`session/download-holds.ts`)
 
 **Uploads** (`packages/hub/src/transfers/`, the backends' writing side in `files/*-upload.ts`, #833):
 - Sends files to the host a terminal runs on: started, answered, retried and cancelled over the
@@ -1542,7 +1546,8 @@ A terminal's profile refuses the two host keys (`HOST_ONLY_PROFILE_KEYS`). Every
 where it is written, by `TERMINAL_PROFILE_VALIDATORS` (`@lasterm/shared`: the tables of
 `file-transfer.ts` and `paste_warning`'s), and one in `config.toml` that a route would refuse is not
 read. The window's settings of the files panel are global, in `[transfer]`
-(`panel_side`, `open_on_drag`, `max_concurrent` 1–3, `show_hidden`), and its width in
+(`panel_side`, `open_on_drag`, `max_concurrent` 1–3, `show_hidden`), with how long unfinished folder
+downloads will be kept once they come (`keep_unfinished_downloads_days` 0–365), and its width in
 `[layout] transfer_panel_width` (240–4096 px); CONFIG_REFERENCE.md has them all.
 
 A key set for a host or globally holds on a given terminal only once the overrides nearer to it

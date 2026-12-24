@@ -145,7 +145,7 @@ describe("the pane's entry points", () => {
 	async function menu(pane: HTMLElement): Promise<HTMLButtonElement[]> {
 		pane.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 		await nextTick();
-		return [...root.querySelectorAll<HTMLButtonElement>(".context-menu button")];
+		return [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")];
 	}
 
 	const files = (items: HTMLButtonElement[]): HTMLButtonElement | undefined =>

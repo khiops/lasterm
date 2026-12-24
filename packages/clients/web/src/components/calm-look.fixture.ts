@@ -3,8 +3,9 @@
  * checked in: the bundled ones, and three a user could write that no fixed mix of colours survives.
  */
 import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
-import { cdp, page } from "vitest/browser";
-import { contrastRatio } from "../stores/theme.js";
+import { expect } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
+import { contrastRatio, TEXT_CONTRAST_AA } from "../stores/theme.js";
 
 export type Rgb = [number, number, number];
 
@@ -184,6 +185,16 @@ export function themeColour(name: string, within: Element = document.body): Rgb 
 	return [r, g, b];
 }
 
+/** One of the washes or grounds of the surface `within` is on, as a background the browser computes. */
+export function washOf(name: string, within: Element): string {
+	const probe = document.createElement("i");
+	probe.style.background = `var(${name})`;
+	within.append(probe);
+	const colour = getComputedStyle(probe).backgroundColor;
+	probe.remove();
+	return colour;
+}
+
 /** The contrast of a text on what it is drawn on, with every opacity over it. */
 export function textContrast(el: Element, pseudo?: string): number {
 	const [r, g, b, alpha] = textColour(el, pseudo);
@@ -203,6 +214,30 @@ export function textsIn(el: Element): Element[] {
 			at.getClientRects().length > 0 &&
 			!at.classList.contains("visually-hidden"),
 	);
+}
+
+/** What is typed or chosen in each field within `el`, and what an empty one shows, read as a text is. */
+export function fieldContrasts(el: Element): Array<[what: string, contrast: number]> {
+	return [
+		...el.querySelectorAll<HTMLInputElement>('.app-field:is(input:not([type="color"]), select)'),
+	].map((field) =>
+		field.value === "" && field.matches("input")
+			? [`placeholder ${field.placeholder}`, textContrast(field, "::placeholder")]
+			: [`typed ${field.value}`, textContrast(field)],
+	);
+}
+
+/** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
+export function inView(el: Element, what: string): void {
+	const box = el.getBoundingClientRect();
+	expect(box.width * box.height, `${what} is drawn`).toBeGreaterThan(0);
+	expect(box.left, `${what}, left`).toBeGreaterThanOrEqual(0);
+	expect(box.top, `${what}, top`).toBeGreaterThanOrEqual(0);
+	expect(box.right, `${what}, right`).toBeLessThanOrEqual(window.innerWidth);
+	expect(box.bottom, `${what}, bottom`).toBeLessThanOrEqual(window.innerHeight);
+	const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+	expect(el.contains(middle), `${what} is not covered`).toBe(true);
+	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
 }
 
 async function mouse(
@@ -278,4 +313,48 @@ export function withoutTransitions(): HTMLStyleElement {
 		"*, *::before, *::after { transition: none !important; animation: none !important; }";
 	document.head.appendChild(style);
 	return style;
+}
+
+/** WCAG's 3:1, which a disabled entry has here. */
+const DISABLED_CONTRAST = 3;
+
+/** Every text of a menu's own entries reads in each state, with and without the keyboard. */
+export async function everyEntryReads(of: HTMLElement): Promise<void> {
+	const entries = [...of.querySelectorAll<HTMLElement>(".app-menu-item")];
+	expect(entries.length).toBeGreaterThan(1);
+	for (const entry of entries) {
+		const off = entry.matches(":disabled");
+		const other = entries.find((el) => el !== entry && !el.matches(":disabled")) as HTMLElement;
+		const written = textsIn(entry);
+		expect(written.length).toBeGreaterThan(0);
+		const wash = (name: string) => {
+			const probe = document.createElement("i");
+			probe.style.background = name;
+			of.appendChild(probe);
+			const ground = drawnGround(probe);
+			probe.remove();
+			return ground;
+		};
+		for (const keyboard of off ? [false] : [false, true]) {
+			// A key, for the focus to be the keyboard's.
+			await userEvent.keyboard("{Home}");
+			(keyboard ? entry : other).focus();
+			expect(entry.matches(":focus-visible")).toBe(keyboard);
+			await inEachState(entry, (state) => {
+				// One wash at a time: two states at once are the pressed one.
+				const [rest, hovered] = keyboard
+					? ["var(--s-selected)", "var(--s-pressed)"]
+					: ["none", "var(--s-hover)"];
+				const drawn = { "at rest": rest, hovered, pressed: "var(--s-pressed)" }[state];
+				if (!off) expect(drawnGround(entry), state).toEqual(wash(drawn));
+				expect(textsIn(entry), state).toEqual(written);
+				for (const text of written) {
+					const what = `${text.textContent?.trim()} ${state}, keyboard ${keyboard}`;
+					expect(textContrast(text), what).toBeGreaterThanOrEqual(
+						off ? DISABLED_CONTRAST : TEXT_CONTRAST_AA,
+					);
+				}
+			});
+		}
+	}
 }

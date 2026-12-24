@@ -4,11 +4,11 @@
 	<aside
 		:id="FILES_PANEL_ID"
 		ref="panelEl"
-		class="files-panel"
+		class="files-panel surface-card"
 		:class="[
 			`files-panel--${form}`,
 			`files-panel--${side}`,
-			{ 'app-card': form !== 'sheet' },
+			{ 'app-card': form !== 'sheet' || maximized },
 			{ 'files-panel--follows': filesPanel.followsWriter, 'files-panel--maximized': maximized },
 		]"
 		:style="panelStyle"
@@ -27,62 +27,66 @@
 			:aria-label="t(copy.files)"
 		>
 			<header class="files-header">
-				<HostBadge v-if="host" :host="host" :size="18" :status="hostStatus" />
+				<HostBadge v-if="host" :host="host" :size="22" :status="hostStatus" />
 				<div class="files-header__names">
 					<span class="files-header__host">{{ hostLabel === "" ? t(copy.files) : hostLabel }}</span>
 					<!-- A reader shows the writer's panel, floating, until it makes it its own (#838). -->
 					<span v-if="filesPanel.followsWriter" class="files-header__owner">{{ t(copy.writerPanel) }}</span>
 					<span v-else-if="title !== ''" class="files-header__title">{{ title }}</span>
 				</div>
-				<button
-					v-if="filesPanel.followsWriter"
-					type="button"
-					class="files-link"
-					:title="t(copy.dockTitle)"
-					@click="filesPanel.dockHere()"
-				>
-					{{ t(copy.dock) }}
-				</button>
-				<button
-					v-if="filesPanel.pinned && !attachedOnScreen"
-					type="button"
-					class="files-link"
-					@click="emit('show-terminal')"
-				>
-					{{ t(copy.showTerminal) }}
-				</button>
-				<button
-					type="button"
-					class="files-header__btn"
-					:class="{ 'files-header__btn--on': filesPanel.pinned }"
-					:aria-pressed="filesPanel.pinned"
-					:disabled="channelId === null"
-					:aria-label="t(copy.pin)"
-					:title="t(filesPanel.pinned ? copy.pinned : copy.pin)"
-					@click="filesPanel.togglePin()"
-				>
-					<FilesIcon name="pin" />
-				</button>
-				<!-- A sheet already fills the tab: only a panel that docks or floats can maximize. -->
-				<button
-					v-if="form !== 'sheet' || maximized"
-					type="button"
-					class="files-header__btn"
-					:aria-label="t(maximized ? copy.restore : copy.maximize)"
-					:title="t(maximized ? copy.restoreKey : copy.fillTab)"
-					@click="emit('toggle-maximize')"
-				>
-					<FilesIcon :name="maximized ? 'restore' : 'maximize'" />
-				</button>
-				<button
-					type="button"
-					class="files-header__btn"
-					:aria-label="t(copy.close)"
-					:title="shortcutLabel('files.toggle') ? t(copy.closeKey, { shortcut: shortcutLabel('files.toggle') }) : t(copy.close)"
-					@click="emit('close')"
-				>
-					<FilesIcon name="close" />
-				</button>
+				<div class="files-header__actions">
+					<AppButton
+						v-if="filesPanel.followsWriter"
+						kind="quiet"
+						size="small"
+						:title="t(copy.dockTitle)"
+						@click="filesPanel.dockHere()"
+					>
+						{{ t(copy.dock) }}
+					</AppButton>
+					<AppButton
+						v-if="filesPanel.pinned && !attachedOnScreen"
+						kind="quiet"
+						size="small"
+						@click="emit('show-terminal')"
+					>
+						{{ t(copy.showTerminal) }}
+					</AppButton>
+					<AppButton
+						kind="quiet"
+						size="small"
+						icon
+						:aria-pressed="filesPanel.pinned"
+						:disabled="channelId === null"
+						:label="t(copy.pin)"
+						:title="t(filesPanel.pinned ? copy.pinned : copy.pin)"
+						@click="filesPanel.togglePin()"
+					>
+						<FilesIcon name="pin" />
+					</AppButton>
+					<!-- A sheet already fills the tab: only a panel that docks or floats can maximize. -->
+					<AppButton
+						v-if="form !== 'sheet' || maximized"
+						kind="quiet"
+						size="small"
+						icon
+						:label="t(maximized ? copy.restore : copy.maximize)"
+						:title="t(maximized ? copy.restoreKey : copy.fillTab)"
+						@click="emit('toggle-maximize')"
+					>
+						<FilesIcon :name="maximized ? 'restore' : 'maximize'" />
+					</AppButton>
+					<AppButton
+						kind="quiet"
+						size="small"
+						icon
+						:label="t(copy.close)"
+						:title="shortcutLabel('files.toggle') ? t(copy.closeKey, { shortcut: shortcutLabel('files.toggle') }) : t(copy.close)"
+						@click="emit('close')"
+					>
+						<FilesIcon name="close" />
+					</AppButton>
+				</div>
 			</header>
 			<EnvironmentBanner
 				v-if="bannerText"
@@ -168,6 +172,7 @@ import {
 	TRANSFERS_SHARE_MAX,
 	TRANSFERS_SHARE_MIN,
 } from "../../utils/files-panel.js";
+import AppButton from "../AppButton.vue";
 import EnvironmentBanner from "../EnvironmentBanner.vue";
 import HostBadge from "../HostBadge.vue";
 import FilesBrowser from "./FilesBrowser.vue";
@@ -364,7 +369,7 @@ function onSplitDown(event: PointerEvent): void {
 	flex-shrink: 0;
 	background: rgba(var(--nt-card-rgb), var(--nt-sidebar-alpha));
 	--nt-sidebar-text: var(--nt-card-text);
-	color: var(--nt-sidebar-text);
+	color: var(--s-text);
 	font-size: 12px;
 	overflow: hidden;
 	z-index: 5;
@@ -396,7 +401,7 @@ function onSplitDown(event: PointerEvent): void {
 	left: 0;
 }
 
-/* A phone's width: the whole terminal area. */
+/* The whole terminal area: a phone's width, or a panel made to fill it, which stays a card. */
 .files-panel--sheet {
 	position: absolute;
 	inset: 0;
@@ -405,8 +410,19 @@ function onSplitDown(event: PointerEvent): void {
 	z-index: 30;
 }
 
-.files-panel--sheet:not(.files-panel--maximized) .files-header__title {
-	display: none;
+.files-panel--maximized {
+	box-shadow: var(--nt-shadow);
+}
+
+/* The system's colours leave a pressed button its shape alone, which is that of any other. */
+@media (forced-colors: active) {
+	.files-header .files-header__actions :deep(.app-button[aria-pressed="true"]) {
+		forced-color-adjust: none;
+		background: Highlight;
+		border-color: Highlight;
+		color: HighlightText;
+		outline-color: CanvasText;
+	}
 }
 
 .files-announce {
@@ -426,6 +442,17 @@ function onSplitDown(event: PointerEvent): void {
 	min-height: 0;
 }
 
+/* An option asks its scope: until it is answered, Files asks for the height of its header and its
+   options, which Transfers gives up in a low panel. The list keeps the part the options leave. */
+.files-part:has(.files-scope) {
+	flex: 1 1 auto;
+}
+
+.files-part:has(.files-scope) > .files-browser {
+	flex-basis: 0;
+	overflow: hidden;
+}
+
 /* A retarget to another host: an accent ring that fades out. */
 .files-part--retarget .files-header {
 	animation: files-retarget 600ms ease-out;
@@ -433,7 +460,7 @@ function onSplitDown(event: PointerEvent): void {
 
 @keyframes files-retarget {
 	from {
-		box-shadow: inset 0 0 0 2px var(--nt-accent);
+		box-shadow: inset 0 0 0 2px var(--s-mark);
 	}
 	to {
 		box-shadow: inset 0 0 0 2px transparent;
@@ -448,21 +475,26 @@ function onSplitDown(event: PointerEvent): void {
 
 .files-header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	gap: 2px 8px;
 	flex-shrink: 0;
-	min-height: 32px;
-	padding: 4px 6px 4px 10px;
-	border-bottom: 1px solid var(--nt-border);
+	min-height: 40px;
+	padding: 4px 6px 2px 12px;
 }
 
 .files-header__names {
-	flex: 1;
+	flex: 1 1 90px;
 	min-width: 0;
-	display: flex;
-	align-items: baseline;
-	gap: 8px;
+	line-height: 1.3;
+}
+
+.files-header__host,
+.files-header__title,
+.files-header__owner {
+	display: block;
 	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
@@ -472,75 +504,28 @@ function onSplitDown(event: PointerEvent): void {
 }
 
 .files-header__title {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 /* Whose panel it is, when a reader follows the writer's. */
 .files-header__owner {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
 	font-size: 11px;
 	font-weight: 600;
-	color: var(--nt-accent);
 }
 
-.files-header__btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 24px;
-	height: 24px;
-	flex-shrink: 0;
-	padding: 0;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	cursor: pointer;
-}
-
-.files-header__btn:hover:not(:disabled) {
-	color: var(--nt-fg);
-	border-color: var(--nt-border);
-}
-
-.files-header__btn--on {
-	color: var(--nt-accent);
-}
-
-.files-header__btn:disabled {
-	opacity: 0.4;
-	cursor: default;
-}
-
-.files-header__btn:focus-visible,
-.files-link:focus-visible,
-.files-split:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: -2px;
-}
-
-.files-link {
-	flex-shrink: 0;
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
+.files-header__actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 2px;
+	margin-left: auto;
 }
 
 .files-empty {
 	margin: 0;
-	padding: 16px 10px;
-	color: var(--nt-text-secondary);
+	padding: 16px 12px;
+	color: var(--s-soft);
 	font-size: 12px;
 }
 
@@ -563,12 +548,17 @@ function onSplitDown(event: PointerEvent): void {
 	height: 2px;
 	margin-left: -16px;
 	border-radius: 1px;
-	background: var(--nt-border);
+	background: var(--s-edge);
 }
 
 .files-split:hover,
 .files-split:active {
-	background: rgba(var(--nt-accent-rgb), 0.3);
+	background: var(--s-selected);
+}
+
+.files-split:focus-visible {
+	outline: 2px solid var(--s-mark);
+	outline-offset: -2px;
 }
 
 .files-transfers {
@@ -576,10 +566,14 @@ function onSplitDown(event: PointerEvent): void {
 	flex-direction: column;
 	flex: 0 0 auto;
 	min-height: 0;
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 }
 
 .files-transfers--collapsed {
 	flex: 0 0 auto;
+}
+
+.files-part:has(.files-scope) ~ .files-transfers:not(.files-transfers--collapsed) {
+	flex-shrink: 1;
 }
 </style>

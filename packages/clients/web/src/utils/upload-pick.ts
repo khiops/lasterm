@@ -1,5 +1,5 @@
 /**
- * "Upload files…" and "Upload folder…" (#837): the File System Access pickers where the browser
+ * Files or a folder picked to upload (#837): the File System Access pickers where the browser
  * has them (`showOpenFilePicker({ multiple: true })`, `showDirectoryPicker()`), whose handles a
  * resume can read again after a restart; an `<input type=file>` elsewhere (Firefox, Safari),
  * whose files nothing keeps. A picker waits for the person, so it is not bounded; a cancel gives
@@ -42,7 +42,7 @@ function inputFiles(folder: boolean): Promise<File[]> {
 	});
 }
 
-/** "Upload files…": the files picked, each a root with its handle where the browser gives one. */
+/** The files picked, each a root with its handle where the browser gives one. */
 export async function pickFiles(
 	win: PickerWindow = window as unknown as PickerWindow,
 ): Promise<UploadRoot[]> {
@@ -57,7 +57,7 @@ export async function pickFiles(
 	return rootsFromInputFiles(await inputFiles(false));
 }
 
-/** "Upload folder…": the folder picked, one handle for its whole tree where the browser gives one. */
+/** The folder picked, one handle for its whole tree where the browser gives one. */
 export async function pickFolder(
 	win: PickerWindow = window as unknown as PickerWindow,
 ): Promise<UploadRoot[]> {

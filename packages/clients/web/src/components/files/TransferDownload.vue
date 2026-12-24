@@ -11,77 +11,81 @@
 		:rate="row.rate"
 		:state="downloadStateText(row, hostLabel, language)"
 		:dismissible="ended && !row.download.holdsPartial"
+		:folders-there="() => row.items.every((item) => item.kind === 'file' || item.state === 'saved')"
 		:items="() => downloadItems(row)"
 		:retry="(item) => downloads.order(row.id, { order: 'retry', items: [item] })"
 		:cancel="(item) => downloads.order(row.id, { order: 'cancel', items: [item] })"
 		data-download-row
 		@dismiss="downloads.order(row.id, { order: 'dismiss' })"
 	>
-		<template #icon>
-			<FilesIcon name="download" />
-		</template>
 		<p v-if="until !== null" class="transfer-row__note" data-download-until>
 			{{ t(copy.keptUntil, { date: dayText(until, language.formatLocale) }) }}
 		</p>
 		<div v-if="hasActions" class="transfer-row__actions">
 			<!-- One button, whatever it says: the focus stays on it when Pause becomes Pause now. -->
 			<ButtonHint v-if="main !== null" v-slot="{ describedby }" :text="hint">
-				<button
-					type="button"
+				<AppButton
+					kind="quiet"
+					size="small"
 					:aria-describedby="describedby"
 					data-download-main
 					@keydown="onMainKey"
 					@click="onMain"
 				>
 					{{ t(copy[main]) }}
-				</button>
+				</AppButton>
 			</ButtonHint>
-			<button
+			<AppButton
 				v-if="canConnect"
-				type="button"
+				kind="quiet"
+				size="small"
 				data-download-connect
 				@click="downloads.connect(row.hostId)"
 			>
 				{{ t(filesBrowserMessages.connect) }}
-			</button>
-			<button
+			</AppButton>
+			<AppButton
 				v-if="failed > 0"
-				type="button"
+				kind="quiet"
+				size="small"
 				data-download-retry
 				@click="downloads.retryFailed(row.id)"
 			>
 				{{ t(isSingular(language.locale, failed) ? copy.retryOne : copy.retryOther, { count: number(failed) }) }}
-			</button>
-			<button
+			</AppButton>
+			<AppButton
 				v-if="!ended"
-				type="button"
+				kind="quiet"
+				size="small"
 				data-download-cancel
 				@click="downloads.order(row.id, { order: 'cancel', items: null })"
 			>
 				{{ t(list.cancelRest) }}
-			</button>
-			<button
+			</AppButton>
+			<AppButton
 				v-if="ended && row.download.counts.saved > 0"
-				type="button"
+				kind="quiet"
+				size="small"
 				data-download-reveal
 				@click="downloads.reveal(row.id)"
 			>
 				{{ t(downloadErrorMessages.reveal) }}
-			</button>
+			</AppButton>
 			<!-- What dismissing it would do: a file fetched whole goes with it. -->
 			<ButtonHint
 				v-if="ended && row.download.holdsPartial"
 				v-slot="{ describedby }"
 				:text="t(copy.discardHint)"
 			>
-				<button
-					type="button"
+				<AppButton
+					kind="quiet"
+					size="small"
 					:aria-describedby="describedby"
 					data-download-discard
 					@click="downloads.order(row.id, { order: 'discard' })"
 				>
 					{{ t(interruptedUploadMessages.discard) }}
-				</button>
+				</AppButton>
 			</ButtonHint>
 		</div>
 		<!-- Said once each: progress is not. -->
@@ -116,8 +120,8 @@ import {
 	mainButton,
 } from "../../utils/downloads-view.js";
 import { dayText } from "../../utils/transfers-view.js";
+import AppButton from "../AppButton.vue";
 import ButtonHint from "../ButtonHint.vue";
-import FilesIcon from "./FilesIcon.vue";
 import TransferConflicts from "./TransferConflicts.vue";
 import TransferRow from "./TransferRow.vue";
 

@@ -2,18 +2,18 @@
 	<!-- Transfers (#836, #837, #840): every upload of the window and every download of this
 	     computer, whatever host the Files part above is on. Neutral: no banner, no border, no tint, a host on each
 	     group and each row. -->
-	<div class="transfers">
+	<div class="transfers surface-card">
 		<h3 class="transfers__heading">
 			<button
 				type="button"
-				class="transfers__toggle"
+				class="surface-row transfers__toggle"
 				:aria-expanded="!collapsed"
 				:aria-controls="bodyId"
 				data-files-entry
 				@click="filesPanel.setTransfersCollapsed(!collapsed)"
 			>
 				<FilesIcon :name="collapsed ? 'chevron-right' : 'chevron-down'" />
-				<span>{{ t(copy.heading) }}</span>
+				<span class="transfers__title">{{ t(copy.heading) }}</span>
 				<span class="transfers__count" :class="{ 'transfers__count--warn': count.warn }">
 					· {{ count.text }}
 				</span>
@@ -23,8 +23,7 @@
 		     whether or not Transfers is collapsed, with its Cancel. -->
 		<p v-if="quitLine !== null" class="transfers__quit" role="status">
 			<span>{{ quitLine }}</span>
-			<span aria-hidden="true">·</span>
-			<button type="button" class="transfers__link" @click="transfers.cancelQuitWhenFinished()">{{ t(dialogActions.cancel) }}</button>
+			<AppButton kind="quiet" size="small" @click="transfers.cancelQuitWhenFinished()">{{ t(dialogActions.cancel) }}</AppButton>
 		</p>
 		<div
 			v-if="!collapsed"
@@ -39,23 +38,21 @@
 		>
 			<InterruptedUploads :may-control="mayControl" />
 			<div v-if="rows.length > 0" class="transfers__tools">
-				<div class="transfers__filter" role="radiogroup" :aria-label="t(copy.filter)">
-					<button
-						v-for="option in FILTERS"
-						:key="option.value"
-						type="button"
-						role="radio"
-						class="transfers__filter-option"
-						:class="{ 'transfers__filter-option--on': transfers.filter === option.value }"
-						:aria-checked="transfers.filter === option.value"
-						@click="transfers.setFilter(option.value)"
-					>
-						{{ t(copy[option.value]) }}
-					</button>
+				<div class="app-segments" role="radiogroup" :aria-label="t(copy.filter)">
+					<label v-for="option in FILTERS" :key="option">
+						<input
+							type="radio"
+							:name="filterName"
+							:value="option"
+							:checked="transfers.filter === option"
+							@change="transfers.setFilter(option)"
+						/>
+						{{ t(copy[option]) }}
+					</label>
 				</div>
-				<button v-if="finished > 0" type="button" class="transfers__link" @click="clearFinished">
+				<AppButton v-if="finished > 0" kind="quiet" size="small" @click="clearFinished">
 					{{ t(copy.clear) }}
-				</button>
+				</AppButton>
 			</div>
 			<p v-if="groups.length === 0 && (rows.length > 0 || !someInterrupted)" class="transfers__empty">
 				{{ t(rows.length === 0 ? copy.empty : copy.emptyTerminal) }}
@@ -64,7 +61,7 @@
 				<li v-for="group in groups" :key="group.hostId" class="transfers__group">
 					<button
 						type="button"
-						class="transfers__host"
+						class="surface-row transfers__host"
 						:class="{ 'transfers__host--warn': !expanded(group) && summaryOf(group).warn }"
 						:aria-expanded="expanded(group)"
 						@click="toggleGroup(group)"
@@ -104,7 +101,6 @@
 								<TransferUpload
 									v-else
 									:upload="row"
-									:host="hostOf(row.hostId)"
 									:host-label="hostLabel(row.hostId)"
 									:may-control="mayControl(row)"
 									:data-transfer-channel="row.channelId"
@@ -155,6 +151,7 @@ import {
 	type UploadView,
 } from "../../utils/transfers-view.js";
 import { dropRole } from "../../utils/upload-drop.js";
+import AppButton from "../AppButton.vue";
 import HostBadge from "../HostBadge.vue";
 import FilesIcon from "./FilesIcon.vue";
 import InterruptedUploads from "./InterruptedUploads.vue";
@@ -166,7 +163,7 @@ const props = defineProps<{
 	focusedChannelId: string | null;
 }>();
 
-const FILTERS: readonly { value: TransfersFilter }[] = [{ value: "all" }, { value: "terminal" }];
+const FILTERS: readonly TransfersFilter[] = ["all", "terminal"];
 
 const filesPanel = useFilesPanelStore();
 const transfers = useTransfersStore();
@@ -178,6 +175,7 @@ const channelsStore = useChannelsStore();
 const writeLockStore = useWriteLockStore();
 const authStore = useAuthStore();
 const bodyId = useId();
+const filterName = useId();
 
 const collapsed = computed(() => filesPanel.transfersCollapsed);
 // The interrupted ones have their own block above the groups (#837).
@@ -384,6 +382,7 @@ function mayControl(upload: UploadView): boolean {
 	flex-direction: column;
 	min-height: 0;
 	height: 100%;
+	color: var(--s-text);
 }
 
 .transfers__heading {
@@ -391,54 +390,49 @@ function mayControl(upload: UploadView): boolean {
 	flex-shrink: 0;
 }
 
-.transfers__toggle {
+.transfers__toggle,
+.transfers__host {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	width: 100%;
-	padding: 6px 10px;
+	min-height: 28px;
 	border: none;
-	background: transparent;
-	color: var(--nt-sidebar-text, var(--nt-fg));
 	font: inherit;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 600;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
 	text-align: left;
 	cursor: pointer;
 }
 
-.transfers__toggle:focus-visible,
-.transfers__host:focus-visible,
-.transfers__filter-option:focus-visible,
-.transfers__link:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: -2px;
+.transfers__toggle {
+	padding: 6px 10px;
+}
+
+.transfers__title,
+.transfers__host-name {
+	color: var(--s-text);
 }
 
 .transfers__count {
 	font-weight: 400;
-	text-transform: none;
-	letter-spacing: 0;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .transfers__count--warn {
-	color: var(--nt-badge-warning, var(--nt-badge));
+	color: var(--s-warning);
 	font-weight: 600;
 }
 
 .transfers__quit {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: baseline;
+	align-items: center;
 	gap: 4px;
 	flex-shrink: 0;
 	margin: 0 10px 6px;
 	font-size: 12px;
 	font-weight: 600;
-	color: var(--nt-sidebar-text, var(--nt-fg));
 }
 
 .transfers__body {
@@ -450,50 +444,18 @@ function mayControl(upload: UploadView): boolean {
 
 .transfers__tools {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px;
+	gap: 6px 8px;
 	padding: 2px 0 6px;
-}
-
-.transfers__filter {
-	display: inline-flex;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	overflow: hidden;
-}
-
-.transfers__filter-option {
-	padding: 2px 8px;
-	border: none;
-	background: transparent;
-	color: var(--nt-sidebar-text, var(--nt-fg));
-	font: inherit;
-	font-size: 11px;
-	cursor: pointer;
-}
-
-.transfers__filter-option--on {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.transfers__link {
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-size: 11px;
-	font-weight: 600;
-	cursor: pointer;
 }
 
 .transfers__empty {
 	margin: 0;
 	font-size: 12px;
 	line-height: 1.4;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .transfers__groups {
@@ -503,27 +465,16 @@ function mayControl(upload: UploadView): boolean {
 }
 
 .transfers__group + .transfers__group {
-	border-top: 1px solid var(--nt-border);
+	margin-top: 4px;
 }
 
 .transfers__host {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	width: 100%;
-	padding: 5px 0;
-	border: none;
-	background: transparent;
-	color: var(--nt-sidebar-text, var(--nt-fg));
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	text-align: left;
-	cursor: pointer;
+	padding: 4px 6px;
+	border-radius: 6px;
 }
 
-.transfers__host--warn {
-	color: var(--nt-badge-warning, var(--nt-badge));
+.transfers__host--warn .transfers__host-name {
+	color: var(--s-warning);
 }
 
 .transfers__host-name,
@@ -537,21 +488,19 @@ function mayControl(upload: UploadView): boolean {
 .transfers__host-terminal {
 	font-weight: 400;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .transfers__this {
 	margin-left: auto;
 	flex-shrink: 0;
-	font-size: 10px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	color: var(--nt-accent);
+	font-size: 11px;
+	font-weight: 400;
+	color: var(--s-soft);
 }
 
 .transfers__terminals {
-	padding: 0 0 6px 20px;
+	padding: 0 0 6px 14px;
 }
 
 .transfers__terminal-name {
@@ -559,10 +508,19 @@ function mayControl(upload: UploadView): boolean {
 	gap: 6px;
 	margin: 4px 0 2px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .transfers__origin {
 	font-style: italic;
+}
+
+/* Forced colours drop the ground a hovered line has: these keep an outline. */
+@media (forced-colors: active) {
+	.transfers__toggle:not(:focus-visible),
+	.transfers__host:not(:focus-visible) {
+		outline: 1px solid ButtonBorder;
+		outline-offset: -1px;
+	}
 }
 </style>

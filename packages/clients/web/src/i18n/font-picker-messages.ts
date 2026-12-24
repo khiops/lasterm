@@ -10,15 +10,6 @@ export const fontPickerMessages = {
 		"选择字体",
 		"フォントを選択",
 	],
-	dialog: [
-		"Font picker",
-		"Sélecteur de police",
-		"Selector de fuentes",
-		"Schriftauswahl",
-		"Seletor de fontes",
-		"字体选择器",
-		"フォント選択",
-	],
 	drop: [
 		"Drop font files to upload",
 		"Déposez des fichiers de police à importer",
@@ -28,7 +19,6 @@ export const fontPickerMessages = {
 		"拖放字体文件以上传",
 		"フォントファイルをドロップしてアップロード",
 	],
-	close: ["Close", "Fermer", "Cerrar", "Schließen", "Fechar", "关闭", "閉じる"],
 	closePicker: [
 		"Close font picker",
 		"Fermer le sélecteur de police",

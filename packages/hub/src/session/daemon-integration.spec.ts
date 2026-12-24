@@ -655,8 +655,9 @@ describe("the hub's detailed logging", () => {
 			await until("23 keys", () => keys(agent) === 23);
 			await written({ home, agent });
 			await hub.turn("local", false);
-			// Time for a line the off would add.
-			await pause(50);
+			// Files are written in order: after this mark, a line the off added is there.
+			await hub.turn("local", true);
+			await written({ home, agent });
 			expect(typing(home)).toEqual([only("INPUT", channelId), only("INPUT", channelId)]);
 		});
 

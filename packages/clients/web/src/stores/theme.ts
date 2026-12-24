@@ -90,10 +90,10 @@ export const useThemeStore = defineStore("theme", () => {
 		// Read here, not before the request: a reading made meanwhile may have changed the list.
 		const listed = answer ?? availableThemes.value;
 		const names = new Set(listed.map((theme) => theme.name));
-		availableThemes.value = [
-			...listed,
-			...Object.values(BUNDLED_THEMES).filter((theme) => !names.has(theme.name)),
-		];
+		const missing = Object.values(BUNDLED_THEMES).filter((theme) => !names.has(theme.name));
+		// A list that did not change keeps its identity: a new one makes the window read the
+		// theme of the terminal in front again.
+		if (answer !== null || missing.length > 0) availableThemes.value = [...listed, ...missing];
 	}
 
 	// ── Apply theme: set CSS variables on :root ─────────────────────────

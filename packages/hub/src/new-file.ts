@@ -11,9 +11,10 @@ import { closeSync, fsyncSync, linkSync, openSync, unlinkSync, writeFileSync } f
  * whether it created the file; false means the name was taken, and what bears it
  * is untouched. Any other failure is thrown, with no file left under the name.
  *
- * The temporary file has a name of its own and is removed on every way out but a
- * process killed in between, which leaves an unread `<file>.<uuid>.tmp`. Nothing
- * sweeps those: one could be another process's, still being written.
+ * The temporary file has a name of its own, and its removal is tried on every way
+ * out. A process killed in between, or a removal that fails, leaves an unread
+ * `<file>.<uuid>.tmp`. Nothing sweeps those: one could be another process's, still
+ * being written.
  */
 export function createNewFileSync(filePath: string, content: string): boolean {
 	const temporary = `${filePath}.${randomUUID()}.tmp`;

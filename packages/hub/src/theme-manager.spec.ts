@@ -12,6 +12,8 @@ const fsHooks = vi.hoisted(() => ({
 	readFile: undefined as ((path: string) => void) | undefined,
 	open: undefined as ((path: string) => void) | undefined,
 	write: undefined as ((write: (text: string) => void) => void) | undefined,
+	/** A finished file about to take its name, by a link or a rename. */
+	publish: undefined as ((path: string) => void) | undefined,
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -37,6 +39,14 @@ vi.mock("node:fs", async (importOriginal) => {
 			}
 			actual.writeFileSync(target, ...rest);
 		}) as typeof actual.writeFileSync,
+		linkSync: ((from: string, to: string) => {
+			fsHooks.publish?.(String(to));
+			actual.linkSync(from, to);
+		}) as typeof actual.linkSync,
+		renameSync: ((from: string, to: string) => {
+			fsHooks.publish?.(String(to));
+			actual.renameSync(from, to);
+		}) as typeof actual.renameSync,
 	};
 });
 
@@ -141,7 +151,22 @@ describe("ThemeManager", () => {
 				fsHooks.readFile = undefined;
 				fsHooks.open = undefined;
 				fsHooks.write = undefined;
+				fsHooks.publish = undefined;
 				vi.restoreAllMocks();
+			});
+
+			it("keeps its bytes when it is a valid theme of the user's", async () => {
+				const dark = BUNDLED_THEMES["lasterm-dark"] as LastermTheme;
+				const theirs = JSON.stringify({
+					...dark,
+					colors: { ...dark.colors, background: "#101418" },
+				});
+				await writeFile(file, theirs);
+
+				await manager.init();
+
+				expect(await readFile(file, "utf-8")).toBe(theirs);
+				expect(warnings).toEqual([]);
 			});
 
 			it("keeps its bytes when it cannot be read", async () => {
@@ -158,9 +183,10 @@ describe("ThemeManager", () => {
 			});
 
 			it("keeps its bytes when it appears while the hub adds its own", async () => {
-				fsHooks.open = (path) => {
-					if (!path.startsWith(file)) return;
-					fsHooks.open = undefined;
+				// At the last moment: a look just before taking the name would find nothing.
+				fsHooks.publish = (path) => {
+					if (path !== file) return;
+					fsHooks.publish = undefined;
 					writeFileSync(file, THEIRS);
 				};
 
@@ -172,12 +198,14 @@ describe("ThemeManager", () => {
 
 			it("is not left half written, and is added at the next start", async () => {
 				let failed = false;
+				let seenHalfWritten: boolean | undefined;
 				fsHooks.open = (path) => {
 					if (failed || !path.startsWith(file)) return;
 					failed = true;
 					fsHooks.write = (write) => {
 						fsHooks.write = undefined;
 						write('{ "name": "las');
+						seenHalfWritten = existsSync(file);
 						throw Object.assign(new Error("ENOSPC: injected"), { code: "ENOSPC" });
 					};
 				};
@@ -185,6 +213,7 @@ describe("ThemeManager", () => {
 				await manager.init();
 
 				expect(failed).toBe(true);
+				expect(seenHalfWritten).toBe(false);
 				expect(existsSync(file)).toBe(false);
 				// Every other one is added all the same, and nothing else is left.
 				expect((await readdir(join(tempDir, "themes"))).length).toBe(10);

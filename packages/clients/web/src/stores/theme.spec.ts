@@ -737,17 +737,33 @@ describe("useThemeStore — a hub that lists only some of the bundled themes", (
 		expect(shown()?.colors.background).toBe("#fafaf0");
 	});
 
-	it("keeps the hub's colours of a listed theme that has a bundled name", async () => {
-		systemDark = false;
-		const light = BUNDLED_THEMES["lasterm-light"] as LastermTheme;
-		const edited = { ...light, colors: { ...light.colors, background: "#fafaf0" } };
+	it.each([
+		["lasterm-light", false],
+		["lasterm-dark", true],
+	])("keeps the hub's colours of a listed %s", async (name, dark) => {
+		systemDark = dark;
+		const bundled = BUNDLED_THEMES[name] as LastermTheme;
+		const edited = { ...bundled, colors: { ...bundled.colors, background: "#345678" } };
 		hubListing([edited]);
 
 		const store = await startFollowing();
 
-		expect(shownBackground()).toBe("#fafaf0");
-		expect(store.availableThemes.filter((theme) => theme.name === "lasterm-light")).toEqual([
-			edited,
-		]);
+		expect(shownBackground()).toBe("#345678");
+		expect(store.availableThemes.filter((theme) => theme.name === name)).toEqual([edited]);
+	});
+
+	it("keeps the very same list when a reading fails and nothing is missing", async () => {
+		const store = useThemeStore();
+		hubListing(Object.values(BUNDLED_THEMES));
+		await store.loadThemes();
+		const before = store.availableThemes;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({ ok: false })),
+		);
+
+		await store.loadThemes();
+
+		expect(store.availableThemes).toBe(before);
 	});
 });

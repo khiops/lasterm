@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
+import TOML from "@iarna/toml";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -38,6 +39,8 @@ const fsHooks = vi.hoisted(() => ({
 	open: undefined as ((path: string) => void) | undefined,
 	/** Writes to an open descriptor; `write` puts bytes there for real. */
 	write: undefined as ((write: (text: string) => void) => void) | undefined,
+	/** A finished file about to take its name, by a link or a rename. */
+	publish: undefined as ((path: string) => void) | undefined,
 }));
 vi.mock("node:fs", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs")>();
@@ -57,6 +60,14 @@ vi.mock("node:fs", async (importOriginal) => {
 			}
 			actual.writeFileSync(target, ...rest);
 		}) as typeof actual.writeFileSync,
+		linkSync: ((from: string, to: string) => {
+			fsHooks.publish?.(String(to));
+			actual.linkSync(from, to);
+		}) as typeof actual.linkSync,
+		renameSync: ((from: string, to: string) => {
+			fsHooks.publish?.(String(to));
+			actual.renameSync(from, to);
+		}) as typeof actual.renameSync,
 	};
 });
 
@@ -1156,14 +1167,12 @@ describe("startHub and what its launch set in the environment (#540)", () => {
 // A new installation starts on the neutral themes; every other one keeps what it shows (#1378).
 describe("startHub and the theme of a new installation", () => {
 	const TOKEN = "b".repeat(64);
-	const NEUTRAL_CONFIG = `[appearance]
-theme = "lasterm-dark"
-
-[appearance.auto_switch]
-enabled = true
-dark_theme = "lasterm-dark"
-light_theme = "lasterm-light"
-`;
+	const NEUTRAL_CONFIG = {
+		appearance: {
+			theme: "lasterm-dark",
+			auto_switch: { enabled: true, dark_theme: "lasterm-dark", light_theme: "lasterm-light" },
+		},
+	};
 	const NEUTRAL = {
 		theme: "lasterm-dark",
 		autoSwitch: { enabled: true, darkTheme: "lasterm-dark", lightTheme: "lasterm-light" },
@@ -1174,7 +1183,10 @@ light_theme = "lasterm-light"
 	let stateDir: string;
 	let configDir: string;
 	let configFile: string;
+	/** Whether the final name showed a file while its bytes were being written. */
+	let seenHalfWritten: boolean;
 	beforeEach(() => {
+		seenHalfWritten = false;
 		root = makeTempDir("lasterm-new-");
 		stateDir = join(root, "state");
 		configDir = join(root, "config");
@@ -1184,12 +1196,16 @@ light_theme = "lasterm-light"
 		fsHooks.lstat = undefined;
 		fsHooks.open = undefined;
 		fsHooks.write = undefined;
+		fsHooks.publish = undefined;
 		vi.unstubAllEnvs();
 		await removeTempDir(root);
 	});
 
 	/** One start of the hub, then its answers; `act` runs while it serves. */
-	async function start(act: (server: FastifyInstance) => Promise<unknown> = async () => {}) {
+	async function start(
+		act: (server: FastifyInstance) => Promise<unknown> = async () => {},
+		options: { logging?: boolean } = {},
+	) {
 		let databases: DatabaseManager | undefined;
 		let server: FastifyInstance | undefined;
 		const printed: string[] = [];
@@ -1205,7 +1221,7 @@ light_theme = "lasterm-light"
 		};
 		try {
 			await startHub(
-				{ port: 4100 },
+				{ port: 4100, ...options },
 				{
 					getStateDir: () => stateDir,
 					getConfigDir: () => configDir,
@@ -1255,7 +1271,7 @@ light_theme = "lasterm-light"
 	it("writes the neutral pair, following the system, and answers it", async () => {
 		const { appearance, warnings } = await start();
 
-		expect(readFileSync(configFile, "utf8")).toBe(NEUTRAL_CONFIG);
+		expect(TOML.parse(readFileSync(configFile, "utf8"))).toEqual(NEUTRAL_CONFIG);
 		expect(configDirEntries()).toEqual(["config.toml"]);
 		expect(appearance).toMatchObject(NEUTRAL);
 		expect(warnings).toEqual([]);
@@ -1270,10 +1286,15 @@ light_theme = "lasterm-light"
 		mkdirSync(configDir, { mode: 0o700 });
 		make();
 		const before = existsSync(configFile) ? readFileSync(configFile, "utf8") : undefined;
+		// An attempt to create the file would leave this warning.
+		fsHooks.open = (path) => {
+			if (path.startsWith(configFile)) throw failure("EACCES");
+		};
 
-		const { appearance } = await start();
+		const { appearance, warnings } = await start();
 
 		expect(existsSync(configFile) ? readFileSync(configFile, "utf8") : undefined).toBe(before);
+		expect(warnings).toEqual([]);
 		expect(appearance).toMatchObject(TODAY);
 	});
 
@@ -1310,23 +1331,24 @@ light_theme = "lasterm-light"
 
 	it("lets a config.toml that appears meanwhile win, its log settings included", async () => {
 		const theirs =
-			'[appearance]\ntheme = "nord"\n\n[logging]\nlevel = "trace"\noutput = "stderr"\n';
-		fsHooks.open = (path) => {
-			if (!path.startsWith(configFile)) return;
-			fsHooks.open = undefined;
+			'[appearance]\ntheme = "nord"\n\n[logging]\nlevel = "error"\noutput = "stderr"\n';
+		// At the last moment: a look just before taking the name would find nothing.
+		fsHooks.publish = (path) => {
+			if (path !== configFile) return;
+			fsHooks.publish = undefined;
 			writeFileSync(configFile, theirs);
 		};
 
-		const { appearance, warnings, printed } = await start();
+		const { appearance, warnings, printed } = await start(undefined, { logging: true });
 
 		expect(readFileSync(configFile, "utf8")).toBe(theirs);
 		expect(configDirEntries()).toEqual(["config.toml"]);
 		expect(appearance).toMatchObject({ theme: "nord", autoSwitch: { enabled: false } });
 		expect(warnings).toEqual([]);
-		// Where the start's own event goes is decided by the early reading of the file.
+		// The early reading of the file decides where the start's own lines go, and at what level.
 		expect(printed).toContain("security: hub start");
-		const logs = readdirSync(join(stateDir, "logs"));
-		expect(logs.some((name) => name.startsWith("hub-detail."))).toBe(true);
+		expect(printed).not.toContain("hub started");
+		expect(existsSync(join(stateDir, "logs", "hub.jsonl"))).toBe(false);
 	});
 
 	it("counts a path it cannot examine as present", async () => {
@@ -1344,6 +1366,7 @@ light_theme = "lasterm-light"
 	it.each([
 		[
 			"before the first byte",
+			"EACCES",
 			() => {
 				fsHooks.open = (path) => {
 					if (path.startsWith(configFile)) throw failure("EACCES");
@@ -1352,30 +1375,36 @@ light_theme = "lasterm-light"
 		],
 		[
 			"after the first byte",
+			"ENOSPC",
 			() => {
 				fsHooks.write = (write) => {
 					fsHooks.write = undefined;
 					write("[appear");
+					seenHalfWritten = existsSync(configFile);
 					throw failure("ENOSPC");
 				};
 			},
 		],
-	])("starts on today's theme when the write fails %s, and stays on it", async (_when, fail) => {
-		fail();
+	])(
+		"starts on today's theme when the write fails %s, and stays on it",
+		async (_when, code, fail) => {
+			fail();
 
-		const first = await start();
+			const first = await start();
 
-		expect(configDirEntries()).toEqual([]);
-		expect(first.appearance).toMatchObject(TODAY);
-		expect(first.warnings).toEqual([expect.stringMatching(/config\.toml.*(EACCES|ENOSPC)/)]);
+			expect(seenHalfWritten).toBe(false);
+			expect(configDirEntries()).toEqual([]);
+			expect(first.appearance).toMatchObject(TODAY);
+			expect(first.warnings).toEqual([expect.stringMatching(`config\\.toml.*${code}`)]);
 
-		fsHooks.open = undefined;
-		const second = await start();
+			fsHooks.open = undefined;
+			const second = await start();
 
-		expect(existsSync(configFile)).toBe(false);
-		expect(second.appearance).toMatchObject(TODAY);
-		expect(second.warnings).toEqual([]);
-	});
+			expect(existsSync(configFile)).toBe(false);
+			expect(second.appearance).toMatchObject(TODAY);
+			expect(second.warnings).toEqual([]);
+		},
+	);
 
 	it("starts with the nine themes it has when their folder refuses the new ones", async () => {
 		await start();
@@ -1400,6 +1429,8 @@ light_theme = "lasterm-light"
 			"solarized-light",
 			"tokyo-night",
 		]);
-		expect(warnings).toEqual([expect.stringMatching(/lasterm-dark.*lasterm-light/)]);
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]).toContain("lasterm-dark");
+		expect(warnings[0]).toContain("lasterm-light");
 	});
 });

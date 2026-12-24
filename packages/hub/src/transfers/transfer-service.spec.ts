@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import type { TransferStartItem } from "@lasterm/shared";
 import { describe, expect, it, vi } from "vitest";
 import { FileAccessError } from "../files/host-files.js";
@@ -455,7 +463,43 @@ describe("retry and cancel", () => {
 			expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(Array(5).fill("placed"));
 		}));
 
-	it("a folder's retry stays in that folder", () =>
+	it.each(["cancelled", "failed"] as const)(
+		"a file's own retry makes its %s folder again, and leaves the file beside it",
+		(was) =>
+			on(LOCAL_BACKEND, async (h, s) => {
+				let refuse = was === "failed";
+				s.world.wrap = (backend) => ({
+					mkdirs: async (paths) =>
+						refuse
+							? paths.map(() => ({
+									kind: "failed" as const,
+									error: new FileAccessError("PERMISSION_DENIED", "permission denied"),
+								}))
+							: backend.mkdirs(paths),
+				});
+				// A file has the folder's name: the folder waits for an answer.
+				if (was === "cancelled") writeFileSync(h.local(h.at("docs")), "a file");
+				const data = content("d");
+				const { transferId } = await startUpload(s, h.dir, [
+					dir("docs"),
+					file("docs/a.txt", data),
+					file("docs/b.txt", data),
+				]);
+				if (was === "cancelled") {
+					s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: "upload" });
+					rmSync(h.local(h.at("docs")));
+				}
+				const states = () => itemsOf(s, transferId).map((item) => item.state);
+				await waitFor(() => expect(states()).toEqual([was, was, was]));
+				refuse = false;
+				await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: 1 });
+				await sendFile(s, transferId, "docs/a.txt", data);
+				await waitState(s, transferId, "docs/a.txt", "placed");
+				expect(states()).toEqual(["placed", "placed", was]);
+			}),
+	);
+
+	it("a folder's retry stays in that folder, its host connected", () =>
 		on(LOCAL_BACKEND, async (h, s) => {
 			s.world.maxConcurrent = 0;
 			const data = content("d");

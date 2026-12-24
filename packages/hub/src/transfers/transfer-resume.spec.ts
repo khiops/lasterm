@@ -696,8 +696,12 @@ describe("a dropped link", () => {
 		const s = serviceOn(h, kind);
 		cleanups.push(() => s.service.shutdown());
 		const data = content("dropped", 300_000);
-		const { transferId } = await startUpload(s, h.dir, [file("dropped.bin", data)]);
+		const { transferId } = await startUpload(s, h.dir, [
+			file("dropped.bin", data),
+			file("cancelled.txt", content("cancelled")),
+		]);
 		await sendPart(s, transferId, "dropped.bin", data, 100_000);
+		s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
 		s.world.linkDown = true;
 		const item = itemOf(s, transferId, "dropped.bin");
 		await expect(
@@ -717,6 +721,27 @@ describe("a dropped link", () => {
 		await sendFile(s, transferId, "dropped.bin", data);
 		await waitState(s, transferId, "dropped.bin", "placed");
 		expect(readFileSync(h.local(h.at("dropped.bin")))).toEqual(data);
+		expect(itemOf(s, transferId, "cancelled.txt").state).toBe("cancelled");
+	});
+
+	it("takes what was cancelled too when a person asks for the resume", async () => {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind);
+		cleanups.push(() => s.service.shutdown());
+		const data = content("left", 300_000);
+		const small = content("cancelled");
+		const { transferId } = await startUpload(s, h.dir, [
+			file("left.bin", data),
+			file("cancelled.txt", small),
+		]);
+		await sendPart(s, transferId, "left.bin", data, 100_000);
+		s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+		s.service.clientGone(WRITER.clientId);
+		await waitState(s, transferId, "left.bin", "interrupted");
+		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+		await sendFile(s, transferId, "cancelled.txt", small, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "cancelled.txt", "placed");
 	});
 
 	it("a retry that connects the host again leaves alone what was cancelled, before or meanwhile (#1447)", async () => {

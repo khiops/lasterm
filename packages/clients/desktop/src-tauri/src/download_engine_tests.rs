@@ -3212,6 +3212,29 @@ mod retry_and_cancel {
         }
     }
 
+    /// Folders without files: each cancelled one goes again when it is named,
+    /// with every folder it is in.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn a_cancelled_folder_goes_again_by_its_own_retry() {
+        let bench = Bench::new();
+        bench.write("a", b"my file");
+        let id = bench.start(&["a/", "a/b/", "a/b/c/", "a/d/"]);
+        bench.until_status(&id, Status::Asking);
+        bench.cancel(&id);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["cancelled"; 4]);
+        std::fs::remove_file(bench.dest.join("a")).unwrap();
+        bench.retry(&id);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["cancelled"; 4]);
+        let items = Some(vec![2]);
+        bench.order(&id, Order::Retry { items });
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["saved", "saved", "saved", "cancelled"]);
+        assert_eq!(bench.tree(), ["a/", "a/b/", "a/b/c/"]);
+    }
+
     /// Their folder was cancelled, then could not be created: the retry of one
     /// file, of the folder or of what the page counts takes the folder again,
     /// and leaves the other file.

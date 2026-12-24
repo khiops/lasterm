@@ -2063,12 +2063,13 @@ or `"upload"`, the whole upload.
   An existing folder is never replaced: it is merged into, and each file in it that exists is a
   conflict of its own. "Always do this" is the client's: it writes `transfer_on_conflict` for the
   host or everywhere with `planProfileWrite` (`@lasterm/shared`), as Settings does, then answers.
-- RETRY queues again the `failed` and `interrupted` files and folders under the scope, and the
-  folders they are in that need it. A `cancelled` one is queued again only when the scope is that
-  very item: the retry of a folder or of the whole upload leaves the cancelled files in it alone,
-  also when it has to connect the host first. A placed file is never sent again. One with a
-  kept temporary resumes where the host's bytes end; a whole one is only placed. The host is
-  connected first if it is not.
+- RETRY queues again the `failed` and `interrupted` files and folders under the scope. A `cancelled`
+  one is chosen only when the scope is that very item: the retry of a folder or of the whole upload
+  leaves the cancelled files in it alone. The folders that what is chosen is in are queued again
+  too when they are not in place, cancelled ones included. A placed file is never sent again. One
+  with a kept temporary resumes where the host's bytes end; a whole one is only placed. The host is
+  connected first if it is not; the uploads its dropped link had stopped then go on too, whole but
+  for their cancelled files.
 - CANCEL stops what is queued, sending, in conflict or interrupted under the scope, and removes
   their temporaries. Placed files stay where they are.
 

@@ -396,8 +396,9 @@ export function isFullyPlaced(counts: UploadCounts): boolean {
 }
 
 /**
- * How many files the Retry of a folder, or of a whole upload, sends again: what the person
- * cancelled is left alone, and has a Retry of its own.
+ * How many of these the Retry of a folder, or of a whole upload, takes again: files, and in a
+ * download the folders that failed. What the person cancelled is left alone, and has a Retry of
+ * its own.
  */
 export function retriable(counts: UploadCounts): number {
 	return count(counts.states, "failed") + count(counts.states, "interrupted");

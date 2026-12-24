@@ -214,7 +214,7 @@ describe("the groups", () => {
 describe("what a retry says and takes (#1447)", () => {
 	const UPLOAD = "01ARZ3NDEKTSV4RRFFQ69G5FT5";
 	/** An upload of a folder that holds one file in each of these states. */
-	const uploadOf = async (states: string[]): Promise<HTMLElement> => {
+	const uploadOf = async (states: string[], folder = "placed"): Promise<HTMLElement> => {
 		const counts: Record<string, number> = {};
 		for (const state of states) counts[state] = (counts[state] ?? 0) + 1;
 		const totals = { files: states.length, bytes: 0, acked: 0, states: counts };
@@ -229,7 +229,7 @@ describe("what a retry says and takes (#1447)", () => {
 					state: "running",
 					totals,
 					items: [
-						{ ...item, item_id: 0, rel_path: "logs", kind: "dir", state: "placed" },
+						{ ...item, item_id: 0, rel_path: "logs", kind: "dir", state: folder },
 						...states.map((state, index) => ({
 							...item,
 							item_id: index + 1,
@@ -262,7 +262,9 @@ describe("what a retry says and takes (#1447)", () => {
 
 	it.each([
 		["failed", ["failed", "failed"], "Retry all failed (2)", "Retry 2 failed", ["Retry", "Retry"]],
+		["interrupted", ["interrupted"], "Retry all failed (1)", "Retry 1 failed", ["Retry"]],
 		["cancelled", ["cancelled", "cancelled"], null, null, ["Retry", "Retry"]],
+		["cancelled with it", ["cancelled"], null, null, ["Retry"], "cancelled"],
 		[
 			"failed, interrupted and cancelled",
 			["failed", "interrupted", "cancelled"],
@@ -270,9 +272,9 @@ describe("what a retry says and takes (#1447)", () => {
 			"Retry 2 failed",
 			["Retry", "Retry", "Retry"],
 		],
-	])("an upload's files %s", async (_, states, whole, folder, files) => {
+	])("an upload's files %s", async (_, states, whole, folder, files, itself = "placed") => {
 		const retry = vi.spyOn(useTransfersStore(), "retry").mockReturnValue();
-		const shown = await uploadOf(states);
+		const shown = await uploadOf(states, itself);
 		const all =
 			[...shown.querySelectorAll<HTMLElement>(".transfer-row__actions button")].find((button) =>
 				/^Retry/.test(text(button) ?? ""),
@@ -975,13 +977,15 @@ describe("downloads", () => {
 		["cancelled", ["cancelled", "cancelled"], null, null],
 		["both", ["failed", "cancelled"], "Retry 1 failed", "Retry 1 failed"],
 		["saved and cancelled", ["saved", "cancelled"], null, null],
+		["cancelled with their folder", ["cancelled"], null, null, "cancelled"],
+		["failed with their folder", ["failed"], "Retry 2 failed", "Retry 2 failed", "failed"],
 	] as const)(
 		"counts for a retry the files of a download that are %s",
-		async (_, states, whole, folder) => {
+		async (_, states, whole, folder, itself: "saved" | "cancelled" | "failed" = "saved") => {
 			await say(
 				onAd(
 					[
-						{ kind: "directory", name: "logs", state: "saved" },
+						{ kind: "directory", name: "logs", state: itself },
 						...states.map((state, index) => ({ name: `${index}.log`, parent: 0, state })),
 					],
 					{ status: "ended" },

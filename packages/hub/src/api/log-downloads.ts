@@ -4,10 +4,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { DownloadTickets } from "../files/download-tickets.js";
 import { ExportFailure, exportedFiles } from "../log-download/agent-export.js";
 import { detailAbout, hubComputerFiles, startingWith } from "../log-download/log-files.js";
-import { type ArchiveFile, zipStream } from "../log-download/zip-stream.js";
 import { LOCAL_MACHINE } from "../logging/detail-recorder.js";
 import { bearerHashOf } from "../rest-bearer.js";
 import type { SshAgent } from "../session/ssh-agent.js";
+import { type ArchiveFile, zipStream } from "../transfers/zip-stream.js";
 import { contentDisposition } from "./file-content.js";
 
 /**

@@ -22,7 +22,6 @@ import {
 	readZip,
 	ticketUrl,
 } from "../log-download/log-host.fixture.js";
-import { ZIP_LIMITS } from "../log-download/zip-stream.js";
 import { HubLogger } from "../logging/hub-logger.js";
 import {
 	advance,
@@ -37,6 +36,7 @@ import {
 import { usePlatformDirs } from "../platform-dirs.fixture.js";
 import { SshAgent } from "../session/ssh-agent.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
+import { ZIP_LIMITS } from "../transfers/zip-stream.js";
 import { registerLogRoutes } from "./logs.js";
 import { parsePagination } from "./pagination.js";
 

@@ -1168,10 +1168,11 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 
 	it("reads the pairing screen, its field and its error", async () => {
 		let answer = (_: Response) => {};
+		// Only the pairing request is answered: another one must not take its answer.
 		vi.spyOn(globalThis, "fetch").mockImplementation(
-			() =>
+			(input) =>
 				new Promise((done) => {
-					answer = done;
+					if (String(input).endsWith("/api/pair/verify")) answer = done;
 				}),
 		);
 		startHub();
@@ -1212,10 +1213,11 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 
 	it("reads the code made to pair a device", async () => {
 		let answer = (_: Response) => {};
+		// Only the pairing request is answered: another one must not take its answer.
 		vi.spyOn(globalThis, "fetch").mockImplementation(
-			() =>
+			(input) =>
 				new Promise((done) => {
-					answer = done;
+					if (String(input).endsWith("/api/pair")) answer = done;
 				}),
 		);
 		mount(() => h("div", { class: "app-float surface-float" }, h(PairingCodeGenerator)));

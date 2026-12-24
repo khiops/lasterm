@@ -184,7 +184,7 @@ async function downloadInBrowser(file: DownloadFile): Promise<DownloadStart> {
 }
 
 /** Hand a ticketed URL to the browser's own downloads. */
-function openInBrowser(url: string, name: string): void {
+export function openInBrowser(url: string, name: string): void {
 	const anchor = document.createElement("a");
 	anchor.href = url;
 	anchor.download = name;

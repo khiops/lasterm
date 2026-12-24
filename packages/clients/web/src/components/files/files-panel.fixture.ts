@@ -86,12 +86,14 @@ export async function mountPanel(
 		height = 640,
 		opacity = 100,
 		maximized = false,
+		attachedOnScreen = true,
 	}: {
 		form?: FilesPanelForm;
 		width?: number;
 		height?: number;
 		opacity?: number;
 		maximized?: boolean;
+		attachedOnScreen?: boolean;
 	} = {},
 ): Promise<HTMLElement> {
 	const themeStore = useThemeStore();
@@ -100,7 +102,7 @@ export async function mountPanel(
 	const root = document.createElement("div");
 	root.style.cssText = `position: relative; display: flex; width: ${width + 20}px; height: ${height}px`;
 	mountIn(root, () =>
-		h(FilesPanel, { form, side: "right", width, attachedOnScreen: true, over: null, maximized }),
+		h(FilesPanel, { form, side: "right", width, attachedOnScreen, over: null, maximized }),
 	);
 	await settle();
 	return root;

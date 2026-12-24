@@ -12,6 +12,9 @@ import { isHiddenName, WARN_BYTES, WARN_FILES } from "./upload-walk.js";
 /** The most entries of any kind one download reads, the selected ones, links and unreadable ones included. */
 export const DOWNLOAD_MAX_ENTRIES = 200_000;
 
+/** The longest path the hub takes, on the host and in an archive. */
+export const ARCHIVE_PATH_LENGTH = 4096;
+
 /** The longest full path every Windows program can open. */
 const WINDOWS_COMMON_PATH_LENGTH = 259;
 
@@ -39,6 +42,12 @@ export interface Unreadable {
 	readonly code: string;
 }
 
+/** An entry that is not downloaded, by its path on the host, and why. */
+export interface LeftOut {
+	readonly source: string;
+	readonly reason: string;
+}
+
 /** A name the downloading machine cannot hold, and the one it gets instead. */
 export interface Renaming {
 	readonly path: string;
@@ -61,6 +70,8 @@ export interface DownloadPlan {
 	readonly others: readonly string[];
 	/** Whatever was answered about them. */
 	readonly renamed: readonly Renaming[];
+	/** For an archive, which lists it: all that is left out, a line for each. */
+	readonly leftOut: readonly LeftOut[];
 	/** More than one download takes: refused. */
 	readonly tooMany: boolean;
 }
@@ -71,6 +82,8 @@ export interface PlanOptions {
 	readonly style: PathStyle;
 	/** The downloading machine runs Windows. */
 	readonly windows: boolean;
+	/** Into one archive, which may be opened on another system than the downloading one. */
+	readonly archive: boolean;
 	/** Names it cannot hold: written under another name, or left out with all they hold. */
 	readonly names: "rename" | "skip";
 }
@@ -84,6 +97,13 @@ const FOLDER_CODES: ReadonlySet<string> = new Set([
 	"FILE_ACCESS_FAILED",
 	// The hub refuses this one path, too long for it.
 	"VALIDATION_ERROR",
+]);
+
+const UNREAD_REASONS: ReadonlyMap<string, string> = new Map([
+	["NOT_FOUND", "it does not exist"],
+	["PERMISSION_DENIED", "permission denied"],
+	["UNSUPPORTED_PATH", "its path cannot be asked for"],
+	["VALIDATION_ERROR", "its path is too long"],
 ]);
 
 /** What a refused reading of a selected folder means for the download as a whole. */
@@ -104,16 +124,32 @@ function windowsKey(name: string): string {
 		.join("");
 }
 
+/** `name` as an archive can hold it: no `\`, control character or half character, no drive at its top. */
+function archiveRename(name: string, top: boolean): string {
+	const plain = name.replace(/[\\\p{Cc}\p{Cs}]/gu, "_");
+	return top && /^[a-z]:$/i.test(plain) ? `${plain[0]}_` : plain;
+}
+
+/** `name` as an archive holds it, and Windows too when it is downloaded there; `top`: in no folder. */
+export function heldName(name: string, on: { windows: boolean; top: boolean }): string {
+	const plain = archiveRename(name, on.top);
+	return on.windows ? downloadRename(plain) : plain;
+}
+
 /**
- * The name each of a folder's entries gets on Windows. Names it holds as they are keep them, the
- * first of two that differ only by case; every other gets one that no entry of the folder has.
+ * The name each of a folder's entries gets. Names that can be held as they are keep them, the
+ * first of two with one key; every other gets one that no entry of the folder has.
  */
-export function windowsNames(names: readonly string[]): Map<string, string> {
+function givenNames(
+	names: readonly string[],
+	rename: (name: string) => string,
+	keyOf: (name: string) => string,
+): Map<string, string> {
 	const given = new Map<string, string>();
 	const taken = new Set<string>();
 	for (const name of names) {
-		const key = windowsKey(name);
-		if (downloadRename(name) !== name || taken.has(key)) continue;
+		const key = keyOf(name);
+		if (rename(name) !== name || taken.has(key)) continue;
 		taken.add(key);
 		given.set(name, name);
 	}
@@ -121,13 +157,12 @@ export function windowsNames(names: readonly string[]): Map<string, string> {
 	const numbers = new Map<string, number>();
 	for (const name of names) {
 		if (given.has(name)) continue;
-		const wanted = downloadRename(name);
-		const key = windowsKey(wanted);
+		const wanted = rename(name);
 		let free = wanted;
-		let n = numbers.get(key) ?? 2;
-		for (; taken.has(windowsKey(free)); n++) free = withSuffix(wanted, ` (${n})`);
-		numbers.set(key, n);
-		taken.add(windowsKey(free));
+		let n = numbers.get(wanted) ?? 2;
+		for (; taken.has(keyOf(free)); n++) free = withSuffix(wanted, ` (${n})`);
+		numbers.set(wanted, n);
+		taken.add(keyOf(free));
 		given.set(name, free);
 	}
 	return given;
@@ -198,37 +233,67 @@ export function buildPlan(readings: readonly Reading[], options: PlanOptions): D
 	}
 
 	const siblings = new Map<string, string[]>();
-	if (options.windows) {
+	if (options.windows || options.archive) {
 		for (const { parent, name } of found) {
 			const names = siblings.get(parent);
 			if (names === undefined) siblings.set(parent, [name]);
 			else names.push(name);
 		}
 	}
-	const given = new Map([...siblings].map(([parent, names]) => [parent, windowsNames(names)]));
+	const { windows, archive } = options;
+	const given = new Map(
+		[...siblings].map(([parent, names]) => [
+			parent,
+			givenNames(
+				names,
+				archive ? (name) => heldName(name, { windows, top: parent === "" }) : downloadRename,
+				windows ? windowsKey : (name) => name,
+			),
+		]),
+	);
+	const sourceOf = (path: string) =>
+		joinPath(
+			options.dir,
+			options.style === "windows" ? path.replaceAll("/", "\\") : path,
+			options.style,
+		);
 
 	const items: PlanItem[] = [];
 	const renamed: Renaming[] = [];
+	// In the words the hub adds to the same list for what it could not read.
+	const leftOut: LeftOut[] = [];
+	const leave = (path: string, reason: string) => {
+		if (archive) leftOut.push({ source: sourceOf(path), reason });
+	};
+	for (const path of links) leave(path, "it is a link, and links are not followed");
+	for (const { path, code } of unreadable) {
+		leave(path, UNREAD_REASONS.get(code) ?? "it could not be read");
+	}
+	for (const path of others) leave(path, "it is neither a file nor a folder");
 	/** Where each folder goes; null for one left out. */
 	const folders = new Map<string, string | null>([["", ""]]);
 	for (const { path, parent, name, kind, size } of found) {
 		const to = given.get(parent)?.get(name) ?? name;
 		if (to !== name) renamed.push({ path, name: to });
 		const under = folders.get(parent) ?? null;
-		const left = under === null || (to !== name && options.names === "skip");
-		const written = left ? null : under === "" ? to : `${under}/${to}`;
+		const skipped = under !== null && to !== name && options.names === "skip";
+		const source = sourceOf(path);
+		let written = under === null || skipped ? null : under === "" ? to : `${under}/${to}`;
+		if (under === null) leave(path, "its folder was left out");
+		else if (skipped) leave(path, "its name cannot be kept");
+		else if (archive && Math.max(source.length, written?.length ?? 0) > ARCHIVE_PATH_LENGTH) {
+			// The hub would refuse the whole plan for it.
+			written = null;
+			unreadable.push({ path, code: "UNSUPPORTED_PATH" });
+			leave(path, "its path is too long");
+		}
 		if (kind === "folder") folders.set(path, written);
 		if (written === null) continue;
-		const source = joinPath(
-			options.dir,
-			options.style === "windows" ? path.replaceAll("/", "\\") : path,
-			options.style,
-		);
 		items.push({ source, path: written, kind, size });
 	}
 	const total = readingTotal();
 	for (const reading of readings) total.add(reading);
-	return { items, links, unreadable, others, renamed, tooMany: total.isTooMany() };
+	return { items, links, unreadable, others, renamed, leftOut, tooMany: total.isTooMany() };
 }
 
 /** What the card says of the items to write. */
@@ -293,7 +358,7 @@ export function writtenItems(
 
 /** Whether something is written under a full path that some Windows programs cannot open. */
 export function hasLongPath(items: readonly PlanItem[], destination: string): boolean {
-	// A drive's root ends with its separator.
-	const before = destination.replace(/[\\/]$/, "").length + 1;
+	// A drive's root ends with its separator; an archive has no destination.
+	const before = destination === "" ? 0 : destination.replace(/[\\/]$/, "").length + 1;
 	return items.some((item) => before + item.path.length > WINDOWS_COMMON_PATH_LENGTH);
 }

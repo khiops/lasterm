@@ -28,6 +28,12 @@ vi.mock("@tauri-apps/api/window", () => ({
 		return { isMaximized: async () => false, onResized: async () => () => {} };
 	},
 }));
+/** The Windows desktop, whose terminals open their menu by the keyboard. */
+const windows = vi.hoisted(() => ({ on: false }));
+vi.mock("./utils/tauri-runtime.js", async (original) => ({
+	...(await original<typeof import("./utils/tauri-runtime.js")>()),
+	isWindowsDesktop: () => windows.on,
+}));
 
 import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import "./styles/base.css";
@@ -98,6 +104,7 @@ beforeEach(async () => {
 afterEach(async () => {
 	await unmountWindow();
 	desktop.on = false;
+	windows.on = false;
 	document.documentElement.removeAttribute("style");
 	vi.restoreAllMocks();
 });
@@ -1904,6 +1911,37 @@ describe("a menu over the window", () => {
 		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(3);
 		expect(document.activeElement?.closest("[data-tab-id]")).toBeNull();
 		expect(document.activeElement).not.toBe(document.body);
+	});
+
+	it("of a terminal, opened by its shortcut, and the file columns' close each other", async () => {
+		windows.on = true;
+		const answer = { path: "/home", entries: [{ name: "a.txt", kind: "file", size: 1 }] };
+		await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+			answers: { "GET /api/channels/T1/files": () => json(answer) },
+		});
+		focusPane("P1");
+		await press("E", { ctrl: true, shift: true });
+		const name = await vi.waitFor(() => {
+			const found = document.querySelector<HTMLElement>('.files-sort[data-sort="name"]');
+			if (found === null) throw new Error("no list");
+			return found;
+		});
+		const open = () => [...document.querySelectorAll<HTMLElement>("[data-app-menu]")];
+		const columns = async () => {
+			name.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			expect(open().map((el) => el.classList.contains("context-menu"))).toEqual([false]);
+			expect(open()[0]?.contains(document.activeElement)).toBe(true);
+		};
+		await columns();
+		focusPane("P1");
+		await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+		await settle();
+		expect(open().map((el) => el.classList.contains("context-menu"))).toEqual([true]);
+		expect(open()[0]?.contains(document.activeElement)).toBe(true);
+		await columns();
 	});
 
 	it("of a pane that is not the active one gives the keyboard to its terminal", async () => {

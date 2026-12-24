@@ -1041,6 +1041,17 @@ back only as it goes (`pagehide`): a tab duplicated meanwhile finds none, and dr
 A first frame that is not AUTH is also answered `AUTH_FAIL`, and the socket closed. A socket that
 sends no AUTH within 10 s is closed with code `4001`, reason `AUTH_TIMEOUT`.
 
+The hub bounds the size of the messages it reads:
+
+| When | Limit | Past it |
+|------|-------|---------|
+| Before `AUTH_OK`, one message | 4 KiB | Not decoded: `AUTH_FAIL`, and the socket closed |
+| Before `AUTH_OK`, everything the connection sends | 64 KiB | The connection is dropped, without an answer |
+| Any message | 100 MiB | That socket is closed with `1009` (Message Too Big) |
+
+The largest message a client sends is a TRANSFER_START (§ 4.19), which names every item of an
+upload. On a hub without authentication, which only tests run, the last limit alone applies.
+
 `AUTH_FAIL` is a verdict on the token: a client that receives it discards the token and pairs
 again. When the hub cannot read its token store it has no verdict, so it sends no `AUTH_FAIL` and
 closes the socket with code `1013` (Try Again Later), reason `AUTH_UNAVAILABLE`. The client keeps

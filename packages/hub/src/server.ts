@@ -76,7 +76,7 @@ import { TransfersDAL } from "./storage/transfers-dal.js";
 import { ThemeManager } from "./theme-manager.js";
 import { TransferService } from "./transfers/transfer-service.js";
 import { registerWebUiDirectory } from "./web-ui-files.js";
-import { registerWsRoutes, type WsRoutes } from "./ws/ws-handler.js";
+import { registerWsRoutes, WS_MAX_MESSAGE_BYTES, type WsRoutes } from "./ws/ws-handler.js";
 
 declare module "fastify" {
 	interface FastifyInstance {
@@ -493,7 +493,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 	// Register WebSocket support and routes when a dbManager is provided
 	let sessionManager: SessionManager | null = null;
 	if (options?.dbManager) {
-		await server.register(websocket);
+		await server.register(websocket, { options: { maxPayload: WS_MAX_MESSAGE_BYTES } });
 
 		// Load config from config.toml before creating SessionManager
 		const gcConfig = loadGcConfig(configDir);

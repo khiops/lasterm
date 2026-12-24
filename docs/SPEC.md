@@ -1706,9 +1706,10 @@ real path of `logs`, and opens it.
 ```
 Config dir (created 0700; SECURITY.md § 2.2, item 1):
 ├── config.toml              # User preferences (layer 2). Rewritten through config.toml.tmp when a
-                             #        setting is saved, with the umask's mode
+                             #        setting is saved, with the umask's mode. A new installation's first
+                             #        start creates it, on the neutral themes (CONFIG_REFERENCE.md)
 ├── auth.json                # { token: "crypto-random-hex" } (0600; on Windows the profile's default ACL)
-├── themes/                  # <name>.json: the bundled themes, copied in at each start when missing,
+├── themes/                  # <name>.json: the bundled themes, added at each start where no file has the name,
                              #        and the ones saved from Settings
 ├── fonts/                   # fonts uploaded from Settings, served under /public/fonts/
 ├── sounds/                  # bell sounds placed there by hand, served under /public/sounds/

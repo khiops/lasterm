@@ -223,3 +223,17 @@ describe("ChannelSidebar, the ungrouped group's name", () => {
 		);
 	});
 });
+
+describe("ChannelSidebar's bin", () => {
+	it("is a drawing, with a name, and no emoji", async () => {
+		const { channelsStore } = mountSidebar();
+		channelsStore.channels = channelsStore.channels.map((c) =>
+			c.id === "g1" ? { ...c, status: "dead" as const } : c,
+		);
+		await nextTick();
+		const bin = root.querySelector(".sidebar-header__clear-btn");
+		expect(bin?.querySelector("svg.app-icon path")).not.toBeNull();
+		expect(bin?.textContent?.trim()).toBe("");
+		expect(bin?.getAttribute("aria-label")).not.toBe("");
+	});
+});

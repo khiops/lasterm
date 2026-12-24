@@ -1,12 +1,20 @@
-import { BUNDLED_THEMES, type Channel, type Host, type HostGroup } from "@lasterm/shared";
+import {
+	BUNDLED_THEMES,
+	type Channel,
+	type Host,
+	type HostGroup,
+	type LaunchProfile,
+} from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useCommandPalette } from "../composables/useCommandPalette.js";
 import type { PaneNode } from "../composables/usePaneTree.js";
+import { useRecentPaletteItems } from "../composables/useRecentPaletteItems.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
+import { useProfilesStore } from "../stores/profiles.js";
 import { useThemeStore } from "../stores/theme.js";
 import CommandPalette from "./CommandPalette.vue";
 import PaneLayout from "./PaneLayout.vue";
@@ -353,5 +361,87 @@ describe("CommandPalette host rows (#625)", () => {
 		row().dispatchEvent(new MouseEvent("click", { bubbles: true }));
 		expect(openOnHost).toHaveBeenCalledExactlyOnceWith("web-2");
 		expect(useHostsStore().selectedHostId).toBe("local");
+	});
+});
+
+// #1378: a drawing for each kind of row, and its kind in words only where no heading says it.
+describe("CommandPalette's rows", () => {
+	const EMOJI = /\p{Extended_Pictographic}/u;
+	const profile = (id: string, icon: Partial<LaunchProfile>) => ({
+		id,
+		name: id,
+		shell: "pwsh",
+		mode: "shell" as LaunchProfile["mode"],
+		elevated: false,
+		supportedOs: "all" as LaunchProfile["supportedOs"],
+		iconType: "auto" as LaunchProfile["iconType"],
+		sortOrder: 0,
+		effectiveSort: 0,
+		createdAt: STAMP,
+		updatedAt: STAMP,
+		...icon,
+	});
+
+	async function open(recents: string[]): Promise<void> {
+		vi.spyOn(useProfilesStore(), "loadHostProfiles").mockResolvedValue();
+		useProfilesStore().hostProfiles = [
+			profile("plain", {}),
+			profile("chosen", { iconType: "emoji", iconValue: "🦊" }),
+		];
+		const recent = useRecentPaletteItems();
+		recent.clearRecent();
+		for (const id of [...recents].reverse()) recent.pushRecent(id);
+		root = document.createElement("div");
+		document.body.appendChild(root);
+		app = createApp({ render: () => h(CommandPalette) });
+		app.mount(root);
+		useCommandPalette().open();
+		await nextTick();
+		onTestFinished(() => {
+			useCommandPalette().close();
+			recent.clearRecent();
+		});
+	}
+
+	/** The rows under a heading, each as its label, its picture and the kind it says. */
+	function under(heading: string): Array<{ label: string; picture: string; kind: string | null }> {
+		const rows = [...document.querySelectorAll<HTMLElement>(".palette-results > *")];
+		const start = rows.findIndex((el) => el.textContent?.trim() === heading);
+		if (start === -1) throw new Error(`no heading ${heading}`);
+		const end = rows.findIndex((el, i) => i > start && el.matches(".palette-group-label"));
+		return rows.slice(start + 1, end === -1 ? undefined : end).map((el) => {
+			const icon = el.querySelector(".palette-item-icon");
+			return {
+				label: el.querySelector(".palette-item-label")?.textContent ?? "",
+				picture: icon?.querySelector("svg.app-icon path") ? "drawing" : (icon?.textContent ?? ""),
+				kind: el.querySelector(".palette-item-type")?.textContent ?? null,
+			};
+		});
+	}
+
+	it("show a drawing, or the emoji the user chose, and no kind under a heading that says it", async () => {
+		await open([]);
+		const actions = under("Actions");
+		expect(actions.length).toBeGreaterThan(3);
+		for (const { label, picture, kind } of actions) {
+			expect([label, picture, kind]).toEqual([label, "drawing", null]);
+			expect(label).not.toMatch(EMOJI);
+		}
+		expect(under("Channels")).toEqual([{ label: "migrations", picture: "drawing", kind: null }]);
+		expect(under("Profiles")).toEqual([
+			{ label: "plain", picture: "drawing", kind: null },
+			{ label: "chosen", picture: "🦊", kind: null },
+		]);
+		const search = document.querySelector(".palette-search") as HTMLElement;
+		expect(search.querySelector("svg.app-icon path")).not.toBeNull();
+		expect(search.textContent).not.toMatch(EMOJI);
+	});
+
+	it("say their kind under Recent, save an action, and a host keeps its row", async () => {
+		await open(["channel:ch-mig", "profile:plain", "action:files-show", "host:web-2"]);
+		const recent = under("Recent");
+		expect(recent.map(({ kind }) => kind)).toEqual(["Channel", "Profile", null, null]);
+		const host = [...document.querySelectorAll(".palette-item")][3];
+		expect(host?.querySelector(".host-pick-row__label")?.textContent).toBe("web-2");
 	});
 });

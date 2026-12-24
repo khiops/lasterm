@@ -453,6 +453,16 @@ describe("useThemeStore", () => {
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-danger-rgb", expectedRgb);
 		});
 
+		// A theme file is a user's: an optional colour that is none counts as absent (#1378).
+		it("applies a theme whose badgeDanger is a number", () => {
+			const theme = { ...catppuccinMocha, ui: { ...catppuccinMocha.ui, badgeDanger: 42 } };
+			expect(() => useThemeStore().applyTheme(theme as unknown as LastermTheme)).not.toThrow();
+			expect(setPropertyMock).toHaveBeenCalledWith(
+				"--nt-ground-danger",
+				expect.stringMatching(/^#[0-9a-f]{6}$/),
+			);
+		});
+
 		it("applyTheme sets --nt-danger-rgb on every theme switch", () => {
 			const store = useThemeStore();
 

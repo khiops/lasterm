@@ -440,6 +440,22 @@ describe("TerminalPane given back the terminal it spawned (#965)", () => {
 		return channel;
 	}
 
+	// #1378: the hub knows no terminal yet, so there is nothing to ask it for.
+	it("shows write access to nobody, with no action, until its terminal has started", async () => {
+		const access = () => ({
+			state: root.querySelector(".wl-indicator")?.className,
+			actions: root.querySelectorAll(".wl-indicator button").length,
+		});
+		openNew(HOST);
+		await vi.waitFor(() => expect(spawns()).toHaveLength(1));
+		await settle();
+		expect(access()).toEqual({ state: "wl-indicator state-free", actions: 0 });
+
+		spawnOk(REAL);
+		await settle();
+		expect(access().actions).toBeGreaterThan(0);
+	});
+
 	it("does not attach the terminal it has just spawned", async () => {
 		await spawnedReal();
 

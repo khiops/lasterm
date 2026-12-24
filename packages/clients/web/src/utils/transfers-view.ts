@@ -16,12 +16,14 @@ import {
 	type TransferNotResumedReason,
 	type TransferOutcome,
 } from "@lasterm/shared";
+import { downloadListMessages } from "../i18n/download-list-messages.js";
 import { interruptedUploadMessages as interruptedCopy } from "../i18n/interrupted-upload-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import { transferItemError } from "../i18n/transfer-error-messages.js";
 import { transferListMessages as listCopy } from "../i18n/transfer-list-messages.js";
 import { transferChipMessages, transferMessages } from "../i18n/transfer-messages.js";
 import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
+import type { DownloadRow } from "./downloads-view.js";
 import { formatSize } from "./files-panel.js";
 
 interface DisplayFormat {
@@ -56,6 +58,8 @@ export interface UploadItemView {
 	readonly existing?: TransferExisting | null | undefined;
 	/** A folder where a file goes, or the reverse: only Keep both or Skip. */
 	readonly typeClash?: boolean | undefined;
+	/** The number a download's question has: an answer is for that one, not for a later one (#840). */
+	readonly question?: number | undefined;
 	/** The last modification of the file sent, for the conflict card and for a resume. */
 	readonly mtime?: number | undefined;
 }
@@ -136,6 +140,37 @@ export type ResumeState =
 			readonly why: "denied" | "timeout" | "unsupported" | "unknown";
 	  }
 	| { readonly phase: "discarding" };
+
+/** A row of Transfers: an upload of this window, or a download of this computer (#840). */
+export type TransferRow = UploadView | DownloadRow;
+
+export function isDownload(row: TransferRow): row is DownloadRow {
+	return "download" in row;
+}
+
+/** What a row's groups and counts say of it. */
+interface Standing {
+	readonly moving: boolean;
+	readonly paused: boolean;
+	readonly interrupted: boolean;
+	readonly failed: boolean;
+	readonly deciding: boolean;
+}
+
+function standing(row: TransferRow): Standing {
+	const { states } = row.totals;
+	const status = isDownload(row) ? row.download.status : null;
+	return {
+		moving:
+			status === null
+				? isActive(row.totals)
+				: status === "running" || status === "waiting" || status === "pausing",
+		paused: status === "paused",
+		interrupted: (isDownload(row) ? status : row.state) === "interrupted",
+		failed: count(states, "failed") > 0,
+		deciding: count(states, "conflict") > 0,
+	};
+}
 
 /** Files by state, and bytes, of an upload or of a folder in it. */
 export interface UploadCounts {
@@ -253,8 +288,15 @@ export interface TreeNode {
 	readonly counts: UploadCounts;
 }
 
-/** An upload's items as a tree, from its roots; conflicts and failures first at each level. */
-export function buildTree(items: readonly UploadItemView[]): TreeNode[] {
+/**
+ * Items as a tree, from its roots; conflicts and failures first at each level. A folder of a
+ * download can itself fail or wait for an answer: it counts beside the files it holds. So does
+ * one without files that was cancelled, which nothing else would show.
+ */
+export function buildTree(
+	items: readonly UploadItemView[],
+	direction: "upload" | "download" = "upload",
+): TreeNode[] {
 	const byPath = new Map<string, { item: UploadItemView; children: string[] }>();
 	const roots: string[] = [];
 	for (const item of items) byPath.set(item.relPath, { item, children: [] });
@@ -267,12 +309,20 @@ export function buildTree(items: readonly UploadItemView[]): TreeNode[] {
 	const build = (path: string): TreeNode => {
 		const entry = byPath.get(path) as { item: UploadItemView; children: string[] };
 		const children = orderNodes(entry.children.map(build));
-		const own = entry.item.kind === "file" ? countItems([entry.item]) : null;
+		const { kind, state } = entry.item;
+		const own = kind === "file" ? countItems([entry.item]) : null;
+		const counts = children.map((child) => child.counts);
+		const asks =
+			direction === "download" &&
+			(state === "failed" ||
+				state === "conflict" ||
+				(state === "cancelled" && counts.every((held) => held.files === 0)));
+		if (own === null && asks) counts.push({ files: 0, bytes: 0, acked: 0, states: { [state]: 1 } });
 		return {
 			item: entry.item,
 			name: path.slice(path.lastIndexOf("/") + 1),
 			children,
-			counts: own ?? mergeCounts(children.map((child) => child.counts)),
+			counts: own ?? mergeCounts(counts),
 		};
 	};
 	return orderNodes(roots.map(build));
@@ -334,9 +384,14 @@ export function folderText(counts: UploadCounts, display = english): string {
 	].join(", ");
 }
 
-/** A folder whose every file is placed: one line, collapsed. */
+/** A folder whose every file is placed, and with nothing in it to retry: one line, collapsed. */
 export function isFullyPlaced(counts: UploadCounts): boolean {
-	return counts.files > 0 && count(counts.states, "placed") === counts.files;
+	return (
+		counts.files > 0 &&
+		count(counts.states, "placed") === counts.files &&
+		!needsAttention(counts) &&
+		retriable(counts) === 0
+	);
 }
 
 /** How many files under a node a Retry would send again. */
@@ -360,8 +415,22 @@ export function cancellable(counts: UploadCounts): number {
 }
 
 /** A file's state in words: "waiting", "sending 40 %", "placed as a (1).txt", "failed: no space". */
-export function itemText(item: UploadItemView, display = english): string {
+export function itemText(
+	item: UploadItemView,
+	display = english,
+	direction: "upload" | "download" = "upload",
+): string {
 	const locale = display.locale;
+	if (direction === "download") {
+		if (item.state === "placed") return message(locale, downloadListMessages.itemSaved);
+		if (item.state === "sending")
+			return message(locale, downloadListMessages.itemUnderWay, {
+				percent: formatCount(
+					display.formatLocale,
+					percentOf({ bytes: item.size, acked: item.acked }),
+				),
+			});
+	}
 	switch (item.state) {
 		case "queued":
 		case "verifying":
@@ -399,19 +468,20 @@ export function itemText(item: UploadItemView, display = english): string {
 
 // ─── The groups ──────────────────────────────────────────────────────────────
 
-export interface TerminalGroup {
+export interface TerminalGroup<Row extends TransferRow = TransferRow> {
 	readonly channelId: string;
-	readonly uploads: readonly UploadView[];
+	/** Its uploads, and its downloads. */
+	readonly uploads: readonly Row[];
 }
 
-export interface HostGroup {
+export interface HostGroup<Row extends TransferRow = TransferRow> {
 	readonly hostId: string;
-	readonly terminals: readonly TerminalGroup[];
-	/** It holds the focused terminal's uploads. */
+	readonly terminals: readonly TerminalGroup<Row>[];
+	/** It holds the focused terminal's transfers. */
 	readonly focused: boolean;
 }
 
-function uploadRank(upload: UploadView): number {
+function rowRank(upload: TransferRow): number {
 	const counts = upload.totals;
 	if (count(counts.states, "conflict") > 0) return 0;
 	if (count(counts.states, "failed") > 0) return 1;
@@ -419,29 +489,29 @@ function uploadRank(upload: UploadView): number {
 }
 
 /**
- * The window's uploads, one group per host and one sub-group per terminal inside it; the group
+ * The rows, one group per host and one sub-group per terminal inside it; the group
  * of the focused terminal first, that terminal first in it. Within a terminal, conflicts and
  * failures first, then in the order they started. Focus moves reorder; they remove nothing.
  */
-export function groupUploads(
-	uploads: readonly UploadView[],
+export function groupUploads<Row extends TransferRow>(
+	uploads: readonly Row[],
 	focusedChannelId: string | null,
-): HostGroup[] {
+): HostGroup<Row>[] {
 	const ordered = [...uploads].sort((a, b) => a.seq - b.seq);
-	const hosts = new Map<string, Map<string, UploadView[]>>();
+	const hosts = new Map<string, Map<string, Row[]>>();
 	for (const upload of ordered) {
-		const terminals = hosts.get(upload.hostId) ?? new Map<string, UploadView[]>();
+		const terminals = hosts.get(upload.hostId) ?? new Map<string, Row[]>();
 		hosts.set(upload.hostId, terminals);
 		const list = terminals.get(upload.channelId) ?? [];
 		terminals.set(upload.channelId, list);
 		list.push(upload);
 	}
-	const groups: HostGroup[] = [...hosts].map(([hostId, terminals]) => {
+	const groups: HostGroup<Row>[] = [...hosts].map(([hostId, terminals]) => {
 		const list = [...terminals].map(([channelId, list]) => ({
 			channelId,
 			uploads: list
 				.map((upload, index) => ({ upload, index }))
-				.sort((a, b) => uploadRank(a.upload) - uploadRank(b.upload) || a.index - b.index)
+				.sort((a, b) => rowRank(a.upload) - rowRank(b.upload) || a.index - b.index)
 				.map(({ upload }) => upload),
 		}));
 		const focused = list.findIndex((t) => t.channelId === focusedChannelId);
@@ -502,7 +572,7 @@ export function afterFocusMove(byHand: ReadonlyMap<string, boolean>): Map<string
 	return new Map([...byHand].filter(([, expanded]) => expanded));
 }
 
-/** The filter: every upload of the window (the default), or the focused terminal's only. */
+/** The filter: every transfer (the default), or the focused terminal's only. */
 export type TransfersFilter = "all" | "terminal";
 
 export function filterGroups(
@@ -525,135 +595,151 @@ export function filterGroups(
  */
 export function groupSummary(
 	hostLabel: string,
-	uploads: readonly UploadView[],
+	uploads: readonly TransferRow[],
 	display = english,
 ): { text: string; warn: boolean } {
-	let running = 0;
-	let failed = 0;
-	let deciding = 0;
-	let done = 0;
-	let bytes = 0;
-	let acked = 0;
-	for (const upload of uploads) {
-		const counts = upload.totals;
-		if (count(counts.states, "conflict") > 0) deciding++;
-		if (count(counts.states, "failed") > 0) failed++;
-		if (isActive(counts)) {
-			running++;
-			bytes += counts.bytes;
-			acked += counts.acked;
-		} else if (!needsAttention(counts)) {
-			done++;
-		}
-	}
+	const sum = sumOf(uploads);
 	const parts = [
-		...(failed > 0 ? [counted(transferMessages.failed, failed, display)] : []),
-		...(deciding > 0 ? [counted(transferMessages.conflict, deciding, display)] : []),
-		...(running > 0
+		...(sum.failed > 0 ? [counted(transferMessages.failed, sum.failed, display)] : []),
+		...(sum.deciding > 0 ? [counted(transferMessages.conflict, sum.deciding, display)] : []),
+		...(sum.running > 0
 			? [
 					message(display.locale, listCopy.runningProgress, {
-						count: formatCount(display.formatLocale, running),
-						percent: formatCount(display.formatLocale, percentOf({ bytes, acked })),
+						count: formatCount(display.formatLocale, sum.running),
+						percent: formatCount(display.formatLocale, percentOf(sum)),
 					}),
 				]
 			: []),
-		...(done > 0 ? [counted(listCopy.done, done, display)] : []),
+		...(sum.paused > 0 ? [counted(downloadListMessages.pausedCount, sum.paused, display)] : []),
+		...(sum.done > 0 ? [counted(listCopy.done, sum.done, display)] : []),
 	];
 	return {
 		text: [hostLabel, ...(parts.length > 0 ? [parts.join(", ")] : [])].join(" · "),
-		warn: failed + deciding > 0,
+		warn: sum.failed + sum.deciding > 0,
 	};
+}
+
+/** Rows by what they are at, and the bytes of the running ones. */
+function sumOf(rows: readonly TransferRow[]) {
+	const sum = {
+		running: 0,
+		paused: 0,
+		interrupted: 0,
+		failed: 0,
+		deciding: 0,
+		done: 0,
+		bytes: 0,
+		acked: 0,
+	};
+	for (const row of rows) {
+		const { moving, paused, interrupted, failed, deciding } = standing(row);
+		if (interrupted) {
+			sum.interrupted++;
+			continue;
+		}
+		if (failed) sum.failed++;
+		if (deciding) sum.deciding++;
+		if (paused) sum.paused++;
+		if (moving) {
+			sum.running++;
+			sum.bytes += row.totals.bytes;
+			sum.acked += row.totals.acked;
+		} else if (!paused && !failed && !deciding) sum.done++;
+	}
+	return sum;
 }
 
 /** What the Transfers header counts: "2 running, 1 failed, 1 interrupted", or "none". */
 export function transfersCount(
-	uploads: readonly UploadView[],
+	uploads: readonly TransferRow[],
 	display = english,
 ): { text: string; warn: boolean } {
-	let running = 0;
-	let failed = 0;
-	let deciding = 0;
-	let interrupted = 0;
-	for (const upload of uploads) {
-		const counts = upload.totals;
-		if (upload.state === "interrupted") {
-			interrupted++;
-			continue;
-		}
-		if (isActive(counts)) running++;
-		if (count(counts.states, "failed") > 0) failed++;
-		if (count(counts.states, "conflict") > 0) deciding++;
-	}
-	const parts = [
-		...(running > 0 ? [counted(listCopy.running, running, display)] : []),
-		...(failed > 0 ? [counted(transferMessages.failed, failed, display)] : []),
-		...(deciding > 0 ? [counted(transferMessages.conflict, deciding, display)] : []),
-		...(interrupted > 0 ? [counted(transferMessages.interrupted, interrupted, display)] : []),
-	];
+	const sum = sumOf(uploads);
+	const named = [
+		[sum.running, listCopy.running],
+		[sum.paused, downloadListMessages.pausedCount],
+		[sum.failed, transferMessages.failed],
+		[sum.deciding, transferMessages.conflict],
+		[sum.interrupted, transferMessages.interrupted],
+	] as const;
+	const parts = named.flatMap(([n, key]) => (n > 0 ? [counted(key, n, display)] : []));
 	return {
 		text: parts.length > 0 ? parts.join(", ") : message(display.locale, listCopy.none),
-		warn: failed + deciding > 0,
+		warn: sum.failed + sum.deciding > 0,
 	};
 }
 
 /**
- * A pane's chip: that pane's terminal's uploads only, "↑ 2 · 64 %" while they move,
- * "⚠ 1 failed" or "⚠ 1 to decide" when one waits on the user; null when there is none to show. Its label says it whole, and that a click
- * shows it in Transfers.
+ * A pane's chip: that pane's terminal's transfers only, "↑ 2 · 64 %" and "↓ 1 · 40 %" while they
+ * move, "↓ paused · 40 %", "⚠ 1 failed" or "⚠ 1 to decide" when one waits on the user; null when
+ * there is none to show. A direction that waits on the user says only that, and leaves the other
+ * one shown. Its label says it whole, and that a click shows it in Transfers.
  */
 export function chipFor(
-	uploads: readonly UploadView[],
+	rows: readonly TransferRow[],
 	channelId: string,
 	display = english,
 ): { text: string; warn: boolean; label: string } | null {
-	let running = 0;
-	let failed = 0;
-	let deciding = 0;
-	let bytes = 0;
-	let acked = 0;
-	for (const upload of uploads) {
-		if (upload.channelId !== channelId) continue;
-		const counts = upload.totals;
-		if (count(counts.states, "failed") > 0) failed++;
-		if (count(counts.states, "conflict") > 0) deciding++;
-		if (isActive(counts)) {
-			running++;
-			bytes += counts.bytes;
-			acked += counts.acked;
-		}
+	const here = rows.filter((row) => row.channelId === channelId);
+	const downloads = here.filter((row) => isDownload(row) && !standing(row).interrupted);
+	/** The files of all its downloads, as their rows count them: "Retry 2 failed". */
+	const files = (state: TransferItemState) =>
+		downloads.reduce((sum, row) => sum + count(row.totals.states, state), 0);
+	const up = sumOf(here.filter((row) => !isDownload(row)));
+	const down = { ...sumOf(downloads), failed: files("failed"), deciding: files("conflict") };
+	const sides = [
+		{ sum: up, labels: transferChipMessages, texts: transferChipMessages },
+		{ sum: down, labels: downloadListMessages.chipLabel, texts: downloadListMessages.chip },
+	];
+	const say = (
+		key: { readonly one: LocalizedMessage; readonly other: LocalizedMessage },
+		n: number,
+		percent = 0,
+	) =>
+		message(display.locale, isSingular(display.locale, n) ? key.one : key.other, {
+			count: formatCount(display.formatLocale, n),
+			percent,
+		});
+	const texts: string[] = [];
+	const labels: string[] = [];
+	const warns = ({ failed, deciding }: { failed: number; deciding: number }) =>
+		failed > 0 ? "failed" : deciding > 0 ? "deciding" : null;
+	for (const state of ["failed", "deciding"] as const) {
+		const n = sides.reduce((all, { sum }) => all + (warns(sum) === state ? sum[state] : 0), 0);
+		const text = state === "failed" ? transferMessages.failed : transferMessages.conflictChip;
+		if (n > 0) texts.push(`⚠ ${counted(text, n, display)}`);
+		for (const side of sides)
+			if (side.sum[state] > 0) labels.push(say(side.labels[state], side.sum[state]));
 	}
-	const label = (state: "failed" | "deciding" | "running", uploads: number, percent = 0) =>
-		message(
-			display.locale,
-			transferChipMessages[state][isSingular(display.locale, uploads) ? "one" : "other"],
-			{ count: formatCount(display.formatLocale, uploads), percent },
-		);
-	if (failed > 0) {
-		return {
-			text: `⚠ ${counted(transferMessages.failed, failed, display)}`,
-			warn: true,
-			label: label("failed", failed),
-		};
+	for (const side of sides) {
+		if (side.sum.running === 0) continue;
+		const percent = percentOf(side.sum);
+		if (warns(side.sum) === null)
+			texts.push(
+				message(display.locale, side.texts.progress, {
+					count: formatCount(display.formatLocale, side.sum.running),
+					percent,
+				}),
+			);
+		labels.push(say(side.labels.running, side.sum.running, percent));
 	}
-	if (deciding > 0) {
-		return {
-			text: `⚠ ${counted(transferMessages.conflictChip, deciding, display)}`,
-			warn: true,
-			label: label("deciding", deciding),
-		};
+	if (down.paused > 0) {
+		const paused = downloads.filter((row) => standing(row).paused);
+		const percent = percentOf({
+			bytes: paused.reduce((sum, row) => sum + row.totals.bytes, 0),
+			acked: paused.reduce((sum, row) => sum + row.totals.acked, 0),
+		});
+		if (down.running === 0 && warns(down) === null)
+			texts.push(message(display.locale, downloadListMessages.chip.paused, { percent }));
+		labels.push(say(downloadListMessages.chipLabel.paused, down.paused, percent));
 	}
-	if (running > 0) {
-		const percent = percentOf({ bytes, acked });
-		return {
-			text: message(display.locale, transferChipMessages.progress, {
-				count: formatCount(display.formatLocale, running),
-				percent,
-			}),
-			warn: false,
-			label: label("running", running, percent),
-		};
-	}
-	return null;
+	return texts.length === 0
+		? null
+		: {
+				text: texts.join("  "),
+				warn: warns(up) !== null || warns(down) !== null,
+				label: labels.join(" · "),
+			};
 }
 
 // ─── What the desktop shell is told ──────────────────────────────────────────
@@ -740,13 +826,30 @@ export function keptUntil(updatedAts: readonly (string | null | undefined)[]): D
 	return first === null ? null : new Date(first + TRANSFER_EXPIRY_MS);
 }
 
-/** The block folded by Not now, in one line: "4 interrupted uploads · kept until 12 Nov". */
-export function foldedText(count: number, until: Date | null, display?: DisplayFormat): string {
+/**
+ * The block folded by Not now, in one line: "4 interrupted uploads · kept until 12 Nov"; with
+ * downloads, "2 interrupted transfers".
+ */
+export function foldedText(
+	uploads: number,
+	downloads: number,
+	until: Date | null,
+	display?: DisplayFormat,
+): string {
 	const { locale, formatLocale } = display ?? english;
-	const forms = isSingular(locale, count)
-		? transferMessages.oneUpload
-		: transferMessages.otherUploads;
-	const summary = message(locale, forms, { count: formatCount(formatLocale, count) });
+	const total = uploads + downloads;
+	const one = isSingular(locale, total);
+	const forms =
+		downloads === 0
+			? one
+				? transferMessages.oneUpload
+				: transferMessages.otherUploads
+			: uploads > 0
+				? downloadListMessages.otherTransfers
+				: one
+					? downloadListMessages.oneDownload
+					: downloadListMessages.otherDownloads;
+	const summary = message(locale, forms, { count: formatCount(formatLocale, total) });
 	return until === null
 		? summary
 		: message(locale, transferMessages.keptUntil, {
@@ -865,7 +968,9 @@ export interface FolderConflict {
  * The folders of an upload that exist where it goes, with files waiting under them: the top ones
  * only, each said once ("7 of 120").
  */
-export function folderConflicts(upload: UploadView): FolderConflict[] {
+export function folderConflicts(
+	upload: Pick<UploadView, "items" | "folderConflicts">,
+): FolderConflict[] {
 	const byId = new Map(upload.items.map((item) => [item.itemId, item]));
 	const out: FolderConflict[] = [];
 	const shown: string[] = [];
@@ -916,7 +1021,9 @@ export function folderConflictText(
 }
 
 /** The files of an upload waiting for an answer that no folder conflict covers. */
-export function fileConflicts(upload: UploadView): UploadItemView[] {
+export function fileConflicts(
+	upload: Pick<UploadView, "items" | "folderConflicts">,
+): UploadItemView[] {
 	const folders = folderConflicts(upload).map((fc) => fc.item.relPath);
 	return upload.items.filter(
 		(item) =>

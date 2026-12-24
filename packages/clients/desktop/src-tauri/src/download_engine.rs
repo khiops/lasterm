@@ -259,6 +259,14 @@ pub(crate) struct Count {
     pub other_kind: Vec<u32>,
 }
 
+/// What "Show in folder" shows.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Reveal {
+    /// A file downloaded alone, under the name it took.
+    File(PathBuf),
+    Folder(PathBuf),
+}
+
 #[derive(Clone)]
 struct Destination {
     path: PathBuf,
@@ -1660,18 +1668,43 @@ impl Engine {
         notices
     }
 
+    /// Where a download is, by its own record: the page names no folder.
+    pub fn to_reveal(&self, id: &str) -> Result<Reveal, String> {
+        let (root, alone) = {
+            let mut inner = self.lock();
+            let live = inner.find(id).filter(|live| live.listed());
+            let live = live.ok_or("UNKNOWN_DOWNLOAD: it is no longer there")?;
+            let root = live.download.head.root.clone();
+            let alone = match live.download.items.as_slice() {
+                [item] if !item.is_folder() && item.state == State::Saved => item.name.clone(),
+                _ => None,
+            };
+            (root, alone)
+        };
+        if let Some(file) = alone.map(|name| root.join(name)) {
+            if matches!(self.disk().look(&long_path(&file)), Ok(Seen::File(_))) {
+                return Ok(Reveal::File(file));
+            }
+        }
+        if !self.disk().is_folder(&long_path(&root)) {
+            return Err(self.folder_missing());
+        }
+        Ok(Reveal::Folder(root))
+    }
+
     // ── Orders ──────────────────────────────────────────────────────────────
 
     pub fn order(self: &Arc<Self>, id: &str, order: Order) -> Result<(), String> {
-        self.order_while(id, order, |_| true)
+        self.order_while(id, order, |_, _| true)
     }
 
-    /// `order`, unless `holds` is no longer true of the download when it is taken.
+    /// `order`, unless `holds` is no longer true of the download, and of the days
+    /// set, when it is taken.
     fn order_while(
         self: &Arc<Self>,
         id: &str,
         order: Order,
-        holds: impl Fn(&Live) -> bool,
+        holds: impl Fn(&Live, Option<u32>) -> bool,
     ) -> Result<(), String> {
         let at = self.world.wall();
         let resumes = matches!(order, Order::Resume | Order::Retry { .. });
@@ -1684,9 +1717,10 @@ impl Engine {
             !resumes || self.disk().is_folder(&long_path(&root))
         };
         let mut inner = self.lock();
+        let keep_days = inner.keep_days;
         let live = inner
             .find(id)
-            .filter(|live| holds(live))
+            .filter(|live| holds(live, keep_days))
             .ok_or("UNKNOWN_DOWNLOAD: it is no longer there")?;
         let known = |items: &Option<Vec<u32>>, live: &Live| {
             let count = live.download.items.len();
@@ -2140,16 +2174,18 @@ impl Engine {
     fn discard_expired(self: &Arc<Self>) {
         let now = self.world.now();
         let wall = self.world.wall();
-        let days = self.lock().keep_days.filter(|days| *days > 0);
-        let Some(days) = days else {
-            return;
-        };
-        let is_expired = |live: &Live| {
+        let is_expired = |live: &Live, keep_days: Option<u32>| {
             matches!(live.download.mode, Mode::Paused | Mode::Interrupted(_))
-                && wall.saturating_sub(live.download.last) > u64::from(days) * DAY_MS
+                && keep_days.is_some_and(|days| {
+                    days > 0 && wall.saturating_sub(live.download.last) > u64::from(days) * DAY_MS
+                })
         };
         let expired: Vec<(String, PathBuf)> = {
             let mut inner = self.lock();
+            let keep_days = inner.keep_days;
+            if keep_days.unwrap_or(0) == 0 {
+                return;
+            }
             if inner
                 .expiry_seen
                 .is_some_and(|seen| now.saturating_sub(seen) < IDLE_TICK)
@@ -2160,7 +2196,7 @@ impl Engine {
             inner
                 .live
                 .iter()
-                .filter(|live| is_expired(live))
+                .filter(|live| is_expired(live, keep_days))
                 .map(|live| {
                     let head = &live.download.head;
                     (head.id.clone(), head.root.clone())
@@ -2170,7 +2206,7 @@ impl Engine {
         for (id, root) in expired {
             if self.disk().is_folder(&long_path(&root)) {
                 // Not recorded, it is tried again at the next look; resumed
-                // meanwhile, it stays.
+                // meanwhile, or kept longer, it stays.
                 let _ = self.order_while(&id, Order::Discard, is_expired);
             }
         }

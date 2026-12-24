@@ -1882,7 +1882,7 @@ mod continues_after_a_lost_connection {
         bench.set(1, 7);
         bench.host_file("a", b"a", "ms1");
         bench.host_file("b", b"b", "ms1");
-        bench.hub.reply("a", [Reply::Hold(1)]);
+        bench.hub.reply("a", [Reply::Hold(0)]);
         bench.hub.reply("b", [Reply::Refuse(404, "HOST_NOT_FOUND")]);
         let id = bench.start(&["a", "b"]);
         bench.until("the first file", |bench| bench.hub.open() == ["a"]);
@@ -3523,6 +3523,24 @@ mod unfinished_downloads_expire {
         assert_eq!(bench.items(&id), ["saved", "saved"]);
     }
 
+    /// Wrong implementation: discard by the days read before the folder was looked at.
+    #[test]
+    fn kept_longer_as_its_days_are_looked_at_it_stays() {
+        for longer in [0, 30] {
+            for (mut bench, id) in [paused(), interrupted()] {
+                bench.set(2, 7);
+                let look = Stopped::at(&bench.disk, When::Before, |op| *op == Op::IsFolder);
+                std::thread::scope(|scope| {
+                    scope.spawn(|| bench.advance(days(8)));
+                    look.arrived();
+                    bench.engine.set_settings(2, longer);
+                    look.go();
+                });
+                there(&bench, &id);
+            }
+        }
+    }
+
     #[test]
     fn zero_keeps_them() {
         for (mut bench, id) in [paused(), interrupted()] {
@@ -4256,4 +4274,59 @@ fn logs_no_name() {
     assert!(run.status.success(), "{log}");
     assert!(log.contains("the run writes here"), "{log}");
     assert!(!log.contains("zebra"), "{log}");
+}
+
+// ── W5 ──────────────────────────────────────────────────────────────────────
+
+#[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+mod show_in_folder {
+    use super::*;
+
+    #[test]
+    fn selects_a_file_downloaded_alone_under_the_name_it_took() {
+        let bench = Bench::new();
+        bench.host_file("a.log", b"new", "ms1");
+        bench.write("a.log", b"old");
+        bench.hub.reply("a.log", [Reply::Hold(1)]);
+        let id = bench.start_counted(&["a.log"], Some(Answer::KeepBoth));
+        bench.until("a.log", |bench| bench.hub.open().len() == 1);
+        // Nothing has its name yet.
+        assert_eq!(
+            bench.engine.to_reveal(&id),
+            Ok(Reveal::Folder(bench.dest.clone()))
+        );
+        bench.hub.release("a.log");
+        bench.until_status(&id, Status::Ended);
+        let taken = bench.dest.join("a (2).log");
+        assert_eq!(bench.engine.to_reveal(&id), Ok(Reveal::File(taken.clone())));
+        // Moved away since: its folder is still there to show.
+        std::fs::remove_file(taken).unwrap();
+        assert_eq!(
+            bench.engine.to_reveal(&id),
+            Ok(Reveal::Folder(bench.dest.clone()))
+        );
+    }
+
+    #[test]
+    fn shows_the_destination_of_several_and_says_when_it_is_gone() {
+        let bench = Bench::new();
+        for name in ["a", "b"] {
+            bench.host_file(name, b"x", "ms1");
+        }
+        let id = bench.start(&["a", "b"]);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(
+            bench.engine.to_reveal(&id),
+            Ok(Reveal::Folder(bench.dest.clone()))
+        );
+        std::fs::remove_dir_all(&bench.dest).unwrap();
+        assert_eq!(
+            bench.engine.to_reveal(&id),
+            Err("FOLDER_MISSING: The destination folder is not there".to_string())
+        );
+        assert_eq!(
+            bench.engine.to_reveal("another"),
+            Err("UNKNOWN_DOWNLOAD: it is no longer there".to_string())
+        );
+    }
 }

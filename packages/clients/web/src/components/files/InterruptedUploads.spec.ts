@@ -3,7 +3,7 @@
  * now and Discard all, each with its host, its destination and what was placed; Not now folds
  * them into one line; another device's says where it can be resumed from, with Discard only; one
  * whose files were not kept says to drop them again; one not resumed says why; a reader sees the
- * rows without actions; and Resume asks for the files' access inside the click.
+ * rows without actions; interrupted downloads (#840) in the same block; and Resume asks for the files' access inside the click.
  */
 import type { Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
@@ -15,10 +15,14 @@ vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import type { IWsClient } from "../../services/ws-client.js";
 import { useAuthStore } from "../../stores/auth.js";
+import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
+import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
+import type { ListedDownload } from "../../utils/desktop-downloads.js";
 import type { ResumeState } from "../../utils/transfers-view.js";
 import type { HandleStore, KeptItem, KeptUpload } from "../../utils/upload-handles.js";
 import TransfersPart from "./TransfersPart.vue";
@@ -314,5 +318,155 @@ describe("interrupted uploads", () => {
 		expect(rows()).toHaveLength(3);
 		expect(root.querySelector(".interrupted__all")).toBeNull();
 		expect(rows().flatMap((row) => buttons(row))).toEqual([]);
+	});
+});
+
+describe("interrupted downloads", () => {
+	let shell: ShellDownloads;
+	let stop: () => void;
+	const connect = () =>
+		vi.spyOn(useHostsStore(), "connectHost").mockResolvedValue({ ok: true, status: 200, body: {} });
+	const logs = (over: Partial<ListedDownload> = {}): ListedDownload =>
+		listedDownload("logs", ["saved", "saved", "waiting"], {
+			hostId: AD,
+			hostName: "AD",
+			terminal: ON_AD,
+			last: Date.parse("2026-11-07T10:00:00Z"),
+			status: "interrupted",
+			interruption: "closed",
+			...over,
+		});
+	const say = async (...downloads: ListedDownload[]) => {
+		shell.say(downloads);
+		await settle();
+	};
+	const row = () => root.querySelector("[data-interrupted-download]") as HTMLElement;
+	const keep = (days: number) => {
+		useConfigStore().uiConfig = {
+			onChannelDead: "readonly",
+			transfer: { keepUnfinishedDownloadsDays: days },
+		};
+	};
+
+	beforeEach(async () => {
+		HTMLElement.prototype.togglePopover ??= () => false;
+		shell = new ShellDownloads();
+		stop = useDownloadsStore().follow(shell);
+		await settle();
+	});
+	afterEach(() => stop());
+
+	it("are in the same block, each with its destination, what is saved, why, and until when", async () => {
+		await say(logs());
+		const block = root.querySelector("[data-interrupted-uploads]");
+		expect(text(block?.querySelector(".interrupted__title"))).toBe("Interrupted transfers");
+		expect(rows()).toHaveLength(4);
+		expect(text(row().querySelector(".interrupted__dest"))).toBe("→ This computer › Downloads");
+		expect(text(row().querySelector(".interrupted__placed"))).toBe(
+			"2 of 3 saved · Kept until Nov 14",
+		);
+		expect(text(row().querySelector("[data-interrupted-note]"))).toBe(
+			"Lasterm closed while it was running",
+		);
+		// An upload keeps its own date.
+		expect(text(rows()[0]?.querySelector(".interrupted__placed"))).toBe(
+			"118 of 120 placed · kept until Nov 12",
+		);
+		expect(text(root.querySelector(".transfers__count"))).toBe("· 4 interrupted");
+		expect(root.querySelectorAll("[data-download-row]")).toHaveLength(0);
+	});
+
+	it("are kept as long as the setting says, a paused one too, and for ever with 0", async () => {
+		keep(30);
+		await say(logs(), logs({ id: "paused", status: "paused", interruption: null }));
+		expect(text(row().querySelector(".interrupted__placed"))).toContain("Kept until Dec 7");
+		const until = () => root.querySelector("[data-download-until]");
+		expect(text(until())).toBe("Kept until Dec 7");
+		keep(0);
+		await settle();
+		expect(text(row().querySelector(".interrupted__placed"))).toBe("2 of 3 saved");
+		expect(until()).toBeNull();
+	});
+
+	it("say when their folder is gone, or when files could not take their names", async () => {
+		await say(logs({ interruption: "folder_missing" }));
+		const note = () => text(row().querySelector("[data-interrupted-note]"));
+		expect(note()).toBe("The folder is no longer there");
+		const placed = listedDownload("logs", ["saved", "failed"]);
+		await say(logs({ interruption: "not_placed", counts: { ...placed.counts, unplaced: 1 } }));
+		expect(note()).toBe("1 file could not be saved under its name");
+	});
+
+	it("connect their host with Resume, after a Disconnect too, once the order is recorded", async () => {
+		const asked = connect();
+		useHostsStore().updateSessionStatus(AD, "disconnected");
+		useHostsStore().setDisconnectedByUser([AD]);
+		await say(logs());
+		expect(buttons(row())).toEqual(["Connect and resume", "Discard"]);
+		expect(asked).not.toHaveBeenCalled();
+		shell.refusal = "FOLDER_MISSING: the folder is gone";
+		row().querySelector<HTMLButtonElement>("[data-interrupted-resume]")?.click();
+		await settle();
+		expect(asked).not.toHaveBeenCalled();
+		shell.refusal = null;
+		row().querySelector<HTMLButtonElement>("[data-interrupted-resume]")?.click();
+		await settle();
+		expect(shell.orders).toEqual([["logs", { order: "resume" }]]);
+		expect(asked.mock.calls).toEqual([[AD]]);
+	});
+
+	it("resume without their host when only names are left to take", async () => {
+		const asked = connect();
+		await say(logs({ toFetch: false, interruption: "not_placed" }));
+		expect(buttons(row())).toEqual(["Resume", "Discard"]);
+		row().querySelector<HTMLButtonElement>("[data-interrupted-resume]")?.click();
+		await settle();
+		expect(shell.orders).toEqual([["logs", { order: "resume" }]]);
+		expect(asked).not.toHaveBeenCalled();
+	});
+
+	it("are discarded one by one, the keyboard staying in the block", async () => {
+		await say(logs(), logs({ id: "other" }));
+		const discard = row().querySelector("[data-interrupted-discard]") as HTMLButtonElement;
+		discard.focus();
+		discard.click();
+		expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
+		shell.say([], { removed: ["logs"] });
+		await settle();
+		expect(document.activeElement?.classList.contains("interrupted__list")).toBe(true);
+		const notNow = root.querySelector("[data-interrupted-not-now]") as HTMLButtonElement;
+		notNow.focus();
+		notNow.click();
+		await settle();
+		expect(document.activeElement).toBe(root.querySelector("[data-interrupted-uploads]"));
+	});
+
+	it("are unfolded and brought in sight by the Show of a toast that names one", async () => {
+		await say(logs(), logs({ id: "other" }));
+		const transfers = useTransfersStore();
+		transfers.notNow();
+		await settle();
+		const inSight = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+		transfers.showTransfers(ON_AD, "other");
+		await settle();
+		expect(inSight.mock.contexts).toEqual([root.querySelector('[data-transfer-id="other"]')]);
+		// The row itself, not a button of it, which a held Enter would press.
+		expect(document.activeElement).toBe(root.querySelector('[data-transfer-id="other"]'));
+		inSight.mockRestore();
+	});
+
+	it("fold with the uploads on Not now, and are discarded with them", async () => {
+		useHostsStore().updateSessionStatus(AD, "active");
+		await say(logs());
+		(root.querySelector("[data-interrupted-not-now]") as HTMLButtonElement).click();
+		await settle();
+		expect(text(root.querySelector("[data-interrupted-show]"))).toBe(
+			"4 interrupted transfers · kept until Nov 12",
+		);
+		expect(shell.orders).toEqual([]);
+		(root.querySelector("[data-interrupted-show]") as HTMLButtonElement).click();
+		await settle();
+		(root.querySelector("[data-interrupted-discard-all]") as HTMLButtonElement).click();
+		expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
 	});
 });

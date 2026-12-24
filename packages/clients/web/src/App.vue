@@ -535,6 +535,7 @@ import { useAuthStore } from './stores/auth.js';
 import { useChannelsStore } from './stores/channels.js';
 import { useConfigStore } from './stores/config.js';
 import { useDisplayLanguageStore } from './stores/display-language.js';
+import { useDownloadsStore } from './stores/downloads.js';
 import { useFilesPanelStore } from './stores/files-panel.js';
 import { useHostVerifyStore } from './stores/host-verify.js';
 import { useKeybindingsStore } from './stores/keybindings.js';
@@ -874,12 +875,14 @@ watch(
 	{ flush: 'post' },
 );
 const transfers = useTransfersStore();
+const downloads = useDownloadsStore();
 watch(
 	() => displayedChannelIds(layout.layouts.value),
 	(ids) => {
 		filesPanel.setChannelsInTabs(new Set(ids));
-		// Closing a pane or a tab stops none of its uploads: one toast per gesture says so (#837).
+		// Closing a pane or a tab stops none of its transfers: a toast says so (#837, #840).
 		transfers.noteChannelsInTabs(new Set(ids));
+		downloads.noteChannelsInTabs(new Set(ids));
 	},
 	{ immediate: true },
 );
@@ -897,6 +900,7 @@ watch(
  * open_on_drag`), so that its folders are there to drop on.
  */
 let stopTransferGuards: (() => void) | null = null;
+let stopFollowingDownloads: (() => void) | null = null;
 
 function onWindowDragEnter(event: DragEvent): void {
 	if (!event.dataTransfer?.types.includes('Files')) return;
@@ -1664,6 +1668,7 @@ onMounted(async () => {
 	// While this window sends uploads, a browser asks before leaving, and the desktop shell is
 	// told so it can ask before closing or quitting (#837).
 	stopTransferGuards = transfers.startWindowGuards();
+	if (isTauriRuntime()) stopFollowingDownloads = downloads.follow();
 	window.addEventListener(WINDOW_BACKGROUND_RESTART_EVENT, onWindowBackgroundNeedsRestart);
 	try {
 		const { listen } = await import('@tauri-apps/api/event');
@@ -1779,6 +1784,7 @@ onUnmounted(() => {
 	stopHubUpdate();
 	window.removeEventListener('dragenter', onWindowDragEnter, { capture: true });
 	stopTransferGuards?.();
+	stopFollowingDownloads?.();
 });
 
 async function onCloseModalSelect(decision: { action: 'quit' | 'tray'; remember: boolean }): Promise<void> {

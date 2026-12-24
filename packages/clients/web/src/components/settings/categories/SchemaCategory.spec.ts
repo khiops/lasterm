@@ -101,6 +101,7 @@ const PANEL = [
 	"Open when files are dragged in",
 	"Transfers at once",
 	"Show hidden files",
+	"Keep unfinished downloads (days, 0 for no limit)",
 ];
 
 describe("Settings › File transfer", () => {
@@ -182,5 +183,46 @@ describe("Settings › File transfer", () => {
 		side.dispatchEvent(new Event("change"));
 		await nextTick();
 		expect(global.update).toHaveBeenLastCalledWith("global", "ui", "transfer.panelSide", "left");
+	});
+
+	it("keep unfinished downloads: 0 days is saved and read back as 0", async () => {
+		const { settingsStore, update } = mount("global");
+		const days = () =>
+			row("Keep unfinished downloads (days, 0 for no limit)").querySelector(
+				"input",
+			) as HTMLInputElement;
+		expect(days().value).toBe("7");
+		days().value = "0";
+		days().dispatchEvent(new Event("change"));
+		expect(update).toHaveBeenLastCalledWith(
+			"global",
+			"ui",
+			"transfer.keepUnfinishedDownloadsDays",
+			0,
+		);
+		const saved = cascade();
+		const kept = {
+			transfer: { ...DEFAULT_TRANSFER_CONFIG, keepUnfinishedDownloadsDays: 0 },
+		} as unknown as UiConfig;
+		settingsStore.cascade = { ...saved, ui: { ...saved.ui, global: kept, resolved: kept } };
+		await nextTick();
+		expect(days().value).toBe("0");
+	});
+
+	it("keep unfinished downloads: a number being typed, an empty or a refused one is not saved", async () => {
+		const { update } = mount("global");
+		const days = row("Keep unfinished downloads (days, 0 for no limit)").querySelector(
+			"input",
+		) as HTMLInputElement;
+		// On the way to 30.
+		days.value = "3";
+		days.dispatchEvent(new Event("input"));
+		expect(update).not.toHaveBeenCalled();
+		for (const refused of ["", "366", "1.5"]) {
+			days.value = refused;
+			days.dispatchEvent(new Event("change"));
+			expect(update).not.toHaveBeenCalled();
+			expect(days.value).toBe("7");
+		}
 	});
 });

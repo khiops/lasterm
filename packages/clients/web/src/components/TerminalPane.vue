@@ -2490,7 +2490,6 @@ function onDragEnd(): void {
 	align-items: center;
 	gap: 10px;
 	padding: 14px 18px;
-	max-width: 100%;
 	overflow-wrap: anywhere;
 	text-align: center;
 	/* The overlay lets clicks through to the terminal; its buttons must not. */

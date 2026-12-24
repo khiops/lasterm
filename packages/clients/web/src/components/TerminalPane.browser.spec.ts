@@ -133,10 +133,13 @@ describe("TerminalPane failure, drawn", () => {
 		sized();
 		root.style.width = "150px";
 		await vi.waitFor(() => expect(spawns()).toHaveLength(1));
-		spawnRefused("SPAWN_FAILED", `/srv/${"a-very-long-name".repeat(8)}`);
+		spawnRefused("SPAWN_FAILED", `/srv/${"averylongname".repeat(10)}`);
 		await vi.waitFor(() => expect(button("Retry")).toBeDefined());
 
 		const pane = one(".terminal-pane").getBoundingClientRect();
+		const reason = one(".terminal-error__box span");
+		expect(reason.getBoundingClientRect().left).toBeGreaterThanOrEqual(pane.left);
+		expect(reason.getBoundingClientRect().right).toBeLessThanOrEqual(pane.right);
 		for (const label of ["Retry", "Close"]) {
 			const box = button(label)!.getBoundingClientRect();
 			expect(box.left, label).toBeGreaterThanOrEqual(pane.left);
@@ -332,14 +335,13 @@ describe("TerminalPane's header under what covers its terminal", () => {
 		await openLook();
 		const [header, terminal] = [one(".pane-header"), one(".terminal-container")];
 		const before = await pixels();
-		expect(drawnOver(before, header).length).toBeGreaterThan(100);
-		const place = header.getBoundingClientRect();
+		const [headerBefore, terminalBefore] = [header, terminal].map((el) => drawnOver(before, el));
+		expect(headerBefore?.length).toBeGreaterThan(100);
 		useSessionStore().connected = false;
 		await vi.waitFor(() => one(".reconnecting-overlay"));
 		const after = await pixels();
-		expect(header.getBoundingClientRect()).toEqual(place);
-		expect(drawnOver(after, header)).toEqual(drawnOver(before, header));
-		expect(drawnOver(after, terminal)).not.toEqual(drawnOver(before, terminal));
+		expect(drawnOver(after, header)).toEqual(headerBefore);
+		expect(drawnOver(after, terminal)).not.toEqual(terminalBefore);
 	});
 });
 

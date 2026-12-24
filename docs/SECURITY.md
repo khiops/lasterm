@@ -496,6 +496,7 @@ EXPLORER-OPEN-IN in `docs/decisions.md` holds the whole contract.
 | Snapshots | spool.db | chmod 600 | SQLCipher |
 | Recordings waiting to be saved (#80): what a recorded terminal printed, secrets included, never its input | spool.db, until discarded or saved through the save dialog; a download without that dialog keeps it until Discard (STORAGE.md § 4.3) | chmod 600 | SQLCipher |
 | A saved recording | the `.cast` file the user chose | The file system's, as the user saved it | — |
+| Downloads of the desktop's engine (#840): the names and paths of the files on the host and here, the host's name, never their content or a token | `downloads/` in the desktop's data folder (SPEC.md § 7), until each one ended and the app started again | chmod 700 on the folder, 600 on the files; on Windows the profile's default ACL | — |
 | Config prefs | config.toml | Standard file perms | — |
 | SSH private key uploaded through the key browser | `~/.ssh/<name>`, the bytes as uploaded (§ 3.2) | 0600 once written, on Unix; on Windows the profile's default ACL | — |
 | Client token and UI state | `localStorage` of the browser for the hub's origin, or of the desktop's webview: the token (`lasterm_token`), the tab layout, the terminal search history | The browser or webview profile's own protection; nothing here encrypts it | — |

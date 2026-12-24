@@ -37,13 +37,16 @@ export const useThemeStore = defineStore("theme", () => {
 	/** The own theme of the terminal in front, its host's or its own; null when it has none. */
 	const scopeOverride = ref<LastermTheme | null>(null);
 
+	/** What the pairing screen wears, before any theme of the hub's is known; null once paired. */
+	const pairingTheme = ref<LastermTheme | null>(null);
+
 	/**
-	 * The theme in force, the one the window shows: a preview, else the own theme of the terminal
-	 * in front, else the global one. Every change of one of the three goes through `showActive`, so
-	 * a global change never covers the other two (#1382).
+	 * The theme in force, the one the window shows: the pairing screen's while it shows, else a
+	 * preview, else the own theme of the terminal in front, else the global one. Every change of
+	 * one of them goes through `showActive`, so none covers one before it (#1382).
 	 */
 	const activeTheme = computed(
-		() => previewTheme.value ?? scopeOverride.value ?? currentTheme.value,
+		() => pairingTheme.value ?? previewTheme.value ?? scopeOverride.value ?? currentTheme.value,
 	);
 
 	// ── Terminal theme callbacks ────────────────────────────────────────
@@ -133,6 +136,17 @@ export const useThemeStore = defineStore("theme", () => {
 		return activeLine(windowTheme(), { color, share: percent / 100 });
 	}
 
+	/** The scrollbars' colours: those chosen in the settings, but on the pairing screen, or the theme's. */
+	function paintScrollbar(chosen: AppearanceConfig["scrollbar"]): void {
+		const own = pairingTheme.value === null;
+		const theme = paintedTheme.value?.ui;
+		const thumb = (own && chosen.thumbColor) || theme?.scrollbarThumb;
+		const track = (own && chosen.trackColor) || theme?.scrollbarTrack;
+		const root = document.documentElement.style;
+		if (thumb) root.setProperty("--nt-scrollbar-thumb", thumb);
+		if (track) root.setProperty("--nt-scrollbar-track", track);
+	}
+
 	// ── Apply theme: set CSS variables on :root ─────────────────────────
 
 	function applyTheme(theme: LastermTheme): void {
@@ -143,6 +157,7 @@ export const useThemeStore = defineStore("theme", () => {
 		applyWindowTone(theme.type === "dark");
 
 		paintedTheme.value = theme;
+		root.setProperty("--nt-scheme", theme.type);
 		for (const [name, value] of Object.entries(surfaceVariables(theme))) {
 			root.setProperty(name, value);
 		}
@@ -192,8 +207,7 @@ export const useThemeStore = defineStore("theme", () => {
 		root.setProperty("--nt-accent", theme.ui.accent);
 		// Opaque, as the text drawn on it is chosen for.
 		root.setProperty("--nt-badge", solid(theme.ui.badge));
-		root.setProperty("--nt-scrollbar-thumb", theme.ui.scrollbarThumb);
-		root.setProperty("--nt-scrollbar-track", theme.ui.scrollbarTrack);
+		paintScrollbar(appearance.value.scrollbar);
 		root.setProperty("--nt-search-highlight", theme.ui.searchHighlight);
 		root.setProperty("--nt-search-highlight-active", theme.ui.searchHighlightActive);
 		// A theme's optional colours are not checked when it is read: one that is not a colour
@@ -342,6 +356,15 @@ export const useThemeStore = defineStore("theme", () => {
 		showActive();
 	}
 
+	/**
+	 * Dress the window for the pairing screen (#1378), dark or light, or, with null, give it back
+	 * the theme it would have shown. Display only: no choice changes and nothing is saved.
+	 */
+	function wearPairingTheme(mode: "dark" | "light" | null): void {
+		pairingTheme.value = mode === null ? null : (BUNDLED_THEMES[`lasterm-${mode}`] ?? null);
+		showActive();
+	}
+
 	// ── Appearance config (opacity, scrollbar, auto-switch) ─────────────
 
 	const appearance = ref<AppearanceConfig>({ ...DEFAULT_APPEARANCE });
@@ -391,12 +414,7 @@ export const useThemeStore = defineStore("theme", () => {
 					? `${scrollbar.widthThin}px`
 					: `${scrollbar.widthWide}px`;
 		root.setProperty("--nt-scrollbar-width", width);
-		if (scrollbar.thumbColor) {
-			root.setProperty("--nt-scrollbar-thumb", scrollbar.thumbColor);
-		}
-		if (scrollbar.trackColor) {
-			root.setProperty("--nt-scrollbar-track", scrollbar.trackColor);
-		}
+		paintScrollbar(scrollbar);
 		// The width above reaches only the -webkit- rules. Chromium 121+ ignores
 		// them once an element has a standard scrollbar-color, as every element
 		// has here, so the style reaches Chromium and Firefox through the standard
@@ -478,6 +496,7 @@ export const useThemeStore = defineStore("theme", () => {
 		previewHover,
 		clearPreview,
 		setScopeOverride,
+		wearPairingTheme,
 		initialize,
 		onTerminalThemeChange,
 		toXtermTheme,

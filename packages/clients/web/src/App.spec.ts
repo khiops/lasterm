@@ -4498,7 +4498,9 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 
 	it("asks first, naming the host and its terminals, and sends nothing on Cancel", async () => {
 		const hub = await openUpdateAgent();
-		expect(document.querySelector(".confirm-title")?.textContent).toBe("Update the agent on pi?");
+		expect(document.querySelector(".confirm-dialog h2")?.textContent).toBe(
+			"Update the agent on pi?",
+		);
 		expect(document.querySelector(".confirm-message")?.textContent).toBe(
 			"pi is served by agent 0.15.2; this Lasterm carries 0.22.1. Updating stops that agent and ends every terminal it is holding.",
 		);
@@ -4529,8 +4531,8 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 
 		await press("/", { ctrl: true });
 		const overlay = document.querySelector(".shortcuts-overlay");
-		const confirmation = document.querySelector(".confirm-overlay");
-		if (overlay === null || confirmation === null) throw new Error("both dialogs must be open");
+		const confirmation = document.querySelector(".confirm-dialog")?.parentElement;
+		if (overlay === null || !confirmation) throw new Error("both dialogs must be open");
 		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
 		expect(Number(getComputedStyle(overlay).zIndex)).toBeGreaterThan(
 			Number(getComputedStyle(confirmation).zIndex),
@@ -6397,5 +6399,116 @@ describe("a terminal with its own theme", () => {
 
 		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
 		expect(useThemeStore().currentTheme?.name).toBe("dracula");
+	});
+});
+
+// The shared menu's keys against the window's (#1378): what is pressed in a menu is the menu's,
+// and stays its own until it is released.
+describe("the keys pressed in a menu", () => {
+	const OPS: HostRow = { ...BRAVO, host_group_id: "G1" };
+	const open = async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, OPS],
+			hostGroups: [{ id: "G1", name: "ops" }],
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		focusPane("P1");
+		return { hub };
+	};
+	const menu = () => document.querySelector("[data-app-menu]");
+	const openMenu = async () => {
+		await rightClick(document.querySelector(".group-header"));
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+	};
+	const DELETE = "/api/host-groups/G1";
+	const question = () => document.querySelector(".group-action-dialog");
+	/** Happy DOM does not click a native button as the default action of Enter. */
+	const enter = async (repeat = false) => {
+		const at = document.activeElement;
+		const event = await press("Enter", { repeat });
+		if (!event.defaultPrevented && at instanceof HTMLButtonElement) at.click();
+		await settle();
+	};
+
+	it("leave the group's question unanswered while Enter is held, and answer it once pressed again", async () => {
+		const { hub } = await open();
+		const reached: string[] = [];
+		pane("P1")?.addEventListener("keydown", (event) => reached.push(event.key));
+		await openMenu();
+		await press("End");
+		expect(document.activeElement?.textContent?.trim()).toBe("Delete Group");
+		await enter();
+		expect(question()).not.toBeNull();
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+		await enter(true);
+		expect(question()).not.toBeNull();
+		button("Delete", question() as Element)?.focus();
+		await enter(true);
+		await enter(true);
+		expect(question()).not.toBeNull();
+		expect(hub.calls("DELETE", DELETE)).toHaveLength(0);
+		expect(reached).toEqual([]);
+
+		await press("Enter", { phase: "keyup" });
+		await enter();
+		await vi.waitFor(() => expect(question()).toBeNull());
+		expect(hub.calls("DELETE", DELETE)).toHaveLength(1);
+		// Held on after the question has gone, it reaches nothing.
+		focusPane("P1");
+		expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	});
+
+	it("keep a held Escape from the terminal behind", async () => {
+		await open();
+		const reached: string[] = [];
+		pane("P1")?.addEventListener("keydown", (event) => reached.push(event.key));
+		await rightClick(document.querySelector(".rail-hosts"));
+		await press("Escape");
+		expect(menu()).toBeNull();
+		focusPane("P1");
+		await press("Escape", { repeat: true });
+		await press("Escape", { repeat: true });
+		expect(reached).toEqual([]);
+		await press("Escape", { phase: "keyup" });
+		await press("Escape");
+		expect(reached).toEqual(["Escape"]);
+	});
+
+	it("reach neither the terminal nor the window's shortcuts", async () => {
+		const { hub } = await open();
+		const reached: string[] = [];
+		pane("P1")?.addEventListener("keydown", (event) => reached.push(event.key));
+		await openMenu();
+		const sent = hub.sent.length;
+		for (const key of ["ArrowDown", "ArrowUp", "Home", "End", "x"]) await press(key);
+		const settings = await press(",", { ctrl: true });
+		expect(settings.defaultPrevented).toBe(true);
+		const profile = await press("1", { ctrl: true, shift: true });
+		expect(profile.defaultPrevented).toBe(true);
+		expect(dialogs()).toEqual([]);
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		// And with the keyboard on the menu itself, as while none of its entries can be used.
+		(menu() as HTMLElement).focus();
+		await press(",", { ctrl: true, phase: "keyup" });
+		expect((await press(",", { ctrl: true })).defaultPrevented).toBe(true);
+		expect(dialogs()).toEqual([]);
+		await press("Escape");
+		expect(reached).toEqual([]);
+		expect(hub.sent).toHaveLength(sent);
+
+		await press("Escape", { phase: "keyup" });
+		await press(",", { ctrl: true, phase: "keyup" });
+		await press(",", { ctrl: true });
+		expect(dialogs()).toEqual(["Settings"]);
+	});
+
+	it("go nowhere once the group its menu is for is gone: the menu closes", async () => {
+		await open();
+		await openMenu();
+		useHostsStore().hostGroups = [];
+		await settle();
+		expect(menu()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
 	});
 });

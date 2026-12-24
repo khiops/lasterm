@@ -119,3 +119,25 @@ describe("the confirmation dialog's keyboard (#1189)", () => {
 		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
 	});
 });
+
+it.each([
+	["main", true],
+	["danger", false],
+])("ends with Cancel, then its action as the %s button", async (kind, primary) => {
+	const root = document.createElement("div");
+	document.body.appendChild(root);
+	app = createApp(ConfirmDialog, {
+		visible: true,
+		title: "Sure?",
+		message: "It ends terminals.",
+		confirmLabel: "Do it",
+		primary,
+	});
+	app.use(createPinia());
+	app.mount(root);
+	await nextTick();
+	const buttons = [...document.querySelectorAll(".confirm-dialog button")];
+	expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Cancel", "Do it"]);
+	expect(buttons[0]?.classList).toContain("app-button--ordinary");
+	expect(buttons[1]?.classList).toContain(`app-button--${kind}`);
+});

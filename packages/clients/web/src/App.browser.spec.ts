@@ -3,7 +3,7 @@
  * and what a real click does with the keyboard (#936). The same harness (App.fixture.ts), in a
  * browser.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 vi.mock("./services/ws-client.js", () =>
@@ -29,9 +29,11 @@ vi.mock("@tauri-apps/api/window", () => ({
 	},
 }));
 
+import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import "./styles/base.css";
-import type { ChannelRow } from "./App.doubles.fixture.js";
+import { type ChannelRow, json } from "./App.doubles.fixture.js";
 import {
+	button,
 	click,
 	dialogs,
 	focusPane,
@@ -60,6 +62,7 @@ import {
 	whileDragged,
 	withoutTransitions,
 } from "./components/calm-look.fixture.js";
+import { useSessionStore } from "./stores/session.js";
 import { useThemeStore } from "./stores/theme.js";
 
 const live = (id: string, writer?: string): ChannelRow => ({
@@ -1048,5 +1051,584 @@ describe("the names of groups", () => {
 		await press("P", { ctrl: true, shift: true });
 		await settle();
 		expect(seen(".palette-results", "Web Servers")).toBe("Web Servers");
+	});
+});
+
+// ─── The shared dialogs and menus (#1378) ────────────────────────────────────
+
+const windowGround = () => document.documentElement.style.getPropertyValue("--nt-bg");
+/** The grounds of `lasterm-dark` and `lasterm-light`, and of the themes the hub gives below. */
+const NEUTRAL_DARK = "#1e1e1e";
+const NEUTRAL_LIGHT = "#ffffff";
+const NORD = "#2e3440";
+const DRACULA = "#282a36";
+const ONE_HALF_LIGHT = "#fafafa";
+/** The colour the hub below gives the scrollbars. */
+const HUB_THUMB = "#ff0000";
+const scrollbarThumb = () =>
+	document.documentElement.style.getPropertyValue("--nt-scrollbar-thumb");
+
+const after = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** The system in dark or light mode; the function returned changes it. */
+function systemMode(dark: boolean): (dark: boolean) => void {
+	const listeners = new Set<(event: MediaQueryListEvent) => void>();
+	let now = dark;
+	const actual = window.matchMedia.bind(window);
+	vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+		if (!query.includes("prefers-color-scheme")) return actual(query);
+		return {
+			get matches() {
+				return now;
+			},
+			media: query,
+			addEventListener: (_: string, listener: (event: MediaQueryListEvent) => void) =>
+				listeners.add(listener),
+			removeEventListener: (_: string, listener: (event: MediaQueryListEvent) => void) =>
+				listeners.delete(listener),
+		} as unknown as MediaQueryList;
+	});
+	return (value) => {
+		now = value;
+		for (const listener of [...listeners]) listener({ matches: value } as MediaQueryListEvent);
+	};
+}
+
+/** The hub's appearance, and the theme of host A when it has one. */
+const themed = (theme: string, following: boolean, ofHost?: string, ofTerminal?: string) =>
+	json({
+		appearance: {
+			...DEFAULT_APPEARANCE,
+			theme,
+			autoSwitch: { enabled: following, darkTheme: "dracula", lightTheme: "one-half-light" },
+			scrollbar: { ...DEFAULT_APPEARANCE.scrollbar, thumbColor: HUB_THUMB },
+		},
+		terminal: {
+			resolved: { ...DEFAULT_PROFILE, theme: ofTerminal ?? ofHost ?? DEFAULT_PROFILE.theme },
+			host: ofHost === undefined ? null : { theme: ofHost },
+			channel: ofTerminal === undefined ? null : { theme: ofTerminal },
+		},
+	});
+
+describe("the pairing screen", () => {
+	const shown = () => document.querySelector(".pairing-overlay") !== null;
+	/** Every colour the screen is drawn in: its texts', grounds' and edges'. */
+	const coloursShown = () =>
+		new Set(
+			[...document.querySelectorAll(".pairing-overlay, .pairing-overlay *")].flatMap((el) => {
+				const style = getComputedStyle(el);
+				return [style.color, style.backgroundColor, style.borderTopColor];
+			}),
+		);
+	const MOCHA = ["rgb(30, 30, 46)", "rgb(205, 214, 244)", "rgb(137, 180, 250)", "rgb(49, 50, 68)"];
+
+	/** The text, ground and lower edge of the card, the field and the button, while it waits for a code. */
+	const DRAWN_DARK = [
+		"rgb(236, 236, 236),rgb(30, 30, 30),rgb(49, 49, 49)",
+		"rgb(236, 236, 236),rgba(236, 236, 236, 0.07),rgb(143, 143, 143)",
+		"rgb(123, 123, 123),rgba(0, 0, 0, 0),rgba(0, 0, 0, 0)",
+	];
+	const DRAWN_LIGHT = [
+		"rgb(28, 28, 28),rgb(255, 255, 255),rgb(235, 235, 235)",
+		"rgb(28, 28, 28),rgba(28, 28, 28, 0.07),rgb(119, 119, 119)",
+		"rgb(147, 147, 147),rgba(0, 0, 0, 0),rgba(0, 0, 0, 0)",
+	];
+
+	/** Type the code, and send it. */
+	async function pair(): Promise<void> {
+		await userEvent.fill(document.querySelector(".code-input") as Element, "12345678");
+		await click("Connect");
+	}
+
+	async function followsTheSystem(setDark: (dark: boolean) => void, idle = true): Promise<void> {
+		const parts = [".pairing-card", ".code-input", ".pairing-btn"];
+		const drawn = () =>
+			parts.map((part) => {
+				const style = getComputedStyle(document.querySelector(part) as Element);
+				return [style.color, style.backgroundColor, style.borderBottomColor].join();
+			});
+		expect(windowGround()).toBe(NEUTRAL_DARK);
+		expect(MOCHA.filter((colour) => coloursShown().has(colour))).toEqual([]);
+		expect(scrollbarThumb()).not.toBe(HUB_THUMB);
+		if (idle) expect(drawn()).toEqual(DRAWN_DARK);
+		setDark(false);
+		await after(150);
+		expect(windowGround()).toBe(NEUTRAL_LIGHT);
+		expect(MOCHA.filter((colour) => coloursShown().has(colour))).toEqual([]);
+		if (idle) expect(drawn()).toEqual(DRAWN_LIGHT);
+		// For the time of the screen: the theme chosen stays what it was.
+		expect(useThemeStore().currentTheme?.name).toBe("catppuccin-mocha");
+		setDark(true);
+		expect(windowGround()).toBe(NEUTRAL_DARK);
+	}
+
+	it("is neutral and follows the system's mode without a token", async () => {
+		const setDark = systemMode(true);
+		await mountWindow({ unpaired: true });
+		expect(shown()).toBe(true);
+		await followsTheSystem(setDark);
+	});
+
+	it("is neutral and follows the system's mode after a refused token", async () => {
+		const setDark = systemMode(true);
+		await mountWindow({ refused: true });
+		await vi.waitFor(() => expect(shown()).toBe(true));
+		await followsTheSystem(setDark);
+	});
+
+	it("starts light when the system is", async () => {
+		systemMode(false);
+		await mountWindow({ unpaired: true });
+		expect(windowGround()).toBe(NEUTRAL_LIGHT);
+	});
+
+	it.each([
+		["without a token", { unpaired: true }],
+		["after a refused token", { refused: true }],
+	])(
+		"%s, gives way to the hub's theme once paired, which a change of mode leaves alone",
+		async (_, start) => {
+			const setDark = systemMode(true);
+			let answer = () => {};
+			const held = new Promise<void>((done) => {
+				answer = done;
+			});
+			const { hub } = await mountWindow({
+				...start,
+				answers: {
+					"POST /api/pair/verify": () => json({ token: "b".repeat(64) }),
+					"GET /api/config/cascade": () => themed("nord", false),
+					"GET /api/config/ui": async () => {
+						await held;
+						return undefined;
+					},
+				},
+			});
+			onTestFinished(answer);
+			await vi.waitFor(() => expect(shown()).toBe(true));
+			hub.acceptsToken = true;
+			const hostsRead = hub.calls("GET", "/api/hosts").length;
+			await pair();
+			await vi.waitFor(() => expect(hub.calls("GET", "/api/config/ui")).not.toHaveLength(0));
+			// The hub's data is being read: the screen is there, neutral still.
+			expect(shown()).toBe(true);
+			await followsTheSystem(setDark, false);
+
+			answer();
+			await vi.waitFor(() => expect(shown()).toBe(false));
+			await settle();
+			expect(windowGround()).toBe(NORD);
+			// All of it with no reload, the hosts too.
+			expect(hub.calls("GET", "/api/hosts").length).toBeGreaterThan(hostsRead);
+			expect(document.querySelector(".host-rail .badge-wrapper")).not.toBeNull();
+			setDark(false);
+			await settle();
+			expect(windowGround()).toBe(NORD);
+		},
+	);
+
+	it("keeps its own scrollbars while the hub's settings are read, which come with the rest", async () => {
+		systemMode(true);
+		let answer = () => {};
+		const held = new Promise<void>((done) => {
+			answer = done;
+		});
+		const { hub } = await mountWindow({
+			unpaired: true,
+			answers: {
+				"POST /api/pair/verify": () => json({ token: "b".repeat(64) }),
+				"GET /api/config/cascade": () => themed("nord", false),
+				"GET /api/hosts": async () => {
+					await held;
+					return undefined;
+				},
+			},
+		});
+		await pair();
+		try {
+			await vi.waitFor(() => expect(hub.calls("GET", "/api/hosts")).not.toHaveLength(0));
+			expect(shown()).toBe(true);
+			expect(windowGround()).toBe(NEUTRAL_DARK);
+			expect(scrollbarThumb()).not.toBe(HUB_THUMB);
+		} finally {
+			answer();
+		}
+		await vi.waitFor(() => expect(shown()).toBe(false));
+		expect(scrollbarThumb()).toBe(HUB_THUMB);
+	});
+
+	it("says a code accepted only once the hub has let it in, and else its refusal alone", async () => {
+		await mountWindow({
+			refused: true,
+			answers: { "POST /api/pair/verify": () => json({ token: "b".repeat(64) }) },
+		});
+		await vi.waitFor(() => expect(shown()).toBe(true));
+		const said: string[] = [];
+		const seen = new MutationObserver(() => {
+			const status = document.querySelector(".pairing-overlay [role=status]");
+			if (status !== null) said.push(status.textContent ?? "");
+		});
+		seen.observe(document.body, { subtree: true, childList: true });
+		onTestFinished(() => seen.disconnect());
+		await pair();
+		await vi.waitFor(() =>
+			expect(document.querySelector(".pairing-overlay [role=alert]")).not.toBeNull(),
+		);
+		expect(said).toEqual([]);
+	});
+
+	it("leaves the keyboard in the shortcuts' help opened while the code was checked, then takes it", async () => {
+		let answer = () => {};
+		const held = new Promise<void>((done) => {
+			answer = done;
+		});
+		await mountWindow({
+			answers: {
+				"POST /api/pair/verify": async () => {
+					await held;
+					return new Response("{}", { status: 401 });
+				},
+			},
+		});
+		// Refused later on, as when it is revoked: the shortcuts have been read.
+		useSessionStore().authFailed = true;
+		await settle();
+		await pair();
+		const help = () => document.querySelector(".shortcuts-dialog");
+		try {
+			await press("/", { ctrl: true });
+			expect(help()?.contains(document.activeElement)).toBe(true);
+		} finally {
+			answer();
+		}
+		await vi.waitFor(() =>
+			expect(document.querySelector(".pairing-overlay [role=alert]")).not.toBeNull(),
+		);
+		await settle();
+		expect(help()?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(help()).toBeNull();
+		expect(document.activeElement).toBe(document.querySelector(".code-input"));
+	});
+
+	it("gives way to a hub's theme that follows the system, which goes on following it", async () => {
+		const setDark = systemMode(true);
+		await mountWindow({
+			unpaired: true,
+			answers: {
+				"POST /api/pair/verify": () => json({ token: "b".repeat(64) }),
+				"GET /api/config/cascade": () => themed("nord", true),
+			},
+		});
+		await pair();
+		await vi.waitFor(() => expect(windowGround()).toBe(DRACULA));
+		setDark(false);
+		await vi.waitFor(() => expect(windowGround()).toBe(ONE_HALF_LIGHT));
+	});
+
+	it.each([
+		["host", undefined],
+		["terminal", "one-half-light"],
+	])("gives way at once to the own theme of the %s in front", async (_, ofTerminal) => {
+		const setDark = systemMode(true);
+		const own = ofTerminal === undefined ? NORD : ONE_HALF_LIGHT;
+		const worn: string[] = [];
+		const watching = new MutationObserver(() => {
+			if (windowGround() !== NEUTRAL_DARK) worn.push(windowGround());
+		});
+		watching.observe(document.documentElement, { attributes: true });
+		onTestFinished(() => watching.disconnect());
+		await mountWindow({
+			unpaired: true,
+			hosts: [
+				{
+					id: HOST_A,
+					label: "alpha",
+					type: "local",
+					profile_json: JSON.stringify({ theme: "nord" }),
+				},
+			],
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+			answers: {
+				"POST /api/pair/verify": () => json({ token: "b".repeat(64) }),
+				"GET /api/config/cascade": () => themed("nord", true),
+				[`GET /api/config/cascade?host_id=${HOST_A}&channel_id=T1`]: async () => {
+					await after(400);
+					return themed("nord", true, "nord", ofTerminal);
+				},
+			},
+		});
+		await pair();
+		// In place as the screen goes, and not left by a change of the system's mode, which the
+		// hub's own theme follows.
+		await vi.waitFor(() => expect(shown()).toBe(false), { interval: 5 });
+		expect(windowGround()).toBe(own);
+		setDark(false);
+		await settle();
+		expect(windowGround()).toBe(own);
+		// Never the hub's own theme in between.
+		expect(worn.filter((ground) => ground !== own)).toEqual([]);
+	});
+});
+
+const oneTerminal = (more: Partial<Parameters<typeof mountWindow>[0]> = {}) =>
+	mountWindow({
+		channels: [live("T1")],
+		layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		...more,
+	});
+const elementShownAt = (el: Element | null) => {
+	const rect = (el as Element).getBoundingClientRect();
+	return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+};
+
+describe("the dialog of the pairing code", () => {
+	const card = () => document.querySelector<HTMLElement>(".pairing-gen-card");
+	const holdsKeyboard = () => card()?.contains(document.activeElement) === true;
+
+	it("takes the keyboard, keeps it, and gives it back on Escape", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await runPaletteRow("Generate Pairing Code");
+		expect(dialogs()).toEqual(["Pair Another Device"]);
+		expect(card()?.getAttribute("aria-modal")).toBe("true");
+		// Under the notice that the hub has stopped, at 10001.
+		expect(getComputedStyle(card()?.parentElement as Element).zIndex).toBe("2000");
+		expect(holdsKeyboard()).toBe(true);
+		for (let i = 0; i < 4; i++) {
+			await userEvent.tab();
+			expect(holdsKeyboard()).toBe(true);
+		}
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(card()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("gives it back when closed by a press beside it", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await runPaletteRow("Generate Pairing Code");
+		await userEvent.click(card()?.parentElement as Element, { position: { x: 5, y: 5 } });
+		await settle();
+		expect(card()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("puts the keyboard on Copy once the code is there, and still closes on Escape", async () => {
+		await page.viewport(360, 640);
+		let answer = () => {};
+		const held = new Promise<void>((done) => {
+			answer = done;
+		});
+		const { hub } = await oneTerminal({
+			answers: {
+				"POST /api/pair": async () => {
+					await held;
+					return json({
+						code: "12345678",
+						expires_at: new Date(Date.now() + 3500).toISOString(),
+					});
+				},
+			},
+		});
+		focusPane("P1");
+		await runPaletteRow("Generate Pairing Code");
+		const generate = card()?.querySelector<HTMLElement>(".gen-btn");
+		generate?.focus();
+		await userEvent.keyboard("{Enter}");
+		try {
+			await vi.waitFor(() => expect(card()?.querySelector(".spinner")).not.toBeNull());
+			// It stays where it is while the code is made, a second press asking for no other.
+			expect(document.activeElement).toBe(generate);
+			await userEvent.keyboard("{Enter}");
+			expect(hub.calls("POST", "/api/pair")).toHaveLength(1);
+		} finally {
+			answer();
+		}
+		await vi.waitFor(() => expect(card()?.querySelector(".code-value")).not.toBeNull());
+		await settle();
+		expect(document.activeElement).toBe(card()?.querySelector(".copy-btn"));
+		const box = card()?.getBoundingClientRect() as DOMRect;
+		expect(box.left).toBeGreaterThanOrEqual(0);
+		expect(box.right).toBeLessThanOrEqual(360);
+		expect(box.bottom).toBeLessThanOrEqual(640);
+		for (const part of ["h2", "#pairing-gen-desc"])
+			expect(
+				elementShownAt(card()?.querySelector(part) ?? null)?.closest(part),
+				part,
+			).not.toBeNull();
+		// The code gone, and Copy with it.
+		await vi.waitFor(() => expect(card()?.querySelector(".code-value")).toBeNull(), 6000);
+		await settle();
+		expect(document.activeElement).toBe(generate);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(card()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("stops the settings' shortcut, and has the keyboard back after the shortcuts' help", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await runPaletteRow("Generate Pairing Code");
+		const had = document.activeElement;
+
+		await press(",", { ctrl: true });
+		expect(document.querySelector(".settings-panel")).toBeNull();
+
+		await press("/", { ctrl: true });
+		const help = document.querySelector(".shortcuts-dialog");
+		expect(help?.contains(document.activeElement)).toBe(true);
+		expect(help?.contains(elementShownAt(help))).toBe(true);
+		await press("Escape");
+		await settle();
+		expect(document.querySelector(".shortcuts-dialog")).toBeNull();
+		expect(document.activeElement).toBe(had);
+		expect(holdsKeyboard()).toBe(true);
+	});
+});
+
+it("a confirmation over the settings is on top, holds the keyboard and gives it back to them", async () => {
+	await oneTerminal();
+	await press(",", { ctrl: true });
+	const panel = document.querySelector(".settings-panel");
+	const had = document.activeElement;
+	expect(panel?.contains(had)).toBe(true);
+
+	window.dispatchEvent(
+		new CustomEvent("nt:window-background-restart", { detail: { effect: "mica" } }),
+	);
+	await settle();
+	const question = document.querySelector(".confirm-dialog");
+	expect(question?.contains(elementShownAt(question))).toBe(true);
+	expect(question?.contains(document.activeElement)).toBe(true);
+	for (let i = 0; i < 4; i++) {
+		await userEvent.tab();
+		expect(question?.contains(document.activeElement)).toBe(true);
+	}
+
+	await userEvent.keyboard("{Escape}");
+	await settle();
+	expect(document.querySelector(".confirm-dialog")).toBeNull();
+	expect(document.querySelector(".settings-panel")).toBe(panel);
+	expect(document.activeElement).toBe(had);
+});
+
+describe("a menu over the window", () => {
+	const GROUPED = {
+		hosts: [
+			{ id: HOST_A, label: "alpha", type: "local" as const },
+			{ id: HOST_B, label: "beta", type: "ssh" as const, host_group_id: "G1" },
+		],
+		hostGroups: [{ id: "G1", name: "ops" }],
+	};
+	const menu = () => document.querySelector<HTMLElement>("[data-app-menu]");
+	const header = () => document.querySelector(".group-header") as Element;
+	/** What a terminal receives from the keyboard. */
+	function keysOf(paneId: string): string[] {
+		const keys: string[] = [];
+		pane(paneId)?.addEventListener("keydown", (event) => keys.push(event.key));
+		return keys;
+	}
+	/** Right-click a list's own ground, under its rows. */
+	const rightClickGround = async (selector: string) => {
+		const ground = document.querySelector(selector) as Element;
+		const box = ground.getBoundingClientRect();
+		await userEvent.click(ground, { button: "right", position: { x: 20, y: box.height * 0.8 } });
+		await settle();
+	};
+	const openGroupMenu = async () => {
+		await userEvent.click(header(), { button: "right" });
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+	};
+
+	it("opens a dialog that has the keyboard, then gives it back where it was before the menu", async () => {
+		await oneTerminal(GROUPED);
+		focusPane("P1");
+		await openGroupMenu();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(menu()).toBeNull();
+		const dialog = document.querySelector(".group-action-dialog");
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(document.querySelector(".group-action-dialog")).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it.each([
+		["the host rail", ".rail-hosts", "Add new host", ["Edit Host", "Add Host"]],
+		["the terminal list", ".sidebar-list", "Add new group", ["Create Group"]],
+		["a host group", ".group-header", "Rename Group", ["Rename Group"]],
+	])(
+		"opens over the ground of %s on its first entry, whose dialog gives the keyboard back",
+		async (_, ground, first, named) => {
+			await oneTerminal(GROUPED);
+			const had = document.querySelector<HTMLElement>(".rail-icon-btn") as HTMLElement;
+			had.focus();
+			await rightClickGround(ground);
+			expect(document.activeElement?.textContent?.trim()).toBe(first);
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			expect(menu()).toBeNull();
+			expect(dialogs()).toHaveLength(1);
+			expect(named).toContain(dialogs()[0]);
+			await userEvent.keyboard("{Escape}");
+			await settle();
+			expect(dialogs()).toEqual([]);
+			expect(document.activeElement).toBe(had);
+		},
+	);
+
+	it.each([
+		["Add new host", "Add Host"],
+		["Recordings…", "Recordings"],
+	])("of the host rail opens what %s says", async (entry, named) => {
+		await oneTerminal(GROUPED);
+		await rightClickGround(".rail-hosts");
+		await userEvent.click(button(entry, menu() as Element) as HTMLElement);
+		await settle();
+		expect(dialogs()).toEqual([named]);
+	});
+
+	it.each([
+		[".rail-hosts", "/api/host-groups"],
+		[".sidebar-list", "/api/groups"],
+	])("over %s adds a group of its own kind", async (ground, path) => {
+		const { hub } = await oneTerminal(GROUPED);
+		await rightClickGround(ground);
+		await userEvent.click(button("Add new group", menu() as Element) as HTMLElement);
+		await settle();
+		await userEvent.keyboard("web{Enter}");
+		await vi.waitFor(() => expect(hub.calls("POST", path)).toHaveLength(1));
+		await settle();
+		const made = ["/api/host-groups", "/api/groups"].flatMap((at) => hub.calls("POST", at));
+		expect(made.map((call) => call.path)).toEqual([path]);
+		expect(made[0]?.body).toMatchObject({ name: "web" });
+	});
+
+	it("keeps Escape from the terminal behind until it is released", async () => {
+		await oneTerminal(GROUPED);
+		focusPane("P1");
+		const keys = keysOf("P1");
+		await openGroupMenu();
+		await userEvent.keyboard("{Escape>3}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+		expect(keys).toEqual([]);
+		await userEvent.keyboard("{/Escape}{Escape}");
+		expect(keys).toEqual(["Escape"]);
+	});
+
+	it("is under the pointer at its own place, over the window", async () => {
+		await oneTerminal(GROUPED);
+		await openGroupMenu();
+		expect(menu()?.contains(elementShownAt(menu()))).toBe(true);
 	});
 });

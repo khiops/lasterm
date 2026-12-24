@@ -100,6 +100,8 @@ export class FakeHub {
 	readonly answers = new Map<string, Answer>();
 	/** Whether it answers a SPAWN at once; when not, the window waits on it. */
 	answersSpawns = true;
+	/** Whether it takes the token the window has kept. */
+	acceptsToken = true;
 	/** Called with each SPAWN as the hub receives it, before it answers. */
 	onSpawn: ((msg: Frame) => void) | null = null;
 	/**
@@ -181,6 +183,10 @@ export class FakeHub {
 	private answerFrame(msg: Frame): void {
 		if (msg.type === "AUTH") {
 			queueMicrotask(() => {
+				if (!this.acceptsToken) {
+					this.hear({ type: "AUTH_FAIL", message: "unknown token" });
+					return;
+				}
 				this.hear({ type: "AUTH_OK", clientId: CLIENT_HERE, echoesSpawnRequestId: true });
 				for (const host of this.hosts) {
 					if (host.connected === true) {

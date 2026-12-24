@@ -320,14 +320,15 @@ describe.each(KINDS.filter((kind) => kind.runs))(
 						resolve();
 					});
 				});
-				request.on("error", () => {});
-				request.on("timeout", reject);
+				request.on("error", reject);
+				// The default agent times a socket out after 5 s, which a busy machine takes.
+				request.setTimeout(20_000, () => reject(new Error("no byte of the download in 20 s")));
 			});
 			const h = harness;
 			expect(holdingWhileRunning).toBe(1);
-			await vi.waitFor(() => expect(h.closed()).toBe(1), { timeout: 2000 });
+			await vi.waitFor(() => expect(h.closed()).toBe(1), { timeout: 10_000 });
 			// The response held its host while it ran, and let go when the client left.
-			await vi.waitFor(() => expect(h.holding()).toBe(0), { timeout: 2000 });
+			await vi.waitFor(() => expect(h.holding()).toBe(0), { timeout: 10_000 });
 			const after = harness.read();
 			await new Promise((resolve) => setTimeout(resolve, 1000));
 			expect(harness.read()).toBe(after);

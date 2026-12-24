@@ -7,6 +7,16 @@ heading, with a pointer to the section that replaced it. A section without one i
 
 ---
 
+## DOWNLOADS-DESKTOP — the shell alone runs the desktop's folder downloads (#840, 2026-12-24)
+
+- **One owner.** The shell holds each download, its record and every local path. The page gives a plan and orders, and shows what it is told: a reload loses nothing, and a page can never name a place on this computer.
+- **Recorded first, then done.** A name, a removal or an order is in the record before it happens, so a kill at any moment leaves something the next start can read. The same code applies a change now and when the record is read again.
+- **A file is known by its id.** Its name, size and time can be another file's. What is removed, cut or replaced is the very file the app created or the person was shown.
+- **Never replaced by a race.** A name is taken by a step that refuses a taken one. Two downloads take their names one after the other, each once the other's result is recorded.
+- **Nothing starts by itself after a restart.** A download comes back interrupted and waits for Resume.
+
+---
+
 ## HUB-LOG-DETAIL — detailed logging is switched per machine, and ends by itself (#1339, 2026-12-23)
 
 - **The hub alone decides.** It keeps each machine's end in `meta.db`, tells the agents, and answers the page. An agent applies the last request; the page holds no state.

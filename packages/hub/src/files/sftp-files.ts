@@ -247,13 +247,17 @@ export class SftpFileBackend implements FileBackend, TreeBackend {
 					throw new FileAccessError("NOT_A_DIRECTORY", `${what}: ${REASONS.NOT_A_DIRECTORY}`);
 				}
 			}
+			signal.throwIfAborted();
 			let found: FileEntryWithStats[];
 			try {
 				found = await sftpRequest<FileEntryWithStats[]>(session, (done) => {
 					session.channel.readdir(this.wire(dir), done);
 				});
 			} catch (error) {
-				if (isMissing(error) && (await this.lstatOrNull(session, dir)) === null) return "gone";
+				// Win32-OpenSSH gives most failures its generic code: whether it went is asked.
+				if (statusOf(error) !== undefined && (await this.lstatOrNull(session, dir)) === null) {
+					return "gone";
+				}
 				throw await this.explain(session, error, dir, what);
 			}
 			const entries = found.filter(({ filename }) => filename !== "." && filename !== "..");

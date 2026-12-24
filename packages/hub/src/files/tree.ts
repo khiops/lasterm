@@ -231,16 +231,20 @@ export async function walkTree(
 	};
 
 	const running = new Set<Promise<void>>();
+	/** The first failure: two folders may end before the loop below runs again. */
+	let failure: { error: unknown } | null = null;
 	for (let next = 0; ; ) {
 		signal.throwIfAborted();
+		if (failure !== null) throw (failure as { error: unknown }).error;
 		while (running.size < FOLDERS_AT_ONCE && next < waiting.length) {
-			const visiting = visit(waiting[next++] as Folder);
+			const visiting = visit(waiting[next++] as Folder)
+				.catch((error: unknown) => {
+					failure ??= { error };
+				})
+				.finally(() => {
+					running.delete(visiting);
+				});
 			running.add(visiting);
-			const over = (): void => {
-				running.delete(visiting);
-			};
-			// A failure is thrown by the race below, or belongs to a walk that failed already.
-			visiting.then(over, over);
 		}
 		if (running.size === 0) return { path: root, entries: answer.entries };
 		await Promise.race(running);

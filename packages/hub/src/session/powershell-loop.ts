@@ -158,8 +158,8 @@ function openShell(client: SshClient): Promise<LoopShell> {
 }
 
 /**
- * The scripts of one upload to a Windows host, run in turn by one PowerShell
- * on its SSH connection rather than each by a PowerShell of its own (#865):
+ * The scripts of one upload to a Windows host, or of one folder listed for a
+ * download (#840), run in turn by one PowerShell on its SSH connection rather than each by a PowerShell of its own (#865):
  * starting one costs a second or more, the script itself a few milliseconds.
  * The PowerShell starts with the first script, and is let go when the owner
  * releases it or after `idleMs` without a script; the next script starts

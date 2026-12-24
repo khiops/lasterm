@@ -242,18 +242,25 @@ class RemoteFiles implements FileBackend {
 
 	/**
 	 * The folders of this host for one walk (#840). On Windows, those read over
-	 * SSH commands are read by one PowerShell, let go of with the walk.
+	 * SSH commands are read by one PowerShell, let go of with the walk. One
+	 * command at a time: each takes a session of the connection, whose number the
+	 * host bounds (`MaxSessions`).
 	 */
 	treeReader(): TreeReader {
 		const loop = this.style === "windows" ? new PowerShellLoop(this.client) : null;
 		const exec =
 			loop === null ? this.exec : this.exec.through((script, ms) => loop.run(script, ms));
+		let last: Promise<unknown> = Promise.resolve();
 		return {
 			treeFolder: (dir, bounds) =>
 				this.either((backend) => {
 					if (backend === this.sftp) return this.sftp.treeFolder(dir, bounds);
-					bounds.signal.throwIfAborted();
-					return exec.treeFolder(dir);
+					const turn = last.then(() => {
+						bounds.signal.throwIfAborted();
+						return exec.treeFolder(dir);
+					});
+					last = turn.catch(() => {});
+					return turn;
 				}),
 			answers: async () => {
 				if (this.shared.lost) return false;

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeFilesAgent } from "./agent-files.fixture.js";
 import { denyListing } from "./denied-folder.fixture.js";
+import { FileAccessError } from "./host-files.js";
 import {
 	execKind,
 	HOST,
@@ -318,6 +319,11 @@ describe("entries that change or refuse while a folder is read (#840)", () => {
 						if (request === "OPENDIR" && name === "gone-folder") {
 							rmSync(h.local("gone-folder"), { recursive: true });
 						}
+						if (request === "OPENDIR" && name === "gone-unsaid") {
+							// As Win32-OpenSSH may say it: a failure, and no more.
+							rmSync(h.local("gone-unsaid"), { recursive: true });
+							return "EIO";
+						}
 						return undefined;
 					},
 				},
@@ -326,6 +332,7 @@ describe("entries that change or refuse while a folder is read (#840)", () => {
 				writeFileSync(h.local(name), "x");
 			}
 			mkdirSync(h.local("gone-folder"));
+			mkdirSync(h.local("gone-unsaid"));
 			expect(kindsOf(await entriesOf(h))).toEqual({
 				typed: "file",
 				asked: "file",
@@ -369,6 +376,70 @@ describe("entries that change or refuse while a folder is read (#840)", () => {
 	);
 });
 
+describe("folders read at once (#840)", () => {
+	// PowerShell runs them all on one channel.
+	it.skipIf(windowsMachine)(
+		"takes one session of a host without SFTP, whose number it may bound",
+		async () => {
+			const h = await start(execKind("posix"), { allowExec: (running) => running === 0 });
+			for (let i = 0; i < 20; i++) {
+				mkdirSync(h.local(`d${i}`));
+				writeFileSync(h.local(`d${i}`, "f"), "x");
+			}
+			const kinds = Object.values(kindsOf(await entriesOf(h)));
+			expect(kinds.filter((kind) => kind === "file")).toHaveLength(20);
+			expect(kinds.filter((kind) => kind === "directory")).toHaveLength(20);
+		},
+	);
+
+	it("fails when one fails as another ends", async () => {
+		// How many turns after the other the failure comes, the same turn included.
+		for (let turns = 0; turns < 12; turns++) {
+			let both = (): void => {};
+			const reading = new Promise<void>((resolve) => {
+				both = resolve;
+			});
+			let folders = 0;
+			const directory = (name: string) =>
+				({ name, kind: "directory", size: null, mtime: null }) as const;
+			const h = await start(LOCAL, {
+				treeReader: {
+					treeFolder: async (dir) => {
+						if (dir === harness?.at()) return [directory("ends"), directory("lost")];
+						if (++folders === 2) both();
+						await reading;
+						if (lastName(dir) === "lost") {
+							throw new FileAccessError("HOST_NOT_CONNECTED", "lost");
+						}
+						for (let i = 0; i < turns; i++) await Promise.resolve();
+						return [];
+					},
+					answers: async () => true,
+					close: () => {},
+				},
+			});
+			expect((await ask(h)).statusCode, `${turns} turns`).toBe(409);
+			await h.close();
+			harness = null;
+		}
+	});
+});
+
+/** Ask for the tree as a client that `leave`s; `left` once the hub has seen it go. */
+async function leavingClient(h: ReadHarness): Promise<{ leave(): void; left: Promise<void> }> {
+	await h.server.listen({ port: 0, host: "127.0.0.1" });
+	const closed = new Promise<void>((resolve) => {
+		h.server.server.once("connection", (socket) => socket.once("close", () => resolve()));
+	});
+	const { port } = h.server.server.address() as AddressInfo;
+	const request = get(`http://127.0.0.1:${port}${treeUrl(h.at())}`);
+	request.on("error", () => {});
+	return {
+		leave: () => request.destroy(),
+		left: closed.then(() => new Promise((resolve) => setTimeout(resolve, 50))),
+	};
+}
+
 describe("a tree nobody waits for, or too large (#840)", () => {
 	it.each([LOCAL, sftpKind(machineStyle)])(
 		"stops when its client leaves, over $name",
@@ -394,20 +465,53 @@ describe("a tree nobody waits for, or too large (#840)", () => {
 				}) as unknown as typeof fs.readdir);
 				syncBuiltinESMExports();
 			}
-			await h.server.listen({ port: 0, host: "127.0.0.1" });
-			const closed = new Promise<void>((resolve) => {
-				h.server.server.once("connection", (socket) => socket.once("close", () => resolve()));
-			});
-			left = closed.then(() => new Promise((resolve) => setTimeout(resolve, 50)));
-			const { port } = h.server.server.address() as AddressInfo;
-			const request = get(`http://127.0.0.1:${port}${treeUrl(h.at())}`);
-			request.on("error", () => {});
-			leave = () => request.destroy();
+			({ leave, left } = await leavingClient(h));
 			await left;
 			await new Promise((resolve) => setTimeout(resolve, 500));
 			// Those being read when it left, and none after: 201 without a stop.
 			expect(folders).toBeGreaterThanOrEqual(5);
 			expect(folders).toBeLessThanOrEqual(16);
+		},
+	);
+
+	it("lists no folder its client left before, over SFTP", async () => {
+		const asked: string[] = [];
+		let leaving: ReturnType<typeof leavingClient> | null = null;
+		const h = await start(sftpKind(machineStyle), {
+			sftpServer: {
+				before: async (request) => {
+					asked.push(request);
+					const client = await leaving;
+					client?.leave();
+					await client?.left;
+					return undefined;
+				},
+			},
+		});
+		leaving = leavingClient(h);
+		await (await leaving).left;
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(asked).toEqual(["LSTAT"]);
+	});
+
+	it.skipIf(windowsMachine)(
+		"runs no command its client left before, over SSH commands, POSIX",
+		async () => {
+			let commands = 0;
+			let leave = (): void => {};
+			const h = await start(execKind("posix"), {
+				allowExec: () => {
+					if (++commands === 5) leave();
+					return true;
+				},
+			});
+			for (let i = 0; i < 200; i++) mkdirSync(h.local(`d${i}`));
+			const client = await leavingClient(h);
+			leave = client.leave;
+			await client.left;
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			expect(commands).toBeGreaterThanOrEqual(5);
+			expect(commands).toBeLessThanOrEqual(40);
 		},
 	);
 

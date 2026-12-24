@@ -11,7 +11,7 @@ import { joinHostPath, normaliseHostPath, type PathStyle } from "./host-paths.js
 import { LocalFileBackend, localHostOs } from "./local-files.js";
 import { LocalReadBackend } from "./read-backend.js";
 import { type MockSshHost, startMockSshHost } from "./ssh-host.fixture.js";
-import type { TreeLimits } from "./tree.js";
+import type { TreeLimits, TreeReader } from "./tree.js";
 import { machineStyle } from "./upload-backends.fixture.js";
 
 /**
@@ -65,6 +65,10 @@ export interface ReadBackendKind {
 		sftpServer?: Pick<SftpServerOptions, "before" | "withoutType">;
 		/** The environment a host's SSH commands run with. */
 		execEnv?: NodeJS.ProcessEnv;
+		/** Whether a host runs a command it is sent, asked with those it runs already. */
+		allowExec?: (running: number) => boolean;
+		/** What reads the hub's own folders in place of its file system. */
+		treeReader?: TreeReader;
 		/** What one tree may hold. */
 		treeLimits?: TreeLimits;
 		/** The host's connected agent. */
@@ -129,6 +133,7 @@ export const LOCAL: ReadBackendKind = {
 			local: {
 				backend: new LocalFileBackend(),
 				os: localHostOs(),
+				...(options.treeReader !== undefined ? { tree: options.treeReader } : {}),
 				read: new LocalReadBackend({
 					betweenLookAndOpen: async (path) => {
 						await between?.(path);
@@ -249,8 +254,12 @@ export function execKind(style: PathStyle): ReadBackendKind {
 			const root = makeTempDir("lasterm-read-exec-");
 			let count = 0;
 			let closes = 0;
-			const host = await startMockSshHost({
+			const { allowExec } = options;
+			const host: MockSshHost = await startMockSshHost({
 				sftp: false,
+				...(allowExec !== undefined
+					? { allowExec: () => allowExec(host.server.running().length) }
+					: {}),
 				...(style === "windows" ? { shell: "cmd" as const } : {}),
 				...(options.prelude !== undefined ? { prelude: options.prelude } : {}),
 				...(options.execEnv !== undefined ? { execEnv: options.execEnv } : {}),

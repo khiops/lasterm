@@ -388,7 +388,9 @@ export function windowsTreeScript(dir: string): string {
 		"if(($a -band 16) -eq 0){Ans 'NOT_A_DIRECTORY'}",
 		"if(($a -band 1024) -ne 0){Ans 'LINK_NOT_FOLLOWED'}",
 		"$o=[Text.StringBuilder]::new()",
-		windowsDenied("$i=[IO.DirectoryInfo]::new($p).GetFileSystemInfos()"),
+		windowsDenied(
+			"try{$i=[IO.DirectoryInfo]::new($p).GetFileSystemInfos()}catch [IO.DirectoryNotFoundException]{Ans 'NOT_FOUND'}",
+		),
 		"foreach($e in $i){[void]$o.Append((Ent $e))}",
 		"Ans ('OK'+[char]10+$o)",
 	);

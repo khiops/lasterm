@@ -4827,8 +4827,8 @@ where
 }
 
 /// Opens the pinned WebSocket to the hub. A frame over the relay's limit is
-/// refused as it states its size, before its bytes are read; a message in several
-/// frames is refused once those read pass the limit.
+/// refused as it states its size, without waiting for its bytes; a message in
+/// several frames is refused once those read pass the limit.
 async fn dial_hub_ws(
     port: u16,
     expected_spki: Vec<u8>,

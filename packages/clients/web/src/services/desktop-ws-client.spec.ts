@@ -297,9 +297,9 @@ describe("DesktopWsClient", () => {
 			const { client } = await clientWithStalledSends();
 			const small: ProtocolMessage = { type: "ATTACH", channelId: "01ARZ3NDEKTSV4RRFFQ69G5FAV" };
 
-			if (when === "before") client.send(list(12_000));
+			if (when === "before") client.send(list(5_000));
 			for (let i = 0; i < 64; i++) client.send(small);
-			if (when === "after") client.send(list(12_000));
+			if (when === "after") client.send(list(5_000));
 			expect(client.isConnected).toBe(true);
 			client.send(small);
 
@@ -311,7 +311,7 @@ describe("DesktopWsClient", () => {
 		const { client } = await clientWithStalledSends();
 		const third = new Uint8Array(340 * 1024).fill(120);
 
-		client.send(list(12_000));
+		client.send(list(5_000));
 		for (let i = 0; i < 3; i++) client.send({ type: "INPUT", channelId: "c1", data: third });
 		expect(client.isConnected).toBe(true);
 		client.send({ type: "INPUT", channelId: "c1", data: third });
@@ -332,19 +332,20 @@ describe("DesktopWsClient", () => {
 		expect(client.isConnected).toBe(true);
 	});
 
-	it("bounds the lists that wait to 100 MiB in all", async () => {
+	// Two messages of 49.75 MiB fit on their own: only with the two lists do they pass 100 MiB.
+	it("bounds the lists and the long messages that wait to 100 MiB in all", async () => {
 		const { client } = await clientWithStalledSends();
-		const half: ProtocolMessage = {
+		const long: ProtocolMessage = {
 			type: "INPUT",
 			channelId: "c1",
-			data: new Uint8Array(50 * 1024 * 1024),
+			data: new Uint8Array(49.75 * 1024 * 1024),
 		};
 
-		client.send(list(12_000));
-		client.send(list(12_000));
-		client.send(half);
+		client.send(list(5_000));
+		client.send(list(5_000));
+		client.send(long);
 		expect(client.isConnected).toBe(true);
-		client.send(half);
+		client.send(long);
 
 		expect(client.isConnected).toBe(false);
 	});

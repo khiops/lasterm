@@ -69,11 +69,11 @@
 					:aria-label="t(pasteConfirmMessages.scope)"
 				>
 					<label class="app-check">
-						<input v-model="where" type="radio" value="host" :name="scopeName" @change="dontAsk = true" />
+						<input v-model="where" type="radio" value="host" :name="scopeName" @click="dontAsk = true" />
 						{{ hostLabel }}
 					</label>
 					<label class="app-check">
-						<input v-model="where" type="radio" value="global" :name="scopeName" @change="dontAsk = true" />
+						<input v-model="where" type="radio" value="global" :name="scopeName" @click="dontAsk = true" />
 						{{ t(pasteConfirmMessages.everywhere) }}
 					</label>
 				</div>

@@ -993,19 +993,28 @@ describe("the upload's card (#1378)", () => {
 		expect(start?.type === "TRANSFER_START" && start.dir).toBe("/srv/<b>new</b>");
 	});
 
+	it("counts the names a Windows host refuses again for the folder typed", async () => {
+		useHostsStore().hosts = [{ id: HOST, label: "AD", os: "windows" } as never];
+		const { root, button, foot } = await dropped(folder("docs", [["a.txt", 3]]));
+		expect(foot()[1]).toBe("Upload, main, keyboard");
+		button("Choose folder…")?.click();
+		await flush();
+		const input = root.querySelector<HTMLInputElement>('input[type="text"]');
+		if (input === null) throw new Error("no folder to type");
+		input.value = `C:\\${"d".repeat(40_000)}`;
+		input.dispatchEvent(new Event("input"));
+		button("Use this folder")?.click();
+		await flush();
+		expect(root.querySelectorAll("li code")[0]?.textContent).toBe("docs");
+		expect(button("Upload")).toBeUndefined();
+	});
+
 	it.each(["host", "global"])("choosing where (%s) ticks Don't ask again", async (where) => {
 		const { root } = await dropped(folder("docs", [["a.txt", 3]]));
 		const box = root.querySelector<HTMLInputElement>('input[type="checkbox"]');
 		expect(box?.checked).toBe(false);
 		const radio = root.querySelector<HTMLInputElement>(`input[type="radio"][value="${where}"]`);
-		// The host is the one preset: choosing it again tells nothing, the other one first does.
-		if (where === "host") {
-			root.querySelector<HTMLInputElement>('input[value="global"]')?.click();
-			await flush();
-			box?.click();
-			await flush();
-			expect(box?.checked).toBe(false);
-		}
+		// The host is the one preset: pressing it says so too.
 		radio?.click();
 		await flush();
 		expect([box?.checked, radio?.checked]).toEqual([true, true]);

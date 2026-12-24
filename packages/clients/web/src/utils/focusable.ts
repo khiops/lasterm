@@ -49,13 +49,18 @@ function isDisabled(el: HTMLElement): boolean {
 	return el.closest("fieldset[disabled]") !== null && el.closest("legend") === null;
 }
 
+/** Whether nothing keeps the keyboard from the control `el`: in the page, drawn, neither disabled nor inert. Not whether `el` is a control. */
+export function isFocusable(el: HTMLElement): boolean {
+	if (!el.isConnected || isDisabled(el)) return false;
+	if (el.closest("[inert]") !== null) return false;
+	return isRendered(el);
+}
+
 /** Whether Tab can reach `el`. */
 export function isTabbable(el: HTMLElement): boolean {
 	if (el.tabIndex < 0) return false;
 	if (el instanceof HTMLInputElement && el.type === "hidden") return false;
-	if (isDisabled(el)) return false;
-	if (el.closest("[inert]") !== null) return false;
-	return isRendered(el);
+	return isFocusable(el);
 }
 
 /** What Tab reaches inside `root`, in the order it reaches it. */

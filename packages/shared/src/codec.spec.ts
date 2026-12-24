@@ -489,3 +489,27 @@ describe("remote daemon session fact", () => {
 		});
 	});
 });
+
+describe("a list and the message that holds it", () => {
+	// Mutation caught: a limit below what a message can hold.
+	it("decodes a list with as many elements as its bytes allow", () => {
+		// 0x93: a list of three; 0x00: the number 0.
+		expect(decodeMessage(Uint8Array.of(0x93, 0, 0, 0))).toEqual([0, 0, 0]);
+		// 0x90: an empty list.
+		expect(decodeMessage(Uint8Array.of(0x90))).toEqual([]);
+	});
+
+	// 0xdd: a list whose length is the four bytes that follow; 0x81 0xa1 0x61: an
+	// object whose only key, "a", holds it. Mutations caught: no limit, which
+	// finds out only once the elements run out; a limit one above; a limit on the
+	// outermost list alone.
+	it.each([
+		["of five bytes", [0xdd, 0, 0, 0, 6]],
+		["of eight bytes, inside an object", [0x81, 0xa1, 0x61, 0xdd, 0, 0, 0, 9]],
+	])(
+		"refuses, on its stated length, a list one element longer than the message %s",
+		(_where, bytes) => {
+			expect(() => decodeMessage(Uint8Array.from(bytes))).toThrow(/array length/);
+		},
+	);
+});

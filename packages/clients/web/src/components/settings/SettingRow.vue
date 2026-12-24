@@ -17,7 +17,7 @@
 			<slot />
 		</div>
 		<!-- After the control, which the keyboard comes to first. -->
-		<div v-if="isNonGlobal && isOverridden" class="setting-reset">
+		<div v-if="isNonGlobal && isOverridden" ref="resetEl" class="setting-reset">
 			<AppButton kind="quiet" size="small" class="reset-button" @click="emit('reset')">
 				{{ resetLabel }}
 			</AppButton>
@@ -26,11 +26,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, provide, useId } from "vue";
+import { computed, provide, ref, useId } from "vue";
+import { useKeyboardAfter } from "../../composables/useModalFocus.js";
 import { formatCount, message } from "../../i18n/messages.js";
 import { settingRowMessages } from "../../i18n/shared-settings-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import type { Scope } from "../../stores/settings.js";
+import { firstTabbable } from "../../utils/focusable.js";
 import AppButton from "../AppButton.vue";
 import { SETTING_ROW_LABEL_ID, SETTING_ROW_STATE_ID } from "./settingRowLabel.js";
 
@@ -52,6 +54,15 @@ const labelId = `setting-label-${useId()}`;
 provide(SETTING_ROW_LABEL_ID, labelId);
 
 const isNonGlobal = computed(() => props.scope !== "global");
+
+// Reset, its button goes: the keyboard is on the row's own control, or on the row when that one is
+// disabled.
+const resetEl = ref<HTMLElement | null>(null);
+useKeyboardAfter(() => isNonGlobal.value && props.isOverridden, resetEl, (row) => {
+	const control = firstTabbable(row);
+	if (control === null) row.tabIndex = -1;
+	return control ?? row;
+});
 
 /** And described by "Set here", when it is. */
 const stateId = `setting-state-${useId()}`;

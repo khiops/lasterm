@@ -6,7 +6,9 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
+import { useAuthStore } from "../../stores/auth.js";
 import { type DownloadRequest, useDownloadCardStore } from "../../stores/download-card.js";
+import { useToastStore } from "../../stores/toast.js";
 import { ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { DownloadFolder } from "../../utils/desktop-downloads.js";
 import type { PlanItem, TakenName } from "../../utils/download-plan.js";
@@ -90,6 +92,7 @@ async function open(
 			entries,
 			cutShort: false,
 			windows: true,
+			archive: false,
 			...over,
 		},
 		shell,
@@ -139,6 +142,103 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root.remove();
+});
+
+/** The buttons at the card's foot, in order: their words, whether main, whether they can be pressed. */
+const foot = () =>
+	[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map((el) => [
+		el.textContent?.trim(),
+		/app-button--(main|quiet|danger)/.exec(el.className)?.[1] ?? "ordinary",
+		el.disabled ? "disabled" : "enabled",
+	]);
+
+describe("the card's buttons (#1378)", () => {
+	/** The person types elsewhere. */
+	function typing(): HTMLInputElement {
+		const elsewhere = document.createElement("input");
+		root.append(elsewhere);
+		elsewhere.focus();
+		return elsewhere;
+	}
+
+	it("Cancel alone while it reads, then Cancel and the download, the keyboard left alone", async () => {
+		let give = (_: FilesAnswer<FolderTree>) => {};
+		mocks.readHostTree.mockReturnValue(new Promise((resolve) => (give = resolve)));
+		await open([folder("www")]);
+		expect(foot()).toEqual([["Cancel", "ordinary", "enabled"]]);
+		expect(button("Change…")).toBeUndefined();
+		expect(document.activeElement).toBe(card());
+		const elsewhere = typing();
+		give({ ok: true, value: { entries: [] } });
+		await settle();
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "enabled"],
+			["Download 1 folder", "main", "enabled"],
+		]);
+		expect(document.activeElement).toBe(elsewhere);
+	});
+
+	it("both disabled while it starts, and Change… with them, which is beside the destination", async () => {
+		let started = () => {};
+		shell.start = () => new Promise<void>((resolve) => (started = resolve));
+		await open([file("a.txt"), file("b.txt")]);
+		const change = button("Change…") as HTMLButtonElement;
+		expect(change.closest(".files-question__to")?.textContent).toContain(DOWNLOADS.path);
+		expect(change.disabled).toBe(false);
+		startButton().click();
+		await settle();
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "disabled"],
+			["Download 2 files", "main", "disabled"],
+		]);
+		expect(change.disabled).toBe(true);
+		started();
+		await settle();
+		expect(card()).toBeNull();
+	});
+
+	it.each([
+		["HOST_NOT_CONNECTED", ["Cancel", "Read again"]],
+		["TOO_MANY_ITEMS", ["Close"]],
+	])("a reading that ends with %s leaves the keyboard where it is", async (code, answers) => {
+		let give = (_: FilesAnswer<FolderTree>) => {};
+		mocks.readHostTree.mockReturnValue(new Promise((resolve) => (give = resolve)));
+		await open([folder("www")]);
+		const elsewhere = typing();
+		give({ ok: false, code, message: "refused" });
+		await settle();
+		expect(foot().map(([label]) => label)).toEqual(answers);
+		expect(document.activeElement).toBe(elsewhere);
+	});
+
+	it("says that a start failed just above the buttons", async () => {
+		shell.start = async () => {
+			throw new Error("the disk is full");
+		};
+		await open([file("a.txt"), file("b.txt")]);
+		startButton().click();
+		await settle();
+		const said = root.querySelector('.files-question__foot [role="alert"]');
+		expect(said?.textContent).toContain("The download could not start");
+		expect(root.querySelectorAll('[role="alert"]')).toHaveLength(1);
+	});
+
+	it("Cancel, then Read again, once the host is lost", async () => {
+		trees["/srv/app/www"] = "HOST_NOT_CONNECTED";
+		await open([folder("www")]);
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "enabled"],
+			["Read again", "main", "enabled"],
+		]);
+		expect(button("Change…")).toBeUndefined();
+	});
+
+	it("Close alone for more than one download takes", async () => {
+		trees["/srv/app/www"] = "TOO_MANY_ITEMS";
+		await open([folder("www")]);
+		expect(foot()).toEqual([["Close", "ordinary", "enabled"]]);
+		expect(button("Change…")).toBeUndefined();
+	});
 });
 
 describe("waits for an answer about existing files", () => {
@@ -376,6 +476,335 @@ describe("names Windows cannot hold", () => {
 			"x:y",
 			"x_y",
 		]);
+	});
+});
+
+describe("archive in a browser", () => {
+	/** What the hub was asked, and what it answers. */
+	let asked: { url: string; bearer: string | null; plan: Record<string, unknown> }[];
+	let sent: string[];
+	let answer: () => Response | Promise<Response>;
+	let clicked: string[];
+	const refused = (status: number, error: unknown) => () => Response.json({ error }, { status });
+	const inBrowser = (entries: FileEntryView[], over: Partial<DownloadRequest> = {}) =>
+		open(entries, { archive: true, windows: false, ...over });
+	async function begin(): Promise<void> {
+		startButton().click();
+		// A second press while the ticket is awaited asks nothing.
+		startButton().click();
+		await vi.waitFor(() => expect(useDownloadCardStore().phase).not.toBe("starting"));
+		await settle();
+	}
+
+	beforeEach(() => {
+		useAuthStore().token = "bearer";
+		asked = [];
+		sent = [];
+		clicked = [];
+		answer = () => Response.json({ ticket: "t/1", expires_in: 60 });
+		vi.stubGlobal("fetch", async (url: string | URL, init: RequestInit) => {
+			sent.push(`${init.method} ${new Headers(init.headers).get("Content-Type")}`);
+			asked.push({
+				url: new URL(String(url), "https://hub.test").pathname,
+				bearer: new Headers(init.headers).get("Authorization"),
+				plan: JSON.parse(new TextDecoder().decode(init.body as Uint8Array)),
+			});
+			return answer();
+		});
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+			this: HTMLAnchorElement,
+		) {
+			const { origin, pathname, search } = new URL(this.href);
+			const elsewhere = origin === location.origin ? "" : origin;
+			clicked.push(`${elsewhere}${pathname}${search} as ${this.download}`);
+		});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it("one ticket for the plan and the name shown, then the browser's download", async () => {
+		trees["/srv/app/www"] = [
+			{ relPath: "css", kind: "directory" },
+			{ relPath: "css/a.css", kind: "file", size: 5 },
+			{ relPath: "latest", kind: "link" },
+			{ relPath: "run.sock", kind: "other" },
+			{ relPath: "secret", kind: "unreadable", code: "PERMISSION_DENIED" },
+			{ relPath: "odd", kind: "unreadable", code: "UNSUPPORTED_PATH" },
+		] as TreeEntry[];
+		await inBrowser([folder("www")]);
+		expect(text()).toContain("One file: www.zip");
+		expect(text()).toContain(
+			"Your browser receives one archive. It downloads the archive itself and shows its progress. If it stops, Lasterm cannot resume it.",
+		);
+		expect(button("Change…")).toBeUndefined();
+		expect(root.querySelector("fieldset")).toBeNull();
+		expect(startButton().textContent?.trim()).toBe("Download archive of 1 file");
+		expect(startButton().disabled).toBe(false);
+		expect(asked).toEqual([]);
+		// Neither can be pressed while the ticket is awaited.
+		let give = () => {};
+		answer = () =>
+			new Promise<Response>((resolve) => {
+				give = () => resolve(Response.json({ ticket: "t/1", expires_in: 60 }));
+			});
+		const begun = begin();
+		await settle();
+		expect(
+			[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map(
+				(el) => el.disabled,
+			),
+		).toEqual([true, true]);
+		give();
+		await begun;
+		expect(asked).toEqual([
+			{
+				url: "/api/hosts/H/files/archive-ticket",
+				bearer: "Bearer bearer",
+				plan: {
+					name: "www.zip",
+					entries: [
+						{ source: "/srv/app/www", dest: "www", kind: "directory" },
+						{ source: "/srv/app/www/css", dest: "www/css", kind: "directory" },
+						{ source: "/srv/app/www/css/a.css", dest: "www/css/a.css", kind: "file" },
+					],
+					skipped: [
+						{ source: "/srv/app/www/latest", reason: "it is a link, and links are not followed" },
+						{ source: "/srv/app/www/secret", reason: "permission denied" },
+						{ source: "/srv/app/www/odd", reason: "its path cannot be asked for" },
+						{ source: "/srv/app/www/run.sock", reason: "it is neither a file nor a folder" },
+					],
+				},
+			},
+		]);
+		expect(sent).toEqual(["POST application/json"]);
+		expect(clicked).toEqual(["/api/hosts/H/files/archive?ticket=t%2F1 as www.zip"]);
+		// The page cannot know how the browser's download goes: it says nothing of it.
+		expect(useToastStore().messages).toEqual([]);
+		expect(card()).toBeNull();
+		expect(shell.started).toEqual([]);
+		expect(shell.counts).toEqual([]);
+	});
+
+	it.each([
+		[
+			"the archives of this token are all taken",
+			refused(429, { code: "TOO_MANY_ARCHIVES", message: "no" }),
+			"Too many archives are being downloaded already. Wait for one to end, then try again.",
+		],
+		[
+			"the plan is too large",
+			refused(413, { code: "PLAN_TOO_LARGE", message: "no" }),
+			"This selection is too large for one archive. Select less.",
+		],
+		[
+			"the plan has too many items",
+			refused(413, { code: "TOO_MANY_ITEMS", message: "no" }),
+			"This selection is too large for one archive. Select less.",
+		],
+		[
+			"the host is not connected",
+			refused(409, { code: "HOST_NOT_CONNECTED", message: "no" }),
+			"www.zip cannot be read: the host is not connected",
+		],
+		[
+			"the hub refuses the plan",
+			refused(400, { code: "INVALID_PLAN", message: "Two entries have the same dest" }),
+			"Two entries have the same dest",
+		],
+		["the token is refused", refused(401, "TOKEN_INVALID"), "www.zip could not be downloaded"],
+		["no ticket comes", () => Response.json({}), "www.zip could not be downloaded"],
+		["nothing comes", () => Response.json(null), "www.zip could not be downloaded"],
+		[
+			"an empty ticket comes",
+			() => Response.json({ ticket: "" }),
+			"www.zip could not be downloaded",
+		],
+		["the hub is gone", () => Promise.reject(new Error("gone")), "gone"],
+	])("a refused ticket is said and the card stays: %s", async (_what, refusal, said) => {
+		answer = refusal;
+		await inBrowser([folder("www")]);
+		await begin();
+		expect(root.querySelector('[role="alert"]')?.textContent).toContain(said);
+		expect(clicked).toEqual([]);
+		expect(startButton().disabled).toBe(false);
+		answer = () => Response.json({ ticket: "t2", expires_in: 60 });
+		await begin();
+		expect(clicked).toEqual(["/api/hosts/H/files/archive?ticket=t2 as www.zip"]);
+		expect(card()).toBeNull();
+	});
+
+	it("renames what an archive cannot hold, on Linux too, each to a name of its own", async () => {
+		trees["/srv/app/C:"] = [
+			{ relPath: "D:", kind: "directory" },
+			{ relPath: "a\ud800", kind: "file", size: 1 },
+		] as TreeEntry[];
+		await inBrowser([
+			file("a\\b"),
+			file("a_b"),
+			file("A_B"),
+			file("x\ty"),
+			file("CON"),
+			folder("C:"),
+		]);
+		expect(text()).toContain("The archive cannot hold 4 names");
+		expect(listed()).toEqual(["a\\b → a_b (2)", "x\ty → x_y", "C: → C_", "C:/a\ud800 → a_"]);
+		await begin();
+		const entries = (asked[0]?.plan.entries ?? []) as Record<"source" | "dest" | "kind", string>[];
+		expect(entries.map(({ source, dest, kind }) => [source, dest, kind])).toEqual([
+			["/srv/app/a\\b", "a_b (2)", "file"],
+			["/srv/app/a_b", "a_b", "file"],
+			["/srv/app/A_B", "A_B", "file"],
+			["/srv/app/x\ty", "x_y", "file"],
+			["/srv/app/CON", "CON", "file"],
+			["/srv/app/C:", "C_", "directory"],
+			["/srv/app/C:/D:", "C_/D:", "directory"],
+			["/srv/app/C:/a\ud800", "C_/a_", "file"],
+		]);
+	});
+
+	it("names Windows cannot hold, skipped, are in the list of what is missing", async () => {
+		trees["/srv/app/aux"] = [{ relPath: "in", kind: "file", size: 1 }] as TreeEntry[];
+		await inBrowser([folder("aux"), file("a:b"), file("kept")], { windows: true });
+		expect(text()).toContain("Windows cannot store 2 names");
+		await choose("Skip them");
+		expect(startButton().textContent?.trim()).toBe("Download archive of 1 file");
+		await begin();
+		expect(asked[0]?.plan).toEqual({
+			name: "app.zip",
+			entries: [{ source: "/srv/app/kept", dest: "kept", kind: "file" }],
+			skipped: [
+				{ source: "/srv/app/aux", reason: "its name cannot be kept" },
+				{ source: "/srv/app/aux/in", reason: "its folder was left out" },
+				{ source: "/srv/app/a:b", reason: "its name cannot be kept" },
+			],
+		});
+	});
+
+	it("renames for Windows by default, two names it takes for one included", async () => {
+		await inBrowser([file("A"), file("a"), file("aux")], { windows: true });
+		expect(startButton().textContent?.trim()).toBe("Download archive of 3 files");
+		await begin();
+		expect(
+			(asked[0]?.plan.entries as { dest: string }[] | undefined)?.map(({ dest }) => dest),
+		).toEqual(["A", "a (2)", "aux_"]);
+	});
+
+	it("numbers each long name from what it becomes once cut", async () => {
+		const a = (count: number) => "a".repeat(count);
+		await inBrowser([file(`I${a(250)}z`), file(`i${a(250)}z`), file(`ı${a(250)}z`)], {
+			windows: true,
+		});
+		// Cut to 255 bytes with its number, the last loses one letter more.
+		expect(listed()).toEqual([`i${a(250)}z → i${a(250)} (2)`, `ı${a(250)}z → ı${a(249)} (2)`]);
+	});
+
+	it("an empty folder alone can be downloaded, a selection skipped whole cannot", async () => {
+		await inBrowser([folder("a\\b")]);
+		expect(startButton().textContent?.trim()).toBe("Download archive of 1 folder");
+		expect(startButton().disabled).toBe(false);
+		await choose("Skip them");
+		expect(startButton().disabled).toBe(true);
+		expect(reason()).toBe("Everything is skipped: nothing is left to download.");
+		await choose("Rename as shown");
+		await begin();
+		expect(asked[0]?.plan.entries).toEqual([
+			{ source: "/srv/app/a\\b", dest: "a_b", kind: "directory" },
+		]);
+	});
+
+	it.each(["Cancel", "Esc"])("%s waits for the ticket asked", async (how) => {
+		let give = (_: Response) => {};
+		answer = () => new Promise<Response>((resolve) => (give = resolve));
+		await inBrowser([folder("www")]);
+		startButton().click();
+		await settle();
+		if (how === "Cancel") button("Cancel")?.click();
+		else {
+			card()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		}
+		await settle();
+		expect(card()).not.toBeNull();
+		give(Response.json({ ticket: "t", expires_in: 60 }));
+		await vi.waitFor(() => expect(card()).toBeNull());
+		expect(clicked).toHaveLength(1);
+	});
+
+	it.each([
+		[259, true, false],
+		[260, true, true],
+		[260, false, false],
+	])("a path of %i characters in the archive, on Windows: %s", async (length, windows, warned) => {
+		trees["/srv/app/d"] = [
+			{ relPath: "e".repeat(100), kind: "directory" },
+			{ relPath: `${"e".repeat(100)}/${"n".repeat(length - 103)}`, kind: "file", size: 1 },
+		] as TreeEntry[];
+		await inBrowser([folder("d")], { windows });
+		expect(text().includes("Some paths are longer than 259 characters")).toBe(warned);
+	});
+
+	it("leaves out alone what the hub would refuse the whole plan for", async () => {
+		// The longest path there is, in a folder that keeps its name.
+		trees["/s/a_b"] = [{ relPath: "n".repeat(4089), kind: "file", size: 1 }] as TreeEntry[];
+		// 4,096 characters on the host; one more in the archive, where the folder is renamed.
+		trees["/s/a\\b"] = [
+			{ relPath: "n".repeat(4089), kind: "file", size: 1 },
+			{ relPath: "short", kind: "file", size: 1 },
+		] as TreeEntry[];
+		const long = "n".repeat(4094);
+		trees[`/s/${long}d`] = "VALIDATION_ERROR";
+		await inBrowser([folder("a_b"), folder("a\\b"), file(long), folder(`${long}d`)], { dir: "/s" });
+		expect(text()).toContain("3 items could not be read");
+		await begin();
+		const { entries, skipped } = (asked[0]?.plan ?? {}) as Record<
+			string,
+			{ source: string; reason: string }[]
+		>;
+		expect(entries?.map(({ source }) => source)).toEqual([
+			"/s/a_b",
+			`/s/a_b/${"n".repeat(4089)}`,
+			"/s/a\\b",
+			"/s/a\\b/short",
+		]);
+		expect(skipped?.map(({ source, reason }) => [source.length, reason])).toEqual([
+			[4098, "its path is too long"],
+			[4096, "its path is too long"],
+			[4097, "its path is too long"],
+		]);
+	});
+
+	it("a plan over 64 MiB, counted as it would be sent, is not sent", async () => {
+		// 3,000 paths of 8,000 characters in all, 3 bytes each.
+		trees["/srv/app/www"] = many(3000, (index) => ({
+			relPath: `${"字".repeat(3990)}${index}`,
+			kind: "file",
+			size: 1,
+		}));
+		await inBrowser([folder("www")]);
+		await begin();
+		expect(asked).toEqual([]);
+		expect(root.querySelector('[role="alert"]')?.textContent).toContain(
+			"This selection is too large for one archive. Select less.",
+		);
+		expect(startButton().disabled).toBe(false);
+	});
+
+	const two = [file("a"), file("b")];
+	it.each<[string, FileEntryView[], Partial<DownloadRequest>, string]>([
+		["several entries of a folder", two, {}, "app.zip"],
+		["several entries of /", two, { dir: "/" }, "raspberrypi.zip"],
+		["a host whose label is no file name", two, { dir: "/", hostLabel: "a/b\\c" }, "a_b_c.zip"],
+		["a drive of Windows", two, { dir: "C:\\", style: "windows" }, "raspberrypi.zip"],
+		["a folder of Windows", two, { dir: "C:\\logs", style: "windows" }, "logs.zip"],
+		["a folder Windows cannot name", [folder("aux")], { windows: true }, "aux_.zip"],
+		["a long name", [folder("é".repeat(127))], {}, `${"é".repeat(125)}.zip`],
+	])("names the archive: %s", async (_what, entries, over, name) => {
+		await inBrowser(entries, over);
+		expect(text()).toContain(`One file: ${name}`);
+		await begin();
+		expect(asked[0]?.plan.name).toBe(name);
 	});
 });
 

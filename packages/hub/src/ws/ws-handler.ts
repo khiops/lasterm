@@ -1,3 +1,4 @@
+import { Socket } from "node:net";
 import type {
 	AgentBinaryVerifyResponseMessage,
 	AuthMessage,
@@ -75,6 +76,28 @@ export const WS_CLOSE_POLICY_VIOLATION = 1008;
  * alone, and the client may reconnect; one client's frame never stops the hub.
  */
 export const WS_CLOSE_INTERNAL_ERROR = 1011;
+
+/** RFC 6455 "Message Too Big", as the WebSocket library closes for its own limit. */
+export const WS_CLOSE_MESSAGE_TOO_BIG = 1009;
+
+/**
+ * The largest message the hub takes on its WebSocket. The largest a client
+ * sends is a TRANSFER_START, which names every item of an upload: 59 MiB, say,
+ * for `TRANSFER_MAX_ITEMS` paths of 259 ASCII characters. Its size follows the
+ * paths, so an upload with that many longer ones does not fit.
+ */
+export const WS_MAX_MESSAGE_BYTES = 100 * 1024 * 1024;
+
+/** The largest message decoded before AUTH succeeds. An AUTH is under 200 bytes. */
+export const WS_MAX_UNAUTHENTICATED_MESSAGE_BYTES = 4 * 1024;
+
+/**
+ * What a connection may send in all before AUTH succeeds, whole messages or
+ * not: past it the connection is dropped, without waiting for the message to
+ * end. Above the limit on one message, so that a client that sent one a little
+ * too large is still told why.
+ */
+export const WS_MAX_UNAUTHENTICATED_BYTES = 64 * 1024;
 
 /** A decoded frame the hub can dispatch: an object whose `type` is a string. */
 function isProtocolFrame(value: unknown): value is ProtocolMessage {
@@ -361,8 +384,46 @@ export async function registerWsRoutes(
 			return false;
 		};
 
+		const refuseTooLarge = (byteLength: number) => {
+			server.log.warn({ clientId, byteLength }, "ws-auth: too much sent before AUTH");
+			server.security.authFailed({ via: "ws", sourceIp, clientId, reason: "message_too_large" });
+		};
+
+		// `WS_MAX_MESSAGE_BYTES` holds for every socket, and the library gathers a
+		// message whole before it hands it over: until AUTH succeeds, the bytes are
+		// counted as they arrive, on a socket being closed too. The library reads
+		// each chunk first, so a message that ends in the chunk that crosses the
+		// limit is still handled. A request injected without a connection has none
+		// to count.
+		const connection = req.raw.socket;
+		if (!authenticated && connection instanceof Socket) {
+			let received = 0;
+			const count = (chunk: Buffer) => {
+				if (authenticated) {
+					connection.off("data", count);
+					return;
+				}
+				received += chunk.byteLength;
+				if (received <= WS_MAX_UNAUTHENTICATED_BYTES) return;
+				connection.off("data", count);
+				if (!ending && socket.readyState === socket.OPEN) refuseTooLarge(received);
+				ending = true;
+				socket.terminate();
+			};
+			connection.on("data", count);
+		}
+
 		socket.on("message", (raw: Buffer) => {
 			if (ending) return;
+
+			// Judged on its length alone: nothing of it is decoded.
+			if (!authenticated && raw.byteLength > WS_MAX_UNAUTHENTICATED_MESSAGE_BYTES) {
+				refuseTooLarge(raw.byteLength);
+				// No AUTH_FAIL: a client takes it as a verdict on its token, which
+				// was not read.
+				end(WS_CLOSE_MESSAGE_TOO_BIG, "MESSAGE_TOO_LARGE");
+				return;
+			}
 
 			let msg: ProtocolMessage;
 			try {

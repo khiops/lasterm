@@ -463,8 +463,8 @@ describe("the writer's panel a reader follows", () => {
 
 // ─── Colours ─────────────────────────────────────────────────────────────────
 //
-// The panel's ground is the terminal list's, at its opacity; whatever asks or warns sits on the
-// exit card's opaque ground, so it reads over a wallpaper, Mica, Acrylic or a see-through window.
+// The panel's ground is the terminal list's, at its opacity; what asks sits on the opaque
+// ground of what floats, so it reads over a wallpaper, Mica, Acrylic or a see-through window.
 // Checked here in a dark and a light theme, the panel at 80 % opacity; their contrast in every
 // bundled theme, in FilesPanel.browser.spec.ts.
 
@@ -473,10 +473,8 @@ describe("the panel's grounds and cards", () => {
 		/** The card's ground, at the terminal list's 80 %. */
 		docked: string;
 		floating: string;
-		/** The exit card's: the theme's background, opaque. */
-		opaque: string;
-		text: string;
-		border: string;
+		/** The question's: what floats over the window, opaque. */
+		question: string;
 		shadow: string;
 	}
 
@@ -486,9 +484,7 @@ describe("the panel's grounds and cards", () => {
 			{
 				docked: "rgba(40, 44, 52, 0.8)",
 				floating: "#282c34",
-				opaque: "rgb(40, 44, 52)",
-				text: "#dcdfe4",
-				border: "#3e4452",
+				question: "#33373f",
 				shadow: "0 4px 24px rgba(0, 0, 0, 0.6)",
 			},
 		],
@@ -497,9 +493,7 @@ describe("the panel's grounds and cards", () => {
 			{
 				docked: "rgba(253, 246, 227, 0.8)",
 				floating: "#fdf6e3",
-				opaque: "rgb(253, 246, 227)",
-				text: "#5f747b",
-				border: "#d6ceb0",
+				question: "#fdf6e3",
 				shadow: "0 4px 24px rgba(0, 0, 0, 0.15)",
 			},
 		],
@@ -530,24 +524,17 @@ describe("the panel's grounds and cards", () => {
 	);
 
 	it.each(DRAWN)(
-		"draws its cards on the exit card's opaque ground, under a shadow: %s",
+		"draws its question on an opaque ground, under a shadow, and its failure on its own: %s",
 		async (theme, drawn) => {
 			applyTheme(theme);
 			await mountWithCards();
-			const cards = [...root.querySelectorAll(".files-card")];
-			// The listing's failure, and the question an option's change asks.
-			expect(cards.map((card) => card.getAttribute("role"))).toEqual(["alert", "group"]);
-			for (const card of cards) {
-				const style = getComputedStyle(card);
-				expect(style.backgroundColor).toBe(drawn.opaque);
-				expect(style.color).toBe(drawn.text);
-				expect([style.borderTopWidth, style.borderTopStyle, style.borderTopColor]).toEqual([
-					"1px",
-					"solid",
-					drawn.border,
-				]);
-				expect(style.boxShadow).toBe(drawn.shadow);
-			}
+			const question = getComputedStyle(root.querySelector(".files-scope") as Element);
+			expect(question.backgroundColor).toBe(drawn.question);
+			expect(question.boxShadow).toBe(drawn.shadow);
+			expect([question.borderTopWidth, question.borderTopStyle]).toEqual(["1px", "solid"]);
+			const failure = root.querySelector('[role="alert"]') as Element;
+			expect(failure.textContent).toContain("is not connected.");
+			expect(getComputedStyle(failure).boxShadow).not.toBe(drawn.shadow);
 		},
 	);
 });

@@ -67,3 +67,12 @@ it("shows its delete button with the keyboard on it", async () => {
 	expect(document.activeElement).toBe(remove());
 	await shown().toBe("1");
 });
+
+it("asks with the keyboard on Cancel, which gives it back to the bin (#1441)", async () => {
+	remove().focus();
+	await userEvent.keyboard("{Enter}");
+	expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+	await userEvent.keyboard("{Enter}");
+	expect(root.querySelector(".font-card-confirm")).toBeNull();
+	expect(document.activeElement).toBe(remove());
+});

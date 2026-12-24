@@ -95,8 +95,8 @@
 
 <script setup lang="ts">
 import type { SshPortInput, SshPortStatus, SshPortTestResult, SshPortView } from "@lasterm/shared";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { useModalFocus } from "../composables/useModalFocus.js";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { giveLostKeyboardBack, useModalFocus } from "../composables/useModalFocus.js";
 import { hostContextMessages } from "../i18n/host-context-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { sshPortsMessages as copyMessages } from "../i18n/ssh-ports-messages.js";
@@ -260,6 +260,8 @@ function showError(reason: unknown): void {
 
 async function act(action: () => Promise<void>): Promise<void> {
 	if (busy.value) return;
+	// Disabled meanwhile, it loses the keyboard.
+	const had = document.activeElement;
 	busy.value = true;
 	error.value = null;
 	revision++;
@@ -270,6 +272,9 @@ async function act(action: () => Promise<void>): Promise<void> {
 	} finally {
 		revision++;
 		busy.value = false;
+		void nextTick(() => {
+			if (!disposed) giveLostKeyboardBack(had);
+		});
 		if (!disposed) await refresh();
 	}
 }

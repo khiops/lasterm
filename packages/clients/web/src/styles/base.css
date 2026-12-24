@@ -28,10 +28,8 @@
 
 	/* ── Tier 2 — UI chrome ──────────────────────────────────────────── */
 
-	--nt-sidebar-text: #bac2de;
 	--nt-border: #313244;
 	--nt-accent: #89b4fa;
-	--nt-accent-fg: #11111b;
 	--nt-badge: #f38ba8;
 	--nt-badge-fg: #11111b;
 	--nt-scrollbar-thumb: #585b70;
@@ -43,18 +41,8 @@
 	--nt-danger-fg: #11111b;
 	/* alias → tracks --nt-badge-danger (set by applyTheme at runtime) */
 	--nt-danger: var(--nt-badge-danger);
-	/* set by applyTheme at runtime (dark: rgba(255,255,255,0.06); light: rgba(0,0,0,0.06)) */
-	--nt-hover: rgba(255, 255, 255, 0.06);
 
 	/* ── Tier 3 — Computed / derived ─────────────────────────────────── */
-
-	/* Text levels */
-	/* --nt-fg where it reads at 4.5:1 on --nt-bg, and the least change of it
-	   that does where it does not (set by applyTheme at runtime) */
-	--nt-text-strong: var(--nt-fg);
-	/* The softer text: the active theme's text blended toward its background,
-	   so it follows light and dark themes alike. */
-	--nt-text-secondary: color-mix(in srgb, var(--nt-fg) 80%, var(--nt-bg));
 
 	/* RGB components for transparent variants via rgba(var(--nt-*-rgb), alpha) */
 	--nt-accent-rgb: 137, 180, 250;

@@ -268,6 +268,7 @@ type UnreadUiColour =
 	| "tabInactive"
 	| "tabHover"
 	| "sidebarActive"
+	| "sidebarText"
 	| "hostRail";
 
 export const themeUiColorMessages = {
@@ -279,15 +280,6 @@ export const themeUiColorMessages = {
 		"Barra lateral",
 		"侧边栏",
 		"サイドバー",
-	],
-	sidebarText: [
-		"Sidebar Text",
-		"Texte de la barre latérale",
-		"Texto de la barra lateral",
-		"Seitenleistentext",
-		"Texto da barra lateral",
-		"侧边栏文本",
-		"サイドバーの文字",
 	],
 	border: ["Border", "Bordure", "Borde", "Rahmen", "Borda", "边框", "枠線"],
 	accent: [

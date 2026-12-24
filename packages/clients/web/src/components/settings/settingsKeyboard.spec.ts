@@ -239,7 +239,15 @@ describe("Settings from the keyboard", () => {
 
 	describe("the interface colours of a theme (#1378)", () => {
 		/** What the editor no longer shows, and a theme still has to carry. */
-		const HIDDEN = ["tabBar", "tabActive", "tabInactive", "tabHover", "sidebarActive", "hostRail"];
+		const HIDDEN = [
+			"tabBar",
+			"tabActive",
+			"tabInactive",
+			"tabHover",
+			"sidebarActive",
+			"hostRail",
+			"sidebarText",
+		];
 
 		/**
 		 * A theme with a colour of its own for each hidden field, and of the four optional ones a
@@ -302,11 +310,10 @@ describe("Settings from the keyboard", () => {
 			vi.restoreAllMocks();
 		});
 
-		it("shows thirteen of the nineteen", async () => {
+		it("shows twelve of the nineteen", async () => {
 			await mount(ThemeEditor, { theme: themeWith("mine", "a") });
 			expect([...root.querySelectorAll("[id^=te-ui-]")].map((el) => el.id.slice(6))).toEqual([
 				"sidebar",
-				"sidebarText",
 				"border",
 				"accent",
 				"badge",
@@ -321,8 +328,8 @@ describe("Settings from the keyboard", () => {
 			]);
 		});
 
-		const A = ["#aaaaa0", "#aaaaa1", "#aaaaa2", "#aaaaa3", "#aaaaa4", "#aaaaa5"];
-		const B = ["#bbbbb0", "#bbbbb1", "#bbbbb2", "#bbbbb3", "#bbbbb4", "#bbbbb5"];
+		const A = ["#aaaaa0", "#aaaaa1", "#aaaaa2", "#aaaaa3", "#aaaaa4", "#aaaaa5", "#aaaaa6"];
+		const B = ["#bbbbb0", "#bbbbb1", "#bbbbb2", "#bbbbb3", "#bbbbb4", "#bbbbb5", "#bbbbb6"];
 		const mine = themeWith("mine", "a");
 		it.each([
 			["a theme made from another", { baseTheme: mine }, null, "POST", A, "#aaaaaa"],

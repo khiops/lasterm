@@ -71,10 +71,6 @@ describe("useThemeStore", () => {
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-badge", catppuccinMocha.ui.badge);
 
 			// Tier 3: computed
-			// --nt-text-secondary is NOT set by applyTheme: base.css derives it from
-			// --nt-fg and --nt-bg.
-			expect(setPropertyMock).not.toHaveBeenCalledWith("--nt-text-secondary", expect.anything());
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-accent-fg", "#000000");
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-danger-fg", "#000000");
 
 			// RGB components
@@ -408,22 +404,7 @@ describe("useThemeStore", () => {
 		});
 	});
 
-	describe("new --nt-* alias tokens track theme switches", () => {
-		it("applyTheme sets --nt-hover for dark theme", () => {
-			const store = useThemeStore();
-			store.applyTheme(catppuccinMocha); // catppuccin-mocha is a dark theme
-
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-hover", "rgba(255, 255, 255, 0.06)");
-		});
-
-		it("applyTheme sets --nt-hover for light theme", () => {
-			const store = useThemeStore();
-			const lightTheme = BUNDLED_THEMES["one-half-light"] as LastermTheme;
-			store.applyTheme(lightTheme);
-
-			expect(setPropertyMock).toHaveBeenCalledWith("--nt-hover", "rgba(0, 0, 0, 0.06)");
-		});
-
+	describe("a theme with a colour that is none", () => {
 		// A theme file is a user's: an optional colour that is none counts as absent (#1378).
 		it("applies a theme whose badgeDanger is a number", () => {
 			const theme = { ...catppuccinMocha, ui: { ...catppuccinMocha.ui, badgeDanger: 42 } };
@@ -446,7 +427,7 @@ describe("readableForeground", () => {
 	});
 });
 
-// `--nt-text-strong`: the theme's text, readable on the theme's ground (#574).
+// A text of a theme, readable on its ground (#574).
 describe("readableText", () => {
 	const rgb = (hex: string) => hexToRgb(hex).split(", ").map(Number) as [number, number, number];
 
@@ -474,16 +455,6 @@ describe("readableText", () => {
 		const fixed = readableText("#444444", "#222222");
 		expect(contrastRatio(rgb(fixed), rgb("#222222"))).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
 		expect(rgb(fixed)[0]).toBeGreaterThan(0x44);
-	});
-
-	it("is set with the theme", () => {
-		const store = useThemeStore();
-		const solarized = BUNDLED_THEMES["solarized-light"] as LastermTheme;
-		store.applyTheme(solarized);
-		expect(setPropertyMock).toHaveBeenCalledWith(
-			"--nt-text-strong",
-			readableText(solarized.colors.foreground, solarized.colors.background),
-		);
 	});
 });
 

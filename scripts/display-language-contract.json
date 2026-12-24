@@ -1830,8 +1830,7 @@
 		"themeUiColorMessages.scrollbarTrack": "",
 		"themeUiColorMessages.searchHighlight": "",
 		"themeUiColorMessages.searchHighlightActive": "",
-		"themeUiColorMessages.sidebar": "",
-		"themeUiColorMessages.sidebarText": ""
+		"themeUiColorMessages.sidebar": ""
 	},
 	"transfer-error-messages.ts": {
 		"remoteErrors.ALREADY_EXISTS": "",

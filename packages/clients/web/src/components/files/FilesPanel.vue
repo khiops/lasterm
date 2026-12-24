@@ -368,7 +368,6 @@ function onSplitDown(event: PointerEvent): void {
 	min-height: 0;
 	flex-shrink: 0;
 	background: rgba(var(--nt-card-rgb), var(--nt-sidebar-alpha));
-	--nt-sidebar-text: var(--nt-card-text);
 	color: var(--s-text);
 	font-size: 12px;
 	overflow: hidden;

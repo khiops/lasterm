@@ -172,7 +172,6 @@ export const useThemeStore = defineStore("theme", () => {
 		root.setProperty("--nt-blue", theme.colors.blue);
 
 		// Tier 2: UI chrome
-		root.setProperty("--nt-sidebar-text", readableText(theme.ui.sidebarText, theme.ui.sidebar));
 		root.setProperty("--nt-border", theme.ui.border);
 		root.setProperty("--nt-accent", theme.ui.accent);
 		// Opaque, as the text drawn on it is chosen for.
@@ -188,30 +187,20 @@ export const useThemeStore = defineStore("theme", () => {
 		root.setProperty("--nt-danger", badgeDanger);
 
 		// Tier 3: computed
-		// --nt-text-secondary is not set here: base.css derives it from --nt-fg and --nt-bg.
-		root.setProperty("--nt-accent-fg", readableForeground(theme.ui.accent));
 		root.setProperty("--nt-badge-fg", readableForeground(theme.ui.badge));
 		root.setProperty("--nt-danger-fg", readableForeground(badgeDanger));
-		// The theme's text, as readable as text has to be on the theme's own
-		// background: most themes' pair already is, Solarized Light's is 4.1:1.
-		root.setProperty(
-			"--nt-text-strong",
-			readableText(theme.colors.foreground, theme.colors.background),
-		);
 
 		// RGB components for rgba() usage
 		root.setProperty("--nt-accent-rgb", hexToRgb(theme.ui.accent));
 		root.setProperty("--nt-bg-rgb", hexToRgb(theme.colors.background));
 
-		// Overlays and hover (dark vs light)
+		// Overlays (dark vs light)
 		if (theme.type === "dark") {
 			root.setProperty("--nt-overlay", "rgba(0, 0, 0, 0.5)");
 			root.setProperty("--nt-shadow", "0 4px 24px rgba(0, 0, 0, 0.6)");
-			root.setProperty("--nt-hover", "rgba(255, 255, 255, 0.06)");
 		} else {
 			root.setProperty("--nt-overlay", "rgba(0, 0, 0, 0.3)");
 			root.setProperty("--nt-shadow", "0 4px 24px rgba(0, 0, 0, 0.15)");
-			root.setProperty("--nt-hover", "rgba(0, 0, 0, 0.06)");
 		}
 
 		// Notify xterm.js terminals of the color change

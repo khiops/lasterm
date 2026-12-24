@@ -1,66 +1,69 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
-			<div
-				ref="dialogEl"
-				class="dialog-content delete-host-modal"
-				role="alertdialog"
-				aria-modal="true"
-				:aria-label="t(copy.deleteHost)"
-				@keydown="onKeydown"
-			>
-				<div class="dialog-header">
-					<h3 class="dialog-title">{{ t(copy.deleteHost) }}</h3>
-					<button class="dialog-close" :aria-label="t(appMessages.close)" @click="$emit('close')">
-						&times;
-					</button>
-				</div>
+		<DialogFrame
+			v-if="visible"
+			ref="frame"
+			class="delete-host-modal"
+			role="alertdialog"
+			aria-modal="true"
+			aria-describedby="delete-host-question"
+			:title="t(copy.deleteHost)"
+			:layer="10000"
+			:width="440"
+			@backdrop="$emit('close')"
+			@keydown="onKeydown"
+		>
+			<p id="delete-host-question" class="confirm-text">
+				{{ deleteQuestion[0] }}<strong>{{ hostLabel }}</strong>{{ deleteQuestion[1] }}
+			</p>
+			<template v-if="consent">
+				<p class="warning-text text-warning">{{ warningText }}</p>
+				<p id="delete-host-typing" class="typing-text">{{ confirmPrompt[0] }}<strong>{{ hostLabel }}</strong>{{ confirmPrompt[1] }}</p>
+				<input
+					v-model="confirmText"
+					type="text"
+					class="field-input app-field"
+					aria-labelledby="delete-host-typing"
+					:placeholder="hostLabel"
+				/>
+			</template>
+			<p
+				v-if="deleteError"
+				:key="deleteError"
+				class="action-error text-error"
+				role="alert"
+				@vue:mounted="showError"
+			>{{ deleteError }}</p>
 
-				<div class="dialog-body">
-					<p class="confirm-text">
-						{{ deleteQuestion[0] }}<strong>{{ hostLabel }}</strong>{{ deleteQuestion[1] }}
-					</p>
-					<p v-if="consent" class="warning-text">{{ warningText }}</p>
-					<p v-if="consent">{{ confirmPrompt[0] }}<strong>{{ hostLabel }}</strong>{{ confirmPrompt[1] }}</p>
-					<input
-						v-if="consent"
-						v-model="confirmText"
-						type="text"
-						class="field-input"
-						:placeholder="hostLabel"
-					/>
-				</div>
-
-				<div class="dialog-actions dialog-button-row">
-					<span v-if="deleteError" class="action-error" role="alert">{{ deleteError }}</span>
-					<button ref="cancelEl" class="btn btn-secondary" @click="$emit('close')">
-						{{ t(dialogActions.cancel) }}
-					</button>
-					<button
-						class="btn btn-danger"
-						:disabled="
-							submitting || (consent !== null && confirmText !== hostLabel)
-						"
-						@click="onDelete"
-					>
-						{{ t(copy.delete) }}
-					</button>
-				</div>
-			</div>
-		</div>
+			<template #buttons>
+				<AppButton size="large" class="delete-host-cancel" @click="$emit('close')">
+					{{ t(dialogActions.cancel) }}
+				</AppButton>
+				<AppButton
+					size="large"
+					kind="danger"
+					class="btn-danger"
+					:disabled="submitting || (consent !== null && confirmText !== hostLabel)"
+					@click="onDelete"
+				>
+					{{ t(copy.delete) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, type VNode, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
-import { appMessages } from "../i18n/app-messages.js";
 import { confirmationMessages as copy } from "../i18n/confirmation-messages.js";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type HostDeleteAnswer, useHostsStore } from "../stores/hosts.js";
 import { whyRefused } from "../utils/hub-answer.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const props = defineProps<{
 	visible: boolean;
@@ -72,13 +75,13 @@ const emit = defineEmits<{
 	(e: "deleted"): void;
 }>();
 
-const dialogEl = ref<HTMLElement | null>(null);
-const cancelEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const dialogEl = computed(() => frame.value?.card ?? null);
 const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root: dialogEl,
 	close: () => emit("close"),
-	initial: () => cancelEl.value,
+	initial: () => dialogEl.value?.querySelector<HTMLElement>(".delete-host-cancel") ?? null,
 	raiseOnOpen: true,
 });
 
@@ -132,6 +135,11 @@ watch(
 	},
 );
 
+/** A refusal comes under what scrolls: bring it into view. */
+function showError({ el }: VNode): void {
+	(el as HTMLElement).scrollIntoView({ block: "nearest" });
+}
+
 /** Delete the host, or stay open and say why the hub did not. */
 async function onDelete(): Promise<void> {
 	if (submitting.value || (consent.value !== null && confirmText.value !== hostLabel.value)) return;
@@ -165,99 +173,38 @@ async function onDelete(): Promise<void> {
 </script>
 
 <style scoped>
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
+.confirm-text,
+.warning-text,
+.typing-text {
+	margin: 0 0 12px;
 }
 
-.dialog-content.delete-host-modal {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 0;
-	min-width: 360px;
-	max-width: 440px;
-	width: 100%;
-	box-shadow: var(--nt-shadow);
+.confirm-text,
+.typing-text {
+	color: var(--s-soft);
 }
 
-.dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px 0;
-}
-
-.dialog-title {
-	margin: 0;
-	font-size: 14px;
+.confirm-text strong,
+.typing-text strong {
+	color: var(--s-text);
 	font-weight: 600;
-	color: var(--nt-fg);
 }
 
-.dialog-close {
-	background: none;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 18px;
-	cursor: pointer;
-	padding: 0 4px;
-	line-height: 1;
+.typing-text {
+	margin-bottom: 6px;
 }
 
-.dialog-close:hover {
-	color: var(--nt-fg);
-}
-
-.dialog-body {
-	padding: 16px 20px;
-}
-
-.confirm-text {
-	margin: 0 0 8px;
-	font-size: 13px;
-	color: var(--nt-fg);
-}
-
-.warning-text {
-	margin: 0 0 8px;
-	font-size: 12px;
-	color: var(--nt-yellow, #e5c07b);
+.confirm-text:last-child {
+	margin-bottom: 0;
 }
 
 .field-input {
 	width: 100%;
-	padding: 6px 8px;
-	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-tab-bar);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	outline: none;
-	transition: border-color 0.15s;
+	height: 36px;
+	font-size: 13px;
 }
 
-.field-input:focus {
-	border-color: var(--nt-accent);
-}
-
-.dialog-actions {
-	padding: 12px 20px 16px;
-	border-top: 1px solid var(--nt-border);
-}
-
-/* Why the hub did not delete the host (#734), beside the buttons that retry it. */
 .action-error {
-	flex: 1;
-	min-width: 0;
-	font-size: 12px;
-	color: var(--nt-red, #e06c75);
-	overflow-wrap: anywhere;
+	margin: 12px 0 0;
 }
 </style>

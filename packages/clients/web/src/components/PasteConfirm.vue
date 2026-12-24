@@ -1,10 +1,11 @@
 <template>
 	<!-- A paste of several lines, held before any of it is sent (#1015): how many lines, the first
-	     ones, Paste and Cancel. The card takes the keyboard, not Paste, so that a key typed right
-	     after the paste does not confirm it unread; Tab reaches the buttons, Esc cancels. -->
+	     ones, Cancel and Paste. The card takes the keyboard, not Paste, so that a key typed right
+	     after the paste does not confirm it unread; Tab reaches the buttons, Esc cancels. It stays in
+	     its pane and dims nothing: the other panes go on being used. -->
 	<div
 		ref="card"
-		class="paste-confirm"
+		class="paste-confirm app-float surface-float"
 		role="dialog"
 		:aria-labelledby="titleId"
 		:aria-describedby="textId"
@@ -13,39 +14,41 @@
 		@keydown.esc.stop.prevent="emit('cancel')"
 	>
 		<p :id="titleId" class="paste-confirm__title">{{ t(copy.title, { lines: formatCount(language.formatLocale, pending.lines) }) }}</p>
-		<p :id="textId" class="paste-confirm__text">
-			{{ t(pending.bracketed ? copy.bracketed : copy.unbracketed) }}
-		</p>
-		<ol class="paste-confirm__preview" :aria-label="t(copy.firstLines)">
-			<li v-for="(line, index) in previewLines" :key="index">{{ line }}</li>
-		</ol>
-		<p v-if="moreLines > 0" class="paste-confirm__more">
-			{{ t(isSingular(language.locale, moreLines) ? copy.moreOne : copy.moreOther, { lines: formatCount(language.formatLocale, moreLines) }) }}
-		</p>
-		<div class="paste-confirm__actions">
-			<button type="button" class="paste-confirm__btn paste-confirm__btn--primary" @click="onPaste">{{ t(copy.paste) }}</button>
-			<button type="button" class="paste-confirm__btn" @click="emit('cancel')">{{ t(dialogActions.cancel) }}</button>
-		</div>
-		<div class="paste-confirm__options">
-			<label class="paste-confirm__option">
-				<input v-model="dontAsk" type="checkbox" />
-				{{ t(copy.dontAsk) }}
-			</label>
-			<div
-				class="paste-confirm__scope"
-				:class="{ 'paste-confirm__scope--off': !dontAsk }"
-				role="radiogroup"
-				:aria-label="t(copy.scope)"
-			>
-				<label class="paste-confirm__option">
-					<input v-model="where" type="radio" value="host" :name="scopeName" @change="dontAsk = true" />
-					{{ hostLabel }}
+		<div class="paste-confirm__content">
+			<p :id="textId" class="paste-confirm__text">
+				{{ t(pending.bracketed ? copy.bracketed : copy.unbracketed) }}
+			</p>
+			<ol class="paste-confirm__preview" :aria-label="t(copy.firstLines)">
+				<li v-for="(line, index) in previewLines" :key="index">{{ line }}</li>
+			</ol>
+			<p v-if="moreLines > 0" class="paste-confirm__more">
+				{{ t(isSingular(language.locale, moreLines) ? copy.moreOne : copy.moreOther, { lines: formatCount(language.formatLocale, moreLines) }) }}
+			</p>
+			<div class="paste-confirm__options">
+				<label class="app-check">
+					<input v-model="dontAsk" type="checkbox" />
+					{{ t(copy.dontAsk) }}
 				</label>
-				<label class="paste-confirm__option">
-					<input v-model="where" type="radio" value="global" :name="scopeName" @change="dontAsk = true" />
-					{{ t(copy.everywhere) }}
-				</label>
+				<div
+					class="paste-confirm__scope"
+					:class="{ 'paste-confirm__scope--off': !dontAsk }"
+					role="radiogroup"
+					:aria-label="t(copy.scope)"
+				>
+					<label class="app-check">
+						<input v-model="where" type="radio" value="host" :name="scopeName" @change="dontAsk = true" />
+						{{ hostLabel }}
+					</label>
+					<label class="app-check">
+						<input v-model="where" type="radio" value="global" :name="scopeName" @change="dontAsk = true" />
+						{{ t(copy.everywhere) }}
+					</label>
+				</div>
 			</div>
+		</div>
+		<div class="paste-confirm__actions">
+			<AppButton size="large" @click="emit('cancel')">{{ t(dialogActions.cancel) }}</AppButton>
+			<AppButton size="large" kind="main" @click="onPaste">{{ t(copy.paste) }}</AppButton>
 		</div>
 	</div>
 </template>
@@ -57,6 +60,7 @@ import { dialogActions } from "../i18n/dialog-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import { pasteConfirmMessages as copy } from "../i18n/terminal-dialog-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
 
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
@@ -116,22 +120,20 @@ defineExpose({ card });
 </script>
 
 <style scoped>
+/* In a pane too short for all of it, what is said scrolls first, then the card. */
 .paste-confirm {
 	position: absolute;
 	left: 50%;
 	top: 50%;
 	transform: translate(-50%, -50%);
+	z-index: 40;
+	display: flex;
+	flex-direction: column;
 	width: min(440px, calc(100% - 32px));
 	max-height: calc(100% - 32px);
 	overflow-y: auto;
-	z-index: 40;
-	padding: 10px 12px;
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
-	font-size: 12px;
+	font-size: 13px;
+	line-height: 1.45;
 }
 
 .paste-confirm:focus {
@@ -139,91 +141,75 @@ defineExpose({ card });
 }
 
 .paste-confirm:focus-visible {
-	outline: 2px solid var(--nt-accent);
+	outline: 2px solid var(--s-mark);
 	outline-offset: 1px;
 }
 
 .paste-confirm__title {
-	margin: 0 0 2px;
-	font-size: 13px;
+	flex-shrink: 0;
+	margin: 0;
+	padding: 14px 16px 0;
+	font-size: 15px;
 	font-weight: 600;
+	line-height: 1.35;
+}
+
+.paste-confirm__content {
+	flex: 0 1 auto;
+	min-height: 64px;
+	padding: 8px 16px 14px;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
 }
 
 .paste-confirm__text {
-	margin: 0 0 8px;
-	line-height: 1.4;
+	margin: 0 0 10px;
+	color: var(--s-soft);
 }
 
 .paste-confirm__preview {
-	margin: 0 0 4px;
-	padding: 6px 8px;
+	margin: 0;
+	padding: 8px 10px;
 	list-style: none;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
 	font-family: monospace;
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 	white-space: pre;
 	overflow-x: auto;
 }
 
 .paste-confirm__more {
-	margin: 0 0 8px;
-	font-size: 11px;
-	color: var(--nt-text-secondary);
-}
-
-.paste-confirm__actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	margin-top: 8px;
-}
-
-.paste-confirm__btn {
-	padding: 3px 10px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
+	margin: 4px 0 0;
+	color: var(--s-soft);
 	font-size: 12px;
-	cursor: pointer;
-}
-
-.paste-confirm__btn--primary {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.paste-confirm__btn:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
 }
 
 .paste-confirm__options {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px 12px;
-	margin-top: 8px;
-	font-size: 11px;
-}
-
-.paste-confirm__option {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	cursor: pointer;
+	gap: 8px 16px;
+	margin-top: 14px;
 }
 
 .paste-confirm__scope {
-	display: inline-flex;
-	gap: 10px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
 }
 
-.paste-confirm__scope--off {
-	opacity: 0.6;
+.paste-confirm__scope--off .app-check {
+	color: var(--s-soft);
+}
+
+.paste-confirm__actions {
+	display: flex;
+	flex-shrink: 0;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	padding: 0 16px 16px;
 }
 </style>

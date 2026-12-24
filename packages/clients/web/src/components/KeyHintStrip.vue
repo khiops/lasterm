@@ -45,10 +45,10 @@ const hints = computed(() => {
 
 .key-hint-strip__line {
 	padding: 6px 12px;
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 	font-size: 11px;
 	line-height: 16px;
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 }
 
 /* Too narrow for its keys — the rail alone, with the list folded away — it shows none. */

@@ -1,58 +1,51 @@
 <template>
 	<Teleport to="body">
-		<div
+		<DialogFrame
 			v-if="prompt"
-			class="apd-backdrop"
-			:data-prompt-id="prompt.promptId"
+			ref="frame"
+			class="apd-card"
+			role="dialog"
+			aria-modal="true"
+			aria-describedby="apd-message"
+			:title="dialogTitle"
+			:layer="10100"
+			:width="400"
+			@keydown.stop="onKeydown"
 		>
-			<div
-				ref="root"
-				class="apd-card"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="apd-title"
-				@keydown.stop="onKeydown"
-			>
-				<h3 id="apd-title" class="apd-title">{{ dialogTitle }}</h3>
-				<p class="apd-message">{{ promptMessage }}</p>
+			<p id="apd-message" class="apd-message">{{ promptMessage }}</p>
 
-				<input
-					ref="inputRef"
-					v-model="inputValue"
-					type="password"
-					class="apd-input"
-					:placeholder="inputPlaceholder"
+			<input
+				ref="inputRef"
+				v-model="inputValue"
+				type="password"
+				class="apd-input app-field"
+				:placeholder="inputPlaceholder"
+				:data-prompt-id="prompt.promptId"
+				autocomplete="off"
+				@keydown.enter="handleSubmit"
+			/>
+
+			<label v-if="prompt.promptType === 'passphrase'" class="apd-remember app-check">
+				<input v-model="prompt.rememberSession" type="checkbox" />
+				<span>{{ t(authDialogMessages.remember) }}</span>
+			</label>
+
+			<template #buttons>
+				<AppButton
+					size="large"
+					class="apd-cancel"
 					:data-prompt-id="prompt.promptId"
-					autocomplete="off"
-					@keydown.enter="handleSubmit"
-				/>
-
-				<label
-					v-if="prompt?.promptType === 'passphrase'"
-					class="apd-remember"
-				>
-					<input
-						v-model="prompt.rememberSession"
-						type="checkbox"
-						class="apd-remember-checkbox"
-					/>
-					<span>{{ t(authDialogMessages.remember) }}</span>
-				</label>
-
-				<div class="apd-actions dialog-button-row">
-					<button
-						class="apd-btn apd-cancel btn btn-secondary"
-						:data-prompt-id="prompt.promptId"
-						@click="handleCancel"
-					>{{ t(dialogActions.cancel) }}</button>
-					<button
-						class="apd-btn apd-submit btn btn-primary"
-						:data-prompt-id="prompt.promptId"
-						@click="handleSubmit"
-					>{{ t(dialogActions.submit) }}</button>
-				</div>
-			</div>
-		</div>
+					@click="handleCancel"
+				>{{ t(dialogActions.cancel) }}</AppButton>
+				<AppButton
+					size="large"
+					kind="main"
+					class="apd-submit"
+					:data-prompt-id="prompt.promptId"
+					@click="handleSubmit"
+				>{{ t(dialogActions.submit) }}</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -64,6 +57,8 @@ import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { type AuthPromptRequest, useAuthPromptStore } from "../stores/auth-prompt.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { topModalDialog } from "../utils/focusable.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const props = defineProps<{ fallbackFocus?: () => HTMLElement | null }>();
 const authPromptStore = useAuthPromptStore();
@@ -75,7 +70,8 @@ function t(value: LocalizedMessage): string {
 }
 
 const inputValue = ref("");
-const root = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const root = computed(() => frame.value?.card ?? null);
 const inputRef = ref<HTMLInputElement | null>(null);
 
 const dialogTitle = computed(() => {
@@ -152,95 +148,18 @@ function handleCancel(event?: Event): void {
 </script>
 
 <style scoped>
-.apd-backdrop {
-	position: fixed;
-	inset: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	background: rgba(0, 0, 0, 0.45);
-	z-index: 10100;
-}
-
-.apd-card {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 10px;
-	padding: 24px 28px;
-	width: 360px;
-	max-width: calc(100vw - 48px);
-	box-shadow: var(--nt-shadow);
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-	animation: apd-slide-in 0.2s ease-out;
-}
-
-@keyframes apd-slide-in {
-	from {
-		transform: translateY(-12px);
-		opacity: 0;
-	}
-	to {
-		transform: translateY(0);
-		opacity: 1;
-	}
-}
-
-.apd-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
 .apd-message {
-	margin: 0;
-	font-size: 12px;
-	color: var(--nt-text-muted);
-	line-height: 1.5;
+	margin: 0 0 12px;
+	color: var(--s-soft);
 }
 
 .apd-input {
 	width: 100%;
-	height: 34px;
-	padding: 0 10px;
-	background: var(--nt-tab-bar);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-fg);
+	height: 36px;
 	font-size: 13px;
-	outline: none;
-	box-sizing: border-box;
-	transition: border-color 0.15s;
-}
-
-.apd-input:focus {
-	border-color: var(--nt-accent);
-}
-
-.apd-actions {
-	margin-top: 4px;
 }
 
 .apd-remember {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	cursor: pointer;
-	user-select: none;
-}
-
-.apd-remember-checkbox {
-	width: 14px;
-	height: 14px;
-	cursor: pointer;
-	accent-color: var(--nt-accent);
-	flex-shrink: 0;
-}
-
-.apd-remember span {
-	font-size: 12px;
-	color: var(--nt-text-muted);
+	margin-top: 12px;
 }
 </style>

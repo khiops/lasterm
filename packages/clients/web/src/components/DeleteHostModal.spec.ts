@@ -68,10 +68,10 @@ function refusal(status: number, code: string, message: string): Response {
 
 /** The dialog is teleported to the body. */
 const alert = (): HTMLElement | null =>
-	document.body.querySelector(".dialog-actions [role='alert']");
+	document.body.querySelector(".delete-host-modal [role='alert']");
 
 async function clickDelete(): Promise<void> {
-	document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-danger")?.click();
+	document.body.querySelector<HTMLButtonElement>(".delete-host-modal .btn-danger")?.click();
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }
 

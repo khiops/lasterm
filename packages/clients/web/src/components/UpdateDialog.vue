@@ -1,50 +1,52 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" v-show="confirmation === null" class="update-overlay">
-			<div
-				ref="dialogEl"
-				class="update-dialog"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="update-dialog-title"
-				aria-describedby="update-dialog-body"
-				data-update-dialog
-				@keydown="onKeydown"
-			>
-				<h3 id="update-dialog-title" class="update-title">{{ text(copy.title) }}</h3>
-				<div id="update-dialog-body" class="update-body">
-					<p>{{ text(copy.running, { version: runningVersion }) }}</p>
-					<p v-if="offer?.targetVersion">{{ text(copy.latest, { version: offer.targetVersion }) }}</p>
-					<p v-if="fallbackLine" class="update-fallback">{{ fallbackLine }}</p>
-					<p>{{ text(copy.updateExplanation) }}</p>
-					<p class="update-sessions">{{ text(copy.sessions) }}</p>
-					<p v-if="offer?.mandatory" class="update-mandatory">
-						{{ text(copy.required) }}
-					</p>
-				</div>
-				<p v-if="errorText" class="update-error" role="alert">{{ errorText }}</p>
-				<div class="update-actions dialog-button-row">
-					<button ref="updateNowEl" class="btn btn-primary" type="button" :disabled="busy" @click="onUpdateNow">
-						{{ text(copy.updateNow) }}
-					</button>
-					<button class="btn btn-secondary" type="button" :disabled="busy" @click="onWhatsNew">
-						{{ text(copy.seeWhatsNew) }}
-					</button>
-					<button
-						v-if="state?.mode !== 'auto'"
-						class="btn btn-secondary"
-						type="button"
-						:disabled="busy"
-						@click="onAlwaysUpdate"
-					>
-						{{ text(copy.alwaysUpdate) }}
-					</button>
-					<button ref="laterEl" class="btn btn-secondary update-later" type="button" @click="onLater">
-						{{ text(copy.later) }}
-					</button>
-				</div>
+		<DialogFrame
+			v-if="visible"
+			v-show="confirmation === null"
+			ref="frame"
+			class="update-dialog"
+			role="dialog"
+			aria-modal="true"
+			aria-describedby="update-dialog-body"
+			data-update-dialog
+			:title="text(copy.title)"
+			:layer="10000"
+			:width="480"
+			@keydown="onKeydown"
+		>
+			<div id="update-dialog-body" class="update-body">
+				<p>{{ text(copy.running, { version: runningVersion }) }}</p>
+				<p v-if="offer?.targetVersion">{{ text(copy.latest, { version: offer.targetVersion }) }}</p>
+				<p v-if="fallbackLine" class="update-fallback">{{ fallbackLine }}</p>
+				<p>{{ text(copy.updateExplanation) }}</p>
+				<p class="update-sessions">{{ text(copy.sessions) }}</p>
+				<p v-if="offer?.mandatory" class="update-mandatory">
+					{{ text(copy.required) }}
+				</p>
 			</div>
-		</div>
+			<p
+				v-if="errorText"
+				:key="errorText"
+				class="update-error text-error"
+				role="alert"
+				@vue:mounted="showError"
+			>{{ errorText }}</p>
+
+			<template #buttons>
+				<AppButton size="large" class="update-later" @click="onLater">
+					{{ text(copy.later) }}
+				</AppButton>
+				<AppButton size="large" :disabled="busy" @click="onWhatsNew">
+					{{ text(copy.seeWhatsNew) }}
+				</AppButton>
+				<AppButton v-if="state?.mode !== 'auto'" size="large" :disabled="busy" @click="onAlwaysUpdate">
+					{{ text(copy.alwaysUpdate) }}
+				</AppButton>
+				<AppButton size="large" kind="main" class="update-now" :disabled="busy" @click="onUpdateNow">
+					{{ text(copy.updateNow) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 	<CloseModal
 		:visible="visible && confirmation !== null"
@@ -56,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, type VNode, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { storeUpdateMessages as copy } from "../i18n/store-update-messages.js";
@@ -66,7 +68,9 @@ import { useToastStore } from "../stores/toast.js";
 import { commandError, type UpdateNotice, updateCommands } from "../utils/desktop-updates.js";
 import { firstTabbable } from "../utils/focusable.js";
 import { isTauriRuntime } from "../utils/tauri-runtime.js";
+import AppButton from "./AppButton.vue";
 import CloseModal from "./CloseModal.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 /**
  * The desktop's update dialog and its notices (STORE-UPDATE-NOTICE, #1214).
@@ -113,9 +117,10 @@ const pageShown = ref(typeof document === "undefined" || document.visibilityStat
 const windowShown = ref(!isTauriRuntime());
 const shown = computed(() => pageShown.value && windowShown.value);
 const otherDialog = ref(false);
-const dialogEl = ref<HTMLElement | null>(null);
-const laterEl = ref<HTMLElement | null>(null);
-const updateNowEl = ref<HTMLButtonElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const dialogEl = computed(() => frame.value?.card ?? null);
+const laterButton = () => dialogEl.value?.querySelector<HTMLElement>(".update-later") ?? null;
+const updateNowButton = () => dialogEl.value?.querySelector<HTMLElement>(".update-now") ?? null;
 
 let refreshWindow: () => Promise<void> = async () => {};
 let stopWindow: (() => void) | null = null;
@@ -255,7 +260,7 @@ watch(visible, (now, was) => {
 // Back from behind another dialog: it takes the keyboard again (D4). Stepping aside left that
 // dialog the keyboard, since the dialog stays open meanwhile for useModalFocus.
 watch(otherDialog, (present) => {
-	if (!present && visible.value) void nextTick(() => laterEl.value?.focus());
+	if (!present && visible.value) void nextTick(() => laterButton()?.focus());
 });
 
 // ── Its buttons ──
@@ -275,6 +280,11 @@ const errorText = computed(() => (error.value === null ? null : updateErrorText(
 watch(state, () => {
 	if (errorText.value === null) error.value = null;
 });
+
+/** A refusal comes under what scrolls: bring it into view. */
+function showError({ el }: VNode): void {
+	(el as HTMLElement).scrollIntoView({ block: "nearest" });
+}
 
 // A refusal stays with the offer it was for, through any stepping aside.
 watch(
@@ -314,7 +324,7 @@ function onUpdateNow(): void {
 
 function returnToOffer(): void {
 	confirmation.value = null;
-	if (visible.value) void nextTick(() => updateNowEl.value?.focus());
+	if (visible.value) void nextTick(() => updateNowButton()?.focus());
 }
 
 async function onConfirmUpdate(): Promise<void> {
@@ -397,7 +407,7 @@ const { onKeydown } = useModalFocus({
 	open: () => wanted.value && shown.value,
 	root: dialogEl,
 	close: () => void onLater(),
-	initial: () => laterEl.value,
+	initial: laterButton,
 	fallback: () => document.querySelector<HTMLElement>("[data-update-check]"),
 });
 
@@ -497,52 +507,21 @@ watch(() => language.locale, () => {
 </script>
 
 <style scoped>
-.update-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.update-dialog {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 20px;
-	min-width: 340px;
-	max-width: 480px;
-	box-shadow: var(--nt-shadow);
-}
-
-.update-title {
-	margin: 0 0 8px;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
 .update-body p {
 	margin: 0 0 10px;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
-	line-height: 1.45;
+	color: var(--s-soft);
+}
+
+.update-body p:last-child {
+	margin-bottom: 0;
 }
 
 .update-body .update-fallback,
 .update-body .update-mandatory {
-	color: var(--nt-fg);
+	color: var(--s-text);
 }
 
 .update-error {
-	margin: 0 0 12px;
-	font-size: 12px;
-	color: var(--nt-danger);
-}
-
-.update-actions {
-	margin-top: 6px;
+	margin: 12px 0 0;
 }
 </style>

@@ -1,70 +1,66 @@
 <template>
 	<Teleport to="body">
-		<div v-if="overlay.isOpen.value" class="shortcuts-overlay" @mousedown.self="overlay.close">
-			<div
-				ref="dialogEl"
-				class="shortcuts-dialog"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="shortcuts-title"
-				@keydown="onKeydown"
-			>
-				<div class="shortcuts-header">
-					<h2 id="shortcuts-title" class="shortcuts-title">{{ copy(shortcutMessages.title) }}</h2>
-					<button
-						type="button"
-						class="shortcuts-close"
-						:aria-label="copy(shortcutMessages.close)"
-						@click="overlay.close"
-					>
-						&#10005;
-					</button>
-				</div>
-
+		<!-- Above Settings (900), the palette (1000), and modal questions or Host (10000): when this
+		     help owns the keyboard, it must also be the one on screen. -->
+		<DialogFrame
+			v-if="overlay.isOpen.value"
+			ref="frame"
+			class="shortcuts-dialog"
+			role="dialog"
+			aria-modal="true"
+			:title="copy(shortcutMessages.title)"
+			:layer="10100"
+			:width="560"
+			:close-label="copy(shortcutMessages.close)"
+			@close="overlay.close"
+			@backdrop="overlay.close"
+			@keydown="onKeydown"
+		>
+			<template #top>
 				<div class="shortcuts-search">
 					<input
 						ref="searchEl"
 						v-model="query"
 						type="search"
-						class="shortcuts-search-input"
+						class="shortcuts-search-input app-field"
 						:placeholder="copy(shortcutMessages.search)"
 						:aria-label="copy(shortcutMessages.search)"
 						autocomplete="off"
 						spellcheck="false"
 					/>
 				</div>
+			</template>
 
-				<!-- Focusable, so that the keyboard can scroll it. -->
-				<div class="shortcuts-list" tabindex="0" role="region" :aria-label="copy(shortcutMessages.list)">
-					<section v-for="group in shownGroups" :key="group.name" class="shortcuts-group">
-						<h3 class="shortcuts-group-title">{{ group.name }}</h3>
-						<dl class="shortcuts-rows">
-							<div
-								v-for="row in group.rows"
-								:key="row.key"
-								class="shortcuts-row"
-								:data-shortcut-id="row.kind === 'chord' ? row.id : undefined"
-							>
-								<dt class="shortcuts-name">{{ row.name }}</dt>
-								<dd class="shortcuts-keys">
-									<template v-if="row.kind === 'chord'">
-										<kbd v-for="cap in row.chord" :key="cap" class="shortcuts-cap">{{ cap }}</kbd>
-										<span v-if="row.outsideTerminal" class="shortcuts-alias">
-											(<kbd v-for="cap in row.outsideTerminal" :key="cap" class="shortcuts-cap">{{ cap }}</kbd>
-											{{ copy(shortcutMessages.outside) }})
-										</span>
-									</template>
-									<KeyHints v-else :hints="row.hints" :locale="language.locale" class="shortcuts-hints" />
-								</dd>
-							</div>
-						</dl>
-					</section>
-					<p v-if="shownGroups.length === 0" class="shortcuts-empty">
-						{{ message(language.locale, shortcutMessages.empty, { query }) }}
-					</p>
-				</div>
+			<!-- Focusable, so that the keyboard can scroll it. -->
+			<div class="shortcuts-list" tabindex="0" role="region" :aria-label="copy(shortcutMessages.list)">
+				<section v-for="group in shownGroups" :key="group.name" class="shortcuts-group">
+					<h3 class="shortcuts-group-title">{{ group.name }}</h3>
+					<dl class="shortcuts-rows">
+						<div
+							v-for="row in group.rows"
+							:key="row.key"
+							class="shortcuts-row"
+							:data-shortcut-id="row.kind === 'chord' ? row.id : undefined"
+						>
+							<dt class="shortcuts-name">{{ row.name }}</dt>
+							<dd class="shortcuts-keys">
+								<template v-if="row.kind === 'chord'">
+									<kbd v-for="cap in row.chord" :key="cap" class="shortcuts-cap">{{ cap }}</kbd>
+									<span v-if="row.outsideTerminal" class="shortcuts-alias">
+										(<kbd v-for="cap in row.outsideTerminal" :key="cap" class="shortcuts-cap">{{ cap }}</kbd>
+										{{ copy(shortcutMessages.outside) }})
+									</span>
+								</template>
+								<KeyHints v-else :hints="row.hints" :locale="language.locale" class="shortcuts-hints" />
+							</dd>
+						</div>
+					</dl>
+				</section>
+				<p v-if="shownGroups.length === 0" class="shortcuts-empty">
+					{{ message(language.locale, shortcutMessages.empty, { query }) }}
+				</p>
 			</div>
-		</div>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -86,13 +82,15 @@ import {
 	filterShortcutGroups,
 	localizedShortcutGroups,
 } from "../utils/key-hints.js";
+import DialogFrame from "./DialogFrame.vue";
 import KeyHints from "./KeyHints.vue";
 
 const overlay = useShortcutsOverlay();
 const language = useDisplayLanguageStore();
 const copy = (key: LocalizedMessage) => message(language.locale, key);
 
-const dialogEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const dialogEl = computed(() => frame.value?.card ?? null);
 const searchEl = ref<HTMLInputElement | null>(null);
 const query = ref("");
 
@@ -116,109 +114,50 @@ const { onKeydown } = useModalFocus({
 </script>
 
 <style scoped>
-.shortcuts-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay);
-	display: flex;
-	align-items: flex-start;
-	justify-content: center;
-	padding-top: 10vh;
-	/* Above Settings (900), the palette (1000), and modal questions or Host (10000):
-	   when this overlay owns the keyboard, it must also be the one on screen. */
-	z-index: 10100;
+/* The frame's card and content are drawn by the frame: reached through it. The card keeps its
+   height while the search filters, and the list scrolls, which the keyboard reaches. */
+:deep(.shortcuts-dialog) {
+	height: min(680px, 100%);
 }
 
-.shortcuts-dialog {
-	width: 560px;
-	max-width: calc(100vw - 48px);
-	max-height: 76vh;
+:deep(.shortcuts-dialog .dialog-frame__content) {
 	display: flex;
 	flex-direction: column;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	box-shadow: var(--nt-shadow);
+	padding: 0;
 	overflow: hidden;
 }
 
-.shortcuts-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 14px 20px;
-	border-bottom: 1px solid var(--nt-border);
-	flex-shrink: 0;
-}
-
-.shortcuts-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.shortcuts-close {
-	background: transparent;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 14px;
-	cursor: pointer;
-	padding: 4px;
-	line-height: 1;
-	border-radius: 4px;
-}
-
-.shortcuts-close:hover {
-	color: var(--nt-fg);
-	background: var(--nt-hover);
-}
-
 .shortcuts-search {
-	padding: 12px 20px 8px;
 	flex-shrink: 0;
+	padding: 12px 20px;
 }
 
 .shortcuts-search-input {
 	width: 100%;
-	padding: 6px 10px;
+	height: 36px;
 	font-size: 13px;
-	font-family: inherit;
-	background: var(--nt-input-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
 }
 
 .shortcuts-list {
 	flex: 1;
 	min-height: 0;
+	padding: 0 20px 16px;
 	overflow-y: auto;
-	padding: 4px 20px 16px;
-	scrollbar-width: thin;
-	scrollbar-color: var(--nt-scrollbar-thumb) var(--nt-scrollbar-track);
-}
-
-.shortcuts-dialog :focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
 }
 
 .shortcuts-list:focus-visible {
+	outline: 2px solid var(--s-mark);
 	outline-offset: -2px;
 }
 
 .shortcuts-group + .shortcuts-group {
-	margin-top: 14px;
+	margin-top: 18px;
 }
 
 .shortcuts-group-title {
-	margin: 8px 0 4px;
-	font-size: 12px;
+	margin: 0 0 4px;
+	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
 .shortcuts-rows {
@@ -227,31 +166,26 @@ const { onKeydown } = useModalFocus({
 
 .shortcuts-row {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 16px;
-	padding: 5px 8px;
-	border-radius: 4px;
+	gap: 2px 16px;
+	padding: 5px 0;
 }
 
-.shortcuts-row:hover {
-	background: var(--nt-hover);
-}
-
-.shortcuts-name {
-	font-size: 13px;
-	color: var(--nt-fg);
+.shortcuts-row + .shortcuts-row {
+	border-top: 1px solid var(--s-line);
 }
 
 .shortcuts-keys {
-	margin: 0;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: flex-end;
-	flex-wrap: wrap;
 	gap: 4px;
-	font-size: 11px;
-	color: var(--nt-text-muted);
+	margin: 0 0 0 auto;
+	color: var(--s-soft);
+	font-size: 12px;
 	text-align: right;
 }
 
@@ -259,15 +193,15 @@ const { onKeydown } = useModalFocus({
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	box-sizing: border-box;
 	min-width: 22px;
 	height: 22px;
 	padding: 0 6px;
-	background: var(--nt-host-rail);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-text-secondary);
-	font-size: 11px;
+	border: 1px solid var(--s-line);
+	border-radius: 6px;
+	color: var(--s-text);
 	font-family: ui-monospace, monospace;
+	font-size: 11px;
 	line-height: 1;
 }
 
@@ -275,7 +209,6 @@ const { onKeydown } = useModalFocus({
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	color: var(--nt-text-secondary);
 }
 
 .shortcuts-hints {
@@ -284,8 +217,7 @@ const { onKeydown } = useModalFocus({
 
 .shortcuts-empty {
 	margin: 16px 0;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	text-align: center;
 }
 </style>

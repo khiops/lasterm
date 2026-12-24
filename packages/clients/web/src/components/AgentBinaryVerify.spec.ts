@@ -52,15 +52,13 @@ describe("agent binary verification", () => {
 		const remotePath = "<b>{host}</b>";
 		const { sent, language } = await mountPrompt({ hostname, remotePath });
 		const dialog = document.querySelector(".abv-card");
-		expect(dialog?.querySelector(".abv-title")?.textContent?.trim()).toBe("Verify Remote Agent");
+		expect(dialog?.querySelector("h2")?.textContent?.trim()).toBe("Verify Remote Agent");
 
 		await language.choose("ja");
 		await nextTick();
 
 		expect(document.querySelector(".abv-card")).toBe(dialog);
-		expect(dialog?.querySelector(".abv-title")?.textContent?.trim()).toBe(
-			"リモートエージェントを確認",
-		);
+		expect(dialog?.querySelector("h2")?.textContent?.trim()).toBe("リモートエージェントを確認");
 		expect(dialog?.querySelector(".abv-body")?.textContent?.trim()).toBe(
 			"build.example の <b>{host}</b> にエージェントのバイナリが見つかりましたが、その正当性を確認できません。",
 		);
@@ -95,7 +93,7 @@ describe("agent binary verification", () => {
 
 		await vi.advanceTimersByTimeAsync(31_000);
 
-		expect(document.querySelector(".abv-backdrop")).not.toBeNull();
+		expect(document.querySelector(".abv-card")).not.toBeNull();
 		expect(sent).toEqual([]);
 		document.querySelector<HTMLButtonElement>(".abv-trust-once")?.click();
 		await nextTick();

@@ -37,6 +37,6 @@ withDefaults(defineProps<{
 .key-hint kbd {
 	font-family: ui-monospace, monospace;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-text);
 }
 </style>

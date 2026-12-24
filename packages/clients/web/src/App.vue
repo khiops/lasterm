@@ -840,6 +840,16 @@ const focusedPaneId = computed<string | null>(() => {
 	return leaf?.node.type === 'terminal' ? leaf.node.paneId : null;
 });
 watch(focusedTerminal, (channelId) => filesPanel.setFocused(channelId), { immediate: true });
+// The selected terminal is the one in the active pane (#1379): the sidebar, the activity and
+// bell marks and the window's theme read the selection. After a selection has opened its tab,
+// so that the pane it left does not take the selection back.
+watch(
+	focusedTerminal,
+	(channelId) => {
+		if (channelId !== null) channelsStore.selectChannel(channelId);
+	},
+	{ flush: 'post' },
+);
 const transfers = useTransfersStore();
 watch(
 	() => displayedChannelIds(layout.layouts.value),
@@ -1842,6 +1852,10 @@ watch(
 	() => channelsStore.selectedChannelId,
 	(channelId) => {
 		if (channelId === null) return;
+		// The tab in front already stands for it. With an empty pane active that is its first
+		// terminal, which must not take the active pane from the empty one.
+		const tab = layout.activeTab.value;
+		if (tab !== null && layout.getActiveChannelId(tab.id) === channelId) return;
 		layout.openTab(channelId);
 	},
 );

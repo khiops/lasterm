@@ -228,8 +228,8 @@ export function useCommandPalette() {
 		const { prefix, searchQuery } = parsePrefix(raw);
 		const q = searchQuery.toLowerCase();
 
-		// Determine current write-lock state for the active channel.
-		const activeChannelId = channelsStore.selectedChannelId;
+		// The write-lock state of the active pane's terminal; an empty pane has none.
+		const activeChannelId = filesPanelStore.focusedChannelId;
 		const holdsLock = activeChannelId !== null && writeLockStore.isWriter(activeChannelId);
 
 		const scored: ScoredItem[] = [];
@@ -565,7 +565,7 @@ export function useCommandPalette() {
 	// ── Internal action dispatch ──────────────────────────────────────────────
 
 	function _executeAction(actionId: string): void {
-		const activeChannelId = channelsStore.selectedChannelId;
+		const activeChannelId = filesPanelStore.focusedChannelId;
 
 		switch (actionId) {
 			case "action:toggle-writelock": {

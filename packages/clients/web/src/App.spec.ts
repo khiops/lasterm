@@ -2300,6 +2300,74 @@ describe("closing the focused pane", () => {
 	});
 });
 
+// The palette's write-access command took the terminal last selected, not the one in the active
+// pane, which a click or a key moves (#1379).
+describe("the terminal the window's commands act on", () => {
+	function twoPanes(second: PaneNode = term("T2", "P2")) {
+		return mountWindow({
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), second), activePane: "P1" }],
+			},
+		});
+	}
+
+	const released = (hub: FakeHub) => hub.frames("WRITE_RELEASE").map((frame) => frame.channelId);
+	const row = (id: string) =>
+		document.querySelector<HTMLElement>(`.channel-item[data-channel-id="${id}"]`);
+	const activity = (id: string) => row(id)?.querySelector(".channel-item__activity-dot") ?? null;
+
+	it("releases write access on the terminal of the pane clicked", async () => {
+		const { hub } = await twoPanes();
+
+		await mouseDown(pane("P2"));
+		await runPaletteRow("Release Write Lock");
+
+		expect(released(hub)).toEqual(["T2"]);
+	});
+
+	it("releases write access on a window's only terminal", async () => {
+		const { hub } = await oneTerminal();
+
+		await runPaletteRow("Release Write Lock");
+
+		expect(released(hub)).toEqual(["T1"]);
+	});
+
+	it("acts on no terminal while the active pane is empty", async () => {
+		const { hub } = await twoPanes(vacant("V1"));
+		focusPane("P1");
+		await press("ArrowRight", { alt: true, code: "ArrowRight" });
+
+		await runPaletteRow("Claim Write Lock");
+
+		expect(released(hub)).toEqual([]);
+		expect(hub.frames("WRITE_CLAIM")).toEqual([]);
+	});
+
+	// The sidebar gives the terminal the keyboard: its pane is then the active one.
+	it("makes the pane of a terminal chosen in the sidebar the active one", async () => {
+		const { hub } = await twoPanes();
+
+		row("T2")?.click();
+		await settle();
+		await runPaletteRow("Release Write Lock");
+
+		expect(released(hub)).toEqual(["T2"]);
+	});
+
+	it("marks no new activity on the terminal of the active pane", async () => {
+		const { hub } = await twoPanes();
+		await mouseDown(pane("P2"));
+
+		hub.hear({ type: "OUTPUT", channelId: "T2", data: "done\r\n" });
+		hub.hear({ type: "OUTPUT", channelId: "T1", data: "done\r\n" });
+
+		await vi.waitFor(() => expect(activity("T1")).not.toBeNull());
+		expect(activity("T2")).toBeNull();
+	});
+});
+
 // Which pane and which divider the keys reach is tested in utils/pane-geometry.spec.ts, the tabs
 // in utils/tab-switch.spec.ts, and the zones' order in utils/focus-zones.spec.ts (#637).
 describe("the keyboard among tabs, panes and zones", () => {

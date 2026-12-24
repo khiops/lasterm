@@ -1225,7 +1225,9 @@ under `[appearance]`, not in `appearance.json`. The rest still holds.
 
 - CSS custom properties as single source of truth for all chrome colors (--nt-* prefix, 48+ vars in 3 tiers)
 - Theme files on disk (~/.config/lasterm/themes/), not DB — portable, git-friendly
-- 9 bundled presets (6 dark, 3 light), default catppuccin-mocha, copy-if-missing strategy
+- 11 bundled presets (7 dark, 4 light), copy-if-missing strategy. The built-in default stays
+  catppuccin-mocha; a new installation of a release build gets a `config.toml` that names the neutral pair,
+  lasterm-dark and lasterm-light, and follows the system (#1378)
 - AppearanceConfig = global only; theme NAME = per-host via TerminalProfile cascade
 - AppearanceConfig persisted in appearance.json (not config.toml) — simpler read/write
 - Theme name validation: /^[a-z0-9-]+$/ with path traversal prevention in get/delete

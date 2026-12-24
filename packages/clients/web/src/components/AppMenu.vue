@@ -3,9 +3,9 @@
 		<div
 			v-if="open"
 			ref="menuEl"
+			role="menu"
 			v-bind="$attrs"
 			class="app-menu app-float surface-float"
-			role="menu"
 			:aria-label="label"
 			tabindex="-1"
 			data-app-menu

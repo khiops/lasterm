@@ -1,6 +1,7 @@
 <template>
 	<AppMenu
 		class="profile-dropdown"
+		:role="showQuickInput ? 'group' : 'menu'"
 		:open="visible"
 		:x="at.x"
 		:y="at.y"
@@ -9,33 +10,38 @@
 		:opener="() => anchorEl"
 		@close="emit('close')"
 	>
-		<p v-if="loadingProfiles" class="profile-dropdown__loading text-soft">{{ t('loading') }}</p>
+		<p v-if="loadingProfiles" class="profile-dropdown__loading text-soft" role="menuitem" aria-disabled="true">
+			{{ t('loading') }}
+		</p>
 
 		<template v-else>
-			<AppMenuItem
-				v-for="profile in visibleProfiles"
-				:key="profile.id"
-				@choose="profilesStore.spawnFromProfile(profile.id)"
-			>
-				<span class="profile-dropdown__entry">
-					<span class="profile-dropdown__icon" aria-hidden="true">
-						<template v-if="profile.iconType === 'emoji' && profile.iconValue">{{ profile.iconValue }}</template>
-						<AppIcon v-else name="play" />
-					</span>
-					<span class="profile-dropdown__info">
-						<span
-							class="profile-dropdown__name"
-							:class="{ 'profile-dropdown__name--default': isDefault(profile.id) }"
-						>
-							{{ profile.name }}
-							<span v-if="isDefault(profile.id)" class="profile-dropdown__default-mark" role="img" :aria-label="t('default')">
-								<AppIcon name="check" />
-							</span>
+			<!-- A menu holds no field: beside it, the profiles are one of their own. -->
+			<div v-if="visibleProfiles.length > 0" :role="showQuickInput ? 'menu' : undefined" :aria-label="showQuickInput ? t('title') : undefined">
+				<AppMenuItem
+					v-for="profile in visibleProfiles"
+					:key="profile.id"
+					@choose="profilesStore.spawnFromProfile(profile.id)"
+				>
+					<span class="profile-dropdown__entry">
+						<span class="profile-dropdown__icon" aria-hidden="true">
+							<template v-if="profile.iconType === 'emoji' && profile.iconValue">{{ profile.iconValue }}</template>
+							<AppIcon v-else name="play" />
 						</span>
-						<span class="profile-dropdown__shell" :title="profile.shell">{{ truncateShell(profile.shell) }}</span>
+						<span class="profile-dropdown__info">
+							<span
+								class="profile-dropdown__name"
+								:class="{ 'profile-dropdown__name--default': isDefault(profile.id) }"
+							>
+								{{ profile.name }}
+								<span v-if="isDefault(profile.id)" class="profile-dropdown__default-mark" role="img" :aria-label="t('default')">
+									<AppIcon name="check" />
+								</span>
+							</span>
+							<span class="profile-dropdown__shell" :title="profile.shell">{{ truncateShell(profile.shell) }}</span>
+						</span>
 					</span>
-				</span>
-			</AppMenuItem>
+				</AppMenuItem>
+			</div>
 
 			<hr v-if="visibleProfiles.length > 0" />
 

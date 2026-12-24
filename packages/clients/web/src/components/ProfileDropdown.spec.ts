@@ -93,6 +93,10 @@ describe("the profiles list", () => {
 	it("holds the keyboard while it reads, then puts it on the first profile", async () => {
 		await toggle();
 		expect(document.activeElement).toBe(list());
+		// A menu says nothing without an entry: the waiting text is one, that cannot be used.
+		expect(list()?.querySelector('[role="menuitem"][aria-disabled="true"]')?.textContent).toMatch(
+			/Loading/,
+		);
 		asked[0]?.reply([profile("bash"), profile("zsh")]);
 		await drawn();
 		expect(names()).toEqual(["bash", "zsh"]);
@@ -152,6 +156,10 @@ describe("the profiles list", () => {
 		const field = document.querySelector<HTMLInputElement>(".profile-dropdown input");
 		expect(document.activeElement).toBe(field);
 		expect(names()).toEqual(["bash"]);
+		// A menu may hold no field: the profiles are one beside it.
+		expect(field?.closest('[role="menu"]')).toBeNull();
+		expect(field?.closest('[role="group"]')).toBe(list());
+		expect(document.querySelectorAll('[role="menu"] > [role="menuitem"]')).toHaveLength(1);
 		await key("Escape");
 		expect(list()).toBeNull();
 		expect(document.activeElement).toBe(button);

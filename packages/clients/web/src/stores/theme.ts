@@ -14,17 +14,10 @@ import {
 } from "../utils/colour.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
-import { hostTint as tintOf, optionalHex, surfaceVariables } from "../utils/surface-colours.js";
+import { optionalHex, surfaceVariables, hostTint as tintOf } from "../utils/surface-colours.js";
 import { useAuthStore } from "./auth.js";
 
-export {
-	contrastRatio,
-	hexToRgb,
-	hexToRgba,
-	readableForeground,
-	readableText,
-	TEXT_CONTRAST_AA,
-};
+export { contrastRatio, hexToRgb, hexToRgba, readableForeground, readableText, TEXT_CONTRAST_AA };
 
 /**
  * Theme store — manages available themes, current/preview theme,

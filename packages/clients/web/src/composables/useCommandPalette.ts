@@ -11,6 +11,7 @@ import { useFilesPanelStore } from "../stores/files-panel.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useProfilesStore } from "../stores/profiles.js";
 import { useWriteLockStore } from "../stores/writelock.js";
+import type { AppIconName } from "../utils/app-icons.js";
 import { shortcutLabel } from "../utils/app-shortcuts.js";
 import { formatConnectionString } from "../utils/host-display.js";
 import { useHostRows } from "./useHostRows.js";
@@ -25,8 +26,11 @@ export interface PaletteItem {
 	label: string;
 	description?: string | undefined; // connection info, action description (SC-20)
 	type: PaletteItemType;
-	icon: string;
-	/** URL for image-type host icons (overrides icon text when set) */
+	/** The drawing of its kind, unless its host or profile has an icon of its own. */
+	icon: AppIconName;
+	/** The emoji the user chose for the host or the profile. */
+	emoji?: string | undefined;
+	/** The image the user chose for the host. */
 	iconUrl?: string | undefined;
 	shortcut?: string;
 	/** Opaque payload used by execute() */
@@ -255,7 +259,6 @@ export function useCommandPalette() {
 				if (score > 0) {
 					// Build description (SC-20)
 					const desc = h.type === "ssh" ? formatConnectionString(h) : t(copy.local);
-					const hostIcon = h.iconType === "emoji" && h.iconValue ? h.iconValue : "🖥";
 					const hostIconUrl = h.iconType === "image" && h.iconValue ? h.iconValue : undefined;
 					const section = hostRows.railSection.value.get(h.id);
 					scored.push({
@@ -264,7 +267,8 @@ export function useCommandPalette() {
 							label: h.label,
 							description: desc || undefined,
 							type: "host",
-							icon: hostIcon,
+							icon: "host",
+							...(h.iconType === "emoji" && h.iconValue && { emoji: h.iconValue }),
 							...(hostIconUrl !== undefined && { iconUrl: hostIconUrl }),
 							payload: h.id,
 							...(section !== undefined && { section }),
@@ -288,7 +292,7 @@ export function useCommandPalette() {
 							id: `channel:${c.id}`,
 							label: title,
 							type: "channel",
-							icon: "📟",
+							icon: "terminal",
 							payload: c.id,
 						},
 						score,
@@ -305,28 +309,28 @@ export function useCommandPalette() {
 					id: "action:new-channel",
 					label: t(copy.newChannel),
 					type: "action",
-					icon: "⊕",
+					icon: "plus",
 					shortcut: shortcutLabel("tab.new"),
 				},
 				{
 					id: "action:split-right",
 					label: t(shortcutRowMessages["pane.splitRight"]),
 					type: "action",
-					icon: "⬌",
+					icon: "split-right",
 					shortcut: shortcutLabel("pane.splitRight"),
 				},
 				{
 					id: "action:split-down",
 					label: t(shortcutRowMessages["pane.splitDown"]),
 					type: "action",
-					icon: "⬍",
+					icon: "split-down",
 					shortcut: shortcutLabel("pane.splitDown"),
 				},
 				{
 					id: "action:close-pane",
 					label: t(shortcutRowMessages["pane.close"]),
 					type: "action",
-					icon: "✕",
+					icon: "close",
 					shortcut: shortcutLabel("pane.close"),
 				},
 				// Its chord went to Close Pane, as in Windows Terminal (#637); the row stays.
@@ -334,13 +338,13 @@ export function useCommandPalette() {
 					id: "action:close-tab",
 					label: t(copy.closeTab),
 					type: "action",
-					icon: "✕",
+					icon: "close",
 				},
 				{
 					id: "action:pairing-code",
 					label: t(pairingMessages.generate),
 					type: "action",
-					icon: "🔗",
+					icon: "link",
 				},
 				...(activeChannelId === null
 					? []
@@ -349,7 +353,7 @@ export function useCommandPalette() {
 								id: "action:toggle-writelock",
 								label: t(holdsLock ? copy.releaseWrite : copy.claimWrite),
 								type: "action" as const,
-								icon: holdsLock ? "🔓" : "🔒",
+								icon: holdsLock ? ("unlock" as const) : ("lock" as const),
 							},
 						]),
 				// New actions (SC-22/23)
@@ -357,13 +361,13 @@ export function useCommandPalette() {
 					id: "action:add-host",
 					label: t(hostModalMessages.add),
 					type: "action",
-					icon: "➕",
+					icon: "host",
 				},
 				{
 					id: "action:settings",
 					label: t(shortcutRowMessages["settings.open"]),
 					type: "action",
-					icon: "⚙",
+					icon: "settings",
 					shortcut: shortcutLabel("settings.open"),
 				},
 				// Every shortcut, and the keys inside each area (#639).
@@ -371,27 +375,27 @@ export function useCommandPalette() {
 					id: "action:keyboard-shortcuts",
 					label: t(shortcutRowMessages["help.shortcuts"]),
 					type: "action",
-					icon: "⌨",
+					icon: "keyboard",
 					shortcut: shortcutLabel("help.shortcuts"),
 				},
 				{
 					id: "action:ssh-import",
 					label: t(copy.importSsh),
 					type: "action",
-					icon: "📥",
+					icon: "import",
 				},
 				{
 					id: "action:toggle-sidebar",
 					label: t(copy.sidebar),
 					type: "action",
-					icon: "◧",
+					icon: "sidebar",
 				},
 				// The files panel, on the focused terminal (#836).
 				{
 					id: "action:files-show",
 					label: t(copy.showFiles),
 					type: "action",
-					icon: "📁",
+					icon: "folder",
 					shortcut: shortcutLabel("files.toggle"),
 				},
 				// The picker, to the focused terminal's directory, without a drag (#837): with none,
@@ -403,7 +407,7 @@ export function useCommandPalette() {
 								id: "action:files-upload",
 								label: t(copy.uploadFiles),
 								type: "action" as const,
-								icon: "⬆",
+								icon: "upload" as const,
 							},
 						]),
 			];
@@ -430,7 +434,8 @@ export function useCommandPalette() {
 							label: p.name,
 							description: p.shell,
 							type: "profile",
-							icon: p.iconType === "emoji" && p.iconValue ? p.iconValue : "▶",
+							icon: "play",
+							...(p.iconType === "emoji" && p.iconValue && { emoji: p.iconValue }),
 							payload: p.id,
 						},
 						score: adjustedScore,

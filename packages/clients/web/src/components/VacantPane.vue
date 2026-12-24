@@ -1,27 +1,15 @@
 <template>
-	<div class="vacant-pane">
+	<div class="vacant-pane app-card surface-card">
 		<div class="picker">
 			<div class="picker-head">
 				<span>{{ t(copy.openHere) }}</span>
-				<button type="button" class="picker-close" @click="emit('rearrange', vacantId)">
+				<AppButton class="picker-close" size="small" @click="emit('rearrange', vacantId)">
 					{{ t(copy.closePane) }}
-				</button>
+				</AppButton>
 			</div>
 
 			<div class="picker-search">
-				<svg
-					class="picker-search-icon"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<circle cx="11" cy="11" r="8" />
-					<line x1="21" y1="21" x2="16.65" y2="16.65" />
-				</svg>
+				<AppIcon name="search" class="picker-search-icon" />
 				<label :for="inputId" class="visually-hidden">{{ t(copy.search) }}</label>
 				<input
 					:id="inputId"
@@ -68,8 +56,8 @@
 							type="button"
 							role="option"
 							tabindex="-1"
-							class="picker-row"
-							:class="{ 'picker-row--active': option.id === activeId }"
+							class="picker-row surface-row"
+							:class="{ 'surface-row--selected picker-row--active': option.id === activeId }"
 							:aria-selected="option.id === activeId"
 							@mousedown.prevent
 							@click="picker.choose(option)"
@@ -89,24 +77,14 @@
 							type="button"
 							role="option"
 							tabindex="-1"
-							class="picker-row"
-							:class="{ 'picker-row--active': option.id === activeId }"
+							class="picker-row surface-row"
+							:class="{ 'surface-row--selected picker-row--active': option.id === activeId }"
 							:aria-selected="option.id === activeId"
 							@mousedown.prevent
 							@click="picker.choose(option)"
 						>
 							<span class="picker-terminal-icon" aria-hidden="true">
-								<svg
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="2"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-								>
-									<polyline points="4 17 10 11 4 5" />
-									<line x1="12" y1="19" x2="20" y2="19" />
-								</svg>
+								<AppIcon name="terminal" />
 							</span>
 							<span class="picker-terminal-names">
 								<span class="picker-terminal-title">{{ option.title }}</span>
@@ -122,13 +100,13 @@
 					type="button"
 					role="option"
 					tabindex="-1"
-					class="picker-row picker-row--add"
-					:class="{ 'picker-row--active': list.add.id === activeId }"
+					class="picker-row picker-row--add surface-row"
+					:class="{ 'surface-row--selected picker-row--active': list.add.id === activeId }"
 					:aria-selected="list.add.id === activeId"
 					@mousedown.prevent
 					@click="picker.choose(list.add)"
 				>
-					<span class="picker-add-icon" aria-hidden="true">+</span>
+					<span class="picker-add-icon" aria-hidden="true"><AppIcon name="plus" /></span>
 					<span class="picker-add-text">{{ addHostText(list.add.name, language.locale) }}</span>
 				</button>
 			</div>
@@ -138,9 +116,9 @@
 				<span class="picker-invite-text">
 					{{ t(copy.invite) }}
 				</span>
-				<button type="button" class="picker-invite-button" @click="emit('add-host')">
+				<AppButton kind="main" class="picker-invite-button" @click="emit('add-host')">
 					{{ t(copy.addHost) }}
-				</button>
+				</AppButton>
 			</div>
 
 			<div class="picker-keys" aria-hidden="true">
@@ -160,6 +138,8 @@ import { useHostPicker } from "../composables/useHostPicker.js";
 import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 import HostPickRow from "./HostPickRow.vue";
 
 const language = useDisplayLanguageStore();
@@ -236,7 +216,7 @@ watch(activeDomId, async (id) => {
 	height: 100%;
 	min-height: 0;
 	overflow: hidden;
-	background: var(--nt-tab-bar);
+	background: rgba(var(--nt-card-rgb), var(--nt-terminal-alpha));
 	container: host-picker / size;
 }
 
@@ -260,25 +240,7 @@ watch(activeDomId, async (id) => {
 	gap: 12px;
 	font-size: 12px;
 	line-height: 16px;
-	color: var(--nt-text-muted);
-}
-
-.picker-close {
-	height: 26px;
-	padding: 0 10px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	font-size: 12px;
-	font-family: inherit;
-	cursor: pointer;
-	transition: background 0.12s, color 0.12s;
-}
-
-.picker-close:hover {
-	background: var(--nt-hover);
-	color: var(--nt-fg);
+	color: var(--s-soft);
 }
 
 .picker-search {
@@ -293,7 +255,7 @@ watch(activeDomId, async (id) => {
 	width: 16px;
 	height: 16px;
 	transform: translateY(-50%);
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 	pointer-events: none;
 }
 
@@ -302,22 +264,23 @@ watch(activeDomId, async (id) => {
 	box-sizing: border-box;
 	height: 38px;
 	padding: 0 12px 0 36px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-fg);
+	background: transparent;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
+	color: var(--s-text);
 	font-size: 14px;
 	font-family: inherit;
-	caret-color: var(--nt-accent);
+	caret-color: var(--s-text);
 }
 
 .picker-input::placeholder {
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 }
 
 .picker-input:focus {
 	outline: none;
-	border-color: var(--nt-accent);
+	border-color: var(--s-mark);
+	box-shadow: inset 0 0 0 1px var(--s-mark);
 }
 
 .picker-empty {
@@ -325,7 +288,7 @@ watch(activeDomId, async (id) => {
 	padding: 4px 10px 0;
 	font-size: 13px;
 	line-height: 18px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .picker-list {
@@ -337,7 +300,7 @@ watch(activeDomId, async (id) => {
 	flex-direction: column;
 	gap: 2px;
 	scrollbar-width: thin;
-	scrollbar-color: var(--nt-border) transparent;
+	scrollbar-color: var(--nt-scrollbar-thumb) transparent;
 }
 
 .picker-list:empty {
@@ -357,12 +320,10 @@ watch(activeDomId, async (id) => {
 
 .picker-section {
 	padding: 12px 10px 4px;
-	font-size: 10px;
-	line-height: 14px;
+	font-size: 12px;
+	line-height: 16px;
 	font-weight: 600;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	user-select: none;
 }
 
@@ -379,28 +340,14 @@ watch(activeDomId, async (id) => {
 	min-height: 38px;
 	padding: 6px 10px;
 	border: 0;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--nt-fg);
+	border-radius: 8px;
 	font-family: inherit;
 	text-align: left;
 	cursor: pointer;
-	--host-badge-ring: var(--nt-tab-bar);
 }
 
-.picker-row:hover {
-	background: var(--nt-hover);
-}
-
-.picker-row--active,
-.picker-row--active:hover {
-	background: rgba(var(--nt-accent-rgb), 0.14);
-	box-shadow: inset 0 0 0 1px rgba(var(--nt-accent-rgb), 0.45);
-}
-
-.picker-row:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: -2px;
+.picker-row--active {
+	box-shadow: inset 0 0 0 1px var(--s-mark);
 }
 
 .picker-terminal-icon {
@@ -408,16 +355,12 @@ watch(activeDomId, async (id) => {
 	height: 24px;
 	flex: 0 0 24px;
 	border-radius: 6px;
-	background: var(--nt-border);
-	color: var(--nt-text-secondary);
+	border: 1px solid var(--s-line);
+	box-sizing: border-box;
+	color: var(--s-soft);
 	display: flex;
 	align-items: center;
 	justify-content: center;
-}
-
-.picker-terminal-icon svg {
-	width: 14px;
-	height: 14px;
 }
 
 .picker-terminal-names {
@@ -429,7 +372,7 @@ watch(activeDomId, async (id) => {
 
 .picker-terminal-title {
 	font-size: 13px;
-	color: var(--nt-fg);
+	color: var(--s-text);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -437,7 +380,7 @@ watch(activeDomId, async (id) => {
 
 .picker-terminal-sub {
 	font-size: 11px;
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -446,7 +389,7 @@ watch(activeDomId, async (id) => {
 .picker-row-action {
 	font-size: 12px;
 	font-weight: 600;
-	color: var(--nt-accent);
+	color: var(--s-text);
 	white-space: nowrap;
 }
 
@@ -456,8 +399,8 @@ watch(activeDomId, async (id) => {
 	flex: 0 0 24px;
 	box-sizing: border-box;
 	border-radius: 50%;
-	border: 2px dashed var(--nt-border);
-	color: var(--nt-text-secondary);
+	border: 1px dashed var(--s-soft);
+	color: var(--s-soft);
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -469,7 +412,7 @@ watch(activeDomId, async (id) => {
 	flex: 1 1 0;
 	min-width: 0;
 	font-size: 13px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -479,7 +422,7 @@ watch(activeDomId, async (id) => {
 	flex-shrink: 0;
 	margin-top: 8px;
 	padding: 16px;
-	border: 1px dashed var(--nt-border);
+	border: 1px dashed var(--s-line);
 	border-radius: 8px;
 	display: flex;
 	flex-direction: column;
@@ -489,32 +432,16 @@ watch(activeDomId, async (id) => {
 }
 
 .picker-invite-title {
-	color: var(--nt-fg);
+	color: var(--s-text);
 	font-weight: 600;
 }
 
 .picker-invite-text {
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .picker-invite-button {
 	align-self: flex-start;
-	height: 30px;
-	padding: 0 12px;
-	border: 0;
-	border-radius: 4px;
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-	font-size: 12px;
-	font-weight: 600;
-	font-family: inherit;
-	cursor: pointer;
-}
-
-.picker-invite-button:focus-visible,
-.picker-close:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
 }
 
 .picker-keys {
@@ -524,16 +451,16 @@ watch(activeDomId, async (id) => {
 	gap: 14px;
 	margin-top: auto;
 	padding-top: 10px;
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 	font-size: 11px;
 	line-height: 16px;
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 }
 
 .picker-keys kbd {
 	font-family: ui-monospace, monospace;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .visually-hidden {

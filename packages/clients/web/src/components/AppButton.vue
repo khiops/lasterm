@@ -28,7 +28,7 @@ type Base = {
 	disabled?: boolean;
 };
 
-withDefaults(defineProps<Base & ({ icon: true; label: string } | { icon?: false; label?: string })>(), {
+withDefaults(defineProps<Base & ({ icon: true; label: string } | { icon?: false; label?: string | undefined })>(), {
 	kind: "ordinary",
 	size: "medium",
 	disabled: false,

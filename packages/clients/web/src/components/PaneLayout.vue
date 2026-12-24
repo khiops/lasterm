@@ -178,9 +178,9 @@ const props = defineProps<{
 	/** Whether the current tab has multiple panes (SC-12, for search scope toggle). */
 	hasMultiplePanes?: boolean;
 	/** The pane of the tab the keyboard goes to. */
-	activePaneId?: string | null;
+	activePaneId?: string | null | undefined;
 	/** Whether that pane is marked: the tab shows several terminals (#1378). */
-	markActive?: boolean;
+	markActive?: boolean | undefined;
 }>();
 
 const emit = defineEmits<{

@@ -165,7 +165,7 @@
 	--nt-card-main-hover: #b5bcd8;
 	--nt-card-main-pressed: #a0a6c1;
 	--nt-card-main-text: #1e1e2e;
-	--nt-card-danger: #f38daa;
+	--nt-card-danger: #f390ab;
 	--nt-card-danger-rest: rgba(243, 139, 168, 0.12);
 	--nt-card-danger-hover: rgba(243, 139, 168, 0.18);
 	--nt-card-danger-pressed: rgba(243, 139, 168, 0.24);
@@ -182,7 +182,7 @@
 	--nt-float-main-hover: #b6beda;
 	--nt-float-main-pressed: #a2a9c4;
 	--nt-float-main-text: #29293a;
-	--nt-float-danger: #f5a0b7;
+	--nt-float-danger: #f5a2b9;
 	--nt-float-danger-rest: rgba(243, 139, 168, 0.12);
 	--nt-float-danger-hover: rgba(243, 139, 168, 0.18);
 	--nt-float-danger-pressed: rgba(243, 139, 168, 0.24);

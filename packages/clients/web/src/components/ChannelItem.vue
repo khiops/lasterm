@@ -1,8 +1,8 @@
 <template>
 	<div
-		class="channel-item"
+		class="channel-item surface-row"
 		:class="{
-			'channel-item--selected': isSelected,
+			'surface-row--selected channel-item--selected': isSelected,
 			'channel-item--dead': channel.status === 'dead',
 		}"
 		:title="displayLabel"
@@ -12,6 +12,7 @@
 		@click="emit('select')"
 		@contextmenu.prevent="onContextMenu"
 	>
+		<span v-if="isSelected" class="channel-item__pill" aria-hidden="true"></span>
 		<span class="channel-item__status" :class="`channel-item__status--${channel.status}`"></span>
 		<input
 			v-if="isEditing"
@@ -223,36 +224,23 @@ onUnmounted(() => {
 	padding: 5px 10px 5px 20px;
 	cursor: pointer;
 	font-size: 13px;
-	color: var(--nt-sidebar-text);
-	border-radius: 4px;
+	border-radius: 6px;
 	margin: 0 4px;
 	transition: background 0.1s, color 0.1s;
 	user-select: none;
 	position: relative;
 }
 
-.channel-item:hover {
-	background: var(--nt-border);
-	color: var(--nt-fg);
-}
-
-.channel-item--selected {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-/* The keyboard's item (#637): a ring in the theme's accent. */
-.channel-item:focus {
-	outline: none;
-}
-
-.channel-item:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: -2px;
-}
-
-.channel-item--dead {
-	opacity: 0.45;
+/* The one selected, marked as a host is in the rail. */
+.channel-item__pill {
+	position: absolute;
+	left: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 4px;
+	height: 16px;
+	background: var(--s-text);
+	border-radius: 0 3px 3px 0;
 }
 
 /* Status dot */
@@ -260,8 +248,8 @@ onUnmounted(() => {
 	flex-shrink: 0;
 	width: 8px;
 	height: 8px;
+	box-sizing: border-box;
 	border-radius: 50%;
-	background: var(--nt-tab-hover);
 }
 
 .channel-item__status--live {
@@ -274,11 +262,12 @@ onUnmounted(() => {
 }
 
 .channel-item__status--orphan {
-	background: var(--nt-text-secondary);
+	background: var(--s-soft);
 }
 
+/* Ended: a ring, nothing runs in it. */
 .channel-item__status--dead {
-	background: var(--nt-tab-hover);
+	border: 1px solid var(--s-soft);
 }
 
 @keyframes pulse {
@@ -297,7 +286,7 @@ onUnmounted(() => {
 	flex: 1;
 	background: transparent;
 	border: none;
-	border-bottom: 1px solid var(--nt-tab-hover);
+	border-bottom: 1px solid var(--s-mark);
 	color: inherit;
 	font: inherit;
 	outline: none;
@@ -309,7 +298,7 @@ onUnmounted(() => {
 .channel-item__welcome-star {
 	flex-shrink: 0;
 	font-size: 10px;
-	color: var(--nt-accent);
+	color: var(--s-mark);
 	line-height: 1;
 }
 
@@ -343,7 +332,7 @@ onUnmounted(() => {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: var(--nt-accent);
+	background: var(--s-mark);
 }
 
 /* Context menu */

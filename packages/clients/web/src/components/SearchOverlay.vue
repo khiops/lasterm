@@ -3,7 +3,7 @@
 		v-show="isOpen"
 		role="search"
 		:aria-label="t(copy.landmark)"
-		:class="['search-overlay', `search-overlay--${position}`]"
+		:class="['search-overlay', 'surface-float', `search-overlay--${position}`]"
 		@keydown.stop
 	>
 		<div class="search-overlay__input-row">
@@ -35,7 +35,7 @@
 					<button
 						v-for="entry in history"
 						:key="entry.query + (entry.regex ? ':regex' : '')"
-						class="search-overlay__history-item"
+						class="search-overlay__history-item surface-row"
 						@click="onSelectHistory(entry)"
 					>
 						<span class="search-overlay__history-query">{{ entry.query }}</span>
@@ -48,72 +48,89 @@
 				{{ displayedMatch }}
 			</span>
 
-			<button
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				class="search-overlay__btn"
-				:title="t(copy.previous)"
+				:label="t(copy.previous)"
 				:disabled="matchCount === 0"
 				@click="$emit('find-previous')"
 			>
-				&#9650;
-			</button>
-			<button
+				<AppIcon name="up" />
+			</AppButton>
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				class="search-overlay__btn"
-				:title="t(copy.next)"
+				:label="t(copy.next)"
 				:disabled="matchCount === 0"
 				@click="$emit('find-next')"
 			>
-				&#9660;
-			</button>
+				<AppIcon name="down" />
+			</AppButton>
 
 			<span class="search-overlay__separator" />
 
 			<!-- Scope toggle (SC-12): only visible when tab has multiple panes -->
-			<button
+			<AppButton
 				v-if="showScopeToggle"
+				kind="quiet"
+				size="small"
 				class="search-overlay__toggle"
-				:class="{ 'search-overlay__toggle--active': scope === 'all' }"
+				:aria-pressed="scope === 'all'"
 				:title="t(scope === 'pane' ? copy.pane : copy.allPanes)"
 				@click="$emit('update:scope', scope === 'pane' ? 'all' : 'pane')"
 			>
 				{{ scope === "pane" ? "1" : t(copy.all) }}
-			</button>
+			</AppButton>
 
 			<span v-if="showScopeToggle" class="search-overlay__separator" />
 
-			<button
+			<AppButton
+				kind="quiet"
+				size="small"
 				class="search-overlay__toggle"
-				:class="{ 'search-overlay__toggle--active': options.caseSensitive }"
+				:aria-pressed="options.caseSensitive"
 				:title="t(copy.case)"
 				@click="toggleOption('caseSensitive')"
 			>
 				Aa
-			</button>
-			<button
+			</AppButton>
+			<AppButton
+				kind="quiet"
+				size="small"
 				class="search-overlay__toggle"
-				:class="{ 'search-overlay__toggle--active': options.regex }"
+				:aria-pressed="options.regex"
 				:title="t(copy.regex)"
 				@click="toggleOption('regex')"
 			>
 				.*
-			</button>
-			<button
+			</AppButton>
+			<AppButton
+				kind="quiet"
+				size="small"
 				class="search-overlay__toggle"
-				:class="{ 'search-overlay__toggle--active': options.wholeWord }"
+				:aria-pressed="options.wholeWord"
 				:title="t(copy.word)"
 				@click="toggleOption('wholeWord')"
 			>
 				W
-			</button>
+			</AppButton>
 
 			<span class="search-overlay__separator" />
 
-			<button
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				class="search-overlay__btn search-overlay__btn--close"
-				:title="t(copy.close)"
+				:label="t(copy.close)"
 				@click="$emit('close')"
 			>
-				&#10005;
-			</button>
+				<AppIcon name="close" />
+			</AppButton>
 		</div>
 
 		<!-- Cross-pane match indicator (SC-11) -->
@@ -134,6 +151,8 @@ import type { SearchScope } from "../composables/useMultiPaneSearch.js";
 import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { terminalSearchMessages as copy } from "../i18n/terminal-dialog-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 
 // ---------------------------------------------------------------------------
 // Props + emits
@@ -259,9 +278,10 @@ function toggleOption(key: keyof SearchOptions): void {
 .search-overlay {
 	position: absolute;
 	z-index: 10;
-	background: var(--nt-tab-bar);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
+	background: var(--s-ground);
+	color: var(--s-text);
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
 	box-shadow: var(--nt-shadow);
 	padding: 4px 6px;
 	font-size: 12px;
@@ -315,20 +335,24 @@ function toggleOption(key: keyof SearchOptions): void {
 	padding: 3px 6px;
 	font-size: 12px;
 	font-family: inherit;
-	color: var(--nt-fg);
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 3px;
+	color: var(--s-text);
+	background: transparent;
+	border: 1px solid var(--s-line);
+	border-radius: 6px;
 	outline: none;
 	box-sizing: border-box;
 }
 
+.search-overlay__input::placeholder {
+	color: var(--s-soft);
+}
+
 .search-overlay__input:focus {
-	border-color: var(--nt-accent);
+	border-color: var(--s-mark);
 }
 
 .search-overlay__input--error {
-	border-color: var(--nt-badge);
+	border-color: var(--s-danger);
 }
 
 /* ------------------------------------------------------------------ */
@@ -343,9 +367,9 @@ function toggleOption(key: keyof SearchOptions): void {
 	margin-top: 2px;
 	padding: 3px 6px;
 	font-size: 11px;
-	color: var(--nt-badge);
-	background: var(--nt-tab-bar);
-	border: 1px solid var(--nt-badge);
+	color: var(--s-danger);
+	background: var(--s-ground);
+	border: 1px solid var(--s-danger);
 	border-radius: 3px;
 	white-space: nowrap;
 	overflow: hidden;
@@ -358,7 +382,7 @@ function toggleOption(key: keyof SearchOptions): void {
 /* ------------------------------------------------------------------ */
 
 .search-overlay__match-count {
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-size: 11px;
 	min-width: 36px;
 	text-align: center;
@@ -373,79 +397,17 @@ function toggleOption(key: keyof SearchOptions): void {
 .search-overlay__match-pane {
 	padding: 2px 6px;
 	font-size: 10px;
-	color: var(--nt-accent);
+	color: var(--s-soft);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-/* ------------------------------------------------------------------ */
-/* Buttons: nav + close                                                */
-/* ------------------------------------------------------------------ */
-
-.search-overlay__btn {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 22px;
-	height: 22px;
-	padding: 0;
-	background: none;
-	border: none;
-	border-radius: 4px;
-	color: var(--nt-text-secondary);
-	font-size: 10px;
-	cursor: pointer;
-	flex-shrink: 0;
-	transition: color 0.1s, background 0.1s;
-}
-
-.search-overlay__btn:hover:not(:disabled) {
-	color: var(--nt-accent);
-	background: var(--nt-border);
-}
-
-.search-overlay__btn:disabled {
-	opacity: 0.35;
-	cursor: default;
-}
-
-.search-overlay__btn--close {
-	font-size: 12px;
-}
-
-/* ------------------------------------------------------------------ */
-/* Toggle buttons: Aa, .*, W, scope                                    */
-/* ------------------------------------------------------------------ */
-
+/* Toggles: Aa, .*, W, scope. */
 .search-overlay__toggle {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 22px;
-	height: 22px;
-	padding: 0 3px;
-	background: none;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	color: var(--nt-text-secondary);
-	font-size: 11px;
-	font-weight: 600;
-	font-family: inherit;
-	cursor: pointer;
+	min-width: 24px;
+	padding: 0 4px;
 	flex-shrink: 0;
-	transition: color 0.1s, background 0.1s, border-color 0.1s;
-}
-
-.search-overlay__toggle:hover {
-	color: var(--nt-accent);
-	background: var(--nt-border);
-}
-
-.search-overlay__toggle--active {
-	color: var(--nt-accent);
-	border-color: var(--nt-accent);
-	background: rgba(var(--nt-accent-rgb), 0.1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -455,7 +417,7 @@ function toggleOption(key: keyof SearchOptions): void {
 .search-overlay__separator {
 	width: 1px;
 	height: 16px;
-	background: var(--nt-border);
+	background: var(--s-line);
 	flex-shrink: 0;
 }
 
@@ -471,8 +433,8 @@ function toggleOption(key: keyof SearchOptions): void {
 	margin-top: 2px;
 	max-height: 200px;
 	overflow-y: auto;
-	background: var(--nt-tab-bar);
-	border: 1px solid var(--nt-border);
+	background: var(--s-ground);
+	border: 1px solid var(--s-line);
 	border-radius: 3px;
 	box-shadow: var(--nt-shadow);
 	z-index: 12;
@@ -484,18 +446,12 @@ function toggleOption(key: keyof SearchOptions): void {
 	gap: 6px;
 	width: 100%;
 	padding: 4px 6px;
-	background: none;
 	border: none;
-	color: var(--nt-fg);
 	font-size: 11px;
 	font-family: inherit;
 	text-align: left;
 	cursor: pointer;
 	transition: background 0.1s;
-}
-
-.search-overlay__history-item:hover {
-	background: var(--nt-tab-hover);
 }
 
 .search-overlay__history-query {
@@ -509,9 +465,9 @@ function toggleOption(key: keyof SearchOptions): void {
 	flex-shrink: 0;
 	font-size: 9px;
 	font-weight: 700;
-	color: var(--nt-accent);
+	color: var(--s-soft);
 	padding: 0 3px;
-	border: 1px solid var(--nt-accent);
+	border: 1px solid var(--s-soft);
 	border-radius: 2px;
 	line-height: 1.4;
 }

@@ -351,6 +351,8 @@
 							:host-id="channelsStore.activeHostId"
 							:tab-id="tab.id"
 							:has-multiple-panes="tabHasMultiplePanes(tab.id)"
+							:active-pane-id="activePaneOf(tab.id)"
+							:mark-active="tabHasSeveralTerminals(tab.id)"
 							@split="onSplit"
 							@close-pane="onClosePane"
 							@detach-pane="onDetachPane"
@@ -368,12 +370,12 @@
 							@find-previous-all="onFindPreviousAll"
 						/>
 					</div>
-					<div v-if="layout.tabs.value.length === 0" class="pane-empty">
+					<div v-if="layout.tabs.value.length === 0" class="pane-empty app-card surface-card">
 						<!-- Selecting a host does not connect it: its first terminal does. -->
 						<template v-if="activeHostLabel !== null">
-							<button type="button" class="pane-empty-action" @click="onAddTab">
+							<AppButton kind="main" size="large" class="pane-empty-action" @click="onAddTab">
 								{{ copy(appMessages.openTerminalOn, { host: activeHostLabel }) }}
-							</button>
+							</AppButton>
 							<span class="pane-empty-hint">{{ copy(appMessages.selectHostChannel) }}</span>
 						</template>
 						<template v-else>{{ copy(appMessages.selectChannelOrOpen) }}</template>
@@ -381,11 +383,11 @@
 				</div>
 				<template v-if="filesPanelShown">
 					<!-- Maximized, the panel covers the panes; this keeps the room it took, so that no
-					     terminal is resized by it (#1208). -->
+					     terminal is resized by it (#1208): its own and its resize handle's. -->
 					<div
 						v-if="filesFillsTab && filesForm === 'docked'"
 						class="files-dock-spacer"
-						:style="{ width: `${filesPanelWidth}px` }"
+						:style="{ width: `${filesPanelWidth + FILES_HANDLE_WIDTH}px` }"
 					/>
 					<div
 						v-else-if="filesForm === 'docked'"
@@ -439,6 +441,7 @@ import {
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, toRef, watch } from 'vue';
 import AgentBinaryVerify from './components/AgentBinaryVerify.vue';
 import AgentDeployFailed from './components/AgentDeployFailed.vue';
+import AppButton from './components/AppButton.vue';
 import AuthPromptDialog from './components/AuthPromptDialog.vue';
 import BatchImportModal from './components/BatchImportModal.vue';
 import ChannelSidebar from './components/ChannelSidebar.vue';
@@ -776,6 +779,8 @@ watch(terminalBody, (el, _before, onCleanup) => {
  */
 const filesPanelMax = computed(() => filesPanelMaxWidth(terminalBodyWidth.value));
 
+/** The gap between the panes and the docked panel, which the handle fills. */
+const FILES_HANDLE_WIDTH = 4;
 const filesPanelResize = useResizable({
 	initialWidth: DEFAULT_TRANSFER_PANEL_WIDTH,
 	minWidth: TRANSFER_PANEL_WIDTH_MIN,
@@ -3157,6 +3162,18 @@ function onSidebarOpenCurrentTab(channelId: string): void {
 /**
  * Check if a tab has multiple panes (SC-12: scope toggle visibility).
  */
+/** The pane of a tab the keyboard goes to: the one used last, else its first. */
+function activePaneOf(tabId: string): string | null {
+	const root = layout.layouts.value[tabId];
+	if (root === null || root === undefined) return null;
+	return layout.activePaneIds.value[tabId] ?? findFirstLeafPaneId(root);
+}
+
+function tabHasSeveralTerminals(tabId: string): boolean {
+	const root = layout.layouts.value[tabId];
+	return root !== null && root !== undefined && collectTerminalChannelIds(root).length > 1;
+}
+
 function tabHasMultiplePanes(tabId: string): boolean {
 	const root = layout.layouts.value[tabId];
 	if (root === null || root === undefined) return false;
@@ -3225,7 +3242,7 @@ body,
 	flex-direction: column;
 	position: relative;
 	overflow: hidden;
-	background: var(--nt-bg);
+	background: var(--nt-ground);
 	isolation: isolate;
 }
 
@@ -3298,8 +3315,7 @@ body,
 	grid-column: 1 / span 2;
 	grid-row: 2;
 	min-width: 0;
-	background: rgba(var(--nt-sidebar-rgb), var(--nt-sidebar-alpha));
-	border-right: 1px solid var(--nt-border);
+	background: rgba(var(--nt-ground-rgb), var(--nt-sidebar-alpha));
 }
 
 .resize-handle {
@@ -3318,13 +3334,14 @@ body,
 	background: rgba(var(--nt-accent-rgb), 0.3);
 }
 
+/* One ground under everything that is not a card (#1378), each area at its own opacity: no line
+   separates them. */
 .host-rail {
-	background: rgba(var(--nt-host-rail-rgb), var(--nt-host-rail-alpha));
+	background: rgba(var(--nt-ground-rgb), var(--nt-host-rail-alpha));
 }
 
 .channel-sidebar {
-	background: rgba(var(--nt-sidebar-rgb), var(--nt-sidebar-alpha));
-	border-right: 1px solid var(--nt-border);
+	background: rgba(var(--nt-ground-rgb), var(--nt-sidebar-alpha));
 }
 
 .terminal-main {
@@ -3334,13 +3351,16 @@ body,
 }
 
 /* Below the tab bar: the panes, and the files panel beside them (#836). A floating panel or a
-   sheet is placed over this box, so it covers the panes without taking their room. */
+   sheet is placed over this box, so it covers the panes without taking their room. Its right and
+   bottom edges are the ground, which the cards keep off the window's. */
 .terminal-body {
 	flex: 1;
 	min-height: 0;
 	display: flex;
 	position: relative;
 	overflow: hidden;
+	border: 0 solid rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
+	border-width: 0 4px 4px 0;
 }
 
 .terminal-body--files-left {
@@ -3356,15 +3376,22 @@ body,
 	position: relative;
 }
 
-/* The docked panel's edge: dragged, or moved with the arrows when focused. */
+/* The gap between the panes and the docked panel, as wide as the one between two panes: dragged,
+   or moved with the arrows when focused. The mouse finds it a little past its edges. */
 .files-resize-handle {
 	flex-shrink: 0;
-	width: 6px;
-	margin: 0 -3px;
+	width: 4px;
 	position: relative;
 	z-index: 6;
 	cursor: col-resize;
+	background: rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
 	transition: background 0.15s;
+}
+
+.files-resize-handle::before {
+	content: "";
+	position: absolute;
+	inset: 0 -3px;
 }
 
 .files-dock-spacer {
@@ -3374,7 +3401,7 @@ body,
 .files-resize-handle:hover,
 .files-resize-handle:active,
 .files-resize-handle:focus-visible {
-	background: rgba(var(--nt-accent-rgb), 0.3);
+	background: var(--nt-ground-mark);
 	outline: none;
 }
 
@@ -3394,22 +3421,9 @@ body,
 	gap: 8px;
 	align-items: center;
 	justify-content: center;
-	color: var(--nt-tab-hover);
+	background: rgba(var(--nt-card-rgb), var(--nt-terminal-alpha));
+	color: var(--s-soft);
 	font-size: 13px;
-	font-style: italic;
-}
-
-.pane-empty-action {
-	padding: 8px 16px;
-	font-size: 13px;
-	font-family: inherit;
-	font-style: normal;
-	font-weight: 600;
-	color: var(--nt-accent-fg);
-	background: var(--nt-accent);
-	border: none;
-	border-radius: 6px;
-	cursor: pointer;
 }
 
 .pane-empty-hint {

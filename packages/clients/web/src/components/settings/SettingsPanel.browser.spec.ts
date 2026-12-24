@@ -327,7 +327,8 @@ it.each(["one-half-dark", "solarized-light"])(
 			const { outlineWidth, outlineStyle, outlineColor } = getComputedStyle(el);
 			return `${outlineWidth} ${outlineStyle} ${outlineColor}`;
 		};
-		const ring = (el: Element) => `2px solid rgb(${themeColour("--s-mark", el.parentElement!).join(", ")})`;
+		const ring = (el: Element) =>
+			`2px solid rgb(${themeColour("--s-mark", el.parentElement!).join(", ")})`;
 		for (const selector of [
 			".settings-close",
 			".scope-tab",

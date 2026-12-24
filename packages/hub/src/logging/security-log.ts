@@ -13,6 +13,7 @@ const REST_AUTH_FAILURES = [
 const WS_AUTH_FAILURES = [
 	"auth_timeout",
 	"not_auth_first",
+	"message_too_large",
 	"invalid_token",
 	"database_unavailable",
 	"token_no_longer_valid",

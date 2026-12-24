@@ -28,7 +28,10 @@ use std::io::{self, Read, Write};
 #[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// On Windows the stop waits on the process handle: only the tests keep time.
+#[cfg(any(not(windows), test))]
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 

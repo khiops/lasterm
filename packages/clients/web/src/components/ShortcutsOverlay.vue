@@ -215,6 +215,11 @@ const { onKeydown } = useModalFocus({
 	justify-content: flex-end;
 }
 
+/* A long one goes on to the next line, where the strip keeps each on one. */
+.shortcuts-hints :deep(.key-hint) {
+	white-space: normal;
+}
+
 .shortcuts-empty {
 	margin: 16px 0;
 	color: var(--s-soft);

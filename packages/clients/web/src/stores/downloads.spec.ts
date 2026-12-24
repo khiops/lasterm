@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { listedDownload, ShellDownloads } from "../utils/desktop-downloads.fixture.js";
+import { downloadItems } from "../utils/downloads-view.js";
 import { useConfigStore } from "./config.js";
 import { useDownloadsStore } from "./downloads.js";
 import { useFilesPanelStore } from "./files-panel.js";
@@ -83,6 +84,41 @@ describe("the shell's state", () => {
 		expect(states()).toEqual([]);
 	});
 
+	it("is asked again at the next change when it could not be read", async () => {
+		shell.state = async () => {
+			throw new Error("not ready");
+		};
+		await follow();
+		expect(toasts()).toHaveLength(1);
+		shell.state = async () => ({
+			rev: 5,
+			downloads: [listedDownload("a", ["saved", "under_way", "waiting"])],
+		});
+		const whole = listedDownload("a", ["saved", "saved", "waiting"]);
+		shell.say([{ ...whole, items: whole.items.slice(1, 2) }], { rev: 6 });
+		await settle();
+		expect(states()).toEqual([["a", "running", { placed: 2, queued: 1 }]]);
+	});
+
+	it("shows one paused before the page came as paused, in two windows alike", async () => {
+		shell.whole = {
+			rev: 1,
+			downloads: [listedDownload("a", ["saved", "waiting"], { status: "paused" })],
+		};
+		await follow();
+		const paused = [["a", "paused", { placed: 1, queued: 1 }]];
+		expect(states()).toEqual(paused);
+		setActivePinia(createPinia());
+		const stopFirst = stop;
+		await follow();
+		const stopSecond = stop;
+		stop = () => {
+			stopFirst();
+			stopSecond();
+		};
+		expect(states()).toEqual(paused);
+	});
+
 	it("says nothing of one that had ended before the page came", async () => {
 		shell.whole = { rev: 1, downloads: [listedDownload("a", ["saved"], { status: "ended" })] };
 		await follow();
@@ -155,7 +191,7 @@ describe("outlives its pane", () => {
 		expect(downloads.rows.map((row) => row.id)).toEqual(["a", "b", "c"]);
 		useToastStore().messages[0]?.action?.run();
 		expect(useFilesPanelStore().transfersCollapsed).toBe(false);
-		expect(useTransfersStore().expandRequest?.channelId).toBe("C");
+		expect(useTransfersStore().expandRequest).toMatchObject({ channelId: "C", rowId: "a" });
 	});
 });
 
@@ -169,6 +205,49 @@ describe("an order", () => {
 		shell.refusal = "NOT_RECORDED: the disk is full";
 		expect(await downloads.order("a", { order: "pause" })).toBe(false);
 		expect(toasts()).toEqual(["the disk is full"]);
+	});
+
+	it("answers the question that was shown, and leaves a newer one asked", async () => {
+		await follow();
+		const asking = (number: number) =>
+			listedDownload("a", [
+				{ state: "asking", question: { number, size: 4, modified: 0, canReplace: true } },
+			]);
+		shell.say([asking(1)]);
+		const downloads = useDownloadsStore();
+		const shown = downloads.rows.flatMap((row) => downloadItems(row));
+		shell.say([asking(2)]);
+		downloads.answer("a", shown, "replace");
+		expect(shell.orders).toEqual([
+			["a", { order: "answer", questions: [{ item: 0, question: 1 }], answer: "replace" }],
+		]);
+	});
+
+	it("connects a host once for all of its downloads resumed together", async () => {
+		const hosts = useHostsStore();
+		hosts.hosts = [{ id: "H", type: "ssh", label: "raspberrypi" } as Host];
+		let connected: () => void = () => undefined;
+		const connect = vi.spyOn(hosts, "connectHost").mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					connected = () => resolve({ ok: true, status: 200, body: {} });
+				}),
+		);
+		const paused = (id: string) => listedDownload(id, ["waiting"], { status: "paused" });
+		shell.whole = { rev: 1, downloads: [paused("a"), paused("b")] };
+		await follow();
+		const downloads = useDownloadsStore();
+		const resumed = Promise.all([downloads.resume("a"), downloads.resume("b")]);
+		await settle();
+		connected();
+		await resumed;
+		expect(connect).toHaveBeenCalledTimes(1);
+		// A later order connects again.
+		const later = downloads.resume("a");
+		await settle();
+		connected();
+		await later;
+		expect(connect).toHaveBeenCalledTimes(2);
 	});
 
 	it("does not connect the host when it could not be recorded", async () => {

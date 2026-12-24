@@ -42,25 +42,26 @@
 			<span class="transfer-row__state">{{ state }}</span>
 		</p>
 		<slot />
-		<ul v-if="open" class="transfer-row__tree" role="tree" :aria-label="t(copy.files, { upload: label })">
+		<ul v-if="open" class="transfer-row__tree" :aria-label="t(copy.files, { upload: label })">
 			<TransferNode
 				v-for="node in shownRoots"
 				:key="node.item.itemId"
 				:node="node"
-				:depth="0"
 				:direction="direction"
 				:retry="retry"
 				:cancel="cancel"
 			/>
 			<li v-if="tree.length > shownRoots.length" class="transfer-row__more">
-				{{ t(uploadPreflightMessages.more, { count: number(tree.length - shownRoots.length) }) }}
+				<button type="button" class="transfer-row__more-button" @click="shown += ROWS_SHOWN">
+					{{ t(uploadPreflightMessages.more, { count: number(tree.length - shownRoots.length) }) }}
+				</button>
 			</li>
 		</ul>
 	</div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, effect, onBeforeUnmount, ref, shallowRef, stop } from "vue";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
@@ -71,6 +72,7 @@ import {
 	isFullyPlaced,
 	needsAttention,
 	percentOf,
+	type TreeNode,
 	type UploadCounts,
 	type UploadItemView,
 } from "../../utils/transfers-view.js";
@@ -96,7 +98,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ dismiss: [] }>();
 
-/** The most rows a level of the tree draws; the rest are counted. */
+/** The rows a level of the tree draws first, and as many more each time they are asked for. */
 const ROWS_SHOWN = 200;
 
 const language = useDisplayLanguageStore();
@@ -104,6 +106,7 @@ const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 const number = (count: number) => formatCount(language.formatLocale, count);
 const open = ref(false);
+const shown = ref(ROWS_SHOWN);
 
 const warn = computed(() => needsAttention(props.totals));
 /** Empty files and folders have no bytes to count: the bar is full once they are all there. */
@@ -111,8 +114,37 @@ const percent = computed(() =>
 	props.totals.bytes === 0 && isFullyPlaced(props.totals) ? 100 : percentOf(props.totals),
 );
 const bytes = computed(() => bytesText(props.totals, props.rate, language));
-const tree = computed(() => (open.value ? buildTree(props.items()) : []));
-const shownRoots = computed(() => tree.value.slice(0, ROWS_SHOWN));
+/** Below this, the tree is rebuilt at each update. */
+const QUICK_BUILD_MS = 10;
+const tree = shallowRef<TreeNode[]>([]);
+let took = 0;
+let later: ReturnType<typeof setTimeout> | null = null;
+// Updates come four times a second, and a tree of 100,000 files takes over 100 ms: a slow one is
+// rebuilt a tenth of the time at most.
+const build = effect(
+	() => {
+		const began = performance.now();
+		tree.value = open.value ? buildTree(props.items(), props.direction) : [];
+		took = performance.now() - began;
+	},
+	{
+		scheduler: () => {
+			if (later !== null) return;
+			later = setTimeout(
+				() => {
+					later = null;
+					build();
+				},
+				took < QUICK_BUILD_MS ? 0 : 10 * took,
+			);
+		},
+	},
+);
+onBeforeUnmount(() => {
+	stop(build);
+	if (later !== null) clearTimeout(later);
+});
+const shownRoots = computed(() => tree.value.slice(0, shown.value));
 </script>
 
 <style scoped>
@@ -233,6 +265,7 @@ const shownRoots = computed(() => tree.value.slice(0, ROWS_SHOWN));
 
 .transfer-row__expand:focus-visible,
 .transfer-row__dismiss:focus-visible,
+.transfer-row__more-button:focus-visible,
 :slotted(.transfer-row__actions) button:focus-visible {
 	outline: 2px solid var(--nt-accent);
 	outline-offset: 1px;
@@ -247,6 +280,15 @@ const shownRoots = computed(() => tree.value.slice(0, ROWS_SHOWN));
 .transfer-row__more {
 	padding: 2px 0 2px 22px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+}
+
+.transfer-row__more-button {
+	padding: 0;
+	border: none;
+	background: none;
+	color: var(--nt-accent);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
 }
 </style>

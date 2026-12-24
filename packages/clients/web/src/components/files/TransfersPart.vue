@@ -98,6 +98,7 @@
 									v-if="isDownload(row)"
 									:row="row"
 									:host-label="downloads.hostLabelOf(row)"
+									:data-transfer-id="row.id"
 									:data-transfer-channel="row.channelId"
 								/>
 								<TransferUpload
@@ -121,6 +122,7 @@
 import type { Host } from "@lasterm/shared";
 import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
 import { computed, nextTick, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
+import { useKeptFocus } from "../../composables/useKeptFocus.js";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
@@ -285,6 +287,8 @@ function toggleGroup(group: HostGroup): void {
 }
 
 const body = useTemplateRef<HTMLElement>("body");
+// Answering, dismissing or resuming takes the pressed button away.
+useKeptFocus(body);
 
 // The chip of a pane, or a toast's Show: that terminal's transfers in sight, whatever the filter,
 // in a list the request may have just opened.
@@ -292,7 +296,7 @@ watch(
 	() => transfers.expandRequest,
 	async (request) => {
 		if (request === null) return;
-		const { channelId } = request;
+		const { channelId, rowId } = request;
 		transfers.expandRequest = null;
 		const hostId = rows.value.find((row) => row.channelId === channelId)?.hostId;
 		if (hostId !== undefined) {
@@ -302,10 +306,14 @@ watch(
 			next.set(hostId, true);
 			byHand.value = next;
 		}
+		// An interrupted one is in the block above, which Not now folded.
+		if (downloads.interrupted.some((row) => row.id === rowId)) transfers.showInterrupted();
 		await nextTick();
-		body.value
-			?.querySelector(`[data-transfer-channel="${CSS.escape(channelId)}"]`)
-			?.scrollIntoView({ block: "nearest" });
+		const row =
+			rowId === null ? null : body.value?.querySelector(`[data-transfer-id="${CSS.escape(rowId)}"]`);
+		(row ?? body.value?.querySelector(`[data-transfer-channel="${CSS.escape(channelId)}"]`))?.scrollIntoView(
+			{ block: "nearest" },
+		);
 	},
 	{ immediate: true },
 );

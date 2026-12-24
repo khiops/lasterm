@@ -286,6 +286,13 @@ const remoteErrors = {
 	],
 } satisfies Record<string, LocalizedMessage>;
 
+/** A known hub code in words, for one that comes without the hub's own; null for another. */
+export function transferCodeText(locale: string, code: string): string | null {
+	return Object.hasOwn(remoteErrors, code)
+		? message(locale, remoteErrors[code as keyof typeof remoteErrors])
+		: null;
+}
+
 /** Classify known hub codes while keeping their diagnostic text intact. */
 export function transferRemoteError(
 	locale: string,

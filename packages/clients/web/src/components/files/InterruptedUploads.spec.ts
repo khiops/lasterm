@@ -400,6 +400,7 @@ describe("interrupted downloads", () => {
 	it("connect their host with Resume, after a Disconnect too, once the order is recorded", async () => {
 		const asked = connect();
 		useHostsStore().updateSessionStatus(AD, "disconnected");
+		useHostsStore().setDisconnectedByUser([AD]);
 		await say(logs());
 		expect(buttons(row())).toEqual(["Connect and resume", "Discard"]);
 		expect(asked).not.toHaveBeenCalled();
@@ -422,6 +423,34 @@ describe("interrupted downloads", () => {
 		await settle();
 		expect(shell.orders).toEqual([["logs", { order: "resume" }]]);
 		expect(asked).not.toHaveBeenCalled();
+	});
+
+	it("are discarded one by one, the keyboard staying in the block", async () => {
+		await say(logs(), logs({ id: "other" }));
+		const discard = row().querySelector("[data-interrupted-discard]") as HTMLButtonElement;
+		discard.focus();
+		discard.click();
+		expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
+		shell.say([], { removed: ["logs"] });
+		await settle();
+		expect(document.activeElement?.classList.contains("interrupted__list")).toBe(true);
+		const notNow = root.querySelector("[data-interrupted-not-now]") as HTMLButtonElement;
+		notNow.focus();
+		notNow.click();
+		await settle();
+		expect(document.activeElement).toBe(root.querySelector("[data-interrupted-uploads]"));
+	});
+
+	it("are unfolded and brought in sight by the Show of a toast that names one", async () => {
+		await say(logs(), logs({ id: "other" }));
+		const transfers = useTransfersStore();
+		transfers.notNow();
+		await settle();
+		const inSight = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+		transfers.showTransfers(ON_AD, "other");
+		await settle();
+		expect(inSight.mock.contexts).toEqual([root.querySelector('[data-transfer-id="other"]')]);
+		inSight.mockRestore();
 	});
 
 	it("fold with the uploads on Not now, and are discarded with them", async () => {

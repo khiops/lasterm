@@ -10,17 +10,20 @@ import {
 	type DownloadFolder,
 	type DownloadsEngine,
 	downloadsEngine,
+	shellRefusal,
 } from "../utils/desktop-downloads.js";
 import {
 	buildPlan,
-	countWritten,
+	countItems,
 	type DownloadPlan,
 	type ExistingAnswer,
 	hasLongPath,
-	isTooMany,
+	isLarge,
 	type Reading,
 	readingFailure,
+	readingTotal,
 	type TakenName,
+	writtenItems,
 } from "../utils/download-plan.js";
 import { type FileEntryView, joinPath, type PathStyle } from "../utils/files-panel.js";
 import { readHostTree } from "../utils/host-files.js";
@@ -61,6 +64,8 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 	const count = shallowRef<Count | null>(null);
 	/** The destination could not be offered or counted, or the start was refused. */
 	const problem = ref<"folder" | "start" | null>(null);
+	/** Why the start was refused, in the shell's words. */
+	const problemReason = ref<string | null>(null);
 	const names = ref<"rename" | "skip">("rename");
 	const existing = ref<ExistingAnswer | null>(null);
 
@@ -80,14 +85,15 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		});
 	});
 	const taken = computed(() => count.value?.taken ?? []);
-	const written = computed(() =>
-		countWritten(plan.value?.items ?? [], taken.value, existing.value),
-	);
+	const items = computed(() => writtenItems(plan.value?.items ?? [], taken.value, existing.value));
+	/** What the download will hold, as far as the answers given say. */
+	const written = computed(() => countItems(items.value));
+	const large = computed(() => plan.value?.tooMany === false && isLarge(written.value));
 	const longPaths = computed(
 		() =>
 			request.value?.windows === true &&
 			folder.value !== null &&
-			hasLongPath(plan.value?.items ?? [], folder.value.path),
+			hasLongPath(items.value, folder.value.path),
 	);
 
 	/** What the button still waits for, or why it has nothing to do; null when it can be pressed. */
@@ -118,6 +124,7 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		folder.value = null;
 		count.value = null;
 		problem.value = null;
+		problemReason.value = null;
 		names.value = "rename";
 		existing.value = null;
 		phase.value = "reading";
@@ -133,6 +140,8 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		phase.value = "reading";
 		failure.value = null;
 		const got: Reading[] = asked.entries.map((entry) => ({ entry }));
+		const total = readingTotal();
+		for (const reading of got) if (reading.entry.kind !== "directory") total.add(reading);
 		const waiting = asked.entries.flatMap((entry, at) => (entry.kind === "directory" ? [at] : []));
 		const lost: { readonly message: string }[] = [];
 		let done = false;
@@ -144,10 +153,12 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 				const path = joinPath(asked.dir, entry.name, asked.style);
 				const tree = await readHostTree(asked.hostId, path, mine.signal);
 				if (left() || done) return;
-				got[at] = { entry, tree };
+				const read = { entry, tree };
+				got[at] = read;
+				total.add(read);
 				if (!tree.ok && readingFailure(tree.code) === "stopped") lost.push(tree);
 				// Nothing more to learn, no download can be offered: what is still being read is left.
-				if (lost.length > 0 || isTooMany(got)) {
+				if (lost.length > 0 || total.isTooMany()) {
 					done = true;
 					mine.abort();
 				}
@@ -233,6 +244,7 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		}
 		phase.value = "starting";
 		problem.value = null;
+		problemReason.value = null;
 		try {
 			await engine.start({
 				folderId: into.id,
@@ -244,10 +256,15 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 				items,
 				existing: existing.value,
 			});
-		} catch {
-			if (request.value === asked) {
-				phase.value = "ready";
+		} catch (error) {
+			if (request.value !== asked) return false;
+			phase.value = "ready";
+			const { code, text } = shellRefusal(error);
+			// The shell keeps the last counts only: this one is made again, and its question with it.
+			if (code === "UNKNOWN_COUNT") void recount();
+			else {
 				problem.value = "start";
+				problemReason.value = code === "NOT_RECORDED" ? text : null;
 			}
 			return false;
 		}
@@ -264,9 +281,11 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		taken,
 		counted: computed(() => count.value !== null),
 		written,
+		large,
 		longPaths,
 		blocked,
 		problem,
+		problemReason,
 		names,
 		existing,
 		open,

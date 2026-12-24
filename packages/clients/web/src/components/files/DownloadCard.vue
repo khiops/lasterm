@@ -29,11 +29,11 @@
 				<button type="button" class="files-btn" :disabled="starting" @click="store.changeFolder()">{{ t(copy.change) }}</button>
 			</p>
 			<p v-if="store.problem !== null" class="files-card__text files-card__text--warn" role="alert">
-				{{ t(store.problem === "folder" ? copy.folderProblem : copy.startProblem) }}
+				{{ t(store.problem === "folder" ? copy.folderProblem : copy.startProblem) }} {{ store.problemReason }}
 			</p>
 			<p class="files-card__text">{{ summary }}</p>
-			<p v-if="plan.large" class="files-card__text files-card__text--warn">
-				{{ t(copy.large, { files: files(plan.counts.files), size: size(plan.counts.bytes) }) }}
+			<p v-if="store.large" class="files-card__text files-card__text--warn">
+				{{ t(copy.large, { files: files(store.written.files), size: size(store.written.bytes) }) }}
 			</p>
 			<p v-if="request.cutShort" class="files-card__text files-card__text--warn">{{ t(copy.cutShort) }}</p>
 			<p v-if="store.longPaths" class="files-card__text">{{ t(copy.longPaths) }}</p>
@@ -110,11 +110,13 @@
 <script setup lang="ts">
 import { TRANSFER_MAX_FILES } from "@lasterm/shared";
 import { computed, nextTick, ref, useId, watch } from "vue";
+import { useKeptFocus } from "../../composables/useKeptFocus.js";
 import { appMessages } from "../../i18n/app-messages.js";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { downloadCardMessages as copy } from "../../i18n/download-card-messages.js";
 import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { transferCodeText } from "../../i18n/transfer-error-messages.js";
 import { transferListMessages } from "../../i18n/transfer-list-messages.js";
 import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
@@ -171,8 +173,7 @@ const what = computed(() => {
 		: counted(wanted.length, uploadPreflightMessages.itemOne, uploadPreflightMessages.itemOther);
 });
 const summary = computed(() => {
-	const counts = plan.value?.counts;
-	if (counts === undefined) return "";
+	const counts = store.written;
 	const held = [
 		files(counts.files),
 		...(counts.folders > 0 ? [folders(counts.folders)] : []),
@@ -197,7 +198,10 @@ const otherKind = computed(() =>
 const left = computed(() => {
 	const found = plan.value;
 	if (found === null) return [];
-	const unreadable = found.unreadable.map((entry) => entry.path);
+	const unreadable = found.unreadable.map(({ path, code }) => {
+		const why = transferCodeText(language.locale, code);
+		return why === null ? path : `${path} — ${why}`;
+	});
 	return [
 		{
 			text: `${counted(found.links.length, copy.linksOne, copy.linksMany)}. ${t(copy.linksWhy)}`,
@@ -218,16 +222,11 @@ const card = ref<HTMLElement | null>(null);
 
 // The card takes the keyboard when it opens. Later it only takes back a focus that a control of
 // its own lost by going: the person may be typing elsewhere while large folders are read.
+useKeptFocus(card);
 watch(
-	() => [request.value, store.phase] as const,
-	([asked], before) => {
-		if (asked === null) return;
-		const opened = asked !== before?.[0];
-		void nextTick(() => {
-			if (opened || document.activeElement === null || document.activeElement === document.body) {
-				card.value?.focus();
-			}
-		});
+	request,
+	(asked) => {
+		if (asked !== null) void nextTick(() => card.value?.focus());
 	},
 	{ immediate: true },
 );

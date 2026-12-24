@@ -58,6 +58,8 @@ export interface UploadItemView {
 	readonly existing?: TransferExisting | null | undefined;
 	/** A folder where a file goes, or the reverse: only Keep both or Skip. */
 	readonly typeClash?: boolean | undefined;
+	/** The number a download's question has: an answer is for that one, not for a later one (#840). */
+	readonly question?: number | undefined;
 	/** The last modification of the file sent, for the conflict card and for a resume. */
 	readonly mtime?: number | undefined;
 }
@@ -286,8 +288,14 @@ export interface TreeNode {
 	readonly counts: UploadCounts;
 }
 
-/** Items as a tree, from its roots; conflicts and failures first at each level. */
-export function buildTree(items: readonly UploadItemView[]): TreeNode[] {
+/**
+ * Items as a tree, from its roots; conflicts and failures first at each level. A folder of a
+ * download can itself fail or wait for an answer: it counts beside the files it holds.
+ */
+export function buildTree(
+	items: readonly UploadItemView[],
+	direction: "upload" | "download" = "upload",
+): TreeNode[] {
 	const byPath = new Map<string, { item: UploadItemView; children: string[] }>();
 	const roots: string[] = [];
 	for (const item of items) byPath.set(item.relPath, { item, children: [] });
@@ -300,12 +308,16 @@ export function buildTree(items: readonly UploadItemView[]): TreeNode[] {
 	const build = (path: string): TreeNode => {
 		const entry = byPath.get(path) as { item: UploadItemView; children: string[] };
 		const children = orderNodes(entry.children.map(build));
-		const own = entry.item.kind === "file" ? countItems([entry.item]) : null;
+		const { kind, state } = entry.item;
+		const own = kind === "file" ? countItems([entry.item]) : null;
+		const asks = direction === "download" && (state === "failed" || state === "conflict");
+		const counts = children.map((child) => child.counts);
+		if (own === null && asks) counts.push({ files: 0, bytes: 0, acked: 0, states: { [state]: 1 } });
 		return {
 			item: entry.item,
 			name: path.slice(path.lastIndexOf("/") + 1),
 			children,
-			counts: own ?? mergeCounts(children.map((child) => child.counts)),
+			counts: own ?? mergeCounts(counts),
 		};
 	};
 	return orderNodes(roots.map(build));
@@ -369,7 +381,9 @@ export function folderText(counts: UploadCounts, display = english): string {
 
 /** A folder whose every file is placed: one line, collapsed. */
 export function isFullyPlaced(counts: UploadCounts): boolean {
-	return counts.files > 0 && count(counts.states, "placed") === counts.files;
+	return (
+		counts.files > 0 && count(counts.states, "placed") === counts.files && !needsAttention(counts)
+	);
 }
 
 /** How many files under a node a Retry would send again. */
@@ -650,7 +664,8 @@ export function transfersCount(
 /**
  * A pane's chip: that pane's terminal's transfers only, "↑ 2 · 64 %" and "↓ 1 · 40 %" while they
  * move, "↓ paused · 40 %", "⚠ 1 failed" or "⚠ 1 to decide" when one waits on the user; null when
- * there is none to show. Its label says it whole, and that a click shows it in Transfers.
+ * there is none to show. A direction that waits on the user says only that, and leaves the other
+ * one shown. Its label says it whole, and that a click shows it in Transfers.
  */
 export function chipFor(
 	rows: readonly TransferRow[],
@@ -658,17 +673,16 @@ export function chipFor(
 	display = english,
 ): { text: string; warn: boolean; label: string } | null {
 	const here = rows.filter((row) => row.channelId === channelId);
+	const downloads = here.filter((row) => isDownload(row) && !standing(row).interrupted);
+	/** The files of all its downloads, as their rows count them: "Retry 2 failed". */
+	const files = (state: TransferItemState) =>
+		downloads.reduce((sum, row) => sum + count(row.totals.states, state), 0);
 	const up = sumOf(here.filter((row) => !isDownload(row)));
-	const down = sumOf(here.filter(isDownload));
+	const down = { ...sumOf(downloads), failed: files("failed"), deciding: files("conflict") };
 	const sides = [
 		{ sum: up, labels: transferChipMessages, texts: transferChipMessages },
 		{ sum: down, labels: downloadListMessages.chipLabel, texts: downloadListMessages.chip },
 	];
-	const labels = (state: "failed" | "deciding") =>
-		sides
-			.filter(({ sum }) => sum[state] > 0)
-			.map(({ sum, labels }) => say(labels[state], sum[state]))
-			.join(" · ");
 	const say = (
 		key: { readonly one: LocalizedMessage; readonly other: LocalizedMessage },
 		n: number,
@@ -678,43 +692,46 @@ export function chipFor(
 			count: formatCount(display.formatLocale, n),
 			percent,
 		});
-	for (const [state, text] of [
-		["failed", transferMessages.failed],
-		["deciding", transferMessages.conflict],
-	] as const) {
-		const n = up[state] + down[state];
-		if (n > 0) return { text: `⚠ ${counted(text, n, display)}`, warn: true, label: labels(state) };
+	const texts: string[] = [];
+	const labels: string[] = [];
+	const warns = ({ failed, deciding }: { failed: number; deciding: number }) =>
+		failed > 0 ? "failed" : deciding > 0 ? "deciding" : null;
+	for (const state of ["failed", "deciding"] as const) {
+		const n = sides.reduce((all, { sum }) => all + (warns(sum) === state ? sum[state] : 0), 0);
+		const text = state === "failed" ? transferMessages.failed : transferMessages.conflict;
+		if (n > 0) texts.push(`⚠ ${counted(text, n, display)}`);
+		for (const side of sides)
+			if (side.sum[state] > 0) labels.push(say(side.labels[state], side.sum[state]));
 	}
-	const parts = sides.flatMap(({ sum, labels, texts }) => {
-		if (sum.running === 0) return [];
-		const percent = percentOf(sum);
-		return [
-			{
-				text: message(display.locale, texts.progress, {
-					count: formatCount(display.formatLocale, sum.running),
+	for (const side of sides) {
+		if (side.sum.running === 0) continue;
+		const percent = percentOf(side.sum);
+		if (warns(side.sum) === null)
+			texts.push(
+				message(display.locale, side.texts.progress, {
+					count: formatCount(display.formatLocale, side.sum.running),
 					percent,
 				}),
-				label: say(labels.running, sum.running, percent),
-			},
-		];
-	});
-	if (down.running === 0 && down.paused > 0) {
-		const paused = here.filter((row) => standing(row).paused);
+			);
+		labels.push(say(side.labels.running, side.sum.running, percent));
+	}
+	if (down.paused > 0) {
+		const paused = downloads.filter((row) => standing(row).paused);
 		const percent = percentOf({
 			bytes: paused.reduce((sum, row) => sum + row.totals.bytes, 0),
 			acked: paused.reduce((sum, row) => sum + row.totals.acked, 0),
 		});
-		parts.push({
-			text: message(display.locale, downloadListMessages.chip.paused, { percent }),
-			label: say(downloadListMessages.chipLabel.paused, down.paused, percent),
-		});
+		if (down.running === 0 && warns(down) === null)
+			texts.push(message(display.locale, downloadListMessages.chip.paused, { percent }));
+		labels.push(say(downloadListMessages.chipLabel.paused, down.paused, percent));
 	}
-	if (parts.length === 0) return null;
-	return {
-		text: parts.map((part) => part.text).join("  "),
-		warn: false,
-		label: parts.map((part) => part.label).join(" · "),
-	};
+	return texts.length === 0
+		? null
+		: {
+				text: texts.join("  "),
+				warn: warns(up) !== null || warns(down) !== null,
+				label: labels.join(" · "),
+			};
 }
 
 // ─── What the desktop shell is told ──────────────────────────────────────────

@@ -3,6 +3,7 @@
 	<span
 		ref="wrapper"
 		class="button-hint"
+		:data-own-escape="shown ? '' : undefined"
 		@pointerenter="onPointerEnter"
 		@pointerleave="hovered = false"
 		@focusin="onFocusIn"

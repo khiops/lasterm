@@ -1006,7 +1006,7 @@ function onListKeydown(event: KeyboardEvent): void {
 	const control = event.ctrlKey || event.metaKey;
 	if (control && !event.shiftKey && event.key.toLowerCase() === "a") {
 		event.preventDefault();
-		selection.all();
+		selection.all(current.value);
 		return;
 	}
 	if (event.key === " ") {

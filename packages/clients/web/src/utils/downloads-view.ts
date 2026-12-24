@@ -80,6 +80,7 @@ function itemView(item: ListedItem, relPath: string): UploadItemView {
 		reason: item.reason ?? undefined,
 		code: item.code ?? undefined,
 		...(question !== null && {
+			question: question.number,
 			typeClash: !question.canReplace,
 			existing:
 				question.size === null

@@ -128,7 +128,7 @@
 						</button>
 					</div>
 				</li>
-				<li v-for="row in rows" :key="row.id" class="interrupted__row" data-interrupted-row data-interrupted-download :data-transfer-channel="row.channelId">
+				<li v-for="row in rows" :key="row.id" class="interrupted__row" data-interrupted-row data-interrupted-download :data-transfer-id="row.id" :data-transfer-channel="row.channelId">
 					<div class="interrupted__line">
 						<FilesIcon name="download" />
 						<span class="interrupted__name" :title="row.label">{{ row.label }}</span>

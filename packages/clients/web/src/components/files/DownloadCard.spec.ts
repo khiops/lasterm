@@ -222,6 +222,37 @@ describe("waits for an answer about existing files", () => {
 		expect(reason()).toBe(ASK_FIRST);
 	});
 
+	it("starts with the count of the names shown, whatever comes late of the earlier ones", async () => {
+		shell.taken = null;
+		await open([file("a:b"), file("c.txt")]);
+		await choose("Skip them");
+		shell.counts[1]?.answer([]);
+		await settle();
+		shell.counts[0]?.answer([]);
+		await settle();
+		startButton().click();
+		await settle();
+		expect(shell.started[0]).toMatchObject({ countId: "count-2", existing: null });
+	});
+
+	it("says what is left once names are skipped, warnings included", async () => {
+		shell.taken = [{ index: 1, by: "other-kind" }];
+		trees["/srv/app/big"] = [
+			{ relPath: "n".repeat(240), kind: "file", size: 10_737_418_241 },
+			{ relPath: ".env", kind: "file", size: 5 },
+		];
+		await open([file("a.txt", 1024), folder("big")]);
+		expect(text()).toContain("3 files, 1 folder, 10 GB, including 1 hidden");
+		expect(text()).toContain("This is a large download: 3 files, 10 GB.");
+		expect(text()).toContain("Some paths are longer than 259 characters");
+		await choose("Skip");
+		expect(text()).toContain("1 file, 1 KB");
+		expect(text()).not.toContain("hidden");
+		expect(text()).not.toContain("This is a large download");
+		expect(text()).not.toContain("Some paths are longer than 259 characters");
+		expect(startButton().textContent?.trim()).toBe("Download 1 file");
+	});
+
 	it("a name taken by a folder raises the question, and Replace says it will be asked", async () => {
 		shell.taken = [{ index: 1, by: "other-kind" }];
 		await open([file("a.txt"), file("b.txt")]);
@@ -234,6 +265,10 @@ describe("waits for an answer about existing files", () => {
 		expect(text()).not.toContain(later);
 		await choose("Replace");
 		expect(text()).toContain(later);
+		await choose("Skip");
+		expect(text()).not.toContain(later);
+		await choose("Ask for each");
+		expect(text()).toContain(later);
 	});
 
 	it("a start the shell refuses keeps the card, and says so", async () => {
@@ -244,7 +279,37 @@ describe("waits for an answer about existing files", () => {
 		startButton().click();
 		await settle();
 		expect(text()).toContain("The download could not start. Try again.");
+		expect(text()).not.toContain("no room");
 		expect(startButton().disabled).toBe(false);
+	});
+
+	it("a start that cannot be recorded says why", async () => {
+		shell.start = async () => {
+			throw "NOT_RECORDED: The disk is full";
+		};
+		await open([file("a.txt"), file("b.txt")]);
+		startButton().click();
+		await settle();
+		expect(text()).toContain("The download could not start. Try again. The disk is full");
+	});
+
+	it("a count the shell no longer has is made again, and its question asked again", async () => {
+		const start = shell.start;
+		shell.taken = TAKEN;
+		shell.start = async () => {
+			throw "UNKNOWN_COUNT: what is there was not counted for this folder";
+		};
+		await open([file("a.txt"), file("b.txt")]);
+		await choose("Replace");
+		startButton().click();
+		await settle();
+		expect(text()).not.toContain("could not start");
+		expect(reason()).toBe(ASK_FIRST);
+		shell.start = start;
+		await choose("Keep both");
+		startButton().click();
+		await settle();
+		expect(shell.started[0]).toMatchObject({ countId: "count-2", existing: "keep-both" });
 	});
 });
 
@@ -328,9 +393,29 @@ describe("says what will be missing", () => {
 		expect(text()).toContain("2 links will be left out. Links are not followed.");
 		expect(text()).toContain("2 items could not be read and will be left out");
 		expect(text()).toContain("1 item that is neither a file nor a folder will be left out");
-		expect(listed()).toEqual(["www/current", "latest", "www/secret", "private", "www/run.sock"]);
+		expect(listed()).toEqual([
+			"www/current",
+			"latest",
+			"www/secret — Permission denied",
+			"private — Permission denied",
+			"www/run.sock",
+		]);
 		expect(startButton().disabled).toBe(false);
 		expect(startButton().textContent?.trim()).toBe("Download 1 file");
+	});
+
+	it("leaves out a folder whose path the host cannot take, and offers the rest", async () => {
+		trees["/srv/app/deep"] = "VALIDATION_ERROR";
+		await open([folder("deep"), file("a.txt")]);
+		expect(listed()).toEqual(["deep"]);
+		expect(startButton().textContent?.trim()).toBe("Download 1 file");
+	});
+
+	it("says that a listing cut short leaves the rest out, and how to take everything", async () => {
+		await open([file("a.txt"), file("b.txt")], { cutShort: true });
+		expect(text()).toContain(
+			"The panel shows only part of this folder: the rest is not included. To take everything, select the folder itself.",
+		);
 	});
 
 	it("shows every name of a long list on request", async () => {
@@ -354,6 +439,18 @@ describe("says what will be missing", () => {
 		await open([file("n".repeat(length)), file("b")]);
 		const warning = "Some paths are longer than 259 characters";
 		expect(text().includes(warning)).toBe(long);
+	});
+
+	it("counts the name Keep both gives in the length of a path, of a folder too", async () => {
+		const warning = "Some paths are longer than 259 characters";
+		shell.taken = [{ index: 0, by: "other-kind" }];
+		trees["/srv/app/d"] = [{ relPath: "n".repeat(233), kind: "file", size: 1 }];
+		// 21 characters, a separator, "d", a separator and the name: 257, and 261 in "d (2)".
+		await open([folder("d")]);
+		expect(text()).not.toContain(warning);
+		await choose("Keep both");
+		expect(text()).toContain(warning);
+		expect(startButton().textContent?.trim()).toBe("Download 1 file");
 	});
 
 	it.each([
@@ -409,7 +506,12 @@ describe("says what will be missing", () => {
 	it("an empty folder alone can be downloaded", async () => {
 		await open([folder("empty")]);
 		expect(startButton().textContent?.trim()).toBe("Download 1 folder");
-		expect(startButton().disabled).toBe(false);
+		startButton().click();
+		await settle();
+		expect(shell.started[0]?.items).toEqual([
+			{ source: "/srv/app/empty", path: "empty", kind: "folder", size: null },
+		]);
+		expect(card()).toBeNull();
 	});
 
 	it("one unreadable folder alone cannot", async () => {
@@ -434,8 +536,12 @@ describe("says what will be missing", () => {
 		expect(text()).toContain("The folders could not all be read.");
 		expect(startButton()).toBeNull();
 		trees["/srv/app/two"] = [];
+		button("Read again")?.focus();
 		button("Read again")?.click();
 		await settle();
+		// The button is gone: the keyboard stays in the card, on no other button.
+		expect(card()?.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement?.tagName).toBe("DIV");
 		expect(startButton().textContent?.trim()).toBe("Download 1 file");
 	});
 
@@ -452,6 +558,37 @@ describe("says what will be missing", () => {
 		await open([folder("one"), folder("two")]);
 		expect(left[0]?.aborted).toBe(true);
 		expect(button("Read again")).toBeDefined();
+	});
+
+	it("takes the keyboard when it opens, and says that it reads", async () => {
+		mocks.readHostTree.mockImplementation(() => new Promise(() => {}));
+		await open([folder("slow")]);
+		expect(document.activeElement).toBe(card());
+		expect(root.querySelector('[role="status"]')?.textContent).toBe("Reading the folders…");
+	});
+
+	it("takes nothing of what was asked for a card left since", async () => {
+		const reads: ((entries: TreeEntry[]) => void)[] = [];
+		mocks.readHostTree.mockImplementation(
+			() =>
+				new Promise((resolve) =>
+					reads.push((entries) => resolve({ ok: true, value: { entries } })),
+				),
+		);
+		const offers: ((folder: DownloadFolder) => void)[] = [];
+		shell.offerFolder = () => new Promise((resolve) => offers.push(resolve));
+		const store = await open([folder("first")]);
+		store.close();
+		await open([folder("second")]);
+		reads[0]?.([{ relPath: "old.txt", kind: "file", size: 1 }]);
+		offers[0]?.(OTHER);
+		await settle();
+		expect(text()).toContain("Reading the folders…");
+		reads[1]?.([]);
+		offers[1]?.(DOWNLOADS);
+		await settle();
+		expect(text()).toContain(DOWNLOADS.path);
+		expect(shell.counts.map(({ folder, paths }) => [folder, paths])).toEqual([["D1", ["second"]]]);
 	});
 
 	it.each(["Cancel", "Esc"])("%s starts nothing, while the folders are read too", async (how) => {

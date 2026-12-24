@@ -746,15 +746,16 @@ export const useTransfersStore = defineStore("transfers", () => {
 	}
 
 	/** The panel open on the terminal an upload came from, its Transfers part expanded. */
-	const expandRequest = ref<{ channelId: string; at: number } | null>(null);
+	const expandRequest = ref<{ channelId: string; rowId: string | null; at: number } | null>(null);
 
-	function showTransfers(channelId: string | null): void {
+	/** One row of it with `rowId`, or the first. */
+	function showTransfers(channelId: string | null, rowId: string | null = null): void {
 		const panel = useFilesPanelStore();
 		const inTabs = channelId !== null && panel.channelsInTabs.has(channelId);
 		panel.openFor(inTabs ? channelId : null);
 		panel.setTransfersCollapsed(false);
 		if (channelId !== null)
-			expandRequest.value = { channelId, at: (expandRequest.value?.at ?? 0) + 1 };
+			expandRequest.value = { channelId, rowId, at: (expandRequest.value?.at ?? 0) + 1 };
 	}
 
 	let registeredOn: IWsClient | null = null;

@@ -84,6 +84,8 @@
 				</button>
 			</ButtonHint>
 		</div>
+		<!-- Said once each: progress is not. -->
+		<p class="visually-hidden" role="status" data-download-said>{{ said }}</p>
 		<TransferConflicts
 			v-if="row.download.counts.asking > 0"
 			:upload="asked"
@@ -102,6 +104,7 @@ import { filesBrowserMessages } from "../../i18n/files-browser-messages.js";
 import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { transferListMessages as list } from "../../i18n/transfer-list-messages.js";
+import { transferMessages } from "../../i18n/transfer-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import {
@@ -143,6 +146,15 @@ const hasActions = computed(
 const hint = computed(() =>
 	main.value === "pause" ? t(copy.pauseHint) : main.value === "pause_now" ? t(copy.pauseNowHint) : null,
 );
+/** What the person has to know, or asked for, without looking: it paused, or it waits for them. */
+const said = computed(() => {
+	const { status, counts } = props.row.download;
+	const what = [
+		...(status === "paused" ? [t(copy.paused)] : []),
+		...(counts.asking > 0 ? [t(transferMessages.conflict, { count: number(counts.asking) })] : []),
+	];
+	return what.length > 0 ? `${props.row.label}: ${what.join(", ")}` : "";
+});
 /** What its questions show: the names that are taken. */
 const asked = computed(() => ({
 	id: props.row.id,
@@ -172,3 +184,17 @@ function onMain(event: MouseEvent): void {
 	}
 }
 </script>
+
+<style scoped>
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	border: 0;
+}
+</style>

@@ -38,8 +38,10 @@ export function useNameSelection(names: Readonly<Ref<readonly string[]>>) {
 		tookAll.value = false;
 	}
 
-	function all(): void {
+	/** Every row; a range then runs from `from`, the current one. */
+	function all(from: number): void {
 		selected.value = new Set(names.value);
+		anchor = names.value[from] ?? null;
 		tookAll.value = true;
 	}
 

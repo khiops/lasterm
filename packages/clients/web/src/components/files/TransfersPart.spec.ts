@@ -378,7 +378,8 @@ describe("downloads", () => {
 			await upload("01ARZ3NDEKTSV4RRFFQ69G5FT3", AD, ON_AD, "placed");
 			await say(
 				onAd(["saved"], { status: "ended" }),
-				onAd(["failed"], { id: "kept", status: "ended", holdsPartial: true }),
+				onAd(["cancelled"], { id: "kept", status: "ended", holdsPartial: true }),
+				onAd(["failed"], { id: "failed", status: "ended" }),
 			);
 			expect(root.querySelectorAll("[data-upload-row]")).toHaveLength(2);
 			(
@@ -408,6 +409,7 @@ describe("downloads", () => {
 				});
 			await say(alone({}));
 			expect(textOf(row().querySelector(".transfer-row__name"))).toBe("trace.log");
+			await say(alone({ written: 80 }));
 			expect(toasts.messages).toEqual([]);
 			await say(alone({ status: "ended" }));
 			expect(toasts.messages.map((toast) => toast.text)).toEqual(["Saved trace.log"]);
@@ -415,6 +417,33 @@ describe("downloads", () => {
 			toasts.messages[0]?.action?.run();
 			await press("[data-download-reveal]");
 			expect(shell.revealed).toEqual(["logs", "logs"]);
+		});
+
+		it("says when the folder cannot be shown, and takes that toast's offer back with the row", async () => {
+			const toasts = useToastStore();
+			await say(onAd([{ name: "a.log", state: "saved" }], { status: "ended" }));
+			expect(toasts.messages.map((toast) => toast.text)).toEqual(["Saved a.log"]);
+			shell.say([], { removed: ["logs"] });
+			await settle();
+			expect(toasts.messages).toEqual([]);
+			await say(onAd(["saved"], { status: "ended" }));
+			toasts.dismiss(toasts.messages[0]?.id ?? 0);
+			shell.reveal = async () => {
+				throw "the folder is gone";
+			};
+			await press("[data-download-reveal]");
+			expect(toasts.messages.map((toast) => toast.text)).toEqual(["the folder is gone"]);
+		});
+
+		it("says bytes and rate while it moves", async () => {
+			const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+			await say(onAd(["under_way"], { written: 1024, total: 10_240 }));
+			now.mockReturnValue(12_000);
+			await say(onAd(["under_way"], { written: 5120, total: 10_240 }));
+			now.mockRestore();
+			expect(textOf(row().querySelector(".transfer-row__line span"))).toBe(
+				"5 KB of 10 KB · 2 KB/s",
+			);
 		});
 
 		it("offers the folder for an empty folder saved alone, and not when nothing was", async () => {
@@ -449,12 +478,107 @@ describe("downloads", () => {
 				"a.log40 %Cancel",
 			]);
 			expect(nodes[1]?.querySelector(".node__name")?.getAttribute("title")).toBe("logs (2)/a.log");
+			const named = (button: Element | null | undefined) =>
+				(button?.getAttribute("aria-labelledby") ?? "")
+					.split(" ")
+					.map((id) => textOf(document.getElementById(id)));
+			expect(named(nodes[0]?.querySelector("button"))).toEqual(["Retry", "b.log"]);
+			expect(named(nodes[1]?.querySelector("button"))).toEqual(["Cancel", "a.log"]);
 			for (const node of nodes) node.querySelector("button")?.click();
 			expect(shell.orders).toEqual([
 				["logs", { order: "retry", items: [2] }],
 				["logs", { order: "cancel", items: [1] }],
 			]);
 		});
+	});
+
+	it("keeps a folder that failed itself in sight, its files all saved", async () => {
+		await say(
+			onAd(
+				[
+					{ kind: "directory", name: "logs", state: "saved" },
+					{ name: "a.log", parent: 0, state: "saved" },
+					{ kind: "directory", name: "locked", parent: 0, state: "failed", reason: "denied" },
+				],
+				{ status: "ended" },
+			),
+		);
+		(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+		await settle();
+		expect(textOf(row().querySelector(".node__state"))).toBe("1 of 1, 1 failed");
+		(row().querySelector(".node__expand") as HTMLButtonElement).click();
+		await settle();
+		expect(textOf(row().querySelector(".node__children .node__row"))).toBe(
+			"lockedfailed: deniedRetry 1 failed",
+		);
+	});
+
+	it("shows the rest of a long tree, and of a long list of questions, as it is asked for", async () => {
+		await say(
+			onAd(
+				Array.from({ length: 450 }, (_, index) => ({
+					state: "asking" as const,
+					question: { number: index, size: 1, modified: 0, canReplace: true },
+				})),
+				{ status: "asking" },
+			),
+		);
+		(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+		await settle();
+		for (const [part, item] of [
+			[".transfer-row__tree", ".node"],
+			[".transfer-conflicts", ".transfer-conflicts__file"],
+		] as const) {
+			const shown = () => row().querySelectorAll(`${part} ${item}`).length;
+			const more = () =>
+				[...row().querySelectorAll<HTMLButtonElement>(`${part} button`)].find((button) =>
+					button.textContent?.trim().endsWith("more"),
+				);
+			expect([shown(), textOf(more())]).toEqual([200, "250 more"]);
+			more()?.click();
+			await settle();
+			expect([shown(), textOf(more())]).toEqual([400, "50 more"]);
+			more()?.focus();
+			more()?.click();
+			await settle();
+			expect([shown(), more()]).toEqual([450, undefined]);
+			expect(row().querySelector(part)?.contains(document.activeElement)).toBe(true);
+		}
+	});
+
+	it("keeps the keyboard in the list when what was pressed goes, on no other button", async () => {
+		await say(onAd(["saved"], { status: "ended" }), onAd(["saved"], { id: "b", status: "ended" }));
+		const dismiss = row().querySelector(".transfer-row__dismiss") as HTMLButtonElement;
+		dismiss.focus();
+		dismiss.click();
+		shell.say([], { removed: ["logs"] });
+		await settle();
+		expect(document.activeElement?.classList.contains("transfers__terminal")).toBe(true);
+		// Someone who left for elsewhere is not brought back.
+		(row().querySelector(".transfer-row__dismiss") as HTMLButtonElement).focus();
+		(document.activeElement as HTMLElement).blur();
+		await settle();
+		shell.say([], { removed: ["b"] });
+		await settle();
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it("says once that it paused, or what waits for an answer, and not its progress", async () => {
+		const said = () => textOf(row().querySelector("[data-download-said][role=status]"));
+		await say(onAd(["under_way", "waiting"]));
+		expect(said()).toBe("");
+		await say(onAd(["saved", "waiting"], { status: "paused" }));
+		expect(said()).toBe("logs/: Paused");
+		await say(
+			onAd(
+				[
+					"under_way",
+					{ state: "asking", question: { number: 1, size: 4, modified: 0, canReplace: true } },
+				],
+				{},
+			),
+		);
+		expect(said()).toBe("logs/: 1 to decide");
 	});
 
 	it("offers Retry and Cancel on a folder of its own, one that holds no file", async () => {
@@ -500,6 +624,16 @@ describe("downloads", () => {
 			inTabs(OTHER, "logs");
 			await say(onAd(["waiting"]), onAd(["waiting"], { id: "second", terminal: OTHER }));
 			expect(names()).toEqual(["build", "logs"]);
+			const under = [...root.querySelectorAll(".transfers__terminal")].map((terminal) => [
+				textOf(terminal.querySelector(".transfers__terminal-name span")),
+				[...terminal.querySelectorAll("[data-download-row]")].map((one) =>
+					one.getAttribute("data-transfer-id"),
+				),
+			]);
+			expect(under).toEqual([
+				["build", ["logs"]],
+				["logs", ["second"]],
+			]);
 		});
 
 		it("lists one whose terminal is gone under its host, naming no terminal", async () => {
@@ -516,6 +650,18 @@ describe("downloads", () => {
 		it("lists one whose host was removed under that host's last name", async () => {
 			await say(onAd(["waiting"], { hostId: "GONE", hostName: "old-nas", terminal: "ALSO-GONE" }));
 			expect(hostLines()).toContain("old-nas · 1 running, 40 %");
+			await say(
+				onAd(["saved"], {
+					hostId: "GONE",
+					hostName: "old-nas",
+					terminal: "ALSO-GONE",
+					status: "ended",
+				}),
+			);
+			([...root.querySelectorAll(".transfers__host")].at(-1) as HTMLButtonElement).click();
+			await settle();
+			await press(".transfer-row__dismiss");
+			expect(shell.orders).toEqual([["logs", { order: "dismiss" }]]);
 		});
 	});
 
@@ -542,9 +688,13 @@ describe("downloads", () => {
 			expect((await chip())[0]).toBe("↑ 1 · 50 %  ↓ paused · 40 %");
 			await say(
 				onRpi(["failed"], { status: "ended" }),
-				onRpi(["failed", "saved"], { id: "second", status: "ended" }),
+				onRpi(["failed", "failed", "saved"], { id: "second", status: "ended" }),
 			);
-			expect(await chip()).toEqual(["⚠ 2 failed", "2 downloads failed: show in Transfers"]);
+			// Files, as the rows count them; the upload under way stays in sight.
+			expect(await chip()).toEqual([
+				"⚠ 3 failed  ↑ 1 · 50 %",
+				"3 files could not be downloaded: show in Transfers · 1 upload running, 50 %: show in Transfers",
+			]);
 		});
 	});
 

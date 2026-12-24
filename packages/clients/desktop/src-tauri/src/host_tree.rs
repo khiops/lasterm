@@ -1,7 +1,8 @@
 //! A folder of a host with everything below it, asked of the hub for the page (#840).
 //!
 //! The page's other requests end after `HUB_REQUEST_TIMEOUT`. The hub answers this one only once
-//! it has read the whole folder, however long that takes: what ends it is the answer or the page.
+//! it has read the whole folder, which can take long: what ends it is the answer, the page, or
+//! `NO_ANSWER_LIMIT`.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -10,9 +11,8 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-/// The hub sets no limit on a reading, and it is on this computer: were it to end, its connection
-/// would too.
-pub(crate) const NO_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// A reading that a person waits for ends long before; the hub itself sets no limit.
+pub(crate) const NO_ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What ends each reading, by the id the page gave it.
 static READINGS: LazyLock<Mutex<HashMap<String, Arc<Notify>>>> = LazyLock::new(Default::default);
@@ -43,6 +43,15 @@ pub(crate) async fn cancel_host_tree(read_id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// A new document waits for no reading of the last one, which could not say so as it went.
+pub(crate) fn document_started() {
+    if let Ok(mut readings) = READINGS.lock() {
+        for (_, gone) in readings.drain() {
+            gone.notify_one();
+        }
+    }
+}
+
 /// No error here names the folder: the page shows it, and a log may hold it.
 pub(crate) async fn read(
     host_id: &str,
@@ -67,7 +76,7 @@ async fn ask(
     path: &str,
     token: impl Future<Output = Result<Option<String>, String>>,
 ) -> Result<Vec<u8>, String> {
-    let (port, client) = crate::hub_download_client(NO_LIMIT)?;
+    let (port, client) = crate::hub_download_client(NO_ANSWER_LIMIT)?;
     let url = crate::host_url(port, host_id, "files/tree", path)?;
     let token = token.await?.ok_or("no hub token")?;
     let said = |error: reqwest::Error| crate::error_with_sources(&error.without_url());

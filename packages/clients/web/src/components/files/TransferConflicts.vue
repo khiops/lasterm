@@ -21,14 +21,16 @@
 				</button>
 			</div>
 			<ul v-if="shownFolder === folder.item.itemId" class="transfer-conflicts__files">
-				<li v-for="item in folder.waiting.slice(0, ROWS_SHOWN)" :key="item.itemId" class="transfer-conflicts__file">
-					<span class="transfer-conflicts__name">{{ item.relPath }}</span>
+				<li v-for="item in folder.waiting.slice(0, shownInFolder)" :key="item.itemId" class="transfer-conflicts__file">
+					<span :id="`${uid}-${item.itemId}`" class="transfer-conflicts__name">{{ item.relPath }}</span>
 					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
 					<span v-if="mayControl" class="transfer-conflicts__file-actions">
 						<button
 							v-for="action in actionsFor([item])"
+							:id="`${uid}-${item.itemId}-${action}`"
 							:key="action"
 							type="button"
+							:aria-labelledby="`${uid}-${item.itemId}-${action} ${uid}-${item.itemId}`"
 							class="files-btn"
 							@click="answer(item.itemId, action)"
 						>
@@ -36,8 +38,10 @@
 						</button>
 					</span>
 				</li>
-				<li v-if="folder.waiting.length > ROWS_SHOWN" class="transfer-conflicts__more">
-					{{ t(uploadPreflightMessages.more, { count: number(folder.waiting.length - ROWS_SHOWN) }) }}
+				<li v-if="folder.waiting.length > shownInFolder" class="transfer-conflicts__more">
+					<button type="button" class="files-link" @click="shownInFolder += ROWS_SHOWN">
+						{{ t(uploadPreflightMessages.more, { count: number(folder.waiting.length - shownInFolder) }) }}
+					</button>
 				</li>
 			</ul>
 		</div>
@@ -46,14 +50,16 @@
 				{{ files.length === 1 ? t(copy.existsOne) : t(copy.existsMany, { count: number(files.length) }) }}
 			</p>
 			<ul class="transfer-conflicts__files">
-				<li v-for="item in files.slice(0, ROWS_SHOWN)" :key="item.itemId" class="transfer-conflicts__file">
-					<span class="transfer-conflicts__name">{{ item.relPath }}</span>
+				<li v-for="item in files.slice(0, shownFiles)" :key="item.itemId" class="transfer-conflicts__file">
+					<span :id="`${uid}-${item.itemId}`" class="transfer-conflicts__name">{{ item.relPath }}</span>
 					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
 					<span v-if="mayControl" class="transfer-conflicts__file-actions">
 						<button
 							v-for="action in actionsFor([item])"
+							:id="`${uid}-${item.itemId}-${action}`"
 							:key="action"
 							type="button"
+							:aria-labelledby="`${uid}-${item.itemId}-${action} ${uid}-${item.itemId}`"
 							class="files-btn"
 							:class="{ 'files-btn--primary': action === 'skip' }"
 							@click="answer(applyToAll ? 'upload' : item.itemId, action)"
@@ -62,8 +68,10 @@
 						</button>
 					</span>
 				</li>
-				<li v-if="files.length > ROWS_SHOWN" class="transfer-conflicts__more">
-					{{ t(uploadPreflightMessages.more, { count: number(files.length - ROWS_SHOWN) }) }}
+				<li v-if="files.length > shownFiles" class="transfer-conflicts__more">
+					<button type="button" class="files-link" @click="shownFiles += ROWS_SHOWN">
+						{{ t(uploadPreflightMessages.more, { count: number(files.length - shownFiles) }) }}
+					</button>
 				</li>
 			</ul>
 		</div>
@@ -133,6 +141,7 @@ const ACTION_LABELS: Readonly<Record<TransferConflictAction, LocalizedMessage>> 
 	replace: appMessages.replace,
 };
 
+/** The names a list draws first, and as many more each time they are asked for. */
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
@@ -141,6 +150,7 @@ const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 const number = (count: number) => formatCount(language.formatLocale, count);
 const scopeName = useId();
+const uid = useId();
 const now = new Date();
 
 const folders = computed(() => folderConflicts(props.upload));
@@ -157,6 +167,8 @@ const applyToAll = ref(false);
 const always = ref(false);
 const where = ref<"host" | "global">("host");
 const shownFolder = ref<number | null>(null);
+const shownInFolder = ref(ROWS_SHOWN);
+const shownFiles = ref(ROWS_SHOWN);
 
 function actionsFor(items: readonly UploadItemView[]): TransferConflictAction[] {
 	return conflictActions(items);
@@ -164,6 +176,7 @@ function actionsFor(items: readonly UploadItemView[]): TransferConflictAction[] 
 
 function toggleShow(itemId: number): void {
 	shownFolder.value = shownFolder.value === itemId ? null : itemId;
+	shownInFolder.value = ROWS_SHOWN;
 }
 
 function answer(scope: TransferScope, action: TransferConflictAction): void {

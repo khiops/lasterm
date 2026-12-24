@@ -61,11 +61,8 @@ export interface DownloadPlan {
 	readonly others: readonly string[];
 	/** Whatever was answered about them. */
 	readonly renamed: readonly Renaming[];
-	readonly counts: PlanCounts;
 	/** More than one download takes: refused. */
 	readonly tooMany: boolean;
-	/** Large enough for a warning. */
-	readonly large: boolean;
 }
 
 export interface PlanOptions {
@@ -85,6 +82,8 @@ const FOLDER_CODES: ReadonlySet<string> = new Set([
 	"NOT_A_DIRECTORY",
 	"UNSUPPORTED_PATH",
 	"FILE_ACCESS_FAILED",
+	// The hub refuses this one path, too long for it.
+	"VALIDATION_ERROR",
 ]);
 
 /** What a refused reading of a selected folder means for the download as a whole. */
@@ -118,11 +117,16 @@ export function windowsNames(names: readonly string[]): Map<string, string> {
 		taken.add(key);
 		given.set(name, name);
 	}
+	/** The number tried next for a name: thousands may want the same one. */
+	const numbers = new Map<string, number>();
 	for (const name of names) {
 		if (given.has(name)) continue;
 		const wanted = downloadRename(name);
+		const key = windowsKey(wanted);
 		let free = wanted;
-		for (let n = 2; taken.has(windowsKey(free)); n++) free = withSuffix(wanted, ` (${n})`);
+		let n = numbers.get(key) ?? 2;
+		for (; taken.has(windowsKey(free)); n++) free = withSuffix(wanted, ` (${n})`);
+		numbers.set(key, n);
 		taken.add(windowsKey(free));
 		given.set(name, free);
 	}
@@ -137,21 +141,25 @@ interface Found {
 	readonly size: number | null;
 }
 
-/** How many files and entries were read so far, against what one download takes. */
-export function isTooMany(readings: readonly Reading[]): boolean {
+/** What was read so far, against what one download takes: each entry is counted once. */
+export function readingTotal() {
 	let files = 0;
-	let entries = readings.length;
-	for (const { entry, tree } of readings) {
-		if (entry.kind === "file") files++;
-		if (tree === undefined) continue;
-		if (!tree.ok) {
-			if (readingFailure(tree.code) === "too-many") return true;
-			continue;
-		}
-		entries += tree.value.entries.length;
-		for (const item of tree.value.entries) if (item.kind === "file") files++;
-	}
-	return files > TRANSFER_MAX_FILES || entries > DOWNLOAD_MAX_ENTRIES;
+	let entries = 0;
+	let refused = false;
+	return {
+		add({ entry, tree }: Reading): void {
+			entries++;
+			if (entry.kind === "file") files++;
+			if (tree === undefined) return;
+			if (!tree.ok) {
+				refused ||= readingFailure(tree.code) === "too-many";
+				return;
+			}
+			entries += tree.value.entries.length;
+			for (const item of tree.value.entries) if (item.kind === "file") files++;
+		},
+		isTooMany: () => refused || files > TRANSFER_MAX_FILES || entries > DOWNLOAD_MAX_ENTRIES,
+	};
 }
 
 export function buildPlan(readings: readonly Reading[], options: PlanOptions): DownloadPlan {
@@ -203,7 +211,6 @@ export function buildPlan(readings: readonly Reading[], options: PlanOptions): D
 	const renamed: Renaming[] = [];
 	/** Where each folder goes; null for one left out. */
 	const folders = new Map<string, string | null>([["", ""]]);
-	const counts = { files: 0, folders: 0, bytes: 0, hidden: 0 };
 	for (const { path, parent, name, kind, size } of found) {
 		const to = given.get(parent)?.get(name) ?? name;
 		if (to !== name) renamed.push({ path, name: to });
@@ -218,24 +225,29 @@ export function buildPlan(readings: readonly Reading[], options: PlanOptions): D
 			options.style,
 		);
 		items.push({ source, path: written, kind, size });
-		if (isHiddenName(name)) counts.hidden++;
+	}
+	const total = readingTotal();
+	for (const reading of readings) total.add(reading);
+	return { items, links, unreadable, others, renamed, tooMany: total.isTooMany() };
+}
+
+/** What the card says of the items to write. */
+export function countItems(items: readonly PlanItem[]): PlanCounts {
+	const counts = { files: 0, folders: 0, bytes: 0, hidden: 0 };
+	for (const { path, kind, size } of items) {
+		if (isHiddenName(path.slice(path.lastIndexOf("/") + 1))) counts.hidden++;
 		if (kind === "folder") counts.folders++;
 		else {
 			counts.files++;
 			counts.bytes += size ?? 0;
 		}
 	}
-	const tooMany = isTooMany(readings);
-	return {
-		items,
-		links,
-		unreadable,
-		others,
-		renamed,
-		counts,
-		tooMany,
-		large: !tooMany && (counts.files > WARN_FILES || counts.bytes > WARN_BYTES),
-	};
+	return counts;
+}
+
+/** Large enough for a warning. */
+export function isLarge(counts: PlanCounts): boolean {
+	return counts.files > WARN_FILES || counts.bytes > WARN_BYTES;
 }
 
 // ─── The destination ─────────────────────────────────────────────────────────
@@ -249,23 +261,34 @@ export interface TakenName {
 
 export type ExistingAnswer = "replace" | "keep-both" | "skip" | "ask";
 
-/** The files and folders a download writes once the answer about existing names is given. */
-export function countWritten(
+/**
+ * What a download writes once the answer about existing names is given: without what Skip leaves
+ * out, and under the name Keep both gives most often, the shell finding the free one.
+ */
+export function writtenItems(
 	items: readonly PlanItem[],
 	taken: readonly TakenName[],
 	answer: ExistingAnswer | null,
-): { files: number; folders: number } {
-	const skipped = new Set(answer === "skip" ? taken.map((name) => name.index) : []);
-	const gone = new Set<string>();
-	const written = { files: 0, folders: 0 };
-	items.forEach((item, index) => {
+): readonly PlanItem[] {
+	if (taken.length === 0 || (answer !== "skip" && answer !== "keep-both")) return items;
+	const asked = new Set(taken.map((name) => name.index));
+	/** Where each folder the answer changes goes; null for one left out. */
+	const folders = new Map<string, string | null>();
+	return items.flatMap((item, index) => {
 		const slash = item.path.lastIndexOf("/");
-		if (skipped.has(index) || (slash !== -1 && gone.has(item.path.slice(0, slash)))) {
-			if (item.kind === "folder") gone.add(item.path);
-		} else if (item.kind === "folder") written.folders++;
-		else written.files++;
+		const parent = item.path.slice(0, Math.max(0, slash));
+		const under = folders.get(parent);
+		if (under === undefined && !asked.has(index)) return [item];
+		let path: string | null = null;
+		if (under !== null && !(asked.has(index) && answer === "skip")) {
+			const name = item.path.slice(slash + 1);
+			const free = asked.has(index) ? withSuffix(name, " (2)") : name;
+			const into = under ?? parent;
+			path = into === "" ? free : `${into}/${free}`;
+		}
+		if (item.kind === "folder") folders.set(item.path, path);
+		return path === null ? [] : [{ ...item, path }];
 	});
-	return written;
 }
 
 /** Whether something is written under a full path that some Windows programs cannot open. */

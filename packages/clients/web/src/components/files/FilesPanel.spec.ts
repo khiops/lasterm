@@ -7,7 +7,7 @@
  */
 import { BUNDLED_THEMES, DEFAULT_PROFILE, type Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, reactive } from "vue";
 import "../../styles/base.css";
 
@@ -214,22 +214,35 @@ describe("the panel's two parts", () => {
 			const shell = new ShellDownloads();
 			shell.whole = {
 				rev: 1,
-				downloads: [listedDownload("logs", ["waiting"], { hostId: AD, terminal: ON_AD })],
+				downloads: [
+					listedDownload("near", ["waiting"], { hostId: RPI, terminal: ON_RPI }),
+					listedDownload("logs", ["waiting"], { hostId: AD, terminal: ON_AD }),
+				],
 			};
 			const stop = useDownloadsStore().follow(shell);
+			onTestFinished(() => {
+				stop();
+				inSight.mockRestore();
+			});
 			const transfers = useTransfersStore();
 			transfers.setFilter("terminal");
-			if (open) await mountPanel();
-			else await settle();
+			const names = () =>
+				[...transfersPart().querySelectorAll("[data-download-row]")].map((one) =>
+					one.getAttribute("data-transfer-id"),
+				);
+			if (open) {
+				await mountPanel();
+				await settle();
+				// The filter shows the neighbour alone.
+				expect(names()).toEqual(["near"]);
+			} else await settle();
 			useFilesPanelStore().setChannelsInTabs(new Set([ON_RPI]));
 			transfers.showTransfers(ON_AD);
 			if (!open) await mountPanel();
 			await settle();
-			const row = transfersPart().querySelector("[data-download-row]");
+			const row = transfersPart().querySelector('[data-transfer-id="logs"]');
 			expect(row?.textContent).toContain("logs/");
 			expect(inSight.mock.contexts).toEqual([row]);
-			stop();
-			inSight.mockRestore();
 		},
 	);
 

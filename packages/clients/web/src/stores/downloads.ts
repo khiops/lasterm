@@ -47,6 +47,8 @@ export const useDownloadsStore = defineStore("downloads", () => {
 	/** The last change shown: an older one never comes over it. */
 	let rev = -1;
 	const samples = new Map<string, { at: number; written: number }[]>();
+	/** The toasts whose button opens a download's folder, which only a listed one has. */
+	const reveals = new Map<string, number>();
 
 	const rows = shallowRef<readonly DownloadRow[]>([]);
 	const interrupted = computed(() =>
@@ -116,6 +118,8 @@ export const useDownloadsStore = defineStore("downloads", () => {
 		for (const id of update.removed) {
 			next.delete(id);
 			samples.delete(id);
+			toasts.dismiss(reveals.get(id) ?? -1);
+			reveals.delete(id);
 		}
 		rows.value = [...next.values()];
 		if (update.notices) void sayNotices();
@@ -141,11 +145,11 @@ export const useDownloadsStore = defineStore("downloads", () => {
 				10_000,
 				{
 					label: () => message(language.locale, transferErrorMessages.show),
-					run: () => transfers.showTransfers(row.channelId),
+					run: () => transfers.showTransfers(row.channelId, row.id),
 				},
 			);
 		} else if (saved > 0) {
-			toasts.show(
+			const toast = toasts.show(
 				"info",
 				() =>
 					message(language.locale, downloadErrorMessages.saved, { name: only?.name ?? row.label }),
@@ -155,6 +159,7 @@ export const useDownloadsStore = defineStore("downloads", () => {
 					run: () => void reveal(row.id),
 				},
 			);
+			reveals.set(row.id, toast);
 		}
 	}
 
@@ -179,27 +184,38 @@ export const useDownloadsStore = defineStore("downloads", () => {
 		engine = by;
 		let stopped = false;
 		let unlisten: (() => void) | null = null;
-		/** What changed while the whole state was read. */
+		/** What changed before the whole state was read: an update holds only what changed. */
 		let early: DownloadsUpdate[] | null = [];
+		let reading = false;
 		const read = async (): Promise<void> => {
-			unlisten = await by.follow((update) => {
+			reading = true;
+			try {
+				const whole = await by.state();
 				if (stopped) return;
-				if (early === null) take(update);
-				else early.push(update);
-			});
-			if (stopped) return unlisten();
-			const whole = await by.state();
-			if (stopped) return;
-			rev = whole.rev;
-			rows.value = [...whole.downloads]
-				.sort((a, b) => a.started - b.started)
-				.map((listed) => rowOf(listed, undefined));
-			const waiting = early ?? [];
-			early = null;
-			for (const update of waiting) take(update);
+				rev = whole.rev;
+				rows.value = [...whole.downloads]
+					.sort((a, b) => a.started - b.started)
+					.map((listed) => rowOf(listed, undefined));
+				const waiting = early ?? [];
+				early = null;
+				for (const update of waiting) take(update);
+			} finally {
+				reading = false;
+			}
 			await sayNotices();
 		};
-		void read().catch((error) => {
+		const begin = async (): Promise<void> => {
+			unlisten = await by.follow((update) => {
+				if (stopped) return;
+				if (early === null) return take(update);
+				early.push(update);
+				// The state could not be read: asked again, as something can be said of it now.
+				if (!reading) void read().catch(() => undefined);
+			});
+			if (stopped) return unlisten();
+			if (!reading && early !== null) await read();
+		};
+		void begin().catch((error) => {
 			if (stopped) return;
 			toasts.show(
 				"error",
@@ -250,7 +266,18 @@ export const useDownloadsStore = defineStore("downloads", () => {
 		return host === undefined || host.type === "local" || hosts.isHostConnected(hostId);
 	}
 
-	async function connect(hostId: string): Promise<void> {
+	const connecting = new Map<string, Promise<void>>();
+
+	/** Once for all who ask while it goes on: "Resume all" may ask for one host several times. */
+	function connect(hostId: string): Promise<void> {
+		const known = connecting.get(hostId);
+		if (known !== undefined) return known;
+		const asked = connectOnce(hostId).finally(() => connecting.delete(hostId));
+		connecting.set(hostId, asked);
+		return asked;
+	}
+
+	async function connectOnce(hostId: string): Promise<void> {
 		let refused: string | null = null;
 		try {
 			const answer = await hosts.connectHost(hostId);
@@ -268,15 +295,16 @@ export const useDownloadsStore = defineStore("downloads", () => {
 		if (row.download.toFetch && !hostConnected(row.hostId)) await connect(row.hostId);
 	}
 
-	/** Answer the questions shown: Replace leaves asked what cannot be replaced. */
+	/**
+	 * Answer the questions as they were shown, by their numbers: a newer one stays asked, and
+	 * Replace leaves asked what cannot be replaced.
+	 */
 	function answer(id: string, asked: readonly UploadItemView[], what: DownloadAnswer): void {
-		const row = rows.value.find((one) => one.id === id);
-		const questions = asked.flatMap(({ itemId }) => {
-			const question = row?.items[itemId]?.question;
-			return question && (what !== "replace" || question.canReplace)
-				? [{ item: itemId, question: question.number }]
-				: [];
-		});
+		const questions = asked.flatMap(({ itemId, question, typeClash }) =>
+			question !== undefined && (what !== "replace" || typeClash !== true)
+				? [{ item: itemId, question }]
+				: [],
+		);
 		if (questions.length > 0) void order(id, { order: "answer", questions, answer: what });
 	}
 
@@ -328,7 +356,7 @@ export const useDownloadsStore = defineStore("downloads", () => {
 			6_000,
 			{
 				label: () => message(language.locale, transferErrorMessages.show),
-				run: () => transfers.showTransfers(first.channelId),
+				run: () => transfers.showTransfers(first.channelId, first.id),
 			},
 		);
 	}

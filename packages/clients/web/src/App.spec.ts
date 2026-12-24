@@ -122,6 +122,7 @@ import {
 	type WindowSetup,
 } from "./App.fixture.js";
 import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
+import { useDownloadsStore } from "./stores/downloads.js";
 import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
 import { useProfilesStore } from "./stores/profiles.js";
@@ -131,6 +132,7 @@ import { useToastStore } from "./stores/toast.js";
 import { useTransfersStore } from "./stores/transfers.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
 import { CONFIRMATIONS } from "./utils/confirmations.js";
+import { listedDownload, ShellDownloads } from "./utils/desktop-downloads.fixture.js";
 import { OPEN_FOLDER_TOKEN_KEY } from "./utils/desktop-open-folder.js";
 
 const live = (id: string, hostId = HOST_A): ChannelRow => ({
@@ -325,6 +327,36 @@ describe("closing an ended terminal asks nothing", () => {
 		expect(asking()).toBe(false);
 		expect(tabs().map((tab) => tab.label)).toEqual(["T3"]);
 		await vi.waitFor(() => expect(deleted(hub)).toEqual(["T1"]));
+	});
+
+	// Wrong implementation: tell the uploads alone what left the tabs.
+	it.each(["pane", "tab"])("says that a download goes on when its %s closes", async (closed) => {
+		await mountWindow({
+			channels: [live("T1"), live("T2"), live("T3")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) },
+					{ id: "TAB2", root: term("T3", "P3") },
+				],
+			},
+		});
+		const shell = new ShellDownloads();
+		const stop = useDownloadsStore().follow(shell);
+		onTestFinished(stop);
+		await settle();
+		shell.say([listedDownload("logs", ["under_way"], { terminal: "T1" })]);
+
+		if (closed === "tab") await click("Close T1");
+		else {
+			await focusPane("P1");
+			await press("W", { ctrl: true, shift: true });
+		}
+		await settle();
+
+		expect(useToastStore().messages.map((toast) => toast.text)).toEqual([
+			"1 download continues in Transfers",
+		]);
+		expect(shell.orders).toEqual([]);
 	});
 
 	it("closes a tab over an ended terminal and keeps it listed when the setting keeps them", async () => {

@@ -204,7 +204,7 @@ async function treeByShell(hostId: string, path: string, signal: AbortSignal): P
 
 /**
  * Everything the folder `path` of a host holds, hidden entries included, for a download (#840).
- * It has no time limit: a large folder takes long, and `signal` ends the reading.
+ * A large folder takes long, which the 25 s of other requests do not bound; `signal` ends it.
  */
 export async function readHostTree(
 	hostId: string,

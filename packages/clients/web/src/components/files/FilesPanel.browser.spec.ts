@@ -638,7 +638,10 @@ describe("the pause buttons' text", () => {
 		it("hide on Esc without moving the focus, until the pointer or the focus comes back", async () => {
 			main().focus();
 			await settle();
+			// The app leaves this Esc to the text (App.vue, ownsEscape), and takes the next.
+			expect(main().closest("[data-own-escape]")).not.toBeNull();
 			await userEvent.keyboard("{Escape}");
+			expect(main().closest("[data-own-escape]")).toBeNull();
 			expect(seen()).toBeNull();
 			expect(document.activeElement).toBe(main());
 			await progress(50);

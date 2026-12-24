@@ -7411,6 +7411,7 @@ pub fn run() {
                     .state::<explorer_menu::ExplorerMenu>()
                     .document_started();
                 update_uploads(webview.app_handle(), |gate| gate.page_started());
+                host_tree::document_started();
             }
         })
         // The update commands are routed by their module's one list, through
@@ -8660,7 +8661,7 @@ mod tests {
     #[test]
     fn read_host_tree_ends_when_the_page_leaves_it() {
         // Nothing else ends it: neither a minute without a byte nor the page's 25 s.
-        assert_eq!(host_tree::NO_LIMIT, Duration::from_secs(86_400));
+        assert_eq!(host_tree::NO_ANSWER_LIMIT, Duration::from_secs(86_400));
         let _guard = hub_connection_test_guard();
         let hub = install_silent_hub();
         let read = |id: &'static str| async move {
@@ -8678,6 +8679,12 @@ mod tests {
             assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
             // The end can be taken before the reading that it is for.
             let ended = tokio::time::timeout(Duration::from_secs(5), read("R3")).await;
+            assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
+            // A page that is loaded again says nothing of what the last one read.
+            let mut reading = std::pin::pin!(read("R4"));
+            assert!(tokio::time::timeout(soon, &mut reading).await.is_err());
+            host_tree::document_started();
+            let ended = tokio::time::timeout(Duration::from_secs(5), reading).await;
             assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
         });
         drop(hub);

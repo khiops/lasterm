@@ -1155,6 +1155,17 @@ describe("Download… (#840)", () => {
 		await nextTick();
 		expect(downloadButton().disabled).toBe(false);
 	});
+
+	it("downloads a selection: in a browser, several files do not either", async () => {
+		showEntries([file("a.md"), file("b.md")]);
+		mountBrowser();
+		await settle();
+		rowEl("a.md").click();
+		key(rowEl("a.md"), "a", { ctrlKey: true });
+		await nextTick();
+		expect(downloadButton().textContent?.trim()).toBe("Download 2 items…");
+		expect(downloadButton().disabled).toBe(true);
+	});
 });
 
 describe("the selection (#840)", () => {
@@ -1239,6 +1250,19 @@ describe("the selection (#840)", () => {
 		key(currentRow(), "a", { ctrlKey: true });
 		await nextTick();
 		expect(selected()).toEqual(FIVE);
+	});
+
+	it("selects several entries: a range after Ctrl+A runs from the current row", async () => {
+		click("b.txt");
+		await nextTick();
+		for (let step = 0; step < 2; step++) {
+			key(currentRow(), "ArrowDown", { ctrlKey: true });
+			await nextTick();
+		}
+		key(currentRow(), "a", { ctrlKey: true });
+		key(currentRow(), "ArrowDown", { shiftKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["d.txt", "e.txt"]);
 	});
 
 	it("selects several entries, kept by name through a refresh and ended by a folder change", async () => {

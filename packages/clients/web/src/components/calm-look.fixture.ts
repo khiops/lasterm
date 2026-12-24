@@ -185,6 +185,16 @@ export function themeColour(name: string, within: Element = document.body): Rgb 
 	return [r, g, b];
 }
 
+/** One of the washes or grounds of the surface `within` is on, as a background the browser computes. */
+export function washOf(name: string, within: Element): string {
+	const probe = document.createElement("i");
+	probe.style.background = `var(${name})`;
+	within.append(probe);
+	const colour = getComputedStyle(probe).backgroundColor;
+	probe.remove();
+	return colour;
+}
+
 /** The contrast of a text on what it is drawn on, with every opacity over it. */
 export function textContrast(el: Element, pseudo?: string): number {
 	const [r, g, b, alpha] = textColour(el, pseudo);
@@ -203,6 +213,16 @@ export function textsIn(el: Element): Element[] {
 			at.checkVisibility({ visibilityProperty: true }) &&
 			at.getClientRects().length > 0 &&
 			!at.classList.contains("visually-hidden"),
+	);
+}
+
+/** What is typed in each field within `el`, and what an empty one shows, read as a text is. */
+export function fieldContrasts(el: Element): Array<[what: string, contrast: number]> {
+	return [...el.querySelectorAll<HTMLInputElement>('input.app-field:not([type="color"])')].map(
+		(field) =>
+			field.value === ""
+				? [`placeholder ${field.placeholder}`, textContrast(field, "::placeholder")]
+				: [`typed ${field.value}`, textContrast(field)],
 	);
 }
 

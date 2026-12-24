@@ -86,7 +86,7 @@ it("keeps the margin in a window shorter than the dialog", async () => {
 	await expectBox([32, 32, 736, 436]);
 });
 
-it("fills a window too narrow for a margin, on either choice", async () => {
+it("fills a window too narrow for a margin, in the centre too", async () => {
 	await page.viewport(620, 500);
 	await open("centre");
 	await expectBox([0, 0, 620, 500]);

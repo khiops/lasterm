@@ -111,6 +111,20 @@ function onKeydown(event: KeyboardEvent): void {
 	cursor: pointer;
 }
 
+/* A terminal's name is the longest, and gives way first; "Global" is always whole. */
+.scope-tab[data-scope="global"] {
+	flex-shrink: 0;
+}
+
+.scope-tab[data-scope="host"] {
+	min-width: 72px;
+}
+
+.scope-tab[data-scope="channel"] {
+	flex-shrink: 1000;
+	min-width: 72px;
+}
+
 .scope-tab.surface-row--selected {
 	font-weight: 500;
 	box-shadow: inset 0 -2px 0 var(--s-mark);

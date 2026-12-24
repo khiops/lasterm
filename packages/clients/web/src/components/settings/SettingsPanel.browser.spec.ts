@@ -26,11 +26,13 @@ import { type Scope, useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
 import {
 	EVERY_THEME,
+	fieldContrasts,
 	inEachState,
 	inView,
 	textContrast,
 	textsIn,
 	themeColour,
+	washOf,
 	withoutTransitions,
 } from "../calm-look.fixture.js";
 import SettingsPanel from "./SettingsPanel.vue";
@@ -86,11 +88,14 @@ async function open({
 	scope = "global",
 	placement = "right",
 	language = "en-US",
+	channel = "",
 }: {
 	category?: string;
 	scope?: Scope;
 	placement?: "right" | "centre";
 	language?: string;
+	/** What the selected terminal is called. */
+	channel?: string;
 } = {}): Promise<void> {
 	const pinia = createPinia();
 	setActivePinia(pinia);
@@ -100,7 +105,12 @@ async function open({
 	const hosts = useHostsStore();
 	hosts.hosts = [{ id: "h1", type: "ssh", label: "build-box" }] as typeof hosts.hosts;
 	hosts.selectedHostId = "h1";
-	useChannelsStore().selectedChannelId = "c1";
+	const channels = useChannelsStore();
+	channels.selectedChannelId = "c1";
+	if (channel !== "")
+		channels.channels = [
+			{ id: "c1", hostId: "h1", displayTitle: channel },
+		] as unknown as typeof channels.channels;
 	const settings = useSettingsStore();
 	vi.spyOn(settings, "loadCascade").mockResolvedValue();
 	settings.cascade = cascade();
@@ -200,6 +210,52 @@ describe.each<[width: number, height: number, right: Box, centre: Box]>([
 	});
 });
 
+it("draws an overridden row's reset under its name, and says to the control that it is set here", async () => {
+	await page.viewport(1280, 800);
+	await open({ scope: "host" });
+	const reset = one(".reset-button");
+	const row = reset.closest(".setting-row")!;
+	const name = row.querySelector(".setting-label")!.getBoundingClientRect();
+	const control = row.querySelector("select")!;
+	expect(row.querySelector(".setting-label")?.textContent?.trim()).toBe("Cursor Style");
+	expect(reset.getBoundingClientRect().top).toBeGreaterThanOrEqual(name.bottom);
+	expect(reset.getBoundingClientRect().left).toBeLessThan(name.left + 20);
+	const described = document.getElementById(control.getAttribute("aria-describedby") ?? "");
+	expect(described?.textContent?.trim()).toBe("Set here");
+	expect(described?.closest("[aria-hidden]")).toBeNull();
+	// The control first for the keyboard: Enter on what → reaches must not undo the setting.
+	expect(control.compareDocumentPosition(reset)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+	// The size of the font, inherited, says nothing of it.
+	expect(one('.setting-row input[type="number"]').hasAttribute("aria-describedby")).toBe(false);
+});
+
+it("cuts a terminal's long name before the scopes' other tabs", async () => {
+	await page.viewport(1280, 800);
+	await open({
+		language: "fr",
+		channel: "Administrator: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+	});
+	const whole = (scope: string) => {
+		const tab = one(`.scope-tab[data-scope="${scope}"]`);
+		return tab.scrollWidth <= tab.clientWidth;
+	};
+	expect([whole("global"), whole("host"), whole("channel")]).toEqual([true, true, false]);
+	inView(one(".settings-close"), "the close button");
+});
+
+it("edits a theme of the user's from its card, in the smallest window", async () => {
+	await page.viewport(360, 640);
+	await open({ category: "appearance" });
+	useThemeStore().availableThemes = [{ ...BUNDLED_THEMES.nord!, name: "mine" }];
+	await nextTick();
+	const pencil = one(".theme-card-edit");
+	pencil.scrollIntoView({ block: "center" });
+	await userEvent.hover(one(".theme-card"));
+	inView(pencil, "the pencil");
+	await userEvent.click(pencil);
+	expect((one("#te-name") as HTMLInputElement).value).toBe("mine");
+});
+
 describe("Tab", () => {
 	it.each(["right", "centre"] as const)(
 		"goes from the pages to About, then into the page, and back: %s",
@@ -251,6 +307,9 @@ describe("Tab", () => {
 		menuItem("terminal").focus();
 		await userEvent.keyboard("{ArrowRight}");
 		expect(document.activeElement).toBe(detail());
+		// And from there Tab stays in the panel.
+		await userEvent.keyboard("{Tab}");
+		expect(document.activeElement).toBe(one(".settings-close"));
 	});
 });
 
@@ -272,6 +331,10 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 				textContrast(text),
 				`${text.className} ${text.textContent?.trim()}`,
 			).toBeGreaterThanOrEqual(text.closest(":disabled") === null ? 4.5 : 3);
+		const fields = fieldContrasts(detail());
+		if (category === "appearance") expect(fields[0]?.[0]).toBe("placeholder Search themes...");
+		if (category === "terminal") expect(fields.map(([what]) => what)).toContain("typed 1200");
+		for (const [what, contrast] of fields) expect(contrast, what).toBeGreaterThanOrEqual(4.5);
 		if (category !== "terminal") return;
 		const scopes = '.scope-tab[aria-selected="';
 		for (const control of [
@@ -287,23 +350,37 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 			});
 	});
 
-	it("reads every text of the theme editor, a refused name's too", async () => {
+	it("reads every text of the theme editor, a refused name and a refused save too", async () => {
 		await page.viewport(1280, 800);
 		await open({ category: "appearance" });
 		useThemeStore().applyTheme(EVERY_THEME[name]!);
 		await nextTick();
 		one(".theme-picker-btn").click();
 		await nextTick();
-		const field = one("#te-name") as HTMLInputElement;
-		field.value = "a/b";
-		field.dispatchEvent(new Event("input"));
-		await nextTick();
+		const type = async (name: string) => {
+			const field = one("#te-name") as HTMLInputElement;
+			field.value = name;
+			field.dispatchEvent(new Event("input"));
+			await nextTick();
+		};
+		const reads = () => {
+			for (const text of textsIn(one(".theme-editor")))
+				expect(
+					textContrast(text),
+					`${text.className} ${text.textContent?.trim()}`,
+				).toBeGreaterThanOrEqual(text.closest(":disabled") === null ? 4.5 : 3);
+			for (const [what, contrast] of fieldContrasts(one(".theme-editor")))
+				expect(contrast, what).toBeGreaterThanOrEqual(4.5);
+		};
+		await type("mine");
+		one(".theme-editor-btn--primary").click();
+		await expect
+			.poll(() => document.querySelector(".theme-editor-save-error")?.textContent)
+			.toContain("404");
+		reads();
+		await type("a/b");
 		expect(one("#te-name-error").textContent).not.toBe("");
-		for (const text of textsIn(one(".theme-editor")))
-			expect(
-				textContrast(text),
-				`${text.className} ${text.textContent?.trim()}`,
-			).toBeGreaterThanOrEqual(text.closest(":disabled") === null ? 4.5 : 3);
+		reads();
 	});
 
 	it("draws the current page's row in one wash, whatever its state", async () => {
@@ -318,18 +395,10 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 			expect(style.backgroundImage, state).toBe("none");
 			washes[state] = style.backgroundColor;
 		});
-		const wash = (variable: string) => {
-			const probe = document.createElement("i");
-			probe.style.background = `var(${variable})`;
-			row.append(probe);
-			const colour = getComputedStyle(probe).backgroundColor;
-			probe.remove();
-			return colour;
-		};
 		expect(washes).toEqual({
-			"at rest": wash("--s-selected"),
-			hovered: wash("--s-pressed"),
-			pressed: wash("--s-pressed"),
+			"at rest": washOf("--s-selected", row),
+			hovered: washOf("--s-pressed", row),
+			pressed: washOf("--s-pressed", row),
 		});
 	});
 });

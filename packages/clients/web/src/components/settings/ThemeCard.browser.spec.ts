@@ -15,7 +15,7 @@ import {
 	EVERY_THEME,
 	inEachState,
 	textContrast,
-	themeColour,
+	washOf,
 	withoutTransitions,
 } from "../calm-look.fixture.js";
 import ThemeCard from "./ThemeCard.vue";
@@ -84,15 +84,17 @@ it("shows its edit button with the keyboard on it", async () => {
 });
 
 // A theme can give colours its text is not read in, or a ground that lets the panel through.
-it.each(Object.keys(EVERY_THEME))(
-	"reads the name of %s on its card, in a panel of the other mode, in every state",
-	async (name) => {
+it.each(
+	Object.keys(EVERY_THEME).flatMap((name) => [[name, true] as const, [name, false] as const]),
+)(
+	"reads the name of %s on its card, in a panel of the other mode, in every state, in use: %s",
+	async (name, isActive) => {
 		const theme = EVERY_THEME[name]!;
 		app?.unmount();
 		root.remove();
 		mount(() =>
 			h("div", { class: "surface-card", style: "background: var(--s-ground)" }, [
-				h(ThemeCard, { theme, isActive: true, isCustom: true }),
+				h(ThemeCard, { theme, isActive, isCustom: true }),
 			]),
 		);
 		useThemeStore().applyTheme(
@@ -100,12 +102,18 @@ it.each(Object.keys(EVERY_THEME))(
 		);
 		const still = withoutTransitions();
 		try {
+			// Nothing of the panel shows through.
+			expect(getComputedStyle(one(".theme-card-face")).backgroundColor).toMatch(/^rgb\(/);
+			const washes: string[] = [];
 			await inEachState(card(), (state) => {
 				expect(textContrast(one(".theme-card-name")), state).toBeGreaterThanOrEqual(4.5);
+				washes.push(getComputedStyle(card()).backgroundColor);
 			});
+			const [hover, pressed] = ["--s-hover", "--s-pressed"].map((wash) => washOf(wash, card()));
+			expect(washes).toEqual(["rgba(0, 0, 0, 0)", isActive ? pressed : hover, pressed]);
 			// Its pencil and its tick are drawn in the same colours.
 			await userEvent.hover(card());
-			for (const icon of [".theme-card-edit", ".theme-card-check"])
+			for (const icon of [".theme-card-edit", ...(isActive ? [".theme-card-check"] : [])])
 				expect(textContrast(one(icon)), icon).toBeGreaterThanOrEqual(3);
 		} finally {
 			still.remove();
@@ -113,10 +121,14 @@ it.each(Object.keys(EVERY_THEME))(
 	},
 );
 
-it("rings the card the keyboard is on, in the card's own accent", async () => {
+it("draws the card on its own theme's ground, and rings it in its accent", async () => {
+	useThemeStore().applyTheme(BUNDLED_THEMES["lasterm-light"]!);
+	// one-half-dark's background.
+	expect(getComputedStyle(one(".theme-card-face")).backgroundColor).toBe("rgb(40, 44, 52)");
 	await userEvent.keyboard("{Tab}");
 	expect(document.activeElement).toBe(card());
 	const style = getComputedStyle(card());
 	expect(`${style.outlineWidth} ${style.outlineStyle}`).toBe("2px solid");
-	expect(style.outlineColor).toBe(`rgb(${themeColour("--s-mark", card()).join(", ")})`);
+	// Its accent.
+	expect(style.outlineColor).toBe("rgb(97, 175, 239)");
 });

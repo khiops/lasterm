@@ -4,7 +4,7 @@
 			<div class="setting-name">
 				<span v-if="isNonGlobal && isOverridden" class="override-dot" aria-hidden="true" />
 				<label :id="labelId" class="setting-label">{{ label }}</label>
-				<span v-if="isNonGlobal && isOverridden" class="visually-hidden">
+				<span v-if="isNonGlobal && isOverridden" :id="stateId" class="visually-hidden">
 					{{ message(language.locale, settingRowMessages.overridden) }}
 				</span>
 			</div>
@@ -12,18 +12,15 @@
 			<p v-if="isNonGlobal && !isOverridden && inheritedFrom" class="setting-inherited">
 				{{ inheritedText }}
 			</p>
-			<AppButton
-				v-if="isNonGlobal && isOverridden"
-				kind="quiet"
-				size="small"
-				class="reset-button"
-				@click="emit('reset')"
-			>
-				{{ resetLabel }}
-			</AppButton>
 		</div>
 		<div class="setting-actions">
 			<slot />
+		</div>
+		<!-- After the control, which the keyboard comes to first. -->
+		<div v-if="isNonGlobal && isOverridden" class="setting-reset">
+			<AppButton kind="quiet" size="small" class="reset-button" @click="emit('reset')">
+				{{ resetLabel }}
+			</AppButton>
 		</div>
 	</div>
 </template>
@@ -35,7 +32,7 @@ import { settingRowMessages } from "../../i18n/shared-settings-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import type { Scope } from "../../stores/settings.js";
 import AppButton from "../AppButton.vue";
-import { SETTING_ROW_LABEL_ID } from "./settingRowLabel.js";
+import { SETTING_ROW_LABEL_ID, SETTING_ROW_STATE_ID } from "./settingRowLabel.js";
 
 const props = defineProps<{
 	label: string;
@@ -55,6 +52,13 @@ const labelId = `setting-label-${useId()}`;
 provide(SETTING_ROW_LABEL_ID, labelId);
 
 const isNonGlobal = computed(() => props.scope !== "global");
+
+/** And described by "Set here", when it is. */
+const stateId = `setting-state-${useId()}`;
+provide(
+	SETTING_ROW_STATE_ID,
+	computed(() => (isNonGlobal.value && props.isOverridden ? stateId : undefined)),
+);
 const language = useDisplayLanguageStore();
 
 const resetLabel = computed(() =>
@@ -142,11 +146,15 @@ const inheritedText = computed(() => {
 	overflow-wrap: anywhere;
 }
 
+.setting-reset {
+	flex: 0 0 100%;
+	margin: -6px 0 -3px -8px;
+}
+
 .reset-button.app-button {
 	max-width: 100%;
 	height: auto;
 	min-height: 24px;
-	margin: 3px 0 -3px -8px;
 	line-height: 1.3;
 	text-align: left;
 	white-space: normal;

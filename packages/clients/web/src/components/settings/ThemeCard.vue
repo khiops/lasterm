@@ -133,7 +133,8 @@ const swatchColors = computed(() => [
 	background: var(--s-hover);
 }
 
-.theme-card:active {
+.theme-card:active,
+.theme-card-wrapper--active .theme-card:hover {
 	background: var(--s-pressed);
 }
 

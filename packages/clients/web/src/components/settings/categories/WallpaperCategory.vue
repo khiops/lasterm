@@ -54,9 +54,9 @@
 				>
 					<button
 						class="wallpaper-thumb"
-						:class="{ active: currentWallpaper === wp }"
+						:class="{ active: shownWallpaper === wp }"
 						type="button"
-						:aria-pressed="currentWallpaper === wp"
+						:aria-pressed="shownWallpaper === wp"
 						@click="selectWallpaper(wp)"
 						>
 						<img
@@ -334,6 +334,9 @@ const currentBackgroundMode = computed<BackgroundMode>(() => {
 const currentWallpaper = computed(() => {
 	return (settingsStore.getValue(props.scope, "terminal", "wallpaper") as string) ?? "";
 });
+
+/** The one marked in the grid: with none of its own, the scope shows the one it inherits. */
+const shownWallpaper = computed(() => settingsStore.getEffective(props.scope, "terminal", "wallpaper") ?? "");
 
 const currentBlur = computed(() => {
 	return (settingsStore.getEffective(props.scope, "terminal", "wallpaperBlur") as number) ?? 0;

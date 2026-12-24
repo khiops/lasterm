@@ -330,7 +330,12 @@ function onPanelKeydown(event: KeyboardEvent): void {
 		return;
 	}
 	if (event.key !== 'Tab') return;
-	// The panel is modal: Tab goes round inside it.
+	// The panel is modal: Tab goes round inside it, from a page without a control too.
+	if (!event.shiftKey && target === contentEl.value && firstTabbable(target) === null) {
+		event.preventDefault();
+		firstTabbable(panelEl.value)?.focus();
+		return;
+	}
 	trapTab(event, panelEl.value);
 }
 

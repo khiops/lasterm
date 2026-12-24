@@ -238,22 +238,51 @@ describe("Settings: the menu", () => {
 		expect(menuItem("tabs").getAttribute("aria-current")).toBe("page");
 	});
 
-	it("moves with ↑ and ↓ over the headings, showing each category, and goes to its ends with Home and End", async () => {
-		const { settingsStore } = mountPanel({ category: "terminal" });
+	it.each(["right", "centre"] as const)(
+		"moves with ↑ and ↓ over the headings, showing each category, and goes to its ends with Home and End: %s",
+		async (placement) => {
+			const { settingsStore } = mountPanel({ category: "terminal", hostAndChannel: true });
+			const themes = useThemeStore();
+			themes.appearance = { ...themes.appearance, settingsPlacement: placement };
+			await open();
+			await press("ArrowDown");
+			expect(settingsStore.activeCategory).toBe("profiles");
+			expect(document.activeElement).toBe(menuItem("profiles"));
+			await press("ArrowUp");
+			await press("ArrowUp");
+			expect(settingsStore.activeCategory).toBe("panes");
+			expect(document.activeElement).toBe(menuItem("panes"));
+			await press("ArrowDown");
+			expect(document.activeElement).toBe(menuItem("terminal"));
+			await press("End");
+			expect(settingsStore.activeCategory).toBe("logs");
+			expect(document.activeElement).toBe(menuItem("logs"));
+			await press("Home");
+			expect(settingsStore.activeCategory).toBe("appearance");
+			expect(document.activeElement).toBe(menuItem("appearance"));
+			// A host has no Logs page: File transfer is its last.
+			settingsStore.activeScope = "host";
+			await settle();
+			await press("End");
+			expect(document.activeElement).toBe(menuItem("transfer"));
+		},
+	);
+
+	it("lists the desktop application's seventeen pages, in their order (#1378)", async () => {
+		vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn(async () => null) });
+		mountPanel({ category: "terminal" });
 		await open();
-		await press("ArrowDown");
-		expect(settingsStore.activeCategory).toBe("profiles");
-		expect(document.activeElement).toBe(menuItem("profiles"));
-		await press("ArrowUp");
-		await press("ArrowUp");
-		expect(settingsStore.activeCategory).toBe("panes");
-		expect(document.activeElement).toBe(menuItem("panes"));
-		await press("End");
-		expect(settingsStore.activeCategory).toBe("logs");
-		expect(document.activeElement).toBe(menuItem("logs"));
-		await press("Home");
-		expect(settingsStore.activeCategory).toBe("appearance");
-		expect(document.activeElement).toBe(menuItem("appearance"));
+		await vi.waitFor(() => expect(document.querySelector(".category-nav")).not.toBeNull());
+		expect(
+			[...document.querySelectorAll('.category-nav [role="group"]')].map((group) =>
+				[...group.querySelectorAll("button")].map((page) => page.dataset.categoryId),
+			),
+		).toEqual([
+			["appearance", "wallpaper", "tabs", "panes"],
+			["terminal", "profiles", "environment", "channels", "search", "keybindings"],
+			["transfer", "agents", "elevation"],
+			["startup", "desktop", "confirmations", "logs"],
+		]);
 	});
 
 	/** The names of the groups a screen reader gives, with how many pages each holds. */
@@ -305,15 +334,21 @@ describe("Settings: Confirmations", () => {
 			"Ask before closing every tab",
 			"Ask before closing the other tabs",
 		]);
-		// The whole row turns it, as before.
-		label(switches()[1] as HTMLInputElement).click();
-		await settle();
-		expect(switches().map((input) => input.checked)).toEqual([true, false, true]);
-		expect(localStorage.getItem("lasterm:skipConfirmCloseAll")).toBe("true");
-		label(switches()[1] as HTMLInputElement).click();
-		await settle();
-		expect(switches()[1]?.checked).toBe(true);
-		expect(localStorage.getItem("lasterm:skipConfirmCloseAll")).not.toBe("true");
+		const stored = () =>
+			["ConfirmKill", "ConfirmCloseAll", "ConfirmCloseOthers"].map((key) =>
+				localStorage.getItem(`lasterm:skip${key}`),
+			);
+		for (const i of [0, 1, 2]) {
+			// The whole row turns it, as before, and it alone.
+			label(switches()[i] as HTMLInputElement).click();
+			await settle();
+			expect(switches().map((input) => input.checked)).toEqual([0, 1, 2].map((at) => at !== i));
+			expect(stored()).toEqual([0, 1, 2].map((at) => (at === i ? "true" : null)));
+			label(switches()[i] as HTMLInputElement).click();
+			await settle();
+			expect(switches()[i]?.checked).toBe(true);
+			expect(stored()).toEqual([null, null, null]);
+		}
 	});
 });
 
@@ -415,13 +450,18 @@ describe("Settings: F6", () => {
 		expect(document.activeElement).toBe(menuItem("terminal"));
 	});
 
-	it("goes from About, at the menu's foot, to the page (#1378)", async () => {
-		mountPanel({ category: "terminal" });
-		await open();
-		el(".settings-about-btn").focus();
-		await press("F6", { code: "F6" });
-		expect(document.activeElement).toBe(el(SWITCH));
-	});
+	it.each(["right", "centre"] as const)(
+		"goes from About, at the menu's foot, to the page (#1378): %s",
+		async (placement) => {
+			mountPanel({ category: "terminal" });
+			const themes = useThemeStore();
+			themes.appearance = { ...themes.appearance, settingsPlacement: placement };
+			await open();
+			el(".settings-about-btn").focus();
+			await press("F6", { code: "F6" });
+			expect(document.activeElement).toBe(el(SWITCH));
+		},
+	);
 
 	it("starts from the menu when the keyboard is elsewhere in the panel", async () => {
 		mountPanel({ category: "terminal" });

@@ -132,7 +132,7 @@ describe("wallpaper thumbnails on the desktop (#194)", () => {
 		const settings = useSettingsStore();
 		const terminal = {
 			defaults: { ...DEFAULT_PROFILE, backgroundMode: "solid" },
-			global: { backgroundMode: "image", wallpaperBlur: 12 },
+			global: { backgroundMode: "image", wallpaper: "forest.png", wallpaperBlur: 12 },
 			host: { wallpaperBlur: 3 },
 			channel: { backgroundMode: "transparent", wallpaperBlur: 7 },
 			resolved: { ...DEFAULT_PROFILE, backgroundMode: "transparent", wallpaperBlur: 7 },
@@ -146,6 +146,9 @@ describe("wallpaper thumbnails on the desktop (#194)", () => {
 		blur().closest(".setting-row")?.querySelector<HTMLButtonElement>(".reset-button")?.click();
 		await nextTick();
 		expect(blur().value).toBe("12");
+		// The picture it inherits is the one marked.
+		const marked = [...root.querySelectorAll('.wallpaper-thumb[aria-pressed="true"] img')];
+		expect(marked.map((img) => img.getAttribute("alt"))).toEqual(["forest.png"]);
 	});
 
 	it("loads each listed file once, however often the grid renders or the list reloads", async () => {

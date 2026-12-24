@@ -280,9 +280,9 @@ describe("an upload's row", () => {
 		expect(uploadsReportOf([])).toEqual({ inProgress: 0, waiting: 0, failed: 0, percent: null });
 	});
 
-	it("says the quit or the restart the desktop holds for these uploads", () => {
-		expect(quitPendingText("quit")).toBe("Lasterm will quit when these uploads end");
-		expect(quitPendingText("restart")).toBe("Lasterm will restart when these uploads end");
+	it("says the quit or the restart the desktop holds for these transfers", () => {
+		expect(quitPendingText("quit")).toBe("Lasterm will quit when these transfers end");
+		expect(quitPendingText("restart")).toBe("Lasterm will restart when these transfers end");
 		expect(quitPendingText(null)).toBeNull();
 	});
 });

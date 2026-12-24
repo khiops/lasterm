@@ -115,6 +115,59 @@ describe("AgentImportModal", () => {
 		}
 	});
 
+	it("asks again for the confirmation when a file to import changes", async () => {
+		const { agents } = mountDialog();
+		agents.targets = [
+			{
+				os: "linux",
+				arch: "arm64",
+				triple: "aarch64-unknown-linux-musl",
+				status: "missing",
+				expectedVersion: "0.27.3",
+			},
+		];
+		show.value = true;
+		await settle();
+		const dialog = document.querySelector(".agent-import-dialog") as HTMLElement;
+		const [binary, manifest] = [
+			...dialog.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+		] as [HTMLInputElement, HTMLInputElement];
+		const box = dialog.querySelector(".attestation input") as HTMLInputElement;
+		const submit = [...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1);
+		const choose = async (input: HTMLInputElement, files: File[]): Promise<void> => {
+			Object.defineProperty(input, "files", { configurable: true, value: files });
+			input.dispatchEvent(new Event("change"));
+			await settle();
+		};
+		const tick = async (): Promise<void> => {
+			box.click();
+			await settle();
+		};
+		await choose(binary, [new File(["one"], "lasterm-agent-linux-arm64")]);
+		await choose(manifest, [new File(["one"], "SHA256SUMS-0.27.3.txt")]);
+		await tick();
+		expect([box.checked, submit?.disabled]).toEqual([true, false]);
+
+		// The same name again: another file all the same.
+		await choose(binary, [new File(["two"], "lasterm-agent-linux-arm64")]);
+		expect([box.checked, submit?.disabled], "binary replaced").toEqual([false, true]);
+		await tick();
+		expect([box.checked, submit?.disabled]).toEqual([true, false]);
+
+		await choose(manifest, [new File(["two"], "SHA256SUMS-0.27.3.txt")]);
+		expect([box.checked, submit?.disabled], "manifest replaced").toEqual([false, true]);
+		await tick();
+		expect([box.checked, submit?.disabled]).toEqual([true, false]);
+
+		await choose(manifest, []);
+		expect([box.checked, submit?.disabled], "manifest removed").toEqual([false, true]);
+		await tick();
+		await choose(manifest, [new File(["three"], "SHA256SUMS-0.27.3.txt")]);
+		expect([box.checked, submit?.disabled], "manifest added").toEqual([false, true]);
+		await tick();
+		expect([box.checked, submit?.disabled]).toEqual([true, false]);
+	});
+
 	it("localizes consent and rejection without changing the selected agent, files, or diagnostic", async () => {
 		const { agents, language } = mountDialog();
 		agents.targets = [

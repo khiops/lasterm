@@ -30,7 +30,7 @@ it("has a box: the checkbox covers the track, invisible, and takes a click on it
 	app.use(createPinia());
 	app.mount(root);
 	const input = root.querySelector('input[role="switch"]') as HTMLInputElement;
-	const track = root.querySelector(".toggle-track") as HTMLElement;
+	const track = root.querySelector(".app-switch__track") as HTMLElement;
 
 	const box = input.getBoundingClientRect();
 	const shown = track.getBoundingClientRect();

@@ -144,6 +144,9 @@
 	--nt-ground-pressed: rgba(205, 214, 244, 0.18);
 	--nt-ground-line: #282938;
 	--nt-ground-mark: #89b4fa;
+	--nt-ground-edge: #818696;
+	--nt-ground-warning: #f9e2af;
+	--nt-ground-success: #a6e3a1;
 	--nt-ground-main: #cdd6f4;
 	--nt-ground-main-hover: #b4bbd7;
 	--nt-ground-main-pressed: #9ea5be;
@@ -161,6 +164,9 @@
 	--nt-card-pressed: rgba(205, 214, 244, 0.18);
 	--nt-card-line: #2e2f40;
 	--nt-card-mark: #89b4fa;
+	--nt-card-edge: #888c9e;
+	--nt-card-warning: #f9e2af;
+	--nt-card-success: #a6e3a1;
 	--nt-card-main: #cdd6f4;
 	--nt-card-main-hover: #b5bcd8;
 	--nt-card-main-pressed: #a0a6c1;
@@ -178,6 +184,9 @@
 	--nt-float-pressed: rgba(205, 214, 244, 0.18);
 	--nt-float-line: #38394b;
 	--nt-float-mark: #89b4fa;
+	--nt-float-edge: #9397a8;
+	--nt-float-warning: #f9e2af;
+	--nt-float-success: #a6e3a1;
 	--nt-float-main: #cdd6f4;
 	--nt-float-main-hover: #b6beda;
 	--nt-float-main-pressed: #a2a9c4;
@@ -191,6 +200,9 @@
 	--nt-card-active-line: #5e78a8;
 	--nt-card-live: #a6e3a1;
 	--nt-card-waiting: #f9e2af;
+
+	/* What the browser draws by itself, a number field's arrows for one: dark or light. */
+	--nt-scheme: dark;
 
 	/* Overlays */
 	--nt-overlay: rgba(0, 0, 0, 0.5);
@@ -211,6 +223,9 @@
 	--s-pressed: var(--nt-ground-pressed);
 	--s-line: var(--nt-ground-line);
 	--s-mark: var(--nt-ground-mark);
+	--s-edge: var(--nt-ground-edge);
+	--s-warning: var(--nt-ground-warning);
+	--s-success: var(--nt-ground-success);
 	--s-main: var(--nt-ground-main);
 	--s-main-hover: var(--nt-ground-main-hover);
 	--s-main-pressed: var(--nt-ground-main-pressed);
@@ -231,6 +246,9 @@
 	--s-pressed: var(--nt-card-pressed);
 	--s-line: var(--nt-card-line);
 	--s-mark: var(--nt-card-mark);
+	--s-edge: var(--nt-card-edge);
+	--s-warning: var(--nt-card-warning);
+	--s-success: var(--nt-card-success);
 	--s-main: var(--nt-card-main);
 	--s-main-hover: var(--nt-card-main-hover);
 	--s-main-pressed: var(--nt-card-main-pressed);
@@ -251,6 +269,9 @@
 	--s-pressed: var(--nt-float-pressed);
 	--s-line: var(--nt-float-line);
 	--s-mark: var(--nt-float-mark);
+	--s-edge: var(--nt-float-edge);
+	--s-warning: var(--nt-float-warning);
+	--s-success: var(--nt-float-success);
 	--s-main: var(--nt-float-main);
 	--s-main-hover: var(--nt-float-main-hover);
 	--s-main-pressed: var(--nt-float-main-pressed);
@@ -309,6 +330,323 @@
 .surface-row:focus-visible {
 	outline: 2px solid var(--s-mark);
 	outline-offset: -2px;
+}
+
+/* What floats over the window (#1378): a dialog's card, a menu, a notice. With `surface-float`. */
+.app-float {
+	box-sizing: border-box;
+	border: 1px solid var(--s-line);
+	border-radius: 12px;
+	background: var(--s-ground);
+	color: var(--s-text);
+	box-shadow: var(--nt-shadow);
+}
+
+/* A text that says how something went, beside a word or an icon that says it too. */
+.text-soft {
+	color: var(--s-soft);
+}
+
+.text-error {
+	color: var(--s-danger);
+}
+
+.text-warning {
+	color: var(--s-warning);
+}
+
+.text-success {
+	color: var(--s-success);
+}
+
+/* ── Controls (#1378) ────────────────────────────────────────────────
+   In the colours of the surface they are on. */
+
+/* A text, number or colour field, a list, a text area. `aria-invalid="true"` outlines it. */
+.app-field {
+	box-sizing: border-box;
+	min-width: 0;
+	height: 30px;
+	padding: 0 10px;
+	border: 1px solid var(--s-line);
+	border-bottom-color: var(--s-edge);
+	border-radius: 8px;
+	background: var(--s-hover);
+	color: var(--s-text);
+	color-scheme: var(--nt-scheme);
+	font: inherit;
+	font-size: 12px;
+}
+
+textarea.app-field {
+	height: auto;
+	padding: 8px 10px;
+	line-height: 1.45;
+}
+
+select.app-field {
+	padding-right: 6px;
+	cursor: pointer;
+}
+
+.app-field option {
+	background: var(--s-ground);
+	color: var(--s-text);
+}
+
+.app-field option:disabled {
+	color: var(--s-disabled);
+}
+
+.app-field[type="color"] {
+	width: 44px;
+	padding: 3px;
+	border-color: var(--s-edge);
+	cursor: pointer;
+}
+
+.app-field::placeholder {
+	color: var(--s-soft);
+	opacity: 1;
+}
+
+.app-field:hover {
+	background: var(--s-selected);
+}
+
+.app-field[aria-invalid="true"] {
+	border-color: var(--s-danger);
+}
+
+.app-field:disabled {
+	border-color: var(--s-line);
+	border-bottom-color: var(--s-disabled);
+	background: transparent;
+	color: var(--s-disabled);
+	opacity: 1;
+	cursor: default;
+}
+
+.app-field:disabled::placeholder {
+	color: var(--s-disabled);
+}
+
+/* A switch: <label class="app-switch"><input type="checkbox" role="switch"><span
+   class="app-switch__track"></span></label>. The checkbox covers the track, not drawn: it takes
+   the click and the keyboard. */
+.app-switch {
+	position: relative;
+	display: inline-flex;
+	flex-shrink: 0;
+	cursor: pointer;
+}
+
+.app-switch input {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	opacity: 0;
+	cursor: inherit;
+}
+
+.app-switch__track {
+	position: relative;
+	box-sizing: border-box;
+	width: 36px;
+	height: 20px;
+	border: 1px solid var(--s-edge);
+	border-radius: 10px;
+	background: var(--s-hover);
+	transition: background 0.15s ease-out;
+}
+
+.app-switch__track::after {
+	content: "";
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	box-sizing: border-box;
+	width: 14px;
+	height: 14px;
+	/* Seen in forced colours only. */
+	border: 1px solid transparent;
+	border-radius: 50%;
+	background: var(--s-soft);
+	transition: transform 0.15s ease-out;
+}
+
+.app-switch:hover .app-switch__track {
+	background: var(--s-selected);
+}
+
+.app-switch input:checked + .app-switch__track {
+	border-color: var(--s-mark);
+	background: var(--s-mark);
+}
+
+.app-switch input:checked + .app-switch__track::after {
+	background: var(--s-ground);
+	transform: translateX(16px);
+}
+
+.app-switch input:disabled {
+	cursor: default;
+}
+
+.app-switch input:disabled + .app-switch__track {
+	border-color: var(--s-disabled);
+	background: transparent;
+}
+
+.app-switch input:disabled + .app-switch__track::after {
+	background: var(--s-disabled);
+}
+
+/* A check box and its text: <label class="app-check"><input type="checkbox">Text</label>. */
+.app-check {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	color: var(--s-text);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.app-check input {
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	accent-color: var(--s-mark);
+	color-scheme: var(--nt-scheme);
+	cursor: inherit;
+}
+
+.app-check:has(input:disabled) {
+	color: var(--s-disabled);
+	cursor: default;
+}
+
+/* One choice of a few: <div class="app-segments" role="radiogroup"><label><input
+   type="radio">Text</label>…</div>. The radio covers its label, not drawn. */
+.app-segments {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid var(--s-line);
+	border-radius: 10px;
+}
+
+.app-segments > label {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	box-sizing: border-box;
+	min-height: 26px;
+	padding: 0 12px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	color: var(--s-soft);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.app-segments > label:hover {
+	background: var(--s-hover);
+	color: var(--s-text);
+}
+
+.app-segments > label:has(input:checked) {
+	border-color: var(--s-mark);
+	background: var(--s-selected);
+	color: var(--s-text);
+}
+
+.app-segments > label:active,
+.app-segments > label:has(input:checked):hover {
+	background: var(--s-pressed);
+	color: var(--s-text);
+}
+
+.app-segments > label:has(input:disabled) {
+	border-color: transparent;
+	background: transparent;
+	color: var(--s-disabled);
+	cursor: default;
+}
+
+.app-segments > label:has(input:disabled:checked) {
+	border-color: var(--s-disabled);
+	background: transparent;
+	color: var(--s-disabled);
+}
+
+.app-segments input {
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	opacity: 0;
+	cursor: inherit;
+}
+
+.app-range {
+	accent-color: var(--s-mark);
+	color-scheme: var(--nt-scheme);
+	cursor: pointer;
+}
+
+.app-range:disabled {
+	cursor: default;
+}
+
+.app-field:focus-visible,
+.app-check input:focus-visible,
+.app-range:focus-visible,
+.app-switch input:focus-visible + .app-switch__track,
+.app-segments > label:has(input:focus-visible) {
+	outline: 2px solid var(--s-mark);
+	outline-offset: 1px;
+}
+
+/* Forced colours paint every border alike and drop the fills: what is on keeps the system's mark. */
+@media (forced-colors: active) {
+	.app-switch input:checked + .app-switch__track {
+		border-color: Highlight;
+		background: Highlight;
+	}
+
+	.app-switch input:checked + .app-switch__track::after {
+		background: Canvas;
+	}
+
+	.app-segments > label,
+	.app-segments > label:has(input:disabled) {
+		border-color: Canvas;
+	}
+
+	.app-segments > label:has(input:checked) {
+		border: 2px solid Highlight;
+	}
+
+	.app-field:disabled,
+	.app-check:has(input:disabled),
+	.app-segments > label:has(input:disabled) {
+		color: GrayText;
+	}
+
+	.app-field:disabled,
+	.app-switch input:disabled + .app-switch__track,
+	.app-segments > label:has(input:disabled:checked) {
+		border-color: GrayText;
+	}
+
+	.app-switch input:disabled:checked + .app-switch__track {
+		background: GrayText;
+	}
 }
 
 /* ── Base body styles ────────────────────────────────────────────────── */

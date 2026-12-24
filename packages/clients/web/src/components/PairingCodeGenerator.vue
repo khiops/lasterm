@@ -1,16 +1,17 @@
 <template>
-	<div class="generator">
-		<button class="gen-btn" :disabled="loading || !!activeCode" @click="generate">
+	<div ref="root" class="generator">
+		<AppButton kind="main" size="large" class="gen-btn" :disabled="!!activeCode" :aria-disabled="loading || undefined" @click="generate">
 			<span v-if="loading" class="spinner" aria-hidden="true" />
 			{{ text(loading ? copy.generating : copy.generate) }}
-		</button>
+		</AppButton>
 
 		<div v-if="activeCode" class="code-display">
 			<div class="code-row">
 				<span class="code-value">{{ activeCode }}</span>
-				<button class="copy-btn" :class="{ copied }" @click="copyCode" :aria-label="text(copied ? copy.copiedCode : copy.copyCode)">
+				<AppButton class="copy-btn" :label="text(copied ? copy.copiedCode : copy.copyCode)" @click="copyCode">
+					<AppIcon v-if="copied" name="check" class="text-success" />
 					{{ text(copied ? copy.copied : copy.copy) }}
-				</button>
+				</AppButton>
 			</div>
 			<div class="countdown-bar-wrap" :title="countdownLabel">
 				<div
@@ -22,18 +23,20 @@
 			<p class="countdown-label">{{ countdownLabel }}</p>
 		</div>
 
-		<p v-if="errorMsg" class="gen-error" role="alert">{{ errorMsg }}</p>
+		<p v-if="errorMsg" class="gen-error text-error" role="alert">{{ errorMsg }}</p>
 	</div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onUnmounted } from "vue";
+import { computed, nextTick, ref, onUnmounted } from "vue";
 import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { type PairingFailure, pairingFailureText, pairingMessages as copy, readPairingFailure } from "../i18n/pairing-messages.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 
 const authStore = useAuthStore();
 const language = useDisplayLanguageStore();
@@ -42,6 +45,7 @@ function text(value: LocalizedMessage): string {
 	return message(language.locale, value);
 }
 
+const root = ref<HTMLElement | null>(null);
 const loading = ref(false);
 const activeCode = ref<string | null>(null);
 const secondsLeft = ref(60);
@@ -68,7 +72,17 @@ onUnmounted(() => {
 	if (copyTimer !== null) clearTimeout(copyTimer);
 });
 
+/** The button that had the keyboard is disabled: the keyboard goes to the next one of use. */
+async function keepKeyboard(): Promise<void> {
+	await nextTick();
+	const active = document.activeElement;
+	if (active !== null && active !== document.body && !active.matches(":disabled")) return;
+	root.value?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+}
+
 async function generate(): Promise<void> {
+	// Not disabled meanwhile: it keeps the keyboard until there is a code to copy.
+	if (loading.value) return;
 	loading.value = true;
 	failure.value = null;
 	activeCode.value = null;
@@ -104,13 +118,16 @@ async function generate(): Promise<void> {
 			secondsLeft.value--;
 			if (secondsLeft.value <= 0) {
 				clearCountdown();
+				const copying = root.value?.contains(document.activeElement) === true;
 				activeCode.value = null;
+				if (copying) void keepKeyboard();
 			}
 		}, 1_000);
 	} catch (err) {
 		failure.value = { kind: "exception", detail: err instanceof Error ? err.message : String(err) };
 	} finally {
 		loading.value = false;
+		void keepKeyboard();
 	}
 }
 
@@ -133,122 +150,73 @@ async function copyCode(): Promise<void> {
 .generator {
 	display: flex;
 	flex-direction: column;
+	align-items: flex-start;
 	gap: 12px;
-	padding: 12px 0;
-}
-
-.gen-btn {
-	height: 36px;
-	padding: 0 16px;
-	background: var(--nt-accent);
-	border: 1px solid var(--nt-accent);
-	border-radius: 6px;
-	color: var(--nt-accent-fg);
-	font-size: 13px;
-	font-weight: 500;
-	cursor: pointer;
-	transition: box-shadow 0.15s;
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.gen-btn:hover:not(:disabled) {
-	box-shadow: inset 0 0 0 1px currentColor;
-}
-
-.gen-btn:disabled {
-	opacity: 0.45;
-	cursor: not-allowed;
 }
 
 .code-display {
-	background: var(--nt-tab-bar);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 12px 16px;
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
+	width: 100%;
 }
 
 .code-row {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 8px 12px;
 }
 
 .code-value {
-	font-size: 26px;
-	font-weight: 700;
-	letter-spacing: 0.25em;
 	font-family: "Cascadia Code", "Fira Code", monospace;
-	color: var(--nt-accent);
-}
-
-.copy-btn {
-	height: 28px;
-	padding: 0 10px;
-	background: var(--nt-border);
-	border: 1px solid var(--nt-tab-hover);
-	border-radius: 4px;
-	color: var(--nt-text-muted);
-	font-size: 12px;
-	cursor: pointer;
-	transition: background 0.15s, color 0.15s;
-	white-space: nowrap;
-}
-
-.copy-btn:hover {
-	background: var(--nt-tab-hover);
-	color: var(--nt-fg);
-}
-
-.copy-btn.copied {
-	color: var(--nt-green);
-	border-color: var(--nt-green);
+	font-size: 26px;
+	font-weight: 600;
+	letter-spacing: 0.22em;
+	color: var(--s-text);
 }
 
 .countdown-bar-wrap {
 	width: 100%;
-	height: 3px;
-	background: var(--nt-border);
-	border-radius: 2px;
+	height: 4px;
 	overflow: hidden;
+	border-radius: 2px;
+	background: var(--s-hover);
 }
 
 .countdown-bar {
 	height: 100%;
-	background: var(--nt-accent);
 	border-radius: 2px;
-	transition: width 1s linear, background 0.3s;
+	background: var(--s-mark);
+	transition: width 1s linear;
 }
 
 .countdown-bar.urgent {
-	background: var(--nt-badge);
+	background: var(--s-danger);
 }
 
 .countdown-label {
 	margin: 0;
-	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
 }
 
 .gen-error {
 	margin: 0;
 	font-size: 12px;
-	color: var(--nt-badge);
 }
 
 .spinner {
+	flex-shrink: 0;
+	box-sizing: border-box;
 	width: 12px;
 	height: 12px;
-	border: 2px solid rgba(var(--nt-fg-rgb), 0.2);
-	border-top-color: var(--nt-fg);
+	border: 2px solid currentColor;
+	border-top-color: transparent;
 	border-radius: 50%;
 	animation: spin 0.7s linear infinite;
-	flex-shrink: 0;
 }
 
 @keyframes spin {

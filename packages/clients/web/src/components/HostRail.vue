@@ -264,7 +264,7 @@
 						v-else
 						kind="quiet"
 						icon
-						class="rail-icon-btn"
+						class="rail-icon-btn add-host-btn"
 						:title="t('addHost')"
 						:label="t('addNewHost')"
 						@click="$emit('add-host')"

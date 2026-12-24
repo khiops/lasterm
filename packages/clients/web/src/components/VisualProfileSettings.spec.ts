@@ -549,6 +549,9 @@ describe("border colour: Use host color (#663)", () => {
 		expect(banner()?.textContent?.trim()).toBe("Prod – Web-01");
 		// What the text gives is said nowhere else: a screen reader has it too.
 		expect(banner()?.closest("[aria-hidden]")).toBeNull();
+		expect(preview()?.querySelector(".tint-preview__terminal")?.getAttribute("aria-hidden")).toBe(
+			"true",
+		);
 		expect(banner()?.style.backgroundColor).toBe("#112233");
 		expect(banner()?.style.color).toBe("#ddeeff");
 		expect(preview()?.style.borderRight).toBe(`3px solid ${HOST_COLOR}`);

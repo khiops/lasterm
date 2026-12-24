@@ -22,7 +22,7 @@
 		v-else
 		class="key-card key-card--key surface-row"
 		:class="{ 'key-card--selected surface-row--selected': selected }"
-		@click="$event.detail < 2 && emit('select')"
+		@click="emit('select')"
 	>
 		<div class="key-card-main">
 			<svg class="key-card-icon key-card-icon--key" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -45,9 +45,10 @@
 			>
 				<AppIcon name="trash" />
 			</AppButton>
-			<!-- Cancel stands where the bin was, so that a double click deletes nothing. In a narrow
-			     window it goes to the next line: the second click then falls on the card, which ignores it. -->
-			<div v-else class="key-card-confirm" @click.stop>
+			<!-- Cancel stands where the bin was, so that a second click deletes nothing. In a narrow
+			     window it goes to the next line: the bin's place stays, and does nothing. -->
+			<span v-if="confirmDelete" class="key-card-bin-place" @click.stop></span>
+			<div v-if="confirmDelete" class="key-card-confirm" @click.stop>
 				<span class="key-card-confirm-label">{{ text(copy.deleteQuestion) }}</span>
 				<AppButton size="small" kind="danger" class="key-card-confirm-btn key-card-confirm-btn--danger" @click.stop="emit('delete')">{{ text(copy.delete) }}</AppButton>
 				<AppButton size="small" class="key-card-confirm-btn" @click.stop="confirmDelete = false">{{ text(copy.cancel) }}</AppButton>
@@ -216,6 +217,12 @@ function formatDate(mtime: string): string {
 .key-card-fingerprint {
 	font-family: ui-monospace, "SFMono-Regular", monospace;
 	cursor: help;
+}
+
+.key-card-bin-place {
+	width: 24px;
+	height: 24px;
+	cursor: default;
 }
 
 .key-card-confirm {

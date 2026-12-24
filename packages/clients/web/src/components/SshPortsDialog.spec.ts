@@ -218,6 +218,14 @@ it("manages and copies the selected host's rules", async () => {
 	await nextTick();
 	await click("Save port");
 	await vi.waitFor(() => expect(document.querySelector(".ports-rule")).not.toBeNull());
+	expect(document.activeElement?.textContent?.trim()).toBe("Add port");
+	// None of a rule's buttons is a main one. It listens from here on.
+	expect(document.querySelectorAll(".ports-rule .app-button")).toHaveLength(4);
+	expect(document.querySelector(".ports-rule .app-button--main")).toBeNull();
+	document.querySelector<HTMLInputElement>(".ports-rule input")?.click();
+	const copyAddress = () =>
+		document.querySelector<HTMLButtonElement>('button[aria-label="Copy local address"]');
+	await vi.waitFor(() => expect(copyAddress()?.disabled).toBe(false));
 
 	portClaimed = true;
 	await click("Add port");
@@ -247,7 +255,7 @@ it("manages and copies the selected host's rules", async () => {
 	expect(warning()).toBe(
 		"Ce port local est déjà réservé par une redirection SSH. Détails : Local port 9000 is already claimed.",
 	);
-	expect(writes).toHaveLength(8);
+	expect(writes).toHaveLength(9);
 
 	// What was typed is still there, to correct and send again.
 	expect(
@@ -262,8 +270,8 @@ it("manages and copies the selected host's rules", async () => {
 	expect(save?.disabled).toBe(false);
 	save?.click();
 	await vi.waitFor(() => expect(document.querySelector(".ports-fields")).toBeNull());
-	expect(writes).toHaveLength(9);
-	expect(writes[8]?.body).toMatchObject({
+	expect(writes).toHaveLength(10);
+	expect(writes[9]?.body).toMatchObject({
 		remote_host: "db.example",
 		remote_port: 9000,
 		local_port: 9001,

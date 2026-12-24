@@ -1446,7 +1446,7 @@ it("keeps the keyboard in a host's SSH ports, and gives it back to the host", as
 	await settle();
 	await userEvent.click(button("SSH Ports…") as Element);
 	const card = () => document.querySelector(".ports-dialog");
-	await vi.waitFor(() => expect(card()?.querySelector(".ports-rule")).not.toBeNull());
+	await vi.waitFor(() => expect(card()?.querySelector(".ports-rule") ?? null).not.toBeNull());
 	const add = document.activeElement;
 	expect(add?.textContent?.trim()).toBe("Add port");
 	// All the way round, through every control of the rule, and back.

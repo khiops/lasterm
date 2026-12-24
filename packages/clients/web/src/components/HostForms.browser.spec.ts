@@ -350,7 +350,7 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_name, theme) => {
 			if (el.getClientRects().length === 0) continue;
 			// A list repeats its rows: the first of each look is enough.
 			if (el.closest(".key-card:nth-child(n + 8), .entry-row:nth-child(n + 5)") !== null) continue;
-			if (el.closest(".ports-rule:nth-child(n + 3)") !== null) continue;
+			if (el.closest(".ports-rule:nth-child(n + 3):not(:nth-child(5))") !== null) continue;
 			if (el.matches(".emoji-cell:nth-child(n + 2)")) continue;
 			const twoStates = el.matches(".surface-row--selected");
 			await inEachState(el, (state) => {
@@ -439,6 +439,9 @@ it("puts one ground alone under a chosen host of the import", async () => {
 	const boxes = [chosen, other].map((row) => row.querySelector("input")?.checked);
 	expect(boxes).toEqual([true, false]);
 	expect(grounds[0]).toEqual(grounds[1]);
+	await userEvent.unhover(other);
+	await settle();
+	expect(drawnGround(other).map(Math.round)).not.toEqual(grounds[1]);
 });
 
 /** Pressed, or in two states at once, a row has the strongest ground of its surface, alone. */
@@ -466,6 +469,7 @@ it.each([
 	const terminal = one(".tint-preview__terminal");
 	const tint = one(".tint-preview__tint");
 	expect(getComputedStyle(tint).backgroundColor).toBe("rgba(255, 0, 0, 0.05)");
+	expect(tint.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
 	expect(drawnGround(terminal).map(Math.round)).toEqual(ground);
 	expect(getComputedStyle(terminal).color).toBe(text);
 	expect(getComputedStyle(one(".tint-preview .environment-banner")).textTransform).toBe("none");
@@ -519,6 +523,7 @@ it("shows the whole name of a folder of keys in a narrow window", async () => {
 	) as [DOMRect, DOMRect];
 	expect(drawn.left).toBeGreaterThanOrEqual(path.left);
 	expect(drawn.right).toBeLessThanOrEqual(path.right);
+	expect(drawn.height).toBeLessThanOrEqual(segment.getBoundingClientRect().height);
 });
 
 it.each(["a terminal's command", "the import from the SSH config, refused"])(
@@ -550,16 +555,32 @@ it("chooses no key on a double click of its bin in a narrow window", async () =>
 	await open(SshKeyPicker, props, "show", "en-US");
 	await vi.waitFor(() => one(".key-card--key"));
 	for (const card of [...document.querySelectorAll(".key-card--key")].slice(0, 7)) {
+		const bin = (card.querySelector(".key-card-delete") as Element).getBoundingClientRect();
 		await userEvent.dblClick(card.querySelector(".key-card-delete") as Element);
 		await settle();
+		// Asking takes a line of its own, or puts Cancel there.
+		const now = card
+			.querySelector(".key-card-bin-place, .key-card-delete")
+			?.getBoundingClientRect();
+		const confirm = card.querySelector(".key-card-confirm")?.getBoundingClientRect();
+		if (confirm !== undefined && confirm.top >= (now?.bottom ?? 0)) expect(now?.x).toBe(bin.x);
 	}
 	expect(document.querySelectorAll(".key-card-confirm").length).toBeGreaterThan(0);
 	expect(chosen).not.toHaveBeenCalled();
 	const sent = vi.mocked(fetch).mock.calls.map(([, init]) => init?.method ?? "GET");
 	expect(sent).not.toContain("DELETE");
-	// One press on the name still chooses the key, while the card asks.
+	// Nor on a second press there, however late. One on the name still chooses that key.
+	for (const place of document.querySelectorAll(".key-card-bin-place")) {
+		place.scrollIntoView({ block: "center" });
+		const { x, y, width, height } = place.getBoundingClientRect();
+		const there = document.elementFromPoint(x + width / 2, y + height / 2);
+		expect(there).toBe(place);
+		(there as HTMLElement).click();
+	}
+	expect(chosen).not.toHaveBeenCalled();
 	await userEvent.click(one(".key-card--key:has(.key-card-confirm) .key-card-name"));
-	expect(chosen).toHaveBeenCalledOnce();
+	const name = one(".key-card--key:has(.key-card-confirm) .key-card-name").textContent;
+	expect(chosen.mock.calls).toEqual([[`~/.ssh/${name}`]]);
 });
 
 /** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
@@ -588,7 +609,8 @@ describe.each([
 			const content = one(`${form.card} .dialog-frame__content`);
 			const shown = () =>
 				[...content.querySelectorAll("input, select, button, p, code")].filter(
-					(el) => el.getClientRects().length > 0,
+					(el) =>
+						el.getClientRects().length > 0 && el.checkVisibility({ visibilityProperty: true }),
 				);
 			const wide = shown();
 			await page.viewport(width, height);

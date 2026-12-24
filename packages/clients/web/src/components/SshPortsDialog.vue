@@ -151,13 +151,17 @@ const draft = ref<{
 	followsRemote: boolean;
 } | null>(null);
 watch(remoteAddress, (input) => {
-	if (topModalDialog() !== root.value) return;
-	if (input) input.focus();
-	// The draft is gone, and the button that ended it: on to the next port, unless the keyboard is elsewhere.
-	else if (!root.value?.contains(document.activeElement)) {
-		const next = [".ports-add:not(:disabled)", ".dialog-frame__buttons .app-button"];
-		next.map((at) => root.value?.querySelector<HTMLElement>(at)).find((el) => el != null)?.focus();
-	}
+	if (input && topModalDialog() === root.value) input.focus();
+}, { flush: "post" });
+// A draft cancelled or saved takes its buttons with it: on to the next port, once one can be
+// added, unless the keyboard has gone elsewhere.
+let draftEnded = false;
+watch(draft, (now) => (draftEnded = now === null), { flush: "sync" });
+watch([draft, busy], () => {
+	if (!draftEnded || busy.value) return;
+	draftEnded = false;
+	if (topModalDialog() !== root.value || root.value?.contains(document.activeElement)) return;
+	root.value?.querySelector<HTMLElement>(".ports-add")?.focus();
 }, { flush: "post" });
 let disposed = false;
 let refreshTimer: ReturnType<typeof setTimeout>;

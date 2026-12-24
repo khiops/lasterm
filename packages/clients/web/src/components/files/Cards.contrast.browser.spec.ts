@@ -308,79 +308,85 @@ describe("the cards' texts read (#1378)", () => {
 			await settle();
 			await expectReadable(shownCard(), "not asked again, everywhere");
 		},
+		// Some 2 s alone, far more on a machine that builds beside it.
+		60_000,
 	);
 
-	it.each(THEMES)("in %s, over a terminal, the drop's card and the upload's", async (_n, theme) => {
-		useThemeStore().applyTheme(theme);
-		const root = document.createElement("div");
-		root.style.cssText = `position: relative; width: 600px; height: 400px; background: ${theme.colors.background.slice(0, 7)}`;
-		mountIn(root, () => [
-			h(UploadDropOverlay, {
+	it.each(THEMES)(
+		"in %s, over a terminal, the drop's card and the upload's",
+		async (_n, theme) => {
+			useThemeStore().applyTheme(theme);
+			const root = document.createElement("div");
+			root.style.cssText = `position: relative; width: 600px; height: 400px; background: ${theme.colors.background.slice(0, 7)}`;
+			mountIn(root, () => [
+				h(UploadDropOverlay, {
+					paneId: "p1",
+					channelId: ON_NAS,
+					host: useHostsStore().hosts[0],
+					hostLabel: "nas",
+					color: null,
+				}),
+				h(UploadConfirm, { place: "pane", paneId: "p1" }),
+			]);
+			const transfers = useTransfersStore();
+			const hover = {
 				paneId: "p1",
 				channelId: ON_NAS,
-				host: useHostsStore().hosts[0],
-				hostLabel: "nas",
-				color: null,
-			}),
-			h(UploadConfirm, { place: "pane", paneId: "p1" }),
-		]);
-		const transfers = useTransfersStore();
-		const hover = {
-			paneId: "p1",
-			channelId: ON_NAS,
-			place: "pane",
-			folder: null,
-			count: 3,
-			dir: "/srv",
-			origin: "terminal",
-		} as const;
-		const card = () => root.querySelector(".upload-drop__card") as HTMLElement;
-		const floating = document.createElement("i");
-		floating.style.background = "var(--nt-float)";
-		document.body.append(floating);
-		const ground = getComputedStyle(floating).backgroundColor;
-		floating.remove();
-		for (const decision of [
-			{ kind: "take" },
-			{ kind: "refuse", reason: "reader" },
-		] as unknown as NonNullable<typeof transfers.dropHover>["decision"][]) {
-			transfers.setDropHover({ ...hover, decision });
+				place: "pane",
+				folder: null,
+				count: 3,
+				dir: "/srv",
+				origin: "terminal",
+			} as const;
+			const card = () => root.querySelector(".upload-drop__card") as HTMLElement;
+			const floating = document.createElement("i");
+			floating.style.background = "var(--nt-float)";
+			document.body.append(floating);
+			const ground = getComputedStyle(floating).backgroundColor;
+			floating.remove();
+			for (const decision of [
+				{ kind: "take" },
+				{ kind: "refuse", reason: "reader" },
+			] as unknown as NonNullable<typeof transfers.dropHover>["decision"][]) {
+				transfers.setDropHover({ ...hover, decision });
+				await settle();
+				expect(textsIn(card()).length, decision.kind).toBeGreaterThan(0);
+				for (const el of textsIn(card())) expectReads(el, decision.kind);
+				expect(getComputedStyle(card()).backgroundColor, "its ground").toBe(ground);
+				expect(card().querySelector("button")).toBeNull();
+			}
+			const panel = useFilesPanelStore();
+			for (const live of [
+				{ cwd: "/srv", source: "process", otherHost: "db-01" },
+				{ cwd: "/srv", source: "process", atPrompt: false, foreground: "vim" },
+			] as unknown as NonNullable<ReturnType<typeof panel.liveCwdFor>>[]) {
+				panel.setLiveCwd(ON_NAS, live);
+				transfers.setDropHover({ ...hover, decision: { kind: "take" } as never });
+				await settle();
+				expect(textsIn(card()).length, "its warning").toBeGreaterThan(1);
+				for (const el of textsIn(card())) expectReads(el, "a warning");
+			}
+			transfers.setDropHover(null);
+			transfers.noteRefusal("p1", ON_NAS, "reader");
 			await settle();
-			expect(textsIn(card()).length, decision.kind).toBeGreaterThan(0);
-			for (const el of textsIn(card())) expectReads(el, decision.kind);
-			expect(getComputedStyle(card()).backgroundColor, "its ground").toBe(ground);
-			expect(card().querySelector("button")).toBeNull();
-		}
-		const panel = useFilesPanelStore();
-		for (const live of [
-			{ cwd: "/srv", source: "process", otherHost: "db-01" },
-			{ cwd: "/srv", source: "process", atPrompt: false, foreground: "vim" },
-		] as unknown as NonNullable<ReturnType<typeof panel.liveCwdFor>>[]) {
-			panel.setLiveCwd(ON_NAS, live);
-			transfers.setDropHover({ ...hover, decision: { kind: "take" } as never });
+			await expectReadable(card(), "refused");
+			transfers.noteRefusal("p1", ON_NAS, "off");
 			await settle();
-			expect(textsIn(card()).length, "its warning").toBeGreaterThan(1);
-			for (const el of textsIn(card())) expectReads(el, "a warning");
-		}
-		transfers.setDropHover(null);
-		transfers.noteRefusal("p1", ON_NAS, "reader");
-		await settle();
-		await expectReadable(card(), "refused");
-		transfers.noteRefusal("p1", ON_NAS, "off");
-		await settle();
-		await expectReadable(card(), "refused, off");
-		transfers.clearRefusal();
-		for (const [what, show] of Object.entries(UPLOADS)) {
-			show();
-			const { pending } = transfers;
-			if (pending === null) throw new Error("no upload");
-			pending.target = { ...pending.target, place: "pane", paneId: "p1" };
-			await settle();
-			const said = SAID[what];
-			if (said !== undefined) expect(shownCard().textContent, what).toContain(said);
-			await expectReadable(shownCard(), what);
-		}
-	});
+			await expectReadable(card(), "refused, off");
+			transfers.clearRefusal();
+			for (const [what, show] of Object.entries(UPLOADS)) {
+				show();
+				const { pending } = transfers;
+				if (pending === null) throw new Error("no upload");
+				pending.target = { ...pending.target, place: "pane", paneId: "p1" };
+				await settle();
+				const said = SAID[what];
+				if (said !== undefined) expect(shownCard().textContent, what).toContain(said);
+				await expectReadable(shownCard(), what);
+			}
+		},
+		60_000,
+	);
 });
 
 describe("the cards keep their title and buttons in view (#1378)", () => {

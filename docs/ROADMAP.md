@@ -6,21 +6,16 @@ what has shipped is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Next
 
-1. **Diagnose a problem from the app**
-   - Detailed logging turned on from Settings, for the hub and its running agents, without what a
-     terminal shows or receives ([#1339](https://github.com/khiops/lasterm/issues/1339)).
-   - A second terminal on the Microsoft Store's PowerShell, which Windows can refuse with error 5
-     ([#1325](https://github.com/khiops/lasterm/issues/1325)).
-2. **Files between machines**
+1. **Files between machines**
    - Download folders, and resume a download that stopped
      ([#840](https://github.com/khiops/lasterm/issues/840); single files already download).
    - Then copy or move files from one host to another
      ([#1229](https://github.com/khiops/lasterm/issues/1229)).
    - Pause a running upload, as folder downloads will allow
      ([#1342](https://github.com/khiops/lasterm/issues/1342)).
-3. **Administrator terminals on Windows** without an external tool
+2. **Administrator terminals on Windows** without an external tool
    ([#1248](https://github.com/khiops/lasterm/issues/1248)).
-4. **Drive a hub on another machine** from the desktop app
+3. **Drive a hub on another machine** from the desktop app
    ([#1230](https://github.com/khiops/lasterm/issues/1230)), in this order:
    - a hub that can safely listen beyond loopback ([#96](https://github.com/khiops/lasterm/issues/96));
    - TLS that carries the hub's identity ([#193](https://github.com/khiops/lasterm/issues/193));

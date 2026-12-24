@@ -379,6 +379,56 @@ describe("Settings: Tab", () => {
 	});
 });
 
+describe("Settings: About", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	const about = async () => {
+		// The version it asks for is not what is read here.
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 404 }));
+		const { close } = mountPanel();
+		await open();
+		el(".settings-about-btn").focus();
+		el(".settings-about-btn").click();
+		await settle();
+		expect(el(".about-modal").contains(document.activeElement)).toBe(true);
+		return close;
+	};
+
+	it("takes the keyboard, and keeps Tab inside", async () => {
+		await about();
+		const [cross] = document.querySelectorAll(".about-modal button");
+		const last = [...document.querySelectorAll<HTMLElement>(".about-modal button")].at(-1);
+		expect(document.activeElement).toBe(cross);
+		await press("Tab", { shiftKey: true });
+		expect(document.activeElement).toBe(last);
+		await press("Tab");
+		expect(document.activeElement).toBe(cross);
+	});
+
+	it.each([
+		["Escape", () => press("Escape")],
+		["its cross", () => el(".about-modal .dialog-frame__close").click()],
+		["its Close button", () => el(".about-modal .dialog-frame__buttons button").click()],
+		[
+			"a press beside it",
+			() => {
+				const beside = el(".about-modal").parentElement as HTMLElement;
+				beside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+				beside.click();
+			},
+		],
+	])("gives the keyboard back to its button by %s, the settings still open", async (_, leave) => {
+		const close = await about();
+		await leave();
+		await settle();
+		expect(document.querySelector(".about-modal")).toBeNull();
+		expect(document.activeElement).toBe(el(".settings-about-btn"));
+		expect(close).not.toHaveBeenCalled();
+	});
+});
+
 describe("Settings: the scope tabs", () => {
 	it("are a tablist whose selected tab takes Tab", async () => {
 		mountPanel({ category: "terminal", hostAndChannel: true });

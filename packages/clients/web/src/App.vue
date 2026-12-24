@@ -1251,8 +1251,8 @@ async function applyCascadeTheme(channelId: string): Promise<void> {
 /** The host of the terminal in front, known only once the terminals are listed. */
 const hostInFront = computed(() => channelsStore.channelHostMap.get(terminalInFront.value ?? ''));
 
-// Its host counts too, with the settings the list of hosts gives it, whichever way they were
-// changed; and the list of themes: read again, it may hold new colours for the theme shown.
+// Read again when its host or that host's settings change, whichever way they were changed (the
+// list of hosts tells), and with the list of themes, which may hold new colours for the one shown.
 watch(
 	[
 		terminalInFront,

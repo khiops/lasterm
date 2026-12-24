@@ -27,6 +27,21 @@ export interface FileListingView {
 	readonly fallbackError?: FallbackError;
 }
 
+/** An entry somewhere below a folder read whole. */
+export interface TreeEntry {
+	/** Its path below the folder, `/`-separated. */
+	readonly relPath: string;
+	readonly kind: "file" | "directory" | "link" | "other" | "unreadable";
+	readonly size: number | null;
+	/** Why it could not be read. */
+	readonly code?: string;
+}
+
+/** Everything a folder holds, a folder before what is in it. */
+export interface FolderTree {
+	readonly entries: readonly TreeEntry[];
+}
+
 /** What a request answered: its value, or why not, with the hub's code when it gave one. */
 export type FilesAnswer<T> =
 	| { readonly ok: true; readonly value: T }
@@ -153,6 +168,52 @@ export async function listHostFiles(
 				...fallbackErrorOf(body.fallback_error),
 			},
 		};
+	} catch (error) {
+		return unreachable(error, language);
+	}
+}
+
+const TREE_KINDS: ReadonlySet<unknown> = new Set([
+	"file",
+	"directory",
+	"link",
+	"other",
+	"unreadable",
+]);
+
+/**
+ * Everything the folder `path` of a host holds, hidden entries included, for a download (#840).
+ * It has no time limit: a large folder takes long, and `signal` ends the reading.
+ */
+export async function readHostTree(
+	hostId: string,
+	path: string,
+	signal: AbortSignal,
+): Promise<FilesAnswer<FolderTree>> {
+	const language = useDisplayLanguageStore();
+	try {
+		const query = new URLSearchParams({ path });
+		const response = await hubFetch(
+			`${hubBaseUrl()}/api/hosts/${encodeURIComponent(hostId)}/files/tree?${query}`,
+			{ headers: { Authorization: `Bearer ${useAuthStore().token}` }, signal },
+		);
+		if (!response.ok) return refusal(response, language);
+		const body = (await response.json()) as { entries?: unknown };
+		if (!Array.isArray(body.entries)) return unreachable("no entries in the answer", language);
+		const entries: TreeEntry[] = [];
+		for (const raw of body.entries as Record<string, unknown>[]) {
+			// An answer that cannot be read whole would be a download with files missing.
+			if (typeof raw?.rel_path !== "string" || !TREE_KINDS.has(raw.kind)) {
+				return unreachable("an entry of the answer cannot be read", language);
+			}
+			entries.push({
+				relPath: raw.rel_path,
+				kind: raw.kind as TreeEntry["kind"],
+				size: typeof raw.size === "number" ? raw.size : null,
+				...(typeof raw.code === "string" ? { code: raw.code } : {}),
+			});
+		}
+		return { ok: true, value: { entries } };
 	} catch (error) {
 		return unreachable(error, language);
 	}

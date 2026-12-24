@@ -126,6 +126,7 @@
 					v-else-if="listing !== null"
 					class="files-grid"
 					role="grid"
+							aria-multiselectable="true"
 					:aria-label="t('filesIn', { path: listing.path })"
 					:aria-rowcount="sorted.length + 1"
 					:style="gridStyle"
@@ -192,11 +193,12 @@
 								class="files-row"
 								:class="{
 									'files-row--current': row.index === current,
+									'files-row--selected': selection.selected.value.has(row.entry.name),
 									'files-row--drop': dropHere === 'row' && dropFolder === row.entry.name,
 								}"
 								:data-drop-folder="isFolderEntry(row.entry) ? row.entry.name : undefined"
 								role="row"
-								:aria-selected="row.index === current"
+								:aria-selected="selection.selected.value.has(row.entry.name)"
 								:aria-rowindex="row.index + 2"
 								:aria-label="entryLabel(row.entry, now, language)"
 								:title="rowTitle(row.entry)"
@@ -204,8 +206,8 @@
 								:data-index="row.index"
 								data-zone-item
 								:style="{ transform: `translateY(${row.index * ROW_HEIGHT}px)` }"
-								@click="current = row.index"
-								@dblclick="openRow(row.index)"
+								@click="onRowClick(row.index, $event)"
+								@dblclick="onRowDoubleClick(row.index, $event)"
 								@focus="current = row.index"
 							>
 								<FilesIcon
@@ -241,10 +243,13 @@
 		</div>
 
 		<!-- A drop or a pick here, before any byte moves (#837). -->
-		<UploadConfirm place="panel" @done="onUploadCardDone" />
+		<UploadConfirm place="panel" @done="onCardDone" />
+
+		<!-- A download of several entries, in place of the actions, before anything is written (#840). -->
+		<DownloadCard @done="onCardDone" />
 
 		<!-- What writes on the host is the writer's: a reader sees why, in words. -->
-		<div class="files-actions">
+		<div v-if="downloadCard.request === null" class="files-actions">
 			<template v-if="naming">
 				<input
 					ref="nameInput"
@@ -304,10 +309,17 @@
 					@click="download"
 				>
 					<FilesIcon name="download" />
-					{{ t('download') }}
+					{{ downloadLabel }}
 				</button>
 				<span :id="downloadNoteId" hidden>{{ downloadBlocked }}</span>
 			</template>
+			<p v-if="selectionNote !== null" class="files-actions__note">
+				{{ selectionNote }} ·
+				<button type="button" class="files-link" @click="clearSelection">{{ c('clearSelection') }}</button>
+			</p>
+			<p v-if="downloadBlocked !== null && selection.selected.value.size > 0" class="files-actions__note">
+				{{ downloadBlocked }}
+			</p>
 			<p v-if="!writer" :id="readerNoteId" class="files-actions__note">
 				{{ t('writerOnly') }}
 				<button type="button" class="files-link" @click="requestWrite">{{ t('requestWrite') }}</button>
@@ -338,7 +350,8 @@ import {
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { filesBrowserMessages, filesColumnMessages, filesResizeMessages } from "../../i18n/files-browser-messages.js";
-import { message } from "../../i18n/messages.js";
+import { downloadCardMessages } from "../../i18n/download-card-messages.js";
+import { isSingular, message } from "../../i18n/messages.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
@@ -371,12 +384,16 @@ import {
 	typeAheadIndex,
 } from "../../utils/files-panel.js";
 import { listMove } from "../../utils/focus-zones.js";
+import { useNameSelection } from "../../composables/useNameSelection.js";
 import { useUploadDrop } from "../../composables/useUploadDrop.js";
+import { useDownloadCardStore } from "../../stores/download-card.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { type DownloadStart, downloadHostFile } from "../../utils/host-download.js";
 import { createHostFolder, type FileListingView, listHostFiles } from "../../utils/host-files.js";
 import { hostConnectionFailure } from "../../utils/host-connection.js";
+import { isTauriRuntime } from "../../utils/tauri-runtime.js";
 import { overlayText, refusalText } from "../../utils/upload-drop.js";
+import DownloadCard from "./DownloadCard.vue";
 import FilesColumnsMenu from "./FilesColumnsMenu.vue";
 import FilesIcon from "./FilesIcon.vue";
 import UploadConfirm from "./UploadConfirm.vue";
@@ -452,10 +469,15 @@ const wanted = computed<string | undefined>(() => {
 const listing = ref<FileListingView | null>(null);
 const failure = ref<{ code: string; message: string } | null>(null);
 const loading = ref(false);
+/** The terminal the listing was asked for: another one may be shown while its own arrives. */
+const listedFor = ref<string | null>(null);
 const current = ref(0);
 const sort = computed(() => filesPanel.filesSort);
 /** The listing in the order shown: folders first, then by the column sorted on. */
 const sorted = computed(() => sortEntries(listing.value?.entries ?? [], sort.value));
+const names = computed(() => sorted.value.map((entry) => entry.name));
+/** What "Download…" takes (#840); every other action is about the current row. */
+const selection = useNameSelection(names);
 const now = ref(new Date());
 let sequence = 0;
 /** The folder to put the keyboard on once the next listing arrives: the one just left by Up. */
@@ -515,6 +537,7 @@ const failureText = computed(() => {
 
 async function load(): Promise<void> {
 	const mine = ++sequence;
+	const channelId = props.channelId;
 	loading.value = true;
 	const answer = await listHostFiles(props.channelId, wanted.value, props.showHidden);
 	if (mine !== sequence) return;
@@ -533,6 +556,8 @@ async function load(): Promise<void> {
 	// The entry the keyboard is on, to find again where a reload puts it in the order shown.
 	const kept = changed ? undefined : sorted.value[current.value]?.name;
 	listing.value = answer.value;
+	listedFor.value = channelId;
+	selection.listed(`${channelId} ${answer.value.path}`);
 	const asked = focusName;
 	const want = asked ?? kept ?? null;
 	const named = want === null ? -1 : sorted.value.findIndex((entry) => entry.name === want);
@@ -960,12 +985,37 @@ function focusRow(index: number, focus = true): void {
 	if (focus) void nextTick(() => list.querySelector<HTMLElement>(`[data-index="${index}"]`)?.focus());
 }
 
+function onRowClick(index: number, event: MouseEvent): void {
+	if (event.ctrlKey || event.metaKey) selection.toggle(index);
+	else if (event.shiftKey) selection.extend(index, index);
+	else selection.only(index);
+	current.value = index;
+}
+
+/** Two clicks that build a selection are not a double click. */
+function onRowDoubleClick(index: number, event: MouseEvent): void {
+	if (!event.ctrlKey && !event.metaKey && !event.shiftKey) openRow(index);
+}
+
 let typed = "";
 let typedTimer: ReturnType<typeof setTimeout> | null = null;
 
 function onListKeydown(event: KeyboardEvent): void {
 	const entries = sorted.value;
-	if (event.ctrlKey || event.altKey || event.metaKey) return;
+	if (event.altKey) return;
+	const control = event.ctrlKey || event.metaKey;
+	if (control && !event.shiftKey && event.key.toLowerCase() === "a") {
+		event.preventDefault();
+		selection.all();
+		return;
+	}
+	if (event.key === " ") {
+		event.preventDefault();
+		if (control) selection.toggle(current.value);
+		else if (event.shiftKey) selection.extend(current.value, current.value);
+		else selection.only(current.value);
+		return;
+	}
 	const page = Math.max(1, Math.floor((listEl.value?.clientHeight ?? 0) / ROW_HEIGHT) - 1) || 10;
 	let to: number | null = null;
 	if (event.key === "PageDown") to = Math.min(entries.length - 1, current.value + page);
@@ -973,9 +1023,13 @@ function onListKeydown(event: KeyboardEvent): void {
 	else to = listMove(entries.length, current.value, event.key, "vertical");
 	if (to !== null) {
 		event.preventDefault();
+		// Ctrl moves the keyboard alone, to a row that Ctrl+Space then adds.
+		if (event.shiftKey) selection.extend(to, current.value);
+		else if (!control) selection.only(to);
 		focusRow(to);
 		return;
 	}
+	if (control) return;
 	if (event.key === "Enter") {
 		event.preventDefault();
 		openRow(current.value);
@@ -986,7 +1040,7 @@ function onListKeydown(event: KeyboardEvent): void {
 		goUp();
 		return;
 	}
-	if (event.key.length === 1 && event.key !== " ") {
+	if (event.key.length === 1) {
 		typed += event.key;
 		if (typedTimer !== null) clearTimeout(typedTimer);
 		typedTimer = setTimeout(() => {
@@ -999,6 +1053,7 @@ function onListKeydown(event: KeyboardEvent): void {
 		);
 		if (found !== null) {
 			event.preventDefault();
+			selection.only(found);
 			focusRow(found);
 		}
 	}
@@ -1132,15 +1187,65 @@ const downloadNoteId = useId();
 const downloading = ref(false);
 const downloadFailure = ref<Extract<DownloadStart, { kind: "failed" }> | null>(null);
 
-/** Why "Download…" cannot act on the selected row, or null when it can (#840). */
+const downloadCard = useDownloadCardStore();
+
+function c(key: keyof typeof downloadCardMessages, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, downloadCardMessages[key], parameters);
+}
+
+const selectedEntries = computed(() =>
+	sorted.value.filter((entry) => selection.selected.value.has(entry.name)),
+);
+/** What a download takes of the selection: links and what is neither file nor folder stay out. */
+const downloadable = computed(() =>
+	selectedEntries.value.filter((entry) => entry.kind === "file" || entry.kind === "directory"),
+);
+/** One file selected alone goes through the save dialog; anything else through the card. */
+const singleFile = computed(() =>
+	selectedEntries.value.length === 1 && selectedEntries.value[0]?.kind === "file"
+		? selectedEntries.value[0]
+		: null,
+);
+
+const downloadLabel = computed(() =>
+	downloadable.value.length > 1
+		? c("downloadItems", { count: numberFormat.value.format(downloadable.value.length) })
+		: t("download"),
+);
+
+/** Why "Download…" cannot act on the selection, or null when it can (#840). */
 const downloadBlocked = computed<string | null>(() => {
-	const entry = sorted.value[current.value];
-	if (listing.value === null || entry === undefined) return t("selectDownload");
-	if (entry.kind === "symlink") return t("downloadLink");
-	if (entry.kind === "directory") return t("noFolderDownload");
-	if (entry.kind !== "file") return t("selectDownload");
-	return null;
+	const chosen = selectedEntries.value;
+	if (listing.value === null || listedFor.value !== props.channelId || chosen.length === 0) {
+		return t("selectDownload");
+	}
+	if (style.value === "windows" && listing.value.path === "/") return c("drive");
+	if (downloadable.value.length === 0) {
+		return chosen.every((entry) => entry.kind === "symlink") ? t("downloadLink") : c("notFiles");
+	}
+	return singleFile.value === null && !isTauriRuntime() ? c("appOnly") : null;
 });
+
+/** "3 selected, 1 link will be left out", once several rows are. */
+const selectionNote = computed<string | null>(() => {
+	const chosen = selectedEntries.value;
+	if (chosen.length < 2) return null;
+	const counted = (count: number, one: "linksOne" | "othersOne", many: "linksMany" | "othersMany") =>
+		count === 0
+			? []
+			: [c(isSingular(language.locale, count) ? one : many, { count: numberFormat.value.format(count) })];
+	return [
+		c("selected", { count: numberFormat.value.format(chosen.length) }),
+		...counted(chosen.filter((entry) => entry.kind === "symlink").length, "linksOne", "linksMany"),
+		...counted(chosen.filter((entry) => entry.kind === "other").length, "othersOne", "othersMany"),
+	].join(", ");
+});
+
+/** The button goes with the selection: the keyboard goes back to the list. */
+function clearSelection(): void {
+	selection.clear();
+	void nextTick(() => focusRow(current.value));
+}
 
 /** Whether this browser or desktop runs on Windows, for the names its files may hold. */
 function onWindows(): boolean {
@@ -1148,13 +1253,27 @@ function onWindows(): boolean {
 	return /win/i.test(data?.platform ?? navigator.platform ?? "");
 }
 
-/** "Download…": the selected file, through the desktop's dialog or the browser's downloads. */
+/** "Download…": the file alone, through the desktop's dialog or the browser's downloads; or the card. */
 async function download(): Promise<void> {
 	const shown = listing.value;
-	const entry = sorted.value[current.value];
-	if (shown === null || shown === undefined || entry === undefined || downloadBlocked.value !== null) return;
-	downloading.value = true;
+	if (shown === null || downloadBlocked.value !== null) return;
 	downloadFailure.value = null;
+	const entry = singleFile.value;
+	if (entry === null) {
+		if (props.hostId === null) return;
+		downloadCard.open({
+			channelId: props.channelId,
+			hostId: props.hostId,
+			hostLabel: props.hostLabel,
+			dir: shown.path,
+			style: style.value,
+			entries: selectedEntries.value,
+			cutShort: selection.tookAll.value && shown.truncated > 0,
+			windows: onWindows(),
+		});
+		return;
+	}
+	downloading.value = true;
 	try {
 		const started = await downloadHostFile({
 			channelId: props.channelId,
@@ -1169,8 +1288,8 @@ async function download(): Promise<void> {
 	}
 }
 
-/** The confirmation went: the keyboard goes back to the list. */
-function onUploadCardDone(): void {
+/** The card went: the keyboard goes back to the list. */
+function onCardDone(): void {
 	void nextTick(() => focusRow(current.value));
 }
 
@@ -1522,10 +1641,16 @@ defineExpose({ reload });
 	color: var(--nt-sidebar-text, var(--nt-fg));
 	cursor: default;
 	outline: none;
+	user-select: none;
 }
 
 .files-row:hover {
 	background: var(--nt-hover);
+}
+
+.files-row--selected,
+.files-row--selected.files-row--current {
+	background: color-mix(in srgb, var(--nt-accent) 26%, transparent);
 }
 
 .files-row--current {

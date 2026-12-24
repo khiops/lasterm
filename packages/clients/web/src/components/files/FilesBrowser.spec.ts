@@ -15,8 +15,9 @@ import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useToastStore } from "../../stores/toast.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
+import type { DownloadsEngine } from "../../utils/desktop-downloads.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
-import type { FileListingView, FilesAnswer } from "../../utils/host-files.js";
+import type { FileListingView, FilesAnswer, FolderTree } from "../../utils/host-files.js";
 import FilesBrowser from "./FilesBrowser.vue";
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +29,11 @@ const mocks = vi.hoisted(() => ({
 				hidden: boolean,
 			) => Promise<FilesAnswer<FileListingView>>
 		>(),
+	readHostTree:
+		vi.fn<
+			(hostId: string, path: string, signal: AbortSignal) => Promise<FilesAnswer<FolderTree>>
+		>(),
+	start: vi.fn<DownloadsEngine["start"]>(),
 	createHostFolder:
 		vi.fn<(channelId: string, path: string) => Promise<FilesAnswer<{ path: string }>>>(),
 	hubFetch: vi.fn<(input: string | URL, init?: RequestInit) => Promise<Response>>(),
@@ -46,7 +52,17 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("../../utils/host-files.js", () => ({
 	listHostFiles: mocks.listHostFiles,
 	createHostFolder: mocks.createHostFolder,
+	readHostTree: mocks.readHostTree,
 	HUB_UNREACHABLE: "HUB_UNREACHABLE",
+}));
+
+vi.mock("../../utils/desktop-downloads.js", () => ({
+	downloadsEngine: (): DownloadsEngine => ({
+		offerFolder: async () => ({ id: "D", path: "C:\\Users\\pi\\Downloads" }),
+		chooseFolder: async () => null,
+		count: async () => ({ id: "N1", taken: [] }),
+		start: mocks.start,
+	}),
 }));
 
 const A = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
@@ -70,6 +86,14 @@ const file = (name: string): FileEntryView => ({
 	attributes: null,
 	owner: null,
 	group: null,
+});
+
+const link = (name: string): FileEntryView => ({
+	...file(name),
+	kind: "symlink",
+	size: null,
+	linkTarget: "/x",
+	linkKind: "file",
 });
 
 /** The host's folders, as the hub would list them. */
@@ -171,6 +195,8 @@ beforeEach(() => {
 		listing(path),
 	);
 	mocks.createHostFolder.mockReset();
+	mocks.readHostTree.mockReset();
+	mocks.start.mockReset().mockResolvedValue();
 	sent = [];
 	useWriteLockStore().setWsClient({
 		send: (msg: ProtocolMessage) => sent.push(msg),
@@ -906,6 +932,8 @@ describe("Download… (#840)", () => {
 		useAuthStore().token = "SECRET-BEARER";
 		mountBrowser({ writer: false });
 		await settle();
+		rowEl("report.txt").click();
+		await nextTick();
 		expect(downloadButton().disabled).toBe(false);
 		downloadButton().click();
 		await settle();
@@ -933,6 +961,8 @@ describe("Download… (#840)", () => {
 		const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
 		mountBrowser({ writer: false });
 		await settle();
+		rowEl("a:b.txt").click();
+		await nextTick();
 		downloadButton().click();
 		await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
 		expect(mocks.invoke.mock.calls[0]).toEqual(["pick_download_target", { name: "a_b.txt" }]);
@@ -966,6 +996,8 @@ describe("Download… (#840)", () => {
 		try {
 			mountBrowser({ writer: false });
 			await settle();
+			rowEl("report.txt").click();
+			await nextTick();
 			// Two downloads at the same instant.
 			downloadButton().click();
 			await vi.waitFor(() => expect(ids()).toHaveLength(1));
@@ -1004,6 +1036,8 @@ describe("Download… (#840)", () => {
 		);
 		mountBrowser({ writer: false });
 		await settle();
+		rowEl("report.txt").click();
+		await nextTick();
 		downloadButton().click();
 		await settle();
 		const alert = document.querySelector('[role="alert"]');
@@ -1054,6 +1088,8 @@ describe("Download… (#840)", () => {
 		await language.initialize();
 		mountBrowser({ writer: false });
 		await settle();
+		rowEl("report.txt").click();
+		await nextTick();
 		downloadButton().click();
 		await vi.waitFor(() =>
 			expect(mocks.invoke.mock.calls.some(([command]) => command === "download_hub_file_to")).toBe(
@@ -1111,6 +1147,8 @@ describe("Download… (#840)", () => {
 		);
 		mountBrowser({ writer: false });
 		await settle();
+		rowEl("report.txt").click();
+		await nextTick();
 		downloadButton().click();
 		await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
 		expect(document.querySelector('[role="alert"]')?.textContent).toContain("event API gone");
@@ -1139,6 +1177,8 @@ describe("Download… (#840)", () => {
 		);
 		mountBrowser({ writer: false });
 		await settle();
+		rowEl("report.txt").click();
+		await nextTick();
 		downloadButton().click();
 		await vi.waitFor(() => expect(mocks.listen).toHaveBeenCalledTimes(1));
 		const toasts = useToastStore();
@@ -1154,34 +1194,253 @@ describe("Download… (#840)", () => {
 		expect(commands).not.toContain("download_hub_file_to");
 	});
 
-	it("download a file as a reader: disabled on a link or a folder, with the reason", async () => {
-		showEntries([
-			{
-				name: "latest",
-				kind: "symlink",
-				size: null,
-				mtime: null,
-				mode: null,
-				attributes: null,
-				owner: null,
-				group: null,
-				linkTarget: "/x",
-				linkKind: "file",
-			},
-			folder("logs"),
+	const reason = () =>
+		root.querySelector(`#${CSS.escape(downloadButton().getAttribute("aria-describedby") ?? "")}`)
+			?.textContent;
+	const notes = (): string =>
+		[...root.querySelectorAll(".files-actions__note")]
+			.map((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim())
+			.join(" | ");
+	const card = (): HTMLElement | null => root.querySelector(".download-card");
+	const other = (name: string): FileEntryView => ({ ...file(name), kind: "other" });
+
+	it("downloads a selection: a folder, a file and a link, as a reader", async () => {
+		mocks.tauri = true;
+		showEntries([folder("www"), file("notes.md"), link("latest"), file("unselected.txt")]);
+		mocks.readHostTree.mockResolvedValue({
+			ok: true,
+			value: { entries: [{ relPath: "index.html", kind: "file", size: 5 }] },
+		});
+		mountBrowser({ writer: false });
+		await settle();
+		rowEl("www").click();
+		for (const name of ["notes.md", "latest"]) {
+			rowEl(name).dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
+		}
+		await nextTick();
+		expect(downloadButton().textContent?.trim()).toBe("Download 2 items…");
+		expect(downloadButton().disabled).toBe(false);
+		expect(notes()).toContain("3 selected, 1 link will be left out · Clear selection");
+		downloadButton().click();
+		await vi.waitFor(() =>
+			expect(card()?.querySelector<HTMLButtonElement>("[data-download-start]")?.disabled).toBe(
+				false,
+			),
+		);
+		// The card takes the place of the actions.
+		expect(root.querySelector(".files-actions")).toBeNull();
+		card()?.querySelector<HTMLButtonElement>("[data-download-start]")?.click();
+		await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledTimes(1));
+		expect(mocks.readHostTree.mock.calls.map(([host, path]) => [host, path])).toEqual([
+			["H", "/srv/drop/www"],
 		]);
-		mountBrowser({ writer: true });
+		expect(mocks.start.mock.calls[0]?.[0]).toMatchObject({ channelId: A, hostId: "H" });
+		expect(mocks.start.mock.calls[0]?.[0].items).toEqual([
+			{ source: "/srv/drop/www", path: "www", kind: "folder", size: null },
+			{ source: "/srv/drop/www/index.html", path: "www/index.html", kind: "file", size: 5 },
+			{ source: "/srv/drop/notes.md", path: "notes.md", kind: "file", size: 10 },
+		]);
 		await settle();
-		expect(downloadButton().disabled).toBe(true);
-		const reason = () =>
-			root.querySelector(`#${CSS.escape(downloadButton().getAttribute("aria-describedby") ?? "")}`)
-				?.textContent;
-		// Folders list first: the keyboard starts on the folder, then moves to the link.
-		expect(reason()).toBe("Downloading folders is not available yet");
-		key(rowEl("logs"), "ArrowDown");
+		expect(card()).toBeNull();
+		expect(root.querySelector(".files-actions")).not.toBeNull();
+	});
+
+	it("downloads a selection: a file and a link go through the card, one file does not", async () => {
+		mocks.tauri = true;
+		mocks.invoke.mockResolvedValue({ outcome: "cancelled" });
+		mocks.listen.mockResolvedValue(() => {});
+		showEntries([file("notes.md"), link("latest")]);
+		mountBrowser({ writer: false });
 		await settle();
+		rowEl("notes.md").click();
+		await nextTick();
+		expect(downloadButton().textContent?.trim()).toBe("Download…");
+		downloadButton().click();
+		await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
+		await settle();
+		expect(card()).toBeNull();
+		expect(mocks.invoke.mock.calls.map(([command]) => command)).toEqual(["pick_download_target"]);
+		key(rowEl("notes.md"), "a", { ctrlKey: true });
+		await nextTick();
+		downloadButton().click();
+		await settle();
+		expect(card()).not.toBeNull();
+		expect(mocks.invoke).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["nothing", [folder("www")], "Select what to download"],
+		[
+			"only a link",
+			[link("latest")],
+			"Links are not followed — open the folder the link points to",
+		],
+		["only a socket", [other("run.sock")], "Only files and folders can be downloaded"],
+	])("downloads a selection: disabled with its reason, %s", async (what, entries, expected) => {
+		mocks.tauri = true;
+		showEntries(entries);
+		mountBrowser();
+		await settle();
+		if (what !== "nothing") rowEl(entries[0]?.name ?? "").click();
+		await nextTick();
 		expect(downloadButton().disabled).toBe(true);
-		expect(reason()).toBe("Links are not followed — open the folder the link points to");
+		expect(reason()).toBe(expected);
+	});
+
+	it("downloads a selection: a whole drive is refused, a folder of it is not", async () => {
+		mocks.tauri = true;
+		mocks.listHostFiles.mockImplementation(async (_channel, path) => ({
+			ok: true,
+			value:
+				path === "C:\\"
+					? { path, entries: [folder("logs")], truncated: 0 }
+					: { path: "/", entries: [folder("C:\\")], truncated: 0, start: "home" },
+		}));
+		mountBrowser({ hostOs: "windows" });
+		await settle();
+		rowEl("C:\\").click();
+		await nextTick();
+		expect(downloadButton().disabled).toBe(true);
+		expect(reason()).toBe("A whole drive cannot be downloaded. Open it and select what you need.");
+		useFilesPanelStore().browse(A, "C:\\");
+		await settle();
+		rowEl("logs").click();
+		await nextTick();
+		expect(downloadButton().disabled).toBe(false);
+	});
+
+	it("downloads a selection: in a browser, a folder says where it works", async () => {
+		showEntries([folder("www"), file("notes.md")]);
+		mountBrowser();
+		await settle();
+		rowEl("www").click();
+		await nextTick();
+		expect(downloadButton().disabled).toBe(true);
+		expect(reason()).toBe("Downloading folders works in the Lasterm app for now");
+		rowEl("notes.md").click();
+		await nextTick();
+		expect(downloadButton().disabled).toBe(false);
+	});
+});
+
+describe("the selection (#840)", () => {
+	const selected = (): string[] =>
+		[...root.querySelectorAll<HTMLElement>('.files-row[aria-selected="true"]')].map(
+			(row) => row.querySelector(".files-row__name")?.textContent ?? "",
+		);
+	const click = (name: string, init: MouseEventInit = {}): void => {
+		rowEl(name).dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
+	};
+	const currentRow = (): HTMLElement =>
+		root.querySelector<HTMLElement>('.files-row[tabindex="0"]') as HTMLElement;
+	const FIVE = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+	let entries: FileEntryView[];
+	let truncated: number;
+
+	beforeEach(async () => {
+		entries = FIVE.map(file);
+		truncated = 0;
+		mocks.tauri = true;
+		mocks.listHostFiles.mockImplementation(async (_channel, path) => ({
+			ok: true,
+			value: { path: path ?? "/srv/drop", entries, truncated, start: "fallback" },
+		}));
+		mountBrowser();
+		await settle();
+	});
+
+	afterEach(() => {
+		mocks.tauri = false;
+	});
+
+	it("selects several entries with the mouse", async () => {
+		expect(root.querySelector('[role="grid"]')?.getAttribute("aria-multiselectable")).toBe("true");
+		expect(selected()).toEqual([]);
+		click("b.txt");
+		await nextTick();
+		expect(selected()).toEqual(["b.txt"]);
+		click("d.txt", { ctrlKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["b.txt", "d.txt"]);
+		click("b.txt", { ctrlKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["d.txt"]);
+		// The range runs from the last row toggled or selected alone, either way.
+		click("d.txt");
+		click("b.txt", { shiftKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["b.txt", "c.txt", "d.txt"]);
+		click("e.txt", { shiftKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["d.txt", "e.txt"]);
+		click("a.txt");
+		await nextTick();
+		expect(selected()).toEqual(["a.txt"]);
+	});
+
+	it("selects several entries with the keyboard", async () => {
+		key(currentRow(), "ArrowDown");
+		await nextTick();
+		expect(selected()).toEqual(["b.txt"]);
+		key(currentRow(), "ArrowDown", { shiftKey: true });
+		await nextTick();
+		key(currentRow(), "ArrowDown", { shiftKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["b.txt", "c.txt", "d.txt"]);
+		key(currentRow(), "ArrowUp", { shiftKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["b.txt", "c.txt"]);
+		// Ctrl+arrow moves alone; Ctrl+Space adds the row it reached.
+		key(currentRow(), "ArrowDown", { ctrlKey: true });
+		await nextTick();
+		key(currentRow(), "ArrowDown", { ctrlKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["b.txt", "c.txt"]);
+		key(currentRow(), " ", { ctrlKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["b.txt", "c.txt", "e.txt"]);
+		key(currentRow(), " ", { ctrlKey: true });
+		await nextTick();
+		expect(selected()).toEqual(["b.txt", "c.txt"]);
+		key(currentRow(), "a", { ctrlKey: true });
+		await nextTick();
+		expect(selected()).toEqual(FIVE);
+	});
+
+	it("selects several entries, kept by name through a refresh and ended by a folder change", async () => {
+		click("b.txt");
+		click("d.txt", { ctrlKey: true });
+		// A new first row moves every index; one of the two is gone.
+		entries = ["0.txt", "a.txt", "c.txt", "d.txt", "e.txt"].map(file);
+		root.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')?.click();
+		await settle();
+		expect(selected()).toEqual(["d.txt"]);
+		useFilesPanelStore().browse(A, "/srv/app");
+		await settle();
+		expect(selected()).toEqual([]);
+	});
+
+	it("selects several entries: Ctrl+A in a listing cut short, and the card says so", async () => {
+		truncated = 12;
+		root.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')?.click();
+		await settle();
+		const open = async (): Promise<string> => {
+			[...root.querySelectorAll<HTMLButtonElement>(".files-actions .files-btn")]
+				.find((button) => (button.textContent ?? "").includes("Download"))
+				?.click();
+			await settle();
+			const text = root.querySelector(".download-card")?.textContent ?? "none";
+			key(root.querySelector(".download-card") as HTMLElement, "Escape");
+			await settle();
+			return text;
+		};
+		key(currentRow(), "a", { ctrlKey: true });
+		await nextTick();
+		expect(await open()).toContain("The panel shows only part of this folder");
+		click("a.txt");
+		click("b.txt", { ctrlKey: true });
+		await nextTick();
+		expect(await open()).not.toContain("The panel shows only part of this folder");
 	});
 });
 

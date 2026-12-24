@@ -1,6 +1,7 @@
 import { createPinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { setWindowPlace } from "../composables/useModalFocus.js";
 import { useShortcutsOverlay } from "../composables/useShortcutsOverlay.js";
 import { useHostVerifyStore } from "../stores/host-verify.js";
 import CloseModal from "./CloseModal.vue";
@@ -14,6 +15,7 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	document.body.replaceChildren();
+	setWindowPlace(() => null);
 });
 
 async function settle(): Promise<void> {
@@ -23,19 +25,18 @@ async function settle(): Promise<void> {
 function mount(
 	visible: { value: boolean },
 	withHostKey = false,
-	fallbackFocus?: () => HTMLElement | null,
+	windowPlace: () => HTMLElement | null = () => null,
 ) {
 	const pinia = createPinia();
-	const fallback = fallbackFocus ?? (() => null);
+	setWindowPlace(windowPlace);
 	const root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp({
 		render: () => [
-			...(withHostKey ? [h(HostKeyWarning, { fallbackFocus: fallback })] : []),
+			...(withHostKey ? [h(HostKeyWarning)] : []),
 			h(ShortcutsOverlay),
 			h(CloseModal, {
 				visible: visible.value,
-				fallbackFocus: fallback,
 				onCancel: () => {
 					visible.value = false;
 				},
@@ -140,7 +141,7 @@ describe("modal layers follow the dialog that opened last", () => {
 		expect(document.activeElement).toBe(helpKeyboard);
 	});
 
-	it("uses the pane fallback when help below Close Lasterm closes first", async () => {
+	it("gives it to the window's place when help below Close Lasterm closes first", async () => {
 		const visible = ref(false);
 		const terminal = document.createElement("button");
 		document.body.appendChild(terminal);

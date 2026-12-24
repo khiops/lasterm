@@ -99,6 +99,70 @@ describe("Per-Host Overrides", () => {
 		expect(badge()).toBe("Default");
 	});
 
+	it("gives the keyboard back to the list, disabled while the hub answered (#1441)", async () => {
+		mocks.hubFetch.mockResolvedValueOnce(hostProfiles());
+		await mount();
+		let answer = (_: Response) => {};
+		mocks.hubFetch.mockReturnValueOnce(
+			new Promise<Response>((done) => {
+				answer = done;
+			}),
+		);
+		const control = select() as HTMLSelectElement;
+		control.focus();
+		control.value = "pin";
+		control.dispatchEvent(new Event("change"));
+		await settle();
+		expect(control.disabled).toBe(true);
+		// A browser takes the keyboard off a disabled list; happy-dom leaves it there.
+		const elsewhere = document.createElement("button");
+		document.body.append(elsewhere);
+		elsewhere.focus();
+		elsewhere.remove();
+		expect(document.activeElement).toBe(document.body);
+		answer(new Response(null, { status: 204 }));
+		await settle();
+		expect(document.activeElement).toBe(control);
+	});
+
+	it.each([
+		["last", [0, 1], "pin", 204],
+		["first", [1, 0], "pin", 204],
+		["first, refusing it", [1, 0], "pin", 500],
+		["first, the override removed", [1, 0], "", 204],
+	])(
+		"gives it to the list changed last, the hub answering for it %s",
+		async (_, order, value, status) => {
+			mocks.hubFetch.mockImplementation(async () => hostProfiles("hide"));
+			await mount();
+			useHostsStore().hosts = [HOST, { ...HOST, id: "H2", label: "nas" } as Host];
+			await settle();
+			const answers: ((r: Response) => void)[] = [];
+			mocks.hubFetch.mockImplementation((_url: string, init?: RequestInit) =>
+				init?.method === "PUT" || init?.method === "DELETE"
+					? new Promise<Response>((done) => answers.push(done))
+					: Promise.resolve(hostProfiles("pin")),
+			);
+			const [first, second] = root.querySelectorAll<HTMLSelectElement>("select.override-select");
+			for (const list of [first, second]) {
+				list?.focus();
+				if (list) list.value = list === second ? value : "pin";
+				list?.dispatchEvent(new Event("change"));
+				await settle();
+			}
+			const elsewhere = document.createElement("button");
+			document.body.append(elsewhere);
+			elsewhere.focus();
+			elsewhere.remove();
+			for (const index of order) {
+				answers[index]?.(new Response(null, { status: index === 1 ? status : 204 }));
+				await settle();
+				const answered = index === 1 || order[0] === 1;
+				expect(document.activeElement).toBe(answered ? second : document.body);
+			}
+		},
+	);
+
 	it("names the override in the active language and sends the unchanged default value", async () => {
 		mocks.hubFetch.mockResolvedValueOnce(hostProfiles());
 		await mount();

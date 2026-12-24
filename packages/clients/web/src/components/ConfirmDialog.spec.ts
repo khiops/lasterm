@@ -3,8 +3,9 @@
  * stays inside, and the keyboard goes back to where it was when the dialog closes.
  */
 import { createPinia } from "pinia";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import { setWindowPlace } from "../composables/useModalFocus.js";
 import ConfirmDialog from "./ConfirmDialog.vue";
 
 let app: App | null = null;
@@ -14,7 +15,7 @@ afterEach(() => {
 	document.body.innerHTML = "";
 });
 
-async function mountAsking(showRemember = false, fallbackFocus?: () => HTMLElement | null) {
+async function mountAsking(showRemember = false) {
 	const visible = ref(false);
 	const events: string[] = [];
 	const root = document.createElement("div");
@@ -31,7 +32,6 @@ async function mountAsking(showRemember = false, fallbackFocus?: () => HTMLEleme
 				message: "It ends terminals.",
 				confirmLabel: "Update agent",
 				showRemember,
-				...(fallbackFocus === undefined ? {} : { fallbackFocus }),
 				onCancel: () => {
 					events.push("cancel");
 					visible.value = false;
@@ -91,10 +91,12 @@ describe("the confirmation dialog's keyboard (#1189)", () => {
 		expect(document.activeElement).toBe(opener);
 	});
 
-	it("gives the keyboard to the fallback when what had it is gone", async () => {
+	it("gives the keyboard to the window's place when what had it is gone", async () => {
 		const stay = document.createElement("button");
 		document.body.appendChild(stay);
-		const { visible, opener } = await mountAsking(false, () => stay);
+		setWindowPlace(() => stay);
+		onTestFinished(() => setWindowPlace(() => null));
+		const { visible, opener } = await mountAsking();
 		visible.value = true;
 		await nextTick();
 		await nextTick();

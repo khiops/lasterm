@@ -3,7 +3,7 @@
 	<!-- SshKeyCard component -->
 	<div
 		v-if="entry.type === 'directory'"
-		class="key-card key-card--dir"
+		class="key-card key-card--dir surface-row"
 		@click="emit('select')"
 	>
 		<svg class="key-card-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -20,8 +20,8 @@
 	<!-- Key mode -->
 	<div
 		v-else
-		class="key-card key-card--key"
-		:class="{ 'key-card--selected': selected }"
+		class="key-card key-card--key surface-row"
+		:class="{ 'key-card--selected surface-row--selected': selected }"
 		@click="emit('select')"
 	>
 		<div class="key-card-main">
@@ -34,15 +34,24 @@
 				<span v-if="entry.algorithm" :class="['key-card-badge', 'key-card-badge--algo', algoBadgeClass(entry.algorithm)]">{{ entry.algorithm }}</span>
 				<span v-if="entry.encrypted" class="key-card-badge key-card-badge--danger">{{ text(copy.encrypted) }}</span>
 			</div>
-			<button v-if="!confirmDelete" class="key-card-delete" :title="text(copy.deleteKey)" @click.stop="confirmDelete = true">
-				<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-					<path d="M2 3h10M5 3V2h4v1M3 3l.8 9h6.4L11 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-				</svg>
-			</button>
-			<div v-else class="key-card-confirm" @click.stop>
+			<AppButton
+				v-if="!confirmDelete"
+				icon
+				size="small"
+				kind="quiet"
+				class="key-card-delete"
+				:label="text(copy.deleteKey)"
+				@click.stop="confirmDelete = true"
+			>
+				<AppIcon name="trash" />
+			</AppButton>
+			<!-- Cancel stands where the bin was, so that a second click deletes nothing. In a narrow
+			     window it goes to the next line: the bin's place stays, and does nothing. -->
+			<span v-if="confirmDelete" class="key-card-bin-place" @click.stop></span>
+			<div v-if="confirmDelete" class="key-card-confirm" @click.stop>
 				<span class="key-card-confirm-label">{{ text(copy.deleteQuestion) }}</span>
-				<button class="key-card-confirm-btn key-card-confirm-btn--danger" @click.stop="emit('delete')">{{ text(copy.delete) }}</button>
-				<button class="key-card-confirm-btn" @click.stop="confirmDelete = false">{{ text(copy.cancel) }}</button>
+				<AppButton size="small" kind="danger" class="key-card-confirm-btn key-card-confirm-btn--danger" @click.stop="emit('delete')">{{ text(copy.delete) }}</AppButton>
+				<AppButton size="small" class="key-card-confirm-btn" @click.stop="confirmDelete = false">{{ text(copy.cancel) }}</AppButton>
 			</div>
 		</div>
 		<div class="key-card-meta">
@@ -59,6 +68,8 @@ import type { SshKeyEntry } from "@lasterm/shared";
 import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { sshKeyPickerMessages as copy } from "../i18n/ssh-import-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 
 const props = defineProps<{
 	entry: SshKeyEntry;
@@ -77,7 +88,7 @@ function text(value: LocalizedMessage, parameters?: Readonly<Record<string, stri
 	return message(language.locale, value, parameters);
 }
 
-/** The badge's colour, by algorithm: its rule names the theme's variable (#936). */
+/** The badge's colour, by algorithm: its rule names one that reads on the surface (#936). */
 function algoBadgeClass(algorithm: string): string {
 	const alg = algorithm.toUpperCase();
 	if (alg.includes("ED25519")) return "key-card-badge--ed25519";
@@ -114,39 +125,14 @@ function formatDate(mtime: string): string {
 	align-items: center;
 	gap: 8px;
 	padding: 10px 12px;
-	background: var(--nt-bg-surface);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
+	border: 1px solid var(--s-line);
+	border-radius: 10px;
 	cursor: pointer;
-	transition: border-color 0.15s ease;
-}
-
-.key-card:hover {
-	border-color: var(--nt-fg-muted);
 }
 
 .key-card--selected {
-	border-color: var(--nt-accent);
-	box-shadow: 0 0 0 1px var(--nt-accent);
-}
-
-.key-card--dir {
-	flex-direction: row;
-}
-
-.key-card--dir .key-card-name {
-	flex: 1;
-	font-size: 13px;
-	font-weight: 500;
-	color: var(--nt-fg);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.key-card-chevron {
-	color: var(--nt-fg-muted);
-	flex-shrink: 0;
+	border-color: var(--s-mark);
+	box-shadow: 0 0 0 1px var(--s-mark);
 }
 
 .key-card--key {
@@ -157,23 +143,24 @@ function formatDate(mtime: string): string {
 
 .key-card-main {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	justify-content: flex-end;
+	gap: 6px 8px;
 }
 
-.key-card-icon {
+.key-card-icon,
+.key-card-chevron {
 	flex-shrink: 0;
-	color: var(--nt-fg-muted);
 }
 
 .key-card-name {
-	font-size: 13px;
-	font-weight: 600;
-	color: var(--nt-fg);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 	flex: 1;
+	min-width: 6em;
+	overflow-wrap: anywhere;
+	color: var(--s-text);
+	font-size: 13px;
+	font-weight: 500;
 }
 
 .key-card-name--mono {
@@ -183,69 +170,48 @@ function formatDate(mtime: string): string {
 
 .key-card-badges {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 4px;
-	flex-shrink: 0;
 }
 
+/* A badge's colour is its text's and its border's; it has no wash of its own, for the card has
+   one under it when hovered. */
 .key-card-badge {
+	--badge: var(--s-soft);
 	display: inline-flex;
 	align-items: center;
 	padding: 1px 6px;
-	font-size: 10px;
-	font-weight: 600;
-	border-radius: 4px;
-	border: 1px solid transparent;
+	border: 1px solid color-mix(in srgb, var(--badge) 45%, transparent);
+	border-radius: 6px;
+	color: var(--badge);
+	font-size: 11px;
+	font-weight: 500;
 	white-space: nowrap;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-}
-
-/* An algorithm's badge, in the colour its class names. */
-.key-card-badge--algo {
-	--algo-color: var(--nt-fg-muted);
-	color: var(--algo-color);
-	background: color-mix(in srgb, var(--algo-color) 13%, transparent);
-	border-color: color-mix(in srgb, var(--algo-color) 30%, transparent);
 }
 
 .key-card-badge--ed25519 {
-	--algo-color: var(--nt-badge-info);
+	--badge: var(--s-text);
 }
 
 .key-card-badge--ecdsa {
-	--algo-color: var(--nt-badge-success);
+	--badge: var(--s-success);
 }
 
 .key-card-badge--rsa {
-	--algo-color: var(--nt-badge-warning);
+	--badge: var(--s-warning);
 }
 
-.key-card-badge--dsa {
-	--algo-color: var(--nt-badge-danger);
-}
-
-.key-card-badge--count {
-	color: var(--nt-fg-muted);
-	background: color-mix(in srgb, var(--nt-fg-muted) 13%, transparent);
-	border-color: color-mix(in srgb, var(--nt-fg-muted) 25%, transparent);
-}
-
+.key-card-badge--dsa,
 .key-card-badge--danger {
-	color: var(--nt-badge-danger);
-	background: color-mix(in srgb, var(--nt-badge-danger) 13%, transparent);
-	border-color: color-mix(in srgb, var(--nt-badge-danger) 30%, transparent);
+	--badge: var(--s-danger);
 }
 
 .key-card-meta {
 	display: flex;
-	gap: 10px;
+	flex-wrap: wrap;
+	gap: 2px 10px;
 	padding-left: 26px;
-}
-
-.key-card-meta-item {
 	font-size: 11px;
-	color: var(--nt-fg-muted);
-	white-space: nowrap;
 }
 
 .key-card-fingerprint {
@@ -253,67 +219,24 @@ function formatDate(mtime: string): string {
 	cursor: help;
 }
 
-.key-card-delete {
-	flex-shrink: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
+.key-card-bin-place {
 	width: 24px;
 	height: 24px;
-	padding: 0;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	color: var(--nt-fg-muted);
-	cursor: pointer;
-	opacity: 0;
-	transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.key-card:hover .key-card-delete {
-	opacity: 1;
-}
-
-.key-card-delete:hover {
-	color: var(--nt-danger);
-	border-color: var(--nt-danger);
-	background: rgba(var(--nt-danger-rgb, 220 50 50), 0.08);
+	cursor: default;
 }
 
 .key-card-confirm {
+	/* The buttons' washes stand on the ground, not on the row's: washes never add up. */
+	background: var(--s-ground);
+	border-radius: 6px;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
-	flex-shrink: 0;
+	cursor: default;
 }
 
 .key-card-confirm-label {
-	font-size: 11px;
-	color: var(--nt-fg-muted);
-}
-
-.key-card-confirm-btn {
-	padding: 2px 8px;
-	font-size: 11px;
-	font-family: inherit;
-	background: rgba(var(--nt-fg-rgb), 0.06);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.key-card-confirm-btn:hover {
-	background: rgba(var(--nt-fg-rgb), 0.12);
-}
-
-.key-card-confirm-btn--danger {
-	background: rgba(var(--nt-danger-rgb, 220 50 50), 0.12);
-	border-color: var(--nt-danger);
-	color: var(--nt-danger);
-}
-
-.key-card-confirm-btn--danger:hover {
-	background: rgba(var(--nt-danger-rgb, 220 50 50), 0.22);
+	font-size: 12px;
 }
 </style>

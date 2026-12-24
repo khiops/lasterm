@@ -2,9 +2,9 @@
 	<div class="visual-profile-settings">
 		<!-- Preset selector -->
 		<div class="field">
-			<label class="field-label">{{ t('preset') }}</label>
-			<div class="preset-group" role="radiogroup" :aria-label="t('preset')">
-				<label v-for="p in presetOptions" :key="p" class="preset-radio">
+			<div class="field-label">{{ t('preset') }}</div>
+			<div class="app-segments" role="radiogroup" :aria-label="t('preset')">
+				<label v-for="p in presetOptions" :key="p">
 					<input
 						type="radio"
 						:value="p"
@@ -12,54 +12,57 @@
 						name="visual-preset"
 						@change="onPresetChange(p)"
 					/>
-					<span class="preset-label">{{ message(language.locale, visualPresetMessages[p]) }}</span>
+					{{ message(language.locale, visualPresetMessages[p]) }}
 				</label>
 			</div>
 		</div>
 
+		<TintPreview class="preview" :profile="modelValue" :host="host" :group-name="groupName" />
+
 		<!-- Banner config -->
 		<fieldset class="settings-group">
 			<legend>{{ t('banner') }}</legend>
-			<div class="field">
-				<label class="field-label">
-					<input
-						type="checkbox"
-						:checked="modelValue.banner.enabled"
-						@change="onBannerField('enabled', ($event.target as HTMLInputElement).checked)"
-					/>
-					{{ t('showBanner') }}
-				</label>
-			</div>
+			<label class="app-check">
+				<input
+					type="checkbox"
+					:checked="modelValue.banner.enabled"
+					@change="onBannerField('enabled', ($event.target as HTMLInputElement).checked)"
+				/>
+				{{ t('showBanner') }}
+			</label>
 			<template v-if="modelValue.banner.enabled">
 				<div class="field">
-					<label class="field-label">{{ t('text') }}</label>
+					<label for="banner-text">{{ t('text') }}</label>
 					<input
+						id="banner-text"
 						type="text"
-						class="field-input"
+						class="field-input app-field"
 						:value="modelValue.banner.text"
-						placeholder="PRODUCTION - {host}"
-						:aria-label="t('text')"
+						placeholder="Production - {host}"
 						maxlength="120"
+						:aria-invalid="bannerTextError !== null"
 						@input="onBannerField('text', ($event.target as HTMLInputElement).value)"
 					/>
-					<span class="field-hint">{{ t('tokens', { tokens: '{host}, {ip}, {user}, {group}' }) }}</span>
-					<span v-if="bannerTextError" class="field-error">{{ bannerTextError }}</span>
+					<span class="field-hint text-soft">{{ t('tokens', { tokens: '{host}, {ip}, {user}, {group}' }) }}</span>
+					<span v-if="bannerTextError" class="field-error text-error">{{ bannerTextError }}</span>
 				</div>
 				<div class="form-row">
-					<div class="field flex-1">
-						<label class="field-label">{{ t('background') }}</label>
+					<div class="field">
+						<label for="banner-background">{{ t('background') }}</label>
 						<input
+							id="banner-background"
 							type="color"
-							:aria-label="t('background')"
+							class="app-field"
 							:value="modelValue.banner.bgColor"
 							@input="onBannerField('bgColor', ($event.target as HTMLInputElement).value)"
 						/>
 					</div>
-					<div class="field flex-1">
-						<label class="field-label">{{ t('textColor') }}</label>
+					<div class="field">
+						<label for="banner-text-color">{{ t('textColor') }}</label>
 						<input
+							id="banner-text-color"
 							type="color"
-							:aria-label="t('textColor')"
+							class="app-field"
 							:value="modelValue.banner.textColor"
 							@input="onBannerField('textColor', ($event.target as HTMLInputElement).value)"
 						/>
@@ -72,9 +75,9 @@
 		<fieldset class="settings-group">
 			<legend>{{ t('border') }}</legend>
 			<div class="field">
-				<label class="field-label">{{ t('style') }}</label>
-				<div class="preset-group" role="radiogroup" :aria-label="t('style')">
-					<label v-for="s in borderOptions" :key="s" class="preset-radio">
+				<div class="field-label">{{ t('style') }}</div>
+				<div class="app-segments" role="radiogroup" :aria-label="t('style')">
+					<label v-for="s in borderOptions" :key="s">
 						<input
 							type="radio"
 							:value="s"
@@ -82,14 +85,14 @@
 							name="border-style"
 							@change="onBorderField('style', s)"
 						/>
-						<span class="preset-label">{{ message(language.locale, borderStyleMessages[s]) }}</span>
+						{{ message(language.locale, borderStyleMessages[s]) }}
 					</label>
 				</div>
 			</div>
 			<div v-if="modelValue.border.style !== 'none'" class="field">
-				<span class="field-label">{{ t('color') }}</span>
+				<div class="field-label">{{ t('color') }}</div>
 				<div class="inherit-row">
-					<label class="inherit-toggle">
+					<label class="app-check">
 						<input
 							type="checkbox"
 							class="border-inherit"
@@ -109,7 +112,7 @@
 					<input
 						v-else
 						type="color"
-						class="border-color"
+						class="border-color app-field"
 						:aria-label="t('borderColor')"
 						:value="modelValue.border.color"
 						@input="onBorderField('color', ($event.target as HTMLInputElement).value)"
@@ -121,30 +124,31 @@
 		<!-- Tint config -->
 		<fieldset class="settings-group">
 			<legend>{{ t('tint') }}</legend>
-			<div class="field">
-				<label class="field-label">
-					<input
-						type="checkbox"
-						:checked="modelValue.tint.enabled"
-						@change="onTintField('enabled', ($event.target as HTMLInputElement).checked)"
-					/>
-					{{ t('enableTint') }}
-				</label>
-			</div>
-			<template v-if="modelValue.tint.enabled">
+			<label class="app-check">
+				<input
+					type="checkbox"
+					:checked="modelValue.tint.enabled"
+					@change="onTintField('enabled', ($event.target as HTMLInputElement).checked)"
+				/>
+				{{ t('enableTint') }}
+			</label>
+			<div v-if="modelValue.tint.enabled" class="form-row">
 				<div class="field">
-					<label class="field-label">{{ t('tintColor') }}</label>
+					<label for="tint-color">{{ t('tintColor') }}</label>
 					<input
+						id="tint-color"
 						type="color"
-						:aria-label="t('tintColor')"
+						class="app-field"
 						:value="modelValue.tint.color"
 						@input="onTintField('color', ($event.target as HTMLInputElement).value)"
 					/>
 				</div>
-				<div class="field">
-					<label class="field-label">{{ t('opacity', { value: formatOpacity(modelValue.tint.opacity) }) }}</label>
+				<div class="field tint-opacity">
+					<label for="tint-opacity">{{ t('opacity', { value: formatOpacity(modelValue.tint.opacity) }) }}</label>
 					<input
+						id="tint-opacity"
 						type="range"
+						class="app-range"
 						:aria-label="t('opacityControl')"
 						:aria-valuetext="formatOpacity(modelValue.tint.opacity)"
 						min="0"
@@ -153,16 +157,15 @@
 						:value="modelValue.tint.opacity"
 						@input="onTintField('opacity', Number(($event.target as HTMLInputElement).value))"
 					/>
-					<span v-if="opacityWarning" class="field-error">{{ opacityWarning }}</span>
+					<span v-if="opacityWarning" class="field-error text-error">{{ opacityWarning }}</span>
 				</div>
-				<TintPreview :tint-color="modelValue.tint.color" :opacity="modelValue.tint.opacity" />
-			</template>
+			</div>
 		</fieldset>
 	</div>
 </template>
 
 <script setup lang="ts">
-import type { BorderStyle, VisualPreset, VisualProfile } from "@lasterm/shared";
+import type { BorderStyle, Host, VisualPreset, VisualProfile } from "@lasterm/shared";
 import { computed } from "vue";
 import { message } from "../i18n/messages.js";
 import { borderStyleMessages, visualPresetMessages, visualProfileMessages } from "../i18n/visual-profile-messages.js";
@@ -177,6 +180,9 @@ const props = defineProps<{
 	 * border with no colour of its own is drawn in (#663).
 	 */
 	hostColor: string;
+	/** The host as a save would leave it, and its group's name: what the preview's banner says. */
+	host: Host;
+	groupName: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -254,130 +260,78 @@ function onTintField(field: string, value: unknown): void {
 
 <style scoped>
 .visual-profile-settings {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
+	display: grid;
+	gap: 14px;
+}
+
+/* In view while what it shows is being changed, whichever part of the form that is in; a banner
+   of many lines is cut, for the fields to keep their room. */
+.preview {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	max-height: 130px;
+}
+
+.visual-profile-settings :is(input, label) {
+	scroll-margin-top: 140px;
 }
 
 .settings-group {
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	padding: 8px 12px;
+	display: grid;
+	gap: 12px;
+	min-width: 0;
 	margin: 0;
+	padding: 10px 14px 14px;
+	border: 1px solid var(--s-line);
+	border-radius: 10px;
 }
 
 .settings-group legend {
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
 	padding: 0 4px;
-}
-
-.preset-group {
-	display: flex;
-	gap: 12px;
-	flex-wrap: wrap;
-}
-
-.preset-radio,
-.inherit-toggle {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12px;
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.inherit-row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-height: 28px;
-}
-
-.host-swatch {
-	width: 16px;
-	height: 16px;
-	border: 1px solid var(--nt-border);
-	border-radius: 3px;
-	flex-shrink: 0;
-}
-
-.preset-label {
-	font-size: 12px;
+	font-size: 13px;
+	font-weight: 600;
 }
 
 .field {
-	margin-bottom: 8px;
-}
-
-.field-label {
-	display: block;
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	margin-bottom: 4px;
-}
-
-.field-label input[type="checkbox"] {
-	margin-right: 4px;
-}
-
-.field-input {
-	width: 100%;
-	padding: 6px 8px;
+	display: grid;
+	justify-items: start;
+	gap: 5px;
+	min-width: 0;
 	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-tab-bar);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	outline: none;
 }
 
-.field-input:focus {
-	border-color: var(--nt-accent);
+.field-input,
+.app-range {
+	width: 100%;
 }
 
-.field-hint {
-	display: block;
-	font-size: 10px;
-	color: var(--nt-text-muted);
-	margin-top: 2px;
-}
-
-.field-error {
-	display: block;
-	font-size: 11px;
-	color: var(--nt-red, #e06c75);
-	margin-top: 3px;
+.form-row,
+.inherit-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px 20px;
 }
 
 .form-row {
-	display: flex;
-	gap: 12px;
+	align-items: flex-start;
 }
 
-.flex-1 {
-	flex: 1;
+.tint-opacity {
+	flex: 1 1 10em;
 }
 
-input[type="color"] {
-	width: 40px;
-	height: 28px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	padding: 2px;
-	cursor: pointer;
-	background: var(--nt-tab-bar);
+.inherit-row {
+	min-height: 30px;
 }
 
-input[type="range"] {
-	width: 100%;
+.host-swatch {
+	width: 18px;
+	height: 18px;
+	flex-shrink: 0;
+	box-sizing: border-box;
+	border: 1px solid var(--s-edge);
+	border-radius: 5px;
 }
 </style>

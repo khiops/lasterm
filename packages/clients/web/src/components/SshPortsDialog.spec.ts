@@ -14,6 +14,7 @@ it("manages and copies the selected host's rules", async () => {
 	const writes: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
 	let saved: SshPortView | undefined;
 	let portClaimed = false;
+	let heldWrite: Promise<void> | undefined;
 	let heldList: { reached: () => void; wait: Promise<void> } | undefined;
 	vi.mocked(hubFetch).mockImplementation(async (url, init) => {
 		const path = new URL(String(url), "http://localhost").pathname;
@@ -28,6 +29,7 @@ it("manages and copies the selected host's rules", async () => {
 		const body =
 			init?.body === undefined ? {} : (JSON.parse(String(init.body)) as Record<string, unknown>);
 		writes.push({ method, path, body });
+		await heldWrite;
 		if (portClaimed) {
 			return Response.json(
 				{ error: { code: "SSH_PORT_CLAIMED", message: "Local port 9000 is already claimed." } },
@@ -65,14 +67,22 @@ it("manages and copies the selected host's rules", async () => {
 
 	async function click(label: string): Promise<void> {
 		const button = [...document.querySelectorAll<HTMLButtonElement>(".ports-dialog button")].find(
-			(element) => element.getAttribute("aria-label") === label,
+			(element) => (element.getAttribute("aria-label") ?? element.textContent?.trim()) === label,
 		);
 		if (!button || button.disabled) throw new Error(`Unavailable action ${label}`);
-		expect(button.title).toBe(label);
-		expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		// A drawing alone says its name when hovered.
+		if (button.textContent?.trim() === "") {
+			expect(button.title).toBe(label);
+			expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		}
 		button.click();
 		await nextTick();
 	}
+	const buttonRow = () =>
+		[...document.querySelectorAll(".dialog-frame__buttons .app-button")].map((button) => [
+			button.textContent?.trim(),
+			/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
+		]);
 	const inputField = (label: string) => {
 		const field = [...document.querySelectorAll<HTMLLabelElement>(".ports-fields label")]
 			.find((element) => element.textContent?.trim() === label)
@@ -108,7 +118,15 @@ it("manages and copies the selected host's rules", async () => {
 		}
 	}
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
+	expect(buttonRow()).toEqual([
+		["Close", "ordinary"],
+		["Add port", "ordinary"],
+	]);
 	await click("Add port");
+	expect(buttonRow()).toEqual([
+		["Cancel", "ordinary"],
+		["Save port", "main"],
+	]);
 	expect(inputField("Remote address").value).toBe("127.0.0.1");
 	expect(document.activeElement).toBe(inputField("Remote address"));
 	change(inputField("Remote port"), "5522");
@@ -189,17 +207,74 @@ it("manages and copies the selected host's rules", async () => {
 	expect(document.querySelector(".ports-form")).toBeNull();
 	expect(writes[5]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
 
-	portClaimed = true;
+	// The keyboard on Cancel goes on to the next port, not back to the top.
 	await click("Add port");
-	change(inputField("Remote port"), "9000");
+	document.querySelector<HTMLElement>(".dialog-frame__buttons .app-button")?.focus();
+	await click("Cancel");
+	expect(document.activeElement?.textContent?.trim()).toBe("Add port");
+
+	await click("Add port");
+	change(inputField("Remote port"), "8000");
 	await nextTick();
 	await click("Save port");
-	const warning = () => document.querySelector(".ports-warning")?.textContent?.trim();
+	await vi.waitFor(() => expect(document.querySelector(".ports-rule")).not.toBeNull());
+	expect(document.activeElement?.textContent?.trim()).toBe("Add port");
+	// None of a rule's buttons is a main one. It listens from here on.
+	expect(document.querySelectorAll(".ports-rule .app-button")).toHaveLength(4);
+	expect(document.querySelector(".ports-rule .app-button--main")).toBeNull();
+	document.querySelector<HTMLInputElement>(".ports-rule input")?.click();
+	const copyAddress = () =>
+		document.querySelector<HTMLButtonElement>('button[aria-label="Copy local address"]');
+	await vi.waitFor(() => expect(copyAddress()?.disabled).toBe(false));
+
+	portClaimed = true;
+	await click("Add port");
+	change(inputField("Remote address"), "db.example");
+	change(inputField("Remote port"), "9000");
+	await nextTick();
+	let answer = () => {};
+	heldWrite = new Promise((resolve) => {
+		answer = resolve;
+	});
+	await click("Save port");
+	// One request at a time: what would send another waits for the hub.
+	const save = document.querySelector<HTMLButtonElement>('.ports-dialog [type="submit"]');
+	try {
+		expect(save?.disabled).toBe(true);
+		const ofTheRule = document.querySelectorAll(".ports-rule input, .ports-rule button");
+		expect(ofTheRule).toHaveLength(5);
+		expect([...ofTheRule].filter((control) => !control.matches(":disabled"))).toEqual([]);
+	} finally {
+		answer();
+	}
+	const warning = () =>
+		document.querySelector(".dialog-frame__buttons .ports-warning")?.textContent?.trim();
 	await vi.waitFor(() => expect(warning()).toBe("Local port 9000 is already claimed."));
 	await useDisplayLanguageStore(pinia).choose("fr");
 	await nextTick();
 	expect(warning()).toBe(
 		"Ce port local est déjà réservé par une redirection SSH. Détails : Local port 9000 is already claimed.",
 	);
-	expect(writes).toHaveLength(7);
+	expect(writes).toHaveLength(9);
+
+	// What was typed is still there, to correct and send again.
+	expect(
+		[...document.querySelectorAll<HTMLInputElement>(".ports-fields input")].map((f) => f.value),
+	).toEqual(["db.example", "9000", "9000"]);
+	portClaimed = false;
+	change(
+		document.querySelectorAll<HTMLInputElement>(".ports-fields input")[2] as HTMLInputElement,
+		"9001",
+	);
+	await nextTick();
+	expect(save?.disabled).toBe(false);
+	save?.click();
+	await vi.waitFor(() => expect(document.querySelector(".ports-fields")).toBeNull());
+	expect(writes).toHaveLength(10);
+	expect(writes[9]?.body).toMatchObject({
+		remote_host: "db.example",
+		remote_port: 9000,
+		local_port: 9001,
+	});
+	expect(warning()).toBeUndefined();
 });

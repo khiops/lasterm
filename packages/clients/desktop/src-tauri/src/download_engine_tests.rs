@@ -1882,7 +1882,9 @@ mod continues_after_a_lost_connection {
         bench.set(1, 7);
         bench.host_file("a", b"a", "ms1");
         bench.host_file("b", b"b", "ms1");
-        bench.hub.reply("a", [Reply::Hold(1)]);
+        // Held before its only byte: with it sent, "a" could be placed before the
+        // conflict is made.
+        bench.hub.reply("a", [Reply::Hold(0)]);
         bench.hub.reply("b", [Reply::Refuse(404, "HOST_NOT_FOUND")]);
         let id = bench.start(&["a", "b"]);
         bench.until("the first file", |bench| bench.hub.open() == ["a"]);

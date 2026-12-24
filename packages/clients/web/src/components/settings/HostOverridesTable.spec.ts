@@ -126,37 +126,42 @@ describe("Per-Host Overrides", () => {
 	});
 
 	it.each([
-		["last", [0, 1]],
-		["first", [1, 0]],
-	])("gives it to the list changed last, the hub answering for it %s", async (_, order) => {
-		mocks.hubFetch.mockResolvedValue(hostProfiles());
-		await mount();
-		useHostsStore().hosts = [HOST, { ...HOST, id: "H2", label: "nas" } as Host];
-		await settle();
-		const answers: ((r: Response) => void)[] = [];
-		mocks.hubFetch.mockImplementation((_url: string, init?: RequestInit) =>
-			init?.method === "PUT"
-				? new Promise<Response>((done) => answers.push(done))
-				: Promise.resolve(hostProfiles("pin")),
-		);
-		const [first, second] = root.querySelectorAll<HTMLSelectElement>("select.override-select");
-		for (const list of [first, second]) {
-			list?.focus();
-			if (list) list.value = "pin";
-			list?.dispatchEvent(new Event("change"));
+		["last", [0, 1], "pin", 204],
+		["first", [1, 0], "pin", 204],
+		["first, refusing it", [1, 0], "pin", 500],
+		["first, the override removed", [1, 0], "", 204],
+	])(
+		"gives it to the list changed last, the hub answering for it %s",
+		async (_, order, value, status) => {
+			mocks.hubFetch.mockImplementation(async () => hostProfiles("hide"));
+			await mount();
+			useHostsStore().hosts = [HOST, { ...HOST, id: "H2", label: "nas" } as Host];
 			await settle();
-		}
-		const elsewhere = document.createElement("button");
-		document.body.append(elsewhere);
-		elsewhere.focus();
-		elsewhere.remove();
-		for (const index of order) {
-			answers[index]?.(new Response(null, { status: 204 }));
-			await settle();
-			const answered = index === 1 || order[0] === 1;
-			expect(document.activeElement).toBe(answered ? second : document.body);
-		}
-	});
+			const answers: ((r: Response) => void)[] = [];
+			mocks.hubFetch.mockImplementation((_url: string, init?: RequestInit) =>
+				init?.method === "PUT" || init?.method === "DELETE"
+					? new Promise<Response>((done) => answers.push(done))
+					: Promise.resolve(hostProfiles("pin")),
+			);
+			const [first, second] = root.querySelectorAll<HTMLSelectElement>("select.override-select");
+			for (const list of [first, second]) {
+				list?.focus();
+				if (list) list.value = list === second ? value : "pin";
+				list?.dispatchEvent(new Event("change"));
+				await settle();
+			}
+			const elsewhere = document.createElement("button");
+			document.body.append(elsewhere);
+			elsewhere.focus();
+			elsewhere.remove();
+			for (const index of order) {
+				answers[index]?.(new Response(null, { status: index === 1 ? status : 204 }));
+				await settle();
+				const answered = index === 1 || order[0] === 1;
+				expect(document.activeElement).toBe(answered ? second : document.body);
+			}
+		},
+	);
 
 	it("names the override in the active language and sends the unchanged default value", async () => {
 		mocks.hubFetch.mockResolvedValueOnce(hostProfiles());

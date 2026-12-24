@@ -515,7 +515,7 @@ describe("the keyboard, once the button pressed is gone", () => {
 	);
 
 	it.each(["host", "channel"] as const)(
-		"is on the search of the themes after the reset of Appearance, no theme tried on: %s",
+		"is on the search of the themes after the reset of Appearance: %s",
 		async (scope) => {
 			await open({ category: "appearance", scope });
 			const [current, hosts, own] = Object.values(BUNDLED_THEMES);
@@ -528,6 +528,8 @@ describe("the keyboard, once the button pressed is gone", () => {
 			expect(document.querySelector(".scope-override-reset")).toBeNull();
 			// A card with the keyboard shows its theme over the window's.
 			expect(document.activeElement).toBe(one(".theme-picker-input"));
+			await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+			expect(useThemeStore().previewTheme).toBeNull();
 		},
 	);
 
@@ -544,9 +546,13 @@ describe("the keyboard, once the button pressed is gone", () => {
 	});
 
 	it.each([
-		["new", ".theme-picker-new", ".theme-picker-new"],
-		["renamed", ".theme-card-edit", '.theme-card[title="ours"] ~ .theme-card-edit'],
-	])("is on the button of the theme saved: %s", async (_, opener, back) => {
+		["New for a new one", ".theme-picker-new", ".theme-picker-new"],
+		[
+			"its pencil for one renamed",
+			".theme-card-edit",
+			'.theme-card[title="ours"] ~ .theme-card-edit',
+		],
+	])("is, after a theme is saved, on %s", async (_, opener, back) => {
 		await open({ category: "appearance" });
 		const themes = useThemeStore();
 		const mine = { ...Object.values(BUNDLED_THEMES)[0]!, name: "mine" };

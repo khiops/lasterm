@@ -6,7 +6,12 @@ import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
-import { giveKeyboardBack, giveLostKeyboardBack, setWindowPlace } from "./useModalFocus.js";
+import {
+	giveKeyboardBack,
+	giveLostKeyboardBack,
+	setDialogPlace,
+	setWindowPlace,
+} from "./useModalFocus.js";
 
 let app: App | null = null;
 
@@ -116,6 +121,27 @@ describe("giving the keyboard back", () => {
 		spoil(first);
 		giveKeyboardBack(null);
 		expect(focused()).toBe("second");
+	});
+
+	it("takes the place a dialog names before its first control, one Tab does not reach too", async () => {
+		app = createApp({
+			setup() {
+				const root = ref<HTMLElement | null>(null);
+				setDialogPlace(root, () => document.getElementById("page"));
+				return () =>
+					h("div", { ref: root, "aria-modal": "true" }, [
+						h("button", { id: "close" }, "close"),
+						h("div", { id: "page", tabindex: -1 }, "page"),
+					]);
+			},
+		});
+		app.mount(document.body.appendChild(document.createElement("div")));
+		await nextTick();
+		giveKeyboardBack(null);
+		expect(focused()).toBe("page");
+		document.getElementById("page")?.remove();
+		giveKeyboardBack(null);
+		expect(focused()).toBe("close");
 	});
 
 	it("leaves the keyboard where it is, unless what has it can no longer hold it", () => {

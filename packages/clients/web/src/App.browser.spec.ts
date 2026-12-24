@@ -2241,15 +2241,48 @@ describe("the keyboard, once what had it is gone", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 
-	it("is in the active pane after a request to write is answered from its card", async () => {
-		await oneTerminal();
+	it.each([".wrd-deny", ".wrd-allow"])(
+		"is in the active pane after a request to write is answered from its card: %s",
+		async (answer) => {
+			await oneTerminal();
+			useWriteLockStore().incomingRequest = { channelId: "T1", fromClientId: "other" };
+			await settle();
+			(document.querySelector(answer) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			expect(document.querySelector(".wrd-card")).toBeNull();
+			expect(paneWithKeyboard()).toBe("P1");
+		},
+	);
+
+	it("stays where it is when a request to write goes without it", async () => {
+		await oneTerminal({ hosts: HOSTS });
+		badge()?.focus();
 		useWriteLockStore().incomingRequest = { channelId: "T1", fromClientId: "other" };
 		await settle();
-		(document.querySelector(".wrd-deny") as HTMLElement).focus();
-		await userEvent.keyboard("{Enter}");
+		useWriteLockStore().incomingRequest = null;
 		await settle();
 		expect(document.querySelector(".wrd-card")).toBeNull();
-		expect(paneWithKeyboard()).toBe("P1");
+		expect(document.activeElement).toBe(badge());
+	});
+
+	it("is on the button that opens a terminal once every tab is closed from a tab's menu", async () => {
+		await oneTerminal();
+		const tab = document.querySelector('[data-tab-id="TAB1"]') as HTMLElement;
+		tab.focus();
+		tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		(button("Close All", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		const question = document.querySelector(".confirm-dialog");
+		if (question !== null) {
+			(button("Close", question) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+		}
+		expect(tab.isConnected).toBe(false);
+		expect(document.activeElement?.matches(".pane-empty button")).toBe(true);
 	});
 
 	it("is in the active pane after an ended terminal is deleted from its own menu", async () => {

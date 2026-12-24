@@ -41,6 +41,7 @@ function mountCard(props: { isActive: boolean; isCustom?: boolean }) {
 const card = (): HTMLButtonElement => root.querySelector(".theme-card") as HTMLButtonElement;
 const edit = (): HTMLButtonElement | null => root.querySelector(".theme-card-edit");
 
+// When its edit button shows, its colours and its ring: ThemeCard.browser.spec.ts.
 describe("ThemeCard", () => {
 	it("keeps its edit button beside the card, not inside it", () => {
 		mountCard({ isActive: false, isCustom: true });
@@ -86,19 +87,6 @@ describe("ThemeCard", () => {
 		edit()?.click();
 		expect(handlers.onEdit).toHaveBeenCalledWith(THEME);
 		expect(handlers.onSelect).toHaveBeenCalledTimes(1);
-	});
-
-	// With the mouse or the keyboard on the card, it shows at 0.7: ThemeCard.browser.spec.ts.
-	it("shows its edit button at full strength with the keyboard on it", () => {
-		mountCard({ isActive: false, isCustom: true });
-		const button = edit() as HTMLButtonElement;
-		expect(getComputedStyle(button).opacity).toBe("0");
-		button.focus();
-		// happy-dom keeps computed styles until the DOM changes, and a focus change is not one.
-		const mark = document.createComment("");
-		document.body.append(mark);
-		mark.remove();
-		expect(getComputedStyle(button).opacity).toBe("1");
 	});
 
 	// Removed under the pointer (Settings closed, the search narrowed), it gets no mouseleave: its

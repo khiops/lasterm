@@ -40,7 +40,7 @@ function choose(value: unknown): void {
 <style scoped>
 .language-feedback {
 	margin: 6px 0 0;
-	color: var(--nt-text-secondary);
-	font-size: 13px;
+	color: var(--s-soft);
+	font-size: 12px;
 }
 </style>

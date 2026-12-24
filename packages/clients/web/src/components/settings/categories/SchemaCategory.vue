@@ -216,20 +216,13 @@ function groupHeading(index: number): string | null {
 <style scoped>
 /* As the other categories' section titles. */
 .schema-group {
-	margin: 24px 0 4px;
-	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
-	font-size: 13px;
+	margin: 28px 0 4px;
+	color: var(--s-text);
+	font-size: 14px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
-/* At the top of the page there is nothing to separate it from. */
 .schema-group:first-child {
-	margin-top: 0;
-	padding-top: 0;
-	border-top: none;
+	margin-top: 8px;
 }
 </style>

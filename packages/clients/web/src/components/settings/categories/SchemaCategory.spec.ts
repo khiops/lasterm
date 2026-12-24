@@ -1,7 +1,7 @@
 /**
  * Settings › File transfer (#835), mounted with the real settings store and
  * the real schema rows: the upload keys at each scope they apply to, with the
- * override bar and the inheritance of other categories, and the files panel's
+ * override's mark and the inheritance of other categories, and the files panel's
  * keys globally.
  */
 import {
@@ -59,12 +59,14 @@ function cascade(): CascadeResponse {
 	};
 }
 
-function mount(scope: Scope) {
+/** With `real`, the store applies an update itself, as it does before the hub answers. */
+function mount(scope: Scope, { real = false } = {}) {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const settingsStore = useSettingsStore();
 	settingsStore.cascade = cascade();
-	const update = vi.spyOn(settingsStore, "updateSetting").mockResolvedValue();
+	const update = vi.spyOn(settingsStore, "updateSetting");
+	if (!real) update.mockResolvedValue();
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp(SchemaCategory, { category: "transfer", scope, hostName: "build-box" });
@@ -146,14 +148,33 @@ describe("Settings › File transfer", () => {
 		expect(headings()).toEqual(["Uploads"]);
 
 		const overridden = row("When a file already exists");
-		expect(overridden.querySelector(".override-bar")).not.toBeNull();
+		expect(overridden.querySelector(".override-dot")).not.toBeNull();
+		expect(overridden.querySelector(".visually-hidden")?.textContent?.trim()).toBe("Set here");
 		expect(overridden.querySelector(".reset-button")?.textContent?.trim()).toBe("reset to global");
 		expect(overridden.querySelector("select")?.value).toBe("replace");
 
 		const inherited = row("Files dropped on a terminal");
-		expect(inherited.querySelector(".override-bar")).toBeNull();
+		expect(inherited.querySelector(".override-dot")).toBeNull();
+		expect(inherited.querySelector(".visually-hidden")).toBeNull();
 		expect(inherited.querySelector(".setting-inherited")?.textContent).toMatch(
 			/\(inherited: upload\s+— default\s*\)/,
+		);
+	});
+
+	it("gives back the inherited value, and where it comes from, on reset (#1378)", async () => {
+		mount("host", { real: true });
+		const conflict = row("When a file already exists");
+		// The control keeps its name alone: "Set here" is beside it.
+		expect(conflict.querySelector(".setting-label")?.textContent?.trim()).toBe(
+			"When a file already exists",
+		);
+		conflict.querySelector<HTMLButtonElement>(".reset-button")?.click();
+		await nextTick();
+		expect(conflict.querySelector("select")?.value).toBe("ask");
+		expect(conflict.querySelector(".override-dot")).toBeNull();
+		expect(conflict.querySelector(".reset-button")).toBeNull();
+		expect(conflict.querySelector(".setting-inherited")?.textContent).toMatch(
+			/\(inherited: ask .*— default\s*\)/,
 		);
 	});
 

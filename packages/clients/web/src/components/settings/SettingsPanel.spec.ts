@@ -1,14 +1,14 @@
 /**
  * Settings from the keyboard (#637): the keyboard lands on the current category when the panel
  * opens and goes back where it was when it closes; ↑ and ↓ walk the menu, → or Enter go into the
- * detail, Esc or Shift+Tab come back, Esc in the menu closes; F6 moves between the menu, the
- * detail and the close button; Tab stays inside; the scope tabs are a tablist.
+ * detail, Esc comes back, Esc in the menu closes; F6 moves between the menu, the detail and the
+ * close button; Tab stays inside; the scope tabs are a tablist. What Tab goes through between
+ * those is the browser's: SettingsPanel.browser.spec.ts.
  *
- * The panel is mounted with its real stores. Each category but Keybindings, which has no control,
+ * The panel is mounted with its real stores. Each category but Keybindings and Confirmations
  * is stood in for by what Settings › Tabs begins with — a row whose control is a switch — then a
  * button and a text field, so that the detail has controls without the hub's data.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
@@ -53,7 +53,6 @@ vi.mock("./categories/LogsCategory.vue", async () => {
 	const { h: render } = await import("vue");
 	return { default: () => render("p", { class: "stub-logs" }, "The Logs page") };
 });
-vi.mock("./categories/ConfirmationsCategory.vue", stubCategory);
 vi.mock("./ProfilesSettings.vue", stubCategory);
 
 let app: App | null = null;
@@ -148,8 +147,8 @@ describe("Settings: opening and closing", () => {
 });
 
 describe("Settings: the Logs page (#1339)", () => {
-	it("opens from its place in the menu, after Agents", async () => {
-		mountPanel({ category: "agents" });
+	it("opens from its place in the menu, after Confirmations", async () => {
+		mountPanel({ category: "confirmations" });
 		await open();
 		await press("ArrowDown");
 		expect(document.activeElement).toBe(menuItem("logs"));
@@ -239,21 +238,82 @@ describe("Settings: the menu", () => {
 		expect(menuItem("tabs").getAttribute("aria-current")).toBe("page");
 	});
 
-	it("moves with ↑ and ↓, showing each category, and goes to its ends with Home and End", async () => {
+	it("moves with ↑ and ↓ over the headings, showing each category, and goes to its ends with Home and End", async () => {
 		const { settingsStore } = mountPanel({ category: "terminal" });
 		await open();
 		await press("ArrowDown");
-		expect(settingsStore.activeCategory).toBe("environment");
-		expect(document.activeElement).toBe(menuItem("environment"));
+		expect(settingsStore.activeCategory).toBe("profiles");
+		expect(document.activeElement).toBe(menuItem("profiles"));
 		await press("ArrowUp");
 		await press("ArrowUp");
-		expect(settingsStore.activeCategory).toBe("wallpaper");
-		expect(document.activeElement).toBe(menuItem("wallpaper"));
+		expect(settingsStore.activeCategory).toBe("panes");
+		expect(document.activeElement).toBe(menuItem("panes"));
 		await press("End");
-		expect(settingsStore.activeCategory).toBe("keybindings");
+		expect(settingsStore.activeCategory).toBe("logs");
+		expect(document.activeElement).toBe(menuItem("logs"));
 		await press("Home");
 		expect(settingsStore.activeCategory).toBe("appearance");
 		expect(document.activeElement).toBe(menuItem("appearance"));
+	});
+
+	/** The names of the groups a screen reader gives, with how many pages each holds. */
+	const named = () =>
+		[...document.querySelectorAll('.category-nav [role="group"]')].map((group) => [
+			document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent?.trim(),
+			group.querySelectorAll("button").length,
+		]);
+
+	it("names each group of pages by its heading, and has none without a page (#1378)", async () => {
+		const { settingsStore } = mountPanel({ category: "terminal", hostAndChannel: true });
+		await open();
+		// The Desktop page is the app's only: sixteen here.
+		expect(named()).toEqual([
+			["Display", 4],
+			["Terminal", 6],
+			["Hosts", 3],
+			["Application", 3],
+		]);
+		settingsStore.activeScope = "host";
+		await settle();
+		expect(named()).toEqual([
+			["Display", 2],
+			["Terminal", 3],
+			["Hosts", 1],
+		]);
+		expect(document.querySelectorAll(".category-nav h3")).toHaveLength(3);
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+		expect(named().map(([name]) => name)).toEqual(["Affichage", "Terminal", "Hôtes"]);
+	});
+});
+
+describe("Settings: Confirmations", () => {
+	it("are switches named by their label, which keep what is chosen (#1378)", async () => {
+		mountPanel({ category: "confirmations" });
+		await open();
+		const switches = () => [
+			...document.querySelectorAll<HTMLInputElement>('.settings-content input[role="switch"]'),
+		];
+		const label = (input: HTMLInputElement) => input.closest("label") as HTMLLabelElement;
+		expect(switches().map((input) => input.checked)).toEqual([true, true, true]);
+		expect(
+			switches().map((input) =>
+				label(input).querySelector(".confirmation-label")?.textContent?.trim(),
+			),
+		).toEqual([
+			"Ask before killing a terminal",
+			"Ask before closing every tab",
+			"Ask before closing the other tabs",
+		]);
+		// The whole row turns it, as before.
+		label(switches()[1] as HTMLInputElement).click();
+		await settle();
+		expect(switches().map((input) => input.checked)).toEqual([true, false, true]);
+		expect(localStorage.getItem("lasterm:skipConfirmCloseAll")).toBe("true");
+		label(switches()[1] as HTMLInputElement).click();
+		await settle();
+		expect(switches()[1]?.checked).toBe(true);
+		expect(localStorage.getItem("lasterm:skipConfirmCloseAll")).not.toBe("true");
 	});
 });
 
@@ -283,17 +343,15 @@ describe("Settings: the menu and the detail", () => {
 		expect(close).not.toHaveBeenCalled();
 	});
 
-	it("comes back to the menu with Shift+Tab from the detail's first control", async () => {
+	it("leaves Shift+Tab to the browser, from the detail's first control too (#1378)", async () => {
 		mountPanel({ category: "terminal" });
 		await open();
 		await press("ArrowRight");
-		const back = await press("Tab", { shiftKey: true });
-		expect(back.defaultPrevented).toBe(true);
-		expect(document.activeElement).toBe(menuItem("terminal"));
-		// From a later control, Shift+Tab is the browser's.
+		expect(document.activeElement).toBe(el(SWITCH));
+		expect((await press("Tab", { shiftKey: true })).defaultPrevented).toBe(false);
+		// From a later control too.
 		el(".stub-input").focus();
-		const within = await press("Tab", { shiftKey: true });
-		expect(within.defaultPrevented).toBe(false);
+		expect((await press("Tab", { shiftKey: true })).defaultPrevented).toBe(false);
 	});
 
 	it("goes into a detail with no control, onto the detail itself", async () => {
@@ -357,6 +415,14 @@ describe("Settings: F6", () => {
 		expect(document.activeElement).toBe(menuItem("terminal"));
 	});
 
+	it("goes from About, at the menu's foot, to the page (#1378)", async () => {
+		mountPanel({ category: "terminal" });
+		await open();
+		el(".settings-about-btn").focus();
+		await press("F6", { code: "F6" });
+		expect(document.activeElement).toBe(el(SWITCH));
+	});
+
 	it("starts from the menu when the keyboard is elsewhere in the panel", async () => {
 		mountPanel({ category: "terminal" });
 		await open();
@@ -371,11 +437,11 @@ describe("Settings: Tab", () => {
 		mountPanel({ category: "terminal" });
 		await open();
 		expect(el(".settings-panel").getAttribute("aria-modal")).toBe("true");
-		el(".settings-about-btn").focus();
+		el(".stub-input").focus();
 		await press("Tab");
 		expect(document.activeElement).toBe(el(".settings-close"));
 		await press("Tab", { shiftKey: true });
-		expect(document.activeElement).toBe(el(".settings-about-btn"));
+		expect(document.activeElement).toBe(el(".stub-input"));
 	});
 });
 
@@ -543,39 +609,6 @@ describe("Settings: opened at a place of its own", () => {
 	});
 });
 
-describe("Settings: the focus ring", () => {
-	it.each([
-		["one-half-dark", "2px solid #61afef"],
-		["solarized-light", "2px solid #268bd2"],
-	])("is the theme's accent, on every control of the panel: %s", async (theme, ring) => {
-		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
-		mountPanel({ hostAndChannel: true });
-		await open();
-		const outline = (control: Element): string => {
-			const style = getComputedStyle(control);
-			return `${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor}`;
-		};
-		// The menu, the scope tabs, the close button, and a category's own controls.
-		const controls = [
-			'.category-nav [data-category-id="terminal"]',
-			'.scope-tab[data-scope="global"]',
-			".settings-close",
-			".stub-button",
-			".stub-input",
-		];
-		for (const selector of controls) {
-			el(selector).focus();
-			// happy-dom keeps computed styles until the DOM changes, and a focus change is not one.
-			const mark = document.createComment("");
-			document.body.append(mark);
-			mark.remove();
-			expect(outline(el(selector)), selector).toBe(ring);
-		}
-		// Only where the keyboard is.
-		expect(outline(el(".settings-close"))).not.toBe(ring);
-	});
-});
-
 // The strip at the bottom of the panel (#639): the keys that work where the keyboard is, for the
 // keyboard only. Which keys each control gets is tested in utils/key-hints.spec.ts.
 describe("Settings: the key hints", () => {
@@ -705,24 +738,14 @@ describe("Settings: in the centre", () => {
 		expect(close).not.toHaveBeenCalled();
 	});
 
-	it("comes back to the menu with Shift+Tab from the detail's first control", async () => {
-		place("centre");
-		mountPanel({ category: "terminal" });
-		await open();
-		el(SWITCH).focus();
-		const event = await press("Tab", { shiftKey: true });
-		expect(document.activeElement).toBe(menuItem("terminal"));
-		expect(event.defaultPrevented).toBe(true);
-	});
-
 	it("goes round inside it with Tab and Shift+Tab", async () => {
 		place("centre");
 		mountPanel();
 		await open();
-		el(".settings-about-btn").focus();
+		el(".stub-input").focus();
 		await press("Tab");
 		expect(document.activeElement).toBe(el(".settings-close"));
 		await press("Tab", { shiftKey: true });
-		expect(document.activeElement).toBe(el(".settings-about-btn"));
+		expect(document.activeElement).toBe(el(".stub-input"));
 	});
 });

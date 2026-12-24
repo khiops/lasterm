@@ -3,6 +3,7 @@
  * checked in: the bundled ones, and three a user could write that no fixed mix of colours survives.
  */
 import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
+import { expect } from "vitest";
 import { cdp, page } from "vitest/browser";
 import { contrastRatio } from "../stores/theme.js";
 
@@ -203,6 +204,19 @@ export function textsIn(el: Element): Element[] {
 			at.getClientRects().length > 0 &&
 			!at.classList.contains("visually-hidden"),
 	);
+}
+
+/** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
+export function inView(el: Element, what: string): void {
+	const box = el.getBoundingClientRect();
+	expect(box.width * box.height, `${what} is drawn`).toBeGreaterThan(0);
+	expect(box.left, `${what}, left`).toBeGreaterThanOrEqual(0);
+	expect(box.top, `${what}, top`).toBeGreaterThanOrEqual(0);
+	expect(box.right, `${what}, right`).toBeLessThanOrEqual(window.innerWidth);
+	expect(box.bottom, `${what}, bottom`).toBeLessThanOrEqual(window.innerHeight);
+	const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+	expect(el.contains(middle), `${what} is not covered`).toBe(true);
+	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
 }
 
 async function mouse(

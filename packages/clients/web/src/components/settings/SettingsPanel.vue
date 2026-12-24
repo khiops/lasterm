@@ -13,7 +13,7 @@
 					<div
 						v-if="visible"
 						ref="panelEl"
-						class="settings-panel"
+						class="settings-panel app-float surface-card"
 						role="dialog"
 						:aria-label="copy(settingsMessages.title)"
 						aria-modal="true"
@@ -22,101 +22,94 @@
 						@keydown="onPanelKeydown"
 					>
 						<div class="settings-header">
-							<h2 class="settings-title">{{ copy(settingsMessages.title) }}</h2>
-							<button
-								ref="closeEl"
+							<AppButton
+								ref="closeButton"
+								kind="quiet"
+								icon
 								class="settings-close"
-								type="button"
-								:aria-label="copy(settingsMessages.close)"
+								:label="copy(settingsMessages.close)"
 								@click="$emit('close')"
 							>
-								&#10005;
-							</button>
+								<AppIcon name="close" />
+							</AppButton>
+							<ScopeTabBar
+								v-model="settingsStore.activeScope"
+								v-bind="{
+									...(hostName !== undefined && { hostName }),
+									...(channelName !== undefined && { channelName }),
+								}"
+								:show-host="showHost"
+								:show-channel="showChannel"
+							/>
 						</div>
 
-						<ScopeTabBar
-							v-model="settingsStore.activeScope"
-							v-bind="{
-								...(hostName !== undefined && { hostName }),
-								...(channelName !== undefined && { channelName }),
-							}"
-							:show-host="showHost"
-							:show-channel="showChannel"
-						/>
-
-						<div class="settings-body">
+						<!-- The list of the pages, "About" at its foot -->
+						<div class="settings-side surface-ground">
+							<h2 class="settings-title">{{ copy(settingsMessages.title) }}</h2>
 							<CategoryNav
 								v-model="settingsStore.activeCategory"
 								:scope="settingsStore.activeScope"
 								:show-desktop="runsInTauri"
 								@enter-detail="focusDetail"
 							/>
-							<!-- Focusable itself, for a category with no control: → still goes in. -->
-							<div ref="contentEl" class="settings-content" tabindex="-1">
-								<DisplayLanguageSetting
-									v-if="settingsStore.activeScope === 'global' && settingsStore.activeCategory === 'appearance'"
-								/>
-								<div v-if="settingsStore.loading" class="settings-loading">
-									{{ copy(settingsMessages.loading) }}
-								</div>
-								<template v-else>
-									<AppearanceCategory
-										v-if="settingsStore.activeCategory === 'appearance'"
-										:class="{ 'appearance-with-language': settingsStore.activeScope === 'global' }"
-										:scope="settingsStore.activeScope"
-									/>
-									<WallpaperCategory
-										v-else-if="settingsStore.activeCategory === 'wallpaper'"
-										:scope="settingsStore.activeScope"
-									/>
-									<ProfilesSettings
-										v-else-if="settingsStore.activeCategory === 'profiles'"
-									/>
-									<EnvironmentCategory
-										v-else-if="settingsStore.activeCategory === 'environment'"
-										:scope="settingsStore.activeScope"
-									/>
-									<ElevationCategory
-										v-else-if="settingsStore.activeCategory === 'elevation'"
-										:scope="settingsStore.activeScope"
-									/>
-									<AgentManagerCategory
-										v-else-if="settingsStore.activeCategory === 'agents'"
-										:desktop-version="desktopVersion"
-									/>
-									<LogsCategory
-										v-else-if="settingsStore.activeCategory === 'logs'"
-									/>
-									<DesktopCategory
-										v-else-if="settingsStore.activeCategory === 'desktop'"
-									/>
-									<ConfirmationsCategory
-										v-else-if="settingsStore.activeCategory === 'confirmations'"
-									/>
-									<SchemaCategory
-										v-else-if="settingsStore.activeCategory !== 'keybindings'"
-										:category="settingsStore.activeCategory"
-										:scope="settingsStore.activeScope"
-										v-bind="hostName !== undefined ? { hostName } : {}"
-									/>
-									<KeybindingsCategory v-else />
-								</template>
+							<AppButton kind="quiet" class="settings-about-btn" @click="showAbout = true">
+								{{ copy(settingsMessages.about) }}
+							</AppButton>
+						</div>
+
+						<!-- Focusable itself, for a category with no control: → still goes in. -->
+						<div ref="contentEl" class="settings-content" tabindex="-1">
+							<DisplayLanguageSetting
+								v-if="settingsStore.activeScope === 'global' && settingsStore.activeCategory === 'appearance'"
+							/>
+							<div v-if="settingsStore.loading" class="settings-loading">
+								{{ copy(settingsMessages.loading) }}
 							</div>
+							<template v-else>
+								<AppearanceCategory
+									v-if="settingsStore.activeCategory === 'appearance'"
+									:scope="settingsStore.activeScope"
+								/>
+								<WallpaperCategory
+									v-else-if="settingsStore.activeCategory === 'wallpaper'"
+									:scope="settingsStore.activeScope"
+								/>
+								<ProfilesSettings
+									v-else-if="settingsStore.activeCategory === 'profiles'"
+								/>
+								<EnvironmentCategory
+									v-else-if="settingsStore.activeCategory === 'environment'"
+									:scope="settingsStore.activeScope"
+								/>
+								<ElevationCategory
+									v-else-if="settingsStore.activeCategory === 'elevation'"
+									:scope="settingsStore.activeScope"
+								/>
+								<AgentManagerCategory
+									v-else-if="settingsStore.activeCategory === 'agents'"
+									:desktop-version="desktopVersion"
+								/>
+								<LogsCategory
+									v-else-if="settingsStore.activeCategory === 'logs'"
+								/>
+								<DesktopCategory
+									v-else-if="settingsStore.activeCategory === 'desktop'"
+								/>
+								<ConfirmationsCategory
+									v-else-if="settingsStore.activeCategory === 'confirmations'"
+								/>
+								<SchemaCategory
+									v-else-if="settingsStore.activeCategory !== 'keybindings'"
+									:category="settingsStore.activeCategory"
+									:scope="settingsStore.activeScope"
+									v-bind="hostName !== undefined ? { hostName } : {}"
+								/>
+								<KeybindingsCategory v-else />
+							</template>
 						</div>
 
 						<!-- The keys that work where the keyboard is (#639) -->
-						<KeyHintStrip :resolve="keyHintsAt" />
-
-						<!-- About footer -->
-						<div class="settings-footer">
-							<button
-								class="settings-about-btn"
-								type="button"
-								@click="showAbout = true"
-							>
-								{{ copy(settingsMessages.about) }}
-							</button>
-						</div>
+						<KeyHintStrip class="settings-hints" :resolve="keyHintsAt" />
 					</div>
 				</Transition>
 			</div>
@@ -128,7 +121,7 @@
 
 <script setup lang="ts">
 import { DEFAULT_CHANNEL_NAME } from '@lasterm/shared';
-import { computed, nextTick, ref, watch } from 'vue';
+import { type ComponentPublicInstance, computed, nextTick, ref, watch } from 'vue';
 import { useChannelsStore } from '../../stores/channels.js';
 import { windowShortcutOf } from '../../utils/app-shortcuts.js';
 import { routedShortcut, settingsShortcut } from '../../utils/shortcut-presses.js';
@@ -140,6 +133,8 @@ import { type Scope, useSettingsStore } from '../../stores/settings.js';
 import { useThemeStore } from '../../stores/theme.js';
 import { useToastStore } from '../../stores/toast.js';
 import AboutModal from '../AboutModal.vue';
+import AppButton from '../AppButton.vue';
+import AppIcon from '../AppIcon.vue';
 import KeyHintStrip from '../KeyHintStrip.vue';
 import CategoryNav from './CategoryNav.vue';
 import DisplayLanguageSetting from './DisplayLanguageSetting.vue';
@@ -228,12 +223,14 @@ watch(
 //
 // On open the keyboard lands on the current category of the menu, and on close it goes back to
 // where it was. ↑ and ↓ move along the menu (CategoryNav), → or Enter go into the detail, and
-// Esc or Shift+Tab from the detail's first control come back. Esc elsewhere closes. F6 moves
-// between the menu, the detail and the close button, and Tab stays inside: the panel is modal.
+// Esc comes back. Esc elsewhere closes. F6 moves between the menu, the detail and the close
+// button. Tab goes from the menu to "About" at its foot, then into the detail, and stays inside:
+// the panel is modal.
 
 const panelEl = ref<HTMLElement | null>(null);
 const contentEl = ref<HTMLElement | null>(null);
-const closeEl = ref<HTMLElement | null>(null);
+const closeButton = ref<ComponentPublicInstance | null>(null);
+const closeEl = computed<HTMLElement | null>(() => closeButton.value?.$el ?? null);
 
 /** The panel's own zones, in the order F6 visits them. */
 const SETTINGS_ZONES = ['menu', 'detail', 'close'] as const;
@@ -279,7 +276,7 @@ function focusDetail(): void {
 }
 
 function zoneOf(target: Element): SettingsZone | null {
-	if (target.closest('.category-nav') !== null) return 'menu';
+	if (target.closest('.settings-side') !== null) return 'menu';
 	if (contentEl.value?.contains(target) === true) return 'detail';
 	if (target === closeEl.value) return 'close';
 	return null;
@@ -292,7 +289,9 @@ function zoneOf(target: Element): SettingsZone | null {
 function keyHintsAt(el: Element): readonly KeyHint[] | null {
 	const panel = panelEl.value;
 	if (panel === null || el.closest('[aria-modal="true"]') !== panel) return null;
-	return settingsKeyHints(zoneOf(el), controlKindOf(el));
+	// "About" is in the menu's zone, but the keys of its categories are not its own.
+	const zone = el.closest('.settings-about-btn') === null ? zoneOf(el) : null;
+	return settingsKeyHints(zone, controlKindOf(el));
 }
 
 function zoneEntry(zone: SettingsZone): HTMLElement | null {
@@ -331,11 +330,6 @@ function onPanelKeydown(event: KeyboardEvent): void {
 		return;
 	}
 	if (event.key !== 'Tab') return;
-	if (event.shiftKey && zoneOf(target) === 'detail' && target === detailEntry()) {
-		event.preventDefault();
-		focusMenu();
-		return;
-	}
 	// The panel is modal: Tab goes round inside it.
 	trapTab(event, panelEl.value);
 }
@@ -398,28 +392,33 @@ watch(
 .settings-overlay {
 	position: fixed;
 	inset: 0;
+	box-sizing: border-box;
+	padding: 6px;
 	background: var(--nt-overlay);
 	display: flex;
 	justify-content: flex-end;
 	z-index: 900;
 }
 
+/* One card: the list of the pages on the window's ground, the page beside it. */
 .settings-panel {
-	width: 680px;
+	display: grid;
+	grid-template:
+		"side header" auto
+		"side content" minmax(0, 1fr)
+		"side hints" auto
+		/ 204px minmax(0, 1fr);
+	width: 760px;
 	max-width: calc(100vw - 64px);
 	height: 100%;
-	background: var(--nt-bg);
-	border-left: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
-	display: flex;
-	flex-direction: column;
 	overflow: hidden;
+	font-size: 13px;
+	line-height: 1.45;
 }
 
-/* In the middle, where the window has room for the panel and a margin round it; a narrower
-   window keeps the panel on the right. 744px is the panel's 680px and two 32px margins; under
-   480px of height the margins would leave the detail no room. */
-@media (min-width: 744px) and (min-height: 480px) {
+/* In the middle, with a margin round it. Under 480px of height the margins would leave the page
+   no room: the panel stays on the right. */
+@media (min-width: 640px) and (min-height: 480px) {
 	.settings-overlay--centre {
 		justify-content: center;
 		align-items: center;
@@ -427,11 +426,7 @@ watch(
 	}
 
 	.settings-overlay--centre .settings-panel {
-		box-sizing: border-box;
 		height: min(100%, 640px);
-		max-width: 100%;
-		border: 1px solid var(--nt-border);
-		border-radius: 12px;
 	}
 
 	/* No slide in from an edge: the overlay's fade is enough. */
@@ -441,68 +436,104 @@ watch(
 	}
 }
 
-.settings-header {
+.settings-side {
+	grid-area: side;
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px;
-	border-bottom: 1px solid var(--nt-border);
-	flex-shrink: 0;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--s-ground);
+	color: var(--s-text);
 }
 
 .settings-title {
 	margin: 0;
+	padding: 15px 18px 6px;
 	font-size: 15px;
-	font-weight: 700;
-	color: var(--nt-fg);
+	font-weight: 600;
 }
 
-.settings-close {
-	background: transparent;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 16px;
-	cursor: pointer;
-	padding: 4px;
-	line-height: 1;
-	border-radius: 4px;
+.settings-about-btn {
+	justify-content: flex-start;
+	margin: 6px 8px 10px;
+	padding: 0 10px;
 }
 
-.settings-close:hover {
-	color: var(--nt-fg);
-	background: var(--nt-hover);
+.settings-header {
+	grid-area: header;
+	display: flex;
+	flex-direction: row-reverse;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+	padding: 10px 10px 8px 12px;
+}
+
+.settings-content {
+	grid-area: content;
+	min-width: 0;
+	overflow-y: auto;
+	padding: 4px 24px 28px;
+	scrollbar-width: thin;
+	scrollbar-color: var(--s-edge) transparent;
+}
+
+.settings-hints {
+	grid-area: hints;
+}
+
+/* A phone's window: the panel fills it, the list of the pages above the page. */
+@media (max-width: 639px) {
+	.settings-overlay {
+		padding: 0;
+	}
+
+	.settings-panel {
+		grid-template:
+			"side" minmax(0, 33%)
+			"header" auto
+			"content" minmax(0, 1fr)
+			"hints" auto
+			/ minmax(0, 1fr);
+		width: 100%;
+		max-width: none;
+		border: none;
+		border-radius: 0;
+	}
+
+	.settings-side {
+		border-bottom: 1px solid var(--s-line);
+	}
+
+	.settings-title {
+		padding-top: 10px;
+	}
+
+	.settings-about-btn {
+		margin-block: 4px 6px;
+	}
+
+	.settings-header {
+		padding-left: 4px;
+	}
+
+	.settings-content {
+		padding-inline: 16px;
+	}
 }
 
 /* The keyboard's place, on every control of the panel and of its categories (#637): a ring in
-   the theme's accent. A mouse click shows none. */
-.settings-panel :deep(:focus-visible) {
-	outline: 2px solid var(--nt-accent);
+   the surface's accent, unless the control draws its own. A mouse click shows none. */
+.settings-panel :deep(:where(:focus-visible)) {
+	outline: 2px solid var(--s-mark);
 	outline-offset: 2px;
 }
 
 /* The panel and the detail take the keyboard only to hand it on: inside, the ring. */
 .settings-panel:focus-visible,
 .settings-content:focus-visible {
-	outline: 2px solid var(--nt-accent);
+	outline: 2px solid var(--s-mark);
 	outline-offset: -2px;
-}
-
-.settings-body {
-	flex: 1;
-	display: flex;
-	overflow: hidden;
-}
-
-.settings-content {
-	flex: 1;
-	overflow-y: auto;
-	padding: 20px;
-	scrollbar-width: thin;
-	scrollbar-color: var(--nt-scrollbar-thumb) var(--nt-scrollbar-track);
-}
-
-.appearance-with-language {
-	margin-block-start: 12px;
 }
 
 .settings-loading {
@@ -510,32 +541,7 @@ watch(
 	align-items: center;
 	justify-content: center;
 	height: 100%;
-	color: var(--nt-text-secondary);
-	font-size: 13px;
-}
-
-.settings-footer {
-	flex-shrink: 0;
-	padding: 10px 16px;
-	border-top: 1px solid var(--nt-border);
-	display: flex;
-	justify-content: center;
-}
-
-.settings-about-btn {
-	background: transparent;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 12px;
-	cursor: pointer;
-	padding: 4px 8px;
-	border-radius: 4px;
-	transition: color 0.15s ease, background 0.15s ease;
-}
-
-.settings-about-btn:hover {
-	color: var(--nt-fg);
-	background: var(--nt-hover);
+	color: var(--s-soft);
 }
 
 /* ── Transitions ──────────────────────────────────────────────────────── */

@@ -7,6 +7,7 @@ import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { type App, createApp, h, nextTick, ref } from "vue";
+import "../../styles/base.css";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -68,27 +69,27 @@ const radius = () =>
 it("sits against the right edge by default", async () => {
 	await page.viewport(1200, 800);
 	await open(undefined);
-	await expectBox([520, 0, 680, 800]);
-	expect(radius()).toBe("0px");
+	await expectBox([434, 6, 760, 788]);
+	expect(radius()).toBe("12px");
 });
 
 it("sits in the middle, rounded, with the window around it", async () => {
 	await page.viewport(1200, 800);
 	await open("centre");
-	await expectBox([260, 80, 680, 640]);
+	await expectBox([220, 80, 760, 640]);
 	expect(radius()).toBe("12px");
 });
 
 it("keeps the margin in a window shorter than the dialog", async () => {
 	await page.viewport(800, 500);
 	await open("centre");
-	await expectBox([60, 32, 680, 436]);
+	await expectBox([32, 32, 736, 436]);
 });
 
-it("shows the panel on the right in a window too narrow for the margin", async () => {
-	await page.viewport(700, 500);
+it("fills a window too narrow for a margin, on either choice", async () => {
+	await page.viewport(620, 500);
 	await open("centre");
-	await expectBox([64, 0, 636, 500]);
+	await expectBox([0, 0, 620, 500]);
 	expect(radius()).toBe("0px");
 });
 
@@ -101,7 +102,7 @@ it("moves when the choice is made in it, keeping the page, the focus and a typed
 	const search = element(".theme-picker-input") as HTMLInputElement;
 	await userEvent.fill(search, "o");
 	await userEvent.click(choice("centre").closest("label")!);
-	await expectBox([260, 80, 680, 640]);
+	await expectBox([220, 80, 760, 640]);
 	expect(element(".theme-picker-input")).toBe(search);
 	expect(search.value).toBe("o");
 	expect(document.activeElement).toBe(choice("centre"));
@@ -136,7 +137,7 @@ it.each(["right", "centre"] as const)("closes with a click beside it: %s", async
 	await page.viewport(1200, 800);
 	const close = vi.fn();
 	await open(placement, "confirmations", close);
-	await expectBox(placement === "right" ? [520, 0, 680, 800] : [260, 80, 680, 640]);
+	await expectBox(placement === "right" ? [434, 6, 760, 788] : [220, 80, 760, 640]);
 	await userEvent.click(element(".settings-overlay"), { position: { x: 20, y: 400 } });
 	expect(close).toHaveBeenCalledOnce();
 });
@@ -192,21 +193,7 @@ it.each(["right", "centre"] as const)(
 it("shows the panel on the right in a window too short for the margin", async () => {
 	await page.viewport(1200, 400);
 	await open("centre");
-	await expectBox([520, 0, 680, 400]);
-});
-
-it("rings the chosen segment in a colour its fill does not hide", async () => {
-	await page.viewport(1200, 800);
-	await open("centre", "appearance");
-	useThemeStore().applyTheme(BUNDLED_THEMES["one-half-dark"]!);
-	await userEvent.click(choice("centre").closest("label")!);
-	// The keyboard's focus, not the click's: away and back.
-	await userEvent.keyboard("{ArrowLeft}{ArrowRight}");
-	const segment = getComputedStyle(choice("centre").closest("label")!);
-	expect(document.activeElement).toBe(choice("centre"));
-	expect(segment.outlineStyle).toBe("solid");
-	expect(segment.outlineWidth).toBe("2px");
-	expect(segment.outlineColor).not.toBe(segment.backgroundColor);
+	await expectBox([434, 6, 760, 388]);
 });
 
 it("opens in the centre from the choice the hub kept", async () => {
@@ -220,7 +207,7 @@ it("opens in the centre from the choice the hub kept", async () => {
 	await page.viewport(1200, 800);
 	await open(undefined);
 	await useThemeStore().reloadAppearance();
-	await expectBox([260, 80, 680, 640]);
+	await expectBox([220, 80, 760, 640]);
 });
 
 it("shows both options whole in a phone-wide window, in French", async () => {

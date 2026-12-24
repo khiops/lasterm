@@ -250,8 +250,13 @@ export const useSettingsStore = defineStore("settings", () => {
 				next.terminal.channel ??= {};
 				setNestedValue(next.terminal.channel as Record<string, unknown>, key, value);
 			}
-			// Update resolved
-			setNestedValue(next.terminal.resolved as unknown as Record<string, unknown>, key, value);
+			// What the terminals get: the value, or on a reset the one inherited.
+			const { channel, host, global, defaults, resolved } = next.terminal;
+			const inherited = () =>
+				[channel, host, global, defaults]
+					.map((layer) => getNestedValue(layer, key))
+					.find((found) => found !== undefined && found !== null);
+			setNestedValue(resolved as unknown as Record<string, unknown>, key, value ?? inherited());
 		} else if (section === "ui") {
 			setNestedValue(next.ui.global as Record<string, unknown>, key, value);
 			setNestedValue(next.ui.resolved as unknown as Record<string, unknown>, key, value);

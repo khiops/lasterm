@@ -1,44 +1,44 @@
 <template>
 	<!-- The card and its edit button side by side: a button inside a button is not one the
 	     keyboard can reach (#637). -->
-	<div class="theme-card-wrapper">
-		<button
-			class="theme-card"
-			:class="{ 'theme-card--active': isActive }"
-			:style="cardStyle"
-			type="button"
-			:title="theme.name"
-			:aria-pressed="isActive"
-			@mouseenter="$emit('preview', theme)"
-			@mouseleave="$emit('preview-clear')"
-			@focus="$emit('preview', theme)"
-			@blur="$emit('preview-clear')"
-			@click="$emit('select', theme)"
-		>
-			<span class="theme-card-name">{{ theme.name }}</span>
-			<span class="theme-card-swatches" aria-hidden="true">
-				<span
-					v-for="color in swatchColors"
-					:key="color"
-					class="theme-card-swatch"
-					:style="{ backgroundColor: color }"
-				></span>
-			</span>
-			<span v-if="isActive" class="theme-card-check" aria-hidden="true">
-				&#10003;
-			</span>
-		</button>
-		<button
-			v-if="isCustom"
-			class="theme-card-edit"
-			type="button"
-			:title="message(language.locale, copy.edit)"
-			:aria-label="message(language.locale, copy.editNamed, { name: theme.name })"
-			:style="{ color: theme.colors.foreground }"
-			@click="$emit('edit', theme)"
-		>
-			&#9998;
-		</button>
+	<div class="theme-card-wrapper" :class="{ 'theme-card-wrapper--active': isActive }">
+		<!-- A surface of its own, in the theme it shows. -->
+		<div class="theme-card-face surface-card" :style="faceStyle">
+			<button
+				class="theme-card"
+				type="button"
+				:title="theme.name"
+				:aria-pressed="isActive"
+				@mouseenter="$emit('preview', theme)"
+				@mouseleave="$emit('preview-clear')"
+				@focus="$emit('preview', theme)"
+				@blur="$emit('preview-clear')"
+				@click="$emit('select', theme)"
+			>
+				<span class="theme-card-name">{{ theme.name }}</span>
+				<span class="theme-card-swatches" aria-hidden="true">
+					<span
+						v-for="color in swatchColors"
+						:key="color"
+						class="theme-card-swatch"
+						:style="{ backgroundColor: color }"
+					></span>
+				</span>
+				<AppIcon v-if="isActive" name="check" class="theme-card-check" aria-hidden="true" />
+			</button>
+			<AppButton
+				v-if="isCustom"
+				kind="quiet"
+				size="small"
+				icon
+				class="theme-card-edit"
+				:label="message(language.locale, copy.editNamed, { name: theme.name })"
+				:title="message(language.locale, copy.edit)"
+				@click="$emit('edit', theme)"
+			>
+				<AppIcon name="write" />
+			</AppButton>
+		</div>
 	</div>
 </template>
 
@@ -48,6 +48,9 @@ import type { LastermTheme } from "@lasterm/shared";
 import { message } from "../../i18n/messages.js";
 import { themeCardMessages as copy } from "../../i18n/theme-card-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import { surfaceVariables } from "../../utils/surface-colours.js";
+import AppButton from "../AppButton.vue";
+import AppIcon from "../AppIcon.vue";
 
 const props = defineProps<{
 	theme: LastermTheme;
@@ -66,11 +69,13 @@ const emit = defineEmits<{
 onBeforeUnmount(() => emit("preview-clear"));
 
 const language = useDisplayLanguageStore();
-const cardStyle = computed(() => ({
-	backgroundColor: props.theme.colors.background,
-	color: props.theme.colors.foreground,
-	borderColor: props.isActive ? props.theme.ui.accent : props.theme.ui.border,
-}));
+
+/** The card's own colours: its theme's, worked out as the window's would be, opaque and readable. */
+const faceStyle = computed(() =>
+	Object.fromEntries(
+		Object.entries(surfaceVariables(props.theme)).filter(([name]) => name.startsWith("--nt-card")),
+	),
+);
 
 const swatchColors = computed(() => [
 	props.theme.colors.black,
@@ -86,7 +91,20 @@ const swatchColors = computed(() => [
 
 <style scoped>
 .theme-card-wrapper {
+	border: 1px solid var(--s-line);
+	border-radius: 10px;
+}
+
+.theme-card-wrapper--active {
+	outline: 2px solid var(--s-mark);
+	outline-offset: 1px;
+}
+
+.theme-card-face {
 	position: relative;
+	border-radius: 9px;
+	background: var(--s-ground);
+	color: var(--s-text);
 }
 
 .theme-card {
@@ -95,33 +113,40 @@ const swatchColors = computed(() => [
 	flex-direction: column;
 	align-items: center;
 	gap: 8px;
-	width: 120px;
-	padding: 12px 8px;
-	border: 2px solid;
-	border-radius: 8px;
-	cursor: pointer;
-	font-family: inherit;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 24px 8px 12px;
+	border: none;
+	border-radius: inherit;
+	background: transparent;
+	color: inherit;
+	font: inherit;
 	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.25;
 	text-align: center;
+	cursor: pointer;
 	user-select: none;
-	transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .theme-card:hover {
-	box-shadow: var(--nt-shadow);
+	background: var(--s-hover);
 }
 
-.theme-card--active {
-	box-shadow: 0 0 0 1px currentColor;
+.theme-card:active {
+	background: var(--s-pressed);
+}
+
+.theme-card:focus-visible {
+	outline: 2px solid var(--s-mark);
+	outline-offset: -3px;
 }
 
 .theme-card-name {
-	font-weight: 600;
-	white-space: nowrap;
+	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	max-width: 100%;
-	line-height: 1.2;
+	white-space: nowrap;
 }
 
 .theme-card-swatches {
@@ -130,32 +155,22 @@ const swatchColors = computed(() => [
 }
 
 .theme-card-swatch {
+	flex-shrink: 0;
 	width: 10px;
 	height: 10px;
-	border-radius: 2px;
-	flex-shrink: 0;
+	border-radius: 3px;
 }
 
 .theme-card-check {
 	position: absolute;
-	top: 4px;
-	right: 6px;
-	font-size: 11px;
-	line-height: 1;
+	top: 6px;
+	right: 7px;
 }
 
 .theme-card-edit {
 	position: absolute;
-	top: 4px;
-	left: 6px;
-	font-size: 11px;
-	line-height: 1;
-	background: transparent;
-	border: none;
-	color: inherit;
-	cursor: pointer;
-	padding: 2px;
-	border-radius: 3px;
+	top: 1px;
+	left: 1px;
 	opacity: 0;
 	transition: opacity 0.12s;
 }
@@ -163,12 +178,6 @@ const swatchColors = computed(() => [
 /* Shown with the card under the mouse, and whenever the keyboard is on the card or on it. */
 .theme-card-wrapper:hover .theme-card-edit,
 .theme-card-wrapper:focus-within .theme-card-edit {
-	opacity: 0.7;
-}
-
-.theme-card-edit:hover,
-.theme-card-edit:focus-visible {
-	opacity: 1 !important;
-	background: var(--nt-hover);
+	opacity: 1;
 }
 </style>

@@ -3021,9 +3021,9 @@ most 4 archives, waiting for their request, opening or being sent; one more answ
 request that used it is refused, or the archive ends. Tickets of files and of archives are counted
 apart.
 
-**Errors**, before the first byte, answer `{ error: { code, message } }` as the routes above, and also
-those below. A refused credential, a ticket or a bearer, answers `{ error: "<code>", message }`, as on
-every route.
+**Errors** answer `{ error: { code, message } }` as the routes above, and also those below. A refused
+credential, ticket or bearer, answers `{ error: "<code>", message }` on these routes. Once an archive
+is being made, its first file included, a lost host ends the connection instead (above).
 
 | Status | Code | Meaning |
 |--------|------|---------|

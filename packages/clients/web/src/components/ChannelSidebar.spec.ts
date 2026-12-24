@@ -309,6 +309,12 @@ describe("the menus of the terminal list", () => {
 			[],
 			[...OPEN, CONFIGURE, WELCOME, ["Restart", "restart c1"], ["Delete", "delete c1"]],
 		],
+		[
+			"kept as its output alone",
+			{ status: "dead", endReason: "ssh_daemon_detached" },
+			[],
+			[...OPEN, WELCOME, ["Delete", "delete c1"]],
+		],
 	])("has its entries for a terminal %s, each said once", async (_, over, groups, all) => {
 		const said = mountItem(over, groups);
 		for (const [text, answer] of all) {
@@ -351,6 +357,10 @@ describe("the menus of the terminal list", () => {
 		await nextTick();
 		await openMenu(header("ops"));
 		expect(texts()).toEqual(["Rename", "Clean Up Dead Terminals", "Delete group"]);
+		const remove = vi.spyOn(channelsStore, "deleteChannel").mockResolvedValue(undefined as never);
+		await choose("Clean Up Dead Terminals");
+		expect(remove).toHaveBeenCalledExactlyOnceWith("o1");
+		await openMenu(header("ops"));
 		await choose("Rename");
 		expect(root.querySelector<HTMLInputElement>(".group-header__input")?.value).toBe("ops");
 	});

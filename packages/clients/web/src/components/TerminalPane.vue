@@ -1689,7 +1689,9 @@ function onOverlayAction(action: OverlayAction): void {
 function focusOverlay(): void {
 	const active = document.activeElement;
 	const idle = active === null || active === document.body;
-	if ((idle && isActiveTab.value) || (active !== null && paneRoot.value?.contains(active) === true)) {
+	// The pane's menu is drawn over the window: while it is open, it has the pane's keyboard.
+	const here = contextMenu.value !== null || (active !== null && paneRoot.value?.contains(active) === true);
+	if ((idle && isActiveTab.value) || here) {
 		exitCard.value?.focus();
 	}
 }
@@ -1835,8 +1837,8 @@ function openContextMenu(at: { x: number; y: number; card?: HTMLElement | undefi
 	contextMenu.value = at;
 }
 
-// Its entries act on the terminal it was opened on: that one gone, or another in the pane, closes it.
-watch([effectiveChannelId, isGone], () => {
+// Its entries act on the terminal it was opened on: another one in the pane closes it.
+watch(effectiveChannelId, () => {
 	contextMenu.value = null;
 });
 

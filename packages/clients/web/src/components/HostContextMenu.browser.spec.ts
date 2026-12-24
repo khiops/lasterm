@@ -15,6 +15,7 @@ import { TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
 import ChannelGroupHeader from "./ChannelGroupHeader.vue";
 import ChannelItem from "./ChannelItem.vue";
 import {
+	drawnGround,
 	EVERY_THEME,
 	inEachState,
 	textContrast,
@@ -192,36 +193,49 @@ describe("the host menu's groups (#1378)", () => {
 	});
 });
 
-it("leaves a second host's menu alone when the first one's Duplicate is answered", async () => {
-	groups(1);
-	const store = useHostsStore();
-	let answer: () => void = () => {};
-	vi.spyOn(store, "fetchHosts").mockResolvedValue();
-	vi.spyOn(store, "duplicateHost").mockReturnValue(
-		new Promise((done) => {
-			answer = () => done({ ok: true, host: host("pi2") });
-		}),
-	);
-	const { state, told } = openHost();
-	await drawn();
-	await userEvent.click(
-		[...document.querySelectorAll<HTMLElement>(".app-menu-item")].find(
-			(el) => el.textContent?.trim() === "Duplicate",
-		) as HTMLElement,
-	);
-	await drawn();
-	expect(menu()).toBeNull();
-	expect(told.splice(0)).toEqual(["close"]);
-	Object.assign(state, { hostId: "nas", x: 60 });
-	await drawn();
-	const had = document.activeElement;
-	expect(menu()?.contains(had)).toBe(true);
-	answer();
-	await drawn();
-	expect(told).toEqual([]);
-	expect(menu()?.getAttribute("aria-label")).toBe("nas");
-	expect(document.activeElement).toBe(had);
-});
+it.each([
+	["Duplicate", "duplicateHost", ["pi"]],
+	[
+		"Group 0 with a rather long name, longer than its menu is wide",
+		"moveHostToGroup",
+		["pi", "g0"],
+	],
+] as const)(
+	"leaves a second host's menu alone when the first one's %s is answered",
+	async (entry, write, sent) => {
+		groups(2);
+		const store = useHostsStore();
+		let answer: () => void = () => {};
+		vi.spyOn(store, "fetchHosts").mockResolvedValue();
+		const asked = vi.spyOn(store, write as "duplicateHost").mockReturnValue(
+			new Promise((done) => {
+				answer = () => done({ ok: true, host: host("pi2") });
+			}),
+		);
+		const { state, told } = openHost();
+		await drawn();
+		if (write === "moveHostToGroup") await enterGroups();
+		(
+			[...document.querySelectorAll<HTMLElement>(".app-menu-item")].find(
+				(el) => el.textContent?.trim() === entry,
+			) as HTMLElement
+		).focus();
+		await userEvent.keyboard("{Enter}");
+		await drawn();
+		expect(menu()).toBeNull();
+		expect(asked.mock.calls).toEqual([sent]);
+		expect(told.splice(0)).toEqual(["close"]);
+		Object.assign(state, { hostId: "nas", x: 60 });
+		await drawn();
+		const had = document.activeElement;
+		expect(menu()?.contains(had)).toBe(true);
+		answer();
+		await drawn();
+		expect(told).toEqual([]);
+		expect(menu()?.getAttribute("aria-label")).toBe("nas");
+		expect(document.activeElement).toBe(had);
+	},
+);
 
 /** Open the menu of what `selector` draws, as a right click at (x, y) does. */
 function contextMenuOn(selector: string, x: number, y: number): void {
@@ -324,7 +338,27 @@ describe.each([
 			open(x, y);
 			await drawn();
 			insideWindow(menu());
-			expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+			expect(document.activeElement).toBe(
+				menu()?.querySelector('[role="menuitem"]:not(:disabled)'),
+			);
+			apps.pop()?.unmount();
+		}
+	});
+
+	it("the host's groups are beside its menu, or in it where neither side has room", async () => {
+		await page.viewport(width, height);
+		groups(3);
+		for (const x of [0, width - 1]) {
+			openHost(x, 0);
+			await drawn();
+			await enterGroups();
+			const [of, to] = [menu(), submenu()].map((el) => (el as Element).getBoundingClientRect());
+			if (of === undefined || to === undefined) throw new Error("no menu");
+			const beside = Math.max(of.left, width - of.right) >= to.width + 4;
+			expect(beside).toBe(width === 800);
+			if (!beside) expect(getComputedStyle(submenu() as Element).position).toBe("static");
+			else if (x === 0) expect(to.left).toBeGreaterThan(of.right - 10);
+			else expect(to.right).toBeLessThan(of.left + 10);
 			apps.pop()?.unmount();
 		}
 	});
@@ -357,28 +391,47 @@ describe.each([
 /** WCAG's 3:1, which a disabled entry has here. */
 const DISABLED_CONTRAST = 3;
 
+/** Every text of a menu's own entries reads in each state, with and without the keyboard. */
+async function everyEntryReads(of = menu() as HTMLElement): Promise<void> {
+	const entries = [...of.querySelectorAll<HTMLElement>(".app-menu-item")];
+	expect(entries.length).toBeGreaterThan(1);
+	for (const entry of entries) {
+		const off = entry.matches(":disabled");
+		const other = entries.find((el) => el !== entry && !el.matches(":disabled")) as HTMLElement;
+		const written = textsIn(entry);
+		expect(written.length).toBeGreaterThan(0);
+		const pressed: string[] = [];
+		for (const keyboard of off ? [false] : [false, true]) {
+			(keyboard ? entry : other).focus();
+			await inEachState(entry, (state) => {
+				if (state === "pressed") pressed.push(drawnGround(entry).map(Math.round).join());
+				expect(textsIn(entry), state).toEqual(written);
+				for (const text of written) {
+					const what = `${text.textContent?.trim()} ${state}, keyboard ${keyboard}`;
+					expect(textContrast(text), what).toBeGreaterThanOrEqual(
+						off ? DISABLED_CONTRAST : TEXT_CONTRAST_AA,
+					);
+				}
+			});
+		}
+		// With the keyboard on it too, a pressed entry has that one ground.
+		expect(new Set(pressed).size).toBe(1);
+	}
+}
+
 describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
-	it.each(MENUS)("every text of the %s menu reads, in each state", async (_, open) => {
+	it.each(MENUS)("every text of the %s menu reads, in each state", async (which, open) => {
 		await page.viewport(800, 600);
 		useThemeStore().applyTheme(EVERY_THEME[name] as (typeof EVERY_THEME)[string]);
 		open(100, 100);
 		await drawn();
-		const entries = [...document.querySelectorAll<HTMLElement>(".app-menu-item")];
-		expect(entries.length).toBeGreaterThan(1);
-		for (const entry of entries) {
-			const off = entry.matches(":disabled");
-			for (const keyboard of off ? [false] : [false, true]) {
-				(keyboard ? entry : (menu() as HTMLElement)).focus();
-				await inEachState(entry, (state) => {
-					for (const text of textsIn(entry)) {
-						const what = `${text.textContent?.trim()} ${state}, keyboard ${keyboard}`;
-						expect(textContrast(text), what).toBeGreaterThanOrEqual(
-							off ? DISABLED_CONTRAST : TEXT_CONTRAST_AA,
-						);
-					}
-				});
-			}
-		}
+		await everyEntryReads();
+		if (which !== "host") return;
+		open(100, 100);
+		await drawn();
+		await enterGroups();
+		expect(submenu()?.querySelectorAll(".app-menu-item")).toHaveLength(5);
+		await everyEntryReads(submenu() as HTMLElement);
 	});
 
 	it("the profiles list reads while it waits, and in its command field", async () => {
@@ -405,6 +458,14 @@ describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 		const field = menu()?.querySelector("input") as HTMLInputElement;
 		expect(document.activeElement).toBe(field);
 		expect(textContrast(field)).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
-		expect(textContrast(field, "::placeholder")).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		expect(field.placeholder).not.toBe("");
+		await inEachState(field, (state) => {
+			expect(textContrast(field, "::placeholder"), state).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		});
+		await userEvent.keyboard("htop");
+		expect(field.value).toBe("htop");
+		await inEachState(field, (state) => {
+			expect(textContrast(field), state).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		});
 	});
 });

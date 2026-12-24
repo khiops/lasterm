@@ -1659,7 +1659,7 @@ describe("TerminalPane after a Reconnect (#556)", () => {
 		expect(menuEntry("Close Pane")).toBeDefined();
 		hear({ type: "ERROR", code: "CHANNEL_NOT_FOUND", message: "No such terminal.", channelId: T });
 		await settle();
-		expect(menuEntry("Close Pane")).toBeUndefined();
+		expect(document.querySelector(".context-menu")).toBeNull();
 	});
 
 	it("takes the hub's answer to a Reconnect: gone", async () => {
@@ -5747,6 +5747,7 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		outside.focus();
 		await settle();
 		expect(menu()).toBeNull();
+		expect(document.activeElement).toBe(outside);
 	});
 
 	it("returns the menu keyboard to the open paste confirmation", async () => {
@@ -5977,6 +5978,21 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(document.activeElement).toBe(card());
 	});
 
+	it("gives the keyboard to the ended card when its terminal ends under its menu", async () => {
+		await openShown();
+		root
+			.querySelector(".terminal-pane")
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		const menu = () => document.querySelector(".context-menu");
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		endIt();
+		await vi.waitFor(() => expect(card()).not.toBeNull());
+		await settle();
+		expect(document.activeElement).toBe(card());
+		expect(menu()).toBeNull();
+	});
+
 	it("takes the keyboard again for a paste that replaces the one it holds", async () => {
 		await asked();
 		terminal().focus();
@@ -6053,6 +6069,18 @@ describe("TerminalPane recording (#80)", () => {
 		await settle();
 		expect(start).toHaveBeenCalledWith(T);
 		expect(document.activeElement).toBe(terminal().textarea);
+	});
+
+	it("picks files for its own terminal from its menu", async () => {
+		await openLive({ setUp: () => useHostsStore().updateSessionStatus(HOST, "active") });
+		const pick = vi.spyOn(useTransfersStore(), "pickAndUpload").mockResolvedValue();
+		await menu();
+		menuEntry("Upload files here…")?.click();
+		await settle();
+		expect(pick).toHaveBeenCalledExactlyOnceWith(
+			"files",
+			expect.objectContaining({ channelId: T, dir: null, place: "pane" }),
+		);
 	});
 
 	it("shows REC and offers Stop on a recorded terminal", async () => {

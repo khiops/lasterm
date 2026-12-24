@@ -9,6 +9,7 @@
 			autocomplete="off"
 			spellcheck="false"
 			@keydown.enter="submit"
+			@contextmenu.stop
 		/>
 	</div>
 </template>
@@ -36,8 +37,8 @@ onMounted(async () => {
 });
 
 function submit(event: KeyboardEvent): void {
-	// Enter ends the composition of a word first.
-	if (event.isComposing) return;
+	// Enter ends the composition of a word first, and held down goes on repeating after it.
+	if (event.isComposing || event.repeat) return;
 	event.preventDefault();
 	const trimmed = commandText.value.trim();
 	if (trimmed === "") return; // SC-29: no-op on empty

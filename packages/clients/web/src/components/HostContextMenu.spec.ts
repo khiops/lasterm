@@ -113,6 +113,11 @@ describe("the host menu's connection items (#648)", () => {
 		useHostsStore().rememberDisconnectedByUser("pi", true);
 		await openMenu("pi");
 		expect(offered()).toEqual(["connect"]);
+		document.body.querySelector<HTMLElement>('[data-action="connect"]')?.click();
+		expect(emitted).toEqual([
+			["close", "pi"],
+			["connect", "pi"],
+		]);
 	});
 
 	it("offers Reconnect and Disconnect to a live host", async () => {
@@ -157,7 +162,10 @@ describe("the host menu's connection items (#648)", () => {
 
 		document.body.querySelector<HTMLElement>('[data-action="reconnect"]')?.click();
 
-		expect(emitted).toContainEqual(["reconnect", "pi"]);
+		expect(emitted).toEqual([
+			["close", "pi"],
+			["reconnect", "pi"],
+		]);
 	});
 });
 

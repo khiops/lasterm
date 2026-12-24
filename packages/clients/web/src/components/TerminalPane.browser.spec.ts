@@ -837,17 +837,35 @@ describe("the terminal's menu (#1378)", () => {
 		expect(document.activeElement?.textContent?.trim()).toBe("Other");
 	});
 
-	it("gives the keyboard to its terminal on Escape, whatever had it before", async () => {
+	it.each(["Escape", "Tab"])(
+		"gives the keyboard to its terminal on %s, whatever had it before",
+		async (key) => {
+			await openPane();
+			const elsewhere = document.createElement("button");
+			root.append(elsewhere);
+			elsewhere.focus();
+			await openMenuAt(40, 40);
+			expect(document.activeElement).toBe(
+				menu()?.querySelector('[role="menuitem"]:not(:disabled)'),
+			);
+			await userEvent.keyboard(`{${key}}`);
+			await settle();
+			expect(menu()).toBeNull();
+			expect(document.activeElement).toBe(input());
+		},
+	);
+
+	it("leaves the keyboard on what is pressed outside it", async () => {
 		await openPane();
 		const elsewhere = document.createElement("button");
+		elsewhere.textContent = "elsewhere";
+		elsewhere.style.cssText = "position:fixed;right:10px;bottom:10px";
 		root.append(elsewhere);
-		elsewhere.focus();
 		await openMenuAt(40, 40);
-		expect(menu()?.contains(document.activeElement)).toBe(true);
-		await userEvent.keyboard("{Escape}");
+		await userEvent.click(elsewhere);
 		await settle();
 		expect(menu()).toBeNull();
-		expect(document.activeElement).toBe(input());
+		expect(document.activeElement).toBe(elsewhere);
 	});
 
 	it.each([
@@ -885,8 +903,11 @@ describe("the terminal's menu (#1378)", () => {
 		for (const entry of entries) {
 			const least = entry.matches(":disabled") ? 3 : TEXT_CONTRAST_AA;
 			entry.focus();
+			const written = textsIn(entry);
+			expect(written.length).toBeGreaterThan(0);
 			await inEachState(entry, (state) => {
-				for (const text of textsIn(entry))
+				expect(textsIn(entry), state).toEqual(written);
+				for (const text of written)
 					expect(textContrast(text), `${text.textContent?.trim()} ${state}`).toBeGreaterThanOrEqual(
 						least,
 					);

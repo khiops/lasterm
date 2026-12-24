@@ -181,6 +181,11 @@ describe("the profiles list", () => {
 			expect((await key(name)).defaultPrevented).toBe(false);
 		}
 		expect((await key("Enter", { isComposing: true })).defaultPrevented).toBe(false);
+		await key("Enter", { repeat: true });
+		// So is its own menu, with the browser's copy and paste.
+		const ownMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+		field.dispatchEvent(ownMenu);
+		expect(ownMenu.defaultPrevented).toBe(false);
 		expect(document.activeElement).toBe(field);
 		expect(run).not.toHaveBeenCalled();
 		await key("Enter");
@@ -202,19 +207,30 @@ describe("the profiles list", () => {
 		expect(list()).toBeNull();
 	});
 
-	it("leaves a second opening waiting when the first one's reply comes", async () => {
+	it.each(["Escape", "Tab"])("closes on %s while it reads", async (name) => {
 		await toggle();
-		state.hostId = "h2";
-		await drawn();
-		await toggle();
-		expect(asked.map(({ hostId }) => hostId)).toEqual(["h1", "h2"]);
-		asked[0]?.reply([profile("bash")]);
-		await drawn();
-		expect(names()).toEqual([]);
-		expect(document.activeElement).toBe(list());
-		asked[1]?.reply([profile("fish")]);
-		await drawn();
-		expect(names()).toEqual(["fish"]);
-		expect(onEntry()).toMatch(/^fish/);
+		expect((await key(name)).defaultPrevented).toBe(true);
+		expect(list()).toBeNull();
+		expect(document.activeElement).toBe(button);
 	});
+
+	it.each(["h1", "h2"])(
+		"leaves a second opening, on %s, waiting when the first one's reply comes",
+		async (second) => {
+			await toggle();
+			await key("Escape");
+			state.hostId = second;
+			await drawn();
+			await toggle();
+			expect(asked.map(({ hostId }) => hostId)).toEqual(["h1", second]);
+			asked[0]?.reply([profile("bash")]);
+			await drawn();
+			expect(names()).toEqual([]);
+			expect(document.activeElement).toBe(list());
+			asked[1]?.reply([profile("fish")]);
+			await drawn();
+			expect(names()).toEqual(["fish"]);
+			expect(onEntry()).toMatch(/^fish/);
+		},
+	);
 });

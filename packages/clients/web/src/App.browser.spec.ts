@@ -1664,6 +1664,36 @@ describe("a menu over the window", () => {
 		expect(document.activeElement).toBe(target);
 	});
 
+	it("asks for the name of a new group from a host's menu, with the keyboard, then gives it back", async () => {
+		await oneTerminal(GROUPED);
+		const badge = document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`) as Element;
+		await userEvent.click(badge, { button: "right" });
+		await settle();
+		(button("Move to Group", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{ArrowRight}{End}");
+		expect(document.activeElement?.textContent?.trim()).toBe("+ New group");
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(badge);
+	});
+
+	it("of the profiles opens under its button with the keyboard, which pressed again closes it", async () => {
+		await oneTerminal(GROUPED);
+		const chevron = document.querySelector(".tab-bar__add--chevron") as HTMLElement;
+		await userEvent.click(chevron);
+		await settle();
+		expect(menu()?.classList.contains("profile-dropdown")).toBe(true);
+		expect(document.activeElement).toBe(menu()?.querySelector('[role="menuitem"]'));
+		await userEvent.click(chevron);
+		await settle();
+		expect(menu()).toBeNull();
+	});
+
 	it("gives the keyboard to the host's button once its SSH ports are closed", async () => {
 		await oneTerminal({
 			...GROUPED,

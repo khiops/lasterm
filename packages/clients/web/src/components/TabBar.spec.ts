@@ -471,6 +471,12 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 		await nextTick();
 		expect(renameField("t2")).not.toBeNull();
 		expect(root.querySelectorAll("input.tab-rename-input")).toHaveLength(1);
+		const reset = vi
+			.spyOn(useChannelsStore(pinia), "clearTitle")
+			.mockReturnValue(undefined as never);
+		await openMenu("t2");
+		menuItem("Reset Title to Dynamic").click();
+		expect(reset).toHaveBeenCalledExactlyOnceWith("ch-t2");
 	});
 
 	it("opens on its first entry that can be used, for the keyboard's own event too", async () => {

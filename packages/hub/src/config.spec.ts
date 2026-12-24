@@ -1597,6 +1597,17 @@ describe("extractAppearanceConfig", () => {
 		expect(config).toEqual(DEFAULT_APPEARANCE);
 	});
 
+	// #1390: where Settings opens.
+	it.each([
+		[{}, "right"],
+		[{ settings_placement: "centre" }, "centre"],
+		[{ settings_placement: "right" }, "right"],
+		[{ settings_placement: "middle" }, "right"],
+	])("reads settings_placement from %j as %s", (appearance, placement) => {
+		const parsed = { appearance } as unknown as import("@iarna/toml").JsonMap;
+		expect(extractAppearanceConfig(parsed).settingsPlacement).toBe(placement);
+	});
+
 	it("parses theme from [appearance]", () => {
 		const parsed = { appearance: { theme: "dracula" } } as unknown as import("@iarna/toml").JsonMap;
 		const config = extractAppearanceConfig(parsed);

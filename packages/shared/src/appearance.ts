@@ -2,6 +2,8 @@
 
 export interface AppearanceConfig {
 	theme: string;
+	/** Where Settings opens: against the right edge, or in the middle of the window. */
+	settingsPlacement: "right" | "centre";
 	autoSwitch: {
 		enabled: boolean;
 		darkTheme: string;
@@ -24,6 +26,7 @@ export interface AppearanceConfig {
 
 export const DEFAULT_APPEARANCE: AppearanceConfig = {
 	theme: "catppuccin-mocha",
+	settingsPlacement: "right",
 	autoSwitch: {
 		enabled: false,
 		darkTheme: "catppuccin-mocha",

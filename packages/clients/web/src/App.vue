@@ -212,23 +212,29 @@
 
 		<!-- Pairing code generator dialog -->
 		<Teleport to="body">
-			<div v-if="showPairingGenerator" class="pairing-gen-overlay" @click.self="showPairingGenerator = false">
-				<div class="pairing-gen-card">
-					<div class="pairing-gen-header">
-						<h3 class="pairing-gen-title">{{ copy(appMessages.pairDevice) }}</h3>
-						<button class="pairing-gen-close" @click="showPairingGenerator = false" :aria-label="copy(appMessages.close)">&times;</button>
-					</div>
-					<p class="pairing-gen-desc">
-						{{ copy(appMessages.pairDevicePrompt) }}
-					</p>
-					<PairingCodeGenerator />
-				</div>
-			</div>
+			<DialogFrame
+				v-if="showPairingGenerator"
+				ref="pairingGenerator"
+				class="pairing-gen-card"
+				role="dialog"
+				aria-modal="true"
+				aria-describedby="pairing-gen-desc"
+				:title="copy(appMessages.pairDevice)"
+				:close-label="copy(appMessages.close)"
+				:layer="2000"
+				@close="showPairingGenerator = false"
+				@backdrop="showPairingGenerator = false"
+				@keydown="onPairingGeneratorKeydown"
+			>
+				<p id="pairing-gen-desc" class="pairing-gen-desc">{{ copy(appMessages.pairDevicePrompt) }}</p>
+				<PairingCodeGenerator />
+			</DialogFrame>
 		</Teleport>
 
 		<!-- Pairing overlay — shown when no token yet, or AUTH_FAIL -->
 		<PairingScreen
 			v-if="needsPairing"
+			@connecting="pairingConnects = $event"
 			@authenticated="onAuthenticated"
 		/>
 
@@ -455,6 +461,7 @@ import ShortcutsOverlay from './components/ShortcutsOverlay.vue';
 import ConfigureCommandDialog from './components/ConfigureCommandDialog.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import DeleteHostModal from './components/DeleteHostModal.vue';
+import DialogFrame from './components/DialogFrame.vue';
 import FilesPanel from './components/files/FilesPanel.vue';
 import GroupActionDialog from './components/GroupActionDialog.vue';
 import GroupContextMenu from './components/GroupContextMenu.vue';
@@ -481,6 +488,8 @@ import {
 	useActiveWallpaper,
 } from './composables/useActiveWallpaper.js';
 import { useAutoSwitch } from './composables/useAutoSwitch.js';
+import { useModalFocus } from './composables/useModalFocus.js';
+import { usePairingTheme } from './composables/usePairingTheme.js';
 import { useCommandPalette } from './composables/useCommandPalette.js';
 import { useHostRailResize } from './composables/useHostRailResize.js';
 import { useHubUpdate } from './composables/useHubUpdate.js';
@@ -1030,6 +1039,15 @@ const deleteHostId = ref<string | null>(null);
 const showBatchImport = ref(false);
 
 const showPairingGenerator = ref(false);
+const pairingGenerator = ref<InstanceType<typeof DialogFrame> | null>(null);
+const { onKeydown: onPairingGeneratorKeydown } = useModalFocus({
+	open: () => showPairingGenerator.value,
+	root: computed(() => pairingGenerator.value?.card ?? null),
+	close: () => {
+		showPairingGenerator.value = false;
+	},
+	fallback: () => activePaneTarget(),
+});
 let desktopCloseUnlisten: (() => void) | null = null;
 let hubExitUnlisten: (() => void) | null = null;
 /** Set once the desktop reports that its hub died (#143). */
@@ -1185,6 +1203,13 @@ const groupContextMenu = ref<{
 	x: number;
 	y: number;
 } | null>(null);
+/** A menu closes when the group it was opened for goes. */
+watch(() => {
+	const id = groupContextMenu.value?.groupId;
+	return id !== undefined && !hostsStore.hostGroups.some((group) => group.id === id);
+}, (gone) => {
+	if (gone) groupContextMenu.value = null;
+});
 const railContextMenu = ref<{ x: number; y: number } | null>(null);
 const showRecordings = ref(false);
 const recordingsStore = useRecordingsStore();
@@ -1452,7 +1477,11 @@ function onConfirmAction(remember: { host: boolean; global: boolean }): void {
  */
 const appReady = ref(false);
 const postAuthLoading = ref(false);
-const needsPairing = computed(() => authStore.token === null || sessionStore.authFailed || postAuthLoading.value);
+/** The pairing screen connects with the token it has just been given. */
+const pairingConnects = ref(false);
+const needsPairing = computed(() =>
+	authStore.token === null || sessionStore.authFailed || pairingConnects.value || postAuthLoading.value);
+usePairingTheme(() => needsPairing.value);
 
 /**
  * Helper: open a tab backed by a pending spawn (TerminalPane handles the actual SPAWN).
@@ -2014,6 +2043,10 @@ function isPtyFocused(): boolean {
  */
 function onGlobalKeydown(event: KeyboardEvent): void {
 	shortcutPresses.observeModifiers(event);
+	if (event.target instanceof Element && event.target.closest('[data-app-menu]') !== null) {
+		onMenuKeydown(event);
+		return;
+	}
 	const dialog = topModalDialog();
 	const settingsOwnKeyboard = dialog?.classList.contains('settings-panel') === true;
 	const own = dialog?.getAttribute('data-own-shortcut') ?? null;
@@ -2097,6 +2130,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		} else if (event.key === 'Escape' && !event.shiftKey) {
 			if (portsOwnKeyboard) closeSshPorts();
 			else if (dialog.classList.contains('settings-panel')) showSettings.value = false;
+			// Its "Generate" button is disabled with the keyboard on it.
+			else if (dialog.classList.contains('pairing-gen-card')) showPairingGenerator.value = false;
 		}
 		return;
 	}
@@ -2159,6 +2194,22 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	}
 }
 
+/**
+ * A key pressed in an open menu (AppMenu.vue) is the menu's, whose own handler runs after this one:
+ * no shortcut of the window acts, nor the browser's under a built-in chord. The press is the menu's
+ * until it is released: held down once the menu has closed, it does nothing in what comes next.
+ */
+function onMenuKeydown(event: KeyboardEvent): void {
+	const field = isTextField(event.target);
+	const matches = matchingShortcuts(event, keyboardPlaceOf(event.target));
+	const profileChord = event.ctrlKey && event.shiftKey && /^[1-9]$/.test(event.key);
+	if (profileChord || matches.some((match) => !field || isDefaultShortcut(match))) event.preventDefault();
+	if (event.repeat) return;
+	heldActionKeys.delete(event.key);
+	const typed = field && !['Enter', 'Escape', 'Tab'].includes(event.key);
+	shortcutPresses.start(event, [event.target], !typed, null);
+}
+
 const heldActionKeys = new Set<string>();
 
 function runShortcut(event: KeyboardEvent, id: AppActionId, settingsOwnKeyboard: boolean): void {
@@ -2211,12 +2262,14 @@ watch(showSettings, (open) => {
 });
 
 // The shortcuts overlay does the same (#639): opened from the palette, it has nowhere to give the
-// keyboard back to either.
+// keyboard back to either. Nor has it on the pairing screen, opened while a code was checked, whose
+// field was disabled.
 watch(shortcutsOverlay.isOpen, (open) => {
 	if (open) return;
 	void nextTick(() => {
 		const active = document.activeElement;
-		if (active === null || active === document.body) focusActivePane();
+		if (active !== null && active !== document.body) return;
+		if (!focusActivePane()) document.querySelector<HTMLElement>('.code-input')?.focus();
 	});
 });
 
@@ -2862,6 +2915,11 @@ async function onAuthenticated(): Promise<void> {
 		// Auto-switch watcher fires here — if enabled, OS preference wins.
 		await themeStore.reloadAppearance();
 		await hostsStore.fetchHosts();
+		// The own theme of the terminal in front, or of its host, which the terminals' index tells.
+		// Learning the host makes it be asked for too, unawaited, and the latest asked counts.
+		await channelsStore.fetchChannelIndex();
+		await nextTick();
+		if (terminalInFront.value !== null) await applyCascadeTheme(terminalInFront.value);
 	} catch (err) {
 		console.error('[App] post-pairing init failed:', err);
 	} finally {
@@ -3473,60 +3531,9 @@ body.lasterm-dragging * {
 }
 
 /* Pairing code generator dialog */
-.pairing-gen-overlay {
-	position: fixed;
-	inset: 0;
-	background: rgba(0, 0, 0, 0.5);
-	backdrop-filter: blur(4px);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 2000;
-}
-
-.pairing-gen-card {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 12px;
-	padding: 24px 28px;
-	width: 360px;
-	max-width: calc(100vw - 32px);
-	box-shadow: var(--nt-shadow);
-}
-
-.pairing-gen-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	margin-bottom: 8px;
-}
-
-.pairing-gen-title {
-	margin: 0;
-	font-size: 16px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.pairing-gen-close {
-	background: none;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 20px;
-	cursor: pointer;
-	padding: 0 4px;
-	line-height: 1;
-}
-
-.pairing-gen-close:hover {
-	color: var(--nt-fg);
-}
-
 .pairing-gen-desc {
-	margin: 0 0 4px;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
-	line-height: 1.5;
+	margin: 0 0 16px;
+	color: var(--s-soft);
 }
 
 .app-loading {

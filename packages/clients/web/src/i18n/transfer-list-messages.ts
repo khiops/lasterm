@@ -1,6 +1,17 @@
 import type { LocalizedMessage } from "./messages.js";
 
 export const transferListMessages = {
+	/** Which way a row goes, for screen readers beside its arrow. */
+	upload: ["Upload", "Envoi", "Subida", "Upload", "Envio", "上传", "アップロード"],
+	download: [
+		"Download",
+		"Téléchargement",
+		"Descarga",
+		"Download",
+		"Download",
+		"下载",
+		"ダウンロード",
+	],
 	missingOne: [
 		"{count} file no longer there",
 		"{count} fichier introuvable",

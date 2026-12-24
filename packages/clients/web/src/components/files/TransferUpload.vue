@@ -10,33 +10,35 @@
 		:rate="upload.rate"
 		:state="stateText(upload.totals, language)"
 		:dismissible="settled"
+		:folders-there="foldersThere"
 		:items="() => upload.items"
 		:retry="mayControl ? (item) => transfers.retry(upload.id, item) : undefined"
 		:cancel="mayControl ? (item) => transfers.cancel(upload.id, item) : undefined"
 		data-upload-row
 		@dismiss="transfers.dismiss(upload.id)"
 	>
-		<template #icon>
-			<HostBadge v-if="host" :host="host" :size="14" />
-		</template>
 		<p v-if="upload.notResumable && !settled" class="transfer-row__note">
 			{{ t(copy.notResumable) }}
 		</p>
 		<p v-if="leftOut !== null" class="transfer-row__note" data-upload-left-out>{{ leftOut }}</p>
 		<div v-if="mayControl && (failedCount > 0 || cancellableCount > 0)" class="transfer-row__actions">
-			<button v-if="failedCount > 0" type="button" @click="transfers.retry(upload.id, 'upload')">
+			<AppButton v-if="failedCount > 0" kind="quiet" size="small" @click="transfers.retry(upload.id, 'upload')">
 				{{ t(copy.retryAll, { count: number(failedCount) }) }}
-			</button>
-			<button v-if="cancellableCount > 0 && !settled" type="button" @click="transfers.cancel(upload.id, 'upload')">
+			</AppButton>
+			<AppButton
+				v-if="cancellableCount > 0 && !settled"
+				kind="quiet"
+				size="small"
+				@click="transfers.cancel(upload.id, 'upload')"
+			>
 				{{ t(copy.cancelRest) }}
-			</button>
+			</AppButton>
 		</div>
 		<TransferConflicts :upload="upload" :host-label="hostLabel" :may-control="mayControl" />
 	</TransferRow>
 </template>
 
 <script setup lang="ts">
-import type { Host } from "@lasterm/shared";
 import { computed } from "vue";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
@@ -50,13 +52,12 @@ import {
 	stateText,
 	type UploadView,
 } from "../../utils/transfers-view.js";
-import HostBadge from "../HostBadge.vue";
+import AppButton from "../AppButton.vue";
 import TransferConflicts from "./TransferConflicts.vue";
 import TransferRow from "./TransferRow.vue";
 
 const props = defineProps<{
 	upload: UploadView;
-	host: Host | undefined;
 	hostLabel: string;
 	/** Retry, Cancel and the answers: not for a reader. */
 	mayControl: boolean;
@@ -75,4 +76,11 @@ const leftOut = computed(() =>
 );
 const failedCount = computed(() => retriable(props.upload.totals));
 const cancellableCount = computed(() => cancellable(props.upload.totals));
+
+/** An upload of folders alone has no file in its totals: it is there with them. */
+function foldersThere(): boolean {
+	const { items, totals } = props.upload;
+	if (totals.files === 0 && items.length === 0) return false;
+	return items.every((item) => item.kind === "file" || item.state === "placed");
+}
 </script>

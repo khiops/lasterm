@@ -3,38 +3,44 @@
 	     expands into it, and collapses to one line once everything in it is there. -->
 	<li class="node">
 		<div class="node__row" :class="{ 'node__row--warn': warn }">
-			<button
+			<AppButton
 				v-if="isFolder && !placedFolder"
-				type="button"
+				kind="quiet"
+				size="small"
+				icon
 				class="node__expand"
 				:aria-expanded="open"
-				:aria-label="t(open ? copy.collapseFolder : copy.expandFolder, { name: node.name })"
+				:label="t(open ? copy.collapseFolder : copy.expandFolder, { name: node.name })"
 				@click="open = !open"
 			>
 				<FilesIcon :name="open ? 'chevron-down' : 'chevron-right'" />
-			</button>
+			</AppButton>
 			<span v-else class="node__space" aria-hidden="true" />
 			<FilesIcon :name="isFolder ? 'folder' : 'file'" />
 			<span :id="nameId" class="node__name" :title="node.item.relPath">{{ node.name }}</span>
 			<span class="node__state">{{ text }}</span>
-			<button
+			<AppButton
 				v-if="retry && retryCount > 0"
 				:id="retryId"
-				type="button"
-				class="node__btn"
+				kind="quiet"
+				size="small"
 				:aria-labelledby="`${retryId} ${nameId}`"
-				@click="retry(node.item.itemId)">
+				data-node-retry
+				@click="retry(node.item.itemId)"
+			>
 				{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
-			</button>
-			<button
+			</AppButton>
+			<AppButton
 				v-if="cancel && cancelCount > 0"
 				:id="cancelId"
-				type="button"
-				class="node__btn"
+				kind="quiet"
+				size="small"
 				:aria-labelledby="`${cancelId} ${nameId}`"
-				@click="cancel(node.item.itemId)">
+				data-node-cancel
+				@click="cancel(node.item.itemId)"
+			>
 				{{ t(dialogActions.cancel) }}
-			</button>
+			</AppButton>
 		</div>
 		<div v-if="!isFolder && node.item.state === 'sending'" class="node__bar" aria-hidden="true">
 			<div class="node__fill" :style="{ width: `${percent}%` }" />
@@ -49,9 +55,9 @@
 				:cancel="cancel"
 			/>
 			<li v-if="node.children.length > shownChildren.length" class="node__more">
-				<button type="button" class="node__more-button" @click="shown += ROWS_SHOWN">
+				<AppButton kind="quiet" size="small" @click="shown += ROWS_SHOWN">
 					{{ t(uploadPreflightMessages.more, { count: number(node.children.length - shownChildren.length) }) }}
-				</button>
+				</AppButton>
 			</li>
 		</ul>
 	</li>
@@ -75,6 +81,7 @@ import {
 	type TreeNode,
 	type UploadCounts,
 } from "../../utils/transfers-view.js";
+import AppButton from "../AppButton.vue";
 import FilesIcon from "./FilesIcon.vue";
 
 const props = defineProps<{
@@ -131,37 +138,20 @@ const shownChildren = computed(() => props.node.children.slice(0, shown.value));
 
 .node__row {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px;
+	gap: 0 4px;
 	min-width: 0;
-	padding: 1px 0;
-}
-
-.node__row--warn .node__state {
-	color: var(--nt-badge-warning, var(--nt-badge));
-	font-weight: 600;
-}
-
-.node__expand {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-	width: 16px;
-	height: 16px;
-	padding: 0;
-	border: none;
-	background: transparent;
-	color: inherit;
-	cursor: pointer;
+	min-height: 24px;
 }
 
 .node__space {
-	width: 16px;
+	width: 24px;
 	flex-shrink: 0;
 }
 
 .node__name {
+	flex: 1 1 60px;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -169,39 +159,26 @@ const shownChildren = computed(() => props.node.children.slice(0, shown.value));
 }
 
 .node__state {
-	flex-shrink: 0;
+	min-width: 0;
 	margin-left: auto;
-	color: var(--nt-text-secondary);
+	overflow-wrap: anywhere;
+	color: var(--s-soft);
 }
 
-.node__btn {
-	flex-shrink: 0;
-	padding: 0 6px;
-	border: 1px solid var(--nt-border);
-	border-radius: 3px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 11px;
-	cursor: pointer;
-}
-
-.node__expand:focus-visible,
-.node__more-button:focus-visible,
-.node__btn:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
+.node__row--warn .node__state {
+	color: var(--s-warning);
+	font-weight: 600;
 }
 
 .node__bar {
 	height: 2px;
-	margin: 0 0 2px 36px;
-	background: var(--nt-border);
+	margin: 0 0 2px 46px;
+	background: var(--s-hover);
 }
 
 .node__fill {
 	height: 100%;
-	background: var(--nt-accent);
+	background: var(--s-mark);
 }
 
 .node__children {
@@ -214,13 +191,14 @@ const shownChildren = computed(() => props.node.children.slice(0, shown.value));
 	padding: 1px 0 1px 20px;
 }
 
-.node__more-button {
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-weight: 600;
-	cursor: pointer;
+@media (forced-colors: active) {
+	.node__bar {
+		outline: 1px solid CanvasText;
+	}
+
+	.node__fill {
+		forced-color-adjust: none;
+		background: Highlight;
+	}
 }
 </style>

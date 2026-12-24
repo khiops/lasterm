@@ -2,101 +2,97 @@
 	<!-- The conflict step (#837), of an upload or a download (#840): a card in the upload's group, not a modal dialog, so that it
 	     never takes the keyboard from the terminal when it arrives later. A folder that exists is
 	     summed up first; a folder is never replaced as a whole. -->
-	<div v-if="folders.length > 0 || files.length > 0" class="files-card transfer-conflicts" role="group" :aria-label="t(copy.conflicts, { upload: upload.label })">
+	<div v-if="folders.length > 0 || files.length > 0" class="app-float surface-float transfer-conflicts" role="group" :aria-label="t(copy.conflicts, { upload: upload.label })">
 		<div v-for="folder in folders" :key="folder.item.itemId" class="transfer-conflicts__block">
-			<p class="files-card__text">{{ folderConflictText(folder, upload.dir, language) }}</p>
-			<div v-if="mayControl" class="files-card__actions">
-				<button
+			<p class="transfer-conflicts__text">{{ folderConflictText(folder, upload.dir, language) }}</p>
+			<div v-if="mayControl" class="transfer-conflicts__actions">
+				<AppButton kind="quiet" size="small" :aria-expanded="shownFolder === folder.item.itemId" @click="toggleShow(folder.item.itemId)">
+					{{ t(copy.showConflicts, { count: number(folder.waiting.length) }) }}
+				</AppButton>
+				<AppButton
 					v-for="action in actionsFor(folder.waiting)"
 					:key="action"
-					type="button"
-					class="files-btn"
-					:class="{ 'files-btn--primary': action === 'skip' }"
+					:kind="action === 'skip' ? 'main' : 'ordinary'"
+					size="small"
 					@click="answer(applyToAll ? 'upload' : folder.item.itemId, action)"
 				>
 					{{ action === "replace" ? t(copy.replaceThose, { count: number(folder.waiting.length) }) : t(ACTION_LABELS[action]) }}
-				</button>
-				<button type="button" class="files-link" :aria-expanded="shownFolder === folder.item.itemId" @click="toggleShow(folder.item.itemId)">
-					{{ t(copy.showConflicts, { count: number(folder.waiting.length) }) }}
-				</button>
+				</AppButton>
 			</div>
 			<ul v-if="shownFolder === folder.item.itemId" class="transfer-conflicts__files">
 				<li v-for="item in folder.waiting.slice(0, shownInFolder)" :key="item.itemId" class="transfer-conflicts__file">
 					<span :id="`${uid}-${item.itemId}`" class="transfer-conflicts__name">{{ item.relPath }}</span>
 					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
-					<span v-if="mayControl" class="transfer-conflicts__file-actions">
-						<button
+					<span v-if="mayControl" class="transfer-conflicts__actions">
+						<AppButton
 							v-for="action in actionsFor([item])"
 							:id="`${uid}-${item.itemId}-${action}`"
 							:key="action"
-							type="button"
+							size="small"
 							:aria-labelledby="`${uid}-${item.itemId}-${action} ${uid}-${item.itemId}`"
-							class="files-btn"
 							@click="answer(item.itemId, action)"
 						>
 							{{ t(ACTION_LABELS[action]) }}
-						</button>
+						</AppButton>
 					</span>
 				</li>
 				<li v-if="folder.waiting.length > shownInFolder" class="transfer-conflicts__more">
-					<button type="button" class="files-link" @click="shownInFolder += ROWS_SHOWN">
+					<AppButton kind="quiet" size="small" @click="shownInFolder += ROWS_SHOWN">
 						{{ t(uploadPreflightMessages.more, { count: number(folder.waiting.length - shownInFolder) }) }}
-					</button>
+					</AppButton>
 				</li>
 			</ul>
 		</div>
 		<div v-if="files.length > 0" class="transfer-conflicts__block">
-			<p class="files-card__text">
+			<p class="transfer-conflicts__text">
 				{{ files.length === 1 ? t(copy.existsOne) : t(copy.existsMany, { count: number(files.length) }) }}
 			</p>
 			<ul class="transfer-conflicts__files">
 				<li v-for="item in files.slice(0, shownFiles)" :key="item.itemId" class="transfer-conflicts__file">
 					<span :id="`${uid}-${item.itemId}`" class="transfer-conflicts__name">{{ item.relPath }}</span>
 					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
-					<span v-if="mayControl" class="transfer-conflicts__file-actions">
-						<button
+					<span v-if="mayControl" class="transfer-conflicts__actions">
+						<AppButton
 							v-for="action in actionsFor([item])"
 							:id="`${uid}-${item.itemId}-${action}`"
 							:key="action"
-							type="button"
+							size="small"
 							:aria-labelledby="`${uid}-${item.itemId}-${action} ${uid}-${item.itemId}`"
-							class="files-btn"
-							:class="{ 'files-btn--primary': action === 'skip' }"
+							:kind="files.length === 1 && action === 'skip' ? 'main' : 'ordinary'"
 							@click="answer(applyToAll ? 'upload' : item.itemId, action)"
 						>
 							{{ t(ACTION_LABELS[action]) }}
-						</button>
+						</AppButton>
 					</span>
 				</li>
 				<li v-if="files.length > shownFiles" class="transfer-conflicts__more">
-					<button type="button" class="files-link" @click="shownFiles += ROWS_SHOWN">
+					<AppButton kind="quiet" size="small" @click="shownFiles += ROWS_SHOWN">
 						{{ t(uploadPreflightMessages.more, { count: number(files.length - shownFiles) }) }}
-					</button>
+					</AppButton>
 				</li>
 			</ul>
 		</div>
 		<div v-if="mayControl && (!give || waitingTotal > 1)" class="transfer-conflicts__options">
-			<label class="transfer-conflicts__option">
+			<label class="app-check">
 				<input v-model="applyToAll" type="checkbox" />
 				{{ applyLabel }}
 			</label>
-			<label v-if="!give" class="transfer-conflicts__option">
+			<label v-if="!give" class="app-check">
 				<input v-model="always" type="checkbox" />
 				{{ t(copy.always) }}
 			</label>
 			<div
 				v-if="!give"
 				class="transfer-conflicts__scope"
-				:class="{ 'transfer-conflicts__scope--off': !always }"
 				role="radiogroup"
 				:aria-label="t(copy.alwaysWhere)"
 			>
-				<label class="transfer-conflicts__option">
-					<input v-model="where" type="radio" value="host" :name="scopeName" @change="always = true" />
+				<label class="app-check">
+					<input v-model="where" type="radio" value="host" :name="scopeName" @click="always = true" />
 					{{ hostLabel }}
 				</label>
-				<label class="transfer-conflicts__option">
-					<input v-model="where" type="radio" value="global" :name="scopeName" @change="always = true" />
+				<label class="app-check">
+					<input v-model="where" type="radio" value="global" :name="scopeName" @click="always = true" />
 					{{ t(pasteConfirmMessages.everywhere) }}
 				</label>
 			</div>
@@ -125,6 +121,7 @@ import {
 	type UploadItemView,
 	type UploadView,
 } from "../../utils/transfers-view.js";
+import AppButton from "../AppButton.vue";
 
 const props = defineProps<{
 	upload: Pick<UploadView, "id" | "label" | "dir" | "items" | "folderConflicts">;
@@ -170,8 +167,10 @@ const shownFolder = ref<number | null>(null);
 const shownInFolder = ref(ROWS_SHOWN);
 const shownFiles = ref(ROWS_SHOWN);
 
+/** Skip last: it is the main one of a question. */
 function actionsFor(items: readonly UploadItemView[]): TransferConflictAction[] {
-	return conflictActions(items);
+	const offered = conflictActions(items);
+	return (["replace", "keep_both", "skip"] as const).filter((action) => offered.includes(action));
 }
 
 function toggleShow(itemId: number): void {
@@ -194,69 +193,27 @@ function answer(scope: TransferScope, action: TransferConflictAction): void {
 </script>
 
 <style scoped>
-.files-card {
-	margin: 6px 0 2px 24px;
-	padding: 8px 10px;
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
+.transfer-conflicts {
+	margin: 6px 0 2px;
+	padding: 10px 12px;
 }
 
-.files-card__text {
-	margin: 0 0 6px;
+.transfer-conflicts__text {
+	margin: 0 0 8px;
 	font-size: 12px;
 	line-height: 1.4;
 	overflow-wrap: anywhere;
 }
 
-.files-card__actions {
+.transfer-conflicts__actions {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
+	justify-content: flex-end;
 	gap: 6px;
-}
-
-.files-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 2px 8px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 11px;
-	cursor: pointer;
-}
-
-.files-btn--primary {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.files-link {
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-size: 11px;
-	font-weight: 600;
-	cursor: pointer;
-}
-
-.files-btn:focus-visible,
-.files-link:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
 }
 
 .transfer-conflicts__block + .transfer-conflicts__block {
-	margin-top: 8px;
+	margin-top: 12px;
 }
 
 .transfer-conflicts__files {
@@ -272,13 +229,13 @@ function answer(scope: TransferScope, action: TransferConflictAction): void {
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 2px 8px;
-	padding: 2px 0;
+	/* The focus ring of its buttons, which the list would cut. */
+	padding: 4px 2px;
 	font-size: 11px;
 }
 
 .transfer-conflicts__more {
-	padding: 2px 0;
-	font-size: 11px;
+	padding: 2px;
 }
 
 .transfer-conflicts__name {
@@ -287,37 +244,24 @@ function answer(scope: TransferScope, action: TransferConflictAction): void {
 }
 
 .transfer-conflicts__detail {
-	color: var(--nt-text-strong);
-}
-
-.transfer-conflicts__file-actions {
-	display: inline-flex;
-	gap: 4px;
-	margin-left: auto;
+	color: var(--s-soft);
 }
 
 .transfer-conflicts__options {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px 12px;
-	margin-top: 8px;
-	font-size: 11px;
-}
-
-.transfer-conflicts__option {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	cursor: pointer;
+	gap: 6px 14px;
+	margin-top: 10px;
 }
 
 .transfer-conflicts__scope {
 	display: inline-flex;
-	gap: 10px;
+	flex-wrap: wrap;
+	gap: 6px 14px;
 }
 
-.transfer-conflicts__scope--off {
-	opacity: 0.6;
+.transfer-conflicts__file .transfer-conflicts__actions {
+	margin-left: auto;
 }
 </style>

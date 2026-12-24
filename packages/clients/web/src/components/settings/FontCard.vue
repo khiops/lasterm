@@ -1,6 +1,9 @@
 
 <template>
-	<div class="font-card" :class="{ 'font-card--selected': selected }">
+	<div
+		class="font-card surface-row"
+		:class="{ 'font-card--selected': selected, 'surface-row--selected': selected }"
+	>
 		<!-- Choosing the font: a button the size of the card, under its delete control, which a
 		     click anywhere else on the card reaches and the keyboard too (#637). -->
 		<button
@@ -14,22 +17,32 @@
 			<span class="font-card-name" :style="{ fontFamily: `'${family.family}'` }">
 				{{ family.family }}
 			</span>
-			<button
+			<AppButton
 				v-if="!confirmDelete"
-				type="button"
+				kind="quiet"
+				size="small"
+				icon
 				class="font-card-delete"
 				:title="text(copy.deleteFont)"
-				:aria-label="text(copy.deleteFamily, { name: family.family })"
+				:label="text(copy.deleteFamily, { name: family.family })"
 				@click.stop="confirmDelete = true"
 			>
-				<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-					<path d="M2 3h10M5 3V2h4v1M3 3l.8 9h6.4L11 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-				</svg>
-			</button>
+				<AppIcon name="trash" />
+			</AppButton>
+			<!-- "Cancel" stands under the pointer, so that a double click on the bin deletes nothing. -->
 			<div v-else class="font-card-confirm">
 				<span class="font-card-confirm-label">{{ text(copy.deleteQuestion) }}</span>
-				<button class="font-card-confirm-btn font-card-confirm-btn--danger" @click.stop="emit('delete')">{{ text(copy.delete) }}</button>
-				<button class="font-card-confirm-btn" @click.stop="confirmDelete = false">{{ text(copy.cancel) }}</button>
+				<AppButton
+					kind="danger"
+					size="small"
+					class="font-card-confirm-btn font-card-confirm-btn--danger"
+					@click.stop="emit('delete')"
+				>
+					{{ text(copy.delete) }}
+				</AppButton>
+				<AppButton size="small" class="font-card-confirm-btn" @click.stop="confirmDelete = false">
+					{{ text(copy.cancel) }}
+				</AppButton>
 			</div>
 		</div>
 		<div class="font-card-preview" :style="{ fontFamily: `'${family.family}'` }">
@@ -44,6 +57,8 @@ import type { FontFamily } from "@lasterm/shared";
 import { fontPickerMessages as copy } from "../../i18n/font-picker-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import AppButton from "../AppButton.vue";
+import AppIcon from "../AppIcon.vue";
 
 const DEFAULT_PREVIEW = "$ ls -la ~/.config 0123456789";
 
@@ -71,22 +86,15 @@ function text(value: LocalizedMessage, parameters?: Readonly<Record<string, stri
 	position: relative;
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
 	padding: 10px 12px;
-	background: var(--nt-bg-raised);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
 	cursor: pointer;
-	transition: border-color 0.15s ease;
-}
-
-.font-card:hover {
-	border-color: var(--nt-fg-muted);
 }
 
 .font-card--selected {
-	border-color: var(--nt-accent);
-	box-shadow: 0 0 0 1px var(--nt-accent);
+	border-color: var(--s-mark);
 }
 
 .font-card-select {
@@ -103,7 +111,7 @@ function text(value: LocalizedMessage, parameters?: Readonly<Record<string, stri
 }
 
 .font-card-select:focus-visible {
-	outline: 2px solid var(--nt-accent);
+	outline: 2px solid var(--s-mark);
 	outline-offset: 2px;
 }
 
@@ -125,33 +133,23 @@ function text(value: LocalizedMessage, parameters?: Readonly<Record<string, stri
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
+	min-height: 24px;
 }
 
 .font-card-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--s-text);
 	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	flex: 1;
 }
 
 .font-card-delete {
-	flex-shrink: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 24px;
-	height: 24px;
-	padding: 0;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	color: var(--nt-fg-muted);
-	cursor: pointer;
 	opacity: 0;
-	transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+	transition: opacity 0.15s ease;
 }
 
 /* Shown with the card under the mouse, and whenever the keyboard is on the card or on it. */
@@ -160,62 +158,27 @@ function text(value: LocalizedMessage, parameters?: Readonly<Record<string, stri
 	opacity: 1;
 }
 
-.font-card-delete:focus-visible,
-.font-card-confirm-btn:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
-}
-
-.font-card-delete:hover {
-	color: var(--nt-danger);
-	border-color: var(--nt-danger);
-	background: rgba(var(--nt-danger-rgb, 220, 50, 50), 0.08);
-}
-
+/* On the ground itself: over the card's wash, the buttons' own would add up to it. */
 .font-card-confirm {
 	display: flex;
+	flex-shrink: 0;
 	align-items: center;
 	gap: 6px;
-	flex-shrink: 0;
+	padding-left: 8px;
+	border-radius: 6px;
+	background: var(--s-ground);
 }
 
 .font-card-confirm-label {
-	font-size: 11px;
-	color: var(--nt-fg-muted);
-}
-
-.font-card-confirm-btn {
-	padding: 2px 8px;
-	font-size: 11px;
-	font-family: inherit;
-	background: var(--nt-bg-surface);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	cursor: pointer;
-}
-
-.font-card-confirm-btn:hover {
-	background: var(--nt-hover);
-}
-
-.font-card-confirm-btn--danger {
-	background: rgba(var(--nt-danger-rgb, 220, 50, 50), 0.12);
-	border-color: var(--nt-danger);
-	color: var(--nt-danger);
-}
-
-.font-card-confirm-btn--danger:hover {
-	background: var(--nt-danger);
-	color: var(--nt-danger-fg);
+	color: var(--s-text);
+	font-size: 12px;
 }
 
 .font-card-preview {
-	font-size: 12px;
-	color: var(--nt-fg-muted);
-	white-space: nowrap;
 	overflow: hidden;
-	text-overflow: ellipsis;
+	font-size: 12px;
 	line-height: 1.5;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 </style>

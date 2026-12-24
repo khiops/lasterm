@@ -21,7 +21,7 @@
 			<span :id="dirId" class="upload-confirm__to">› <code>{{ p.target.dir }}</code></span>
 			<AppButton v-if="mayChoose && !choosing" size="small" @click="startChoosing">{{ t(copy.chooseFolder) }}</AppButton>
 		</div>
-		<div v-if="mayChoose && choosing" class="files-question__to">
+		<div v-if="choosing" class="files-question__to">
 			<input
 				ref="dirInput"
 				v-model="dirText"
@@ -149,7 +149,7 @@ const summary = computed(() => {
 	return pending?.walk ? walkSummary(pending.roots, pending.walk.counts, pending.walk.skipped, language) : "";
 });
 
-/** Another folder may be typed: neither while counting, nor for an upload that is refused or has names to skip. */
+/** Another folder may be asked for: neither while counting, nor for an upload that is refused or has names to skip. */
 const mayChoose = computed(
 	() => p.value !== null && p.value.phase !== "counting" && !p.value.limits.refuse && p.value.problems.length === 0,
 );
@@ -167,7 +167,9 @@ const dirInput = ref<HTMLInputElement | null>(null);
 // Right after the drop or the pick, the card takes the keyboard: it is the answer to a gesture.
 watch(
 	() => [shown.value, p.value?.phase] as const,
-	([now]) => {
+	([now, phase]) => {
+		// Another upload took the place of the one a folder was typed for.
+		if (phase === "counting") choosing.value = false;
 		if (!now) return;
 		void nextTick(() => {
 			if (frame.value?.card?.contains(document.activeElement) === false) focusPrimary();

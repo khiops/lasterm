@@ -197,19 +197,19 @@ describe("the card's buttons (#1378)", () => {
 		expect(card()).toBeNull();
 	});
 
-	it.each(["HOST_NOT_CONNECTED", "TOO_MANY_ITEMS"])(
-		"a reading that ends with %s leaves the keyboard where it is",
-		async (code) => {
-			let give = (_: FilesAnswer<FolderTree>) => {};
-			mocks.readHostTree.mockReturnValue(new Promise((resolve) => (give = resolve)));
-			await open([folder("www")]);
-			const elsewhere = typing();
-			give({ ok: false, code, message: "refused" });
-			await settle();
-			expect(foot().map(([label]) => label)).not.toEqual(["Cancel"]);
-			expect(document.activeElement).toBe(elsewhere);
-		},
-	);
+	it.each([
+		["HOST_NOT_CONNECTED", ["Cancel", "Read again"]],
+		["TOO_MANY_ITEMS", ["Close"]],
+	])("a reading that ends with %s leaves the keyboard where it is", async (code, answers) => {
+		let give = (_: FilesAnswer<FolderTree>) => {};
+		mocks.readHostTree.mockReturnValue(new Promise((resolve) => (give = resolve)));
+		await open([folder("www")]);
+		const elsewhere = typing();
+		give({ ok: false, code, message: "refused" });
+		await settle();
+		expect(foot().map(([label]) => label)).toEqual(answers);
+		expect(document.activeElement).toBe(elsewhere);
+	});
 
 	it("says that a start failed just above the buttons", async () => {
 		shell.start = async () => {
@@ -544,7 +544,21 @@ describe("archive in a browser", () => {
 		expect(startButton().textContent?.trim()).toBe("Download archive of 1 file");
 		expect(startButton().disabled).toBe(false);
 		expect(asked).toEqual([]);
-		await begin();
+		// Neither can be pressed while the ticket is awaited.
+		let give = () => {};
+		answer = () =>
+			new Promise<Response>((resolve) => {
+				give = () => resolve(Response.json({ ticket: "t/1", expires_in: 60 }));
+			});
+		const begun = begin();
+		await settle();
+		expect(
+			[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map(
+				(el) => el.disabled,
+			),
+		).toEqual([true, true]);
+		give();
+		await begun;
 		expect(asked).toEqual([
 			{
 				url: "/api/hosts/H/files/archive-ticket",

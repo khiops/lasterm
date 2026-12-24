@@ -8,13 +8,12 @@
 		role="dialog"
 		tabindex="-1"
 		data-own-escape
+		@keydown.self="scrollContent"
 	>
 		<p class="files-question__title"><slot name="title" /></p>
-		<div class="files-question__content"><slot /></div>
-		<div class="files-question__foot">
-			<slot name="foot" />
-			<div class="files-question__buttons"><slot name="buttons" /></div>
-		</div>
+		<div ref="content" class="files-question__content"><slot /></div>
+		<div class="files-question__foot"><slot name="foot" /></div>
+		<div class="files-question__buttons"><slot name="buttons" /></div>
 	</div>
 </template>
 
@@ -29,10 +28,34 @@ defineProps<{ place: "pane" | "panel" }>();
 
 const card = ref<HTMLElement | null>(null);
 defineExpose({ card });
+
+const content = ref<HTMLElement | null>(null);
+
+/** The keys that scroll, pressed on the card itself, scroll what it says: a browser would look
+    for what to scroll around the card, not in it. */
+function scrollContent(event: KeyboardEvent): void {
+	const box = content.value;
+	if (box === null || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+	const page = box.clientHeight * 0.9;
+	const by = {
+		ArrowDown: 40,
+		ArrowUp: -40,
+		PageDown: page,
+		" ": page,
+		PageUp: -page,
+		End: box.scrollHeight,
+		Home: -box.scrollHeight,
+	}[event.key];
+	if (by === undefined) return;
+	const from = box.scrollTop;
+	box.scrollTop += by;
+	if (box.scrollTop !== from) event.preventDefault();
+}
 </script>
 
 <style scoped>
-/* Lower than its title and buttons, the card itself scrolls. */
+/* Short of room, what it says gives way first, then the title and the note scroll too, down to a
+   line each. Lower than that, the card itself scrolls. */
 .files-question {
 	display: flex;
 	flex-direction: column;
@@ -72,7 +95,8 @@ defineExpose({ card });
 
 /* A path in it may be thousands of characters long. */
 .files-question__title {
-	flex-shrink: 0;
+	flex: 0 10 auto;
+	min-height: 1.35em;
 	max-height: calc(4 * 1.35em);
 	margin: 12px 12px 0;
 	overflow-y: auto;
@@ -83,14 +107,15 @@ defineExpose({ card });
 }
 
 .files-question__content {
-	flex: 0 1 auto;
-	min-height: 40px;
+	flex: 0 1000 auto;
+	min-height: 32px;
 	padding: 8px 12px 0;
 	overflow-y: auto;
 	overflow-wrap: anywhere;
 }
 
 .files-question__content:focus-visible,
+.files-question__foot:focus-visible,
 .files-question__title:focus-visible {
 	outline: 2px solid var(--s-mark);
 	outline-offset: -2px;
@@ -108,21 +133,24 @@ defineExpose({ card });
 	margin: 0 0 8px;
 }
 
-.files-question__foot {
-	flex-shrink: 0;
-	padding: 4px 12px 12px;
-}
-
 /* What just failed is said here, in view whatever the content is scrolled to. */
-.files-question__foot > :slotted(p) {
-	max-height: calc(4 * 1.4em);
-	margin: 0 0 8px;
+.files-question__foot:not(:empty) {
+	flex: 0 1 auto;
+	min-height: 1.4em;
+	max-height: calc(6 * 1.4em);
+	margin: 4px 12px 0;
 	overflow-y: auto;
 	overflow-wrap: anywhere;
 }
 
+.files-question__foot > :slotted(p) {
+	margin: 0;
+}
+
 .files-question__buttons {
 	display: flex;
+	flex-shrink: 0;
+	padding: 8px 12px 12px;
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 6px;

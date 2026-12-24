@@ -110,6 +110,25 @@ const UPLOADS: Record<string, () => void> = {
 	"an upload with names to skip": () => ask({ problems: refusedNames(30) }),
 	"an upload too large": () => ask({ limits: { refuse: true, warn: false } }),
 	"an upload that starts": () => ask({ phase: "starting" }),
+	"an upload whose start failed": () =>
+		ask({ error: { type: "TRANSFER_ERROR", requestId: "r", code: "X", message: "no" } as never }),
+	"an upload that goes on with another": () => {
+		const uploads = useTransfersStore().uploads as unknown as { id: string }[];
+		if (!uploads.some((upload) => upload.id === "T-left"))
+			uploads.push({
+				id: "T-left",
+				label: "docs",
+				state: "interrupted",
+				channelId: "elsewhere",
+				hostId: NAS,
+				dir: "/srv",
+				totals: { files: 1, bytes: 1, acked: 0, states: { interrupted: 1 } },
+				samples: [],
+				items: [{ itemId: 0, kind: "file", state: "waiting", relPath: "docs/a.txt" }],
+			} as never);
+		ask({ joins: "T-left" });
+		expect(useTransfersStore().pendingJoins, "what it goes on with").toBe("docs");
+	},
 };
 
 const entry = (name: string, kind: "file" | "directory" | "symlink") => ({
@@ -352,6 +371,15 @@ describe("the cards' texts read (#1378)", () => {
 });
 
 describe("the cards keep their title and buttons in view (#1378)", () => {
+	/** A terminal of 320 by 240 px, with the upload's card over it. */
+	function mountPane(): HTMLElement {
+		useThemeStore().applyTheme(DARK);
+		const root = document.createElement("div");
+		root.style.cssText = "position: relative; width: 320px; height: 240px";
+		mountIn(root, () => h(UploadConfirm, { place: "pane", paneId: "p1" }));
+		return root;
+	}
+
 	/** Whole and inside `box`, its content scrolled to the end; each button can be pressed. */
 	async function expectKept(box: Element, what: string): Promise<void> {
 		await frames();
@@ -366,6 +394,9 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 			expect(at.bottom, `${what}, ${name}, bottom`).toBeLessThanOrEqual(outer.bottom + 0.5);
 		};
 		content.scrollTop = 0;
+		expect(
+			getComputedStyle(card.querySelector(".files-question__title") as Element).visibility,
+		).toBe("visible");
 		// What changes where it goes is beside the path, however long, before any scroll.
 		const change = card.querySelector(".files-question__to button");
 		if (change !== null)
@@ -387,7 +418,9 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		expect(content.scrollWidth, `${what}, no text cut`).toBeLessThanOrEqual(content.clientWidth);
 		within(card, "the card");
 		within(card.querySelector(".files-question__title") as Element, "its title");
-		for (const button of card.querySelectorAll(".files-question__buttons button")) {
+		const buttons = card.querySelectorAll(".files-question__buttons button");
+		expect(buttons.length, `${what}, its answers`).toBeGreaterThan(0);
+		for (const button of buttons) {
 			within(button, button.textContent?.trim() ?? "");
 			const at = button.getBoundingClientRect();
 			const middle = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
@@ -434,13 +467,91 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		await expectKept(panel, "an archive of 12,000 files and as many folders");
 	});
 
-	it("scrolls with the wheel", async () => {
-		await mountPanel(DARK, { width: 300 });
-		ask({}, { dir: LONG_DIR });
+	it.each(["panel", "pane"] as const)("scrolls with the wheel, in a %s", async (place) => {
+		if (place === "panel") await mountPanel(DARK, { width: 300 });
+		else mountPane();
+		ask({}, { dir: LONG_DIR, place, paneId: "p1" });
 		await settle();
 		const content = shownCard().querySelector(".files-question__content") as HTMLElement;
 		await userEvent.wheel(content, { delta: { y: 200 } });
 		await vi.waitFor(() => expect(content.scrollTop).toBeGreaterThan(0));
+	});
+
+	it("opened, a download scrolls with the keys, to its end and back", async () => {
+		await mountPanel(DARK, { width: 300 });
+		askDownload({ dir: LONG_DIR });
+		await settle();
+		const card = shownCard();
+		const content = card.querySelector(".files-question__content") as HTMLElement;
+		expect(document.activeElement).toBe(card);
+		await userEvent.keyboard("{PageDown}");
+		expect(content.scrollTop, "a page down").toBeGreaterThan(40);
+		await userEvent.keyboard("{End}");
+		expect(content.scrollTop, "its end").toBeGreaterThanOrEqual(
+			content.scrollHeight - content.clientHeight - 1,
+		);
+		await userEvent.keyboard("{Home}");
+		expect(content.scrollTop, "its start").toBe(0);
+		await userEvent.keyboard("{ArrowDown}");
+		expect(content.scrollTop, "a line down").toBeGreaterThan(0);
+		// A control in it keeps its own keys.
+		const [first, second] = card.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+		first?.click();
+		first?.focus();
+		await userEvent.keyboard("{ArrowDown}");
+		expect([first?.checked, second?.checked], "the next answer").toEqual([false, true]);
+		// From a control in it, the browser scrolls it.
+		(card.querySelector(".files-question__to button") as HTMLElement).focus();
+		content.scrollTop = 0;
+		await userEvent.keyboard("{PageDown}");
+		await vi.waitFor(() => expect(content.scrollTop).toBeGreaterThan(0));
+	});
+
+	it.each([
+		["a download", () => askDownload({ dir: LONG_DIR })],
+		["an upload", () => ask({}, { dir: LONG_DIR })],
+	])("with some 210 px for the list, %s keeps both, its refusal too", async (what, show) => {
+		const root = await mountPanel(DARK, { width: 300 });
+		const panel = root.querySelector(".files-browser") as HTMLElement;
+		panel.style.flex = "0 0 210px";
+		panel.style.height = "210px";
+		show();
+		await settle();
+		const seen = (el: Element, name: string) => {
+			const card = shownCard().getBoundingClientRect();
+			const at = el.getBoundingClientRect();
+			expect(at.top, `${what}, ${name}, top`).toBeGreaterThanOrEqual(card.top - 0.5);
+			expect(at.bottom, `${what}, ${name}, bottom`).toBeLessThanOrEqual(card.bottom + 0.5);
+			expect(at.height, `${what}, ${name}`).toBeGreaterThan(14);
+		};
+		const expectSeen = () => {
+			expect(panel.getBoundingClientRect().height).toBe(210);
+			seen(shownCard().querySelector(".files-question__title") as Element, "title");
+			const buttons = shownCard().querySelectorAll(".files-question__buttons button");
+			expect(buttons).toHaveLength(2);
+			for (const button of buttons) seen(button, "button");
+		};
+		expectSeen();
+		const content = shownCard().querySelector(".files-question__content") as HTMLElement;
+		content.scrollTop = content.scrollHeight;
+		if (what === "a download") {
+			useDownloadCardStore().existing = "replace";
+			useDownloadCardStore().problem = "start";
+		} else
+			ask(
+				{
+					error: {
+						type: "TRANSFER_ERROR",
+						requestId: "r",
+						code: "X",
+						message: "no room for it ".repeat(20),
+					} as never,
+				},
+				{ dir: LONG_DIR },
+			);
+		await settle();
+		expectSeen();
+		seen(shownCard().querySelector(".files-question__foot") as Element, "refusal");
 	});
 
 	it("in a panel whose transfers take all they can", async () => {
@@ -453,9 +564,13 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		const at = card.getBoundingClientRect();
 		const outer = panel.getBoundingClientRect();
 		expect(at.bottom, "above the transfers").toBeLessThanOrEqual(outer.bottom + 0.5);
-		card.scrollTop = card.scrollHeight;
-		await frames();
-		for (const button of card.querySelectorAll(".files-question__buttons button")) {
+		const buttons = card.querySelectorAll<HTMLElement>(".files-question__buttons button");
+		expect(buttons).toHaveLength(2);
+		for (const button of buttons) {
+			card.scrollTop = 0;
+			// As Tab does, reaching it brings it in view.
+			button.focus();
+			await frames();
 			const box = button.getBoundingClientRect();
 			const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
 			expect(button.contains(middle), button.textContent ?? "").toBe(true);
@@ -463,11 +578,8 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 	});
 
 	it.each(DISPLAY_LANGUAGES)("in a pane of 320 by 240 px, in $locale", async ({ locale }) => {
-		useThemeStore().applyTheme(DARK);
 		await useDisplayLanguageStore().choose(locale);
-		const root = document.createElement("div");
-		root.style.cssText = "position: relative; width: 320px; height: 240px";
-		mountIn(root, () => h(UploadConfirm, { place: "pane", paneId: "p1" }));
+		const root = mountPane();
 		ask({ problems: refusedNames(200) }, { dir: LONG_DIR, place: "pane", paneId: "p1" });
 		await expectKept(root, "200 names to skip");
 		ask({}, { dir: LONG_DIR, place: "pane", paneId: "p1" });

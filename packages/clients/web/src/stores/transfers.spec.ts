@@ -1017,6 +1017,49 @@ describe("the upload's card (#1378)", () => {
 		expect(button("Upload")).toBeUndefined();
 	});
 
+	it("keeps a folder being typed when the hub refuses names, until it is taken", async () => {
+		const { root, button, foot } = await dropped(folder("docs", [["a.txt", 3]]));
+		button("Upload")?.click();
+		await flush();
+		button("Choose folder…")?.click();
+		await flush();
+		const input = root.querySelector<HTMLInputElement>('input[type="text"]');
+		if (input === null) throw new Error("no folder to type");
+		input.value = "/srv/other";
+		input.dispatchEvent(new Event("input"));
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId: socket.sent.find((msg) => msg.type === "TRANSFER_START")?.requestId,
+			code: "INVALID_NAMES",
+			message: "refused",
+			names: [{ relPath: "docs/a.txt", reason: "taken by the system" }],
+		});
+		await flush();
+		expect(root.querySelector("li code")?.textContent).toBe("docs/a.txt");
+		expect(root.querySelector('input[type="text"]')).toBe(input);
+		expect(input.value).toBe("/srv/other");
+		expect(document.activeElement).toBe(input);
+		expect(button("Choose folder…")).toBeUndefined();
+		button("Use this folder")?.click();
+		await flush();
+		expect(root.textContent).toContain("› /srv/other");
+		expect(root.querySelector('input[type="text"]')).toBeNull();
+		expect(foot()).toHaveLength(2);
+	});
+
+	it("types no folder for another drop that takes its place", async () => {
+		const { root, button } = await dropped(folder("docs", [["a.txt", 3]]));
+		button("Choose folder…")?.click();
+		await flush();
+		expect(root.querySelector('input[type="text"]')).not.toBeNull();
+		void useTransfersStore().begin(target({ confirm: true }), [
+			rootFromDirectoryHandle(folder("more", [["b.txt", 3]])),
+		]);
+		await flush();
+		expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+		expect(root.querySelector('input[type="text"]')).toBeNull();
+	});
+
 	it.each(["host", "global"])("choosing where (%s) ticks Don't ask again", async (where) => {
 		const { root } = await dropped(folder("docs", [["a.txt", 3]]));
 		const box = root.querySelector<HTMLInputElement>('input[type="checkbox"]');

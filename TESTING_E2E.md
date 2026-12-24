@@ -171,11 +171,11 @@ Precondition: 2+ live channels with output, agent running as daemon.
 
 ### 19. Theme switching
 
-- Open appearance panel → theme picker shows 9 bundled presets
+- Open appearance panel → theme picker shows 11 bundled presets
 - Click "dracula" → chrome colors update immediately (sidebar, tab bar, host rail)
 - Terminal ANSI colors update (run `ls --color` → colors match dracula palette)
 - Click "solarized-light" → light theme applied (bright backgrounds, dark text)
-- Click "catppuccin-mocha" → back to default dark theme
+- Click "catppuccin-mocha" → its dark colors come back
 
 ### 20. Theme live preview on hover
 
@@ -203,6 +203,7 @@ Precondition: 2+ live channels with output, agent running as daemon.
 - Set light theme for "light" and dark theme for "dark"
 - Toggle OS dark mode → theme switches automatically
 - Manually select a theme → auto-switch disables (SC-14)
+- New installation (no `meta.db`, `config.toml` nor `themes/`) → "lasterm-dark" or "lasterm-light" by the OS mode, and it follows a change of mode; an existing one keeps its theme
 
 ### 24. Background opacity
 

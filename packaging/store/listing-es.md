@@ -21,7 +21,7 @@ LO MÁS DESTACADO
 • Una barra de hosts: una insignia, un color y un punto de estado para cada uno, en los grupos y el orden que elijas.
 • Pestañas, paneles divididos y búsqueda en un panel o en todos.
 • Perfiles de inicio: shell, entorno, directorio de trabajo y elevación con sudo, doas, pkexec o gsudo.
-• Nueve temas, por host y por terminal, con Mica y Acrylic en Windows 11.
+• Once temas, por host y por terminal, con Mica y Acrylic en Windows 11.
 • Sin cuenta y sin telemetría: Lasterm no envía nada sobre ti, tu equipo o tus terminales. Las actualizaciones llegan por la Store.
 
 Código abierto, bajo la licencia AGPL-3.0.
@@ -35,7 +35,7 @@ Código abierto, bajo la licencia AGPL-3.0.
 - Una barra de hosts con el estado de cada uno a la vista
 - Pestañas, paneles divididos y búsqueda en todos los paneles
 - Perfiles de inicio con entorno, directorio de trabajo y elevación
-- Nueve temas, por host y por terminal; Mica y Acrylic en Windows 11
+- Once temas, por host y por terminal; Mica y Acrylic en Windows 11
 - Sin cuenta, sin telemetría
 
 ## Términos de búsqueda (7 como máximo, 40 caracteres cada uno)

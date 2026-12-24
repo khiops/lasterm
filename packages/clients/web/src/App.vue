@@ -840,9 +840,9 @@ const focusedPaneId = computed<string | null>(() => {
 	return leaf?.node.type === 'terminal' ? leaf.node.paneId : null;
 });
 watch(focusedTerminal, (channelId) => filesPanel.setFocused(channelId), { immediate: true });
-// The selected terminal is the one in the active pane (#1379): the sidebar, the activity and
-// bell marks and the window's theme read the selection. After a selection has opened its tab,
-// so that the pane it left does not take the selection back.
+// The terminal of the active pane becomes the selected one (#1379): the sidebar, the activity
+// and bell marks and the window's theme read the selection, which an empty pane leaves as it
+// was. After a selection has opened its tab, so that the pane it left does not take it back.
 watch(
 	focusedTerminal,
 	(channelId) => {
@@ -1112,6 +1112,8 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 };
 // Enter on a host in the palette: a new tab with a terminal on it (#625). With
 // the bar showing one host's tabs, that host comes into view with it.
+// A terminal chosen in the palette is shown as one chosen in the sidebar is.
+commandPalette.onShowChannel.value = (channelId: string) => onSelectChannel(channelId);
 commandPalette.onOpenHost.value = (hostId: string) => {
 	const tabId = openPendingTab(hostId);
 	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId, tabId);
@@ -2958,17 +2960,13 @@ function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'
 
 /**
  * Called by PaneLayout when a TerminalPane completes a deferred spawn.
- * Patches the layout tree to replace the temp ID with the real channel ID,
- * then selects the new channel in the sidebar when its tab is the one in front.
+ * Patches the layout tree to replace the temp ID with the real channel ID. In the
+ * active pane, the new channel is then the selected one, as any terminal there is:
+ * one started in another tab or pane takes neither the front (#1238) nor the pane
+ * in use.
  */
 function onChannelSpawned(tempId: string, realId: string): void {
-	// Selecting a terminal brings its tab to the front. A terminal started for a
-	// new tab would take the front back from a tab opened since (#1238). Returning
-	// to its tab selects the remembered active pane, falling back to the first
-	// terminal leaf when that pane is empty, so it need not select this terminal.
-	const inFront = layout.findTabForChannel(tempId) === layout.activeTab.value?.id;
 	layout.replaceChannelId(tempId, realId);
-	if (inFront) channelsStore.selectChannel(realId);
 	// Refresh channel list so the new channel (after respawn) appears in the sidebar.
 	if (channelsStore.activeHostId) {
 		void channelsStore.fetchChannels(channelsStore.activeHostId);

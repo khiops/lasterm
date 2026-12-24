@@ -832,6 +832,22 @@ describe("an empty pane's host, and a new tab", () => {
 		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
 	});
 
+	// The user went to another pane while it was starting (#1379).
+	it("leaves the pane in use active when a terminal starting beside it starts", async () => {
+		const hub = await startingInSplit(
+			split("vertical", term("PENDING", "LP"), term("T1", "P1")),
+			"P1",
+		);
+		await showTab(0);
+		await mouseDown(pane("LP"));
+		await mouseDown(pane("P1"));
+
+		accept(hub, hub.frames("SPAWN")[0], "A1");
+		await settle();
+
+		expect(selectedInSidebar()).toBe("T1");
+	});
+
 	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
 		const hub = await startingInSplit(
 			split("vertical", term("T1", "P1"), split("horizontal", term("PENDING", "LP"), vacant("V1"))),
@@ -2303,9 +2319,9 @@ describe("closing the focused pane", () => {
 // The palette's write-access command took the terminal last selected, not the one in the active
 // pane, which a click or a key moves (#1379).
 describe("the terminal the window's commands act on", () => {
-	function twoPanes(second: PaneNode = term("T2", "P2")) {
+	function twoPanes(second: PaneNode = term("T2", "P2"), channels = [live("T1"), live("T2")]) {
 		return mountWindow({
-			channels: [live("T1"), live("T2")],
+			channels,
 			layout: {
 				tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), second), activePane: "P1" }],
 			},
@@ -2324,6 +2340,22 @@ describe("the terminal the window's commands act on", () => {
 		await runPaletteRow("Release Write Lock");
 
 		expect(released(hub)).toEqual(["T2"]);
+		expect(hub.frames("WRITE_CLAIM")).toEqual([]);
+		expect(row("T2")?.classList).toContain("channel-item--selected");
+	});
+
+	it("claims write access on the terminal of the pane reached by the keyboard", async () => {
+		const { hub } = await twoPanes(term("T2", "P2"), [
+			live("T1"),
+			{ ...live("T2"), writer: "another window" },
+		]);
+		focusPane("P1");
+		await press("ArrowRight", { alt: true, code: "ArrowRight" });
+
+		await runPaletteRow("Claim Write Lock");
+
+		expect(hub.frames("WRITE_CLAIM").map((frame) => frame.channelId)).toEqual(["T2"]);
+		expect(released(hub)).toEqual([]);
 	});
 
 	it("releases write access on a window's only terminal", async () => {
@@ -2334,15 +2366,39 @@ describe("the terminal the window's commands act on", () => {
 		expect(released(hub)).toEqual(["T1"]);
 	});
 
-	it("acts on no terminal while the active pane is empty", async () => {
+	const writeRows = () =>
+		[...document.querySelectorAll(".palette-item-label")]
+			.map((label) => label.textContent?.trim() ?? "")
+			.filter((label) => label.endsWith("Write Lock"));
+
+	it.each([
+		[
+			"reached by the keyboard",
+			async () => {
+				focusPane("P1");
+				await press("ArrowRight", { alt: true, code: "ArrowRight" });
+			},
+		],
+		["clicked", () => mouseDown(pane("V1"))],
+	])("offers no write-access command on an empty pane %s", async (_how, reach) => {
+		await twoPanes(vacant("V1"));
+		await reach();
+
+		await press("P", { ctrl: true, shift: true });
+
+		expect(document.querySelector(".palette-item")).not.toBeNull();
+		expect(writeRows()).toEqual([]);
+	});
+
+	// The first terminal already stands for its tab while an empty pane is active.
+	it("makes the pane of a terminal chosen in the palette the active one", async () => {
 		const { hub } = await twoPanes(vacant("V1"));
-		focusPane("P1");
-		await press("ArrowRight", { alt: true, code: "ArrowRight" });
+		await mouseDown(pane("V1"));
 
-		await runPaletteRow("Claim Write Lock");
+		await runPaletteRow("T1");
+		await runPaletteRow("Release Write Lock");
 
-		expect(released(hub)).toEqual([]);
-		expect(hub.frames("WRITE_CLAIM")).toEqual([]);
+		expect(released(hub)).toEqual(["T1"]);
 	});
 
 	// The sidebar gives the terminal the keyboard: its pane is then the active one.
@@ -2364,6 +2420,7 @@ describe("the terminal the window's commands act on", () => {
 		hub.hear({ type: "OUTPUT", channelId: "T1", data: "done\r\n" });
 
 		await vi.waitFor(() => expect(activity("T1")).not.toBeNull());
+		expect(row("T2")).not.toBeNull();
 		expect(activity("T2")).toBeNull();
 	});
 });

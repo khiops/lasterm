@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { DETAIL_FILE_BYTES, isHubDetailFile } from "../logging/detail-files.js";
-import type { ArchiveFile } from "./zip-stream.js";
+import type { ArchiveFile } from "../transfers/zip-stream.js";
 
 /**
  * The log files of a logs folder, for a download (#1339): which names they

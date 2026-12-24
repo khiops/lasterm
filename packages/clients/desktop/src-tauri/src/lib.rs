@@ -5,6 +5,10 @@ use window_material::WindowSurface;
 mod build_channel;
 mod channel;
 mod display_language;
+mod download_commands;
+mod download_disk;
+mod download_engine;
+mod download_record;
 mod downloads;
 mod explorer_menu;
 mod host_tree;
@@ -2665,28 +2669,31 @@ fn read_hub_auth_token_from_config_dir(
 }
 
 fn read_hub_auth_token_at(config_dir: &Path) -> Option<String> {
-    let auth_path = config_dir.join("auth.json");
-    eprintln!("[lasterm] checking auth.json at: {}", auth_path.display());
+    eprintln!(
+        "[lasterm] checking auth.json at: {}",
+        config_dir.join("auth.json").display()
+    );
+    hub_auth_token_in(config_dir).unwrap_or_else(|error| {
+        eprintln!("[lasterm] auto-auth: {error}");
+        None
+    })
+}
+
+/// The same without a line in the log, for what reads it with each request.
+fn hub_auth_token_in(config_dir: &Path) -> Result<Option<String>, String> {
     // auth.json carries the hub bearer token.  It follows the same protected
     // descriptor walk as runtime.json and the pin store.
-    let contents = match read_protected_file(&auth_path) {
-        Ok(Some(contents)) => contents,
-        Ok(None) => return None,
-        Err(error) => {
-            eprintln!("[lasterm] auto-auth: {error}");
-            return None;
-        }
+    let Some(contents) = read_protected_file(&config_dir.join("auth.json"))? else {
+        return Ok(None);
     };
-    let parsed: serde_json::Value = serde_json::from_str(&contents).ok()?;
-    let token = parsed.get("token")?.as_str()?.to_string();
+    let token = serde_json::from_str::<serde_json::Value>(&contents)
+        .ok()
+        .and_then(|parsed| Some(parsed.get("token")?.as_str()?.to_string()));
 
     // Only inject if it looks like a valid 64-char lowercase hex string
-    let valid = token.len() == 64 && token.chars().all(|c| matches!(c, 'a'..='f' | '0'..='9'));
-    if valid {
-        Some(token)
-    } else {
-        None
-    }
+    Ok(token.filter(|token| {
+        token.len() == 64 && token.chars().all(|c| matches!(c, 'a'..='f' | '0'..='9'))
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -5693,7 +5700,7 @@ fn apply_quit_action(app: tauri::AppHandle, action: QuitAction) {
 
 /// Every quit gesture: the tray's Quit, Quit completely in the close question
 /// or its native fallback, and a window close under the "Quit completely"
-/// preference. While this window sends uploads, it asks first (#837).
+/// preference. While uploads or downloads are in progress, it asks first (#837, #840).
 fn request_app_quit(app: tauri::AppHandle) {
     // A hub that has died has nothing left to stop, nor a record to ask it by:
     // a quit would only fail, and leave the app with no way out but the hub
@@ -5713,7 +5720,10 @@ fn request_app_quit(app: tauri::AppHandle) {
     let start = uploads_shell().gate.request(Ending::Quit);
     match start {
         Start::Proceed => begin_hub_quit(app),
-        Start::Ask { in_progress } => ask_about_uploads(app, Ending::Quit, in_progress),
+        Start::Ask {
+            in_progress,
+            downloads,
+        } => ask_about_uploads(app, Ending::Quit, in_progress, downloads),
         Start::AlreadyAsking => {}
     }
 }
@@ -5757,6 +5767,7 @@ fn begin_hub_quit(app: tauri::AppHandle) {
 /// The hub was asked to stop by the same coordination a real quit uses, so the
 /// replacement starts against a hub that is gone rather than one it must fight.
 fn finish_quit(app: &tauri::AppHandle) {
+    download_commands::interrupt_all(app);
     // From here the window closing is the leaving, not a question about it.
     QUIT_DECIDED.store(true, Ordering::SeqCst);
     if RESTART_AFTER_QUIT.swap(false, Ordering::SeqCst) {
@@ -5823,13 +5834,17 @@ fn relaunch_detached() -> std::io::Result<()> {
 /// and the replacement would then meet a hub on its way out rather than start
 /// its own.
 ///
-/// While this window sends uploads, it asks first, as quitting does (#837).
+/// While uploads or downloads are in progress, it asks first, as quitting does
+/// (#837, #840).
 #[tauri::command]
 fn restart_desktop(app: tauri::AppHandle) {
     let start = uploads_shell().gate.request(Ending::Restart);
     match start {
         Start::Proceed => restart_now(&app),
-        Start::Ask { in_progress } => ask_about_uploads(app, Ending::Restart, in_progress),
+        Start::Ask {
+            in_progress,
+            downloads,
+        } => ask_about_uploads(app, Ending::Restart, in_progress, downloads),
         Start::AlreadyAsking => {}
     }
 }
@@ -5983,10 +5998,10 @@ fn cancel_desktop_close(attempt_id: u64) {
 
 // ── This window's uploads (#837) ─────────────────────────────────────────────
 //
-// The page tells the shell its uploads on every change (`set_uploads_in_progress`);
-// the rules are in `uploads.rs`, and this carries them out: the question when
-// quitting, the quit that waits, the tray's text. While the page reports none,
-// nothing here acts.
+// The page tells the shell its uploads on every change (`set_uploads_in_progress`),
+// and the download engine its downloads (#840); the rules are in `uploads.rs`, and
+// this carries them out: the question when quitting, the quit that waits, the
+// tray's text. While neither reports any, nothing here acts.
 
 /// What the shell knows of the uploads, and the tray text it shows for them.
 /// Never held across a dialog, a main-thread call or a quit.
@@ -6052,7 +6067,11 @@ fn update_uploads(
 fn carry_out_uploads_step(app: &tauri::AppHandle, step: Step) {
     match step {
         Step::Nothing => {}
-        Step::End(Ending::Quit) => begin_hub_quit(app.clone()),
+        Step::End(Ending::Quit) => {
+            // No other file starts while the hub ends.
+            download_commands::interrupt_all(app);
+            begin_hub_quit(app.clone());
+        }
         Step::End(Ending::Restart) => restart_now(app),
         Step::Wait { ending, notify } => {
             // A quit leaves: the window goes to the tray now, and the app with
@@ -6068,13 +6087,15 @@ fn carry_out_uploads_step(app: &tauri::AppHandle, step: Step) {
     }
 }
 
-/// "N uploads in progress": quit (or restart) now and resume them later, once
+/// "N uploads and M downloads in progress": quit (or restart) now and resume them later, once
 /// they end, or not. Asked over the window, shown again if it was in the tray,
 /// and owned by it, so that it is the window Enter goes to (#874).
-fn ask_about_uploads(app: tauri::AppHandle, ending: Ending, in_progress: u32) {
+fn ask_about_uploads(app: tauri::AppHandle, ending: Ending, in_progress: u32, downloads: u32) {
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindow);
-        let question = uploads::question(ending, in_progress, native_locale(&app));
+        let at_risk = download_commands::progress_at_risk(&app);
+        let locale = native_locale(&app);
+        let question = uploads::question(ending, in_progress, downloads, at_risk, locale);
         if !question.has_distinct_actions() {
             update_uploads(&app, |gate| gate.answer(Answer::Cancel));
             return;
@@ -6122,6 +6143,7 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindowIfShown);
         let locale = native_locale(&app);
+        let downloads = uploads_shell().gate.downloads().waiting > 0;
         let channel = channel::build_channel();
         let mut label = show_label(channel, locale);
         let mut later = messages::LATER.text(locale);
@@ -6131,7 +6153,7 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
         }
         let show = confirm_native_prompt(
             app.dialog()
-                .message(uploads::waiting_notice(waiting, locale))
+                .message(uploads::waiting_notice(waiting, downloads, locale))
                 .title(channel.product_name())
                 .kind(MessageDialogKind::Info)
                 .owned_by(owner.as_ref()),
@@ -6153,7 +6175,11 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
 fn refresh_uploads_tray(app: &tauri::AppHandle, pending_changed: bool) {
     let step = {
         let mut shell = uploads_shell();
-        let status = uploads::TrayTransferStatus::new(shell.gate.uploads(), shell.gate.pending());
+        let status = uploads::TrayTransferStatus::new(
+            shell.gate.uploads(),
+            shell.gate.downloads(),
+            shell.gate.pending(),
+        );
         shell.tray_text.offer(status, Instant::now())
     };
     follow_tray_text_step(app, step, pending_changed);
@@ -6436,29 +6462,9 @@ struct DownloadFileRequest {
     item_id: String,
     root_id: String,
     rel_path: String,
-    #[serde(flatten)]
-    wanted: Wanted,
+    /// The machine whose logs come as one ZIP: an id, never an address.
+    machine_id: String,
     port: u16,
-}
-
-/// What a download fetches, by the ids the page gives: never an address.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Wanted {
-    HostFile {
-        host_id: String,
-        /// The file's path on the host.
-        path: String,
-    },
-    /// The logs of a machine as one ZIP, whose length nothing says (#1339).
-    MachineLogs { machine_id: String },
-}
-
-impl Wanted {
-    /// Whether the hub's answer comes without a length. A file's must have one.
-    fn has_no_length(&self) -> bool {
-        matches!(self, Wanted::MachineLogs { .. })
-    }
 }
 
 #[derive(Clone, Serialize)]
@@ -6548,15 +6554,10 @@ fn cancel_running(download_id: &str, item_id: Option<&str>) -> Result<usize, Str
     Ok(count)
 }
 
-/// The URL the hub serves `wanted` at.
-fn download_url(port: u16, wanted: &Wanted) -> Result<String, String> {
-    match wanted {
-        Wanted::HostFile { host_id, path } => host_url(port, host_id, "files/content", path),
-        Wanted::MachineLogs { machine_id } => {
-            let id = checked_id(machine_id)?;
-            relay_hub_url(port, &format!("/api/logs/machines/{id}/content"))
-        }
-    }
+/// The URL of a machine's logs (#1339).
+fn machine_logs_url(port: u16, machine_id: &str) -> Result<String, String> {
+    let id = checked_id(machine_id)?;
+    relay_hub_url(port, &format!("/api/logs/machines/{id}/content"))
 }
 
 /// The URL of a host's `route` for one of its paths.
@@ -6576,7 +6577,7 @@ fn checked_id(id: &str) -> Result<&str, String> {
     Ok(id)
 }
 
-/// Write one file of a download under a root a dialog chose (#840 D4, the one-file part of A).
+/// Write the logs of a machine under a root a dialog chose (#1339).
 #[tauri::command]
 async fn download_hub_file_to(
     app: tauri::AppHandle,
@@ -6597,9 +6598,8 @@ fn start_download<R: tauri::Runtime>(
         Some((file_name, identity)) if *file_name == name => *identity,
         _ => None,
     };
-    let (client, url) = download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT)?;
+    let (client, url) = logs_endpoint(request.port, &request.machine_id, downloads::IDLE_LIMIT)?;
     let token = token()?.ok_or_else(|| "no hub token".to_string())?;
-    let unknown_length = request.wanted.has_no_length();
     let key = (request.download_id, request.item_id);
     let cancel = claim_download(key.clone())?;
     let job = downloads::FileJob {
@@ -6607,7 +6607,6 @@ fn start_download<R: tauri::Runtime>(
         name,
         partial: None,
         existing_at_dialog,
-        unknown_length,
     };
     std::thread::spawn(move || {
         let response = match downloads::fetch(&client, &url, &token, &cancel) {
@@ -6692,19 +6691,18 @@ fn run_download(
     );
 }
 
-/// The client and URL a download fetches with: the hub this desktop
-/// established, only on its own port, over its pinned TLS identity, with no
-/// total time limit and `idle` for each wait for bytes.
-fn download_endpoint(
+/// The client and URL a machine's logs are fetched with: the hub this desktop
+/// established, and only on its own port.
+fn logs_endpoint(
     port: u16,
-    wanted: &Wanted,
+    machine_id: &str,
     idle: std::time::Duration,
 ) -> Result<(reqwest::Client, String), String> {
     let (established, client) = hub_download_client(idle)?;
     if port != established {
         return Err("download names a different hub endpoint".to_string());
     }
-    Ok((client, download_url(port, wanted)?))
+    Ok((client, machine_logs_url(port, machine_id)?))
 }
 
 /// The established hub's port, and a client that keeps to it: its pinned TLS
@@ -6734,25 +6732,8 @@ fn reveal_downloaded(
 ) -> Result<(), String> {
     let name = checked_rel_path(&rel_path)?;
     let path = download_root(&root_id)?.dir.join(name);
-    let locale = native_locale(&app);
-    #[cfg(windows)]
-    {
-        let mut select = std::ffi::OsString::from("/select,");
-        select.push(path.as_os_str());
-        std::process::Command::new("explorer")
-            .arg(select)
-            .spawn()
-            .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(locale, error))?;
-    }
-    #[cfg(not(windows))]
-    {
-        let folder = path.parent().unwrap_or(&path).to_path_buf();
-        std::process::Command::new("xdg-open")
-            .arg(folder)
-            .spawn()
-            .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(locale, error))?;
-    }
-    Ok(())
+    logs_folder::select(&path)
+        .map_err(|error| messages::DOWNLOAD_FOLDER_OPEN_FAILED.with(native_locale(&app), error))
 }
 
 /// Open the logs folder of this computer's hub (#1339).
@@ -7146,6 +7127,11 @@ fn setup_app(
     // there before the page that takes them can exist.
     app.manage(open_folder::OpenFolderQueue::with_initial(folder));
 
+    // The unfinished downloads (#840), before the page that asks for them.
+    if let Err(error) = download_commands::open(app.handle()) {
+        eprintln!("[lasterm] WARN: folder downloads are not available: {error}");
+    }
+
     // `create: false` keeps the main window config in tauri.conf.json while
     // letting us install the builder-only new-window boundary. Construct it
     // before any startup path can look it up by label.
@@ -7470,6 +7456,16 @@ pub fn run() {
                 download_hub_file_to,
                 cancel_hub_download,
                 reveal_downloaded,
+                download_commands::downloads_state,
+                download_commands::take_download_notices,
+                download_commands::download_destination,
+                download_commands::pick_download_folder,
+                download_commands::pick_download_file,
+                download_commands::count_download,
+                download_commands::start_host_download,
+                download_commands::order_download,
+                download_commands::set_download_settings,
+                download_commands::reveal_download,
                 open_logs_folder,
                 take_open_folder_requests,
                 has_open_folder_requests,
@@ -8059,7 +8055,7 @@ mod tests {
     /// however the dialog reports it, and closing it any other way cancels.
     #[test]
     fn the_uploads_question_reads_each_button() {
-        let question = uploads::question(Ending::Quit, 2, messages::ENGLISH);
+        let question = uploads::question(Ending::Quit, 2, 0, false, messages::ENGLISH);
         let custom = |label: &str| MessageDialogResult::Custom(label.to_string());
         assert_eq!(
             uploads_answer(&question, &custom("Quit and resume later")),
@@ -8083,8 +8079,8 @@ mod tests {
             Answer::Cancel
         );
 
-        let german = uploads::question(Ending::Quit, 2, "de");
-        let french = uploads::question(Ending::Quit, 2, "fr");
+        let german = uploads::question(Ending::Quit, 2, 0, false, "de");
+        let french = uploads::question(Ending::Quit, 2, 0, false, "fr");
         assert_eq!(
             uploads_answer(&german, &custom("Beenden und später fortsetzen")),
             Answer::ResumeLater
@@ -8600,22 +8596,16 @@ mod tests {
         dir
     }
 
-    fn host_file() -> Wanted {
-        Wanted::HostFile {
-            host_id: "01K840HOST0000000000000001".to_string(),
-            path: "/x".to_string(),
-        }
-    }
+    const MACHINE: &str = "01K1339HOST000000000000001";
 
     fn fetch_through_endpoint(port: u16, idle: Duration, tag: &str) -> downloads::Outcome {
         let dir = download_dir(tag);
-        let (client, url) = download_endpoint(port, &host_file(), idle).unwrap();
+        let (client, url) = logs_endpoint(port, MACHINE, idle).unwrap();
         let job = downloads::FileJob {
             dir,
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
-            unknown_length: false,
         };
         let cancel = AtomicBool::new(false);
         match downloads::fetch(&client, &url, "token", &cancel).unwrap() {
@@ -8695,7 +8685,7 @@ mod tests {
     }
 
     #[test]
-    fn download_endpoint_keeps_to_the_pinned_hub() {
+    fn logs_endpoint_keeps_to_the_pinned_hub() {
         let _guard = hub_connection_test_guard();
         let pinned = rcgen::KeyPair::generate().unwrap();
         let impostor = rcgen::KeyPair::generate().unwrap();
@@ -8703,13 +8693,13 @@ mod tests {
         let port = peer.port;
         let _reset = establish_for_test(port, pinned.subject_public_key_info());
         // Another port than the hub's: refused before any request.
-        let error = download_endpoint(port.saturating_add(1), &host_file(), downloads::IDLE_LIMIT)
-            .unwrap_err();
+        let error =
+            logs_endpoint(port.saturating_add(1), MACHINE, downloads::IDLE_LIMIT).unwrap_err();
         assert!(error.contains("different hub endpoint"), "{error}");
         // A hub presenting another key: the TLS handshake fails, nothing is read.
-        let (client, url) = download_endpoint(port, &host_file(), downloads::IDLE_LIMIT).unwrap();
+        let (client, url) = logs_endpoint(port, MACHINE, downloads::IDLE_LIMIT).unwrap();
         assert!(
-            url.ends_with("/api/hosts/01K840HOST0000000000000001/files/content?path=%2Fx"),
+            url.ends_with("/api/logs/machines/01K1339HOST000000000000001/content"),
             "{url}"
         );
         let error = downloads::fetch(&client, &url, "token", &AtomicBool::new(false))
@@ -8740,9 +8730,8 @@ mod tests {
             .unwrap()
         };
         let request = asked("01K1339HOST000000000000001");
-        assert!(request.wanted.has_no_length() && !host_file().has_no_length());
         let (client, url) =
-            download_endpoint(request.port, &request.wanted, downloads::IDLE_LIMIT).unwrap();
+            logs_endpoint(request.port, &request.machine_id, downloads::IDLE_LIMIT).unwrap();
         drop(downloads::fetch(
             &client,
             &url,
@@ -8762,7 +8751,7 @@ mod tests {
         );
         // A machine is named by its id: no other route can be reached.
         for refused in ["", "../hosts", "a/b", "a?x=1", "https://elsewhere.test/"] {
-            let error = download_endpoint(port, &asked(refused).wanted, downloads::IDLE_LIMIT)
+            let error = logs_endpoint(port, &asked(refused).machine_id, downloads::IDLE_LIMIT)
                 .err()
                 .unwrap();
             assert!(error.starts_with("INVALID_HOST"), "{refused}: {error}");
@@ -8770,76 +8759,56 @@ mod tests {
     }
 
     #[test]
-    fn a_download_asked_by_the_page_goes_from_its_route_to_the_chosen_folder() {
+    fn the_logs_asked_by_the_page_go_from_their_route_to_the_chosen_folder() {
         use tauri::Listener;
         let _guard = hub_connection_test_guard();
-        let logs = serde_json::json!({ "machine_id": "01K1339HOST000000000000001" });
-        let file = serde_json::json!({ "host_id": "01K840HOST0000000000000001", "path": "/x" });
-        // The hub gives the same answer to both, without a length.
-        for (item, wanted, route, outcome, saved) in [
-            (
-                "logs",
-                logs,
-                "GET /api/logs/machines/01K1339HOST000000000000001/content HTTP/1.1",
-                "done",
-                Some(b"PK1".to_vec()),
-            ),
-            (
-                "file",
-                file,
-                "GET /api/hosts/01K840HOST0000000000000001/files/content?path=%2Fx HTTP/1.1",
-                "failed",
-                None,
-            ),
-        ] {
-            let key_pair = rcgen::KeyPair::generate().unwrap();
-            let peer = TestTlsPeer::answering(
-                &key_pair,
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nPK1\r\n0\r\n\r\n",
-            );
-            let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
-            let dir = tempfile_dir(item);
-            let root_id = format!("R1339-{item}");
-            download_roots().lock().unwrap().insert(
-                root_id.clone(),
-                DownloadRoot {
-                    dir: dir.clone(),
-                    existing: None,
-                },
-            );
-            let mut asked = serde_json::json!({
-                "download_id": "d1339", "item_id": item, "root_id": root_id,
-                "rel_path": "saved", "port": peer.port
-            });
-            asked
-                .as_object_mut()
-                .unwrap()
-                .extend(wanted.as_object().unwrap().clone());
-            let app = tauri::test::mock_app();
-            let (told, ended) = std::sync::mpsc::channel();
-            app.listen("download-ended", move |event| {
-                let _ = told.send(event.payload().to_string());
-            });
-            start_download(
-                app.handle().clone(),
-                serde_json::from_value(asked).unwrap(),
-                || Ok(Some("THE-BEARER".into())),
-            )
-            .unwrap();
-            let end = ended.recv_timeout(downloads::IDLE_LIMIT).unwrap();
-            let end: serde_json::Value = serde_json::from_str(&end).unwrap();
-            assert_eq!(end["outcome"], outcome, "{end}");
-            let head = peer.assert_http_request();
-            assert_eq!(head.lines().next(), Some(route));
-            assert!(
-                head.lines()
-                    .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")),
-                "{item}: no bearer"
-            );
-            assert_eq!(std::fs::read(dir.join("saved")).ok(), saved, "{item}");
-            download_roots().lock().unwrap().remove(&root_id);
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
+        let key_pair = rcgen::KeyPair::generate().unwrap();
+        // The hub gives the logs without a length.
+        let peer = TestTlsPeer::answering(
+            &key_pair,
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nPK1\r\n0\r\n\r\n",
+        );
+        let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
+        let dir = tempfile_dir("logs");
+        let root_id = "R1339-logs".to_string();
+        download_roots().lock().unwrap().insert(
+            root_id.clone(),
+            DownloadRoot {
+                dir: dir.clone(),
+                existing: None,
+            },
+        );
+        let asked = serde_json::json!({
+            "download_id": "d1339", "item_id": "logs", "root_id": root_id,
+            "rel_path": "saved", "machine_id": MACHINE, "port": peer.port
+        });
+        let app = tauri::test::mock_app();
+        let (told, ended) = std::sync::mpsc::channel();
+        app.listen("download-ended", move |event| {
+            let _ = told.send(event.payload().to_string());
+        });
+        start_download(
+            app.handle().clone(),
+            serde_json::from_value(asked).unwrap(),
+            || Ok(Some("THE-BEARER".into())),
+        )
+        .unwrap();
+        let end = ended.recv_timeout(downloads::IDLE_LIMIT).unwrap();
+        let end: serde_json::Value = serde_json::from_str(&end).unwrap();
+        assert_eq!(end["outcome"], "done", "{end}");
+        let head = peer.assert_http_request();
+        assert_eq!(
+            head.lines().next(),
+            Some("GET /api/logs/machines/01K1339HOST000000000000001/content HTTP/1.1")
+        );
+        assert!(
+            head.lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")),
+            "no bearer"
+        );
+        assert_eq!(std::fs::read(dir.join("saved")).unwrap(), b"PK1");
+        download_roots().lock().unwrap().remove(&root_id);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn tempfile_dir(label: &str) -> PathBuf {
@@ -8849,7 +8818,7 @@ mod tests {
     }
 
     #[test]
-    fn download_endpoint_has_no_total_timeout() {
+    fn logs_endpoint_has_no_total_timeout() {
         let _guard = hub_connection_test_guard();
         assert_eq!(downloads::IDLE_LIMIT, Duration::from_secs(60));
         let key_pair = rcgen::KeyPair::generate().unwrap();
@@ -8919,7 +8888,6 @@ mod tests {
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
-            unknown_length: false,
         };
         let key = ("d840".to_string(), "9".to_string());
         let seen = std::sync::Mutex::new(Vec::<(String, String)>::new());
@@ -8977,7 +8945,6 @@ mod tests {
             name: "f.bin".to_string(),
             partial: None,
             existing_at_dialog: None,
-            unknown_length: false,
         };
         let seen = std::sync::Mutex::new(Vec::new());
         run_download(
@@ -12527,5 +12494,99 @@ mod tests {
         assert_eq!(release["identifier"], "app.lasterm.desktop");
         assert_eq!(release["productName"], "Lasterm");
         assert_eq!(release["app"]["windows"][0]["title"], "Lasterm");
+    }
+
+    /// The plans the download engine refuses, through the command the page calls
+    /// (#840): nothing is created, though a good folder comes first.
+    #[test]
+    fn start_host_download_refuses_a_bad_plan() {
+        let bench = crate::download_engine::tests::Bench::new();
+        let app = tauri::test::mock_builder()
+            .manage(download_commands::Downloads(bench.engine.clone()))
+            .invoke_handler(tauri::generate_handler![
+                download_commands::start_host_download
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("build the mock app");
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("open the mock webview");
+        let folder = bench.request(&["x"]).folder_id;
+        let start = |folder: &str, items: serde_json::Value| {
+            let body = serde_json::json!({ "request": {
+                "folder_id": folder,
+                "label": "docs",
+                "host_id": "01HOST",
+                "host_name": "raspberrypi",
+                "terminal": "01TERMINAL",
+                "items": items,
+                "count_id": null,
+                "existing": null,
+            }});
+            let url = if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            };
+            tauri::test::get_ipc_response(
+                &webview,
+                tauri::webview::InvokeRequest {
+                    cmd: "start_host_download".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: url.parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(body),
+                    headers: Default::default(),
+                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                },
+            )
+            .map(|response| response.deserialize::<String>().unwrap())
+            .map_err(|error| error.as_str().unwrap().to_string())
+        };
+        let item = |name: &str, parent: Option<u32>, kind: &str| {
+            serde_json::json!({
+                "name": name, "parent": parent, "kind": kind, "source": "/x", "size": null
+            })
+        };
+        let good = item("good", None, "directory");
+        let created = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let steps = created.clone();
+        bench.disk.hook(move |_, _| {
+            steps.fetch_add(1, Ordering::SeqCst);
+            download_engine::tests::Act::Go
+        });
+        let mut names = vec!["a/b", "../a", "..", ".", ""];
+        if cfg!(windows) {
+            names.extend(["a\\b", "a:b"]);
+        }
+        let mut bad: Vec<_> = names
+            .into_iter()
+            .map(|name| ("INVALID_PATH: ", vec![item(name, Some(0), "file")]))
+            .collect();
+        // Itself, a later item, and a file are no earlier folder.
+        for items in [
+            vec![item("a", Some(1), "file")],
+            vec![item("a", Some(2), "file"), item("later", None, "directory")],
+            vec![item("f", None, "file"), item("a", Some(1), "file")],
+        ] {
+            bad.push(("INVALID_PLAN: ", items));
+        }
+        for (code, items) in bad {
+            let mut plan = vec![good.clone()];
+            plan.extend(items);
+            let refused = start(&folder, plan.clone().into()).unwrap_err();
+            assert!(refused.starts_with(code), "{plan:?}: {refused}");
+        }
+        let refused = start("0000", serde_json::json!([good])).unwrap_err();
+        assert!(refused.starts_with("UNKNOWN_FOLDER: "), "{refused}");
+        bench.engine.tick();
+        bench.until_still();
+        assert_eq!(bench.tree(), [""; 0]);
+        assert_eq!(bench.record_files().len(), 0);
+        assert_eq!(created.load(Ordering::SeqCst), 0, "no step on the disk");
+        // And a good one is taken, by the same way.
+        let id = start(&folder, serde_json::json!([good])).unwrap();
+        bench.until_status(&id, download_engine::Status::Ended);
+        assert_eq!(bench.tree(), ["good/"]);
     }
 }

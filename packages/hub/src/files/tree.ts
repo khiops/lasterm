@@ -69,7 +69,8 @@ export interface TreeBackend {
 export interface TreeReader extends TreeBackend {
 	/**
 	 * Whether the host still answers, asked after a failure that does not say. Fails
-	 * once `signal` is aborted, after which nothing more is asked.
+	 * once `signal` is aborted, after which nothing more is asked; a question
+	 * already asked is let run to its end.
 	 */
 	answers(signal: AbortSignal): Promise<boolean>;
 	/** Let go of what the walk held open. */

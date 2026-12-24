@@ -305,7 +305,11 @@ watch(
 function onAutoSwitchToggle(value: unknown) {
 	const checked = Boolean(value);
 	autoSwitch.enabled.value = checked;
+	// Switched off, the global theme it had picked becomes the saved one, in the same write: a
+	// start would otherwise bring back the one saved before following (#1383).
+	const followed = checked ? undefined : themeStore.currentTheme?.name;
 	themeStore.updateAppearance({
+		...(followed !== undefined && { theme: followed }),
 		autoSwitch: {
 			enabled: checked,
 			darkTheme: autoSwitch.darkThemeName.value,

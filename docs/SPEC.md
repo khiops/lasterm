@@ -267,6 +267,10 @@ Local daemon, single process, binds to 127.0.0.1.
 - Never delivers whole a file seen to change while it is read: a second look before the last 64 KiB
 - A browser's ordinary download reaches the route through a one-use, 60 s ticket made through the
   bearer; the desktop writes the bytes itself (Downloads to the desktop, below)
+- Gives a browser several files and folders as one ZIP (`api/file-archive.ts`,
+  `transfers/archive.ts`), through a ticket that holds the exact plan. It is read as it is sent and
+  never kept on the hub; a file that fails is left out and listed in it, and a lost host cuts the
+  connection rather than end a short archive. No client asks for one yet
 - Lists everything a folder holds (`files/tree.ts`), for a client that downloads it file by file: read
   as the files are, never through the agent; what cannot be read is said, never left out
 - A download with an open response holds its host's connection, as an upload does; its responses
@@ -345,19 +349,59 @@ gesture after the hub died leaves without asking it. Once leaving is decided, th
 within 5 s even when the window's main thread, which carries out the exit and shows the dialogs,
 no longer runs: a dialog is shown only after that thread answered.
 
-**Downloads to the desktop (#840).** "Download…" in the files panel calls `pick_download_target`,
-the native save dialog, then `download_hub_file_to`, which streams the hub's bytes over the pinned
-connection (no total time limit, 60 s without a byte ends it) into a partial,
-`.<name>.<16 hex>.lasterm-download`, created exclusively beside the target. Once whole it is placed:
-over the target only when the dialog asked about replacing it and the target is still the file it
-was then, otherwise without replacing (a hard link, or an exclusive copy where hard links are
-unsupported); a name taken meanwhile keeps the partial and says so. The page hears
-`download-progress` and `download-ended`, never the bytes. A browser hands the content route's
-ticketed URL to its own download manager. A cancel ends a wait for the hub within a moment;
-a write to the disk under way finishes first, and once the file is being placed, it can no longer be
-cancelled. "Download" in Settings › Logs (#1339) takes the same way with a machine's id: its
-answer alone may come without a length, and is placed only once it ended normally. Until downloads
-are recorded, a quit or crash during a download leaves its partial beside the target.
+**A machine's logs on the desktop (#1339).** "Download" in Settings › Logs calls
+`pick_download_target`, the native save dialog, then `download_hub_file_to`, which streams the hub's
+bytes over the pinned connection (no total time limit, 60 s without a byte ends it) into a partial,
+`.<name>.<16 hex>.lasterm-download`, created exclusively beside the target. The answer may come
+without a length, and is placed only once it ended normally: over the target only when the dialog
+asked about replacing it and the target is still the file it was then, otherwise without replacing (a
+hard link, or an exclusive copy where hard links are unsupported); a name taken meanwhile keeps the
+partial and says so. The page hears `download-progress` and `download-ended`, never the bytes. A
+cancel ends a wait for the hub within a moment; a write to the disk under way finishes first, and once
+the file is being placed, it can no longer be cancelled. It is not recorded: a quit or crash leaves
+its partial beside the target.
+
+**Downloads from the files panel (#840).** A browser hands one file to its own download manager, by the
+content route's ticketed URL. In the desktop app, files and folders go through the shell's engine
+(below), and the panel shows them in Transfers with the uploads (`stores/downloads.ts`):
+- **One file** asks where with the system's save dialog, and starts.
+- **Anything else** shows a card first (`DownloadCard.vue`). The page reads each folder chosen with the
+  tree route, through the shell's `read_host_tree`: unlike the page's other requests, it has no time
+  limit, since the hub answers once the whole folder is read; `cancel_host_tree` ends it. The card then
+  says what the download holds, what is left out (links, what could not be read) and which names
+  Windows refuses, with the ones they take; asks what to do with names already there; and starts.
+- **A download outlives its terminal's pane.** Its row stays in Transfers, under the terminal it was
+  started from.
+- **"Show in folder"** (`reveal_download`) selects a file downloaded alone, and opens the destination
+  otherwise. The path comes from the engine's record.
+
+**The desktop's download engine (#840, decisions.md DOWNLOADS-DESKTOP).** The shell
+(`src-tauri/src/download_engine.rs`) runs a whole plan of files and folders by itself. The page gives
+the plan and orders, and shows what the shell says.
+- **The page's side.** `download_destination` or `pick_download_folder` gives a folder as an opaque
+  id and a text to show, `count_download` says what the plan would meet there, `start_host_download`
+  starts, and `order_download` pauses, resumes, retries, cancels, answers, dismisses or discards.
+  `pick_download_file` is the save dialog of one file. A page that starts asks `downloads_state` for
+  everything; each `downloads-changed` event after it carries what changed. Both have a `rev`, and
+  one that is not above the last is already shown (`stores/downloads.ts`). The page names a host's
+  paths, never a local one.
+- **Running.** At most `[transfer] max_concurrent` files at once over every download (2 until the page
+  gives the setting), given to the downloads in the order they started. Pause lets the files under
+  way finish; Pause now stops them, and keeps their bytes.
+- **Continuing.** A file goes on after the last byte recorded, with `Range` and `If-Range`, or starts
+  from zero under 64 KiB. While the hub or the host is out of reach, the download waits and tries
+  again every 5 s. Three answers in a row that bring no new byte fail the file. One that changed on
+  the host fails too, unless the person clicked Resume or Retry: then it starts again once.
+- **Placing.** Each file is written to a partial, then takes its name in one step that refuses a taken
+  name, or a hard link where the file system has no such step. Replace covers only the very file that
+  was counted or shown, by its id, size and time; any other one is asked about. Nothing is written
+  through a link below the destination.
+- **The record.** Each download has a file in the desktop's data folder: its plan, then a line for
+  each order and each step on the disk, written before it is done, and one for what a step came to.
+  After a crash or a quit the download comes back
+  interrupted, and goes on at Resume. A paused or interrupted one is discarded, with its partials,
+  `keep_unfinished_downloads_days` after its last byte or order, once the page gave that setting;
+  not while its folder is out of reach.
 
 **Quitting the desktop while uploads run (#837, decisions.md UPLOADS-DESKTOP).** The page tells the
 shell, on every change, the uploads this window sends: `set_uploads_in_progress({ seq, inProgress,
@@ -382,6 +426,11 @@ report not above the last is dropped. While none is in progress, nothing below a
   "Lasterm — quits when 2 uploads finish · 64 %", back to "Lasterm" when none runs. The text changes
   at most once a second and only when it differs, within Windows' 127 characters; the menu gains its
   lines only while there is something to say.
+- **The engine's downloads count with the uploads**, in the question ("In progress: 2 uploads and 1
+  download"), the tray and "Quit when finished". A paused or interrupted one does not count; one that
+  waits for its host or for an answer is said to be waiting. The shell knows them itself: a new
+  document does not end a quit that waits for them. When their record cannot be written, the question
+  says that their last progress may be lost.
 - **File access for a resume.** The shell answers WebView2's file-access permission request Allow for
   the app's own document only (`webview_permission_response`), and leaves every other kind and
   document to the webview's default, which for this one is a promise pending for ever.
@@ -1547,7 +1596,7 @@ where it is written, by `TERMINAL_PROFILE_VALIDATORS` (`@lasterm/shared`: the ta
 `file-transfer.ts` and `paste_warning`'s), and one in `config.toml` that a route would refuse is not
 read. The window's settings of the files panel are global, in `[transfer]`
 (`panel_side`, `open_on_drag`, `max_concurrent` 1–3, `show_hidden`), with how long unfinished folder
-downloads will be kept once they come (`keep_unfinished_downloads_days` 0–365), and its width in
+downloads are kept (`keep_unfinished_downloads_days` 0–365), and its width in
 `[layout] transfer_panel_width` (240–4096 px); CONFIG_REFERENCE.md has them all.
 
 A key set for a host or globally holds on a given terminal only once the overrides nearer to it
@@ -1716,6 +1765,9 @@ State dir (0700):
 Desktop, in the local data directory above (on Windows, the state dir):
 ├── hub.log                  # what the desktop's hub printed; moved to hub.log.old at 10 MB (#512)
 ├── identity/known_hubs.json # the pinned-key store (SECURITY.md § 4.4)
+├── downloads/               # 0700: <id>.jsonl, the record of one download (§ 3.3), 0600, until it
+                             #        ended and the app started again; last-folder.json, the folder
+                             #        offered next
 └── runtime/desktop-instance.lock # Windows; in /tmp/lasterm-<uid>/ elsewhere, beside desktop-raise.sock
 ```
 

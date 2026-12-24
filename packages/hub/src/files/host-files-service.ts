@@ -146,6 +146,15 @@ export class HostNotFound extends Error {
 /** What a download names its host by: the terminal it was asked from, or the host (#840). */
 export type DownloadTarget = { readonly channelId: string } | { readonly hostId: string };
 
+/**
+ * One host's files, for an archive of several (#840): over the connection in
+ * force when it was made, whatever replaces it.
+ */
+export interface ArchiveReader extends Pick<TreeReader, "answers"> {
+	/** Open the regular file `path`, as `openForRead` does. */
+	open(path: string): Promise<OpenedFile>;
+}
+
 /** The terminal a request names is not one this hub knows. */
 export class ChannelNotFound extends Error {
 	constructor() {
@@ -276,22 +285,35 @@ class RemoteFiles implements FileBackend {
 						return exec.treeFolder(dir);
 					});
 				}),
-			answers: async (signal) => {
-				if (this.shared.lost) return false;
-				signal.throwIfAborted();
-				if (
-					this.support()?.offered !== false &&
-					(await within(SFTP_ANSWER_MS, this.sftp.answers()))
-				) {
-					return true;
-				}
-				return inTurn(async () => {
-					signal.throwIfAborted();
-					return exec.answers();
-				});
-			},
+			answers: (signal) =>
+				this.answers(signal, () =>
+					inTurn(async () => {
+						signal.throwIfAborted();
+						return exec.answers();
+					}),
+				),
 			close: () => loop?.release(),
 		};
+	}
+
+	/**
+	 * Whether the host still answers, as `TreeReader.answers`. By default its
+	 * command has ended, and its session with it, when this answers.
+	 */
+	async answers(
+		signal: AbortSignal,
+		command: () => Promise<boolean> = () => this.exec.answers(),
+	): Promise<boolean> {
+		if (this.shared.lost) return false;
+		signal.throwIfAborted();
+		let answered =
+			this.support()?.offered !== false && (await within(SFTP_ANSWER_MS, this.sftp.answers()));
+		if (!answered) {
+			signal.throwIfAborted();
+			answered = await command();
+		}
+		// The connection may have gone just after the answer.
+		return answered && !this.shared.lost;
 	}
 
 	private async either<T>(request: (backend: FileBackend) => Promise<T>): Promise<T> {
@@ -451,6 +473,22 @@ export class HostFilesService {
 		} finally {
 			reader.close();
 		}
+	}
+
+	/** The files of a host for one archive. */
+	async archiveReader(hostId: string): Promise<ArchiveReader> {
+		if (this.hostOf({ hostId }).hostType === "local") {
+			const { read, tree, os } = this.local;
+			return {
+				open: async (path) => read.open(normalised(path, pathStyleOf(os))),
+				answers: (signal) => tree.answers(signal),
+			};
+		}
+		const remote = await this.remote(hostId);
+		return {
+			open: async (path) => remote.openForRead(normalised(path, remote.style)),
+			answers: (signal) => remote.answers(signal),
+		};
 	}
 
 	/** The host a download target names; `ChannelNotFound` or `HostNotFound` otherwise. */

@@ -264,15 +264,17 @@ function onTintField(field: string, value: unknown): void {
 	gap: 14px;
 }
 
-/* In view while what it shows is being changed, whichever part of the form that is in. */
+/* In view while what it shows is being changed, whichever part of the form that is in; a banner
+   of many lines is cut, for the fields to keep their room. */
 .preview {
 	position: sticky;
 	top: 0;
 	z-index: 1;
+	max-height: 130px;
 }
 
 .visual-profile-settings :is(input, label) {
-	scroll-margin-top: 130px;
+	scroll-margin-top: 140px;
 }
 
 .settings-group {

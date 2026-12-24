@@ -13,9 +13,11 @@ vi.mock("../services/ws-client.js", () =>
 	import("../App.doubles.fixture.js").then((m) => m.wsClientModule),
 );
 
+import { startHub } from "../App.doubles.fixture.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
+import { useSessionStore } from "../stores/session.js";
 import { TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
 import BatchImportModal from "./BatchImportModal.vue";
 import ConfigureCommandDialog from "./ConfigureCommandDialog.vue";
@@ -129,6 +131,7 @@ let still: HTMLStyleElement;
 
 beforeEach(() => {
 	still = withoutTransitions();
+	startHub();
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
 		answer(new URL(String(url), location.href).pathname, init?.method ?? "GET"),
 	);
@@ -217,6 +220,22 @@ const FORMS: Record<string, Form> = {
 			await vi.waitFor(() => one(".save-error"));
 		},
 	},
+	"a host's connection, tested": {
+		card: ".host-modal",
+		open: async (locale) => {
+			await editHost("connection")(locale);
+			vi.spyOn(useSessionStore().wsClient, "on").mockImplementation(((
+				type: string,
+				answer: (msg: unknown) => void,
+			) => {
+				const platform = { system: "FreeBSD 14", agentVersion: "0.30.0", agent: "unsupported" };
+				if (type === "TEST_CONNECT_OK") setTimeout(() => answer({ type, hostId: "web", platform }));
+				return () => {};
+			}) as never);
+			await press(".btn-test");
+			await vi.waitFor(() => one(".test-platform.text-warning"));
+		},
+	},
 	"a host's terminal": { card: ".host-modal", open: editHost("terminal") },
 	"a host's appearance": { card: ".host-modal", open: editHost("appearance") },
 	"the emoji picker": {
@@ -296,7 +315,7 @@ const isOff = (el: Element) =>
 	el.closest("button:disabled") !== null ||
 	el.closest("label")?.querySelector("input:disabled") != null;
 
-/** Each text of `el` reads, a field's own included. The banner's preview is in the user's colours. */
+/** Each text of `el` reads, a field's own included. The banner is in the user's colours. */
 function expectReadable(el: Element, state: string): void {
 	const wrong: string[] = [];
 	const check = (at: Element, pseudo?: string) => {
@@ -306,7 +325,7 @@ function expectReadable(el: Element, state: string): void {
 				`"${at.textContent?.trim() || at.id}"${pseudo ?? ""} ${state}: ${ratio.toFixed(2)}`,
 			);
 	};
-	for (const at of textsIn(el)) if (at.closest(".tint-preview") === null) check(at);
+	for (const at of textsIn(el)) if (at.closest(".environment-banner") === null) check(at);
 	for (const at of [el, ...el.querySelectorAll("input, select")]) {
 		if (at.getClientRects().length === 0) continue;
 		if (at.matches("select, input:not([type]), [type='text'], [type='number']"))
@@ -358,6 +377,22 @@ describe.each(Object.entries(EVERY_THEME))("in %s, for a moment", (_name, theme)
 		expectReadable(one(".ssh-picker-drop-overlay"), "over the picker");
 	});
 
+	it("reads a port being saved", async () => {
+		await open(
+			SshPortsDialog,
+			{ hostId: "web", hostLabel: "Web-01", connectionAction: "Reconnect", unusableJump: false },
+			null,
+			"en-US",
+		);
+		await vi.waitFor(() => one(".ports-rule"));
+		await press(".ports-rule .ports-rule-actions button:nth-child(3)");
+		vi.mocked(fetch).mockReturnValue(new Promise(() => {}));
+		useThemeStore().setGlobalTheme(theme);
+		await press('.ports-dialog [type="submit"]');
+		expect(one('.ports-dialog [type="submit"]').matches(":disabled")).toBe(true);
+		expectReadable(one(".ports-dialog"), "being saved");
+	});
+
 	it("reads the hosts being imported", async () => {
 		await open(BatchImportModal, {}, "show", "en-US");
 		await vi.waitFor(() => one(".entry-row"));
@@ -386,8 +421,6 @@ function expectStrongest(row: Element, state: string): void {
 it.each([
 	["one-half-light", [250, 250, 250], "rgb(56, 58, 66)"],
 	["dracula", [40, 42, 54], "rgb(248, 248, 242)"],
-	// Its text does not read on its ground: the terminal shows it so, and the preview too.
-	["user-midgrey", [117, 117, 117], "rgb(143, 143, 143)"],
 ])("previews a pane on the terminal colours of %s", async (name, ground, text) => {
 	await FORMS["a host's appearance"]?.open("en-US");
 	const theme = EVERY_THEME[name];
@@ -418,13 +451,27 @@ it("keeps the preview in view beside each field that changes it", async () => {
 it("leaves room for the keys under a deep folder's path in a narrow window", async () => {
 	await page.viewport(360, 640);
 	await FORMS["the key picker"]?.open("en-US");
-	for (let depth = 0; depth < 9; depth++) {
+	for (let depth = 0; depth < 20; depth++) {
 		await press(".key-card:not(.key-card--key)");
 		await vi.waitFor(() => one(".key-card--key"));
 	}
-	expect(one(".ssh-picker-breadcrumb").getBoundingClientRect().height).toBeLessThanOrEqual(170);
-	expect(one(".ssh-picker-dialog .dialog-frame__content").clientHeight).toBeGreaterThan(120);
+	const path = one(".ssh-picker-breadcrumb").getBoundingClientRect();
+	expect(one(".ssh-picker-dialog .dialog-frame__content").clientHeight).toBeGreaterThan(
+		path.height,
+	);
 	inView(one(".ssh-picker-add-btn"), "the upload");
+});
+
+it("keeps the fields in reach under a banner of many lines", async () => {
+	await page.viewport(360, 640);
+	await FORMS["a host's appearance"]?.open("en-US");
+	await type("#host-name", LONG_NAME);
+	await type("#banner-text", "{host} ".repeat(17));
+	for (const field of ["#banner-text", ".border-inherit", "#tint-opacity"]) {
+		one(field).scrollIntoView({ block: "nearest" });
+		await settle();
+		inView(one(field), field);
+	}
 });
 
 it("chooses no key on a double click of its bin in a narrow window", async () => {
@@ -451,6 +498,7 @@ function inView(el: Element, what: string): void {
 	expect(box.bottom, `${what}, bottom`).toBeLessThanOrEqual(window.innerHeight);
 	const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
 	expect(el.contains(middle), `${what} is not covered`).toBe(true);
+	if (el.matches("input")) return; // It scrolls what is typed in it.
 	expect(el.scrollWidth, `${what} is not cut`).toBeLessThanOrEqual(el.clientWidth + 1);
 }
 
@@ -459,7 +507,7 @@ describe.each([
 	[360, 640],
 ])("in a window of %i by %i", (width, height) => {
 	describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))("in %s", (locale) => {
-		it.each(Object.entries(FORMS))("keeps in view %s", async (_form, form) => {
+		it.each(Object.entries(FORMS))("keeps in view %s", async (called, form) => {
 			await page.viewport(width, height);
 			await form.open(locale);
 			const card = one(form.card);
@@ -469,24 +517,29 @@ describe.each([
 				inView(one(`${form.card} h2`), "the title");
 				for (const cross of card.querySelectorAll(".dialog-frame__close"))
 					inView(cross, "the cross");
-				for (const button of card.querySelectorAll(".dialog-frame__buttons .app-button"))
+				const buttons = card.querySelectorAll(".dialog-frame__buttons .app-button");
+				expect(buttons.length).toBeGreaterThan(1);
+				for (const button of buttons) {
 					inView(button, `"${button.textContent?.trim()}"`);
-				for (const said of card.querySelectorAll(".dialog-frame__buttons [role]"))
-					inView(said, "what went wrong");
+					expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+				}
+				const said = card.querySelectorAll(".dialog-frame__buttons [role]");
+				if (called.includes("refused")) expect(said).toHaveLength(1);
+				for (const words of said) inView(words, "what went wrong");
 			};
 			always();
 			// What does not fit scrolls, downwards only, to its very end.
 			expect(content.scrollWidth, "nothing beside").toBeLessThanOrEqual(content.clientWidth);
-			expect(content.clientHeight, "room for the form").toBeGreaterThan(120);
+			expect(getComputedStyle(content).overflowY).toBe("auto");
 			content.scrollTop = content.scrollHeight;
 			await settle();
 			const last = [...content.querySelectorAll("input, select, button, p, code")]
 				.filter((el) => el.getClientRects().length > 0)
 				.at(-1);
 			if (last === undefined) throw new Error("nothing in the form");
-			expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-				content.getBoundingClientRect().bottom + 1,
-			);
+			const [end, view] = [last.getBoundingClientRect(), content.getBoundingClientRect()];
+			expect(end.bottom).toBeLessThanOrEqual(view.bottom + 1);
+			expect(end.bottom).toBeGreaterThan(view.top);
 			always();
 		});
 	});

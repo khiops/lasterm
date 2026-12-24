@@ -5,7 +5,7 @@
  */
 import type { Channel } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
 import { useSessionStore } from "../stores/session.js";
@@ -152,6 +152,7 @@ it("offers Cancel, Apply & Restart, then Apply as its one main button", async ()
 it("takes the keyboard, and gives it back where it was on Escape", async () => {
 	const opener = document.createElement("button");
 	document.body.appendChild(opener);
+	onTestFinished(() => opener.remove());
 	opener.focus();
 	const { closed } = await mountDialog();
 	await nextTick();
@@ -164,5 +165,4 @@ it("takes the keyboard, and gives it back where it was on Escape", async () => {
 	expect(closed).toHaveBeenCalledOnce();
 	expect(document.body.querySelector(".configure-command")).toBeNull();
 	expect(document.activeElement).toBe(opener);
-	opener.remove();
 });

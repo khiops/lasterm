@@ -14,6 +14,7 @@ it("manages and copies the selected host's rules", async () => {
 	const writes: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
 	let saved: SshPortView | undefined;
 	let portClaimed = false;
+	let heldWrite: Promise<void> | undefined;
 	let heldList: { reached: () => void; wait: Promise<void> } | undefined;
 	vi.mocked(hubFetch).mockImplementation(async (url, init) => {
 		const path = new URL(String(url), "http://localhost").pathname;
@@ -28,6 +29,7 @@ it("manages and copies the selected host's rules", async () => {
 		const body =
 			init?.body === undefined ? {} : (JSON.parse(String(init.body)) as Record<string, unknown>);
 		writes.push({ method, path, body });
+		await heldWrite;
 		if (portClaimed) {
 			return Response.json(
 				{ error: { code: "SSH_PORT_CLAIMED", message: "Local port 9000 is already claimed." } },
@@ -116,7 +118,10 @@ it("manages and copies the selected host's rules", async () => {
 		}
 	}
 	await vi.waitFor(() => expect(document.body.textContent).toContain("No saved SSH ports"));
-	expect(buttonRow()).toEqual([["Add port", "ordinary"]]);
+	expect(buttonRow()).toEqual([
+		["Close", "ordinary"],
+		["Add port", "ordinary"],
+	]);
 	await click("Add port");
 	expect(buttonRow()).toEqual([
 		["Cancel", "ordinary"],
@@ -206,8 +211,17 @@ it("manages and copies the selected host's rules", async () => {
 	await click("Add port");
 	change(inputField("Remote port"), "9000");
 	await nextTick();
+	let answer = () => {};
+	heldWrite = new Promise((resolve) => {
+		answer = resolve;
+	});
 	await click("Save port");
-	const warning = () => document.querySelector(".ports-warning")?.textContent?.trim();
+	// One request at a time: what would send another waits for the hub.
+	const save = document.querySelector<HTMLButtonElement>('.ports-dialog [type="submit"]');
+	expect(save?.disabled).toBe(true);
+	answer();
+	const warning = () =>
+		document.querySelector(".dialog-frame__buttons .ports-warning")?.textContent?.trim();
 	await vi.waitFor(() => expect(warning()).toBe("Local port 9000 is already claimed."));
 	await useDisplayLanguageStore(pinia).choose("fr");
 	await nextTick();
@@ -215,4 +229,18 @@ it("manages and copies the selected host's rules", async () => {
 		"Ce port local est déjà réservé par une redirection SSH. Détails : Local port 9000 is already claimed.",
 	);
 	expect(writes).toHaveLength(7);
+
+	// What was typed is still there, to correct and send again.
+	expect(document.querySelectorAll<HTMLInputElement>(".ports-fields input")[1]?.value).toBe("9000");
+	portClaimed = false;
+	change(
+		document.querySelectorAll<HTMLInputElement>(".ports-fields input")[2] as HTMLInputElement,
+		"9001",
+	);
+	await nextTick();
+	expect(save?.disabled).toBe(false);
+	save?.click();
+	await vi.waitFor(() => expect(document.querySelector(".ports-fields")).toBeNull());
+	expect(writes[7]?.body).toMatchObject({ remote_port: 9000, local_port: 9001 });
+	expect(warning()).toBeUndefined();
 });

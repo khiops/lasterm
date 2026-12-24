@@ -865,7 +865,7 @@ const defaultShellHint = computed(() => {
  * uses it too (#663).
  */
 const hostColor = computed(() =>
-	getHostColor({ color: form.value.color, label: form.value.label }),
+	getHostColor({ color: form.value.color, label: form.value.label.trim() }),
 );
 
 /**

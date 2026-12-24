@@ -82,9 +82,12 @@
 						{{ text(copyMessages.save) }}
 					</AppButton>
 				</template>
-				<AppButton v-else key="add" size="large" class="ports-add" :disabled="busy" @click="add">
-					<AppIcon name="plus" />{{ text(copyMessages.add) }}
-				</AppButton>
+				<template v-else>
+					<AppButton key="close" size="large" @click="emit('close')">{{ text(copyMessages.close) }}</AppButton>
+					<AppButton key="add" size="large" class="ports-add" :disabled="busy" @click="add">
+						<AppIcon name="plus" />{{ text(copyMessages.add) }}
+					</AppButton>
+				</template>
 			</template>
 		</DialogFrame>
 	</Teleport>

@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import BatchImportModal from "./BatchImportModal.vue";
@@ -14,7 +14,11 @@ function mountModal() {
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp({
-		setup: () => () => h(BatchImportModal, { show: show.value }),
+		setup: () => () =>
+			h(BatchImportModal, {
+				show: show.value,
+				"onUpdate:show": (value: boolean) => (show.value = value),
+			}),
 	});
 	app.use(pinia);
 	app.mount(root);
@@ -147,4 +151,23 @@ it("ends with Cancel, then Import as its one main button", async () => {
 		["Import 1 host", "main"],
 	]);
 	expect(document.body.querySelectorAll(".batch-import-modal .app-button--main")).toHaveLength(1);
+});
+
+it("takes the keyboard, and gives it back where it was on Escape", async () => {
+	vi.spyOn(globalThis, "fetch").mockResolvedValue(sshConfigResponse());
+	const opener = document.createElement("button");
+	document.body.appendChild(opener);
+	onTestFinished(() => opener.remove());
+	opener.focus();
+	await mountModal();
+	await settle();
+	const dialog = document.body.querySelector(".batch-import-modal");
+	expect(dialog?.contains(document.activeElement)).toBe(true);
+
+	document.activeElement?.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+	);
+	await settle();
+	expect(document.body.querySelector(".batch-import-modal")).toBeNull();
+	expect(document.activeElement).toBe(opener);
 });

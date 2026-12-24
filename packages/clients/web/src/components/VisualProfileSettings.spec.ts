@@ -564,6 +564,13 @@ describe("border colour: Use host color (#663)", () => {
 		expect(preview()?.style.borderLeft).toBe("2px solid #abcdef");
 		expect(preview()?.style.borderRight).toBe("");
 		expect(tint()?.style.backgroundColor).toBe("rgba(255, 0, 0, 0.05)");
+
+		const slider = root?.querySelector<HTMLInputElement>("#tint-opacity");
+		if (!slider) throw new Error("no opacity");
+		slider.value = "12";
+		slider.dispatchEvent(new Event("input"));
+		await nextTick();
+		expect(tint()?.style.backgroundColor).toBe("rgba(255, 0, 0, 0.12)");
 	});
 
 	it("offers no colour while the border is off", () => {

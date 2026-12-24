@@ -3970,6 +3970,12 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	await rightClick(badge);
 	await click("SSH Ports…");
 	expect(dialogs()).toContain("SSH Ports · bravo");
+	expect(document.activeElement).toBe(document.querySelector(".ports-add"));
+	await press("Escape");
+	expect(dialogs()).not.toContain("SSH Ports · bravo");
+	expect(document.activeElement).toBe(badge);
+	await rightClick(badge);
+	await click("SSH Ports…");
 	expect(useHostsStore().selectedHostId).toBe(ALPHA.id);
 	expect(document.querySelector(".ports-list")?.textContent).toContain("127.0.0.1:5522");
 	expect(document.querySelector(".ports-list")?.textContent).toContain("localhost:8080");

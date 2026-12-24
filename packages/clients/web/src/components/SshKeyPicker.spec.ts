@@ -101,6 +101,7 @@ describe("SshKeyPicker upload (#768)", () => {
 			expect(picker?.querySelector(".ssh-picker-breadcrumb")?.textContent).toContain("~/.ssh");
 			const key = picker?.querySelector<HTMLElement>(".key-card--selected");
 			expect(key?.textContent).toContain("id_ed25519");
+			expect(key?.classList).toContain("surface-row--selected");
 			expect(fetchSpy).toHaveBeenCalledTimes(2);
 			key?.click();
 			expect(select).toHaveBeenCalledExactlyOnceWith("~/.ssh/work/id_ed25519");
@@ -110,7 +111,7 @@ describe("SshKeyPicker upload (#768)", () => {
 	});
 });
 
-it("SshKeyPicker ends with one ordinary button, the upload", async () => {
+it("SshKeyPicker ends with Close, then the upload, both ordinary", async () => {
 	vi.spyOn(globalThis, "fetch").mockResolvedValue(listing([]));
 	await openPicker();
 	expect(
@@ -118,5 +119,8 @@ it("SshKeyPicker ends with one ordinary button, the upload", async () => {
 			button.textContent?.trim(),
 			/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
 		]),
-	).toEqual([["+ Upload key", "ordinary"]]);
+	).toEqual([
+		["Close", "ordinary"],
+		["+ Upload key", "ordinary"],
+	]);
 });

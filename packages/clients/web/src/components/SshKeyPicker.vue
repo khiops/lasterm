@@ -60,6 +60,7 @@
 			</div>
 
 			<template #buttons>
+				<AppButton size="large" @click="emit('close')">{{ text(copy.close) }}</AppButton>
 				<AppButton size="large" class="ssh-picker-add-btn" :disabled="uploading" @click="fileInput?.click()">
 					{{ text(uploading ? copy.uploading : copy.upload) }}
 				</AppButton>

@@ -1630,6 +1630,24 @@ describe("HostModal's preview of the banner", () => {
 		expect(banner()).toBe("deploy@localhost {group}");
 	});
 
+	it("drops the user a host had once its field is emptied", async () => {
+		mountModal(withBanner({ ...SSH, sshUser: "deploy" }, "{user}@{ip}"));
+		await nextTick();
+		expect(banner()).toBe("deploy@192.168.1.20");
+		await type("#host-user", "");
+		expect(banner()).toBe("@192.168.1.20");
+	});
+
+	it("shows the colour of the name as it will be saved, without the spaces around it", async () => {
+		mountModal();
+		await type("#host-name", "Web-01");
+		const colour = () => el<HTMLElement>(".preview-badge")?.style.background;
+		const saved = colour();
+		await type("#host-name", " Web-01 ");
+		expect(saved).toBeTruthy();
+		expect(colour()).toBe(saved);
+	});
+
 	it("reads localhost and {group} for a new host with no address and no group", async () => {
 		mountModal();
 		await press("#tab-appearance");

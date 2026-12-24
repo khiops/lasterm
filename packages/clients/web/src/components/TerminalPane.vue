@@ -1835,8 +1835,8 @@ function openContextMenu(at: { x: number; y: number; card?: HTMLElement | undefi
 	contextMenu.value = at;
 }
 
-// Its entries act on the terminal it was opened on: another one in the pane closes it.
-watch(effectiveChannelId, () => {
+// Its entries act on the terminal it was opened on: that one gone, or another in the pane, closes it.
+watch([effectiveChannelId, isGone], () => {
 	contextMenu.value = null;
 });
 

@@ -1645,6 +1645,23 @@ describe("TerminalPane after a Reconnect (#556)", () => {
 		expect(xterm.events).not.toContain("LAST-SCREEN");
 	});
 
+	it("closes its menu when the hub answers that its terminal is gone", async () => {
+		mountPane(ref(T), "live");
+		await vi.waitFor(() => expect(attaches()).toHaveLength(1));
+		attachOk(T, "REMEMBERED", { cached: true });
+		await settle();
+		button("Reconnect")?.click();
+		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
+		root
+			.querySelector(".terminal-pane")
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		expect(menuEntry("Close Pane")).toBeDefined();
+		hear({ type: "ERROR", code: "CHANNEL_NOT_FOUND", message: "No such terminal.", channelId: T });
+		await settle();
+		expect(menuEntry("Close Pane")).toBeUndefined();
+	});
+
 	it("takes the hub's answer to a Reconnect: gone", async () => {
 		mountPane(ref(T), "live");
 		await vi.waitFor(() => expect(attaches()).toHaveLength(1));

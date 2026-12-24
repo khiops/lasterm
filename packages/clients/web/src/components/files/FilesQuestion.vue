@@ -35,13 +35,14 @@ const content = ref<HTMLElement | null>(null);
     for what to scroll around the card, not in it. */
 function scrollContent(event: KeyboardEvent): void {
 	const box = content.value;
-	if (box === null || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+	if (box === null || event.altKey || event.ctrlKey || event.metaKey) return;
+	if (event.shiftKey && event.key !== " ") return;
 	const page = box.clientHeight * 0.9;
 	const by = {
 		ArrowDown: 40,
 		ArrowUp: -40,
 		PageDown: page,
-		" ": page,
+		" ": event.shiftKey ? -page : page,
 		PageUp: -page,
 		End: box.scrollHeight,
 		Home: -box.scrollHeight,
@@ -54,8 +55,8 @@ function scrollContent(event: KeyboardEvent): void {
 </script>
 
 <style scoped>
-/* Short of room, what it says gives way first, then the title and the note scroll too, down to a
-   line each. Lower than that, the card itself scrolls. */
+/* Short of room, what it says gives way most; the title and the note scroll too, down to a line
+   each. Lower than that, the card itself scrolls. */
 .files-question {
 	display: flex;
 	flex-direction: column;

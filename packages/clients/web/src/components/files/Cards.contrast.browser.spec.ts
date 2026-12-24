@@ -111,7 +111,9 @@ const UPLOADS: Record<string, () => void> = {
 	"an upload too large": () => ask({ limits: { refuse: true, warn: false } }),
 	"an upload that starts": () => ask({ phase: "starting" }),
 	"an upload whose start failed": () =>
-		ask({ error: { type: "TRANSFER_ERROR", requestId: "r", code: "X", message: "no" } as never }),
+		ask({
+			error: { type: "TRANSFER_ERROR", requestId: "r", code: "X", message: "no room" } as never,
+		}),
 	"an upload that goes on with another": () => {
 		const uploads = useTransfersStore().uploads as unknown as { id: string }[];
 		if (!uploads.some((upload) => upload.id === "T-left"))
@@ -129,6 +131,13 @@ const UPLOADS: Record<string, () => void> = {
 		ask({ joins: "T-left" });
 		expect(useTransfersStore().pendingJoins, "what it goes on with").toBe("docs");
 	},
+};
+
+/** What some of them are there to say. */
+const SAID: Record<string, string> = {
+	"an upload whose start failed": "no room",
+	"an upload that goes on with another": "This finishes the interrupted upload of docs",
+	"a download that failed to start": "The download could not start",
 };
 
 const entry = (name: string, kind: "file" | "directory" | "symlink") => ({
@@ -277,6 +286,8 @@ describe("the cards' texts read (#1378)", () => {
 				useDownloadCardStore().close();
 				await show();
 				await settle();
+				const said = SAID[what];
+				if (said !== undefined) expect(shownCard().textContent, what).toContain(said);
 				await expectReadable(shownCard(), what);
 			}
 			// The folder to upload to, typed.
@@ -365,6 +376,8 @@ describe("the cards' texts read (#1378)", () => {
 			if (pending === null) throw new Error("no upload");
 			pending.target = { ...pending.target, place: "pane", paneId: "p1" };
 			await settle();
+			const said = SAID[what];
+			if (said !== undefined) expect(shownCard().textContent, what).toContain(said);
 			await expectReadable(shownCard(), what);
 		}
 	});
@@ -494,6 +507,11 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		expect(content.scrollTop, "its start").toBe(0);
 		await userEvent.keyboard("{ArrowDown}");
 		expect(content.scrollTop, "a line down").toBeGreaterThan(0);
+		await userEvent.keyboard(" ");
+		const down = content.scrollTop;
+		expect(down, "Space").toBeGreaterThan(40);
+		await userEvent.keyboard("{Shift>} {/Shift}");
+		expect(content.scrollTop, "Shift and Space").toBeLessThan(down);
 		// A control in it keeps its own keys.
 		const [first, second] = card.querySelectorAll<HTMLInputElement>('input[type="radio"]');
 		first?.click();
@@ -551,7 +569,17 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 			);
 		await settle();
 		expectSeen();
-		seen(shownCard().querySelector(".files-question__foot") as Element, "refusal");
+		const foot = shownCard().querySelector(".files-question__foot") as HTMLElement;
+		seen(foot, "refusal");
+		const said = foot.querySelector('[role="alert"]') as HTMLElement;
+		expect(said.textContent).toContain(
+			what === "a download" ? "The download could not start" : "no room for it",
+		);
+		const at = foot.getBoundingClientRect();
+		const top = document.elementFromPoint(at.left + 8, at.top + 6);
+		expect(said.contains(top), "its start, not covered").toBe(true);
+		foot.scrollTop = foot.scrollHeight;
+		expect(said.getBoundingClientRect().bottom, "its end").toBeLessThanOrEqual(at.bottom + 1);
 	});
 
 	it("in a panel whose transfers take all they can", async () => {
@@ -564,6 +592,7 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		const at = card.getBoundingClientRect();
 		const outer = panel.getBoundingClientRect();
 		expect(at.bottom, "above the transfers").toBeLessThanOrEqual(outer.bottom + 0.5);
+		expect(card.scrollHeight, "more than there is room for").toBeGreaterThan(card.clientHeight);
 		const buttons = card.querySelectorAll<HTMLElement>(".files-question__buttons button");
 		expect(buttons).toHaveLength(2);
 		for (const button of buttons) {

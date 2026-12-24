@@ -1218,7 +1218,7 @@ async function applyCascadeTheme(channelId: string): Promise<void> {
 				channel?: { theme?: string } | null;
 			};
 		};
-		if (request !== cascadeThemeRequest) return;
+		if (request !== cascadeThemeRequest || channelId !== channelsStore.selectedChannelId) return;
 		// Only apply scope override if there's an explicit host or channel theme
 		const hasChannelOverride = data.terminal.channel?.theme != null;
 		const hasHostOverride = data.terminal.host?.theme != null;
@@ -1254,10 +1254,15 @@ watch(
 	},
 );
 
-// A host's or a terminal's settings changed, here or in another window.
+// The settings of the selected terminal or of its host changed, here or in another window.
 const stopCascadeTheme = configStore.onProfileChange((event) => {
 	const channelId = channelsStore.selectedChannelId;
-	if (channelId !== null && event.scope !== 'global') void applyCascadeTheme(channelId);
+	if (channelId === null) return;
+	const concerned =
+		event.scope === 'host'
+			? event.hostId === channelsStore.channelHostMap.get(channelId)
+			: event.scope === 'channel' && event.channelId === channelId;
+	if (concerned) void applyCascadeTheme(channelId);
 });
 onUnmounted(stopCascadeTheme);
 

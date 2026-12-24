@@ -193,3 +193,31 @@ describe("Appearance › Theme editor", () => {
 		expect(ground()).toBe("#282a36");
 	});
 });
+
+describe("Appearance › Theme cards", () => {
+	it("keeps the preview of the card under the pointer while the search takes others away", async () => {
+		mount("global");
+		const theme = useThemeStore();
+		theme.availableThemes = Object.values(BUNDLED_THEMES);
+		theme.initialize();
+		await nextTick();
+		const ground = () => document.documentElement.style.getPropertyValue("--nt-bg");
+		const cards = () => [...root.querySelectorAll<HTMLElement>(".theme-card")];
+		cards()
+			.find((card) => card.title === "dracula")
+			?.dispatchEvent(new MouseEvent("mouseenter"));
+		await vi.waitFor(() => expect(ground()).toBe("#282a36"));
+
+		const search = root.querySelector<HTMLInputElement>(".theme-picker-input")!;
+		search.value = "dracula";
+		search.dispatchEvent(new Event("input"));
+		await vi.waitFor(() => expect(cards().map((card) => card.title)).toEqual(["dracula"]));
+		// A preview starts and ends in an animation frame.
+		await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		expect(ground()).toBe("#282a36");
+
+		search.value = "nord";
+		search.dispatchEvent(new Event("input"));
+		await vi.waitFor(() => expect(ground()).toBe("#1e1e2e"));
+	});
+});

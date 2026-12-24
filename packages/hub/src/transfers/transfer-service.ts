@@ -636,7 +636,8 @@ export class TransferService {
 
 	/**
 	 * TRANSFER_RETRY: send again what failed or was interrupted under a scope. What was
-	 * cancelled is left alone, unless the scope is that very item (#1447).
+	 * cancelled is left alone, unless the scope is that very item (#1447) or it is
+	 * a folder that what goes again is in (`requeueAll`).
 	 */
 	async retry(requester: TransferRequester, msg: TransferRetryMessage): Promise<void> {
 		const upload = this.controlled(requester, msg);
@@ -644,13 +645,14 @@ export class TransferService {
 		const scoped = this.scoped(upload, msg.scope);
 		if (scoped === null)
 			return this.refuseControl(requester, msg.transferId, "ITEM_NOT_FOUND", "No item has that id");
-		const again = scoped.filter(
-			(item) =>
-				item.state === "failed" ||
-				item.state === "interrupted" ||
-				(item.state === "cancelled" && item.id === msg.scope),
-		);
-		if (again.length === 0) return;
+		const again = () =>
+			scoped.filter(
+				(item) =>
+					item.state === "failed" ||
+					item.state === "interrupted" ||
+					(item.state === "cancelled" && item.id === msg.scope),
+			);
+		if (again().length === 0) return;
 		if (!this.deps.isConnected(upload.hostId, upload.hostType)) {
 			const reached = await this.deps.connect(upload.hostId, requester.clientId);
 			if (!reached.connected) {
@@ -662,7 +664,8 @@ export class TransferService {
 				);
 			}
 		}
-		this.requeueAll(upload, again);
+		// Read again: some of it may have been cancelled while the host was connected.
+		this.requeueAll(upload, again());
 		this.settle(upload);
 		this.schedulePump();
 	}
@@ -792,7 +795,7 @@ export class TransferService {
 				await this.atConnection(hostId, hostType);
 				for (const upload of group) {
 					if (this.uploads.get(upload.id) === upload) {
-						await this.takeUp(upload, requester, files.get(upload.id) ?? []);
+						await this.takeUp(upload, requester, true, files.get(upload.id) ?? []);
 					}
 				}
 			} finally {
@@ -2470,13 +2473,15 @@ export class TransferService {
 	 * first. One at least as long as what its host acknowledged is cut to
 	 * that and goes on from there; one missing or short, and the file starts
 	 * again under a new one. A whole one is only placed; a placed file is
-	 * never sent again. Then what failed, was cancelled or interrupted is
-	 * queued, as a retry would. The files `files` names are seen to first:
-	 * left out, or started again as they are now (`changedFile`).
+	 * never sent again. Then what failed or was interrupted is queued, and what
+	 * was cancelled too when a person `asked` for the resume: a link that comes
+	 * back sends nothing they stopped (#1447). The files `files` names are seen to
+	 * first: left out, or started again as they are now (`changedFile`).
 	 */
 	private async takeUp(
 		upload: Upload,
 		requester: TransferRequester,
+		asked: boolean,
 		files: readonly TransferResumeFile[] = [],
 	): Promise<void> {
 		upload.reason = null;
@@ -2519,7 +2524,9 @@ export class TransferService {
 				.map((id) => upload.items[id] as Item)
 				.filter(
 					(item) =>
-						item.state === "failed" || item.state === "cancelled" || item.state === "interrupted",
+						item.state === "failed" ||
+						item.state === "interrupted" ||
+						(asked && item.state === "cancelled"),
 				),
 		);
 		this.persist(upload);
@@ -2700,7 +2707,7 @@ export class TransferService {
 			if (upload.backend?.lost === true)
 				this.interruptAll(upload, "The connection to the host was lost");
 			if (!upload.linkDropped) continue;
-			void this.takeUp(upload, { clientId: upload.source, tokenId: upload.tokenId });
+			void this.takeUp(upload, { clientId: upload.source, tokenId: upload.tokenId }, false);
 		}
 	}
 

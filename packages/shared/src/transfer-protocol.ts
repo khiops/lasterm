@@ -179,8 +179,8 @@ export interface TransferResolveMessage {
 }
 
 /**
- * Send again the failed and interrupted files under `scope`, and a cancelled one only when
- * `scope` is that file; a placed file never.
+ * Send again what failed or was interrupted under `scope`, with the folders it is in, and what was
+ * cancelled only when `scope` is that very item; a placed file never.
  */
 export interface TransferRetryMessage {
 	type: "TRANSFER_RETRY";

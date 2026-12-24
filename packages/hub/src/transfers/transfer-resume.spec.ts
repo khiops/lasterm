@@ -719,6 +719,44 @@ describe("a dropped link", () => {
 		expect(readFileSync(h.local(h.at("dropped.bin")))).toEqual(data);
 	});
 
+	it("a retry that connects the host again leaves alone what was cancelled, before or meanwhile (#1447)", async () => {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind);
+		cleanups.push(() => s.service.shutdown());
+		s.world.maxConcurrent = 1;
+		const data = content("dropped", 300_000);
+		const small = content("small");
+		const { transferId } = await startUpload(s, h.dir, [
+			file("dropped.bin", data),
+			file("before.txt", small),
+			file("meanwhile.txt", small),
+		]);
+		const cancel = (scope: number) =>
+			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope });
+		await sendPart(s, transferId, "dropped.bin", data, 100_000);
+		cancel(1);
+		s.world.linkDown = true;
+		await expect(
+			s.service.receive(WRITER, transferId, 0, 100_000, data.subarray(100_000, 150_000)),
+		).rejects.toMatchObject({ code: "HOST_NOT_CONNECTED" });
+		await waitState(s, transferId, "meanwhile.txt", "interrupted");
+		s.world.connect = async () => {
+			cancel(2);
+			s.world.linkDown = false;
+			s.service.hostConnected(HOST);
+			return { connected: true };
+		};
+
+		await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+		await sendFile(s, transferId, "dropped.bin", data);
+		await waitState(s, transferId, "dropped.bin", "placed");
+		expect(s.world.connects).toEqual([HOST]);
+		expect(readFileSync(h.local(h.at("dropped.bin")))).toEqual(data);
+		expect(itemOf(s, transferId, "before.txt").state).toBe("cancelled");
+		expect(itemOf(s, transferId, "meanwhile.txt").state).toBe("cancelled");
+	});
+
 	it("leaves alone an upload a restart or a closed connection interrupted", async () => {
 		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
 		const h = await hostOf(kind);

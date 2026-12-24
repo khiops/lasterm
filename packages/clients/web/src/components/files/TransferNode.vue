@@ -119,14 +119,14 @@ const warn = computed(() => {
 	const states = props.node.counts.states;
 	return (states.failed ?? 0) + (states.conflict ?? 0) > 0 || props.node.item.state === "failed";
 });
-/** A folder that holds no file is fetched, retried and cancelled as itself in a download. */
+/** A folder that holds no file is cancelled as itself in a download. */
 const counted = computed<UploadCounts>(() =>
 	props.direction === "download" && isFolder.value && props.node.counts.files === 0
 		? { files: 1, bytes: 0, acked: 0, states: { [props.node.item.state]: 1 } }
 		: props.node.counts,
 );
-const retryCount = computed(() => retriable(counted.value));
-/** A file, or a download's folder without files, that was cancelled: only its own Retry takes it again. */
+const retryCount = computed(() => retriable(props.node.counts));
+/** A file, or a download's folder without files, that was cancelled: its own Retry takes it again. */
 const cancelledItself = computed(
 	() =>
 		props.node.item.state === "cancelled" &&

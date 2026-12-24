@@ -12,6 +12,7 @@ import {
 } from "../files/upload-backends.fixture.js";
 import {
 	CHANNEL,
+	HOST,
 	itemOf,
 	itemsOf,
 	READER,
@@ -437,12 +438,13 @@ describe("retry and cancel", () => {
 			await sendFile(s, transferId, "f/flaky.txt", data);
 			await waitState(s, transferId, "f/flaky.txt", "placed");
 			expect(cancelled()).toEqual([3, 4]);
-			// Each cancelled file's own retry.
+			// Each cancelled file's own retry, which leaves the other.
 			for (const [scope, path] of [
 				[3, "other.txt"],
 				[4, "f/stopped.txt"],
 			] as const) {
 				await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope });
+				expect(cancelled()).toEqual(scope === 3 ? [4] : []);
 				await sendFile(s, transferId, path, data);
 				await waitState(s, transferId, path, "placed");
 			}
@@ -450,7 +452,25 @@ describe("retry and cancel", () => {
 				([path, count]) => count > (opensBefore.get(path) ?? 0),
 			);
 			expect(openedAgain.some(([path]) => path.includes("ok.txt"))).toBe(false);
-			expect(itemsOf(s, transferId).every((item) => item.state === "placed")).toBe(true);
+			expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(Array(5).fill("placed"));
+		}));
+
+	it("a folder's retry stays in that folder", () =>
+		on(LOCAL_BACKEND, async (h, s) => {
+			s.world.maxConcurrent = 0;
+			const data = content("d");
+			const { transferId } = await startUpload(s, h.dir, [
+				dir("in"),
+				file("in/a.txt", data),
+				file("in/b.txt", data),
+				file("out.txt", data),
+			]);
+			await waitState(s, transferId, "in", "placed");
+			s.service.interruptOn(HOST);
+			const states = () => itemsOf(s, transferId).map((item) => item.state);
+			expect(states()).toEqual(["placed", "interrupted", "interrupted", "interrupted"]);
+			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: 0 });
+			expect(states()).toEqual(["placed", "queued", "queued", "interrupted"]);
 		}));
 
 	it("a window that leaves interrupts what it sends; the same drop again joins, skips what is placed and resumes", () =>

@@ -2063,9 +2063,10 @@ or `"upload"`, the whole upload.
   An existing folder is never replaced: it is merged into, and each file in it that exists is a
   conflict of its own. "Always do this" is the client's: it writes `transfer_on_conflict` for the
   host or everywhere with `planProfileWrite` (`@lasterm/shared`), as Settings does, then answers.
-- RETRY queues again the `failed` and `interrupted` files under the scope, and the folders they are
-  in that need it. A `cancelled` file is queued again only when the scope is that file: the retry of
-  a folder or of the whole upload leaves it alone. A placed file is never sent again. One with a
+- RETRY queues again the `failed` and `interrupted` files and folders under the scope, and the
+  folders they are in that need it. A `cancelled` one is queued again only when the scope is that
+  very item: the retry of a folder or of the whole upload leaves the cancelled files in it alone,
+  also when it has to connect the host first. A placed file is never sent again. One with a
   kept temporary resumes where the host's bytes end; a whole one is only placed. The host is
   connected first if it is not.
 - CANCEL stops what is queued, sending, in conflict or interrupted under the scope, and removes
@@ -2103,7 +2104,7 @@ or `WRITE_LOCK_DENIED`.
   (`acked`) has it cut to that (SFTP `setstat` size, `truncate -s` else `dd`, `SetLength`, the hub's
   `truncate`) and goes on from there; one whose temporary is missing or shorter starts again under a
   new one; a whole temporary is only placed. Then what failed, was cancelled or interrupted is
-  queued, as a retry would, and TRANSFER_PROGRESS gives each file's `acked`.
+  queued, the cancelled files too, and TRANSFER_PROGRESS gives each file's `acked`.
 - `files` says what the window found reading the files again (#837), each one not placed nor
   skipped, once its host is reached and before any byte moves: `skip` leaves it out, its
   temporary removed, `skipped` with a reason (`gone`: "no longer on the device that sent it",
@@ -2227,7 +2228,8 @@ an update, a quit) every upload that was moving is `interrupted`, each file that
 placed too, and STATE_SYNC lists them to every window. Nothing resumes by itself after a restart:
 background reconnects use only a cached passphrase, and that cache is empty after one; only a
 window's RESUME takes an upload up again. An upload whose window is still open and whose link
-merely dropped resumes by itself when the hub reconnects its host. A same drop again
+merely dropped resumes by itself when the hub reconnects its host, but for its cancelled files,
+which stay so (#1447). A same drop again
 (TRANSFER_START with the same tree) joins an interrupted upload after a restart as before one.
 
 Over SSH commands a file resumed after a restart is checked by size and reported `size_resumed`.

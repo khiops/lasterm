@@ -3179,7 +3179,7 @@ mod retry_and_cancel {
         assert_eq!(bench.hub.asked().len(), 4);
     }
 
-    /// "Retry 1 failed", on their folder, on everything or on the failed file.
+    /// "Retry 1 failed" on their folder or on everything, "Retry" on the failed file.
     #[test]
     fn a_wider_retry_leaves_the_cancelled_file_alone() {
         for items in [Some(vec![0]), None, Some(vec![1])] {
@@ -3209,6 +3209,42 @@ mod retry_and_cancel {
             bench.order(&id, Order::Retry { items: itself });
             bench.until_status(&id, Status::Ended);
             assert_eq!(bench.items(&id), ["saved", "saved", "saved"]);
+        }
+    }
+
+    /// Their folder was cancelled, then could not be created: the retry of one
+    /// file, of the folder or of what the page counts takes the folder again,
+    /// and leaves the other file.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn a_folder_that_goes_again_leaves_its_cancelled_file() {
+        for items in [Some(vec![0]), Some(vec![0, 1]), None] {
+            let bench = Bench::new();
+            for name in ["docs/x", "docs/y"] {
+                bench.host_file(name, b"it", "ms1");
+            }
+            bench.write("docs", b"my file");
+            let id = bench.start(&["docs/", "docs/x", "docs/y"]);
+            bench.until_status(&id, Status::Asking);
+            bench.cancel(&id);
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["cancelled", "cancelled", "cancelled"]);
+            let one = Some(vec![1]);
+            bench.order(&id, Order::Retry { items: one });
+            bench.until_status(&id, Status::Asking);
+            assert_eq!(bench.items(&id), ["asking", "waiting", "cancelled"]);
+            bench.disk.hook(|op, when| match op {
+                Op::CreateFolder(_) if when == When::Before => Act::Fail(denied()),
+                _ => Act::Go,
+            });
+            bench.answer(&id, &[0], Answer::KeepBoth);
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["failed", "failed", "cancelled"]);
+            bench.disk.hook(|_, _| Act::Go);
+            std::fs::remove_file(bench.dest.join("docs")).unwrap();
+            bench.order(&id, Order::Retry { items });
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["saved", "saved", "cancelled"]);
         }
     }
 

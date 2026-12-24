@@ -515,8 +515,13 @@ describe("what a failure that does not say may mean (#840)", () => {
 	it.skipIf(windowsMachine)(
 		"asks whether the host answers in the one session it may take",
 		async () => {
+			/** How many commands ran each time another was asked for. */
+			const beside = new Set<number>();
 			const h = await start(execKind("posix"), {
-				allowExec: (running) => running === 0,
+				allowExec: (running) => {
+					beside.add(running);
+					return running === 0;
+				},
 				// The folder that holds "cut" alone is cut short.
 				rewriteStdout: (stdout) =>
 					stdout.includes(Buffer.from("cut/").toString("base64"))
@@ -530,6 +535,7 @@ describe("what a failure that does not say may mean (#840)", () => {
 			}
 			writeFileSync(h.local("d3", "cut"), "x");
 			expect(kindsOf(await entriesOf(h))).toEqual(expected);
+			expect([...beside]).toEqual([0]);
 		},
 	);
 

@@ -13,20 +13,25 @@ import {
 import { appendFile } from "node:fs/promises";
 import { get } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { Readable } from "node:stream";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { etagOf, registerFileContentRoutes } from "../api/file-content.js";
 import { WINDOWS_REPLY_MARKER } from "../session/ssh-file-transport.js";
-import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { DownloadTickets } from "./download-tickets.js";
 import { FileAccessError } from "./host-files.js";
 import { HostFilesService } from "./host-files-service.js";
-import { joinHostPath, normaliseHostPath, type PathStyle } from "./host-paths.js";
 import { LocalFileBackend, localHostOs } from "./local-files.js";
 import { LocalReadBackend, type ReadBackend } from "./read-backend.js";
-import { type MockSshHost, startMockSshHost } from "./ssh-host.fixture.js";
+import {
+	CHANNEL,
+	execKind,
+	KINDS,
+	LOCAL,
+	type ReadHarness,
+	serverFor,
+	sftpKind,
+} from "./read-host.fixture.js";
 import { machineStyle, windowsMachine } from "./upload-backends.fixture.js";
 
 /**
@@ -34,253 +39,6 @@ import { machineStyle, windowsMachine } from "./upload-backends.fixture.js";
  * files, each through the content route a client calls: the hub's own file
  * system, SFTP on a mock host, and SSH commands on a mock host without SFTP.
  */
-
-const CHANNEL = "01K840CHAN0000000000000001";
-
-interface ReadHarness {
-	readonly server: FastifyInstance;
-	/** The host path of `name` in the harness's folder. */
-	at(...names: string[]): string;
-	/** Where `name` is on this machine. */
-	local(...names: string[]): string;
-	/** Bytes the source read so far. */
-	read(): number;
-	/** How many opened sources were closed so far. */
-	closed(): number;
-	/** List the harness's folder through the same host's files, as the panel does. */
-	list(): Promise<unknown>;
-	/** Download responses the route counts as holding the host now. */
-	holding(): number;
-	readonly host: MockSshHost | null;
-	/** Set what runs between the `lstat` and the open (local only). */
-	between(hook: ((path: string) => Promise<void>) | null): void;
-	/** Set what runs before the second look (local only). */
-	beforeRecheck(hook: ((path: string) => Promise<void>) | null): void;
-	close(): Promise<void>;
-}
-
-interface ReadBackendKind {
-	readonly name: string;
-	readonly runs: boolean;
-	readonly transport: "local" | "sftp" | "exec";
-	start(options?: {
-		fstat?: boolean | "fails";
-		prelude?: string;
-		rewriteStdout?: (stdout: Buffer) => Buffer;
-		sftpIdleMs?: number;
-		sftpBetween?: (path: string) => Promise<void>;
-		sftpBeforeRecheck?: (path: string) => Promise<void>;
-	}): Promise<ReadHarness>;
-}
-
-/** Download responses holding their host, as the session manager counts them. */
-let holding = 0;
-
-async function serverFor(files: HostFilesService): Promise<FastifyInstance> {
-	const server = Fastify({ logger: false, forceCloseConnections: true });
-	registerFileContentRoutes(server, {
-		files,
-		tickets: new DownloadTickets(),
-		responseOpen: () => {
-			holding++;
-			let released = false;
-			return () => {
-				if (!released) holding--;
-				released = true;
-			};
-		},
-	});
-	await server.ready();
-	return server;
-}
-
-function hostPath(path: string, style: PathStyle): string {
-	const normalised = normaliseHostPath(path, style);
-	if (!normalised.ok) throw new Error(normalised.reason);
-	return normalised.path;
-}
-
-const LOCAL: ReadBackendKind = {
-	name: "the hub's own file system",
-	runs: true,
-	transport: "local",
-	start: async () => {
-		const root = makeTempDir("lasterm-read-local-");
-		let count = 0;
-		let between: ((path: string) => Promise<void>) | null = null;
-		let beforeRecheck: ((path: string) => Promise<void>) | null = null;
-		let closes = 0;
-		const files = new HostFilesService({
-			channelHost: () => ({ hostId: "local", hostType: "local" }),
-			hostOs: () => null,
-			sshHost: () => null,
-			local: {
-				backend: new LocalFileBackend(),
-				os: localHostOs(),
-				read: new LocalReadBackend({
-					betweenLookAndOpen: async (path) => {
-						await between?.(path);
-					},
-					beforeRecheck: async (path) => {
-						await beforeRecheck?.(path);
-					},
-					onRead: (bytes) => {
-						count += bytes;
-					},
-					onClose: () => {
-						closes++;
-					},
-				}),
-			},
-		});
-		const server = await serverFor(files);
-		const dir = hostPath(root, machineStyle);
-		return {
-			server,
-			at: (...names) => names.reduce((path, name) => joinHostPath(path, name, machineStyle), dir),
-			local: (...names) => join(root, ...names),
-			read: () => count,
-			closed: () => closes,
-			list: () => files.list(CHANNEL, dir, false),
-			holding: () => holding,
-			host: null,
-			between: (hook) => {
-				between = hook;
-			},
-			beforeRecheck: (hook) => {
-				beforeRecheck = hook;
-			},
-			close: async () => {
-				await server.close();
-				await removeTempDir(root);
-			},
-		};
-	},
-};
-
-function sftpKind(style: PathStyle): ReadBackendKind {
-	return {
-		name: `SFTP, ${style === "windows" ? "Windows-shaped" : "POSIX"}`,
-		runs: true,
-		transport: "sftp",
-		start: async (options = {}) => {
-			const root = makeTempDir("lasterm-read-sftp-");
-			let count = 0;
-			let closes = 0;
-			const host = await startMockSshHost({
-				view: { style, root },
-				onRead: (bytes) => {
-					count += bytes;
-				},
-				onCloseFile: () => {
-					closes++;
-				},
-				...(options.fstat !== undefined ? { fstat: options.fstat } : {}),
-			});
-			const files = new HostFilesService({
-				channelHost: () => ({ hostId: "remote", hostType: "ssh" }),
-				hostOs: () => (style === "windows" ? "windows" : "linux"),
-				sshHost: () => ({ sshConnection: host.client, sftpSupport: { offered: true } }),
-				...(options.sftpIdleMs !== undefined ? { sftpIdleMs: options.sftpIdleMs } : {}),
-				...(options.sftpBetween !== undefined
-					? { sftpBetweenLookAndOpen: options.sftpBetween }
-					: {}),
-				...(options.sftpBeforeRecheck !== undefined
-					? { sftpBeforeRecheck: options.sftpBeforeRecheck }
-					: {}),
-			});
-			const server = await serverFor(files);
-			const base = style === "windows" ? join(root, "C", "dl") : join(root, "dl");
-			mkdirSync(base, { recursive: true });
-			const dir = style === "windows" ? "C:\\dl" : "/dl";
-			return {
-				server,
-				at: (...names) => names.reduce((path, name) => joinHostPath(path, name, style), dir),
-				local: (...names) => join(base, ...names),
-				read: () => count,
-				closed: () => closes,
-				list: () => files.list(CHANNEL, dir, false),
-				holding: () => holding,
-				host,
-				between: () => {
-					throw new Error("local only");
-				},
-				beforeRecheck: () => {
-					throw new Error("local only");
-				},
-				close: async () => {
-					await server.close();
-					await host.close();
-					await removeTempDir(root);
-				},
-			};
-		},
-	};
-}
-
-function execKind(style: PathStyle): ReadBackendKind {
-	return {
-		name: `SSH commands, ${style === "windows" ? "Windows" : "POSIX"}`,
-		runs: style === machineStyle,
-		transport: "exec",
-		start: async (options = {}) => {
-			const root = makeTempDir("lasterm-read-exec-");
-			let count = 0;
-			let closes = 0;
-			const host = await startMockSshHost({
-				sftp: false,
-				...(style === "windows" ? { shell: "cmd" as const } : {}),
-				...(options.prelude !== undefined ? { prelude: options.prelude } : {}),
-				...(options.rewriteStdout !== undefined ? { rewriteStdout: options.rewriteStdout } : {}),
-			});
-			const files = new HostFilesService({
-				channelHost: () => ({ hostId: "remote", hostType: "ssh" }),
-				hostOs: () => (style === "windows" ? "windows" : "linux"),
-				sshHost: () => ({
-					sshConnection: host.client,
-					sftpSupport: { offered: false, reason: "not offered" },
-				}),
-				onExecRead: (bytes) => {
-					count += bytes;
-				},
-				onExecClose: () => {
-					closes++;
-				},
-			});
-			const server = await serverFor(files);
-			const dir = hostPath(root, style);
-			return {
-				server,
-				at: (...names) => names.reduce((path, name) => joinHostPath(path, name, style), dir),
-				local: (...names) => join(root, ...names),
-				read: () => count,
-				closed: () => closes,
-				list: () => files.list(CHANNEL, dir, false),
-				holding: () => holding,
-				host,
-				between: () => {
-					throw new Error("local only");
-				},
-				beforeRecheck: () => {
-					throw new Error("local only");
-				},
-				close: async () => {
-					await server.close();
-					await host.close();
-					await removeTempDir(root);
-				},
-			};
-		},
-	};
-}
-
-const KINDS: readonly ReadBackendKind[] = [
-	LOCAL,
-	sftpKind("posix"),
-	sftpKind("windows"),
-	execKind("posix"),
-	execKind("windows"),
-];
 
 let harness: ReadHarness | null = null;
 
@@ -556,7 +314,7 @@ describe.each(KINDS.filter((kind) => kind.runs))(
 				const request = get(url, (response) => {
 					response.once("data", () => {
 						// The response holds its host while it runs.
-						holdingWhileRunning = holding;
+						holdingWhileRunning = harness?.holding() ?? -1;
 						request.destroy();
 						resolve();
 					});
@@ -650,6 +408,7 @@ describe("a download's read side, cases of one backend (#840)", () => {
 				files,
 				tickets: new DownloadTickets(),
 				responseOpen: () => () => {},
+				responseOpening: () => () => {},
 			});
 			await server.listen({ port: 0, host: "127.0.0.1" });
 			try {
@@ -860,6 +619,20 @@ describe("a download's read side, cases of one backend (#840)", () => {
 		});
 		const touched = await content(h, h.at("f.bin"));
 		expect(touched.json().error.code).toBe("FILE_CHANGED");
+	});
+
+	it("a file swapped after lstat is refused, by ids that round to the same number (#1344)", async () => {
+		harness = await LOCAL.start();
+		const h = harness;
+		writeFileSync(h.local("f.bin"), "0123456789");
+		h.ids((look) => (look === "path" ? 10977524102549848n : 10977524102549849n));
+		const swapped = await content(h, h.at("f.bin"));
+		expect(swapped.statusCode).toBe(409);
+		expect(swapped.json().error.code).toBe("FILE_CHANGED");
+		h.ids(() => 10977524102549849n);
+		const same = await content(h, h.at("f.bin"));
+		expect(same.statusCode).toBe(200);
+		expect(same.body).toBe("0123456789");
 	});
 
 	it("sftp whose fstat fails is not looked at by path", async () => {

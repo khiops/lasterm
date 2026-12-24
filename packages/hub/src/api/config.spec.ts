@@ -141,6 +141,8 @@ describe("UI_VALUE_VALIDATORS", () => {
 		["transfer", "maxConcurrent", "refuses", 4],
 		["transfer", "showHidden", "accepts", true],
 		["transfer", "showHidden", "refuses", 1],
+		["transfer", "keepUnfinishedDownloadsDays", "accepts", 0],
+		["transfer", "keepUnfinishedDownloadsDays", "refuses", 366],
 	];
 
 	it.each(cases)("%s.%s %s %j", (section, key, verdict, value) => {
@@ -151,6 +153,7 @@ describe("UI_VALUE_VALIDATORS", () => {
 
 	it("has a rule for every key of the section file transfer adds", () => {
 		expect(Object.keys(UI_VALUE_VALIDATORS.transfer ?? {}).sort()).toEqual([
+			"keepUnfinishedDownloadsDays",
 			"maxConcurrent",
 			"openOnDrag",
 			"panelSide",

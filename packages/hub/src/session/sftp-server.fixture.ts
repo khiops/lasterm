@@ -145,6 +145,19 @@ export interface SftpServerOptions {
 	onRead?: (bytes: number) => void;
 	/** Told each time a file handle is closed (#840). */
 	onCloseFile?: () => void;
+	/**
+	 * Called with each LSTAT and OPENDIR before it is served, and waited for: an
+	 * errno code it gives is what the request fails with (#840).
+	 */
+	before?: (
+		request: "LSTAT" | "OPENDIR",
+		path: string,
+	) => string | undefined | Promise<string | undefined>;
+	/**
+	 * What to answer of an entry's type (#840): as it is when undefined, left out
+	 * of its folder's `listing`, or left out `always`, LSTAT's answer included.
+	 */
+	withoutType?: (name: string) => "listing" | "always" | undefined;
 	/** The server's own key, a new one by default. */
 	hostKey?: string;
 	/** Let any key in too, for a hub that signs in with one. */
@@ -200,6 +213,11 @@ function attrsOf(stat: Stats) {
 		atime: Math.floor(stat.atimeMs / 1000),
 		mtime: Math.floor(stat.mtimeMs / 1000),
 	};
+}
+
+/** `attrs` without the mode, which says the type: a server may leave it out. */
+function typeless({ mode: _mode, ...rest }: Attributes): Attributes {
+	return rest as Attributes;
 }
 
 /**
@@ -389,6 +407,12 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 						const mapped = local(path);
 						return mapped === null ? Promise.reject(missing()) : Promise.resolve(mapped);
 					};
+					/** What `before` says of a request, as the rejection it stands for. */
+					const allowed = async (request: "LSTAT" | "OPENDIR", path: string): Promise<void> => {
+						const code = await options.before?.(request, path);
+						if (code !== undefined) throw Object.assign(new Error(code), { code });
+					};
+					const nameOf = (path: string) => path.split(/[\\/]/).at(-1) ?? "";
 					/** The drives' root of a Windows view. */
 					const isDrives = (path: string) => windowsView && /^[\\/]+$/.test(path);
 					const run = (id: number, action: () => Promise<unknown>) => {
@@ -408,10 +432,17 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 								sftp.attrs(id, { mode: 0o040755, size: 0, uid: 0, gid: 0, atime: 0, mtime: 0 });
 								return;
 							}
-							void resolve(path)
+							void (event === "LSTAT" ? allowed(event, path) : Promise.resolve())
+								.then(() => resolve(path))
 								.then((mapped) => (event === "STAT" ? fs.stat(mapped) : fs.lstat(mapped)))
 								.then(
-									(stat) => sftp.attrs(id, attrsOf(stat)),
+									(stat) =>
+										sftp.attrs(
+											id,
+											options.withoutType?.(nameOf(path)) === "always"
+												? typeless(attrsOf(stat))
+												: attrsOf(stat),
+										),
 									(error) => status(id, error),
 								);
 						});
@@ -451,11 +482,13 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 									names: names.filter((name) => /^[A-Z]$/.test(name)),
 									from: "",
 								}))
-							: resolve(path).then(async (mapped) => {
-									// Like opendir(3): a file is ENOTDIR, which OpenSSH says as "No such file".
-									const names = await fs.readdir(mapped);
-									return { names: [".", "..", ...names], from: mapped };
-								});
+							: allowed("OPENDIR", path)
+									.then(() => resolve(path))
+									.then(async (mapped) => {
+										// Like opendir(3): a file is ENOTDIR, which OpenSSH says as "No such file".
+										const names = await fs.readdir(mapped);
+										return { names: [".", "..", ...names], from: mapped };
+									});
 						void listed.then(
 							(dir) => {
 								const handle = String(nextHandle++);
@@ -486,7 +519,12 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 								}
 								const stat = await fs.lstat(join(dir.from, name)).catch(() => null);
 								if (stat === null) return null;
-								return { filename: name, longname: name, attrs: attrsOf(stat) };
+								const attrs = attrsOf(stat);
+								return {
+									filename: name,
+									longname: name,
+									attrs: options.withoutType?.(name) === undefined ? attrs : typeless(attrs),
+								};
 							}),
 						).then((names) =>
 							sftp.name(

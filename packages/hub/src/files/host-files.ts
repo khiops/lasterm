@@ -116,6 +116,8 @@ export type FileErrorCode =
 	| "LINK_NOT_FOLLOWED"
 	/** The file changed between two looks of one download (#840). */
 	| "FILE_CHANGED"
+	/** A folder holds more than one download can take (#840). */
+	| "TOO_MANY_ITEMS"
 	| "FILE_ACCESS_FAILED";
 
 /**
@@ -146,6 +148,10 @@ export const REASONS = {
 	LINK_NOT_FOLLOWED: "it is a link, and links are not followed",
 	FILE_CHANGED: "it changed while it was being read",
 } as const;
+
+export function linkNotFollowed(what: string): FileAccessError {
+	return new FileAccessError("LINK_NOT_FOLLOWED", `${what}: ${REASONS.LINK_NOT_FOLLOWED}`);
+}
 
 /**
  * An answer that settles a request whichever backend gave it: trying another

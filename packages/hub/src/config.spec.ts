@@ -1515,30 +1515,45 @@ describe("extractUiConfig — transfer section", () => {
 			openOnDrag: true,
 			maxConcurrent: 2,
 			showHidden: false,
+			keepUnfinishedDownloadsDays: 7,
 		});
 	});
 
 	it("parses each key", () => {
 		const config = extractUiConfig({
-			transfer: { panel_side: "left", open_on_drag: false, max_concurrent: 3, show_hidden: true },
+			transfer: {
+				panel_side: "left",
+				open_on_drag: false,
+				max_concurrent: 3,
+				show_hidden: true,
+				keep_unfinished_downloads_days: 30,
+			},
 		});
 		expect(config.transfer).toEqual({
 			panelSide: "left",
 			openOnDrag: false,
 			maxConcurrent: 3,
 			showHidden: true,
+			keepUnfinishedDownloadsDays: 30,
 		});
 	});
 
 	it("ignores a value PUT /api/config/ui would refuse, keeping the default", () => {
 		const config = extractUiConfig({
-			transfer: { panel_side: "top", open_on_drag: "yes", max_concurrent: 4, show_hidden: 1 },
+			transfer: {
+				panel_side: "top",
+				open_on_drag: "yes",
+				max_concurrent: 4,
+				show_hidden: 1,
+				keep_unfinished_downloads_days: 366,
+			},
 		});
 		expect(config.transfer).toEqual({
 			panelSide: "right",
 			openOnDrag: true,
 			maxConcurrent: 2,
 			showHidden: false,
+			keepUnfinishedDownloadsDays: 7,
 		});
 	});
 });

@@ -107,10 +107,16 @@ export interface RetirementHost {
 	/** Start the local agent beside the hub for that session. Never rejects. */
 	startLocalAgent(hostId: string, sessionId: string): Promise<void>;
 	/**
-	 * How many uploads to the host are running or queued (#833): a remote
-	 * daemon's connection carries their SFTP session, so it waits for them.
+	 * How many uploads to the host are running or queued (#833), and downloads
+	 * from it being sent (#840): a remote daemon's connection carries them, so
+	 * it waits for them.
 	 */
 	transfersOn?(hostId: string): number;
+	/**
+	 * Whether a download keeps the hub from letting go of the host by itself,
+	 * between two of its files included (#840).
+	 */
+	downloadHolds?(hostId: string): boolean;
 	/**
 	 * Dial a remote host again if its connection dropped while the host was
 	 * held for the stop: the close handling skips the reconnect then, and a
@@ -202,6 +208,13 @@ export class AgentRetirement {
 		if (underWay !== undefined) return underWay;
 		const agent = this.ctx.agents.get(hostId);
 		if (agent === undefined || !this.qualifies(hostId, agent)) return null;
+		// Asked here alone: a session the user closes does not wait for a download's next file.
+		if (
+			this.ctx.metaDal.getHost(hostId)?.type === "ssh" &&
+			this.host.downloadHolds?.(hostId) === true
+		) {
+			return null;
+		}
 		return this.begin(hostId, agent, false);
 	}
 

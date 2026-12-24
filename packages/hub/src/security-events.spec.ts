@@ -1107,6 +1107,22 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 					(await content(`ticket=${encodeURIComponent(ticketValue)}`, {})).statusCode,
 				];
 				expect(downloads).toEqual([200, 206, 404, 200]);
+				const [treeHost] = new MetaDAL(dbs.meta).listLocalHosts();
+				const tree = (at: string) =>
+					hub.inject({
+						method: "GET",
+						url: `/api/hosts/${treeHost?.id}/files/tree?path=${encodeURIComponent(at)}`,
+						headers: bearer,
+					});
+				const wholeFolder = await tree(folder);
+				expect(wholeFolder.json().entries).toContainEqual(
+					expect.objectContaining({ rel_path: fileName }),
+				);
+				expect([
+					wholeFolder.statusCode,
+					(await tree(filePath)).statusCode,
+					(await tree(path.join(folder, `${newName}-gone`))).statusCode,
+				]).toEqual([200, 409, 404]);
 				expect(`${serverLog.text()}\n${log.text()}`).not.toContain(ticketValue);
 
 				// The logs' own ticket (#1339): used, refused, then in a message somebody

@@ -691,7 +691,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		registerFileContentRoutes(server, {
 			files: hostFiles,
 			tickets: downloadTickets,
-			responseOpen: (hostId) => activeSessionManager.downloadOpened(hostId),
+			responseOpen: (hostId, download) => activeSessionManager.downloadOpened(hostId, download),
+			responseOpening: (hostId) => activeSessionManager.downloadOpening(hostId),
 		});
 		registerTransferRoutes(server, {
 			transfers,

@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createToken } from "../auth.js";
 import { type Answer, answering, FakeFilesAgent, sent } from "../files/agent-files.fixture.js";
+import { denyListing } from "../files/denied-folder.fixture.js";
 import { normaliseHostPath } from "../files/host-paths.js";
 import { createServer } from "../server.fixture.js";
 import type { AgentConnection } from "../session/agent-connection.js";
@@ -785,7 +786,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 					(response) => {
 						response.once("data", () => {
 							expect(opened).toHaveBeenCalledTimes(1);
-							expect(opened).toHaveBeenCalledWith(localHostId);
+							expect(opened).toHaveBeenCalledWith(localHostId, undefined);
 							request.destroy();
 							resolve();
 						});
@@ -797,6 +798,128 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			await vi.waitFor(() => expect(released).toEqual([localHostId]));
 		} finally {
 			opened.mockRestore();
+		}
+	});
+
+	it("names a download by its token and its X-Lasterm-Download, and holds its host while a file is opened", async () => {
+		await start();
+		writeFileSync(join(root, "files", "f.txt"), "f");
+		const calls: string[] = [];
+		const named: (string | undefined)[] = [];
+		vi.spyOn(SessionManager.prototype, "downloadOpening").mockImplementation((hostId) => {
+			calls.push(`opening ${hostId}`);
+			return () => calls.push("opening over");
+		});
+		vi.spyOn(SessionManager.prototype, "downloadOpened").mockImplementation((hostId, id) => {
+			calls.push(`open ${hostId}`);
+			named.push(id);
+			return () => calls.push("closed");
+		});
+		try {
+			const other = createToken(dbs.meta, { label: "phone", expiresAt: null }).token;
+			const longest = "aZ09_-".padEnd(64, "x");
+			for (const [token, id] of [
+				[PRIMARY_TOKEN, longest],
+				[PRIMARY_TOKEN, longest],
+				[PRIMARY_TOKEN, "second"],
+				[other, longest],
+			] as const) {
+				const response = await download(at("f.txt"), {
+					...bearer(token),
+					"x-lasterm-download": id,
+				});
+				expect(response.statusCode).toBe(200);
+			}
+			expect(calls.slice(0, 4)).toEqual([
+				`opening ${localHostId}`,
+				`open ${localHostId}`,
+				"opening over",
+				"closed",
+			]);
+			expect(named[0]).toEqual(expect.stringContaining(longest));
+			expect(named[1]).toBe(named[0]);
+			expect(new Set(named).size).toBe(3);
+			// One that is refused lets go of the host too.
+			calls.length = 0;
+			expect((await download(at("missing.txt"))).statusCode).toBe(404);
+			expect(calls).toEqual([`opening ${localHostId}`, "opening over"]);
+		} finally {
+			vi.restoreAllMocks();
+		}
+	});
+
+	it("download id refusals", async () => {
+		await start();
+		writeFileSync(join(root, "files", "f.txt"), "f");
+		for (const id of ["", "x".repeat(65), "a b"]) {
+			const response = await download(at("f.txt"), { ...bearer(), "x-lasterm-download": id });
+			expect(response.statusCode, JSON.stringify(id)).toBe(400);
+			expect(response.json().error.code, JSON.stringify(id)).toBe("VALIDATION_ERROR");
+		}
+	});
+
+	it("tree refusals", async () => {
+		await start();
+		const tree = (path: string, headers: Record<string, string> = bearer(), host = localHostId) =>
+			server.inject({
+				method: "GET",
+				url: `/api/hosts/${host}/files/tree?path=${encodeURIComponent(path)}`,
+				headers,
+			});
+		const refusal = async (response: ReturnType<typeof tree>) => {
+			const { statusCode, body } = await response;
+			return [statusCode, JSON.parse(body).error?.code];
+		};
+		writeFileSync(join(root, "files", "f.txt"), "f");
+		expect((await tree(dir)).json()).toMatchObject({
+			path: dir,
+			entries: [{ rel_path: "f.txt", kind: "file", size: 1 }],
+		});
+
+		expect((await tree(dir, {})).statusCode).toBe(401);
+		symlinkSync(
+			join(root, "files"),
+			join(root, "link"),
+			process.platform === "win32" ? "junction" : "dir",
+		);
+		const link = normaliseHostPath(join(root, "link"), style);
+		if (!link.ok) throw new Error(link.reason);
+		expect(await refusal(tree(link.path))).toEqual([409, "LINK_NOT_FOLLOWED"]);
+		expect(await refusal(tree(at("f.txt")))).toEqual([409, "NOT_A_DIRECTORY"]);
+		expect(await refusal(tree(at("missing")))).toEqual([404, "NOT_FOUND"]);
+		expect(await refusal(tree("relative"))).toEqual([400, "UNSUPPORTED_PATH"]);
+		expect(await refusal(tree(""))).toEqual([400, "VALIDATION_ERROR"]);
+		expect(await refusal(tree(`/${"a".repeat(MAX_PATH_LENGTH)}`))).toEqual([
+			400,
+			"VALIDATION_ERROR",
+		]);
+		if (style === "windows") {
+			expect(await refusal(tree("/"))).toEqual([400, "UNSUPPORTED_PATH"]);
+		}
+		expect(await refusal(tree(dir, bearer(), "01K840HOST0000000000000099"))).toEqual([
+			404,
+			"HOST_NOT_FOUND",
+		]);
+		const pi = new MetaDAL(dbs.meta).createHost({
+			type: "ssh",
+			label: "pi",
+			sshHost: "pi@pi.test",
+		});
+		expect(await refusal(tree("/home/pi", bearer(), pi.id))).toEqual([409, "HOST_NOT_CONNECTED"]);
+
+		// A folder its reader cannot list: that error, and an agent that could is not asked.
+		mkdirSync(join(root, "files", "closed"));
+		const allow = denyListing(join(root, "files", "closed"));
+		const agent = new FakeFilesAgent();
+		vi.spyOn(SessionManager.prototype, "connectedAgent").mockReturnValue(
+			agent as unknown as AgentConnection,
+		);
+		try {
+			expect(await refusal(tree(at("closed")))).toEqual([403, "PERMISSION_DENIED"]);
+			expect(agent.asked).toEqual([]);
+		} finally {
+			vi.restoreAllMocks();
+			allow();
 		}
 	});
 

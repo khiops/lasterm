@@ -14,6 +14,7 @@ import {
 	isHiddenName,
 	type LinkKind,
 	linkKindOfMode,
+	linkNotFollowed,
 	mapLimited,
 	REASONS,
 	rootEntry,
@@ -26,6 +27,13 @@ import {
 	parentOf,
 	WINDOWS_ROOT,
 } from "./host-paths.js";
+import {
+	REPLACEMENT_CHARACTER,
+	type TreeBackend,
+	type TreeItem,
+	treeItemOf,
+	unreadable,
+} from "./tree.js";
 
 /** How long a host's SFTP session stays open with nothing asked of it (#832). */
 export const SFTP_IDLE_MS = 60_000;
@@ -170,7 +178,7 @@ export function sftpPathOf(path: string, style: PathStyle): string {
  * "exists" or "not a folder", and Win32-OpenSSH answers most failures with the
  * generic one, so a failure is explained by a `stat` of the path.
  */
-export class SftpFileBackend implements FileBackend {
+export class SftpFileBackend implements FileBackend, TreeBackend {
 	constructor(
 		private readonly shared: SharedSftp,
 		private readonly style: PathStyle,
@@ -223,6 +231,36 @@ export class SftpFileBackend implements FileBackend {
 				),
 			);
 		}, "The folder could not be listed");
+	}
+
+	/** What a folder holds, for a download of it (#840): nothing asked of its links. */
+	treeFolder(dir: string): Promise<readonly TreeItem[] | "gone"> {
+		const what = "The folder could not be listed";
+		return this.run(async (session) => {
+			const folder = await this.lstatOrNull(session, dir);
+			if (folder === null) return "gone";
+			if (hasType(folder.mode)) {
+				if (folder.isSymbolicLink()) throw linkNotFollowed(what);
+				if (!folder.isDirectory()) {
+					throw new FileAccessError("NOT_A_DIRECTORY", `${what}: ${REASONS.NOT_A_DIRECTORY}`);
+				}
+			}
+			let found: FileEntryWithStats[];
+			try {
+				found = await sftpRequest<FileEntryWithStats[]>(session, (done) => {
+					session.channel.readdir(this.wire(dir), done);
+				});
+			} catch (error) {
+				if (isMissing(error) && (await this.lstatOrNull(session, dir)) === null) return "gone";
+				throw await this.explain(session, error, dir, what);
+			}
+			const items = await mapLimited(
+				found.filter(({ filename }) => filename !== "." && filename !== ".."),
+				LINK_CONCURRENCY,
+				(entry) => this.treeItem(session, dir, entry),
+			);
+			return items.filter((item) => item !== null);
+		}, what);
 	}
 
 	stat(path: string): Promise<FileEntry> {
@@ -371,6 +409,48 @@ export class SftpFileBackend implements FileBackend {
 		}
 	}
 
+	/**
+	 * An entry of `treeFolder`; null for one that is no longer there. One listed
+	 * without its type is asked for by itself, and is unreadable without one still.
+	 */
+	private async treeItem(
+		session: SftpSession,
+		dir: string,
+		{ filename, attrs }: FileEntryWithStats,
+	): Promise<TreeItem | null> {
+		let known: Stats | FileEntryWithStats["attrs"] = attrs;
+		if (!hasType(known.mode)) {
+			try {
+				known = await sftpRequest<Stats>(session, (done) => {
+					session.channel.lstat(this.wire(joinHostPath(dir, filename, this.style)), done);
+				});
+			} catch (error) {
+				if (statusOf(error) === undefined) throw error;
+				if (isMissing(error) && !filename.includes(REPLACEMENT_CHARACTER)) return null;
+				return unreadable(
+					filename,
+					statusOf(error) === PERMISSION_DENIED ? "PERMISSION_DENIED" : "FILE_ACCESS_FAILED",
+				);
+			}
+			if (!hasType(known.mode)) return unreadable(filename, "FILE_ACCESS_FAILED");
+		}
+		return treeItemOf(entryFromMode(filename, known.mode, known.size, known.mtime));
+	}
+
+	/** Whether the server still answers over this session: any reply, a refusal included. */
+	async answers(): Promise<boolean> {
+		try {
+			await this.shared.use((session) =>
+				sftpRequest<string>(session, (done) => {
+					session.channel.realpath(".", done);
+				}),
+			);
+			return true;
+		} catch (error) {
+			return statusOf(error) !== undefined;
+		}
+	}
+
 	private async entry(
 		session: SftpSession,
 		path: string,
@@ -392,6 +472,11 @@ export class SftpFileBackend implements FileBackend {
 		]);
 		return { ...entry, ...(target !== undefined ? { linkTarget: target } : {}), linkKind };
 	}
+}
+
+/** Whether a mode says what an entry is: a server may leave it out, or give the permissions alone. */
+function hasType(mode: number | undefined): boolean {
+	return mode !== undefined && (mode & 0o170000) !== 0;
 }
 
 /** What Win32-OpenSSH lists at its root: a drive per entry, named `C:` (#832). */

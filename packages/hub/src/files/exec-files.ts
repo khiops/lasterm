@@ -25,6 +25,7 @@ import {
 	rootEntry,
 } from "./host-files.js";
 import { baseNameOf, normaliseHostPath, type PathStyle, parentOf } from "./host-paths.js";
+import { type TreeBackend, type TreeItem, treeItemOf, unreadable } from "./tree.js";
 
 /**
  * A host's files over SSH commands, for a server that offers no SFTP (#722,
@@ -50,15 +51,16 @@ const SCRIPT_CODES: ReadonlySet<string> = new Set<FileErrorCode>([
 	"NOT_A_DIRECTORY",
 	"ALREADY_EXISTS",
 	"PERMISSION_DENIED",
+	"LINK_NOT_FOLLOWED",
 ]);
 
 function decodeBase64(text: string): Buffer {
 	return Buffer.from(text.replace(/\s+/g, ""), "base64");
 }
 
-/** Bytes a host printed for a name, as text: UTF-8, as SFTP reads names too. */
+/** Bytes a host printed for a name, as text: UTF-8, as SFTP reads names too, a leading U+FEFF kept. */
 function decodeName(bytes: Buffer): string {
-	return new TextDecoder("utf-8").decode(bytes);
+	return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 }
 
 // ─── POSIX ────────────────────────────────────────────────────────────────────
@@ -77,16 +79,17 @@ export function posixScript(body: string): string {
 }
 
 /**
- * Prints, for the names a glob gave (none when it matched nothing): `S` then
- * `stat -c '%f %s %Y'` per name (raw mode in hexadecimal, size, mtime), `- - -`
- * for one gone meanwhile; `N` then every name, each followed by `/` (the one
- * byte no name holds), as Base64; `L` then, per link, its index, the followed
- * mode (`-` when it leads nowhere) and its target as Base64; then `E`.
- * `stat -c` is GNU coreutils' and BusyBox's alike. One `stat` for the whole
- * group, unless one name fails it.
+ * Prints, for the names a glob gave (none when it matched nothing, and is itself
+ * the one name): `S` then `stat -c '%f %s %Y'` per name (raw mode in
+ * hexadecimal, size, mtime), `- - -` for one that could not be read, gone or
+ * not; `N` then every name, each followed by `/` (the one byte no name holds),
+ * as Base64; `L` then, per link, its index, the followed mode (`-` when it
+ * leads nowhere) and its target as Base64; then `E`. `stat -c` is GNU
+ * coreutils' and BusyBox's alike. One `stat` for the whole group, unless one
+ * name fails it.
  */
 const POSIX_GROUP = `g() {
-	[ "$#" -gt 1 ] || [ -e "$1" ] || [ -L "$1" ] || return 0
+	case $1 in '*'|'.[!.]*'|'..?*') [ "$#" -gt 1 ] || [ -e "$1" ] || [ -L "$1" ] || return 0;; esac
 	echo S
 	if s=$(stat -c '%f %s %Y' -- "$@" 2>/dev/null); then printf '%s\\n' "$s"
 	else for f do stat -c '%f %s %Y' -- "$f" 2>/dev/null || echo '- - -'; done
@@ -107,11 +110,15 @@ const POSIX_GROUP = `g() {
 }
 `;
 
-/** The script that lists `dir`, its hidden entries too when `hidden` (see `POSIX_GROUP`). */
-export function posixListScript(dir: string, hidden: boolean): string {
+/**
+ * The script that lists `dir`, its hidden entries too when `hidden` (see
+ * `POSIX_GROUP`); with `tree`, for a download of it, a `dir` that is a link is refused.
+ */
+export function posixListScript(dir: string, hidden: boolean, tree = false): string {
 	return posixScript(
 		[
 			`d=${quotePosix(dir)}`,
+			...(tree ? [`[ ! -L "$d" ] || r LINK_NOT_FOLLOWED`] : []),
 			`[ -e "$d" ] || [ -L "$d" ] || r NOT_FOUND`,
 			`[ -d "$d" ] || r NOT_A_DIRECTORY`,
 			`cd -- "$d" 2>/dev/null && [ -r . ] || r PERMISSION_DENIED`,
@@ -232,9 +239,14 @@ interface PosixStat {
 
 /**
  * The entries of the groups `POSIX_GROUP` printed, named by `names` when given
- * (a stat names its one entry itself). An entry gone meanwhile is left out.
+ * (a stat names its one entry itself). An entry that could not be read is left
+ * out, and its name given to `unread`.
  */
-export function parsePosixGroups(lines: readonly string[], name?: string): FileEntry[] {
+export function parsePosixGroups(
+	lines: readonly string[],
+	name?: string,
+	unread?: (name: string) => void,
+): FileEntry[] {
 	const entries: FileEntry[] = [];
 	let at = 0;
 	const next = (): string => lines[at++] ?? "";
@@ -285,8 +297,12 @@ export function parsePosixGroups(lines: readonly string[], name?: string): FileE
 			});
 		}
 		stats.forEach((stat, index) => {
-			if (stat === null) return;
-			const entry = entryFromMode(name ?? names[index] ?? "", stat.mode, stat.size, stat.mtime);
+			const named = name ?? names[index] ?? "";
+			if (stat === null) {
+				unread?.(named);
+				return;
+			}
+			const entry = entryFromMode(named, stat.mode, stat.size, stat.mtime);
 			const link = entry.kind === "symlink" ? links.get(index + 1) : undefined;
 			entries.push(link ? { ...entry, ...link } : entry);
 		});
@@ -353,6 +369,25 @@ export function windowsListScript(dir: string): string {
 		"$o=[Text.StringBuilder]::new()",
 		"if($p -eq '/'){foreach($v in [IO.DriveInfo]::GetDrives()){[void]$o.Append('d - - '+(B64 $v.Name.TrimEnd('\\'))+[char]10)};Ans ('OK'+[char]10+$o)}",
 		WINDOWS_FOLDER_CHECK,
+		windowsDenied("$i=[IO.DirectoryInfo]::new($p).GetFileSystemInfos()"),
+		"foreach($e in $i){[void]$o.Append((Ent $e))}",
+		"Ans ('OK'+[char]10+$o)",
+	);
+}
+
+/**
+ * The script that lists `dir` for a download of it (see `WINDOWS_ENTRY`). Its
+ * attributes come first: they tell a folder that is gone from one that may not
+ * be looked at, which `Directory.Exists` does not.
+ */
+export function windowsTreeScript(dir: string): string {
+	return windowsScript(
+		dir,
+		WINDOWS_ENTRY,
+		"try{$a=[int][IO.File]::GetAttributes($p)}catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{Ans 'NOT_FOUND'}catch [UnauthorizedAccessException]{Ans 'PERMISSION_DENIED'}",
+		"if(($a -band 16) -eq 0){Ans 'NOT_A_DIRECTORY'}",
+		"if(($a -band 1024) -ne 0){Ans 'LINK_NOT_FOLLOWED'}",
+		"$o=[Text.StringBuilder]::new()",
 		windowsDenied("$i=[IO.DirectoryInfo]::new($p).GetFileSystemInfos()"),
 		"foreach($e in $i){[void]$o.Append((Ent $e))}",
 		"Ans ('OK'+[char]10+$o)",
@@ -479,7 +514,7 @@ export type WindowsRunner = (
  * A host's files over SSH commands, on the hub's own connection: POSIX or
  * Windows, as the host's style says.
  */
-export class ExecFileBackend implements FileBackend {
+export class ExecFileBackend implements FileBackend, TreeBackend {
 	constructor(
 		private readonly client: SshClient,
 		private readonly style: PathStyle,
@@ -512,6 +547,44 @@ export class ExecFileBackend implements FileBackend {
 			return parseWindowsEntries(await this.windows(windowsListScript(dir), what));
 		}
 		return this.parsed(what, await this.posix(posixListScript(dir, hidden), what));
+	}
+
+	/**
+	 * What a folder holds, for a download of it (#840). A POSIX shell cannot tell
+	 * an entry that went from one it may not look at: neither is said to be gone.
+	 */
+	async treeFolder(dir: string): Promise<readonly TreeItem[] | "gone"> {
+		const what = "The folder could not be listed";
+		if (this.style === "windows") {
+			try {
+				return parseWindowsEntries(await this.windows(windowsTreeScript(dir), what)).map(
+					treeItemOf,
+				);
+			} catch (error) {
+				if (error instanceof FileAccessError && error.code === "NOT_FOUND") return "gone";
+				throw error;
+			}
+		}
+		const unread: TreeItem[] = [];
+		const read = this.parsed(
+			what,
+			await this.posix(posixListScript(dir, true, true), what),
+			undefined,
+			(name) => unread.push(unreadable(name, "FILE_ACCESS_FAILED")),
+		);
+		return [...read.map(treeItemOf), ...unread];
+	}
+
+	/** Whether the host still runs a command. */
+	async answers(): Promise<boolean> {
+		const what = "The host did not answer";
+		try {
+			if (this.style === "windows") await this.windows(windowsScript(null, "Ans 'OK'"), what);
+			else await this.posix(posixScript("r OK"), what);
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	async stat(path: string): Promise<FileEntry> {
@@ -578,9 +651,14 @@ export class ExecFileBackend implements FileBackend {
 		return parseEnvLines(asked, lines);
 	}
 
-	private parsed(what: string, lines: readonly string[], name?: string): FileEntry[] {
+	private parsed(
+		what: string,
+		lines: readonly string[],
+		name?: string,
+		unread?: (name: string) => void,
+	): FileEntry[] {
 		try {
-			return parsePosixGroups(lines, name);
+			return parsePosixGroups(lines, name, unread);
 		} catch (error) {
 			throw new FileAccessError("FILE_ACCESS_FAILED", `${what}: ${describeError(error)}`, {
 				cause: error,

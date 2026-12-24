@@ -937,6 +937,112 @@ describe("a remote daemon older than the hub (#805)", () => {
 		expect(stopsTo(old)).toEqual([{ type: "STOP", force: false }]);
 	});
 
+	describe("a download holds the host between two files (#840)", () => {
+		const STOPPED = [{ type: "STOP", force: false }];
+		let old: FakeDaemon;
+		let uploads = 0;
+
+		/** Time goes by, and what it sets off is done. */
+		async function wait(ms: number): Promise<void> {
+			await vi.advanceTimersByTimeAsync(ms);
+			await settle(20);
+		}
+
+		async function lastTerminalEnds(): Promise<void> {
+			old.agents[0]?.exit("ch-remote");
+			await settle(20);
+		}
+
+		beforeEach(async () => {
+			uploads = 0;
+			sm.setTransfers({ activeOn: (id) => (id === hostId ? uploads : 0), interruptOn: () => {} });
+			old = daemons.make(OLD);
+			await connectHolding(old);
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		});
+
+		it("through the gap and the opening of the next, then goes 20 s after the last", async () => {
+			const first = sm.downloadOpened(hostId, "token folder");
+			await lastTerminalEnds();
+			expect(stopsTo(old)).toEqual([]);
+			first();
+			await wait(19_000);
+			const endOpening = sm.downloadOpening(hostId);
+			await wait(5_000);
+			expect(stopsTo(old)).toEqual([]);
+			const second = sm.downloadOpened(hostId, "token folder");
+			endOpening();
+			await wait(60_000);
+			expect(stopsTo(old)).toEqual([]);
+			second();
+			await wait(19_999);
+			expect(stopsTo(old)).toEqual([]);
+			expect(sm.agents.get(hostId)).toBe(old.agents[0]);
+			await wait(1);
+			expect(stopsTo(old)).toEqual(STOPPED);
+			expect(sm.agents.has(hostId)).toBe(false);
+		});
+
+		it("when the last terminal ends in the gap", async () => {
+			sm.downloadOpened(hostId)();
+			await wait(10_000);
+			await lastTerminalEnds();
+			expect(stopsTo(old)).toEqual([]);
+			await wait(10_000);
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+
+		it("while another download of it goes on", async () => {
+			const other = sm.downloadOpened(hostId, "token other");
+			await lastTerminalEnds();
+			sm.downloadOpened(hostId, "token folder")();
+			await wait(60_000);
+			expect(stopsTo(old)).toEqual([]);
+			other();
+			await wait(20_000);
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+
+		it("until an upload that outlasts the gap ends", async () => {
+			uploads = 1;
+			sm.downloadOpened(hostId)();
+			await lastTerminalEnds();
+			await wait(60_000);
+			expect(stopsTo(old)).toEqual([]);
+			uploads = 0;
+			sm.transfersEnded(hostId);
+			await wait(0);
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+
+		it("an upload that ends in the gap does not free it", async () => {
+			uploads = 1;
+			sm.downloadOpened(hostId)();
+			await lastTerminalEnds();
+			uploads = 0;
+			sm.transfersEnded(hostId);
+			await wait(19_999);
+			expect(stopsTo(old)).toEqual([]);
+			await wait(1);
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+
+		it("a file that could not be opened frees it at once", async () => {
+			const endOpening = sm.downloadOpening(hostId);
+			await lastTerminalEnds();
+			expect(stopsTo(old)).toEqual([]);
+			endOpening();
+			await wait(0);
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+
+		it("the download of another host does not", async () => {
+			sm.downloadOpened("01K840OTHER000000000000001");
+			await lastTerminalEnds();
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+	});
+
 	it("never stops an agent on stdio, which every connection replaces", async () => {
 		remote.stdioVersion = OLD;
 		addWindow();

@@ -8486,6 +8486,45 @@ describe("downloads from a host hold its connection (#840)", { timeout: 20_000 }
 		release();
 		expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
 	});
+
+	it("downloads hold their host: the responses of one count once, by its token and id", async () => {
+		const h = await hubWith({ daemon: true });
+		await connected(h);
+		const folder = [
+			h.sm.downloadOpened(h.host.id, "token-a folder"),
+			h.sm.downloadOpened(h.host.id, "token-a folder"),
+		];
+		const other = h.sm.downloadOpened(h.host.id, "token-b folder");
+		expect(h.sm.disconnectHost(h.host.id)).toEqual({
+			kind: "transfers-would-stop",
+			transfers: 2,
+			downloads: 2,
+		});
+		expect(transfersText(0, 2)).toBe("2 downloads");
+		folder[0]?.();
+		other();
+		// Its other response is still open.
+		expect(h.sm.disconnectHost(h.host.id)).toMatchObject({ downloads: 1 });
+		const alone = [h.sm.downloadOpened(h.host.id), h.sm.downloadOpened(h.host.id)];
+		expect(h.sm.disconnectHost(h.host.id)).toMatchObject({ downloads: 3 });
+		for (const release of [...alone, ...folder]) release();
+		expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
+	});
+
+	it("downloads hold their host: once closed, or only being opened, one is in no question", async () => {
+		const h = await hubWith({ daemon: true });
+		await connected(h);
+		const release = h.sm.downloadOpened(h.host.id, "token-a folder");
+		expect(h.sm.deleteHost(h.host.id)).toMatchObject({
+			kind: "refused",
+			code: "TRANSFERS_RUNNING",
+			transfers: 1,
+		});
+		const endOpening = h.sm.downloadOpening(h.host.id);
+		release();
+		expect(h.sm.deleteHost(h.host.id)).toEqual({ kind: "deleted" });
+		endOpening();
+	});
 });
 
 describe("uploads to a host hold its connection (#833)", { timeout: 20_000 }, () => {

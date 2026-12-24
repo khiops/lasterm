@@ -256,9 +256,9 @@ describe("the size of the messages the hub reads", () => {
 		endless.write(frame(35_514, CONTINUATION));
 		endless.write(header(0, PING));
 		await vi.waitFor(() => expect(endless.pongs).toBe(1));
-		// The pong leaves before the bytes are counted: once the hub has answered
-		// another client since, a connection it had dropped would have ended.
-		await other.ping();
+		// The pong leaves before the bytes are counted, so a connection dropped here
+		// could still look open; the hub records the refusal as it drops it.
+		expect(failures()).toEqual([]);
 		expect(endless.dropped).toBe(false);
 
 		endless.write(Buffer.from([CONTINUATION]));

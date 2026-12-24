@@ -702,7 +702,7 @@ All incoming messages (from agent or UI) must be validated:
 | `cwd` | Non-empty string, no null bytes |
 | `env` | Object with string keys/values, max 100 entries |
 | Agent frame size | Max 10 MB total |
-| UI message size, fragments put together | Max 4 KiB before AUTH succeeds, 100 MiB after; a connection still unauthenticated past 64 KiB in all is dropped (PROTOCOL.md § 4.1) |
+| UI message size, fragments put together | Max 4 KiB before AUTH succeeds, 100 MiB after; a connection still unauthenticated after a read that brings it over 64 KiB is dropped (PROTOCOL.md § 4.1) |
 
 ### 5.2 REST API
 

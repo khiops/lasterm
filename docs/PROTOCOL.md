@@ -1049,9 +1049,9 @@ The hub bounds the size of the messages it takes from a UI, fragments put togeth
 | Before AUTH succeeds, everything the connection sent, complete or not | 64 KiB | The connection is dropped |
 | Any message | 100 MiB | The socket is closed with `1009`, as soon as the message states that size |
 
-None sends `AUTH_FAIL`, since the token was not read. The 64 KiB are checked after the hub has
-handled what each read brought: an AUTH that ends in the read that crosses them is accepted, and a
-socket already being closed for another reason may have been sent its close code. The largest message a client sends
+None of these limits sends `AUTH_FAIL`, which is a verdict on the token. After each read, the hub
+first handles the messages it completes, as usual, then checks the 64 KiB if the connection is still
+unauthenticated; a socket already being closed may have been sent its close code before. The largest message a client sends
 is a TRANSFER_START (§ 4.19), which names every item of an upload. On a hub without authentication,
 which only tests run, the last limit alone applies.
 

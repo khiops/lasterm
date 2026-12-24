@@ -118,7 +118,6 @@ const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root: computed(() => frame.value?.card ?? null),
 	close: () => emit("close"),
-	raiseOnOpen: true,
 });
 
 const restartError = ref<string | LocalizedMessage | null>(null);

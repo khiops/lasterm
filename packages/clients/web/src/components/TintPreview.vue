@@ -1,13 +1,13 @@
 <template>
-	<!-- A drawing of what the fields beside it already say. -->
-	<div class="tint-preview surface-card" :style="borderStyle" aria-hidden="true">
+	<div class="tint-preview surface-card" :style="borderStyle">
 		<EnvironmentBanner
 			v-if="bannerText"
 			:text="bannerText"
 			:bg-color="visualProfile.banner.bgColor"
 			:text-color="visualProfile.banner.textColor"
 		/>
-		<div class="tint-preview__terminal">
+		<!-- A drawing: only the banner says something the fields do not. -->
+		<div class="tint-preview__terminal" aria-hidden="true">
 			<div>$ ls</div>
 			<div>app&nbsp; logs&nbsp; README.md</div>
 			<div>$</div>

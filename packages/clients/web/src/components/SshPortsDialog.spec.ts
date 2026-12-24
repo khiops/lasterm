@@ -207,8 +207,21 @@ it("manages and copies the selected host's rules", async () => {
 	expect(document.querySelector(".ports-form")).toBeNull();
 	expect(writes[5]).toMatchObject({ method: "DELETE", path: "/api/hosts/chosen/ssh-ports/rule" });
 
+	// The keyboard on Cancel goes on to the next port, not back to the top.
+	await click("Add port");
+	document.querySelector<HTMLElement>(".dialog-frame__buttons .app-button")?.focus();
+	await click("Cancel");
+	expect(document.activeElement?.textContent?.trim()).toBe("Add port");
+
+	await click("Add port");
+	change(inputField("Remote port"), "8000");
+	await nextTick();
+	await click("Save port");
+	await vi.waitFor(() => expect(document.querySelector(".ports-rule")).not.toBeNull());
+
 	portClaimed = true;
 	await click("Add port");
+	change(inputField("Remote address"), "db.example");
 	change(inputField("Remote port"), "9000");
 	await nextTick();
 	let answer = () => {};
@@ -218,8 +231,14 @@ it("manages and copies the selected host's rules", async () => {
 	await click("Save port");
 	// One request at a time: what would send another waits for the hub.
 	const save = document.querySelector<HTMLButtonElement>('.ports-dialog [type="submit"]');
-	expect(save?.disabled).toBe(true);
-	answer();
+	try {
+		expect(save?.disabled).toBe(true);
+		const ofTheRule = document.querySelectorAll(".ports-rule input, .ports-rule button");
+		expect(ofTheRule).toHaveLength(5);
+		expect([...ofTheRule].filter((control) => !control.matches(":disabled"))).toEqual([]);
+	} finally {
+		answer();
+	}
 	const warning = () =>
 		document.querySelector(".dialog-frame__buttons .ports-warning")?.textContent?.trim();
 	await vi.waitFor(() => expect(warning()).toBe("Local port 9000 is already claimed."));
@@ -228,10 +247,12 @@ it("manages and copies the selected host's rules", async () => {
 	expect(warning()).toBe(
 		"Ce port local est déjà réservé par une redirection SSH. Détails : Local port 9000 is already claimed.",
 	);
-	expect(writes).toHaveLength(7);
+	expect(writes).toHaveLength(8);
 
 	// What was typed is still there, to correct and send again.
-	expect(document.querySelectorAll<HTMLInputElement>(".ports-fields input")[1]?.value).toBe("9000");
+	expect(
+		[...document.querySelectorAll<HTMLInputElement>(".ports-fields input")].map((f) => f.value),
+	).toEqual(["db.example", "9000", "9000"]);
 	portClaimed = false;
 	change(
 		document.querySelectorAll<HTMLInputElement>(".ports-fields input")[2] as HTMLInputElement,
@@ -241,6 +262,11 @@ it("manages and copies the selected host's rules", async () => {
 	expect(save?.disabled).toBe(false);
 	save?.click();
 	await vi.waitFor(() => expect(document.querySelector(".ports-fields")).toBeNull());
-	expect(writes[7]?.body).toMatchObject({ remote_port: 9000, local_port: 9001 });
+	expect(writes).toHaveLength(9);
+	expect(writes[8]?.body).toMatchObject({
+		remote_host: "db.example",
+		remote_port: 9000,
+		local_port: 9001,
+	});
 	expect(warning()).toBeUndefined();
 });

@@ -1420,6 +1420,50 @@ const elementShownAt = (el: Element | null) => {
 	return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
 };
 
+it("keeps the keyboard in a host's SSH ports, and gives it back to the host", async () => {
+	await oneTerminal({
+		hosts: [
+			{ id: HOST_A, label: "alpha", type: "local" },
+			{ id: HOST_B, label: "beta", type: "ssh" },
+		],
+		answers: {
+			[`GET /api/hosts/${HOST_B}/ssh-ports`]: () =>
+				json([
+					{
+						id: "rule",
+						enabled: true,
+						local_port: 5522,
+						remote_host: "localhost",
+						remote_port: 22,
+						status: "listening",
+					},
+				]),
+		},
+	});
+	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${HOST_B}"]`);
+	badge?.focus();
+	await userEvent.click(badge as Element, { button: "right" });
+	await settle();
+	await userEvent.click(button("SSH Ports…") as Element);
+	const card = () => document.querySelector(".ports-dialog");
+	await vi.waitFor(() => expect(card()?.querySelector(".ports-rule")).not.toBeNull());
+	const add = document.activeElement;
+	expect(add?.textContent?.trim()).toBe("Add port");
+	// All the way round, through every control of the rule, and back.
+	const reached = new Set<Element | null>();
+	do {
+		await userEvent.tab();
+		expect(card()?.contains(document.activeElement)).toBe(true);
+		reached.add(document.activeElement);
+	} while (document.activeElement !== add && reached.size < 20);
+	expect(document.activeElement).toBe(add);
+	expect(card()?.querySelectorAll("input:enabled, button:enabled")).toHaveLength(reached.size);
+	await userEvent.keyboard("{Escape}");
+	await settle();
+	expect(card()).toBeNull();
+	expect(document.activeElement).toBe(badge);
+});
+
 describe("the dialog of the pairing code", () => {
 	const card = () => document.querySelector<HTMLElement>(".pairing-gen-card");
 	const holdsKeyboard = () => card()?.contains(document.activeElement) === true;

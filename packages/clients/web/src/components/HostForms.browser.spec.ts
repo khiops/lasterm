@@ -393,6 +393,26 @@ describe.each(Object.entries(EVERY_THEME))("in %s, for a moment", (_name, theme)
 		expectReadable(one(".ports-dialog"), "being saved");
 	});
 
+	it("reads how many hosts were imported", async () => {
+		await open(BatchImportModal, {}, "show", "en-US");
+		await vi.waitFor(() => one(".entry-row"));
+		await press(".entry-row input");
+		vi.mocked(fetch).mockResolvedValue(Response.json([HOST], { status: 201 }));
+		useThemeStore().setGlobalTheme(theme);
+		await press(".batch-import-modal .btn-primary");
+		await vi.waitFor(() => one(".success-banner"));
+		await settle();
+		expectReadable(one(".success-banner"), "imported");
+	});
+
+	it("reads what goes in a banner still empty", async () => {
+		await FORMS["a host's appearance"]?.open("en-US");
+		useThemeStore().setGlobalTheme(theme);
+		await type("#banner-text", "");
+		expect(one("#banner-text").matches(":placeholder-shown")).toBe(true);
+		expectReadable(one(".host-modal"), "with no banner text");
+	});
+
 	it("reads the hosts being imported", async () => {
 		await open(BatchImportModal, {}, "show", "en-US");
 		await vi.waitFor(() => one(".entry-row"));
@@ -403,6 +423,22 @@ describe.each(Object.entries(EVERY_THEME))("in %s, for a moment", (_name, theme)
 		expect(one(".entry-row input").matches(":disabled")).toBe(true);
 		expectReadable(one(".batch-import-modal"), "being imported");
 	});
+});
+
+it("puts one ground alone under a chosen host of the import", async () => {
+	await FORMS["the import from the SSH config, refused"]?.open("en-US");
+	await press(".entry-row:nth-child(5) input");
+	const [chosen, , , , other] = document.querySelectorAll(".entry-row");
+	if (chosen === undefined || other === undefined) throw new Error("no hosts to import");
+	const grounds: number[][] = [];
+	for (const row of [chosen, other]) {
+		await userEvent.hover(row);
+		await settle();
+		grounds.push(drawnGround(row).map(Math.round));
+	}
+	const boxes = [chosen, other].map((row) => row.querySelector("input")?.checked);
+	expect(boxes).toEqual([true, false]);
+	expect(grounds[0]).toEqual(grounds[1]);
 });
 
 /** Pressed, or in two states at once, a row has the strongest ground of its surface, alone. */
@@ -462,6 +498,39 @@ it("leaves room for the keys under a deep folder's path in a narrow window", asy
 	inView(one(".ssh-picker-add-btn"), "the upload");
 });
 
+it("shows the whole name of a folder of keys in a narrow window", async () => {
+	const name = "k".repeat(100);
+	const usual = vi.mocked(fetch).getMockImplementation();
+	vi.mocked(fetch).mockImplementation(async (url, init) =>
+		String(url).endsWith("/api/ssh-keys")
+			? Response.json({ path: "", entries: [{ name, type: "directory", items: 1 }] })
+			: (usual?.(url, init) ?? Response.error()),
+	);
+	await page.viewport(360, 640);
+	await open(SshKeyPicker, { modelValue: "" }, "show", "en-US");
+	await vi.waitFor(() => one(".key-card"));
+	await press(".key-card");
+	const segment = [...document.querySelectorAll(".breadcrumb-seg")].at(-1) as Element;
+	expect(segment.textContent?.trim()).toBe(name);
+	const words = document.createRange();
+	words.selectNodeContents(segment);
+	const [drawn, path] = [words, one(".ssh-picker-breadcrumb")].map((at) =>
+		at.getBoundingClientRect(),
+	) as [DOMRect, DOMRect];
+	expect(drawn.left).toBeGreaterThanOrEqual(path.left);
+	expect(drawn.right).toBeLessThanOrEqual(path.right);
+});
+
+it.each(["a terminal's command", "the import from the SSH config, refused"])(
+	"leaves the notice that the hub has stopped, at 10001, above %s",
+	async (called) => {
+		const form = FORMS[called] as Form;
+		await form.open("en-US");
+		const backdrop = one(form.card).parentElement as Element;
+		expect(getComputedStyle(backdrop).zIndex).toBe("10000");
+	},
+);
+
 it("keeps the fields in reach under a banner of many lines", async () => {
 	await page.viewport(360, 640);
 	await FORMS["a host's appearance"]?.open("en-US");
@@ -486,6 +555,11 @@ it("chooses no key on a double click of its bin in a narrow window", async () =>
 	}
 	expect(document.querySelectorAll(".key-card-confirm").length).toBeGreaterThan(0);
 	expect(chosen).not.toHaveBeenCalled();
+	const sent = vi.mocked(fetch).mock.calls.map(([, init]) => init?.method ?? "GET");
+	expect(sent).not.toContain("DELETE");
+	// One press on the name still chooses the key, while the card asks.
+	await userEvent.click(one(".key-card--key:has(.key-card-confirm) .key-card-name"));
+	expect(chosen).toHaveBeenCalledOnce();
 });
 
 /** All of `el` is inside the window, and nothing covers its middle or cuts its text. */
@@ -508,10 +582,18 @@ describe.each([
 ])("in a window of %i by %i", (width, height) => {
 	describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))("in %s", (locale) => {
 		it.each(Object.entries(FORMS))("keeps in view %s", async (called, form) => {
-			await page.viewport(width, height);
+			await page.viewport(1000, 800);
 			await form.open(locale);
 			const card = one(form.card);
 			const content = one(`${form.card} .dialog-frame__content`);
+			const shown = () =>
+				[...content.querySelectorAll("input, select, button, p, code")].filter(
+					(el) => el.getClientRects().length > 0,
+				);
+			const wide = shown();
+			await page.viewport(width, height);
+			await settle();
+			expect(shown(), "nothing is left out").toEqual(wide);
 			const always = () => {
 				inView(card, "the dialog");
 				inView(one(`${form.card} h2`), "the title");
@@ -533,9 +615,7 @@ describe.each([
 			expect(getComputedStyle(content).overflowY).toBe("auto");
 			content.scrollTop = content.scrollHeight;
 			await settle();
-			const last = [...content.querySelectorAll("input, select, button, p, code")]
-				.filter((el) => el.getClientRects().length > 0)
-				.at(-1);
+			const last = shown().at(-1);
 			if (last === undefined) throw new Error("nothing in the form");
 			const [end, view] = [last.getBoundingClientRect(), content.getBoundingClientRect()];
 			expect(end.bottom).toBeLessThanOrEqual(view.bottom + 1);

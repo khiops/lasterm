@@ -142,7 +142,6 @@ const { onKeydown } = useModalFocus({
 	open: () => props.show,
 	root: computed(() => frame.value?.card ?? null),
 	close,
-	raiseOnOpen: true,
 });
 
 type MessageParameters = Readonly<Record<string, string | number>>;

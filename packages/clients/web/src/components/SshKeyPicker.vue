@@ -292,6 +292,11 @@ async function onFileInputChange(event: Event): Promise<void> {
 
 .breadcrumb-seg {
 	max-width: 100%;
+	height: auto;
+	min-height: 24px;
+	overflow-wrap: anywhere;
+	white-space: normal;
+	text-align: start;
 	font-family: ui-monospace, "SFMono-Regular", monospace;
 	font-size: 12px;
 }

@@ -547,6 +547,8 @@ describe("border colour: Use host color (#663)", () => {
 		};
 		await nextTick();
 		expect(banner()?.textContent?.trim()).toBe("Prod – Web-01");
+		// What the text gives is said nowhere else: a screen reader has it too.
+		expect(banner()?.closest("[aria-hidden]")).toBeNull();
 		expect(banner()?.style.backgroundColor).toBe("#112233");
 		expect(banner()?.style.color).toBe("#ddeeff");
 		expect(preview()?.style.borderRight).toBe(`3px solid ${HOST_COLOR}`);
@@ -565,12 +567,22 @@ describe("border colour: Use host color (#663)", () => {
 		expect(preview()?.style.borderRight).toBe("");
 		expect(tint()?.style.backgroundColor).toBe("rgba(255, 0, 0, 0.05)");
 
-		const slider = root?.querySelector<HTMLInputElement>("#tint-opacity");
-		if (!slider) throw new Error("no opacity");
-		slider.value = "12";
-		slider.dispatchEvent(new Event("input"));
-		await nextTick();
-		expect(tint()?.style.backgroundColor).toBe("rgba(255, 0, 0, 0.12)");
+		// Then by the fields themselves.
+		for (const [id, value] of [
+			["tint-opacity", "12"],
+			["tint-color", "#00ff00"],
+			["banner-background", "#010203"],
+			["banner-text-color", "#fdfeff"],
+		]) {
+			const field = root?.querySelector<HTMLInputElement>(`#${id}`);
+			if (!field || value === undefined) throw new Error(`no ${id}`);
+			field.value = value;
+			field.dispatchEvent(new Event("input"));
+			await nextTick();
+		}
+		expect(tint()?.style.backgroundColor).toBe("rgba(0, 255, 0, 0.12)");
+		expect(banner()?.style.backgroundColor).toBe("#010203");
+		expect(banner()?.style.color).toBe("#fdfeff");
 	});
 
 	it("offers no colour while the border is off", () => {

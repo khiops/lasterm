@@ -1566,11 +1566,14 @@ const row = (): string[][] =>
 		/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1] ?? "",
 	]);
 
-it("HostModal ends with Cancel, then its one main button", () => {
-	mountModal(SSH);
+it.each([
+	["Save", SSH],
+	["Add Host", null],
+])("HostModal ends with Cancel, then its one main button, %s", (label, host) => {
+	mountModal(host);
 	expect(row()).toEqual([
 		["Cancel", "ordinary"],
-		["Save", "main"],
+		[label, "main"],
 	]);
 	expect(document.body.querySelectorAll(".host-modal .app-button--main")).toHaveLength(1);
 });

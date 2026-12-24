@@ -34,20 +34,16 @@ const mocks = vi.hoisted(() => ({
 			(hostId: string, path: string, signal: AbortSignal) => Promise<FilesAnswer<FolderTree>>
 		>(),
 	start: vi.fn<DownloadsEngine["start"]>(),
+	chooseFile: vi.fn<DownloadsEngine["chooseFile"]>(),
 	createHostFolder:
 		vi.fn<(channelId: string, path: string) => Promise<FilesAnswer<{ path: string }>>>(),
 	hubFetch: vi.fn<(input: string | URL, init?: RequestInit) => Promise<Response>>(),
-	invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
-	listen:
-		vi.fn<(event: string, handler: (event: { payload: unknown }) => void) => Promise<() => void>>(),
 	tauri: false,
 }));
 
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 vi.mock("../../utils/tauri-runtime.js", () => ({ isTauriRuntime: () => mocks.tauri }));
 vi.mock("../../utils/hub-url.js", () => ({ hubBaseUrl: () => "https://127.0.0.1:4100" }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
 vi.mock("../../utils/host-files.js", () => ({
 	listHostFiles: mocks.listHostFiles,
@@ -56,9 +52,16 @@ vi.mock("../../utils/host-files.js", () => ({
 	HUB_UNREACHABLE: "HUB_UNREACHABLE",
 }));
 
-vi.mock("../../utils/desktop-downloads.js", async () => {
+vi.mock("../../utils/desktop-downloads.js", async (original) => {
 	const { ShellDownloads } = await import("../../utils/desktop-downloads.fixture.js");
-	return { downloadsEngine: () => Object.assign(new ShellDownloads(), { start: mocks.start }) };
+	return {
+		...(await original<object>()),
+		downloadsEngine: () =>
+			Object.assign(new ShellDownloads(), {
+				start: mocks.start,
+				chooseFile: mocks.chooseFile,
+			}),
+	};
 });
 
 const A = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
@@ -193,6 +196,7 @@ beforeEach(() => {
 	mocks.createHostFolder.mockReset();
 	mocks.readHostTree.mockReset();
 	mocks.start.mockReset().mockResolvedValue();
+	mocks.chooseFile.mockReset().mockResolvedValue(null);
 	sent = [];
 	useWriteLockStore().setWsClient({
 		send: (msg: ProtocolMessage) => sent.push(msg),
@@ -909,8 +913,6 @@ describe("Download… (#840)", () => {
 		vi.restoreAllMocks();
 		mocks.tauri = false;
 		mocks.hubFetch.mockReset();
-		mocks.invoke.mockReset();
-		mocks.listen.mockReset();
 	});
 
 	it("download a file as a reader", async () => {
@@ -945,77 +947,58 @@ describe("Download… (#840)", () => {
 		click.mockRestore();
 	});
 
-	it("download a file as a reader: on the desktop, through the save dialog and the shell", async () => {
+	it("download a file as a reader: on the desktop, through the save dialog and the engine", async () => {
 		mocks.tauri = true;
+		mocks.chooseFile.mockResolvedValueOnce({
+			folder: { id: "D2", path: "D:\\Backup" },
+			name: "mine.txt",
+		});
 		showEntries([file("a:b.txt")]);
-		mocks.listen.mockResolvedValue(() => {});
-		mocks.invoke.mockImplementation(async (command: string) =>
-			command === "pick_download_target"
-				? { outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "a_b.txt" }
-				: null,
-		);
 		const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
 		mountBrowser({ writer: false });
 		await settle();
 		rowEl("a:b.txt").click();
 		await nextTick();
 		downloadButton().click();
-		await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
-		expect(mocks.invoke.mock.calls[0]).toEqual(["pick_download_target", { name: "a_b.txt" }]);
-		const [command, args] = mocks.invoke.mock.calls[1] ?? [];
-		expect(command).toBe("download_hub_file_to");
-		expect((args as { request: Record<string, unknown> }).request).toMatchObject({
-			root_id: "R",
-			rel_path: "a_b.txt",
-			host_id: "H",
-			path: "/srv/drop/a:b.txt",
-			port: 4100,
+		await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledTimes(1));
+		expect(mocks.chooseFile.mock.calls).toEqual([["a_b.txt"]]);
+		// The dialog asked its own question: no count, and no answer given for it.
+		expect(mocks.start.mock.calls[0]?.[0]).toEqual({
+			folderId: "D2",
+			countId: null,
+			hostId: "H",
+			hostLabel: "raspberrypi",
+			channelId: A,
+			label: "mine.txt",
+			items: [{ source: "/srv/drop/a:b.txt", path: "mine.txt", kind: "file", size: 10 }],
+			existing: null,
 		});
 		expect(mocks.hubFetch).not.toHaveBeenCalled();
+		// Followed in its row, not in a toast.
+		expect(useToastStore().messages).toEqual([]);
 		platform.mockRestore();
 	});
 
-	it("download a file as a reader: each download has its own id, after a reload too", async () => {
-		mocks.tauri = true;
-		showEntries([file("report.txt")]);
-		mocks.listen.mockResolvedValue(() => {});
-		mocks.invoke.mockImplementation(async (command: string) =>
-			command === "pick_download_target"
-				? { outcome: "chosen", root_id: "R", display: "C:Downloads", name: "report.txt" }
-				: null,
-		);
-		const now = vi.spyOn(Date, "now").mockReturnValue(1_732_190_000_000);
-		const ids = () =>
-			mocks.invoke.mock.calls
-				.filter(([command]) => command === "download_hub_file_to")
-				.map(([, args]) => (args as { request: { download_id: string } }).request.download_id);
-		try {
+	it.each([
+		["the dialog", "chooseFile", "The save dialog could not be shown: no desktop"],
+		["the start", "start", "The download could not be started: no desktop"],
+	] as const)(
+		"download a file as a reader: on the desktop, %s that fails is said",
+		async (_, step, said) => {
+			mocks.tauri = true;
+			mocks.chooseFile.mockResolvedValueOnce({ folder: { id: "D2", path: "D:" }, name: "x" });
+			mocks[step].mockReset();
+			mocks[step].mockRejectedValueOnce("DIALOG_CLOSED: no desktop");
+			showEntries([file("report.txt")]);
 			mountBrowser({ writer: false });
 			await settle();
 			rowEl("report.txt").click();
 			await nextTick();
-			// Two downloads at the same instant.
 			downloadButton().click();
-			await vi.waitFor(() => expect(ids()).toHaveLength(1));
-			downloadButton().click();
-			await vi.waitFor(() => expect(ids()).toHaveLength(2));
-			// The page reloaded a moment later: its module, and its count, start again.
-			now.mockReturnValue(1_732_190_000_001);
-			vi.resetModules();
-			const reloaded = await import("../../utils/host-download.js");
-			await reloaded.downloadHostFile({
-				channelId: A,
-				hostId: "H",
-				path: "/srv/drop/report.txt",
-				name: "report.txt",
-				windows: false,
-			});
-			expect(ids()).toHaveLength(3);
-			expect(new Set(ids()).size).toBe(3);
-		} finally {
-			now.mockRestore();
-		}
-	});
+			await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+			expect(document.querySelector('[role="alert"]')?.textContent?.trim()).toBe(said);
+		},
+	);
 
 	it("download a file as a reader: a refusal without a sentence of its own says the hub's words", async () => {
 		showEntries([file("report.txt")]);
@@ -1044,150 +1027,6 @@ describe("Download… (#840)", () => {
 			"Impossible de télécharger report.txt : The hub said no",
 		);
 		expect(mocks.hubFetch).toHaveBeenCalledTimes(1);
-	});
-
-	it("keeps the active download and its action when the display language changes", async () => {
-		mocks.tauri = true;
-		showEntries([file("report.txt")]);
-		const handlers = new Map<string, (event: { payload: unknown }) => void>();
-		mocks.listen.mockImplementation(
-			async (name: string, handler: (event: { payload: unknown }) => void) => {
-				handlers.set(name, handler);
-				return () => {};
-			},
-		);
-		mocks.invoke.mockImplementation(async (command: string) => {
-			if (command === "pick_download_target")
-				return { outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "report.txt" };
-			if (command === "get_display_language")
-				return {
-					document: 1,
-					revision: 0,
-					preference: "en-US",
-					locale: "en-US",
-					formatLocale: "en-US",
-				};
-			if (command === "save_display_language")
-				return {
-					status: "saved",
-					state: {
-						document: 1,
-						revision: 1,
-						preference: "fr",
-						locale: "fr",
-						formatLocale: "fr-FR",
-					},
-				};
-			return null;
-		});
-		const language = useDisplayLanguageStore();
-		await language.initialize();
-		mountBrowser({ writer: false });
-		await settle();
-		rowEl("report.txt").click();
-		await nextTick();
-		downloadButton().click();
-		await vi.waitFor(() =>
-			expect(mocks.invoke.mock.calls.some(([command]) => command === "download_hub_file_to")).toBe(
-				true,
-			),
-		);
-		const request = mocks.invoke.mock.calls.find(
-			([command]) => command === "download_hub_file_to",
-		)?.[1] as {
-			request: { download_id: string };
-		};
-		const id = request.request.download_id;
-		const toasts = useToastStore();
-		const ended = handlers.get("download-ended");
-		handlers.get("download-progress")?.({
-			payload: { download_id: id, item_id: "1", written: 1536, total: null },
-		});
-		expect(toasts.messages.map((m) => m.text)).toEqual(["Downloading report.txt · 1.5 KB"]);
-		ended?.({
-			payload: { download_id: id, item_id: "2", outcome: "done", final_name: "other.txt" },
-		});
-		await settle();
-		expect(toasts.messages.some((m) => m.text.startsWith("Downloading report.txt"))).toBe(true);
-		expect(toasts.messages.some((m) => m.text.startsWith("Saved"))).toBe(false);
-		const progress = toasts.messages.find((m) => m.text.startsWith("Downloading report.txt"));
-		expect(progress?.action?.label).toBe("Cancel");
-		await language.choose("fr");
-		expect(toasts.messages.find((m) => m.id === progress?.id)?.action?.label).toBe("Annuler");
-		expect(toasts.messages.find((m) => m.id === progress?.id)?.text).toBe(
-			"Téléchargement de report.txt · 1,5 Ko",
-		);
-		ended?.({
-			payload: { download_id: id, item_id: "1", outcome: "done", final_name: "report.txt" },
-		});
-		await settle();
-		const saved = toasts.messages.find((m) => m.action?.label === "Afficher dans le dossier");
-		expect(saved?.text).toBe("report.txt a été enregistré");
-		expect(toasts.messages.some((m) => m.id === progress?.id)).toBe(false);
-		expect(saved).toBeDefined();
-		toasts.act(saved!.id);
-		expect(mocks.invoke).toHaveBeenCalledWith("reveal_downloaded", {
-			rootId: "R",
-			relPath: "report.txt",
-		});
-	});
-
-	it("download a file as a reader: on the desktop, events that cannot be heard start nothing", async () => {
-		mocks.tauri = true;
-		showEntries([file("report.txt")]);
-		mocks.listen.mockRejectedValue(new Error("event API gone"));
-		mocks.invoke.mockImplementation(async (command: string) =>
-			command === "pick_download_target"
-				? { outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "report.txt" }
-				: null,
-		);
-		mountBrowser({ writer: false });
-		await settle();
-		rowEl("report.txt").click();
-		await nextTick();
-		downloadButton().click();
-		await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
-		expect(document.querySelector('[role="alert"]')?.textContent).toContain("event API gone");
-		const toasts = useToastStore();
-		expect(toasts.messages.some((m) => m.text.startsWith("Downloading"))).toBe(false);
-		const commands = mocks.invoke.mock.calls.map(([command]) => command);
-		expect(commands).not.toContain("download_hub_file_to");
-	});
-
-	it("download a file as a reader: a Cancel during the setup starts nothing", async () => {
-		mocks.tauri = true;
-		showEntries([file("report.txt")]);
-		let release: () => void = () => {};
-		const held = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		mocks.listen.mockImplementationOnce(async () => {
-			await held;
-			return () => {};
-		});
-		mocks.listen.mockResolvedValue(() => {});
-		mocks.invoke.mockImplementation(async (command: string) =>
-			command === "pick_download_target"
-				? { outcome: "chosen", root_id: "R", display: "C:\\Downloads", name: "report.txt" }
-				: null,
-		);
-		mountBrowser({ writer: false });
-		await settle();
-		rowEl("report.txt").click();
-		await nextTick();
-		downloadButton().click();
-		await vi.waitFor(() => expect(mocks.listen).toHaveBeenCalledTimes(1));
-		const toasts = useToastStore();
-		const toast = toasts.messages.find((m) => m.text.startsWith("Downloading report.txt"));
-		expect(toast?.action?.label).toBe("Cancel");
-		toasts.act(toast?.id ?? -1);
-		release();
-		await vi.waitFor(() =>
-			expect(toasts.messages.some((m) => m.text.startsWith("Downloading"))).toBe(false),
-		);
-		await settle();
-		const commands = mocks.invoke.mock.calls.map(([command]) => command);
-		expect(commands).not.toContain("download_hub_file_to");
 	});
 
 	const reason = () =>
@@ -1243,8 +1082,6 @@ describe("Download… (#840)", () => {
 
 	it("downloads a selection: a file and a link go through the card, one file does not", async () => {
 		mocks.tauri = true;
-		mocks.invoke.mockResolvedValue({ outcome: "cancelled" });
-		mocks.listen.mockResolvedValue(() => {});
 		showEntries([file("notes.md"), link("latest")]);
 		mountBrowser({ writer: false });
 		await settle();
@@ -1252,16 +1089,17 @@ describe("Download… (#840)", () => {
 		await nextTick();
 		expect(downloadButton().textContent?.trim()).toBe("Download…");
 		downloadButton().click();
-		await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(mocks.chooseFile).toHaveBeenCalledTimes(1));
 		await settle();
 		expect(card()).toBeNull();
-		expect(mocks.invoke.mock.calls.map(([command]) => command)).toEqual(["pick_download_target"]);
+		// Left without a name: nothing starts.
+		expect(mocks.start).not.toHaveBeenCalled();
 		key(rowEl("notes.md"), "a", { ctrlKey: true });
 		await nextTick();
 		downloadButton().click();
 		await settle();
 		expect(card()).not.toBeNull();
-		expect(mocks.invoke).toHaveBeenCalledTimes(1);
+		expect(mocks.chooseFile).toHaveBeenCalledTimes(1);
 	});
 
 	it.each([

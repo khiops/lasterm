@@ -1278,8 +1278,10 @@ async function download(): Promise<void> {
 		const started = await downloadHostFile({
 			channelId: props.channelId,
 			hostId: props.hostId,
+			hostLabel: props.hostLabel,
 			path: joinPath(shown.path, entry.name, style.value),
 			name: entry.name,
+			size: entry.size,
 			windows: onWindows(),
 		});
 		if (started.kind === "failed") downloadFailure.value = started;

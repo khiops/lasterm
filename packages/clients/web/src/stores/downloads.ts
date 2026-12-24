@@ -18,6 +18,7 @@ import {
 	downloadsEngine,
 	type ListedDownload,
 	type ListedItem,
+	shellRefusal,
 } from "../utils/desktop-downloads.js";
 import { countDownload, type DownloadRow, isDownloadOver } from "../utils/downloads-view.js";
 import { hostConnectionFailure } from "../utils/host-connection.js";
@@ -236,9 +237,9 @@ export const useDownloadsStore = defineStore("downloads", () => {
 			await engine?.order(id, what);
 			return true;
 		} catch (error) {
-			const [, code, detail] = /^([A-Z_]+): (.*)$/s.exec(detailOf(error)) ?? [];
+			const { code, text } = shellRefusal(error);
 			if (code !== "INVALID_ORDER" && code !== "UNKNOWN_DOWNLOAD")
-				toasts.show("error", detail ?? detailOf(error), 10_000);
+				toasts.show("error", text, 10_000);
 			return false;
 		}
 	}
@@ -292,7 +293,7 @@ export const useDownloadsStore = defineStore("downloads", () => {
 		try {
 			await engine?.reveal(id);
 		} catch (error) {
-			toasts.show("error", detailOf(error).replace(/^[A-Z_]+: /, ""), 10_000);
+			toasts.show("error", shellRefusal(error).text, 10_000);
 		}
 	}
 

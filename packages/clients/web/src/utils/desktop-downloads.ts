@@ -149,6 +149,16 @@ export interface DownloadsEngine {
 	setSettings(maxConcurrent: number, keepDays: number): Promise<void>;
 }
 
+/** A refusal of the shell, `CODE: its words`; no code for anything else that failed. */
+export function shellRefusal(error: unknown): {
+	readonly code: string | null;
+	readonly text: string;
+} {
+	const said = error instanceof Error ? error.message : String(error);
+	const [, code, text] = /^([A-Z_]+): (.*)$/s.exec(said) ?? [];
+	return { code: code ?? null, text: text ?? said };
+}
+
 /** The shell's words, `under_way`, as this page's, `underWay`; the values stay. */
 function fromShell<T>(value: unknown): T {
 	if (Array.isArray(value)) return value.map((one) => fromShell(one)) as T;

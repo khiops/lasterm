@@ -227,7 +227,7 @@ describe("Appearance › Follow the system", () => {
 	const PAIR = { darkTheme: "nord", lightTheme: "solarized-light" };
 
 	/** The settings with the switch as given, the system in one mode, and the switch then clicked. */
-	async function clickedSwitch(enabled: boolean, dark: boolean) {
+	async function clickedSwitch(enabled: boolean, dark: boolean, pair = PAIR) {
 		vi.spyOn(window, "matchMedia").mockReturnValue({
 			matches: dark,
 			addEventListener: () => {},
@@ -242,7 +242,7 @@ describe("Appearance › Follow the system", () => {
 		theme.appearance = {
 			...theme.appearance,
 			theme: "catppuccin-mocha",
-			autoSwitch: { enabled, ...PAIR },
+			autoSwitch: { enabled, ...pair },
 		};
 		await nextTick();
 		vi.mocked(hubFetch).mockClear();
@@ -272,6 +272,14 @@ describe("Appearance › Follow the system", () => {
 			expect(theme.currentTheme?.name).toBe(picked);
 		},
 	);
+
+	it("keeps the theme shown when the one to follow no longer exists, and is switched off", async () => {
+		const pair = { ...PAIR, lightTheme: "deleted" };
+		const { sent } = await clickedSwitch(true, false, pair);
+		expect(sent).toEqual([
+			["PUT", { theme: "catppuccin-mocha", autoSwitch: { enabled: false, ...pair } }],
+		]);
+	});
 
 	it("leaves the saved theme alone when switched on", async () => {
 		const { theme, sent } = await clickedSwitch(false, true);

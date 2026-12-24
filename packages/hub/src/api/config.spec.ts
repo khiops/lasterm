@@ -1063,6 +1063,10 @@ sidebar = 65
 
 [appearance.scrollbar]
 style = "thin"
+width_thin = 9
+
+[terminal]
+font_size = 15
 `;
 		const save = (payload: Record<string, unknown>) =>
 			miniServer.inject({ method: "PUT", url: "/api/config/appearance", payload });
@@ -1102,21 +1106,54 @@ style = "thin"
 				expect(res.statusCode).toBe(200);
 			});
 			expect(writes).toBe(1);
+			expect(announced).toEqual([{ type: "CONFIG_CHANGED", scope: "appearance" }]);
+			const cascade = await miniServer.inject({ method: "GET", url: "/api/config/cascade" });
+			expect(cascade.json().appearance).toEqual(JSON.parse(JSON.stringify(restarted())));
+			expect(readFileSync(file(), "utf8")).toContain("[terminal]\nfont_size = 15\n");
 			expect(restarted()).toMatchObject({
 				theme: "dracula",
 				// A key left out keeps its value.
 				autoSwitch: { enabled: false, darkTheme: "nord", lightTheme: "one-half-light" },
 				opacity: { terminal: 90, sidebar: 65 },
+				scrollbar: { style: "thin", widthThin: 9 },
 			});
 		});
 
+		// A profile that never chose a theme has tables under [appearance], and no key of its own.
+		it.each([
+			["a new one", ""],
+			["with a header", "# mine\n[appearance] # here\n\n[appearance.opacity]\nsidebar = 65\n"],
+			["without a header", "[appearance.opacity]\nsidebar = 65\n\n[terminal]\nfont_size = 15\n"],
+			["with Windows' line ends", "[appearance]\r\n\r\n[appearance.opacity]\r\nsidebar = 65\r\n"],
+		])(
+			"switches the auto-switch on, then off with a theme, in a profile that had none: %s",
+			async (_, before) => {
+				if (before !== "") writeFileSync(file(), before);
+				expect((await save({ autoSwitch: { enabled: true } })).statusCode).toBe(200);
+				const off = await save({ theme: "one-half-light", autoSwitch: { enabled: false } });
+				expect(off.statusCode).toBe(200);
+				expect(restarted()).toMatchObject({
+					theme: "one-half-light",
+					autoSwitch: { enabled: false },
+					...(before !== "" && { opacity: { sidebar: 65 } }),
+				});
+				const text = readFileSync(file(), "utf8");
+				for (const line of before.split(/(?<=\n)/)) expect(text).toContain(line);
+				if (before.includes("\r\n")) expect(text.replaceAll("\r\n", "")).not.toContain("\n");
+			},
+		);
+
 		it("changes only the keys given of the opacity and the scrollbar", async () => {
 			writeFileSync(file(), BEFORE);
-			await save({ opacity: { terminal: 80 }, scrollbar: { style: "wide" } });
+			const writes = await stoppedAfter(1, async () => {
+				await save({ opacity: { terminal: 80 }, scrollbar: { style: "wide" } });
+			});
+			expect(writes).toBe(1);
 			expect(restarted()).toMatchObject({
 				theme: "nord",
+				autoSwitch: { enabled: true, darkTheme: "nord", lightTheme: "solarized-light" },
 				opacity: { terminal: 80, sidebar: 65 },
-				scrollbar: { style: "wide" },
+				scrollbar: { style: "wide", widthThin: 9 },
 			});
 		});
 
@@ -1127,13 +1164,25 @@ style = "thin"
 				expect(res.statusCode).toBe(500);
 			});
 			expect(writes).toBe(1);
+			expect(announced).toEqual([]);
 			expect(readFileSync(file(), "utf8")).toBe(BEFORE);
 		});
 
-		it("creates no file for a request with nothing to change", async () => {
-			const res = await save({ opacity: {} });
-			expect(res.statusCode).toBe(200);
-			expect(existsSync(file())).toBe(false);
+		it("writes nothing for a request that gives no key", async () => {
+			const writes = await stoppedAfter(0, async () => {
+				expect((await save({ opacity: {} })).statusCode).toBe(200);
+				writeFileSync(file(), BEFORE);
+				expect((await save({ opacity: {} })).statusCode).toBe(200);
+			});
+			expect(writes).toBe(0);
+		});
+
+		// The file changed by hand since the hub read it: the hub reads it again, and says so truly.
+		it("takes a value the file already had", async () => {
+			writeFileSync(file(), BEFORE);
+			expect((await save({ theme: "nord" })).statusCode).toBe(200);
+			const cascade = await miniServer.inject({ method: "GET", url: "/api/config/cascade" });
+			expect(cascade.json().appearance.theme).toBe("nord");
 		});
 	});
 

@@ -125,7 +125,10 @@ describe("Per-Host Overrides", () => {
 		expect(document.activeElement).toBe(control);
 	});
 
-	it("gives it to the list changed last, once the hub has answered for both", async () => {
+	it.each([
+		["last", [0, 1]],
+		["first", [1, 0]],
+	])("gives it to the list changed last, the hub answering for it %s", async (_, order) => {
 		mocks.hubFetch.mockResolvedValue(hostProfiles());
 		await mount();
 		useHostsStore().hosts = [HOST, { ...HOST, id: "H2", label: "nas" } as Host];
@@ -147,12 +150,12 @@ describe("Per-Host Overrides", () => {
 		document.body.append(elsewhere);
 		elsewhere.focus();
 		elsewhere.remove();
-		answers[0]?.(new Response(null, { status: 204 }));
-		await settle();
-		expect(document.activeElement).toBe(document.body);
-		answers[1]?.(new Response(null, { status: 204 }));
-		await settle();
-		expect(document.activeElement).toBe(second);
+		for (const index of order) {
+			answers[index]?.(new Response(null, { status: 204 }));
+			await settle();
+			const answered = index === 1 || order[0] === 1;
+			expect(document.activeElement).toBe(answered ? second : document.body);
+		}
 	});
 
 	it("names the override in the active language and sends the unchanged default value", async () => {

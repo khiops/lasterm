@@ -90,8 +90,11 @@ const self: OpenMenu = {
 
 function close(giveBack: boolean): void {
 	if (!live) return;
+	const { origin } = self;
 	end(giveBack);
 	emit("close");
+	// The entry chosen can take away what had the keyboard before, a tab's "Close" for one.
+	if (giveBack) void nextTick(() => giveLostKeyboardBack(origin));
 }
 
 function end(giveBack: boolean): void {

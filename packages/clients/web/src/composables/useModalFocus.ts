@@ -1,11 +1,5 @@
 import { nextTick, onBeforeUnmount, onUnmounted, type Ref, watch } from "vue";
-import {
-	firstTabbable,
-	isFocusable,
-	isTabbable,
-	topModalDialog,
-	trapTab,
-} from "../utils/focusable.js";
+import { firstTabbable, isFocusable, topModalDialog, trapTab } from "../utils/focusable.js";
 
 /** The last modal that opted into opening above the modal already shown. */
 let topLayer = 10200;
@@ -31,7 +25,7 @@ function syncModalFocus(): HTMLElement | null {
 
 function initialFocus(dialog: HTMLElement): HTMLElement | null {
 	const initial = openDialogs.get(dialog)?.initial?.();
-	return initial && isTabbable(initial) ? initial : firstTabbable(dialog);
+	return initial && isFocusable(initial) ? initial : firstTabbable(dialog);
 }
 
 /**

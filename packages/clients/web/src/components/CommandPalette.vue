@@ -29,7 +29,6 @@
 						@keydown.up.prevent="palette.moveUp"
 						@keydown.down.prevent="palette.moveDown"
 						@keydown.enter.prevent="(e: KeyboardEvent) => palette.executeSelected({ switchOnly: e.shiftKey })"
-						@keydown.esc.prevent="palette.close"
 					/>
 				</div>
 
@@ -123,6 +122,7 @@ const { onKeydown } = useModalFocus({
 	open: () => palette.isOpen.value,
 	root: cardRef,
 	initial: () => inputRef.value,
+	close: palette.close,
 });
 
 watch(

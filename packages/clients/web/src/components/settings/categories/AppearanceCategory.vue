@@ -290,14 +290,10 @@ const hasScopeOverride = computed(() => {
 	return settingsStore.isOverridden(props.scope, "terminal", "theme");
 });
 
-// Reset, its button goes: the keyboard is on the theme now chosen, or on the list's search.
+// Reset, its button goes: the keyboard is on the list's search. A card would show its theme over
+// the window's for as long as it had the keyboard.
 const overrideEl = ref<HTMLElement | null>(null);
-useKeyboardAfter(
-	() => hasScopeOverride.value,
-	overrideEl,
-	(page) =>
-		page.querySelector<HTMLElement>('.theme-card[aria-pressed="true"]') ?? firstTabbable(page),
-);
+useKeyboardAfter(() => hasScopeOverride.value, overrideEl, firstTabbable);
 
 async function resetThemeOverride(): Promise<void> {
 	await settingsStore.resetSetting(props.scope, "terminal", "theme");

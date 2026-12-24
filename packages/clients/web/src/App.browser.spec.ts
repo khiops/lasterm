@@ -66,6 +66,7 @@ import { useHostsStore } from "./stores/hosts.js";
 import { useSessionStore } from "./stores/session.js";
 import { useSettingsStore } from "./stores/settings.js";
 import { useThemeStore } from "./stores/theme.js";
+import { useWriteLockStore } from "./stores/writelock.js";
 
 const live = (id: string, writer?: string): ChannelRow => ({
 	id,
@@ -2051,8 +2052,12 @@ describe("the keyboard, once what had it is gone", () => {
 	};
 	const inFilesPanel = () => document.activeElement?.closest("#files-panel") !== null;
 
-	it("is in the active pane after a host is deleted from its own button", async () => {
+	it.each([
+		["the active pane", false],
+		["the files panel that fills the tab", true],
+	])("is in %s after a host is deleted from its own button", async (_, maximized) => {
 		const { hub } = await oneTerminal({ hosts: HOSTS });
+		if (maximized) await maximizeFiles();
 		hub.answers.set(`DELETE /api/hosts/${HOST_B}`, () => {
 			hub.hosts = hub.hosts.filter((host) => host.id !== HOST_B);
 			return json({});
@@ -2067,7 +2072,8 @@ describe("the keyboard, once what had it is gone", () => {
 		await vi.waitFor(() => expect(badge()).toBeNull());
 		await settle();
 		expect(document.querySelector(".delete-host-modal")).toBeNull();
-		expect(paneWithKeyboard()).toBe("P1");
+		if (maximized) expect(inFilesPanel()).toBe(true);
+		else expect(paneWithKeyboard()).toBe("P1");
 	});
 
 	it.each(["Add Host", "Import SSH Config"])(
@@ -2098,14 +2104,13 @@ describe("the keyboard, once what had it is gone", () => {
 		},
 	);
 
-	it("is in the active pane when the host of an open menu goes and the menu is closed", async () => {
+	it("is in the active pane when the host of an open menu goes, and the menu with it", async () => {
 		const { hub } = await oneTerminal({ hosts: HOSTS });
 		await openHostMenu();
 		hub.hosts = hub.hosts.filter((host) => host.id !== HOST_B);
 		await useHostsStore().fetchHosts();
 		await settle();
 		expect(badge()).toBeNull();
-		if (menu() !== null) await userEvent.keyboard("{Escape}");
 		await settle();
 		expect(menu()).toBeNull();
 		expect(paneWithKeyboard()).toBe("P1");
@@ -2127,6 +2132,47 @@ describe("the keyboard, once what had it is gone", () => {
 		await settle();
 		expect(other.isConnected).toBe(false);
 		expect(document.activeElement).toBe(active);
+	});
+
+	it("is on the button that opens a terminal after the only tab is closed from its menu", async () => {
+		await oneTerminal();
+		const tab = document.querySelector('[data-tab-id="TAB1"]') as HTMLElement;
+		tab.focus();
+		tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		(button("Close", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(tab.isConnected).toBe(false);
+		expect(document.activeElement?.matches(".pane-empty button")).toBe(true);
+	});
+
+	it("is in the active pane when the host whose SSH ports are open goes", async () => {
+		const { hub } = await oneTerminal({
+			hosts: HOSTS,
+			answers: { [`GET /api/hosts/${HOST_B}/ssh-ports`]: () => json([]) },
+		});
+		await openHostMenu();
+		(button("SSH Ports…", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.querySelector(".ports-dialog")?.contains(document.activeElement)).toBe(true);
+		hub.hosts = hub.hosts.filter((host) => host.id !== HOST_B);
+		await useHostsStore().fetchHosts();
+		await settle();
+		expect(document.querySelector(".ports-dialog")).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("is in the active pane after a request to write is answered from its card", async () => {
+		await oneTerminal();
+		useWriteLockStore().incomingRequest = { channelId: "T1", fromClientId: "other" };
+		await settle();
+		(document.querySelector(".wrd-deny") as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.querySelector(".wrd-card")).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
 	});
 
 	it("is in the active pane after an ended terminal is deleted from its own menu", async () => {
@@ -2163,15 +2209,18 @@ describe("the keyboard, once what had it is gone", () => {
 		expect(inFilesPanel()).toBe(true);
 	});
 
-	it("is in the active pane after Escape in a menu whose opener has gone", async () => {
-		await oneTerminal({ hosts: HOSTS });
-		await openHostMenu();
-		badge()?.remove();
-		await userEvent.keyboard("{Escape}");
-		await settle();
-		expect(menu()).toBeNull();
-		expect(paneWithKeyboard()).toBe("P1");
-	});
+	it.each(["Escape", "Tab"])(
+		"is in the active pane after %s in a menu whose opener has gone",
+		async (key) => {
+			await oneTerminal({ hosts: HOSTS });
+			await openHostMenu();
+			badge()?.remove();
+			await userEvent.keyboard(`{${key}}`);
+			await settle();
+			expect(menu()).toBeNull();
+			expect(paneWithKeyboard()).toBe("P1");
+		},
+	);
 
 	it("stays in the dialog an entry opened, and closing it gives it to the active pane", async () => {
 		await oneTerminal({ hosts: HOSTS });
@@ -2205,6 +2254,8 @@ describe("the keyboard, once what had it is gone", () => {
 
 		await press("P", { ctrl: true, shift: true });
 		badge()?.remove();
+		// From a result as from the field.
+		(document.querySelector(".palette-item") as HTMLElement).focus();
 		await userEvent.keyboard("{Escape}");
 		await settle();
 		expect(paneWithKeyboard()).toBe("P1");

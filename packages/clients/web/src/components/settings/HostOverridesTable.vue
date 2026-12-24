@@ -178,7 +178,8 @@ let lastChanged: Element | null = null;
 async function handleOverrideChange(hostId: string, value: string): Promise<void> {
 	if (authStore.token === null) return;
 
-	lastChanged = document.activeElement;
+	const had = document.activeElement;
+	lastChanged = had;
 	saving.value = new Set(saving.value).add(hostId);
 
 	try {
@@ -223,7 +224,7 @@ async function handleOverrideChange(hostId: string, value: string): Promise<void
 		const next = new Set(saving.value);
 		next.delete(hostId);
 		saving.value = next;
-		if (next.size === 0) void nextTick(() => giveLostKeyboardBack(lastChanged));
+		if (had === lastChanged) void nextTick(() => giveLostKeyboardBack(had));
 	}
 }
 

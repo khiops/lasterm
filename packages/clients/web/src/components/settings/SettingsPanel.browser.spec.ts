@@ -515,7 +515,7 @@ describe("the keyboard, once the button pressed is gone", () => {
 	);
 
 	it.each(["host", "channel"] as const)(
-		"is on the theme inherited after the reset of Appearance: %s",
+		"is on the search of the themes after the reset of Appearance, no theme tried on: %s",
 		async (scope) => {
 			await open({ category: "appearance", scope });
 			const [current, hosts, own] = Object.values(BUNDLED_THEMES);
@@ -523,12 +523,11 @@ describe("the keyboard, once the button pressed is gone", () => {
 			const { terminal } = useSettingsStore().cascade!;
 			terminal.host = { theme: hosts!.name };
 			terminal[scope] = { theme: own!.name };
-			const inherited = scope === "host" ? current : hosts;
 			await nextTick();
 			await use(one(".scope-override-reset"));
 			expect(document.querySelector(".scope-override-reset")).toBeNull();
-			expect(document.activeElement?.matches(".theme-card")).toBe(true);
-			expect((document.activeElement as HTMLElement).title).toBe(inherited!.name);
+			// A card with the keyboard shows its theme over the window's.
+			expect(document.activeElement).toBe(one(".theme-picker-input"));
 		},
 	);
 
@@ -542,6 +541,31 @@ describe("the keyboard, once the button pressed is gone", () => {
 		await use(row.querySelector(".reset-button") as HTMLElement);
 		expect(row.querySelector(".reset-button")).toBeNull();
 		expect(document.activeElement).toBe(row);
+	});
+
+	it.each([
+		["new", ".theme-picker-new", ".theme-picker-new"],
+		["renamed", ".theme-card-edit", '.theme-card[title="ours"] ~ .theme-card-edit'],
+	])("is on the button of the theme saved: %s", async (_, opener, back) => {
+		await open({ category: "appearance" });
+		const themes = useThemeStore();
+		const mine = { ...Object.values(BUNDLED_THEMES)[0]!, name: "mine" };
+		themes.availableThemes = [...themes.availableThemes, mine];
+		vi.spyOn(themes, "setTheme").mockResolvedValue();
+		vi.spyOn(themes, "loadThemes").mockImplementation(async () => {
+			themes.availableThemes = [...Object.values(BUNDLED_THEMES), { ...mine, name: "ours" }];
+		});
+		await nextTick();
+		await use(one(opener));
+		await userEvent.fill(one("#te-name"), "ours");
+		mocks.hubFetch.mockResolvedValueOnce(Response.json({}));
+		const save = [...document.querySelectorAll<HTMLElement>(".theme-editor button")].find(
+			(el) => el.textContent?.trim() === "Save",
+		) as HTMLElement;
+		await use(save);
+		await vi.waitFor(() => expect(document.querySelector(".theme-editor")).toBeNull());
+		await nextTick();
+		expect(document.activeElement).toBe(one(back));
 	});
 
 	it("is on Save again once the hub has refused a theme", async () => {

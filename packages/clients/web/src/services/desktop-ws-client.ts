@@ -14,6 +14,8 @@ type PendingRelaySend = {
 	relayId: string;
 	generation: number;
 	payload: ArrayBuffer;
+	/** Counted apart from the small messages: an upload's list, or a message over 1 MiB. */
+	large: boolean;
 };
 type ConnectionState = "connected" | "closed" | "superseded";
 
@@ -31,8 +33,8 @@ const MAX_RELAYED_MESSAGE_BYTES = 100 * 1024 * 1024;
 const MAX_PENDING_RELAY_SENDS = 64;
 /**
  * What those sends may hold, so a bounded count cannot mean unbounded memory.
- * A message larger than this, an upload's list, is not one of them (#1459): it
- * waits beside them, all such lists within `MAX_RELAYED_MESSAGE_BYTES`.
+ * An upload's list, or a message larger than this, is not one of them (#1459):
+ * it waits beside them, all such messages within `MAX_RELAYED_MESSAGE_BYTES`.
  */
 const MAX_PENDING_RELAY_BYTES = 1024 * 1024;
 const RELAY_FRAME_ENVELOPE_BYTES = 33;
@@ -159,18 +161,17 @@ export class DesktopWsClient implements IWsClient {
 			);
 			return;
 		}
-		if (!this._hasRoomFor(payload)) {
+		const large = msg.type === "TRANSFER_START" || payload.byteLength > MAX_PENDING_RELAY_BYTES;
+		if (!this._hasRoomFor(payload, large)) {
 			this._transportFailure("WebSocket relay send queue is full", relayId, generation);
 			return;
 		}
-		this.pendingSends.push({ relayId, generation, payload });
+		this.pendingSends.push({ relayId, generation, payload, large });
 		void this._drainSends();
 	}
 
-	private _hasRoomFor(payload: ArrayBuffer): boolean {
-		const isLarge = (bytes: ArrayBuffer) => bytes.byteLength > MAX_PENDING_RELAY_BYTES;
-		const large = isLarge(payload);
-		const alike = this.pendingSends.filter((pending) => isLarge(pending.payload) === large);
+	private _hasRoomFor(payload: ArrayBuffer, large: boolean): boolean {
+		const alike = this.pendingSends.filter((pending) => pending.large === large);
 		const bytes = alike.reduce(
 			(total, pending) => total + pending.payload.byteLength,
 			payload.byteLength,

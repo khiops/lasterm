@@ -237,11 +237,11 @@ describe("DesktopWsClient", () => {
 			.map((call) => (call as unknown as [string, ArrayBuffer])[1]);
 
 	/** An upload's list, its paths of 60 characters. */
-	const list = (files: number): ProtocolMessage => ({
+	const list = (files: number, dir = "/home/me"): ProtocolMessage => ({
 		type: "TRANSFER_START",
 		requestId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		channelId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-		dir: "/home/me",
+		dir,
 		onConflict: "ask",
 		items: Array.from({ length: files }, (_, i) => ({
 			relPath: `${String(i).padStart(6, "0")}${"x".repeat(50)}.txt`,
@@ -251,9 +251,8 @@ describe("DesktopWsClient", () => {
 		})),
 	});
 
-	// 12,000 files make a list of 1.3 MB, more than all the small messages that may wait (#1459).
-	it("sends an upload's long list in its turn, between what is typed before and after", async () => {
-		const { client } = await clientWithStalledSends();
+	/** From here on native takes a message only when told to. */
+	const releaseOneByOne = (): (() => void) => {
 		ipc.invoke.mockClear();
 		let release = (): void => undefined;
 		ipc.invoke.mockImplementation((command: string) =>
@@ -263,6 +262,22 @@ describe("DesktopWsClient", () => {
 					})
 				: Promise.resolve(),
 		);
+		return () => release();
+	};
+
+	/** What native is handed as it takes `count` messages, one after the other. */
+	const taken = async (count: number, release: () => void): Promise<unknown[]> => {
+		for (let sent = 1; sent <= count; sent++) {
+			await vi.waitFor(() => expect(handed()).toHaveLength(sent));
+			release();
+		}
+		return handed().map((payload) => decodeMessage(new Uint8Array(payload)));
+	};
+
+	// 12,000 files make a list of 1.3 MB, more than all the small messages that may wait (#1459).
+	it("sends an upload's long list in its turn, between what is typed before and after", async () => {
+		const { client } = await clientWithStalledSends();
+		const release = releaseOneByOne();
 		const typed = (text: string): ProtocolMessage => ({
 			type: "INPUT",
 			channelId: "c1",
@@ -271,12 +286,8 @@ describe("DesktopWsClient", () => {
 		const messages = [typed("before"), list(12_000), typed("after")];
 
 		for (const message of messages) client.send(message);
-		for (let sent = 1; sent <= 3; sent++) {
-			await vi.waitFor(() => expect(handed()).toHaveLength(sent));
-			release();
-		}
 
-		expect(handed().map((payload) => decodeMessage(new Uint8Array(payload)))).toEqual(messages);
+		expect(await taken(3, release)).toEqual(messages);
 		expect(client.isConnected).toBe(true);
 	});
 
@@ -308,8 +319,20 @@ describe("DesktopWsClient", () => {
 		expect(client.isConnected).toBe(false);
 	});
 
-	// A reconnection starts again every upload that was under way, all at once.
-	it("holds the long lists of two uploads, within 100 MiB in all", async () => {
+	// A reconnection starts again every upload that was under way, all at once. Each of
+	// these lists is 525 KB: small on its own, and over 1 MiB with the other.
+	it("sends the lists of two uploads that start again together", async () => {
+		const { client } = await clientWithStalledSends();
+		const release = releaseOneByOne();
+		const lists = [list(5_000, "/home/me/one"), list(5_000, "/home/me/two")];
+
+		for (const message of lists) client.send(message);
+
+		expect(await taken(2, release)).toEqual(lists);
+		expect(client.isConnected).toBe(true);
+	});
+
+	it("bounds the lists that wait to 100 MiB in all", async () => {
 		const { client } = await clientWithStalledSends();
 		const half: ProtocolMessage = {
 			type: "INPUT",

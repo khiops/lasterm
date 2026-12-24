@@ -144,6 +144,103 @@ afterEach(() => {
 	root.remove();
 });
 
+/** The buttons at the card's foot, in order: their words, whether main, whether they can be pressed. */
+const foot = () =>
+	[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map((el) => [
+		el.textContent?.trim(),
+		/app-button--(main|quiet|danger)/.exec(el.className)?.[1] ?? "ordinary",
+		el.disabled ? "disabled" : "enabled",
+	]);
+
+describe("the card's buttons (#1378)", () => {
+	/** The person types elsewhere. */
+	function typing(): HTMLInputElement {
+		const elsewhere = document.createElement("input");
+		root.append(elsewhere);
+		elsewhere.focus();
+		return elsewhere;
+	}
+
+	it("Cancel alone while it reads, then Cancel and the download, the keyboard left alone", async () => {
+		let give = (_: FilesAnswer<FolderTree>) => {};
+		mocks.readHostTree.mockReturnValue(new Promise((resolve) => (give = resolve)));
+		await open([folder("www")]);
+		expect(foot()).toEqual([["Cancel", "ordinary", "enabled"]]);
+		expect(button("Change…")).toBeUndefined();
+		expect(document.activeElement).toBe(card());
+		const elsewhere = typing();
+		give({ ok: true, value: { entries: [] } });
+		await settle();
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "enabled"],
+			["Download 1 folder", "main", "enabled"],
+		]);
+		expect(document.activeElement).toBe(elsewhere);
+	});
+
+	it("both disabled while it starts, and Change… with them, which is beside the destination", async () => {
+		let started = () => {};
+		shell.start = () => new Promise<void>((resolve) => (started = resolve));
+		await open([file("a.txt"), file("b.txt")]);
+		const change = button("Change…") as HTMLButtonElement;
+		expect(change.closest(".files-question__to")?.textContent).toContain(DOWNLOADS.path);
+		expect(change.disabled).toBe(false);
+		startButton().click();
+		await settle();
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "disabled"],
+			["Download 2 files", "main", "disabled"],
+		]);
+		expect(change.disabled).toBe(true);
+		started();
+		await settle();
+		expect(card()).toBeNull();
+	});
+
+	it.each([
+		["HOST_NOT_CONNECTED", ["Cancel", "Read again"]],
+		["TOO_MANY_ITEMS", ["Close"]],
+	])("a reading that ends with %s leaves the keyboard where it is", async (code, answers) => {
+		let give = (_: FilesAnswer<FolderTree>) => {};
+		mocks.readHostTree.mockReturnValue(new Promise((resolve) => (give = resolve)));
+		await open([folder("www")]);
+		const elsewhere = typing();
+		give({ ok: false, code, message: "refused" });
+		await settle();
+		expect(foot().map(([label]) => label)).toEqual(answers);
+		expect(document.activeElement).toBe(elsewhere);
+	});
+
+	it("says that a start failed just above the buttons", async () => {
+		shell.start = async () => {
+			throw new Error("the disk is full");
+		};
+		await open([file("a.txt"), file("b.txt")]);
+		startButton().click();
+		await settle();
+		const said = root.querySelector('.files-question__foot [role="alert"]');
+		expect(said?.textContent).toContain("The download could not start");
+		expect(root.querySelectorAll('[role="alert"]')).toHaveLength(1);
+	});
+
+	it("Cancel, then Read again, once the host is lost", async () => {
+		trees["/srv/app/www"] = "HOST_NOT_CONNECTED";
+		await open([folder("www")]);
+		expect(foot()).toEqual([
+			["Cancel", "ordinary", "enabled"],
+			["Read again", "main", "enabled"],
+		]);
+		expect(button("Change…")).toBeUndefined();
+	});
+
+	it("Close alone for more than one download takes", async () => {
+		trees["/srv/app/www"] = "TOO_MANY_ITEMS";
+		await open([folder("www")]);
+		expect(foot()).toEqual([["Close", "ordinary", "enabled"]]);
+		expect(button("Change…")).toBeUndefined();
+	});
+});
+
 describe("waits for an answer about existing files", () => {
 	const TAKEN: TakenName[] = [{ index: 0, by: "file" }];
 	const ASK_FIRST = "Choose what to do with what already exists first.";
@@ -447,7 +544,21 @@ describe("archive in a browser", () => {
 		expect(startButton().textContent?.trim()).toBe("Download archive of 1 file");
 		expect(startButton().disabled).toBe(false);
 		expect(asked).toEqual([]);
-		await begin();
+		// Neither can be pressed while the ticket is awaited.
+		let give = () => {};
+		answer = () =>
+			new Promise<Response>((resolve) => {
+				give = () => resolve(Response.json({ ticket: "t/1", expires_in: 60 }));
+			});
+		const begun = begin();
+		await settle();
+		expect(
+			[...root.querySelectorAll<HTMLButtonElement>(".files-question__buttons button")].map(
+				(el) => el.disabled,
+			),
+		).toEqual([true, true]);
+		give();
+		await begun;
 		expect(asked).toEqual([
 			{
 				url: "/api/hosts/H/files/archive-ticket",

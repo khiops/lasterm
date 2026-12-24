@@ -211,6 +211,102 @@ describe("the groups", () => {
 	});
 });
 
+describe("what a retry says and takes (#1447)", () => {
+	const UPLOAD = "01ARZ3NDEKTSV4RRFFQ69G5FT5";
+	/** An upload of a folder that holds one file in each of these states. */
+	const uploadOf = async (states: string[], folder = "placed"): Promise<HTMLElement> => {
+		const counts: Record<string, number> = {};
+		for (const state of states) counts[state] = (counts[state] ?? 0) + 1;
+		const totals = { files: states.length, bytes: 0, acked: 0, states: counts };
+		const item = { kind: "file", size: 0, acked: 0 };
+		mocks.hubFetch.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					transfer_id: UPLOAD,
+					channel_id: ON_AD,
+					host_id: AD,
+					dir: "/srv",
+					state: "running",
+					totals,
+					items: [
+						{ ...item, item_id: 0, rel_path: "logs", kind: "dir", state: folder },
+						...states.map((state, index) => ({
+							...item,
+							item_id: index + 1,
+							rel_path: `logs/${index + 1}.log`,
+							state,
+						})),
+					],
+				}),
+			),
+		);
+		hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: UPLOAD,
+			channelId: ON_AD,
+			items: [],
+			folders: [],
+			totals,
+		});
+		await settle();
+		const shown = [...root.querySelectorAll<HTMLElement>("[data-upload-row]")].find(
+			(one) => one.querySelector(".transfer-row__name")?.textContent?.trim() === "logs/",
+		) as HTMLElement;
+		(shown.querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+		await settle();
+		(shown.querySelector(".node__expand") as HTMLButtonElement).click();
+		await settle();
+		return shown;
+	};
+	const text = (el: Element | null) => el?.textContent?.replace(/\s+/g, " ").trim() ?? null;
+
+	it.each([
+		["failed", ["failed", "failed"], "Retry all failed (2)", "Retry 2 failed", ["Retry", "Retry"]],
+		["interrupted", ["interrupted"], "Retry all failed (1)", "Retry 1 failed", ["Retry"]],
+		["cancelled", ["cancelled", "cancelled"], null, null, ["Retry", "Retry"]],
+		["cancelled with it", ["cancelled"], null, null, ["Retry"], "cancelled"],
+		[
+			"failed, interrupted and cancelled",
+			["failed", "interrupted", "cancelled"],
+			"Retry all failed (2)",
+			"Retry 2 failed",
+			["Retry", "Retry", "Retry"],
+		],
+	])("an upload's files %s", async (_, states, whole, folder, files, itself = "placed") => {
+		const retry = vi.spyOn(useTransfersStore(), "retry").mockReturnValue();
+		const shown = await uploadOf(states, itself);
+		const all =
+			[...shown.querySelectorAll<HTMLElement>(".transfer-row__actions button")].find((button) =>
+				/^Retry/.test(text(button) ?? ""),
+			) ?? null;
+		const ofFolder = shown.querySelector<HTMLElement>(
+			".node:has(> .node__children) > .node__row [data-node-retry]",
+		);
+		const ofFiles = [...shown.querySelectorAll<HTMLElement>(".node__children [data-node-retry]")];
+		expect(text(all)).toBe(whole);
+		expect(text(ofFolder)).toBe(folder);
+		expect(ofFiles.map(text)).toEqual(files);
+		// Each file's button is that file's.
+		for (const button of ofFiles) {
+			const name = text((button.closest(".node") as HTMLElement).querySelector(".node__name"));
+			button.click();
+			expect(retry).toHaveBeenLastCalledWith(UPLOAD, Number.parseInt(name ?? "", 10));
+		}
+		expect(retry).toHaveBeenCalledTimes(states.length);
+		retry.mockClear();
+		all?.click();
+		ofFolder?.click();
+		expect(retry.mock.calls).toEqual(
+			whole === null
+				? []
+				: [
+						[UPLOAD, "upload"],
+						[UPLOAD, 0],
+					],
+		);
+	});
+});
+
 describe("an upload's name already taken (#1378)", () => {
 	const TAKEN = "01ARZ3NDEKTSV4RRFFQ69G5FT4";
 	const file = (itemId: number, relPath: string, over: Record<string, unknown> = {}) => ({
@@ -802,7 +898,9 @@ describe("downloads", () => {
 		await settle();
 		(row().querySelector(".node__expand") as HTMLButtonElement).click();
 		await settle();
-		(row().querySelector(".node__children [data-node-retry]") as HTMLButtonElement).click();
+		const retry = row().querySelector(".node__children [data-node-retry]") as HTMLButtonElement;
+		expect(textOf(retry)).toBe("Retry");
+		retry.click();
 		expect(shell.orders.map(([, order]) => order)).toEqual([{ order: "retry", items: [2] }]);
 	});
 
@@ -872,6 +970,87 @@ describe("downloads", () => {
 			),
 		);
 		expect(said()).toBe("logs/: 1 to decide");
+	});
+
+	it.each([
+		["failed", ["failed", "failed"], "Retry 2 failed", "Retry 2 failed"],
+		["cancelled", ["cancelled", "cancelled"], null, null],
+		["both", ["failed", "cancelled"], "Retry 1 failed", "Retry 1 failed"],
+		["saved and cancelled", ["saved", "cancelled"], null, null],
+		["cancelled with their folder", ["cancelled"], null, null, "cancelled"],
+		["failed with their folder", ["failed"], "Retry 2 failed", "Retry 2 failed", "failed"],
+	] as const)(
+		"counts for a retry the files of a download that are %s",
+		async (_, states, whole, folder, itself: "saved" | "cancelled" | "failed" = "saved") => {
+			await say(
+				onAd(
+					[
+						{ kind: "directory", name: "logs", state: itself },
+						...states.map((state, index) => ({ name: `${index}.log`, parent: 0, state })),
+					],
+					{ status: "ended" },
+				),
+			);
+			(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+			await settle();
+			(row().querySelector(".node__expand") as HTMLButtonElement).click();
+			await settle();
+			const said = (selector: string) => {
+				const button = row().querySelector(selector);
+				return button === null ? null : textOf(button);
+			};
+			expect(said("[data-download-retry]")).toBe(whole);
+			expect(said(".node:has(> .node__children) > .node__row [data-node-retry]")).toBe(folder);
+			const files = [
+				...row().querySelectorAll<HTMLButtonElement>(".node__children [data-node-retry]"),
+			];
+			const again = states.flatMap((state, index) => (state === "saved" ? [] : [index]));
+			expect(files.map((button) => textOf(button))).toEqual(again.map(() => "Retry"));
+			const names = files.map((button) => {
+				button.click();
+				return textOf((button.closest(".node") as HTMLElement).querySelector(".node__name"));
+			});
+			expect([...names].sort()).toEqual(again.map((index) => `${index}.log`));
+			expect(shell.orders.map(([, order]) => order)).toEqual(
+				names.map((name) => ({ order: "retry", items: [Number.parseInt(name ?? "", 10) + 1] })),
+			);
+			shell.orders.length = 0;
+			row()
+				.querySelector<HTMLButtonElement>(
+					".node:has(> .node__children) > .node__row [data-node-retry]",
+				)
+				?.click();
+			expect(shell.orders.map(([, order]) => order)).toEqual(
+				folder === null ? [] : [{ order: "retry", items: [0] }],
+			);
+		},
+	);
+
+	it("counts for a retry the folders that failed in a folder without files (#1447)", async () => {
+		const counted = async (outer: "saved" | "failed") => {
+			await say(
+				onAd(
+					[
+						{ kind: "directory", name: "outer", state: outer },
+						{ kind: "directory", name: "inner", parent: 0, state: "failed", reason: "denied" },
+					],
+					{ status: "ended" },
+				),
+			);
+			const node = [...row().querySelectorAll(".node__row")].find(
+				(one) => textOf(one.querySelector(".node__name")) === "outer",
+			);
+			return node?.querySelector<HTMLButtonElement>("[data-node-retry]") ?? null;
+		};
+		await say(onAd(["waiting"]));
+		(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+		await settle();
+		const one = await counted("saved");
+		expect(one && textOf(one)).toBe("Retry 1 failed");
+		one?.click();
+		expect(shell.orders).toEqual([["logs", { order: "retry", items: [0] }]]);
+		const both = await counted("failed");
+		expect(both && textOf(both)).toBe("Retry 2 failed");
 	});
 
 	it("offers Retry and Cancel on a folder of its own, one that holds no file", async () => {

@@ -316,6 +316,65 @@ describe("the conflict step", () => {
 		expect(fileConflicts(withFolder).map((item) => item.relPath)).toEqual(["notes.md"]);
 	});
 
+	it("says the top folder only, and a clash outside it on its own", () => {
+		const nested = upload(
+			"u",
+			"RPI",
+			"r1",
+			[
+				dir(0, "a", "placed"),
+				dir(1, "a/b", "placed"),
+				dir(2, "ab", "placed"),
+				dir(3, "clash", "conflict"),
+				file(4, "a/b/x", "conflict"),
+				file(5, "ab/y", "conflict"),
+			],
+			{
+				folderConflicts: [
+					{ itemId: 1, conflicting: 1, total: 1 },
+					{ itemId: 0, conflicting: 1, total: 1 },
+				],
+			},
+		);
+		expect(
+			folderConflicts(nested).map((folder) => [
+				folder.item.relPath,
+				folder.waiting.map((item) => item.relPath),
+			]),
+		).toEqual([["a", ["a/b/x"]]]);
+		expect(fileConflicts(nested).map((item) => item.relPath)).toEqual(["clash", "ab/y"]);
+	});
+
+	// 100 folders of 20 files, all there already: a look at each folder's files anew would
+	// read each of the 2,100 items 100 times, at every progress (#1459).
+	it.each([
+		["waiting", "conflict", 100],
+		["answered", "queued", 0],
+	] as const)("reads each item a few times, not once a folder, its files %s", (_, state, asked) => {
+		let reads = 0;
+		const counted = (item: UploadItemView): UploadItemView =>
+			new Proxy(item, {
+				get(target, key) {
+					if (key === "state") reads += 1;
+					return Reflect.get(target, key);
+				},
+			});
+		const folders = Array.from({ length: 100 }, (_each, i) => dir(i, `d${i}`, "placed"));
+		const files = Array.from({ length: 2_000 }, (_each, i) =>
+			file(100 + i, `d${i % 100}/f${i}`, state),
+		);
+		const many = upload("u", "RPI", "r1", [...folders, ...files].map(counted), {
+			folderConflicts: folders.map(({ itemId }) => ({ itemId, conflicting: 20, total: 20 })),
+		});
+		reads = 0;
+
+		const shown = folderConflicts(many);
+		expect(shown).toHaveLength(asked);
+		expect(shown.every((folder) => folder.waiting.length === 20)).toBe(true);
+		expect(fileConflicts(many)).toEqual([]);
+		expect(reads).toBeLessThanOrEqual(3 * 2_100);
+	});
+
 	it("offers Keep both or Skip only for a folder against a file", () => {
 		expect(conflictActions([{ ...file(1, "a", "conflict"), typeClash: true }])).toEqual([
 			"keep_both",

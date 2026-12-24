@@ -3560,7 +3560,8 @@ async fn ask_to_print(hub: &mut Hub, channel: &str, file: &std::path::Path, mark
     .await;
 }
 
-/// Wait until what [`ask_to_print`] asked for is printed.
+/// Wait for the marker [`ask_to_print`] has the shell print after the file, then
+/// until the terminal is quiet.
 async fn file_printed(hub: &mut Hub, channel: &str, marker: &str) {
     hub.prints(channel, &format!("<{marker}>")).await;
     hub.quiet(channel).await;

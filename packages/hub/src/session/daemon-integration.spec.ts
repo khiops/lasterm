@@ -534,7 +534,9 @@ describe("the hub's detailed logging", () => {
 			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
 			const mark = await written({ home, agent });
 			await advance(11_000);
-			await until("counts", () => counts(home, "SNAPSHOT_RES").length > 0);
+			await until("counts", () =>
+				["SNAPSHOT_RES", "RESIZE"].every((type) => counts(home, type).length > 0),
+			);
 			expect(total(counts(home, "SNAPSHOT_RES"), "count")).toBe(3);
 			expect(counts(home, "RESIZE")).toHaveLength(1);
 			expect(total(counts(home, "RESIZE"), "count")).toBe(1_040);
@@ -653,6 +655,8 @@ describe("the hub's detailed logging", () => {
 			await until("23 keys", () => keys(agent) === 23);
 			await written({ home, agent });
 			await hub.turn("local", false);
+			// Time for a line the off would add.
+			await pause(50);
 			expect(typing(home)).toEqual([only("INPUT", channelId), only("INPUT", channelId)]);
 		});
 

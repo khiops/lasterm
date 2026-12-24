@@ -364,8 +364,9 @@ its partial beside the target.
 
 **Downloads from the files panel (#840).** A browser hands one file to its own download manager, by the
 content route's ticketed URL; several files, or folders, come to it as one ZIP, whose name and content
-the card below shows first (`utils/host-archive.ts`). In the desktop app, files and folders go through the shell's engine
-(below), and the panel shows them in Transfers with the uploads (`stores/downloads.ts`):
+the card below shows first (`utils/host-archive.ts`). In the desktop app, files and folders go through
+the shell's engine (below), and the panel shows them in Transfers with the uploads
+(`stores/downloads.ts`):
 - **One file** asks where with the system's save dialog, and starts.
 - **Anything else** shows a card first (`DownloadCard.vue`). The page reads each folder chosen with the
   tree route, through the shell's `read_host_tree`: unlike the page's other requests, which end

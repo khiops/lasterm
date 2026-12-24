@@ -1,7 +1,7 @@
 import type { ClientChannel, Client as SshClient } from "ssh2";
 import { SHELL_START_CEILING_MS, shellStartAllowance } from "../session/ssh-exec.js";
+import type { ArchiveFile } from "../transfers/zip-stream.js";
 import { isAgentLogFile } from "./log-files.js";
-import type { ArchiveFile } from "./zip-stream.js";
 
 /**
  * The log files of a remote agent, as its installed program writes them on the

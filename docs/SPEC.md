@@ -267,6 +267,10 @@ Local daemon, single process, binds to 127.0.0.1.
 - Never delivers whole a file seen to change while it is read: a second look before the last 64 KiB
 - A browser's ordinary download reaches the route through a one-use, 60 s ticket made through the
   bearer; the desktop writes the bytes itself (Downloads to the desktop, below)
+- Gives a browser several files and folders as one ZIP (`api/file-archive.ts`,
+  `transfers/archive.ts`), through a ticket that holds the exact plan. It is read as it is sent and
+  never kept on the hub; a file that fails is left out and listed in it, and a lost host cuts the
+  connection rather than end a short archive. No client asks for one yet
 - Lists everything a folder holds (`files/tree.ts`), for a client that downloads it file by file: read
   as the files are, never through the agent; what cannot be read is said, never left out
 - A download with an open response holds its host's connection, as an upload does; its responses

@@ -2344,7 +2344,9 @@ function ownsEscape(target: EventTarget | null): boolean {
 function isTextField(target: EventTarget | null): boolean {
 	return (
 		target instanceof Element &&
-		target.closest('input, textarea, select, [contenteditable="true"]') !== null
+		target.closest('input, textarea, select, [contenteditable="true"]') !== null &&
+		// A choice drawn as a row of buttons, such as the filter of the transfers.
+		target.closest('.app-segments') === null
 	);
 }
 

@@ -64,6 +64,8 @@ import {
 } from "./components/calm-look.fixture.js";
 import { useSessionStore } from "./stores/session.js";
 import { useThemeStore } from "./stores/theme.js";
+import { useTransfersStore } from "./stores/transfers.js";
+import type { UploadView } from "./utils/transfers-view.js";
 
 const live = (id: string, writer?: string): ChannelRow => ({
 	id,
@@ -436,30 +438,67 @@ describe("maximizing the files panel", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 
+	it.each(["docked", "maximized"])(
+		"goes back to the pane on Escape from the transfers' filter, %s",
+		async (form) => {
+			await open();
+			if (form === "maximized") await maximize();
+			(useTransfersStore().uploads as UploadView[]).push({
+				id: "U1",
+				hostId: "H1",
+				channelId: "T1",
+				dir: "/srv",
+				label: "notes.md",
+				items: [],
+				sender: false,
+				notResumable: false,
+				seq: 1,
+				folderConflicts: [],
+				rate: 0,
+				totals: { files: 1, bytes: 1, acked: 1, states: { placed: 1 } },
+			});
+			await settle(4);
+			const filter = document.querySelector<HTMLElement>("#files-panel .app-segments input");
+			filter?.focus();
+			expect(document.activeElement).toBe(filter);
+
+			await press("Escape");
+			await settle(4);
+
+			expect(paneWithKeyboard()).toBe("P1");
+		},
+	);
+
 	it("keeps Escape for a text field, a question, a dialog and a modified press", async () => {
 		await open();
 		await maximize();
 		const panel = document.querySelector("#files-panel") as HTMLElement;
 		const field = Object.assign(document.createElement("input"), { type: "text" });
+		const radio = Object.assign(document.createElement("input"), { type: "radio" });
 		const question = document.createElement("div");
 		question.setAttribute("data-own-escape", "");
 		question.tabIndex = 0;
 		const dialog = document.createElement("div");
 		dialog.setAttribute("aria-modal", "true");
 		dialog.tabIndex = 0;
-		panel.append(field, question, dialog);
 		try {
-			for (const target of [field, question, dialog]) {
+			// One at a time: a dialog on screen keeps Escape for all of them.
+			for (const target of [field, radio, question, dialog]) {
+				panel.append(target);
 				target.focus();
+				expect(document.activeElement).toBe(target);
 				await press("Escape");
 				await settle(2);
 				expect(document.querySelector(".pane-area")?.hasAttribute("inert")).toBe(true);
+				target.remove();
 			}
+			(panel.querySelector("button") as HTMLElement).focus();
 			await press("Escape", { shift: true });
 			await settle(2);
 			expect(document.querySelector(".pane-area")?.hasAttribute("inert")).toBe(true);
 		} finally {
 			field.remove();
+			radio.remove();
 			question.remove();
 			dialog.remove();
 		}

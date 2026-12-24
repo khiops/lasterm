@@ -23,6 +23,7 @@ import "../../styles/base.css";
 import { useConfigStore } from "../../stores/config.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
+import { useHostsStore } from "../../stores/hosts.js";
 import { contrastRatio, TEXT_CONTRAST_AA } from "../../stores/theme.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
@@ -499,7 +500,10 @@ describe("the pause buttons' text", () => {
 		const box = hint();
 		return box?.checkVisibility() ? box.textContent : null;
 	};
-	const progress = async (written: number, status: "running" | "pausing" = "running") => {
+	const progress = async (
+		written: number,
+		status: "running" | "pausing" | "paused" = "running",
+	) => {
 		shell.say([
 			listedDownload("logs", ["under_way", "waiting"], {
 				hostId: NAS,
@@ -560,7 +564,12 @@ describe("the pause buttons' text", () => {
 			expect(seen()).toBeNull();
 		});
 
-		it("are the same element after ten updates, each button with its own text", async () => {
+		it.each([
+			["disconnected", "Connect and resume"],
+			["active", "Resume"],
+		] as const)("are the same element after ten updates, host %s", async (session, resume) => {
+			useHostsStore().updateSessionStatus(NAS, session);
+			await settle();
 			main().focus();
 			await settle();
 			const button = main();
@@ -572,6 +581,10 @@ describe("the pause buttons' text", () => {
 			await progress(12, "pausing");
 			expect(main().textContent?.trim()).toBe("Pause now");
 			expect(seen()).toBe(PAUSE_NOW);
+			expect(document.activeElement).toBe(button);
+			await progress(12, "paused");
+			expect(main().textContent?.trim()).toBe(resume);
+			expect(main()).toBe(button);
 			expect(document.activeElement).toBe(button);
 		});
 
@@ -608,6 +621,33 @@ describe("the pause buttons' text", () => {
 		await settle();
 		expect(shell.orders).toEqual([["logs", { order: "pause" }]]);
 		expect(document.activeElement).toBe(main());
+	});
+
+	it("Discard says what it removes: on hover, and under it without hover", async () => {
+		shell.say([
+			listedDownload("logs", ["failed"], {
+				hostId: NAS,
+				terminal: ON_NAS,
+				status: "ended",
+				holdsPartial: true,
+			}),
+		]);
+		await settle();
+		const discard = root.querySelector("[data-download-discard]") as HTMLElement;
+		const said = document.getElementById(discard.getAttribute("aria-describedby") ?? "");
+		expect(said?.textContent).toBe("Removes the files that could not be saved under their names");
+		expect(said?.checkVisibility()).toBe(false);
+		await userEvent.hover(discard);
+		expect(said?.checkVisibility()).toBe(true);
+		await userEvent.unhover(discard);
+		expect(said?.checkVisibility()).toBe(false);
+
+		await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });
+		await frames();
+		expect(said?.checkVisibility()).toBe(true);
+		expect(said?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+			discard.getBoundingClientRect().bottom,
+		);
 	});
 
 	it("pause text without hover: under each button, always", async () => {

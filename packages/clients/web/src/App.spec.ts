@@ -643,10 +643,58 @@ describe("an empty pane's host, and a new tab", () => {
 		await vi.waitFor(() => expect(emptyPaneShown()).toBeNull());
 		await settle();
 
+		expect(titlesShown()).toHaveLength(2);
 		expect(paneWithKeyboard()).toBe("P1");
 		expect(document.querySelector(".channel-item--selected")?.getAttribute("data-channel-id")).toBe(
 			"T1",
 		);
+	});
+
+	it("makes the filled pane the active one when its host connects and no other has the keyboard", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO_AWAY],
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), vacant("V1")) }] },
+		});
+		hub.answersSpawns = false;
+		await pickHost("bravo");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+
+		accept(hub, hub.frames("SPAWN")[0], "B1");
+		await vi.waitFor(() => expect(emptyPaneShown()).toBeNull());
+		await settle();
+		await runPaletteRow("Release Write Lock");
+
+		expect(hub.frames("WRITE_RELEASE").map((frame) => frame.channelId)).toEqual(["B1"]);
+	});
+
+	it("remembers the filled pane of a tab left while its host connected", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO_AWAY],
+			channels: [live("T1"), live("T2")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: split("vertical", term("T1", "P1"), vacant("V1")) },
+					{ id: "TAB2", root: term("T2", "P2") },
+				],
+			},
+		});
+		hub.answersSpawns = false;
+		await pickHost("bravo");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		const showTab = async (index: number) => {
+			document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[index]?.click();
+			await settle();
+		};
+		await showTab(1);
+		focusPane("P2");
+
+		accept(hub, hub.frames("SPAWN")[0], "B1");
+		await settle();
+		await showTab(0);
+		await runPaletteRow("Release Write Lock");
+
+		expect(hub.frames("WRITE_RELEASE").map((frame) => frame.channelId)).toEqual(["B1"]);
 	});
 
 	it("leaves the host in view when a mixed-host tab's other terminal is still starting there", async () => {
@@ -864,12 +912,8 @@ describe("an empty pane's host, and a new tab", () => {
 		await showTab(0);
 		await mouseDown(pane("LP"));
 		// Still starting, so nothing to take write access on.
-		await press("P", { ctrl: true, shift: true });
-		expect(document.querySelector(".palette-item")).not.toBeNull();
-		expect(document.querySelector(".palette-overlay, .command-palette")?.textContent).not.toContain(
-			"Write Lock",
-		);
-		await press("Escape");
+		await runPaletteRow("Claim Write Lock");
+		expect(hub.frames("WRITE_CLAIM")).toEqual([]);
 		await mouseDown(pane("P1"));
 
 		accept(hub, hub.frames("SPAWN")[0], "A1");
@@ -878,6 +922,8 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(selectedInSidebar()).toBe("T1");
 		await mouseDown(pane("LP"));
 		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
+		await runPaletteRow("Claim Write Lock");
+		expect(hub.frames("WRITE_CLAIM").map((frame) => frame.channelId)).toEqual(["A1"]);
 	});
 
 	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
@@ -2432,14 +2478,14 @@ describe("the terminal the window's commands act on", () => {
 		expect(row("T2")?.classList).toContain("channel-item--selected");
 	});
 
-	it("offers no write-access command on an ended terminal", async () => {
-		await twoPanes(term("T2", "P2"), [live("T1"), ended("T2")]);
+	it("asks no write access on an ended terminal", async () => {
+		const { hub } = await twoPanes(term("T2", "P2"), [live("T1"), ended("T2")]);
 		await mouseDown(pane("P2"));
 
-		await press("P", { ctrl: true, shift: true });
+		await runPaletteRow("Claim Write Lock");
 
-		expect(document.querySelector(".palette-item")).not.toBeNull();
-		expect(writeRows()).toEqual([]);
+		expect(hub.frames("WRITE_CLAIM")).toEqual([]);
+		expect(released(hub)).toEqual([]);
 	});
 
 	it("makes a terminal's pane the active one when another tab holds it", async () => {
@@ -2458,6 +2504,8 @@ describe("the terminal the window's commands act on", () => {
 		});
 
 		await runPaletteRow("T2");
+
+		await vi.waitFor(() => expect(paneWithKeyboard()).toBe("P2"));
 		await runPaletteRow("Release Write Lock");
 
 		expect(released(hub)).toEqual(["T2"]);

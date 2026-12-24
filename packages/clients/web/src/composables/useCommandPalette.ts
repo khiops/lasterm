@@ -224,7 +224,8 @@ export function useCommandPalette() {
 
 	/**
 	 * The terminal the write-access command acts on: the active pane's, once it
-	 * has started and while it has not ended. An empty pane has none.
+	 * has started and while it has not ended. The row stays listed all the same,
+	 * so that the rows do not move under the highlight when a terminal ends.
 	 */
 	function writeTarget(): string | null {
 		const channelId = filesPanelStore.focusedChannelId;
@@ -239,7 +240,8 @@ export function useCommandPalette() {
 		const { prefix, searchQuery } = parsePrefix(raw);
 		const q = searchQuery.toLowerCase();
 
-		const activeChannelId = writeTarget();
+		// The write-lock state of the active pane's terminal; an empty pane has none.
+		const activeChannelId = filesPanelStore.focusedChannelId;
 		const holdsLock = activeChannelId !== null && writeLockStore.isWriter(activeChannelId);
 
 		const scored: ScoredItem[] = [];

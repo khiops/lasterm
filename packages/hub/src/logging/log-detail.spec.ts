@@ -297,7 +297,7 @@ describe("when it ends (A9)", () => {
 		vi.setSystemTime("2026-12-24T04:12:01.000Z");
 		agent.output(channelId, "678");
 		await until("more", () => window.heard.filter(({ type }) => type === "OUTPUT").length === 2);
-		await settle();
+		await until("the count", () => home.lines().some(({ type }) => type === "OUTPUT"));
 
 		const output = home.lines().filter(({ type }) => type === "OUTPUT");
 		expect(output).toEqual([
@@ -306,6 +306,9 @@ describe("when it ends (A9)", () => {
 		expect(home.lines().at(-1)).toEqual(output[0]);
 		await until("off", () => agent.wishes().at(-1)?.level === "off");
 		expect(await hub.machine(host.id)).toMatchObject({ on: false, state: "ended", date: ENDS_AT });
+		// Stopping writes what is still queued: no other count comes.
+		await hub.stop();
+		expect(home.lines().filter(({ type }) => type === "OUTPUT")).toEqual(output);
 	});
 
 	it("while running and silent: found at the next look, within a minute", async () => {
@@ -616,13 +619,10 @@ describe("config.toml asks for detail (A11)", () => {
 		const window = await hub.window();
 		const ofIt = () => home.lines().filter(({ hostId }) => hostId === host.id);
 		await until("off", () => agent.wishes().at(-1)?.level === "off");
-		await settle();
-		const before = ofIt().length;
-		expect(before).toBeGreaterThan(0);
-		agent.output(await window.spawn(host.id), "not recorded");
+		await until("its lines", () => ofIt().length > 0);
+		const unrecorded = await window.spawn(host.id);
+		agent.output(unrecorded, "not recorded");
 		await until("the output", () => window.heard.some(({ type }) => type === "OUTPUT"));
-		await settle();
-		expect(ofIt()).toHaveLength(before);
 		const copy = (await hub.request("POST", `/api/hosts/${host.id}/duplicate`)).json().id;
 		const { byHand: level, machines } = await hub.state();
 		expect(level).toBe("trace");
@@ -633,6 +633,9 @@ describe("config.toml asks for detail (A11)", () => {
 				{ id: copy, on: true, state: "not_connected", date: null },
 			]),
 		);
+		// Stopping writes what is still queued, within the hub's own bound.
+		await hub.stop();
+		expect(home.lines().filter(({ channelId }) => channelId === unrecorded)).toEqual([]);
 	});
 
 	it("one turned off is an exception, kept over a restart, and config.toml keeps its bytes", async () => {

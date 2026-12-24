@@ -564,6 +564,9 @@ describe("the keyboard, once the button pressed is gone", () => {
 		await nextTick();
 		await use(one(opener));
 		await userEvent.fill(one("#te-name"), "ours");
+		// The new name of a theme edited is looked up first: it is free.
+		if (opener === ".theme-card-edit")
+			mocks.hubFetch.mockResolvedValueOnce(Response.json({}, { status: 404 }));
 		mocks.hubFetch.mockResolvedValueOnce(Response.json({}));
 		const save = [...document.querySelectorAll<HTMLElement>(".theme-editor button")].find(
 			(el) => el.textContent?.trim() === "Save",

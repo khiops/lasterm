@@ -40,6 +40,7 @@
 				<label class="theme-editor-label" for="te-name">{{ t('name') }}</label>
 				<input
 					id="te-name"
+					ref="nameInput"
 					v-model="draft.name"
 					class="theme-editor-input app-field"
 					:aria-invalid="nameError ? 'true' : undefined"
@@ -170,12 +171,21 @@
 				:disabled="!!nameError || saving"
 				@click="handleSave"
 			>
-				{{ t(saving ? 'saving' : 'save') }}
+				{{ t(saving || checkingName ? 'saving' : 'save') }}
 			</AppButton>
 		</div>
 
 		<!-- Save error -->
 		<div v-if="saveError" class="theme-editor-save-error text-error">{{ saveError }}</div>
+
+		<ConfirmDialog
+			:visible="askingToReplace"
+			:title="t('replaceTitle')"
+			:message="t('replaceAsk', { name: draft.name })"
+			:confirm-label="t('replace')"
+			@confirm="replaceOther"
+			@cancel="askingToReplace = false"
+		/>
 	</div>
 </template>
 
@@ -183,7 +193,7 @@
 import { ref, reactive, computed, nextTick, watch, onUnmounted } from "vue";
 import { giveLostKeyboardBack } from "../../composables/useModalFocus.js";
 import type { LastermTheme, LastermThemeColors, LastermThemeUi } from "@lasterm/shared";
-import { THEME_NAME_REGEX } from "@lasterm/shared";
+import { BUNDLED_THEME_NAMES, THEME_NAME_REGEX } from "@lasterm/shared";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { message } from "../../i18n/messages.js";
 import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
@@ -195,6 +205,7 @@ import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
 import AppButton from "../AppButton.vue";
 import AppIcon from "../AppIcon.vue";
+import ConfirmDialog from "../ConfirmDialog.vue";
 
 const props = defineProps<{
 	theme?: LastermTheme;
@@ -265,6 +276,7 @@ const nameError = computed(() => {
 	if (draft.name === "") return t("nameRequired");
 	if (!THEME_NAME_REGEX.test(draft.name))
 		return t("nameSyntax");
+	if (!isNew.value && BUNDLED_THEME_NAMES.has(draft.name)) return t("nameBundled");
 	return "";
 });
 
@@ -353,35 +365,87 @@ function handleExport() {
 
 // ── Save ────────────────────────────────────────────────────────────
 
+const nameInput = ref<HTMLInputElement | null>(null);
+/** Whether the hub is being asked if the name typed is another theme's. */
+const checkingName = ref(false);
+const askingToReplace = ref(false);
+let closed = false;
+onUnmounted(() => {
+	closed = true;
+});
+
+function hubRequest(path: string, method: string, body?: LastermTheme): Promise<Response> {
+	return hubFetch(`${hubBaseUrl()}${path}`, {
+		method,
+		headers: {
+			...(body !== undefined && { "Content-Type": "application/json" }),
+			Authorization: `Bearer ${authStore.token ?? ""}`,
+		},
+		...(body !== undefined && { body: JSON.stringify(body) }),
+	});
+}
+
+async function failureOf(response: Response): Promise<SaveFailure> {
+	const body = (await response.json().catch(() => null)) as { message?: string } | null;
+	return body?.message == null ? { status: response.status } : { detail: body.message };
+}
+
+const failureFrom = (err: unknown): SaveFailure =>
+	err instanceof Error ? { detail: err.message } : { network: true };
+
+/**
+ * An edit is saved under the name typed, so the name of another theme would replace that one. The
+ * hub says whether there is one: the list read before may be out of date. What it says counts for
+ * nothing if the editor is closed by then, or shows another name.
+ */
 async function handleSave() {
-	if (nameError.value) return;
+	if (nameError.value || checkingName.value) return;
+	const name = draft.name;
+	if (!isNew.value && name !== source.name) {
+		saveFailure.value = null;
+		checkingName.value = true;
+		let taken = false;
+		let failure: SaveFailure | null = null;
+		try {
+			const response = await hubRequest(`/api/themes/${encodeURIComponent(name)}`, "GET");
+			taken = response.ok;
+			if (!taken && response.status !== 404) failure = await failureOf(response);
+			// Left unread, the answer would hold the desktop's relay.
+			else await response.body?.cancel().catch(() => {});
+		} catch (err) {
+			failure = failureFrom(err);
+		} finally {
+			checkingName.value = false;
+		}
+		if (closed || draft.name !== name) return;
+		saveFailure.value = failure;
+		askingToReplace.value = taken;
+		if (failure !== null || taken) return;
+	}
+	await save();
+}
+
+function replaceOther() {
+	askingToReplace.value = false;
+	// Save is off while the hub answers, and the keyboard would leave the editor with it.
+	nameInput.value?.focus();
+	void save();
+}
+
+async function save() {
+	const theme = buildThemeFromDraft();
 	// The button, disabled meanwhile, loses the keyboard.
 	const had = document.activeElement;
 	saving.value = true;
 	saveFailure.value = null;
 
-	const theme = buildThemeFromDraft();
-
 	try {
-		const method = isNew.value ? "POST" : "PUT";
-		const url = isNew.value
-			? `${hubBaseUrl()}/api/themes`
-			: `${hubBaseUrl()}/api/themes/${encodeURIComponent(theme.name)}`;
-
-		const response = await hubFetch(url, {
-			method,
-			headers: {
-				"Content-Type": "application/json",
-				Authorization: `Bearer ${authStore.token ?? ""}`,
-			},
-			body: JSON.stringify(theme),
-		});
+		const response = isNew.value
+			? await hubRequest("/api/themes", "POST", theme)
+			: await hubRequest(`/api/themes/${encodeURIComponent(theme.name)}`, "PUT", theme);
 
 		if (!response.ok) {
-			const body = (await response.json().catch(() => null)) as {
-				message?: string;
-			} | null;
-			saveFailure.value = body?.message == null ? { status: response.status } : { detail: body.message };
+			saveFailure.value = await failureOf(response);
 			return;
 		}
 
@@ -391,7 +455,7 @@ async function handleSave() {
 		await themeStore.setTheme(theme);
 		emit("saved", theme);
 	} catch (err) {
-		saveFailure.value = err instanceof Error ? { detail: err.message } : { network: true };
+		saveFailure.value = failureFrom(err);
 	} finally {
 		saving.value = false;
 		if (saveFailure.value !== null) void nextTick(() => giveLostKeyboardBack(had));

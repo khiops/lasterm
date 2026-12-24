@@ -3159,8 +3159,8 @@ hub drops its record; an interrupted one stays across restarts until it is resum
 |--------|------|------|--------------|
 | GET | `/api/themes` | ● | `Theme[]` (built-in + user) |
 | GET | `/api/themes/:name` | ● | `Theme` |
-| POST | `/api/themes` | ● | CreateTheme → `{ name }` (201). 409 `THEME_EXISTS` |
-| PUT | `/api/themes/:name` | ● | UpdateTheme → `{ name }` |
+| POST | `/api/themes` | ● | CreateTheme → `{ name }` (201). 409 `THEME_EXISTS`, or `BUNDLED_THEME` for the name of a theme the hub ships but cannot load |
+| PUT | `/api/themes/:name` | ● | UpdateTheme → `{ name }`: replaces the theme of that name, or creates it. 409 `BUNDLED_THEME` for a theme the hub ships |
 | DELETE | `/api/themes/:name` | ● | 204. 409 `BUNDLED_THEME` for a theme the hub ships |
 
 #### Wallpapers

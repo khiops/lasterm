@@ -189,6 +189,7 @@ Precondition: 2+ live channels with output, agent running as daemon.
 - Change a terminal color (e.g. red) → terminal updates live
 - Change the Accent color → chrome updates live
 - Type a name no theme has, then Save → theme file written, appears in picker
+- Edit a theme of your own, type the name of another one → Save asks before replacing it; the name of a theme that comes with Lasterm is refused
 - Cancel → changes discarded, original theme restored
 
 ### 22. Theme import/export

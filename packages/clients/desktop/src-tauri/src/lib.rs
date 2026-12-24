@@ -7,6 +7,7 @@ mod channel;
 mod display_language;
 mod downloads;
 mod explorer_menu;
+mod host_tree;
 pub mod hub_log;
 mod logs_folder;
 mod native_messages;
@@ -6549,20 +6550,30 @@ fn cancel_running(download_id: &str, item_id: Option<&str>) -> Result<usize, Str
 
 /// The URL the hub serves `wanted` at.
 fn download_url(port: u16, wanted: &Wanted) -> Result<String, String> {
-    let (Wanted::HostFile { host_id: id, .. } | Wanted::MachineLogs { machine_id: id }) = wanted;
+    match wanted {
+        Wanted::HostFile { host_id, path } => host_url(port, host_id, "files/content", path),
+        Wanted::MachineLogs { machine_id } => {
+            let id = checked_id(machine_id)?;
+            relay_hub_url(port, &format!("/api/logs/machines/{id}/content"))
+        }
+    }
+}
+
+/// The URL of a host's `route` for one of its paths.
+fn host_url(port: u16, host_id: &str, route: &str, path: &str) -> Result<String, String> {
+    let id = checked_id(host_id)?;
+    let mut url = reqwest::Url::parse(&relay_hub_url(port, &format!("/api/hosts/{id}/{route}"))?)
+        .map_err(|error| format!("INVALID_PATH: {error}"))?;
+    url.query_pairs_mut().append_pair("path", path);
+    Ok(url.to_string())
+}
+
+/// An id that stays one part of a URL's path.
+fn checked_id(id: &str) -> Result<&str, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("INVALID_HOST: not a host id".to_string());
     }
-    let route = match wanted {
-        Wanted::HostFile { .. } => format!("/api/hosts/{id}/files/content"),
-        Wanted::MachineLogs { .. } => format!("/api/logs/machines/{id}/content"),
-    };
-    let mut url = reqwest::Url::parse(&relay_hub_url(port, &route)?)
-        .map_err(|error| format!("INVALID_PATH: {error}"))?;
-    if let Wanted::HostFile { path, .. } = wanted {
-        url.query_pairs_mut().append_pair("path", path);
-    }
-    Ok(url.to_string())
+    Ok(id)
 }
 
 /// Write one file of a download under a root a dialog chose (#840 D4, the one-file part of A).
@@ -6689,16 +6700,23 @@ fn download_endpoint(
     wanted: &Wanted,
     idle: std::time::Duration,
 ) -> Result<(reqwest::Client, String), String> {
-    let connection = established_hub_connection()?;
-    if port != connection.port {
+    let (established, client) = hub_download_client(idle)?;
+    if port != established {
         return Err("download names a different hub endpoint".to_string());
     }
+    Ok((client, download_url(port, wanted)?))
+}
+
+/// The established hub's port, and a client that keeps to it: its pinned TLS
+/// identity, no total time limit, and `idle` for each wait for bytes.
+fn hub_download_client(idle: std::time::Duration) -> Result<(u16, reqwest::Client), String> {
+    let connection = established_hub_connection()?;
     let client = downloads::download_client(
         pinned_hub_tls_config(connection.expected_spki.clone())?,
         same_endpoint_redirects(),
         idle,
     )?;
-    Ok((client, download_url(connection.port, wanted)?))
+    Ok((connection.port, client))
 }
 
 /// Stop one file of a download, or every file of it.
@@ -7416,6 +7434,8 @@ pub fn run() {
                 get_hub_auth_token,
                 get_hub_port,
                 relay_hub_request,
+                host_tree::read_host_tree,
+                host_tree::cancel_host_tree,
                 relay_hub_upload_start,
                 relay_hub_upload_chunk,
                 relay_hub_upload_finish,
@@ -8613,6 +8633,65 @@ mod tests {
                 code: None,
             },
         }
+    }
+
+    #[test]
+    fn read_host_tree_gives_the_hubs_answer_with_its_status() {
+        let _guard = hub_connection_test_guard();
+        let key_pair = rcgen::KeyPair::generate().unwrap();
+        let peer = TestTlsPeer::answering(
+            &key_pair,
+            b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"no\": 1}",
+        );
+        let _reset = establish_for_test(peer.port, key_pair.subject_public_key_info());
+        let read = |host: &'static str| {
+            let token = async { Ok(Some("THE-BEARER".to_string())) };
+            tauri::async_runtime::block_on(host_tree::read(host, "/srv/a b&c", "R1", token))
+        };
+        // An id that would leave its place in the URL is refused before any request.
+        let refused = read("../hosts").unwrap_err();
+        assert!(refused.starts_with("INVALID_HOST"), "{refused}");
+        // 413 is 0x01 0x9D.
+        assert_eq!(
+            read("01K840HOST0000000000000001").unwrap(),
+            b"\x01\x9d{\"no\": 1}"
+        );
+        let head = peer.assert_http_request();
+        assert_eq!(
+            head.lines().next(),
+            Some("GET /api/hosts/01K840HOST0000000000000001/files/tree?path=%2Fsrv%2Fa+b%26c HTTP/1.1")
+        );
+        assert!(head
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("authorization: Bearer THE-BEARER")));
+    }
+
+    /// The hub that never answers stands for one that reads a large folder.
+    #[test]
+    fn read_host_tree_ends_when_the_page_leaves_it() {
+        // Nothing else ends it: neither a minute without a byte nor the page's 25 s.
+        assert_eq!(host_tree::NO_LIMIT, Duration::from_secs(86_400));
+        let _guard = hub_connection_test_guard();
+        let hub = install_silent_hub();
+        let read = |id: &'static str| async move {
+            let token = async { Ok(Some("T".to_string())) };
+            host_tree::read("01K840HOST0000000000000001", "/x", id, token).await
+        };
+        tauri::async_runtime::block_on(async {
+            let soon = Duration::from_millis(300);
+            let mut reading = std::pin::pin!(read("R2"));
+            // Another reading's end is not its own.
+            host_tree::cancel_host_tree("R3".into()).await.unwrap();
+            assert!(tokio::time::timeout(soon, &mut reading).await.is_err());
+            host_tree::cancel_host_tree("R2".into()).await.unwrap();
+            let ended = tokio::time::timeout(Duration::from_secs(5), reading).await;
+            assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
+            // The end can be taken before the reading that it is for.
+            let ended = tokio::time::timeout(Duration::from_secs(5), read("R3")).await;
+            assert_eq!(ended.unwrap(), Err("cancelled".to_string()));
+        });
+        drop(hub);
+        *HUB_CONNECTION.lock().unwrap() = None;
     }
 
     #[test]

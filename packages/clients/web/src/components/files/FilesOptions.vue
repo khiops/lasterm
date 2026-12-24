@@ -345,9 +345,8 @@ function openSettings(): void {
 <style scoped>
 .files-options {
 	border-top: 1px solid var(--s-line);
-	min-height: 0;
-	/* In a very low panel, the height a question's title and buttons need, or what there is. */
-	max-height: max(45%, 120px);
+	flex-shrink: 0;
+	max-height: 45%;
 	overflow-y: auto;
 }
 
@@ -422,6 +421,8 @@ function openSettings(): void {
 
 .files-scope {
 	display: grid;
+	/* No wider than the panel, however long a host's name. */
+	grid-template-columns: minmax(0, 1fr);
 	gap: 8px;
 	margin: 6px 0 2px;
 	padding: 12px;

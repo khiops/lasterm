@@ -442,6 +442,17 @@ function onSplitDown(event: PointerEvent): void {
 	min-height: 0;
 }
 
+/* An option asks its scope: until it is answered, Files asks for the height of its header and its
+   options, which Transfers gives up in a low panel. The list keeps the part the options leave. */
+.files-part:has(.files-scope) {
+	flex: 1 1 auto;
+}
+
+.files-part:has(.files-scope) > .files-browser {
+	flex-basis: 0;
+	overflow: hidden;
+}
+
 /* A retarget to another host: an accent ring that fades out. */
 .files-part--retarget .files-header {
 	animation: files-retarget 600ms ease-out;
@@ -560,5 +571,9 @@ function onSplitDown(event: PointerEvent): void {
 
 .files-transfers--collapsed {
 	flex: 0 0 auto;
+}
+
+.files-part:has(.files-scope) ~ .files-transfers:not(.files-transfers--collapsed) {
+	flex-shrink: 1;
 }
 </style>

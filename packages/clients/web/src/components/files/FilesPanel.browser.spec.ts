@@ -735,26 +735,98 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		}
 	});
 
-	it("keeps the question's title and buttons apart in a very low panel, its files at their least", async () => {
-		useFilesPanelStore().setOptionsExpanded(true);
-		useFilesPanelStore().setTransfersShare(0.7);
+	describe.each([
+		["the narrowest panel", { form: "docked", width: 300, height: 450 }],
+		// `mountPanel` leaves 20 px beside the width it is given, which a sheet fills.
+		["a sheet 360 px wide", { form: "sheet", width: 340, height: 480 }],
+	] as const)("a question in %s, very low, its files at their least", (_, size) => {
+		it.each(LANGUAGES.flatMap((language) => [[language, 1] as const, [language, 2] as const]))(
+			"shows its title and buttons whole, and gives the room back: %s, warnings: %i",
+			async (language, warnings) => {
+				await page.viewport(1_200, 700);
+				await useDisplayLanguageStore().choose(language);
+				const [host] = useHostsStore().hosts;
+				if (host !== undefined)
+					host.label = "backup-server-with-a-very-long-name.internal.example.com";
+				if (warnings === 1) {
+					// Only the host has a value of its own: Everywhere alone drops something.
+					mocks.hubFetch.mockImplementation(async (url: unknown) => {
+						const answer = await answerCascade(url);
+						if (!answer.ok) return answer;
+						const { terminal } = await answer.json();
+						return new Response(JSON.stringify({ terminal: { ...terminal, channel: {} } }));
+					});
+				}
+				useAuthStore().clientId = "ME";
+				useWriteLockStore().handleWriteLock(ON_NAS, "ME");
+				mocks.listHostFiles.mockResolvedValue({
+					ok: true,
+					value: { path: "/srv/drop", entries: files, truncated: 0 },
+				});
+				useFilesPanelStore().setTransfersShare(0.7);
+				const root = await mountPanel(BUNDLED_THEMES.nord as (typeof BUNDLED_THEMES)[string], size);
+				await frames();
+				const places = () =>
+					[".files-pathbar", ".files-actions", ".files-options", ".files-transfers"].map((each) => {
+						const { top, bottom } = (root.querySelector(each) as Element).getBoundingClientRect();
+						return [each, top, bottom];
+					});
+				const before = places();
+
+				// Follow the terminal's directory.
+				const follow = root.querySelectorAll<HTMLElement>('.files-option input[role="switch"]')[1];
+				follow?.click();
+				await frames();
+				expect(root.querySelectorAll(".files-scope__drops")).toHaveLength(warnings);
+				const title = root.querySelector(".files-scope__ask") as HTMLElement;
+				const choices = root.querySelector(".files-scope__choices") as HTMLElement;
+				const buttons = [...choices.querySelectorAll("button")];
+				expect(buttons).toHaveLength(3);
+				expect(title.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+					choices.getBoundingClientRect().top,
+				);
+				for (const el of [title, choices, ...buttons]) {
+					const box = el.getBoundingClientRect();
+					for (const around of [".files-options", ".files-part", ".files-panel"]) {
+						const view = (root.querySelector(around) as Element).getBoundingClientRect();
+						const what = `${el.className} in ${around}`;
+						expect(box.top, what).toBeGreaterThanOrEqual(view.top);
+						expect(box.bottom, what).toBeLessThanOrEqual(view.bottom);
+						expect(box.left, what).toBeGreaterThanOrEqual(view.left);
+						expect(box.right, what).toBeLessThanOrEqual(view.right);
+					}
+				}
+				for (const el of [title, ...buttons]) {
+					const box = el.getBoundingClientRect();
+					const shown = document.elementFromPoint(
+						box.left + box.width / 2,
+						box.top + box.height / 2,
+					);
+					expect(el.contains(shown), `${el.textContent} is covered`).toBe(true);
+				}
+
+				await userEvent.keyboard("{Escape}");
+				await frames();
+				expect(root.querySelector(".files-scope")).toBeNull();
+				expect(document.activeElement).toBe(follow);
+				expect(places()).toEqual(before);
+			},
+		);
+	});
+
+	it("keeps the list in view under a question, in a panel of an ordinary height", async () => {
+		mocks.listHostFiles.mockResolvedValue({
+			ok: true,
+			value: { path: "/srv/drop", entries: files, truncated: 0 },
+		});
 		const root = await mountPanel(BUNDLED_THEMES.nord as (typeof BUNDLED_THEMES)[string], {
-			height: 450,
+			height: 800,
 		});
 		root.querySelector<HTMLElement>('.files-option input[role="switch"]')?.click();
 		await frames();
-		const [view, title, buttons] = [
-			".files-options",
-			".files-scope__ask",
-			".files-scope__choices",
-		].map((each) => (root.querySelector(each) as Element).getBoundingClientRect()) as [
-			DOMRect,
-			DOMRect,
-			DOMRect,
-		];
-		expect(title.top).toBeGreaterThanOrEqual(view.top);
-		expect(title.bottom).toBeLessThanOrEqual(buttons.top);
-		expect(buttons.bottom).toBeLessThanOrEqual(view.bottom);
+		expect(root.querySelector(".files-scope")).not.toBeNull();
+		// Three rows of 28 px.
+		expect(root.querySelector(".files-list")?.clientHeight).toBeGreaterThanOrEqual(84);
 	});
 
 	it("shows the last of twelve folders, the first by scrolling the path", async () => {

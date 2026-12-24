@@ -530,14 +530,20 @@ fn stop_record(record: &IdentityRecord, wait_bound: Duration) -> io::Result<Stop
 
     let deadline = Instant::now() + wait_bound;
     loop {
-        match process.status(record)? {
-            ProcessStatus::Gone => return Ok(StopOutcome::Stopped),
-            ProcessStatus::Mismatch => return Ok(StopOutcome::RecordDoesNotMatchLiveProcess),
-            ProcessStatus::Matching if Instant::now() >= deadline => {
-                return Ok(StopOutcome::StillRunningAtBound);
-            }
-            ProcessStatus::Matching => std::thread::sleep(Duration::from_millis(25)),
+        match process.status(record) {
+            Ok(ProcessStatus::Gone) => return Ok(StopOutcome::Stopped),
+            Ok(ProcessStatus::Mismatch) => return Ok(StopOutcome::RecordDoesNotMatchLiveProcess),
+            Ok(ProcessStatus::Matching) => {}
+            // Windows may stop naming the image of a process it is ending before
+            // it signals the handle. That handle was checked and terminated:
+            // only its signal says the process is gone.
+            Err(_) if cfg!(windows) => {}
+            Err(error) => return Err(error),
         }
+        if Instant::now() >= deadline {
+            return Ok(StopOutcome::StillRunningAtBound);
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -710,6 +716,10 @@ impl ProcessReference {
     }
 
     fn status(&self, record: &IdentityRecord) -> io::Result<ProcessStatus> {
+        #[cfg(all(test, windows))]
+        if tests::status_query_fails() {
+            return Err(io::Error::from_raw_os_error(5));
+        }
         #[cfg(target_os = "linux")]
         {
             let Self::Linux(process) = self;
@@ -1486,6 +1496,83 @@ mod tests {
         }
         // Mutation caught: a loose `.old-` prefix, another directory, or an
         // arbitrary suffix must not widen the process identity check.
+    }
+
+    #[cfg(windows)]
+    thread_local! {
+        /// How many of this thread's next status queries answer, then how many
+        /// of those after them fail.
+        static STATUS_QUERIES: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    }
+
+    /// Whether this status query is one set to fail.
+    #[cfg(windows)]
+    pub(super) fn status_query_fails() -> bool {
+        STATUS_QUERIES.with(|queries| match queries.get() {
+            (0, 0) => false,
+            (0, failing) => {
+                queries.set((0, failing - 1));
+                true
+            }
+            (answering, failing) => {
+                queries.set((answering - 1, failing));
+                false
+            }
+        })
+    }
+
+    /// Windows stops naming the image of a process it is ending before it
+    /// signals the process's handle (#1256).
+    #[cfg(windows)]
+    #[test]
+    fn a_query_that_fails_after_the_termination_leaves_the_stop_waiting() {
+        let state_dir = temp_dir();
+        let (mut child, record) = running_process(test_socket("query-fails-after"));
+        // The check before the termination answers, the first query after it fails.
+        STATUS_QUERIES.set((1, 1));
+        write_live_record(&state_dir, &record).unwrap();
+        assert_eq!(
+            stop(&state_dir, &record.socket, Duration::from_secs(10)).unwrap(),
+            StopOutcome::Stopped
+        );
+        assert!(child.try_wait().unwrap().is_some());
+        assert!(!live_record_path(&state_dir, &record.socket).exists());
+        fs::remove_dir_all(state_dir).unwrap();
+        // Mutation caught: returning the query's error fails a stop whose
+        // process is going away.
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn queries_that_fail_up_to_the_bound_never_report_a_stop() {
+        let state_dir = temp_dir();
+        let (mut child, record) = running_process(test_socket("query-fails-on"));
+        STATUS_QUERIES.set((1, u32::MAX));
+        write_live_record(&state_dir, &record).unwrap();
+        let outcome = stop(&state_dir, &record.socket, Duration::from_millis(100));
+        STATUS_QUERIES.set((0, 0));
+        assert_eq!(outcome.unwrap(), StopOutcome::StillRunningAtBound);
+        assert!(live_record_path(&state_dir, &record.socket).exists());
+        child.wait().unwrap();
+        fs::remove_dir_all(state_dir).unwrap();
+        // Mutation caught: taking a failed query for a process that is gone.
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_query_that_fails_before_the_termination_stops_nothing() {
+        let state_dir = temp_dir();
+        let (mut child, record) = running_process(test_socket("query-fails-before"));
+        STATUS_QUERIES.set((0, 1));
+        write_live_record(&state_dir, &record).unwrap();
+        let error = stop(&state_dir, &record.socket, Duration::from_secs(10)).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert!(child.try_wait().unwrap().is_none(), "nothing was terminated");
+        assert!(live_record_path(&state_dir, &record.socket).exists());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        fs::remove_dir_all(state_dir).unwrap();
+        // Mutation caught: terminating a process whose identity was not checked.
     }
 
     #[test]

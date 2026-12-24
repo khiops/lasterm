@@ -1,7 +1,7 @@
 <template>
-	<div class="settings-category">
+	<div ref="pageEl" class="settings-category">
 		<!-- Scope override banner (host/channel only) -->
-		<div v-if="hasWallpaperOverride && scope !== 'global'" class="scope-override-banner">
+		<div v-if="hasWallpaperOverride && scope !== 'global'" ref="overrideEl" class="scope-override-banner">
 			<span>{{ t('overrides') }}</span>
 			<AppButton kind="quiet" size="small" class="scope-override-reset" @click="resetWallpaperOverride">
 				{{ t('reset') }}
@@ -166,8 +166,9 @@
 
 <script setup lang="ts">
 import type { BackgroundMode, WindowEffect } from "@lasterm/shared";
-import { computed, onMounted, onUnmounted, ref, shallowReactive, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch } from "vue";
 import { useFileDrop } from "../../../composables/useFileDrop.js";
+import { giveLostKeyboardBack, useKeyboardAfter } from "../../../composables/useModalFocus.js";
 import {
 	isTauriRuntime,
 	usePlatformInfo,
@@ -177,6 +178,7 @@ import { wallpaperEffects, wallpaperMessages } from "../../../i18n/settings-cate
 import { settingsCategoryMessages } from "../../../i18n/settings-navigation-messages.js";
 import { type AssetHandle, acquireAsset, assetVersion } from "../../../utils/asset-holder.js";
 import { assetAccessReady, hubBaseUrl } from "../../../utils/hub-url.js";
+import { firstTabbable } from "../../../utils/focusable.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
@@ -214,6 +216,7 @@ function t(key: keyof typeof wallpaperMessages, parameters?: Readonly<Record<str
 
 const wallpapers = ref<string[]>([]);
 const uploadError = ref("");
+const pageEl = ref<HTMLElement | null>(null);
 const uploadErrorText = computed(() => {
 	const error = uploadError.value;
 	if (error === wallpaperMessages.tooLarge[0]) return t("tooLarge");
@@ -450,6 +453,9 @@ async function deleteWallpaper(filename: string): Promise<void> {
 			headers: { Authorization: `Bearer ${authStore.token ?? ""}` },
 		});
 		await loadWallpapers();
+		// Its button is gone with it.
+		await nextTick();
+		giveLostKeyboardBack(null, () => pageEl.value?.querySelector<HTMLElement>(".wallpaper-upload-btn") ?? null);
 		// If the deleted wallpaper was selected, clear it
 		if (currentWallpaper.value === filename) {
 			await clearWallpaper();
@@ -466,6 +472,14 @@ async function updateBlur(value: unknown): Promise<void> {
 async function updateDim(value: unknown): Promise<void> {
 	await settingsStore.updateSetting(props.scope, "terminal", "wallpaperDim", value as number);
 }
+
+// Reset, its button goes: the keyboard is on the page's first setting.
+const overrideEl = ref<HTMLElement | null>(null);
+useKeyboardAfter(
+	() => hasWallpaperOverride.value && props.scope !== "global",
+	overrideEl,
+	firstTabbable,
+);
 
 async function resetWallpaperOverride(): Promise<void> {
 	for (const key of WALLPAPER_OVERRIDE_KEYS) {

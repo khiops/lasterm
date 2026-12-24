@@ -13,7 +13,7 @@
 		<!-- In the top layer, so that no scrolling list clips it. It touches the button: the
 		     pointer goes from one to the other without leaving both. -->
 		<span :id="hintId" ref="hint" class="button-hint__place" role="tooltip" popover="manual" :hidden="text === null">
-			<span class="button-hint__text">{{ text }}</span>
+			<span class="app-float surface-float button-hint__text">{{ text }}</span>
 		</span>
 	</span>
 </template>
@@ -108,18 +108,14 @@ onBeforeUnmount(() => listen(false));
 	padding: 4px 0;
 	border: none;
 	background: transparent;
-	color: inherit;
+	color: var(--s-soft);
 	max-width: min(280px, calc(100vw - 8px));
 }
 
 .button-hint__text {
 	display: block;
 	padding: 6px 8px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	box-shadow: var(--nt-shadow);
+	border-radius: 8px;
 	font-size: 12px;
 	font-weight: 400;
 	line-height: 1.4;

@@ -1,30 +1,35 @@
 <template>
-	<!-- What an upload's row and a download's share: a name, where it goes, a bar, bytes and rate, the
-	     state in words, and the tree on demand. -->
-	<div class="transfer-row" :class="{ 'transfer-row--warn': warn }">
+	<!-- What an upload's row and a download's share: its direction, a name, where it goes, a bar, bytes
+	     and rate, the state in words, and the tree on demand. -->
+	<div class="transfer-row" :class="{ 'transfer-row--warn': warn, 'transfer-row--done': done }">
 		<div class="transfer-row__head">
-			<button
-				type="button"
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				class="transfer-row__expand"
 				:aria-expanded="open"
-				:aria-label="t(open ? copy.hideFiles : copy.showFiles, { upload: label })"
+				:label="t(open ? copy.hideFiles : copy.showFiles, { upload: label })"
 				@click="open = !open"
 			>
 				<FilesIcon :name="open ? 'chevron-down' : 'chevron-right'" />
-			</button>
-			<slot name="icon" />
+			</AppButton>
+			<span class="transfer-row__direction" role="img" :aria-label="t(copy[direction])">
+				<FilesIcon :name="direction" />
+			</span>
 			<span class="transfer-row__name" :title="`${label} → ${destination}`">{{ label }}</span>
 			<span class="transfer-row__dest" :title="folder">→ {{ destination }}</span>
-			<button
+			<AppButton
 				v-if="dismissible"
-				type="button"
+				kind="quiet"
+				size="small"
+				icon
 				class="transfer-row__dismiss"
-				:aria-label="t(copy.dismissUpload, { upload: label })"
-				:title="t(uploadPreflightMessages.dismiss)"
+				:label="t(copy.dismissUpload, { upload: label })"
 				@click="emit('dismiss')"
 			>
 				<FilesIcon name="close" />
-			</button>
+			</AppButton>
 		</div>
 		<div
 			class="transfer-row__bar"
@@ -52,9 +57,9 @@
 				:cancel="cancel"
 			/>
 			<li v-if="tree.length > shownRoots.length" class="transfer-row__more">
-				<button type="button" class="transfer-row__more-button" @click="shown += ROWS_SHOWN">
+				<AppButton kind="quiet" size="small" @click="shown += ROWS_SHOWN">
 					{{ t(uploadPreflightMessages.more, { count: number(tree.length - shownRoots.length) }) }}
-				</button>
+				</AppButton>
 			</li>
 		</ul>
 	</div>
@@ -76,6 +81,7 @@ import {
 	type UploadCounts,
 	type UploadItemView,
 } from "../../utils/transfers-view.js";
+import AppButton from "../AppButton.vue";
 import FilesIcon from "./FilesIcon.vue";
 import TransferNode from "./TransferNode.vue";
 
@@ -90,6 +96,8 @@ const props = defineProps<{
 	rate: number;
 	state: string;
 	dismissible: boolean;
+	/** Whether every folder of it is there, which the totals do not tell: asked once they show nothing left. */
+	foldersThere: () => boolean;
 	/** Its items, read once the tree is open. */
 	items: () => readonly UploadItemView[];
 	/** Send or fetch an item again, and stop one: absent for a reader. */
@@ -109,9 +117,13 @@ const open = ref(false);
 const shown = ref(ROWS_SHOWN);
 
 const warn = computed(() => needsAttention(props.totals));
+/** Everything arrived, folders included. */
+const done = computed(
+	() => (props.totals.files === 0 || isFullyPlaced(props.totals)) && props.foldersThere(),
+);
 /** Empty files and folders have no bytes to count: the bar is full once they are all there. */
 const percent = computed(() =>
-	props.totals.bytes === 0 && isFullyPlaced(props.totals) ? 100 : percentOf(props.totals),
+	props.totals.bytes === 0 && (done.value || isFullyPlaced(props.totals)) ? 100 : percentOf(props.totals),
 );
 const bytes = computed(() => bytesText(props.totals, props.rate, language));
 /** Below this, the tree is rebuilt at each update. */
@@ -151,11 +163,7 @@ const shownRoots = computed(() => tree.value.slice(0, shown.value));
 .transfer-row {
 	padding: 6px 0;
 	font-size: 12px;
-	color: var(--nt-sidebar-text, var(--nt-fg));
-}
-
-.transfer-row + .transfer-row {
-	border-top: 1px dashed var(--nt-border);
+	color: var(--s-text);
 }
 
 .transfer-row__head {
@@ -165,25 +173,14 @@ const shownRoots = computed(() => tree.value.slice(0, shown.value));
 	min-width: 0;
 }
 
-.transfer-row__expand,
-.transfer-row__dismiss {
+.transfer-row__direction {
 	display: inline-flex;
-	align-items: center;
-	justify-content: center;
 	flex-shrink: 0;
-	width: 18px;
-	height: 18px;
-	padding: 0;
-	border: none;
-	border-radius: 3px;
-	background: transparent;
-	color: inherit;
-	cursor: pointer;
+	color: var(--s-soft);
 }
 
 .transfer-row__dismiss {
 	margin-left: auto;
-	color: var(--nt-text-secondary);
 }
 
 .transfer-row__name {
@@ -201,94 +198,84 @@ const shownRoots = computed(() => tree.value.slice(0, shown.value));
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .transfer-row__bar {
 	height: 4px;
-	margin: 4px 0 2px 24px;
+	margin: 4px 0 4px 30px;
 	border-radius: 2px;
-	background: var(--nt-border);
+	background: var(--s-hover);
 	overflow: hidden;
 }
 
 .transfer-row__fill {
 	height: 100%;
-	background: var(--nt-accent);
+	border-radius: 2px;
+	background: var(--s-mark);
+}
+
+.transfer-row--done .transfer-row__fill {
+	background: var(--s-success);
 }
 
 .transfer-row--warn .transfer-row__fill {
-	background: var(--nt-badge-warning, var(--nt-badge));
+	background: var(--s-warning);
 }
 
 .transfer-row__line {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 2px 8px;
-	margin: 0 0 0 24px;
+	margin: 0 0 0 30px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .transfer-row__state {
-	color: var(--nt-sidebar-text, var(--nt-fg));
+	color: var(--s-text);
 }
 
 .transfer-row--warn .transfer-row__state {
-	color: var(--nt-badge-warning, var(--nt-badge));
+	color: var(--s-warning);
 	font-weight: 600;
 }
 
 :slotted(.transfer-row__note) {
-	margin: 2px 0 0 24px;
+	margin: 2px 0 0 30px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
+/* The first button's word starts where the lines above do. */
 :slotted(.transfer-row__actions) {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
-	margin: 4px 0 0 24px;
-}
-
-:slotted(.transfer-row__actions) button {
-	padding: 1px 8px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 11px;
-	cursor: pointer;
-}
-
-.transfer-row__expand:focus-visible,
-.transfer-row__dismiss:focus-visible,
-.transfer-row__more-button:focus-visible,
-:slotted(.transfer-row__actions) button:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
+	gap: 2px;
+	margin: 4px 0 0 21px;
 }
 
 .transfer-row__tree {
-	margin: 4px 0 0 18px;
+	margin: 4px 0 0 24px;
 	padding: 0;
 	list-style: none;
 }
 
 .transfer-row__more {
-	padding: 2px 0 2px 22px;
-	font-size: 11px;
+	padding: 2px 0 2px 20px;
 }
 
-.transfer-row__more-button {
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-weight: 600;
-	cursor: pointer;
+/* Forced colours drop the fills: the bar keeps an outline, its part done the system's mark. */
+@media (forced-colors: active) {
+	.transfer-row__bar {
+		outline: 1px solid CanvasText;
+	}
+
+	.transfer-row__fill,
+	.transfer-row--done .transfer-row__fill,
+	.transfer-row--warn .transfer-row__fill {
+		forced-color-adjust: none;
+		background: Highlight;
+	}
 }
 </style>

@@ -13,7 +13,7 @@
 			:aria-pressed="selected"
 			@click="emit('select')"
 		></button>
-		<div class="font-card-header">
+		<div ref="header" class="font-card-header">
 			<span class="font-card-name" :style="{ fontFamily: `'${family.family}'` }">
 				{{ family.family }}
 			</span>
@@ -25,7 +25,7 @@
 				class="font-card-delete"
 				:title="text(copy.deleteFont)"
 				:label="text(copy.deleteFamily, { name: family.family })"
-				@click.stop="confirmDelete = true"
+				@click.stop="askDelete"
 			>
 				<AppIcon name="trash" />
 			</AppButton>
@@ -40,7 +40,7 @@
 				>
 					{{ text(copy.delete) }}
 				</AppButton>
-				<AppButton size="small" class="font-card-confirm-btn" @click.stop="confirmDelete = false">
+				<AppButton size="small" class="font-card-confirm-btn font-card-confirm-cancel" @click.stop="cancelDelete">
 					{{ text(copy.cancel) }}
 				</AppButton>
 			</div>
@@ -52,8 +52,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 import type { FontFamily } from "@lasterm/shared";
+import { giveLostKeyboardBack } from "../../composables/useModalFocus.js";
 import { fontPickerMessages as copy } from "../../i18n/font-picker-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
@@ -74,6 +75,24 @@ const emit = defineEmits<{
 }>();
 
 const confirmDelete = ref(false);
+const header = ref<HTMLElement | null>(null);
+
+// The bin and its question replace each other: the question opens on "Cancel", which gives the
+// keyboard back to the bin (#1441).
+function askDelete(): void {
+	confirmDelete.value = true;
+	keyboardTo(".font-card-confirm-cancel");
+}
+
+function cancelDelete(): void {
+	confirmDelete.value = false;
+	keyboardTo(".font-card-delete");
+}
+
+function keyboardTo(button: string): void {
+	void nextTick(() => giveLostKeyboardBack(header.value?.querySelector(button) ?? null));
+}
+
 const language = useDisplayLanguageStore();
 
 function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {

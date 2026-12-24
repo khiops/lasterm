@@ -2,23 +2,23 @@
 	<!-- While files are dragged over a terminal (#837): over the terminal area, below its header
 	     and banner, where they would go, the host first, in its colour; or why they cannot. Once a
 	     refused drop is let go here, "Request write" is offered for a moment. -->
-	<div v-if="hover" class="upload-drop" :class="{ 'upload-drop--refused': hover.decision.kind === 'refuse' }" :style="accent" aria-hidden="true">
-		<div class="upload-drop__card">
+	<div v-if="hover" class="upload-drop surface-float" :class="{ 'upload-drop--refused': hover.decision.kind === 'refuse' }" :style="accent" aria-hidden="true">
+		<div class="upload-drop__card app-float">
 			<p class="upload-drop__title">
 				<HostBadge v-if="host" :host="host" :size="20" />
 				<span>{{ text }}</span>
 			</p>
-			<p v-for="warning in warnings" :key="warning" class="upload-drop__warn">{{ warning }}</p>
+			<p v-for="warning in warnings" :key="warning" class="upload-drop__warn text-warning">{{ warning }}</p>
 		</div>
 	</div>
-	<div v-else-if="refused" class="upload-drop upload-drop--note" role="status">
-		<div class="upload-drop__card">
+	<div v-else-if="refused" class="upload-drop upload-drop--note surface-float" :style="accent" role="status">
+		<div class="upload-drop__card app-float">
 			<p class="upload-drop__title">{{ refusedText }}</p>
 			<div class="upload-drop__actions">
-				<button v-if="refused.reason === 'reader'" type="button" class="upload-drop__btn upload-drop__btn--primary" @click="requestWrite">
+				<AppButton @click="transfers.clearRefusal()">{{ t(copy.dismiss) }}</AppButton>
+				<AppButton v-if="refused.reason === 'reader'" kind="main" @click="requestWrite">
 					{{ t(filesBrowserMessages.requestWrite) }}
-				</button>
-				<button type="button" class="upload-drop__btn" @click="transfers.clearRefusal()">{{ t(copy.dismiss) }}</button>
+				</AppButton>
 			</div>
 		</div>
 	</div>
@@ -35,6 +35,7 @@ import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
 import { overlayText, refusalText } from "../../utils/upload-drop.js";
+import AppButton from "../AppButton.vue";
 import HostBadge from "../HostBadge.vue";
 
 const props = defineProps<{
@@ -111,12 +112,12 @@ function requestWrite(): void {
 	padding: 16px;
 	z-index: 35;
 	pointer-events: none;
-	border: 2px dashed var(--upload-drop-accent, var(--nt-accent));
+	border: 2px dashed var(--upload-drop-accent, var(--s-mark));
 	background: rgba(var(--nt-accent-rgb, 100, 149, 237), 0.12);
 }
 
 .upload-drop--refused {
-	border-color: var(--nt-border);
+	border-color: var(--s-line);
 	background: rgba(var(--nt-bg-rgb), 0.5);
 }
 
@@ -130,15 +131,12 @@ function requestWrite(): void {
 	pointer-events: all;
 }
 
-/* The exit card's opaque ground: it reads over any terminal content or wallpaper. */
 .upload-drop__card {
 	max-width: min(460px, 100%);
-	padding: 10px 14px;
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
+	max-height: 100%;
+	overflow-y: auto;
+	padding: 12px 16px;
+	border-color: var(--upload-drop-accent, var(--s-mark));
 	font-size: 13px;
 }
 
@@ -158,29 +156,9 @@ function requestWrite(): void {
 
 .upload-drop__actions {
 	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
 	gap: 6px;
-	margin-top: 8px;
-}
-
-.upload-drop__btn {
-	padding: 3px 10px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.upload-drop__btn--primary {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.upload-drop__btn:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
+	margin-top: 10px;
 }
 </style>

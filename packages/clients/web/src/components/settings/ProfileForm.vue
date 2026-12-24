@@ -330,10 +330,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from "vue";
+import { ref, reactive, computed, nextTick, watch } from "vue";
 import type { LaunchProfile, LaunchProfileMode, SupportedOs, IconType } from "@lasterm/shared";
 import type { TerminalProfile } from "@lasterm/shared";
 import { isPowerShell, POWERSHELL_DIRECTORY_HELP_URL } from "@lasterm/shared";
+import { giveLostKeyboardBack } from "../../composables/useModalFocus.js";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { message } from "../../i18n/messages.js";
 import { profileFormMessages } from "../../i18n/profile-form-messages.js";
@@ -576,6 +577,8 @@ async function handleSave(): Promise<void> {
 		return;
 	}
 
+	// "Save", disabled meanwhile, loses the keyboard.
+	const had = document.activeElement;
 	saving.value = true;
 	const name = form.name.trim();
 	try {
@@ -635,6 +638,7 @@ async function handleSave(): Promise<void> {
 		} else {
 			error.value = { detail: msg };
 		}
+		void nextTick(() => giveLostKeyboardBack(had));
 	} finally {
 		saving.value = false;
 	}

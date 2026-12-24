@@ -21,6 +21,7 @@ import { useToastStore } from "../../stores/toast.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { ListedDownload } from "../../utils/desktop-downloads.js";
+import type { UploadView } from "../../utils/transfers-view.js";
 import TransferChip from "./TransferChip.vue";
 import TransfersPart from "./TransfersPart.vue";
 
@@ -187,15 +188,246 @@ describe("the groups", () => {
 		expect(lines).toContain("AD · 1 failed");
 	});
 
-	it("shows this terminal's uploads only when asked, All by default", async () => {
+	it("shows this terminal's uploads only when asked, All by default, as one choice", async () => {
 		expect(useTransfersStore().filter).toBe("all");
-		const option = [...root.querySelectorAll<HTMLButtonElement>(".transfers__filter-option")].find(
-			(b) => b.textContent?.trim() === "This terminal",
-		) as HTMLButtonElement;
-		option.click();
+		const group = root.querySelector("[role=radiogroup]") as HTMLElement;
+		const options = [...group.querySelectorAll<HTMLInputElement>("input[type=radio]")];
+		expect(options.map((o) => [o.parentElement?.textContent?.trim(), o.checked])).toEqual([
+			["All", true],
+			["This terminal", false],
+		]);
+		// Of one name, they are one stop of the Tab key, and the arrows change them.
+		expect(options[0]?.name).not.toBe("");
+		expect(options[1]?.name).toBe(options[0]?.name);
+		expect(group.querySelector("button")).toBeNull();
+		// Another terminal of the same host is another terminal; the other host is folded.
+		await upload("01ARZ3NDEKTSV4RRFFQ69G5FT9", AD, "on-ad-too", "placed");
+		expect(root.querySelectorAll(".transfers__terminal")).toHaveLength(2);
+		options[1]?.click();
 		await settle();
+		expect(root.querySelectorAll(".transfers__terminal")).toHaveLength(1);
 		expect(hostLines()).toEqual(["AD this terminal"]);
 		expect(localStorage.getItem("lasterm:files:transfers-filter")).toBe("terminal");
+	});
+});
+
+describe("an upload's name already taken (#1378)", () => {
+	const TAKEN = "01ARZ3NDEKTSV4RRFFQ69G5FT4";
+	const file = (itemId: number, relPath: string, over: Record<string, unknown> = {}) => ({
+		item_id: itemId,
+		rel_path: relPath,
+		kind: "file",
+		size: 10,
+		state: "conflict",
+		acked: 0,
+		...over,
+	});
+	const folder = (itemId: number, relPath: string) => ({
+		item_id: itemId,
+		rel_path: relPath,
+		kind: "dir",
+		size: null,
+		state: "placed",
+	});
+	const ask = async (
+		items: Record<string, unknown>[],
+		folders: UploadView["folderConflicts"] = [],
+	) => {
+		const waiting = items.filter((item) => item.state === "conflict").length;
+		const totals = { files: waiting, bytes: 100, acked: 0, states: { conflict: waiting } };
+		mocks.hubFetch.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					transfer_id: TAKEN,
+					channel_id: ON_AD,
+					host_id: AD,
+					dir: "/srv",
+					state: "running",
+					totals,
+					items,
+				}),
+			),
+		);
+		hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: TAKEN,
+			channelId: ON_AD,
+			items: [],
+			folders: [],
+			totals,
+		});
+		await settle();
+		hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: TAKEN,
+			channelId: ON_AD,
+			items: [],
+			folders: [],
+			totals,
+		});
+		await settle();
+		// Said to the window that sends it, when the hub takes it.
+		const taken = useTransfersStore().uploads.find(({ id }) => id === TAKEN);
+		Object.assign(taken ?? {}, { folderConflicts: folders });
+		await settle();
+	};
+	const questions = () => root.querySelector(".transfer-conflicts") as HTMLElement;
+	const word = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, " ").trim();
+	const drawn = (within: Element | null | undefined) =>
+		[...(within?.querySelectorAll("button") ?? [])].map((button) => [
+			word(button),
+			/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
+		]);
+	const press = (within: Element | null | undefined, label: string) =>
+		[...(within?.querySelectorAll("button") ?? [])].find((b) => word(b) === label)?.click();
+	/** Ticks what stands beside `label`. */
+	const tick = async (label: RegExp) => {
+		const box = [...questions().querySelectorAll("label")].find((l) => label.test(word(l) ?? ""));
+		box?.querySelector("input")?.click();
+		await settle();
+	};
+
+	it("asks once for a folder, Skip last and main, and for each file of it with no main button", async () => {
+		const resolve = vi.spyOn(useTransfersStore(), "resolve").mockResolvedValue(undefined as never);
+		await ask(
+			[folder(0, "photos"), file(1, "photos/a.jpg"), file(2, "photos/b.jpg")],
+			[{ itemId: 0, conflicting: 2, total: 5 }],
+		);
+		const summary = questions().querySelector(
+			".transfer-conflicts__block > .transfer-conflicts__actions",
+		);
+		expect(drawn(summary)).toEqual([
+			["Show the 2", "quiet"],
+			["Replace (those 2)", "ordinary"],
+			["Keep both", "ordinary"],
+			["Skip", "main"],
+		]);
+		press(summary, "Show the 2");
+		await settle();
+		const files = [...questions().querySelectorAll(".transfer-conflicts__file")];
+		expect(files.map(drawn)).toEqual([
+			[
+				["Replace", "ordinary"],
+				["Keep both", "ordinary"],
+				["Skip", "ordinary"],
+			],
+			[
+				["Replace", "ordinary"],
+				["Keep both", "ordinary"],
+				["Skip", "ordinary"],
+			],
+		]);
+		await tick(/^Apply to all/);
+		// Shown in its folder, a file is answered for itself, whatever the box says.
+		press(files[1], "Keep both");
+		press(summary, "Skip");
+		expect(resolve.mock.calls).toEqual([
+			[TAKEN, 2, "keep_both", "once"],
+			[TAKEN, "upload", "skip", "once"],
+		]);
+	});
+
+	it("gives a file alone beside a folder its own main button", async () => {
+		await ask(
+			[folder(0, "photos"), file(1, "photos/a.jpg"), file(2, "photos/b.jpg"), file(3, "c.txt")],
+			[{ itemId: 0, conflicting: 2, total: 5 }],
+		);
+		const blocks = [...questions().querySelectorAll(".transfer-conflicts__block")].map(drawn);
+		expect(blocks).toEqual([
+			[
+				["Show the 2", "quiet"],
+				["Replace (those 2)", "ordinary"],
+				["Keep both", "ordinary"],
+				["Skip", "main"],
+			],
+			[
+				["Replace", "ordinary"],
+				["Keep both", "ordinary"],
+				["Skip", "main"],
+			],
+		]);
+	});
+
+	it("gives a single file a main button, last, and several files none", async () => {
+		const resolve = vi.spyOn(useTransfersStore(), "resolve").mockResolvedValue(undefined as never);
+		await ask([file(1, "a.txt")]);
+		expect(drawn(questions().querySelector(".transfer-conflicts__file"))).toEqual([
+			["Replace", "ordinary"],
+			["Keep both", "ordinary"],
+			["Skip", "main"],
+		]);
+		await tick(/^Apply to all/);
+		press(questions(), "Replace");
+		expect(resolve.mock.calls).toEqual([[TAKEN, "upload", "replace", "once"]]);
+	});
+
+	it("has no main button in a list of two, nor Replace for a file where a folder should go", async () => {
+		const resolve = vi.spyOn(useTransfersStore(), "resolve").mockResolvedValue(undefined as never);
+		await ask([file(1, "a.txt"), file(2, "b", { type_clash: true })]);
+		const files = [...questions().querySelectorAll(".transfer-conflicts__file")];
+		expect(files.map(drawn)).toEqual([
+			[
+				["Replace", "ordinary"],
+				["Keep both", "ordinary"],
+				["Skip", "ordinary"],
+			],
+			[
+				["Keep both", "ordinary"],
+				["Skip", "ordinary"],
+			],
+		]);
+		press(files[0], "Skip");
+		await tick(/^Apply to all/);
+		press(files[0], "Skip");
+		expect(resolve.mock.calls).toEqual([
+			[TAKEN, 1, "skip", "once"],
+			[TAKEN, "upload", "skip", "once"],
+		]);
+	});
+
+	it("turns the bar of folders alone to the colour of success once they are all there", async () => {
+		await ask([folder(0, "one"), { ...folder(1, "two"), state: "queued" }]);
+		const upload = useTransfersStore().uploads.find(({ id }) => id === TAKEN);
+		const row = () =>
+			[...root.querySelectorAll(".transfer-row")].find((one) =>
+				one.textContent?.includes("2 items"),
+			);
+		expect(row()?.classList.contains("transfer-row--done")).toBe(false);
+		Object.assign(upload?.items[1] ?? {}, { state: "placed" });
+		await settle();
+		expect(row()?.classList.contains("transfer-row--done")).toBe(true);
+	});
+
+	it("waits for an upload's folders before it says all is there", async () => {
+		await upload(TAKEN, AD, ON_AD, "placed");
+		const one = useTransfersStore().uploads.find(({ id }) => id === TAKEN);
+		const row = () =>
+			[...root.querySelectorAll(".transfer-row")].find((el) =>
+				el.querySelector(".transfer-row__name")?.textContent?.startsWith(TAKEN),
+			);
+		expect(row()?.classList.contains("transfer-row--done")).toBe(true);
+		const late = { itemId: 9, relPath: "late", kind: "dir", size: 0, state: "queued", acked: 0 };
+		Object.assign(one ?? {}, { items: [...(one?.items ?? []), late] });
+		await settle();
+		expect(row()?.classList.contains("transfer-row--done")).toBe(false);
+	});
+
+	// The host is chosen from the start: a click on it is a choice all the same.
+	it.each([
+		["Everywhere", "global"],
+		["AD", "host"],
+	])("ticks Always when where it applies is chosen: %s", async (name, scope) => {
+		const resolve = vi.spyOn(useTransfersStore(), "resolve").mockResolvedValue(undefined as never);
+		await ask([file(1, "a.txt")]);
+		const always = () =>
+			[...questions().querySelectorAll("label")]
+				.find((one) => word(one) === "Always do this")
+				?.querySelector("input")?.checked;
+		expect(always()).toBe(false);
+		await tick(new RegExp(`^${name}$`));
+		expect(always()).toBe(true);
+		press(questions(), "Skip");
+		expect(resolve.mock.calls).toEqual([[TAKEN, 1, "skip", scope]]);
 	});
 });
 
@@ -370,6 +602,12 @@ describe("downloads", () => {
 			expect(textOf(row().querySelector(".transfer-row__dest"))).toBe(
 				"→ This computer › Downloads",
 			);
+			const direction = (one: Element | null | undefined) =>
+				one?.querySelector(".transfer-row__head [role=img]")?.getAttribute("aria-label");
+			expect(direction(row())).toBe("Download");
+			expect(direction(terminal?.querySelector("[data-upload-row]"))).toBe("Upload");
+			// The group's line has the host's badge.
+			expect(terminal?.querySelector("[data-upload-row] .host-badge")).toBeNull();
 			await say(onAd(["under_way", "waiting"], { status: "paused" }));
 			expect(heading()).toBe("Transfers · all hosts · 1 running, 1 paused, 1 failed");
 		});
@@ -380,6 +618,7 @@ describe("downloads", () => {
 				onAd(["saved"], { status: "ended" }),
 				onAd(["cancelled"], { id: "kept", status: "ended", holdsPartial: true }),
 				onAd(["failed"], { id: "failed", status: "ended" }),
+				onAd(["failed"], { id: "both", status: "ended", holdsPartial: true }),
 			);
 			expect(root.querySelectorAll("[data-upload-row]")).toHaveLength(2);
 			(
@@ -390,6 +629,11 @@ describe("downloads", () => {
 			await settle();
 			expect(root.querySelectorAll("[data-upload-row]")).toHaveLength(1);
 			expect(shell.orders).toEqual([["logs", { order: "dismiss" }]]);
+			expect(root.querySelector('[data-download-row][data-transfer-id="failed"]')).not.toBeNull();
+			const kept = root.querySelector('[data-transfer-id="both"] [data-download-discard]');
+			(kept as HTMLButtonElement).click();
+			await settle();
+			expect(shell.orders.at(-1)).toEqual(["both", { order: "discard" }]);
 		});
 
 		it("discards, and says so, instead of dismissing one that holds a partial file", async () => {
@@ -529,8 +773,18 @@ describe("downloads", () => {
 		await settle();
 		(row().querySelector(".node__expand") as HTMLButtonElement).click();
 		await settle();
-		(row().querySelector(".node__children .node__btn") as HTMLButtonElement).click();
+		(row().querySelector(".node__children [data-node-retry]") as HTMLButtonElement).click();
 		expect(shell.orders).toEqual([["logs", { order: "retry", items: [2] }]]);
+	});
+
+	it("turns the bar to the colour of success once everything is there, folders included", async () => {
+		const done = () => row().classList.contains("transfer-row--done");
+		const file = { name: "a.log", state: "saved" } as const;
+		const folder = { kind: "directory", name: "empty" } as const;
+		await say(onAd([file, { ...folder, state: "skipped" }], { status: "ended" }));
+		expect(done()).toBe(false);
+		await say(onAd([file, { ...folder, state: "saved" }], { status: "ended" }));
+		expect(done()).toBe(true);
 	});
 
 	it("keeps a cancelled empty folder in sight, to be retried, once the files are saved", async () => {
@@ -548,7 +802,7 @@ describe("downloads", () => {
 		await settle();
 		(row().querySelector(".node__expand") as HTMLButtonElement).click();
 		await settle();
-		(row().querySelector(".node__children .node__btn") as HTMLButtonElement).click();
+		(row().querySelector(".node__children [data-node-retry]") as HTMLButtonElement).click();
 		expect(shell.orders.map(([, order]) => order)).toEqual([{ order: "retry", items: [2] }]);
 	});
 
@@ -637,7 +891,7 @@ describe("downloads", () => {
 			const node = [...row().querySelectorAll(".node__row")].find(
 				(one) => textOf(one.querySelector(".node__name")) === name,
 			);
-			(node?.querySelector(".node__btn") as HTMLButtonElement | null)?.click();
+			(node?.querySelector("[data-node-retry], [data-node-cancel]") as HTMLButtonElement)?.click();
 		};
 		press("refused");
 		press("to-do");
@@ -750,12 +1004,17 @@ describe("downloads", () => {
 
 		it("asks for each, without Replace for one that cannot be", async () => {
 			await say(onAd([question(7, true), question(8, false)], { status: "asking" }));
-			expect(answers()).toEqual(["Skip", "Keep both", "Replace", "Keep both", "Skip"]);
+			expect(answers()).toEqual(["Replace", "Keep both", "Skip", "Keep both", "Skip"]);
+			const main = () => [...row().querySelectorAll(".app-button--main")].map(textOf);
+			expect(main()).toEqual([]);
 			(row().querySelectorAll(".transfer-conflicts__file button")[1] as HTMLButtonElement).click();
 			await settle();
 			expect(shell.orders).toEqual([
 				["logs", { order: "answer", questions: [{ item: 0, question: 7 }], answer: "keep_both" }],
 			]);
+			await say(onAd(["saved", question(8, false)], { status: "asking" }));
+			expect(answers()).toEqual(["Keep both", "Skip"]);
+			expect(main()).toEqual(["Skip"]);
 		});
 
 		it("answers all those shown, Replace leaving out the ones it cannot cover", async () => {

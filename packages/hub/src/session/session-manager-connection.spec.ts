@@ -1808,9 +1808,10 @@ describe("detailed logging and a connection being taken over (#1339)", () => {
 
 	const detailOf = (h: Harness): Record<string, unknown>[] => {
 		const logsDir = h.sm.logDetail?.state().machines[0]?.logsDir as string;
+		// A line still being written has no line feed yet.
 		return readdirSync(logsDir)
 			.filter((name) => name.startsWith("hub-detail."))
-			.flatMap((name) => readFileSync(join(logsDir, name), "utf8").trim().split("\n"))
+			.flatMap((name) => readFileSync(join(logsDir, name), "utf8").split("\n").slice(0, -1))
 			.map((line) => JSON.parse(line));
 	};
 

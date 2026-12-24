@@ -77,9 +77,13 @@ export function encodeMessage(message: ProtocolMessage): Uint8Array<ArrayBuffer>
  * The `type` field on the wire is expected to be an uppercase string
  * (e.g. "SPAWN_OK") and is NOT converted by snake→camel — it matches
  * the discriminant in the TypeScript union types exactly.
+ *
+ * Throws on data that does not decode, a list said to be longer than the
+ * message itself included: each of its elements takes a byte at least, and the
+ * decoder makes room for a list on the length it states.
  */
 export function decodeMessage(data: Uint8Array): ProtocolMessage {
-	const raw = msgpackDecode(data, { useBigInt64: false });
+	const raw = msgpackDecode(data, { useBigInt64: false, maxArrayLength: data.byteLength });
 	const converted = toCamelCase(raw) as Record<string, unknown>;
 
 	// The `type` discriminant uses UPPER_SNAKE_CASE on the wire and in TypeScript —

@@ -174,6 +174,8 @@ describe("Appearance › Settings open", () => {
 		mount("global");
 		expect(placement("On the right")?.checked).toBe(true);
 		expect(placement("In the centre")?.checked).toBe(false);
+		const row = placement("On the right")?.closest(".setting-row");
+		expect(row?.querySelector(".setting-label")?.textContent).toBe("Settings open");
 	});
 
 	it.each(["host", "channel"] as const)("is not offered at %s scope", (scope) => {

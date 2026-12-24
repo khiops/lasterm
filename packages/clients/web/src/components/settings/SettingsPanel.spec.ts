@@ -628,19 +628,22 @@ describe("Settings: in the centre", () => {
 		expect(settingsStore.activeCategory).toBe("terminal");
 	});
 
-	it("closes with Escape and with a click outside, and gives the keyboard back", async () => {
-		place("centre");
-		const { close } = mountPanel();
-		await open();
-		await press("Escape");
-		expect(close).toHaveBeenCalledOnce();
-		expect(document.activeElement).toBe(opener);
-		await open();
-		el(".settings-overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-		await settle();
-		expect(close).toHaveBeenCalledTimes(2);
-		expect(document.activeElement).toBe(opener);
-	});
+	it.each(["right", "centre"] as const)(
+		"closes with Escape and with a click outside, and gives the keyboard back: %s",
+		async (placement) => {
+			place(placement);
+			const { close } = mountPanel();
+			await open();
+			await press("Escape");
+			expect(close).toHaveBeenCalledOnce();
+			expect(document.activeElement).toBe(opener);
+			await open();
+			el(".settings-overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			await settle();
+			expect(close).toHaveBeenCalledTimes(2);
+			expect(document.activeElement).toBe(opener);
+		},
+	);
 
 	it("comes back from the detail to the menu with Escape", async () => {
 		place("centre");
@@ -657,8 +660,9 @@ describe("Settings: in the centre", () => {
 		mountPanel({ category: "terminal" });
 		await open();
 		el(SWITCH).focus();
-		await press("Tab", { shiftKey: true });
+		const event = await press("Tab", { shiftKey: true });
 		expect(document.activeElement).toBe(menuItem("terminal"));
+		expect(event.defaultPrevented).toBe(true);
 	});
 
 	it("goes round inside it with Tab and Shift+Tab", async () => {

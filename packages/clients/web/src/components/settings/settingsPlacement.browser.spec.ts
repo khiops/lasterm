@@ -116,8 +116,12 @@ it.each(["right", "centre"] as const)(
 		const themes = useThemeStore();
 		themes.availableThemes = [BUNDLED_THEMES["solarized-light"]!];
 		themes.initialize();
-		// A theme in force that is not the factory one.
-		themes.setGlobalTheme(BUNDLED_THEMES.nord!);
+		// The terminal in front has a theme of its own, over the global one.
+		themes.setGlobalTheme(BUNDLED_THEMES["one-half-dark"]!);
+		themes.setScopeOverride(BUNDLED_THEMES.nord!);
+		// The window stays visible behind: the backdrop only dims it.
+		const backdrop = () => getComputedStyle(element(".settings-overlay")).backgroundColor;
+		await expect.poll(backdrop).toMatch(/^rgba\(.*, 0\.\d+\)$/);
 		const background = () => document.documentElement.style.getPropertyValue("--nt-bg");
 		expect(background()).toBe("#2e3440");
 		await expect.poll(() => document.querySelectorAll(".theme-card").length).toBe(1);
@@ -199,6 +203,8 @@ it("shows both options whole in a phone-wide window, in French", async () => {
 		const within = detail.getBoundingClientRect();
 		expect(box.left).toBeGreaterThanOrEqual(within.left);
 		expect(box.right).toBeLessThanOrEqual(within.right);
+		// Nor is its text cut inside it.
+		expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth);
 	}
 	localStorage.clear();
 });

@@ -22,7 +22,7 @@ HIGHLIGHTS
 • A rail of hosts: a badge, a colour and a status dot for each, in the groups and order you choose.
 • Tabs, split panes, and search in one pane or all of them.
 • Launch profiles: shell, environment, working directory and elevation with sudo, doas, pkexec or gsudo.
-• Nine themes, per host and per terminal, with Mica and Acrylic on Windows 11.
+• Eleven themes, per host and per terminal, with Mica and Acrylic on Windows 11.
 • No account and no telemetry: Lasterm sends nothing about you, your computer or your terminals. Updates come from the Store.
 
 Open source, under the AGPL-3.0.
@@ -36,7 +36,7 @@ Open source, under the AGPL-3.0.
 - A rail of hosts with each one's status at a glance
 - Tabs, split panes and search across panes
 - Launch profiles with environment, working directory and elevation
-- Nine themes, per host and per terminal; Mica and Acrylic on Windows 11
+- Eleven themes, per host and per terminal; Mica and Acrylic on Windows 11
 - No account, no telemetry
 
 ## Search terms (7 at most, 30 characters each)

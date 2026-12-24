@@ -7,6 +7,16 @@ heading, with a pointer to the section that replaced it. A section without one i
 
 ---
 
+## DOWNLOADS-DESKTOP — the shell alone runs the desktop's folder downloads (#840, 2026-12-24)
+
+- **One owner.** The shell holds each download, its record and every local path. The page gives a plan and orders, and shows what it is told: a reload loses nothing, and a page can never name a place on this computer.
+- **Recorded first, then done.** A name, a removal or an order is in the record before it happens, so a kill at any moment leaves something the next start can read. The same code applies a change now and when the record is read again.
+- **A file is known by its id.** Its name, size and time can be another file's. What is removed, cut or replaced is the very file the app created or the person was shown.
+- **Never replaced by a race.** A name is taken by a step that refuses a taken one. Two downloads take their names one after the other, each once the other's result is recorded.
+- **Nothing starts by itself after a restart.** A download comes back interrupted and waits for Resume.
+
+---
+
 ## HUB-LOG-DETAIL — detailed logging is switched per machine, and ends by itself (#1339, 2026-12-23)
 
 - **The hub alone decides.** It keeps each machine's end in `meta.db`, tells the agents, and answers the page. An agent applies the last request; the page holds no state.
@@ -1225,7 +1235,9 @@ under `[appearance]`, not in `appearance.json`. The rest still holds.
 
 - CSS custom properties as single source of truth for all chrome colors (--nt-* prefix, 48+ vars in 3 tiers)
 - Theme files on disk (~/.config/lasterm/themes/), not DB — portable, git-friendly
-- 9 bundled presets (6 dark, 3 light), default catppuccin-mocha, copy-if-missing strategy
+- 11 bundled presets (7 dark, 4 light), copy-if-missing strategy. The built-in default stays
+  catppuccin-mocha; a new installation of a release build gets a `config.toml` that names the neutral pair,
+  lasterm-dark and lasterm-light, and follows the system (#1378)
 - AppearanceConfig = global only; theme NAME = per-host via TerminalProfile cascade
 - AppearanceConfig persisted in appearance.json (not config.toml) — simpler read/write
 - Theme name validation: /^[a-z0-9-]+$/ with path traversal prevention in get/delete

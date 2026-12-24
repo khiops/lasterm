@@ -7,11 +7,13 @@ import {
 	readdirSync,
 	readFileSync,
 	statSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
+import TOML from "@iarna/toml";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -26,10 +28,48 @@ import { STARTUP_UNWIND_TIMEOUT_MS, startHub } from "./hub-startup.js";
 import { SecurityLog } from "./logging/security-log.js";
 import { usePlatformDirs } from "./platform-dirs.fixture.js";
 import { createServer } from "./server.fixture.js";
-import { openTestDatabases } from "./storage/db.js";
+import { type DatabaseManager, openDatabases, openTestDatabases } from "./storage/db.js";
 import { Database } from "./storage/sqlite.js";
 import { makeTempDir, removeTempDir } from "./temp-dir.fixture.js";
 import { getTestTls } from "./test-tls.fixture.js";
+
+/** What a test makes the hub's file calls do: throw, or act first. Absent, the real call runs. */
+const fsHooks = vi.hoisted(() => ({
+	lstat: undefined as ((path: string) => void) | undefined,
+	open: undefined as ((path: string) => void) | undefined,
+	/** Writes to an open descriptor; `write` puts bytes there for real. */
+	write: undefined as ((write: (text: string) => void) => void) | undefined,
+	/** A finished file about to take its name, by a link or a rename. */
+	publish: undefined as ((path: string) => void) | undefined,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:fs")>();
+	return {
+		...actual,
+		lstatSync: ((path: string, ...rest: []) => {
+			fsHooks.lstat?.(String(path));
+			return actual.lstatSync(path, ...rest);
+		}) as typeof actual.lstatSync,
+		openSync: ((path: string, ...rest: [string]) => {
+			fsHooks.open?.(String(path));
+			return actual.openSync(path, ...rest);
+		}) as typeof actual.openSync,
+		writeFileSync: ((target: number | string, ...rest: [string]) => {
+			if (typeof target === "number") {
+				fsHooks.write?.((text) => actual.writeFileSync(target, text));
+			}
+			actual.writeFileSync(target, ...rest);
+		}) as typeof actual.writeFileSync,
+		linkSync: ((from: string, to: string) => {
+			fsHooks.publish?.(String(to));
+			actual.linkSync(from, to);
+		}) as typeof actual.linkSync,
+		renameSync: ((from: string, to: string) => {
+			fsHooks.publish?.(String(to));
+			actual.renameSync(from, to);
+		}) as typeof actual.renameSync,
+	};
+});
 
 const TEST_TLS_IDENTITY = {
 	tls: { cert: "certificate", key: "key" },
@@ -1121,5 +1161,280 @@ describe("startHub and what its launch set in the environment (#540)", () => {
 			dbs.close();
 			await removeTempDir(stateDir);
 		}
+	});
+});
+
+// A new installation starts on the neutral themes; the settings of every other one stay as they are (#1378).
+describe("startHub and the theme of a new installation", () => {
+	const TOKEN = "b".repeat(64);
+	const NEUTRAL_CONFIG = {
+		appearance: {
+			theme: "lasterm-dark",
+			auto_switch: { enabled: true, dark_theme: "lasterm-dark", light_theme: "lasterm-light" },
+		},
+	};
+	const NEUTRAL = {
+		theme: "lasterm-dark",
+		autoSwitch: { enabled: true, darkTheme: "lasterm-dark", lightTheme: "lasterm-light" },
+	};
+	const TODAY = { theme: "catppuccin-mocha", autoSwitch: { enabled: false } };
+
+	let root: string;
+	let stateDir: string;
+	let configDir: string;
+	let configFile: string;
+	/** Whether the final name showed a file while its bytes were being written. */
+	let seenHalfWritten: boolean;
+	beforeEach(() => {
+		seenHalfWritten = false;
+		root = makeTempDir("lasterm-new-");
+		stateDir = join(root, "state");
+		configDir = join(root, "config");
+		configFile = join(configDir, "config.toml");
+	});
+	afterEach(async () => {
+		fsHooks.lstat = undefined;
+		fsHooks.open = undefined;
+		fsHooks.write = undefined;
+		fsHooks.publish = undefined;
+		vi.unstubAllEnvs();
+		await removeTempDir(root);
+	});
+
+	/** One start of the hub, then its answers; `act` runs while it serves. */
+	async function start(
+		act: (server: FastifyInstance) => Promise<unknown> = async () => {},
+		options: { logging?: boolean } = {},
+	) {
+		let databases: DatabaseManager | undefined;
+		let server: FastifyInstance | undefined;
+		const printed: string[] = [];
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation((text) => {
+			printed.push(String(text));
+			return true;
+		});
+		const get = async (url: string) => {
+			const headers = { authorization: `Bearer ${TOKEN}` };
+			const answer = await (server as FastifyInstance).inject({ method: "GET", url, headers });
+			expect(answer.statusCode).toBe(200);
+			return answer.json();
+		};
+		try {
+			await startHub(
+				{ port: 4100, ...options },
+				{
+					getStateDir: () => stateDir,
+					getConfigDir: () => configDir,
+					acquireHubLock: () => null as never,
+					initAuth: () => TOKEN,
+					createOwnerToken: () => "owner-token",
+					resolveHubTlsIdentity: () => TEST_TLS_IDENTITY,
+					openDatabases: (dir) => {
+						databases = openDatabases(dir);
+						return databases;
+					},
+					createServer: async (given) => {
+						given.hubLogger?.log("warn", "a warning line");
+						given.hubLogger?.log("error", "an error line");
+						server = await createServer({
+							...given,
+							tls: getTestTls(),
+							logger: false,
+							skipShellDiscovery: true,
+						});
+						return server as never;
+					},
+					startServer: async () => "https://127.0.0.1:4100",
+					addStartupCorsOrigins: () => 4100,
+					persistRuntime: () => undefined,
+					deleteRuntime: () => false,
+				},
+			);
+			const { appearance } = (await get("/api/config/cascade")) as { appearance: unknown };
+			const themes = ((await get("/api/themes")) as { name: string }[]).map(({ name }) => name);
+			await act(server as FastifyInstance);
+			return {
+				appearance,
+				themes: themes.sort(),
+				warnings: printed.filter((line) => line.includes("WARN")),
+				printed: printed.join(""),
+			};
+		} finally {
+			stderr.mockRestore();
+			await server?.close();
+			await databases?.close();
+		}
+	}
+
+	/** An error as the file system gives it. */
+	const failure = (code: string) => Object.assign(new Error(`${code}: injected`), { code });
+	const configDirEntries = () => readdirSync(configDir).filter((name) => /config/.test(name));
+
+	it("writes the neutral pair, following the system, and answers it", async () => {
+		const { appearance, warnings } = await start();
+
+		expect(TOML.parse(readFileSync(configFile, "utf8"))).toEqual(NEUTRAL_CONFIG);
+		expect(configDirEntries()).toEqual(["config.toml"]);
+		expect(appearance).toMatchObject(NEUTRAL);
+		expect(warnings).toEqual([]);
+	});
+
+	it.each([
+		["meta.db", () => writeFileSync(join(stateDir, "meta.db"), "")],
+		["config.toml", () => writeFileSync(configFile, "[tabs]\n")],
+		["themes/", () => mkdirSync(join(configDir, "themes"))],
+	])("leaves an installation that has only %s as it is", async (_trace, make) => {
+		mkdirSync(stateDir, { mode: 0o700 });
+		mkdirSync(configDir, { mode: 0o700 });
+		make();
+		const before = existsSync(configFile) ? readFileSync(configFile, "utf8") : undefined;
+		// An attempt to create the file would leave this warning.
+		fsHooks.open = (path) => {
+			if (path.startsWith(configFile)) throw failure("EACCES");
+		};
+
+		const { appearance, warnings } = await start();
+
+		expect(existsSync(configFile) ? readFileSync(configFile, "utf8") : undefined).toBe(before);
+		expect(warnings).toEqual([]);
+		expect(appearance).toMatchObject(TODAY);
+	});
+
+	it("never counts a development build as new", async () => {
+		vi.stubEnv("LASTERM_CHANNEL", "dev");
+		// The dev channel also reads the release's file, which must not be there.
+		const restore = usePlatformDirs({ config: join(root, "roaming"), state: join(root, "local") });
+		try {
+			await start();
+		} finally {
+			restore();
+		}
+		expect(existsSync(configFile)).toBe(false);
+	});
+
+	it("writes once: the next start keeps the theme chosen in between", async () => {
+		await start(async (server) => {
+			const answer = await server.inject({
+				method: "PUT",
+				url: "/api/config/appearance",
+				headers: { authorization: `Bearer ${TOKEN}` },
+				payload: { theme: "nord", autoSwitch: { enabled: false } },
+			});
+			expect(answer.statusCode).toBe(200);
+		});
+		const chosen = readFileSync(configFile);
+		expect(chosen.toString()).toContain('theme = "nord"');
+
+		const { appearance } = await start();
+
+		expect(readFileSync(configFile).equals(chosen)).toBe(true);
+		expect(appearance).toMatchObject({ theme: "nord", autoSwitch: { enabled: false } });
+	});
+
+	it("lets a config.toml that appears meanwhile win, its log settings included", async () => {
+		const theirs =
+			'[appearance]\ntheme = "nord"\n\n[logging]\nlevel = "error"\nformat = "text"\noutput = "stderr"\n';
+		// At the last moment: a look just before taking the name would find nothing.
+		fsHooks.publish = (path) => {
+			if (path !== configFile) return;
+			fsHooks.publish = undefined;
+			writeFileSync(configFile, theirs);
+		};
+
+		const { appearance, warnings, printed } = await start(undefined, { logging: true });
+
+		expect(readFileSync(configFile, "utf8")).toBe(theirs);
+		expect(configDirEntries()).toEqual(["config.toml"]);
+		expect(appearance).toMatchObject({ theme: "nord", autoSwitch: { enabled: false } });
+		expect(warnings).toEqual([]);
+		// The early reading of the file decides where the start's own lines go, and at what level.
+		expect(printed).toContain("security: hub start");
+		expect(printed).toMatch(/^\S+ ERROR.* an error line$/m);
+		expect(printed).not.toContain("hub started");
+		expect(printed).not.toContain("a warning line");
+		expect(existsSync(join(stateDir, "logs", "hub.jsonl"))).toBe(false);
+	});
+
+	it("counts a path it cannot examine as present", async () => {
+		const metaDb = join(stateDir, "meta.db");
+		fsHooks.lstat = (path) => {
+			if (path === metaDb) throw failure("EACCES");
+		};
+
+		const { appearance } = await start();
+
+		expect(existsSync(configFile)).toBe(false);
+		expect(appearance).toMatchObject(TODAY);
+	});
+
+	it.each([
+		[
+			"before the first byte",
+			"EACCES",
+			() => {
+				fsHooks.open = (path) => {
+					if (path.startsWith(configFile)) throw failure("EACCES");
+				};
+			},
+		],
+		[
+			"after the first byte",
+			"ENOSPC",
+			() => {
+				fsHooks.write = (write) => {
+					fsHooks.write = undefined;
+					write("[appear");
+					seenHalfWritten = existsSync(configFile);
+					throw failure("ENOSPC");
+				};
+			},
+		],
+	])(
+		"starts on today's theme when the write fails %s, and stays on it",
+		async (_when, code, fail) => {
+			fail();
+
+			const first = await start();
+
+			expect(seenHalfWritten).toBe(false);
+			expect(configDirEntries()).toEqual([]);
+			expect(first.appearance).toMatchObject(TODAY);
+			expect(first.warnings).toEqual([expect.stringMatching(`config\\.toml.*${code}`)]);
+
+			fsHooks.open = undefined;
+			const second = await start();
+
+			expect(existsSync(configFile)).toBe(false);
+			expect(second.appearance).toMatchObject(TODAY);
+			expect(second.warnings).toEqual([]);
+		},
+	);
+
+	it("starts with the nine themes it has when their folder refuses the new ones", async () => {
+		await start();
+		const themesDir = join(configDir, "themes");
+		for (const name of ["lasterm-dark", "lasterm-light"]) {
+			unlinkSync(join(themesDir, `${name}.json`));
+		}
+		fsHooks.open = (path) => {
+			if (path.startsWith(themesDir)) throw failure("EACCES");
+		};
+
+		const { themes, warnings } = await start();
+
+		expect(themes).toEqual([
+			"catppuccin-mocha",
+			"dracula",
+			"github-light",
+			"gruvbox-dark",
+			"nord",
+			"one-half-dark",
+			"one-half-light",
+			"solarized-light",
+			"tokyo-night",
+		]);
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]).toContain("lasterm-dark");
+		expect(warnings[0]).toContain("lasterm-light");
 	});
 });

@@ -561,10 +561,12 @@ export interface PaneProps {
 	onScreen?: Ref<ReadonlySet<string>>;
 	/** A second pane beside it, over this terminal, as a split shows two. */
 	beside?: Ref<string | null>;
+	/** Which pane is the active one, told from the other: 0 the first, 1 the one beside it. */
+	activeAt?: Ref<number>;
 }
 
 /** Mount the pane in the window `freshWindow` set up. */
-export function mount({ channel, hostId = HOST, onScreen, beside }: PaneProps): void {
+export function mount({ channel, hostId = HOST, onScreen, beside, activeAt }: PaneProps): void {
 	const Parent = defineComponent({
 		setup() {
 			if (onScreen !== undefined) {
@@ -573,8 +575,9 @@ export function mount({ channel, hostId = HOST, onScreen, beside }: PaneProps): 
 					computed(() => onScreen.value) as ComputedRef<ReadonlySet<string>>,
 				);
 			}
-			const pane = (shows: Ref<string | null>) =>
+			const pane = (shows: Ref<string | null>, at = 0) =>
 				h(TerminalPane, {
+					...(activeAt !== undefined && { active: activeAt.value === at, marked: true }),
 					channelId: shows.value,
 					hostId,
 					onClosePane: (...args: unknown[]) => emitted.push(["close-pane", ...args]),
@@ -584,7 +587,7 @@ export function mount({ channel, hostId = HOST, onScreen, beside }: PaneProps): 
 						if (shows.value === tempId) shows.value = realId;
 					},
 				});
-			return () => (beside === undefined ? pane(channel) : [pane(channel), pane(beside)]);
+			return () => (beside === undefined ? pane(channel) : [pane(channel), pane(beside, 1)]);
 		},
 	});
 	mountRoot(Parent);

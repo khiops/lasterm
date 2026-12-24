@@ -27,12 +27,15 @@ export function useResolvedProfile(
 ): {
 	profile: Ref<TerminalProfile>;
 	resolvedFor: Ref<ResolvedProfileContext | null>;
+	/** The theme the terminal itself was given, not its host's nor the global one. */
+	channelTheme: Ref<string | undefined>;
 	reload: () => Promise<void>;
 } {
 	const configStore = useConfigStore();
 	const authStore = useAuthStore();
 	const profile = ref<TerminalProfile>({ ...DEFAULT_PROFILE });
 	const resolvedFor = ref<ResolvedProfileContext | null>(null);
+	const channelTheme = ref<string | undefined>();
 	let requestSeq = 0;
 	let resolvedToken: string | null = null;
 
@@ -54,6 +57,7 @@ export function useResolvedProfile(
 	function resetProfile(): void {
 		profile.value = { ...DEFAULT_PROFILE };
 		resolvedFor.value = null;
+		channelTheme.value = undefined;
 		resolvedToken = null;
 	}
 
@@ -81,7 +85,9 @@ export function useResolvedProfile(
 				headers: { Authorization: `Bearer ${token}` },
 			});
 			if (resp.ok) {
-				const cascade = (await resp.json()) as { terminal: { resolved: TerminalProfile } };
+				const cascade = (await resp.json()) as {
+					terminal: { resolved: TerminalProfile; channel?: Partial<TerminalProfile> | null };
+				};
 				if (
 					requestId === requestSeq &&
 					currentToken() === token &&
@@ -89,6 +95,7 @@ export function useResolvedProfile(
 				) {
 					profile.value = cascade.terminal.resolved;
 					resolvedFor.value = requestContext;
+					channelTheme.value = cascade.terminal.channel?.theme;
 					resolvedToken = token;
 				}
 			}
@@ -140,5 +147,5 @@ export function useResolvedProfile(
 		stopHubReadyWatch();
 	});
 
-	return { profile, resolvedFor, reload };
+	return { profile, resolvedFor, channelTheme, reload };
 }

@@ -2,6 +2,7 @@
  * Appearance › Host rail › Badge size (#623): one rail for every host, so the
  * setting is global and offered nowhere else.
  */
+import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
@@ -209,5 +210,72 @@ describe("Appearance › Settings open", () => {
 			[...(choice?.querySelectorAll("label") ?? [])].map((l) => l.textContent?.trim()),
 		).toEqual([right, centre]);
 		localStorage.clear();
+	});
+});
+
+// The draft of the theme editor is a preview: leaving the editor brings back the theme in force,
+// the own theme of the terminal in front included (#1382).
+describe("Appearance › Theme editor", () => {
+	const ground = () => document.documentElement.style.getPropertyValue("--nt-bg");
+
+	/** The editor open on a new theme, over a terminal in Nord and the global Mocha. */
+	async function openEditor() {
+		mount("global");
+		const theme = useThemeStore();
+		theme.availableThemes = Object.values(BUNDLED_THEMES);
+		theme.initialize();
+		theme.setScopeOverride(BUNDLED_THEMES.nord!);
+		await nextTick();
+		root.querySelector<HTMLElement>(".theme-picker-btn")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).not.toBeNull());
+		const base = root.querySelector<HTMLSelectElement>("#te-based-on")!;
+		base.value = "dracula";
+		base.dispatchEvent(new Event("change"));
+		await vi.waitFor(() => expect(ground()).toBe("#282a36"));
+		return theme;
+	}
+
+	it("shows its draft, and the terminal's own theme again once closed", async () => {
+		await openEditor();
+
+		root.querySelector<HTMLElement>(".theme-editor-close")?.click();
+
+		await vi.waitFor(() => expect(ground()).toBe("#2e3440"));
+	});
+
+	it("keeps its draft on screen when the global theme changes meanwhile", async () => {
+		const theme = await openEditor();
+
+		theme.setGlobalTheme(BUNDLED_THEMES["one-half-light"]!);
+
+		expect(ground()).toBe("#282a36");
+	});
+});
+
+describe("Appearance › Theme cards", () => {
+	it("keeps the preview of the card under the pointer while the search takes others away", async () => {
+		mount("global");
+		const theme = useThemeStore();
+		theme.availableThemes = Object.values(BUNDLED_THEMES);
+		theme.initialize();
+		await nextTick();
+		const ground = () => document.documentElement.style.getPropertyValue("--nt-bg");
+		const cards = () => [...root.querySelectorAll<HTMLElement>(".theme-card")];
+		cards()
+			.find((card) => card.title === "dracula")
+			?.dispatchEvent(new MouseEvent("mouseenter"));
+		await vi.waitFor(() => expect(ground()).toBe("#282a36"));
+
+		const search = root.querySelector<HTMLInputElement>(".theme-picker-input")!;
+		search.value = "dracula";
+		search.dispatchEvent(new Event("input"));
+		await vi.waitFor(() => expect(cards().map((card) => card.title)).toEqual(["dracula"]));
+		// A preview starts and ends in an animation frame.
+		await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		expect(ground()).toBe("#282a36");
+
+		search.value = "nord";
+		search.dispatchEvent(new Event("input"));
+		await vi.waitFor(() => expect(ground()).toBe("#1e1e2e"));
 	});
 });

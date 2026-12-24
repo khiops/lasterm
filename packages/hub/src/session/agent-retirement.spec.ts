@@ -962,6 +962,7 @@ describe("a remote daemon older than the hub (#805)", () => {
 		});
 
 		it("through the gap and the opening of the next, then goes 20 s after the last", async () => {
+			const asked = vi.spyOn(sm, "transfersEnded");
 			const first = sm.downloadOpened(hostId, "token folder");
 			await lastTerminalEnds();
 			expect(stopsTo(old)).toEqual([]);
@@ -978,9 +979,12 @@ describe("a remote daemon older than the hub (#805)", () => {
 			await wait(19_999);
 			expect(stopsTo(old)).toEqual([]);
 			expect(sm.agents.get(hostId)).toBe(old.agents[0]);
+			expect(asked).not.toHaveBeenCalled();
 			await wait(1);
 			expect(stopsTo(old)).toEqual(STOPPED);
 			expect(sm.agents.has(hostId)).toBe(false);
+			await wait(60_000);
+			expect(asked.mock.calls).toEqual([[hostId]]);
 		});
 
 		it("when the last terminal ends in the gap", async () => {
@@ -1004,11 +1008,13 @@ describe("a remote daemon older than the hub (#805)", () => {
 		});
 
 		it("until an upload that outlasts the gap ends", async () => {
+			const asked = vi.spyOn(sm, "transfersEnded");
 			uploads = 1;
 			sm.downloadOpened(hostId)();
 			await lastTerminalEnds();
 			await wait(60_000);
 			expect(stopsTo(old)).toEqual([]);
+			expect(asked).not.toHaveBeenCalled();
 			uploads = 0;
 			sm.transfersEnded(hostId);
 			await wait(0);
@@ -1033,6 +1039,29 @@ describe("a remote daemon older than the hub (#805)", () => {
 			expect(stopsTo(old)).toEqual([]);
 			endOpening();
 			await wait(0);
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+
+		it("a file that could not be opened after the gap frees it then", async () => {
+			sm.downloadOpened(hostId, "token folder")();
+			await lastTerminalEnds();
+			await wait(19_000);
+			const endOpening = sm.downloadOpening(hostId);
+			await wait(5_000);
+			expect(stopsTo(old)).toEqual([]);
+			endOpening();
+			await wait(0);
+			expect(stopsTo(old)).toEqual(STOPPED);
+		});
+
+		it("the gap of another host does not delay it", async () => {
+			sm.downloadOpened(hostId, "token folder")();
+			await lastTerminalEnds();
+			await wait(10_000);
+			sm.downloadOpened("01K840OTHER000000000000001", "token folder")();
+			await wait(9_999);
+			expect(stopsTo(old)).toEqual([]);
+			await wait(1);
 			expect(stopsTo(old)).toEqual(STOPPED);
 		});
 

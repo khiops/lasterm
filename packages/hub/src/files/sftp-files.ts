@@ -241,11 +241,16 @@ export class SftpFileBackend implements FileBackend, TreeBackend {
 		return this.run(async (session) => {
 			const folder = await this.lstatOrNull(session, dir);
 			if (folder === null) return "gone";
-			if (hasType(folder.mode)) {
-				if (folder.isSymbolicLink()) throw linkNotFollowed(what);
-				if (!folder.isDirectory()) {
-					throw new FileAccessError("NOT_A_DIRECTORY", `${what}: ${REASONS.NOT_A_DIRECTORY}`);
-				}
+			if (!hasType(folder.mode)) {
+				// It may be a link: another way to the host may tell.
+				throw new FileAccessError(
+					"FILE_ACCESS_FAILED",
+					`${what}: the SFTP server did not say it is a folder`,
+				);
+			}
+			if (folder.isSymbolicLink()) throw linkNotFollowed(what);
+			if (!folder.isDirectory()) {
+				throw new FileAccessError("NOT_A_DIRECTORY", `${what}: ${REASONS.NOT_A_DIRECTORY}`);
 			}
 			signal.throwIfAborted();
 			let found: FileEntryWithStats[];

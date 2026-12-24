@@ -144,9 +144,10 @@ export class LocalFileBackend implements FileBackend, TreeBackend {
 		try {
 			const folder = await fs.lstat(dir);
 			if (folder.isSymbolicLink()) throw linkNotFollowed(what);
+			signal.throwIfAborted();
 			names = await fs.readdir(dir);
 		} catch (error) {
-			if (error instanceof FileAccessError) throw error;
+			if (error instanceof FileAccessError || signal.aborted) throw error;
 			if (isGone(error)) return "gone";
 			throw localFailure(error, what);
 		}

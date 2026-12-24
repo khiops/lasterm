@@ -110,9 +110,13 @@ const POSIX_GROUP = `g() {
 }
 `;
 
+/** The last line of a folder listed for a download: without it, the answer was cut short. */
+const LISTED = "Z";
+
 /**
  * The script that lists `dir`, its hidden entries too when `hidden` (see
- * `POSIX_GROUP`); with `tree`, for a download of it, a `dir` that is a link is refused.
+ * `POSIX_GROUP`); with `tree`, for a download of it, a `dir` that is a link is
+ * refused, and `LISTED` ends the answer.
  */
 export function posixListScript(dir: string, hidden: boolean, tree = false): string {
 	return posixScript(
@@ -126,6 +130,7 @@ export function posixListScript(dir: string, hidden: boolean, tree = false): str
 			POSIX_GROUP,
 			...(hidden ? ["g .[!.]*", "g ..?*"] : []),
 			"g *",
+			...(tree ? [`echo ${LISTED}`] : []),
 		].join("\n"),
 	);
 }
@@ -378,7 +383,8 @@ export function windowsListScript(dir: string): string {
 /**
  * The script that lists `dir` for a download of it (see `WINDOWS_ENTRY`). Its
  * attributes come first: they tell a folder that is gone from one that may not
- * be looked at, which `Directory.Exists` does not.
+ * be looked at, which `Directory.Exists` does not. An entry whose attributes
+ * cannot be read is `u - - ` and its name; `LISTED` ends the answer.
  */
 export function windowsTreeScript(dir: string): string {
 	return windowsScript(
@@ -391,8 +397,8 @@ export function windowsTreeScript(dir: string): string {
 		windowsDenied(
 			"try{$i=[IO.DirectoryInfo]::new($p).GetFileSystemInfos()}catch [IO.DirectoryNotFoundException]{Ans 'NOT_FOUND'}",
 		),
-		"foreach($e in $i){[void]$o.Append((Ent $e))}",
-		"Ans ('OK'+[char]10+$o)",
+		"foreach($e in $i){try{$l=Ent $e}catch{$l='u - - '+(B64 $e.Name)+[char]10};[void]$o.Append($l)}",
+		`Ans ('OK'+[char]10+$o+'${LISTED}')`,
 	);
 }
 
@@ -467,14 +473,25 @@ export function windowsEnvScript(names: readonly string[]): string {
 	);
 }
 
-/** The entries of `WINDOWS_ENTRY` lines, named by `name` when given. */
-export function parseWindowsEntries(lines: readonly string[], name?: string): FileEntry[] {
+/**
+ * The entries of `WINDOWS_ENTRY` lines, named by `name` when given. The name of
+ * one `windowsTreeScript` could not read is given to `unread`.
+ */
+export function parseWindowsEntries(
+	lines: readonly string[],
+	name?: string,
+	unread?: (name: string) => void,
+): FileEntry[] {
 	const entries: FileEntry[] = [];
 	for (const line of lines) {
-		const match = /^([dfl]) (\d+|-) (-?\d+|-) (\S*)$/.exec(line.trim());
+		const match = /^([dflu]) (\d+|-) (-?\d+|-) (\S*)$/.exec(line.trim());
 		if (!match) continue;
 		const [, kind, size, mtime, encoded = ""] = match;
 		const entryName = name ?? decodeName(decodeBase64(encoded));
+		if (kind === "u") {
+			unread?.(entryName);
+			continue;
+		}
 		const time = mtime === "-" ? null : isoFromSeconds(Number(mtime));
 		if (kind === "l") {
 			entries.push({
@@ -557,24 +574,29 @@ export class ExecFileBackend implements FileBackend, TreeBackend {
 	 */
 	async treeFolder(dir: string): Promise<readonly TreeItem[] | "gone"> {
 		const what = "The folder could not be listed";
+		const unread: TreeItem[] = [];
+		const unreadName = (name: string): void => {
+			unread.push(unreadable(name, "FILE_ACCESS_FAILED"));
+		};
 		if (this.style === "windows") {
 			try {
-				return parseWindowsEntries(await this.windows(windowsTreeScript(dir), what)).map(
-					treeItemOf,
-				);
+				const lines = this.whole(await this.windows(windowsTreeScript(dir), what), what);
+				return [...parseWindowsEntries(lines, undefined, unreadName).map(treeItemOf), ...unread];
 			} catch (error) {
 				if (error instanceof FileAccessError && error.code === "NOT_FOUND") return "gone";
 				throw error;
 			}
 		}
-		const unread: TreeItem[] = [];
-		const read = this.parsed(
-			what,
-			await this.posix(posixListScript(dir, true, true), what),
-			undefined,
-			(name) => unread.push(unreadable(name, "FILE_ACCESS_FAILED")),
-		);
+		const lines = this.whole(await this.posix(posixListScript(dir, true, true), what), what);
+		const read = this.parsed(what, lines, undefined, unreadName);
 		return [...read.map(treeItemOf), ...unread];
+	}
+
+	/** The lines before `LISTED`; an answer that does not end with it was cut short. */
+	private whole(lines: readonly string[], what: string): readonly string[] {
+		if (lines.at(-1) === LISTED) return lines.slice(0, -1);
+		if (this.lost()) throw this.gone();
+		throw new FileAccessError("FILE_ACCESS_FAILED", `${what}: the host's answer was cut short`);
 	}
 
 	/** Whether the host still runs a command. */

@@ -1,12 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { promises as fs, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	promises as fs,
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { get } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import type { Client as SshClient } from "ssh2";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WINDOWS_REPLY_MARKER } from "../session/ssh-file-transport.js";
 import { FakeFilesAgent } from "./agent-files.fixture.js";
 import { denyListing } from "./denied-folder.fixture.js";
+import { ExecFileBackend } from "./exec-files.js";
 import { FileAccessError } from "./host-files.js";
 import {
 	execKind,
@@ -138,8 +149,12 @@ describe.each(RUNNING)("the tree of a folder over $name (#840)", (kind) => {
 			"to-folder": "link",
 			...(fileLink ? { "to-file": toFile } : {}),
 		});
+		expect(many.map(({ rel_path }) => rel_path).sort()).toEqual(
+			readdirSync(h.local("many"))
+				.map((name) => `many/${name}`)
+				.sort(),
+		);
 		expect(many).toHaveLength(5001);
-		expect(new Set(many.map(({ rel_path }) => rel_path)).size).toBe(5001);
 		expect(many.every((entry) => entry.kind === "file")).toBe(true);
 		expect(entries.find(({ rel_path }) => rel_path === "docs/report.txt")).toEqual({
 			rel_path: "docs/report.txt",
@@ -168,6 +183,32 @@ describe.each(RUNNING)("the tree of a folder over $name (#840)", (kind) => {
 			"open/a.txt": "file",
 			closed: "unreadable PERMISSION_DENIED",
 		});
+	});
+
+	it("refuses a folder it cannot list, never as an empty one", async () => {
+		const h = await start(kind);
+		mkdirSync(h.local("closed"));
+		restore.push(denyListing(h.local("closed")));
+		writeFileSync(h.local("file"), "x");
+		mkdirSync(h.local("folder"));
+		symlinkSync(h.local("folder"), h.local("link"), windowsMachine ? "junction" : "dir");
+		const refusals = [];
+		for (const name of ["closed", "file", "link", "missing"]) {
+			const response = await ask(h, h.at(name));
+			refusals.push([name, response.statusCode, response.json().error?.code]);
+		}
+		expect(refusals).toEqual([
+			["closed", 403, "PERMISSION_DENIED"],
+			["file", 409, "NOT_A_DIRECTORY"],
+			["link", 409, "LINK_NOT_FOLLOWED"],
+			["missing", 404, "NOT_FOUND"],
+		]);
+	});
+
+	it.skipIf(windowsMachine)("lists what is neither a file nor a folder", async () => {
+		const h = await start(kind);
+		execFileSync("mkfifo", [h.local("pipe")]);
+		expect(kindsOf(await entriesOf(h))).toEqual({ pipe: "other" });
 	});
 
 	it("goes on past what cannot be read: a name no request can say", async () => {
@@ -375,6 +416,145 @@ describe("entries that change or refuse while a folder is read (#840)", () => {
 	);
 });
 
+describe("what a failure that does not say may mean (#840)", () => {
+	const FAILS = new FileAccessError("FILE_ACCESS_FAILED", "it failed");
+	const folder = { name: "folder", kind: "directory", size: null, mtime: null } as const;
+
+	it.each([
+		["a folder", false, 200],
+		["a folder, its host silent", true, 409],
+		["the folder asked for, its host silent", true, 409],
+		["the folder asked for", false, 502],
+	])("%s", async (which, silent, status) => {
+		const root = which.startsWith("the folder");
+		const h = await start(LOCAL, {
+			treeReader: {
+				treeFolder: async (dir) => {
+					if (root || lastName(dir) === "folder") throw FAILS;
+					return [folder];
+				},
+				answers: async () => !silent,
+				close: () => {},
+			},
+		});
+		const response = await ask(h);
+		expect(response.statusCode).toBe(status);
+		if (status === 200) {
+			expect(kindsOf(response.json().entries)).toEqual({ folder: "unreadable FILE_ACCESS_FAILED" });
+		} else {
+			expect(response.json().error.code).toBe(silent ? "HOST_NOT_CONNECTED" : "FILE_ACCESS_FAILED");
+		}
+	});
+
+	it("leaves the others when an SFTP server fails one and still answers", async () => {
+		const h = await start(sftpKind(machineStyle), {
+			sftpServer: {
+				exec: false,
+				before: (request, path) =>
+					request === "OPENDIR" && lastName(path) === "fails" ? "EIO" : undefined,
+			},
+		});
+		mkdirSync(h.local("fails"));
+		mkdirSync(h.local("fine"));
+		expect(kindsOf(await entriesOf(h))).toEqual({
+			fails: "unreadable FILE_ACCESS_FAILED",
+			fine: "directory",
+		});
+	});
+
+	it("does not enter a folder an SFTP server gives no type for: it may be a link", async () => {
+		const h = await start(sftpKind(machineStyle), {
+			sftpServer: { exec: false, withoutType: () => "always" },
+		});
+		mkdirSync(h.local("folder"));
+		writeFileSync(h.local("folder", "inside"), "x");
+		const response = await ask(h, h.at("folder"));
+		expect(response.json().error?.code).toBe("FILE_ACCESS_FAILED");
+	});
+
+	it("goes on over SSH commands when SFTP does not open", async () => {
+		const h = await start(execKind(machineStyle), { saysSftp: true });
+		mkdirSync(h.local("folder"));
+		writeFileSync(h.local("folder", "inside"), "x");
+		expect(kindsOf(await entriesOf(h))).toEqual({ folder: "directory", "folder/inside": "file" });
+	});
+
+	it("refuses the drives of a Windows host, whatever the hub runs on", async () => {
+		const response = await ask(await start(sftpKind("windows")), "/");
+		expect([response.statusCode, response.json().error?.code]).toEqual([400, "UNSUPPORTED_PATH"]);
+	});
+});
+
+describe("what SSH commands print of a folder (#840)", () => {
+	/** A Windows host whose PowerShell answers these, one after another. */
+	async function answering(replies: (h: ReadHarness) => string[]): Promise<ReadHarness> {
+		let left: string[] = [];
+		const host = new ExecFileBackend(
+			{} as SshClient,
+			"windows",
+			() => false,
+			async () => ({
+				stdout: `${WINDOWS_REPLY_MARKER}\n${left.shift()}`,
+				stderr: "",
+				exitCode: 0,
+			}),
+		);
+		const h = await start(LOCAL, {
+			treeReader: {
+				treeFolder: (dir) => host.treeFolder(dir),
+				answers: async () => true,
+				close: () => {},
+			},
+		});
+		left = replies(h);
+		return h;
+	}
+	const b64 = (name: string) => Buffer.from(name, "utf8").toString("base64");
+
+	it("says an entry Windows could not look at, and leaves out a folder that went", async () => {
+		const h = await answering(() => [
+			`OK\nu - - ${b64("odd")}\nd - 1700000000 ${b64("went")}\nf 3 1700000000 ${b64("fine")}\nZ`,
+			"NOT_FOUND",
+		]);
+		expect(kindsOf(await entriesOf(h))).toEqual({
+			odd: "unreadable FILE_ACCESS_FAILED",
+			fine: "file",
+		});
+	});
+
+	it("measures the whole path of what Windows names", async () => {
+		let longest = "";
+		const h = await answering((harness) => {
+			longest = "n".repeat(4096 - harness.at().length - 1);
+			return [`OK\nf 1 1700000000 ${b64(longest)}\nf 1 1700000000 ${b64(`${longest}n`)}\nZ`];
+		});
+		expect(kindsOf(await entriesOf(h))).toEqual({
+			[longest]: "file",
+			[`${longest}n`]: "unreadable VALIDATION_ERROR",
+		});
+	});
+
+	it("refuses an answer cut short, on Windows", async () => {
+		const h = await answering(() => [`OK\nf 3 1700000000 ${b64("fine")}`]);
+		const response = await ask(h);
+		expect(response.json().error?.code).toBe("FILE_ACCESS_FAILED");
+	});
+
+	it.skipIf(windowsMachine)("refuses an answer cut short, on POSIX", async () => {
+		const h = await start(execKind("posix"), {
+			// The hidden entries' group, and nothing of the others.
+			rewriteStdout: (stdout) => {
+				const end = stdout.indexOf("\nE\n");
+				return end === -1 ? stdout : stdout.subarray(0, end + 3);
+			},
+		});
+		writeFileSync(h.local(".hidden"), "x");
+		writeFileSync(h.local("seen"), "x");
+		const response = await ask(h);
+		expect(response.json().error?.code).toBe("FILE_ACCESS_FAILED");
+	});
+});
+
 describe("folders read at once (#840)", () => {
 	// PowerShell runs them all on one channel.
 	it.skipIf(windowsMachine)(
@@ -516,6 +696,25 @@ describe("a tree nobody waits for, or too large (#840)", () => {
 			expect(commands).toBe(5);
 		},
 	);
+
+	it("takes an answer of just the size allowed, in bytes", async () => {
+		const file = (name: string) => ({ name, kind: "file", size: 1, mtime: null }) as const;
+		const treeReader = {
+			treeFolder: async () => [file("é"), file("日本")],
+			answers: async () => true,
+			close: () => {},
+		};
+		const size = async (bytes: number) => {
+			const h = await start(LOCAL, { treeReader, treeLimits: { files: 9, entries: 9, bytes } });
+			const { statusCode, rawPayload } = await ask(h);
+			await h.close();
+			harness = null;
+			return { statusCode, length: rawPayload.length };
+		};
+		const whole = (await size(10_000)).length;
+		expect((await size(whole)).statusCode).toBe(200);
+		expect((await size(whole - 1)).statusCode).toBe(413);
+	});
 
 	it("refuses a tree over its limits", async () => {
 		const h = await start(LOCAL, { treeLimits: { files: 3, entries: 5, bytes: 1000 } });

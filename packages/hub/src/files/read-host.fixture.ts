@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerFileContentRoutes } from "../api/file-content.js";
+import { registerFileRoutes } from "../api/files.js";
 import type { SftpServerOptions } from "../session/sftp-server.fixture.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import type { AgentFilesPort } from "./agent-files.js";
@@ -43,8 +44,6 @@ export interface ReadHarness {
 	readonly host: MockSshHost | null;
 	/** Set what runs between the `lstat` and the open (local only). */
 	between(hook: ((path: string) => Promise<void>) | null): void;
-	/** Set the id a look reads (local only). */
-	ids(hook: ((look: "path" | "opened") => bigint) | null): void;
 	/** Set what runs before the second look (local only). */
 	beforeRecheck(hook: ((path: string) => Promise<void>) | null): void;
 	close(): Promise<void>;
@@ -62,9 +61,11 @@ export interface ReadBackendKind {
 		sftpBetween?: (path: string) => Promise<void>;
 		sftpBeforeRecheck?: (path: string) => Promise<void>;
 		/** What the mock SFTP server does before a request, and which types it leaves out. */
-		sftpServer?: Pick<SftpServerOptions, "before" | "withoutType">;
+		sftpServer?: Pick<SftpServerOptions, "before" | "withoutType" | "exec">;
 		/** The environment a host's SSH commands run with. */
 		execEnv?: NodeJS.ProcessEnv;
+		/** Whether a host without SFTP is taken for one that offers it. */
+		saysSftp?: boolean;
 		/** Whether a host runs a command it is sent, asked with those it runs already. */
 		allowExec?: (running: number) => boolean;
 		/** What reads the hub's own folders in place of its file system. */
@@ -85,6 +86,15 @@ function sharedDeps({ treeLimits, agent }: StartOptions) {
 	};
 }
 
+/** The folder `dir` as the panel is given it. */
+async function listed(server: FastifyInstance, dir: string): Promise<unknown> {
+	const response = await server.inject({
+		method: "GET",
+		url: `/api/channels/${CHANNEL}/files?path=${encodeURIComponent(dir)}`,
+	});
+	return response.json();
+}
+
 /** Download responses holding their host, as the session manager counts them. */
 let holding = 0;
 
@@ -103,6 +113,7 @@ export async function serverFor(files: HostFilesService): Promise<FastifyInstanc
 			};
 		},
 	});
+	registerFileRoutes(server, { files, writerCheck: () => "holder" });
 	await server.ready();
 	return server;
 }
@@ -122,7 +133,6 @@ export const LOCAL: ReadBackendKind = {
 		let count = 0;
 		let between: ((path: string) => Promise<void>) | null = null;
 		let beforeRecheck: ((path: string) => Promise<void>) | null = null;
-		let ids: ((look: "path" | "opened") => bigint) | null = null;
 		let closes = 0;
 		const files = new HostFilesService({
 			channelHost: () => ({ hostId: HOST, hostType: "local" }),
@@ -147,7 +157,6 @@ export const LOCAL: ReadBackendKind = {
 					onClose: () => {
 						closes++;
 					},
-					idOf: (look, id) => ids?.(look) ?? id,
 				}),
 			},
 		});
@@ -159,14 +168,11 @@ export const LOCAL: ReadBackendKind = {
 			local: (...names) => join(root, ...names),
 			read: () => count,
 			closed: () => closes,
-			list: () => files.list(CHANNEL, dir, false),
+			list: () => listed(server, dir),
 			holding: () => holding,
 			host: null,
 			between: (hook) => {
 				between = hook;
-			},
-			ids: (hook) => {
-				ids = hook;
 			},
 			beforeRecheck: (hook) => {
 				beforeRecheck = hook;
@@ -223,13 +229,10 @@ export function sftpKind(style: PathStyle): ReadBackendKind {
 				local: (...names) => join(base, ...names),
 				read: () => count,
 				closed: () => closes,
-				list: () => files.list(CHANNEL, dir, false),
+				list: () => listed(server, dir),
 				holding: () => holding,
 				host,
 				between: () => {
-					throw new Error("local only");
-				},
-				ids: () => {
 					throw new Error("local only");
 				},
 				beforeRecheck: () => {
@@ -272,7 +275,10 @@ export function execKind(style: PathStyle): ReadBackendKind {
 				hostOs: () => (style === "windows" ? "windows" : "linux"),
 				sshHost: () => ({
 					sshConnection: host.client,
-					sftpSupport: { offered: false, reason: "not offered" },
+					sftpSupport:
+						options.saysSftp === true
+							? { offered: true }
+							: { offered: false, reason: "not offered" },
 				}),
 				onExecRead: (bytes) => {
 					count += bytes;
@@ -289,13 +295,10 @@ export function execKind(style: PathStyle): ReadBackendKind {
 				local: (...names) => join(root, ...names),
 				read: () => count,
 				closed: () => closes,
-				list: () => files.list(CHANNEL, dir, false),
+				list: () => listed(server, dir),
 				holding: () => holding,
 				host,
 				between: () => {
-					throw new Error("local only");
-				},
-				ids: () => {
 					throw new Error("local only");
 				},
 				beforeRecheck: () => {

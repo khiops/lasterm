@@ -1547,7 +1547,7 @@ where it is written, by `TERMINAL_PROFILE_VALIDATORS` (`@lasterm/shared`: the ta
 `file-transfer.ts` and `paste_warning`'s), and one in `config.toml` that a route would refuse is not
 read. The window's settings of the files panel are global, in `[transfer]`
 (`panel_side`, `open_on_drag`, `max_concurrent` 1–3, `show_hidden`), with how long unfinished folder
-downloads are kept (`keep_unfinished_downloads_days` 0–365), and its width in
+downloads will be kept once they come (`keep_unfinished_downloads_days` 0–365), and its width in
 `[layout] transfer_panel_width` (240–4096 px); CONFIG_REFERENCE.md has them all.
 
 A key set for a host or globally holds on a given terminal only once the overrides nearer to it

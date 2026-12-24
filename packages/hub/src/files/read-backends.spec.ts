@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
 	chmodSync,
+	promises as fsPromises,
 	mkdirSync,
 	renameSync,
 	rmSync,
@@ -15,7 +16,7 @@ import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import Fastify from "fastify";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { etagOf, registerFileContentRoutes } from "../api/file-content.js";
 import { WINDOWS_REPLY_MARKER } from "../session/ssh-file-transport.js";
 import { DownloadTickets } from "./download-tickets.js";
@@ -625,14 +626,44 @@ describe("a download's read side, cases of one backend (#840)", () => {
 		harness = await LOCAL.start();
 		const h = harness;
 		writeFileSync(h.local("f.bin"), "0123456789");
-		h.ids((look) => (look === "path" ? 10977524102549848n : 10977524102549849n));
+		onTestFinished(() => {
+			vi.restoreAllMocks();
+		});
+		/** What the system says of each look's file id, rounded when it is asked for as a number. */
+		let ids = { path: 10977524102549848n, opened: 10977524102549849n };
+		const withId = <T extends object>(stats: T, id: bigint, options?: { bigint?: boolean }): T =>
+			Object.assign(stats, { ino: options?.bigint === true ? id : Number(id) });
+		const lstat = fsPromises.lstat.bind(fsPromises);
+		vi.spyOn(fsPromises, "lstat").mockImplementation((async (path: string, options?: object) =>
+			withId(await lstat(path, options), ids.path, options)) as typeof fsPromises.lstat);
+		const open = fsPromises.open.bind(fsPromises);
+		vi.spyOn(fsPromises, "open").mockImplementation(async (...args) => {
+			const handle = await open(...args);
+			const stat = handle.stat.bind(handle);
+			handle.stat = (async (options?: object) =>
+				withId(await stat(options), ids.opened, options)) as typeof handle.stat;
+			return handle;
+		});
 		const swapped = await content(h, h.at("f.bin"));
 		expect(swapped.statusCode).toBe(409);
 		expect(swapped.json().error.code).toBe("FILE_CHANGED");
-		h.ids(() => 10977524102549849n);
+		ids = { path: 10977524102549849n, opened: 10977524102549849n };
 		const same = await content(h, h.at("f.bin"));
 		expect(same.statusCode).toBe(200);
 		expect(same.body).toBe("0123456789");
+	});
+
+	it("a local file keeps the ETag of its whole milliseconds", async () => {
+		harness = await LOCAL.start();
+		writeFileSync(harness.local("f.bin"), "0123456789");
+		utimesSync(harness.local("f.bin"), 1_700_000_000.1239, 1_700_000_000.1239);
+		const response = await harness.server.inject({
+			method: "GET",
+			url: `/api/channels/${CHANNEL}/files/content?path=${encodeURIComponent(harness.at("f.bin"))}`,
+			headers: { range: "bytes=4-", "if-range": '"10-ms1700000000123"' },
+		});
+		expect(response.headers.etag).toBe('"10-ms1700000000123"');
+		expect([response.statusCode, response.body]).toEqual([206, "456789"]);
 	});
 
 	it("sftp whose fstat fails is not looked at by path", async () => {

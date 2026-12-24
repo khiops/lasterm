@@ -129,11 +129,12 @@ class Answer {
 	expect(entry: TreeEntry): void {
 		this.count++;
 		if (entry.kind === "file") this.files++;
-		this.bytes += Buffer.byteLength(JSON.stringify(entry)) + 1;
+		this.bytes += Buffer.byteLength(JSON.stringify(entry));
 		if (
 			this.count > this.limits.entries ||
 			this.files > this.limits.files ||
-			this.bytes > this.limits.bytes
+			// With a comma between two entries.
+			this.bytes + this.count - 1 > this.limits.bytes
 		) {
 			throw tooManyItems();
 		}
@@ -142,7 +143,7 @@ class Answer {
 	/** Take back an entry counted before it was known what it is. */
 	forget(entry: TreeEntry): void {
 		this.count--;
-		this.bytes -= Buffer.byteLength(JSON.stringify(entry)) + 1;
+		this.bytes -= Buffer.byteLength(JSON.stringify(entry));
 	}
 }
 
@@ -174,7 +175,6 @@ export async function walkTree(
 		signal.throwIfAborted();
 		const { entry } = folder;
 		if (
-			entry === null ||
 			!(error instanceof FileAccessError) ||
 			error.code === "HOST_NOT_CONNECTED" ||
 			error.code === "TOO_MANY_ITEMS"
@@ -186,6 +186,7 @@ export async function walkTree(
 				cause: error,
 			});
 		}
+		if (entry === null) throw error;
 		answer.forget(entry);
 		const unread: TreeEntry = { ...entry, kind: "unreadable", code: error.code };
 		answer.expect(unread);

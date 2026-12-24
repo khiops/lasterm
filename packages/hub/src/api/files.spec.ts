@@ -779,22 +779,22 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 		try {
 			await server.listen({ port: 0, host: "127.0.0.1" });
 			const port = (server.server.address() as AddressInfo).port;
-			await new Promise<void>((resolve, reject) => {
+			const whileOpen = await new Promise<unknown[][]>((resolve, reject) => {
+				const giveUp = setTimeout(() => reject(new Error("no answer")), 10_000);
 				const request = httpsGet(
 					`https://127.0.0.1:${port}/api/channels/${CHANNEL}/files/content?path=${encodeURIComponent(at("big.bin"))}`,
 					{ headers: bearer(), rejectUnauthorized: false },
 					(response) => {
 						response.once("data", () => {
-							expect(opened).toHaveBeenCalledTimes(1);
-							expect(opened).toHaveBeenCalledWith(localHostId, undefined);
+							clearTimeout(giveUp);
+							resolve([...opened.mock.calls]);
 							request.destroy();
-							resolve();
 						});
 					},
 				);
 				request.on("error", () => {});
-				setTimeout(() => reject(new Error("no answer")), 10_000);
 			});
+			expect(whileOpen).toEqual([[localHostId, undefined]]);
 			await vi.waitFor(() => expect(released).toEqual([localHostId]));
 		} finally {
 			opened.mockRestore();

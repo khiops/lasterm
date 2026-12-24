@@ -2961,7 +2961,7 @@ The tree reads the host as the content route does, never through its agent. The 
 when the folder itself cannot be listed (409 `LINK_NOT_FOLLOWED` when it is a link, 400
 `UNSUPPORTED_PATH` for the list of a Windows host's drives), when the host is lost on the way (409
 `HOST_NOT_CONNECTED`), and past 100,000 files, 200,000 entries or 64 MiB of answer (413
-`TOO_MANY_ITEMS`). It stops when its client leaves.
+`TOO_MANY_ITEMS`). Once its client has left, no other folder is listed.
 
 **`X-Lasterm-Download`**, 1 to 64 characters of `A-Z a-z 0-9 _ -` (400 `VALIDATION_ERROR`
 otherwise), names the download a content request belongs to: the open responses of one token with
@@ -2996,8 +2996,9 @@ the account's shell printed first. A client that leaves stops the read.
 does: a gesture that would close it is refused, naming "1 download", until it is told to stop it
 (`force`, `stop_transfers`), and the host is not deleted. A yes covers what runs when it is carried
 out. To Disconnect, Reconnect, Stop keeping an agent, Replace or `DELETE /api/sessions/:id`, it means
-that the connection closes under the open responses, which end short of their `Content-Length`; what
-the client saved can go on once the host is connected again, by a range with `If-Range`.
+that the SSH connection closes under the open responses, which end short of their `Content-Length`; what
+the client saved can go on once the host is connected again, by a range with `If-Range`. The local
+host's files are read by the hub itself: closing its session ends no download.
 By itself the hub also keeps the host, rather than retire its outdated daemon (§ 3.17), while a
 response is being opened and for 20 s after the last one closed, so that a folder's download finds
 its host between two files. Those 20 s are in no question and delay no gesture.

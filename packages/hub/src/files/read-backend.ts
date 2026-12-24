@@ -87,13 +87,10 @@ export class LocalReadBackend implements ReadBackend {
 			readonly beforeRecheck?: (path: string) => Promise<void>;
 			/** Told when an opened file is closed, for tests. */
 			readonly onClose?: () => void;
-			/** The id a look reads, for tests that give one. */
-			readonly idOf?: (look: "path" | "opened", id: bigint) => bigint;
 		} = {},
 	) {}
 
 	async open(path: string): Promise<OpenedFile> {
-		const idOf = this.hooks.idOf ?? ((_look: "path" | "opened", id: bigint) => id);
 		let before: BigIntStats;
 		try {
 			before = await fs.lstat(path, { bigint: true });
@@ -113,7 +110,7 @@ export class LocalReadBackend implements ReadBackend {
 			const opened = await handle.stat({ bigint: true });
 			if (
 				!opened.isFile() ||
-				idOf("opened", opened.ino) !== idOf("path", before.ino) ||
+				opened.ino !== before.ino ||
 				opened.dev !== before.dev ||
 				opened.size !== before.size ||
 				mtimeOf(opened) !== mtimeOf(before)

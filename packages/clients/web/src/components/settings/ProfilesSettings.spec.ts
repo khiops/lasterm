@@ -244,8 +244,12 @@ describe("A profile's form", () => {
 		const save = named("Save");
 		await use(save);
 		expect(save.disabled).toBe(true);
-		// A browser takes the keyboard off a disabled button.
-		save.blur();
+		// A browser takes the keyboard off a disabled button; happy-dom leaves it there.
+		const elsewhere = document.createElement("button");
+		document.body.append(elsewhere);
+		elsewhere.focus();
+		elsewhere.remove();
+		expect(document.activeElement).toBe(document.body);
 		refuse(new Error("no"));
 		await settle();
 		expect(root.querySelector('[role="alert"]')).not.toBeNull();

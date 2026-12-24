@@ -23,8 +23,6 @@ defineProps<{
 	font-size: 11px;
 	font-weight: 700;
 	text-align: center;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
 	user-select: none;
 }
 </style>

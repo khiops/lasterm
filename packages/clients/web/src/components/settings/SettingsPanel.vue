@@ -6,7 +6,7 @@
 				v-if="visible"
 				class="settings-overlay"
 				:class="{ 'settings-overlay--centre': themeStore.appearance.settingsPlacement === 'centre' }"
-				@mousedown.self="$emit('close')"
+				@mousedown.self.prevent="$emit('close')"
 			>
 				<Transition name="settings-slide">
 					<!-- biome-ignore lint/a11y/noNoninteractiveElementInteractions: the dialog's own keys, Esc and Tab kept inside it (#637) -->

@@ -3,10 +3,10 @@
  * margin round it. happy-dom lays nothing out, so this runs in a browser.
  */
 import { BUNDLED_THEMES, DEFAULT_APPEARANCE } from "@lasterm/shared";
-import { createPinia, setActivePinia } from "pinia";
+import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { type App, createApp, nextTick } from "vue";
+import { type App, createApp, h, nextTick, ref } from "vue";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -140,6 +140,39 @@ it.each(["right", "centre"] as const)("closes with a click beside it: %s", async
 	await userEvent.click(element(".settings-overlay"), { position: { x: 20, y: 400 } });
 	expect(close).toHaveBeenCalledOnce();
 });
+
+it.each(["right", "centre"] as const)(
+	"gives the keyboard back after a click beside it: %s",
+	async (placement) => {
+		await page.viewport(1200, 800);
+		setActivePinia(createPinia());
+		const themes = useThemeStore();
+		themes.appearance = { ...themes.appearance, settingsPlacement: placement };
+		vi.spyOn(useSettingsStore(), "loadCascade").mockResolvedValue();
+		// Where the keyboard was: a terminal's textarea, here.
+		const before = document.body.appendChild(document.createElement("textarea"));
+		before.focus();
+		const visible = ref(false);
+		const root = document.body.appendChild(document.createElement("div"));
+		app = createApp(() =>
+			h(SettingsPanel, {
+				visible: visible.value,
+				onClose: () => {
+					visible.value = false;
+				},
+			}),
+		);
+		app.use(getActivePinia()!);
+		app.mount(root);
+		visible.value = true;
+		await expect
+			.poll(() => document.querySelector(".settings-panel")?.contains(document.activeElement))
+			.toBe(true);
+		await userEvent.click(element(".settings-overlay"), { position: { x: 20, y: 400 } });
+		await expect.poll(() => document.querySelector(".settings-panel")).toBeNull();
+		expect(document.activeElement).toBe(before);
+	},
+);
 
 it.each(["right", "centre"] as const)(
 	"shows the whole choice in a narrow window: %s",

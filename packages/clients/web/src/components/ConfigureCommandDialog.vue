@@ -1,39 +1,51 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
-			<div class="dialog-content">
-				<h3 class="dialog-title">{{ t(copy.title) }}</h3>
-
+		<DialogFrame
+			v-if="visible"
+			ref="frame"
+			class="configure-command"
+			role="dialog"
+			aria-modal="true"
+			:title="t(copy.title)"
+			:layer="10000"
+			:width="480"
+			@backdrop="$emit('close')"
+			@keydown="onKeydown"
+		>
+			<div class="fields">
 				<div class="field">
-					<label class="field-label">{{ t(copy.program) }}</label>
+					<label for="command-program">{{ t(copy.program) }}</label>
 					<input
+						id="command-program"
 						v-model="form.shell"
-						class="field-input"
+						class="field-input app-field"
 						placeholder="/bin/bash"
 					/>
 				</div>
 
 				<div class="field">
-					<label class="field-label">{{ t(copy.args) }}</label>
+					<label for="command-args">{{ t(copy.args) }}</label>
 					<input
+						id="command-args"
 						v-model="argsString"
-						class="field-input"
+						class="field-input app-field"
 						placeholder="--flag value"
 					/>
 				</div>
 
 				<div class="field">
-					<label class="field-label">{{ t(copy.cwd) }}</label>
+					<label for="command-cwd">{{ t(copy.cwd) }}</label>
 					<input
+						id="command-cwd"
 						v-model="form.cwd"
-						class="field-input"
+						class="field-input app-field"
 						placeholder="~/"
 					/>
 				</div>
 
 				<div class="field">
-					<label class="field-label">{{ t(copy.icon) }}</label>
-					<select v-model="form.icon" class="field-select">
+					<label for="command-icon">{{ t(copy.icon) }}</label>
+					<select id="command-icon" v-model="form.icon" class="app-field">
 						<option value="">{{ t(copy.none) }}</option>
 						<option value="terminal">{{ t(copy.terminal) }}</option>
 						<option value="cpu">{{ t(copy.cpu) }}</option>
@@ -43,38 +55,49 @@
 					</select>
 				</div>
 
-				<div class="field field--checkbox">
-					<label class="field-label">
-						<input type="checkbox" v-model="form.directProcess" />
-						{{ t(copy.directProcess) }}
-					</label>
-				</div>
-
-				<div v-if="restartError" class="field-error">{{ typeof restartError === 'string' ? restartError : t(restartError) }}</div>
-
-				<div class="dialog-actions dialog-button-row">
-					<button class="btn btn-secondary" @click="$emit('close')">
-						{{ t(dialogActions.cancel) }}
-					</button>
-					<button class="btn btn-primary" :disabled="!form.shell?.trim()" @click="onApply">
-						{{ t(copy.apply) }}
-					</button>
-					<button class="btn btn-accent" :disabled="!form.shell?.trim()" @click="onApplyRestart">
-						{{ t(copy.applyRestart) }}
-					</button>
-				</div>
+				<label class="app-check">
+					<input type="checkbox" v-model="form.directProcess" />
+					{{ t(copy.directProcess) }}
+				</label>
 			</div>
-		</div>
+
+			<template #buttons>
+				<div v-if="restartError" class="field-error text-error" role="alert">{{ typeof restartError === 'string' ? restartError : t(restartError) }}</div>
+				<AppButton size="large" class="btn-cancel" @click="$emit('close')">
+					{{ t(dialogActions.cancel) }}
+				</AppButton>
+				<AppButton
+					size="large"
+					class="btn-restart"
+					:disabled="!form.shell?.trim()"
+					@click="onApplyRestart"
+				>
+					{{ t(copy.applyRestart) }}
+				</AppButton>
+				<AppButton
+					size="large"
+					kind="main"
+					class="btn-primary"
+					:disabled="!form.shell?.trim()"
+					@click="onApply"
+				>
+					{{ t(copy.apply) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useModalFocus } from "../composables/useModalFocus.js";
 import { configureCommandMessages as copy } from "../i18n/configure-command-messages.js";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const props = defineProps<{
 	visible: boolean;
@@ -89,6 +112,13 @@ const emit = defineEmits<{
 const channelsStore = useChannelsStore();
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage) => message(language.locale, key);
+
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const { onKeydown } = useModalFocus({
+	open: () => props.visible,
+	root: computed(() => frame.value?.card ?? null),
+	close: () => emit("close"),
+});
 
 const restartError = ref<string | LocalizedMessage | null>(null);
 
@@ -168,96 +198,23 @@ async function onApplyRestart(): Promise<void> {
 </script>
 
 <style scoped>
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.dialog-content {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 20px;
-	min-width: 380px;
-	max-width: 480px;
-	box-shadow: var(--nt-shadow);
-}
-
-.dialog-title {
-	margin: 0 0 16px;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
+.fields {
+	display: grid;
+	gap: 14px;
 }
 
 .field {
-	margin-bottom: 12px;
-}
-
-.field--checkbox {
-	margin-top: 4px;
-}
-
-.field-label {
-	display: block;
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	margin-bottom: 4px;
-}
-
-.field--checkbox .field-label {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	text-transform: none;
-	font-weight: 400;
+	display: grid;
+	gap: 5px;
 	font-size: 12px;
-	color: var(--nt-fg);
-	cursor: pointer;
 }
 
-.field-input,
-.field-select {
-	width: 100%;
-	padding: 6px 8px;
-	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-tab-bar);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	outline: none;
-	transition: border-color 0.15s;
-}
-
-.field-input:focus,
-.field-select:focus {
-	border-color: var(--nt-accent);
-}
-
+/* Why the restart failed, above the buttons that retry it, on a line of its own. */
 .field-error {
+	flex: 1 0 100%;
+	max-height: 9em;
+	overflow: auto;
 	font-size: 12px;
-	color: var(--nt-badge);
-	margin-top: 8px;
-	padding: 6px 8px;
-	background: rgba(255, 80, 80, 0.1);
-	border-radius: 4px;
-}
-
-.dialog-actions {
-	margin-top: 16px;
-}
-
-.btn-accent {
-	--dialog-button-bg: var(--nt-green);
-	--dialog-button-fg: var(--nt-green-fg, #11111b);
+	overflow-wrap: anywhere;
 }
 </style>

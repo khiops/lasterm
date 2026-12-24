@@ -882,7 +882,7 @@ describe("the active terminal's line", () => {
 			?.querySelector(".terminal-area")
 			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 		await settle();
-		const detach = [...document.querySelectorAll<HTMLElement>(".context-menu__item")].find(
+		const detach = [...document.querySelectorAll<HTMLElement>(".context-menu .app-menu-item")].find(
 			(item) => item.textContent?.trim() === "Detach",
 		);
 		detach?.click();
@@ -1639,6 +1639,64 @@ describe("a menu over the window", () => {
 		await settle();
 		expect(document.querySelector(".group-action-dialog")).toBeNull();
 		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it.each([
+		["Edit Host", `.badge-wrapper[data-host-id="${HOST_B}"]`],
+		["Delete", `.badge-wrapper[data-host-id="${HOST_B}"]`],
+		["Kill Terminal", ".channel-item"],
+	])("%s of the menu on %s opens a dialog that gives the keyboard back", async (entry, on) => {
+		await oneTerminal(GROUPED);
+		// The press gives it the keyboard before its menu opens.
+		const target = document.querySelector(on);
+		if (target === null) throw new Error(`nothing at ${on}`);
+		await userEvent.click(target, { button: "right" });
+		await settle();
+		(button(entry, menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(menu()).toBeNull();
+		const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(target);
+	});
+
+	it("gives the keyboard to the host's button once its SSH ports are closed", async () => {
+		await oneTerminal({
+			...GROUPED,
+			answers: { [`GET /api/hosts/${HOST_B}/ssh-ports`]: () => json([]) },
+		});
+		focusPane("P1");
+		const badge = document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`) as Element;
+		// No press, which would give the badge the keyboard first: the terminal is what had the keyboard before the menu.
+		badge.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		(button("SSH Ports…", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.querySelector(".ports-dialog")?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(document.querySelector(".ports-dialog")).toBeNull();
+		expect(document.activeElement).toBe(badge);
+	});
+
+	it("of a pane that is not the active one gives the keyboard to its terminal", async () => {
+		await sideBySide();
+		focusPane("P1");
+		await settle();
+		pane("P2")
+			?.querySelector(".terminal-pane")
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P2");
 	});
 
 	it.each([

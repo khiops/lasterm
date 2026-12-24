@@ -94,8 +94,8 @@ describe("the host menu's connection items (#648)", () => {
 		expect(ports?.textContent?.trim()).toBe("SSH Ports…");
 		ports?.click();
 		expect(emitted).toEqual([
-			["ssh-ports", "pi"],
 			["close", "pi"],
+			["ssh-ports", "pi"],
 		]);
 	});
 
@@ -146,8 +146,8 @@ describe("the host menu's connection items (#648)", () => {
 		document.body.querySelector<HTMLElement>('[data-action="disconnect"]')?.click();
 
 		expect(emitted).toEqual([
-			["disconnect", "pi"],
 			["close", "pi"],
+			["disconnect", "pi"],
 		]);
 	});
 
@@ -157,7 +157,7 @@ describe("the host menu's connection items (#648)", () => {
 
 		document.body.querySelector<HTMLElement>('[data-action="reconnect"]')?.click();
 
-		expect(emitted[0]).toEqual(["reconnect", "pi"]);
+		expect(emitted).toContainEqual(["reconnect", "pi"]);
 	});
 });
 
@@ -169,8 +169,8 @@ describe("stop-agent visibility", () => {
 		expect(offered()).toContain("stop-agent");
 		document.body.querySelector<HTMLElement>('[data-action="stop-agent"]')?.click();
 		expect(emitted).toEqual([
-			["stop-agent", "pi"],
 			["close", "pi"],
+			["stop-agent", "pi"],
 		]);
 	});
 
@@ -220,16 +220,14 @@ describe("the host menu's Duplicate and Move to Group, refused (#734)", () => {
 
 	/** Choose a group in the Move to Group submenu, and let its request settle. */
 	async function moveTo(name: string): Promise<void> {
-		document.body
-			.querySelector(".ctx-menu .has-submenu")
-			?.dispatchEvent(new MouseEvent("mouseenter"));
+		document.body.querySelector<HTMLElement>('.ctx-menu [aria-haspopup="menu"]')?.click();
 		await nextTick();
-		item(".ctx-submenu .ctx-item", name).click();
+		item(".ctx-menu .app-menu .app-menu-item", name).click();
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	}
 
 	async function duplicate(): Promise<void> {
-		item(".ctx-menu .ctx-item", "Duplicate").click();
+		item(".ctx-menu .app-menu-item", "Duplicate").click();
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	}
 
@@ -327,8 +325,8 @@ describe("Keep the agent left here and connect (#701)", () => {
 			expect(offered()).toContain("keep-agent");
 			document.body.querySelector<HTMLElement>('[data-action="keep-agent"]')?.click();
 			expect(emitted).toEqual([
-				["keep-agent", "pi"],
 				["close", "pi"],
+				["keep-agent", "pi"],
 			]);
 		},
 	);
@@ -397,8 +395,8 @@ describe("the host menu's Update agent entry (#1185)", () => {
 		document.body.querySelector<HTMLElement>('[data-action="replace-agent"]')?.click();
 
 		expect(emitted).toEqual([
-			["replace-agent", "pi"],
 			["close", "pi"],
+			["replace-agent", "pi"],
 		]);
 	});
 });
@@ -461,24 +459,5 @@ describe("where the host menu is drawn (#1190)", () => {
 		await nextTick();
 
 		expect(drawn()).toEqual(["100px", "96px"]);
-	});
-
-	it("lists the groups in its own flow only where it scrolls", async () => {
-		const submenu = async () => {
-			document.body
-				.querySelector(".has-submenu")
-				?.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
-			await nextTick();
-			return document.body.querySelector(".ctx-submenu")?.classList.contains("ctx-submenu--inline");
-		};
-		windowIs(1000, 600);
-		await openMenu("pi", { x: 100, y: 50 });
-		expect(await submenu()).toBe(false);
-		app?.unmount();
-		document.body.innerHTML = "";
-
-		windowIs(1000, 200);
-		await openMenu("pi", { x: 100, y: 50 });
-		expect(await submenu()).toBe(true);
 	});
 });

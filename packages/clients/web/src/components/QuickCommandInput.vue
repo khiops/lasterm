@@ -1,15 +1,14 @@
 <template>
-	<div class="quick-command" @keydown.escape.stop="emit('close')">
+	<div class="quick-command">
 		<input
 			ref="inputRef"
 			v-model="commandText"
-			class="quick-command__input"
+			class="app-field quick-command__input"
 			type="text"
 			:placeholder="message(language.locale, hostPickerMessages.typeCommand)"
 			autocomplete="off"
 			spellcheck="false"
 			@keydown.enter.prevent="submit"
-			@keydown.escape.prevent="emit('close')"
 		/>
 	</div>
 </template>
@@ -52,18 +51,5 @@ function submit(): void {
 
 .quick-command__input {
 	width: 100%;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-accent);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-family: inherit;
-	font-size: 12px;
-	padding: 4px 8px;
-	outline: none;
-	box-sizing: border-box;
-}
-
-.quick-command__input::placeholder {
-	color: var(--nt-text-secondary);
 }
 </style>

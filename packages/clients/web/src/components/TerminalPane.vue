@@ -222,58 +222,54 @@
 			@cancel="onPasteCancelled"
 		/>
 
-		<!-- Context menu -->
-		<div
-			v-if="contextMenuVisible"
-			ref="contextMenu"
+		<AppMenu
 			class="context-menu"
-			:data-terminal-context-menu="windowsDesktop ? '' : undefined"
-			role="group"
-			:aria-label="copyLanguage(terminalMessages.actions)"
-			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
-			@mouseleave="closePointerContextMenu"
-			@focusout="onContextMenuFocusOut"
-			@contextmenu.stop.prevent
-			@keydown.esc.stop.prevent="closeContextMenu(true)"
+			:open="contextMenu !== null"
+			:x="contextMenu?.x ?? 0"
+			:y="contextMenu?.y ?? 0"
+			:label="copyLanguage(terminalMessages.actions)"
+			:return-to="() => contextMenu?.card ?? terminal?.textarea ?? null"
+			@close="onContextMenuClosed"
 		>
 			<template v-if="windowsDesktop">
-				<button class="context-menu__item" :disabled="!contextSelection" @click="copyFromMenu">{{ copyLanguage(terminalMessages.copy) }}</button>
-				<button
-					class="context-menu__item"
+				<AppMenuItem :disabled="!contextSelection" @choose="copyFromMenu">
+					{{ copyLanguage(terminalMessages.copy) }}
+				</AppMenuItem>
+				<AppMenuItem
 					:disabled="!menuPasteAvailable"
-					@click="pasteFromMenu"
-				>{{ copyLanguage(terminalMessages.paste) }}</button>
-				<hr class="context-menu__divider" />
+					@choose="pasteFromClipboard(() => menuPasteAvailable)"
+				>
+					{{ copyLanguage(terminalMessages.paste) }}
+				</AppMenuItem>
+				<hr />
 			</template>
-			<button class="context-menu__item" @click="onSplitRight">{{ copyLanguage(terminalMessages.splitRight) }}</button>
-			<button class="context-menu__item" @click="onSplitDown">{{ copyLanguage(terminalMessages.splitDown) }}</button>
+			<AppMenuItem @choose="onSplitRight">{{ copyLanguage(terminalMessages.splitRight) }}</AppMenuItem>
+			<AppMenuItem @choose="onSplitDown">{{ copyLanguage(terminalMessages.splitDown) }}</AppMenuItem>
 			<template v-if="openRecording || mayStartRecording">
-				<hr class="context-menu__divider" />
-				<button
+				<hr />
+				<AppMenuItem
 					v-if="openRecording"
-					class="context-menu__item"
 					:disabled="openRecording.detailsPending === true"
 					:title="openRecording.detailsPending ? copyLanguage(terminalMessages.readingRecording) : undefined"
-					@click="onStopRecording"
+					@choose="onStopRecording"
 				>
 					{{ copyLanguage(terminalMessages.stopRecording) }}
-				</button>
-				<button v-else class="context-menu__item" @click="onStartRecording">{{ copyLanguage(terminalMessages.startRecording) }}</button>
+				</AppMenuItem>
+				<AppMenuItem v-else @choose="onStartRecording">
+					{{ copyLanguage(terminalMessages.startRecording) }}
+				</AppMenuItem>
 			</template>
-			<hr class="context-menu__divider" />
-			<button class="context-menu__item context-menu__item--shortcut" @click="onShowFiles">
-				<span>{{ copyLanguage(terminalMessages.files) }}</span>
-				<span v-if="shortcutLabel('files.toggle')" class="context-menu__keys">{{ shortcutLabel("files.toggle") }}</span>
-			</button>
-			<button v-if="mayUpload" class="context-menu__item" @click="onUploadHere">
+			<hr />
+			<AppMenuItem :keys="shortcutLabel('files.toggle')" @choose="onShowFiles">
+				{{ copyLanguage(terminalMessages.files) }}
+			</AppMenuItem>
+			<AppMenuItem v-if="mayUpload" @choose="onUploadHere">
 				{{ copyLanguage(terminalMessages.uploadHere) }}
-			</button>
-			<hr class="context-menu__divider" />
-			<button class="context-menu__item" @click="onDetachPane">{{ copyLanguage(terminalMessages.detach) }}</button>
-			<button class="context-menu__item context-menu__item--danger" @click="onClosePane">
-				{{ copyLanguage(terminalMessages.closePane) }}
-			</button>
-		</div>
+			</AppMenuItem>
+			<hr />
+			<AppMenuItem @choose="onDetachPane">{{ copyLanguage(terminalMessages.detach) }}</AppMenuItem>
+			<AppMenuItem danger @choose="onClosePane">{{ copyLanguage(terminalMessages.closePane) }}</AppMenuItem>
+		</AppMenu>
 	</div>
 </template>
 
@@ -285,7 +281,7 @@ import { terminalMessages } from "../i18n/terminal-messages.js";
 import { endedPaneMessages } from "../i18n/terminal-notice-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { type ChannelEndReason, DEFAULT_CHANNEL_NAME } from '@lasterm/shared';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, toRef, useId, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, toRef, useId, watch } from 'vue';
 import { useActivityTracker } from '../composables/useActivityTracker.js';
 import { playBellSound } from '../composables/useBellSound.js';
 import { CHANNELS_ON_SCREEN_KEY } from '../composables/displayedChannels.js';
@@ -348,6 +344,8 @@ import { shortcutLabel } from '../utils/app-shortcuts.js';
 import { terminalKeyHandler } from '../utils/terminal-keys.js';
 import { isWindowsDesktop } from '../utils/tauri-runtime.js';
 import AppButton from './AppButton.vue';
+import AppMenu from './AppMenu.vue';
+import AppMenuItem from './AppMenuItem.vue';
 import EnvironmentBanner from './EnvironmentBanner.vue';
 import FilesButton from './files/FilesButton.vue';
 import TransferChip from './files/TransferChip.vue';
@@ -1819,73 +1817,47 @@ watch(
 // Context menu
 // ---------------------------------------------------------------------------
 
-const contextMenuVisible = ref(false);
 const windowsDesktop = isWindowsDesktop();
-const contextMenu = ref<HTMLElement | null>(null);
-const contextMenuX = ref(0);
-const contextMenuY = ref(0);
+/** Where the menu is open, and the card of the pane it was opened on, which has the keyboard back. */
+const contextMenu = shallowRef<{ x: number; y: number; card?: HTMLElement | undefined } | null>(null);
 const contextSelection = ref('');
-let contextMenuKeyboard = false;
-let contextMenuOrigin: HTMLElement | null = null;
 
 function showContextMenu(event: MouseEvent): void {
 	const target = event.target;
 	const card = target instanceof Node
 		? [pasteCard.value?.card, exitCard.value].find((candidate) => candidate?.contains(target))
 		: undefined;
-	openContextMenu(event.clientX, event.clientY, false, card);
+	openContextMenu({ x: event.clientX, y: event.clientY, card: card ?? undefined });
 }
 
-function openContextMenu(x: number, y: number, keyboard = false, card?: HTMLElement | null): void {
-	const bounds = paneRoot.value?.getBoundingClientRect();
-	if (!bounds) return;
-	contextMenuKeyboard = keyboard;
-	contextMenuOrigin = card ?? terminal.value?.textarea ?? null;
+function openContextMenu(at: { x: number; y: number; card?: HTMLElement | undefined }): void {
 	contextSelection.value = windowsDesktop ? terminal.value?.getSelection() ?? '' : '';
-	contextMenuX.value = x - bounds.left;
-	contextMenuY.value = y - bounds.top;
-	contextMenuVisible.value = true;
-	void nextTick(async () => {
-		const menu = contextMenu.value;
-		if (!menu) return;
-		contextMenuX.value = Math.max(0, Math.min(contextMenuX.value, bounds.width - menu.offsetWidth));
-		contextMenuY.value = Math.max(0, Math.min(contextMenuY.value, bounds.height - menu.offsetHeight));
-		await nextTick();
-		if ((windowsDesktop || keyboard) && contextMenu.value === menu) {
-			menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-		}
-	});
+	contextMenu.value = at;
 }
+
+// Its entries act on the terminal it was opened on: another one in the pane closes it.
+watch(effectiveChannelId, () => {
+	contextMenu.value = null;
+});
 
 function openContextMenuWithKeyboard(): void {
 	const bounds = terminalContainer.value?.getBoundingClientRect();
-	if (bounds) openContextMenu(bounds.left, bounds.top, true);
+	if (bounds) openContextMenu({ x: bounds.left, y: bounds.top });
 }
 
-function closeContextMenu(focusTerminal = false): void {
-	const origin = contextMenuOrigin;
-	contextMenuOrigin = null;
-	contextMenuVisible.value = false;
-	contextSelection.value = '';
-	if (!focusTerminal) return;
-	if (origin?.isConnected) origin.focus();
-	else focusPaneKeyboard();
-}
-
-function closePointerContextMenu(): void {
-	if (!contextMenuKeyboard) closeContextMenu(contextMenu.value?.contains(document.activeElement));
-}
-
-function onContextMenuFocusOut(event: FocusEvent): void {
-	if ((windowsDesktop || contextMenuKeyboard) &&
-		!(event.relatedTarget instanceof Node && contextMenu.value?.contains(event.relatedTarget))) {
-		closeContextMenu();
+function onContextMenuClosed(): void {
+	const card = contextMenu.value?.card;
+	contextMenu.value = null;
+	// The card has gone while the menu was open: the keyboard goes to what the pane shows now.
+	if (card?.isConnected === false) {
+		void nextTick(() => {
+			if (document.activeElement === document.body) focusPaneKeyboard();
+		});
 	}
 }
 
 async function copyFromMenu(): Promise<void> {
 	const text = contextSelection.value;
-	closeContextMenu(true);
 	if (!text) return;
 	try {
 		await navigator.clipboard.writeText(text);
@@ -1894,19 +1866,12 @@ async function copyFromMenu(): Promise<void> {
 	}
 }
 
-function pasteFromMenu(): void {
-	closeContextMenu(true);
-	void pasteFromClipboard(() => menuPasteAvailable.value);
-}
-
 function onSplitRight(): void {
-	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('split-right', chId);
 }
 
 function onSplitDown(): void {
-	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('split-down', chId);
 }
@@ -1935,14 +1900,12 @@ const mayStartRecording = computed(() => {
 });
 
 function onStartRecording(): void {
-	closeContextMenu(windowsDesktop);
 	const chId = effectiveChannelId.value;
 	if (chId !== null) void recordings.start(chId);
 }
 
 /** The save dialog opens in this click, before any request. */
 function onStopRecording(): void {
-	closeContextMenu();
 	const rec = openRecording.value;
 	if (rec === undefined) return;
 	void recordings.save({ id: rec.recordingId, title: rec.title, startedAt: rec.startedAt }, true);
@@ -2022,7 +1985,6 @@ const mayUpload = computed(() => {
 
 /** "Upload files here…": the picker, to this terminal's directory. */
 function onUploadHere(): void {
-	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId === null) return;
 	void transfers.pickAndUpload('files', {
@@ -2040,30 +2002,19 @@ function onUploadCardDone(): void {
 
 /** "Files": the panel opens on this pane's terminal, with the keyboard in it (#836). */
 function onShowFiles(): void {
-	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) filesPanel.openFor(chId, { keyboard: true });
 }
 
 function onDetachPane(): void {
-	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('detach-pane', chId);
 }
 
 function onClosePane(): void {
-	closeContextMenu();
 	const chId = effectiveChannelId.value;
 	if (chId !== null) emit('close-pane', chId);
 }
-
-// Dismiss context menu on any outside click
-function onDocumentClick(): void {
-	closeContextMenu();
-}
-
-onMounted(() => document.addEventListener('click', onDocumentClick));
-onUnmounted(() => document.removeEventListener('click', onDocumentClick));
 
 // ---------------------------------------------------------------------------
 // Multi-pane search registry (SC-11, SC-12)
@@ -2531,69 +2482,6 @@ function onDragEnd(): void {
 	flex-wrap: wrap;
 	justify-content: center;
 	gap: 8px;
-}
-
-/* Context menu */
-.context-menu {
-	position: absolute;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-tab-hover);
-	border-radius: 6px;
-	padding: 4px 0;
-	box-sizing: border-box;
-	min-width: min(140px, 100%);
-	max-width: 100%;
-	max-height: 100%;
-	overflow: auto;
-	z-index: 100;
-	box-shadow: var(--nt-shadow);
-}
-
-.context-menu__item {
-	display: block;
-	width: 100%;
-	padding: 6px 12px;
-	background: none;
-	border: none;
-	color: var(--nt-fg);
-	font-size: 12px;
-	font-family: inherit;
-	text-align: left;
-	overflow-wrap: anywhere;
-	cursor: pointer;
-	transition: background 0.1s;
-}
-
-.context-menu__item:disabled {
-	color: var(--nt-fg-muted);
-	cursor: default;
-}
-
-.context-menu__item:not(:disabled):hover,
-.context-menu__item:focus-visible {
-	background: var(--nt-border);
-}
-
-.context-menu__item--danger {
-	color: var(--nt-badge);
-}
-
-/* An item and its chord, as the palette shows it. */
-.context-menu__item--shortcut {
-	display: flex;
-	justify-content: space-between;
-	gap: 16px;
-}
-
-.context-menu__keys {
-	color: var(--nt-text-secondary);
-	font-size: 11px;
-}
-
-.context-menu__divider {
-	border: none;
-	border-top: 1px solid var(--nt-border);
-	margin: 4px 0;
 }
 
 /* Exit overlay: a card of an opaque surface, over the pane, with a neutral scrim only

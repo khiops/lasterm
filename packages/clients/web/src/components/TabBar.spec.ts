@@ -425,7 +425,7 @@ async function closeTabs(...ids: string[]): Promise<void> {
 // A tab can close under the menu or a drag without a click: its terminal ended (App.vue closes it).
 describe("TabBar, when a tab closes under the menu or a drag", () => {
 	function menuItem(label: string): HTMLButtonElement {
-		const item = [...document.querySelectorAll<HTMLButtonElement>(".ctx-menu .ctx-item")].find(
+		const item = [...document.querySelectorAll<HTMLButtonElement>(".ctx-menu .app-menu-item")].find(
 			(el) => el.textContent?.trim() === label,
 		);
 		if (!item) throw new Error(`no menu item ${label}`);
@@ -471,6 +471,74 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 		await nextTick();
 		expect(renameField("t2")).not.toBeNull();
 		expect(root.querySelectorAll("input.tab-rename-input")).toHaveLength(1);
+	});
+
+	it("opens on its first entry that can be used, for the keyboard's own event too", async () => {
+		mountBar(["t0", "t1"], 0);
+		tab("t1").focus();
+		await openMenu("t1");
+		await nextTick();
+		expect(document.activeElement).toBe(menuItem("Rename"));
+	});
+
+	it.each([
+		["t1", "t2"],
+		["t2", "t1"],
+	])("closing %s from its menu puts the keyboard on %s", async (closed, neighbour) => {
+		const { closeTab } = mountBar(["t0", "t1", "t2"], 0);
+		closeTab.mockImplementation((index: number) => {
+			tabList.value = tabList.value.filter((_, i) => i !== index);
+		});
+		tab("t0").focus();
+		await openMenu(closed);
+		await nextTick();
+		menuItem("Close").click();
+		await nextTick();
+		await nextTick();
+		expect(tabList.value).not.toContain(closed);
+		expect(document.activeElement).toBe(tab(neighbour));
+	});
+
+	it("has its entries, each one said once, for the terminal of its active pane", async () => {
+		const said: string[] = [];
+		const say =
+			(what: string) =>
+			(...args: unknown[]) =>
+				said.push([what, ...args].join(" "));
+		mountBar(["t0", "t1", "t2"], 0, (props: object) =>
+			h(TabBar, {
+				...(props as InstanceType<typeof TabBar>["$props"]),
+				onCloseTab: say("close"),
+				onCloseOthers: say("close-others"),
+				onCloseToRight: say("close-right"),
+				onCloseAll: say("close-all"),
+				onSplit: say("split"),
+				onSetWelcome: say("welcome"),
+				onConfigureCommand: say("configure"),
+			}),
+		);
+		const all: [string, string[]][] = [
+			["Rename", []],
+			["Configure Command", ["configure ch-t1"]],
+			["Set as Welcome Tab", ["welcome ch-t1"]],
+			["Split Right", ["split ch-t1 vertical"]],
+			["Split Down", ["split ch-t1 horizontal"]],
+			["Close", ["close 1"]],
+			["Close Others", ["close-others 1"]],
+			["Close to the Right", ["close-right 1"]],
+			["Close All", ["close-all"]],
+		];
+		for (const [text, answer] of all) {
+			await openMenu("t1");
+			menuItem(text).click();
+			await nextTick();
+			expect(said.splice(0), text).toEqual(answer);
+			expect(document.querySelector(".ctx-menu")).toBeNull();
+		}
+		await openMenu("t2");
+		expect(menuItem("Reset Title to Dynamic").disabled).toBe(true);
+		expect(menuItem("Close to the Right").disabled).toBe(true);
+		expect(menuItem("Close Others").disabled).toBe(false);
 	});
 
 	it("closes the menu when its tab closes", async () => {

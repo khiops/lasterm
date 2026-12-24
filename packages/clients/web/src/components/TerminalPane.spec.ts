@@ -50,6 +50,7 @@ import {
 	lastOutput,
 	listening,
 	MOUSE_OFF,
+	menuEntry,
 	mount,
 	mountPane,
 	mountRoot,
@@ -4399,12 +4400,12 @@ describe("TerminalPane over a host its user disconnected (#648)", () => {
 		await openLive({ setUp: writer });
 		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
 		await settle();
-		expect(button("Paste")).toHaveProperty("disabled", false);
+		expect(menuEntry("Paste")).toHaveProperty("disabled", false);
 
 		useHostsStore().setDisconnectedByUser([HOST]);
 		await settle();
 		expect(banner()).not.toBeNull();
-		expect(button("Paste")).toHaveProperty("disabled", true);
+		expect(menuEntry("Paste")).toHaveProperty("disabled", true);
 	});
 
 	it("connects that host on its Reconnect without reauthorizing forwarding, before attaching", async () => {
@@ -5676,7 +5677,7 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		xterm.selection = true;
 		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
 		await settle();
-		const menu = () => root.querySelector(".context-menu");
+		const menu = () => document.querySelector(".context-menu");
 		const entry = (label: string) =>
 			[...(menu()?.querySelectorAll("button") ?? [])].find(
 				(item) => item.textContent?.trim() === label,
@@ -5739,20 +5740,20 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(card).not.toBeNull();
 		card?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 		await settle();
-		const menu = root.querySelector(".context-menu");
+		const menu = document.querySelector(".context-menu");
 		expect(menu?.contains(document.activeElement)).toBe(true);
 		document.activeElement?.dispatchEvent(
 			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
 		);
 		await settle();
 		expect(card?.contains(document.activeElement)).toBe(true);
-		expect(root.querySelector(".context-menu")).toBeNull();
+		expect(document.querySelector(".context-menu")).toBeNull();
 		expect(inputs()).toEqual([]);
 
 		terminal().focus();
 		expect(press({ key: "F10", shiftKey: true }, "shell-key")).toBe(false);
 		await settle();
-		expect(root.querySelector(".context-menu")?.contains(document.activeElement)).toBe(true);
+		expect(document.querySelector(".context-menu")?.contains(document.activeElement)).toBe(true);
 		document.activeElement?.dispatchEvent(
 			new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
 		);
@@ -5769,11 +5770,43 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		await vi.waitFor(() => expect(attaches()).toHaveLength(2));
 		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
 		await settle();
-		expect(button("Paste")).toHaveProperty("disabled", true);
+		expect(menuEntry("Paste")).toHaveProperty("disabled", true);
 
 		attachOk(T, "LIVE");
 		await settle();
-		expect(button("Paste")).toHaveProperty("disabled", false);
+		expect(menuEntry("Paste")).toHaveProperty("disabled", false);
+	});
+
+	it("moves the keyboard off Paste when the connection drops under it", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		onTestFinished(() => desktop.mockRestore());
+		await openShown();
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(document.activeElement).toBe(menuEntry("Paste"));
+		useSessionStore().connected = false;
+		await settle();
+		expect(document.activeElement).toBe(menuEntry("Split Right"));
+	});
+
+	it("closes its menu when the pane shows another terminal, or goes", async () => {
+		const channel = ref(T);
+		await openLive({ channel, setUp: writer });
+		const open = async () => {
+			root
+				.querySelector(".terminal-pane")
+				?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			expect(menuEntry("Close Pane")).toBeDefined();
+		};
+		await open();
+		channel.value = S;
+		await settle();
+		expect(menuEntry("Close Pane")).toBeUndefined();
+		await open();
+		closePane();
+		await settle();
+		expect(menuEntry("Close Pane")).toBeUndefined();
 	});
 
 	it("sends a paste of several lines at once when its host says never ask", async () => {
@@ -5985,8 +6018,8 @@ describe("TerminalPane recording (#80)", () => {
 		const start = vi.spyOn(useRecordingsStore(), "start").mockResolvedValue();
 		expect(recMark()).toBeNull();
 		await menu();
-		expect(button("Stop recording and save…")).toBeUndefined();
-		button("Start recording")?.click();
+		expect(menuEntry("Stop recording and save…")).toBeUndefined();
+		menuEntry("Start recording")?.click();
 		expect(start).toHaveBeenCalledWith(T);
 	});
 
@@ -5996,7 +6029,7 @@ describe("TerminalPane recording (#80)", () => {
 		await openLive({ setUp: () => useHostsStore().updateSessionStatus(HOST, "active") });
 		const start = vi.spyOn(useRecordingsStore(), "start").mockResolvedValue();
 		await menu();
-		const entry = button("Start recording");
+		const entry = menuEntry("Start recording");
 		entry?.focus();
 		expect(document.activeElement).toBe(entry);
 		entry?.click();
@@ -6011,8 +6044,8 @@ describe("TerminalPane recording (#80)", () => {
 		await settle();
 		expect(recMark()?.textContent?.trim()).toBe("REC");
 		await menu();
-		expect(button("Start recording")).toBeUndefined();
-		expect(button("Stop recording and save…")).toBeDefined();
+		expect(menuEntry("Start recording")).toBeUndefined();
+		expect(menuEntry("Stop recording and save…")).toBeDefined();
 	});
 
 	// AC-UI-SAVE / order: Stop saves an open recording, so the save stops it first.
@@ -6023,7 +6056,7 @@ describe("TerminalPane recording (#80)", () => {
 		await settle();
 		await menu();
 		const save = vi.spyOn(useRecordingsStore(), "save").mockResolvedValue();
-		button("Stop recording and save…")?.click();
+		menuEntry("Stop recording and save…")?.click();
 		expect(save).toHaveBeenCalledWith(
 			{ id: REC.recordingId, title: "build", startedAt: "2026-11-22T10:00:00.000Z" },
 			true,
@@ -6048,21 +6081,21 @@ describe("TerminalPane recording (#80)", () => {
 		]);
 		await settle();
 		await menu();
-		expect(button("Stop recording and save…")?.disabled).toBe(true);
+		expect(menuEntry("Stop recording and save…")?.disabled).toBe(true);
 		useRecordingsStore().open = new Map([[T, REC]]);
 		await settle();
 		await menu();
-		expect(button("Stop recording and save…")?.disabled).toBe(false);
+		expect(menuEntry("Stop recording and save…")?.disabled).toBe(false);
 	});
 
 	it("offers no Start while the host is disconnected, and Stop still", async () => {
 		await openLive({ setUp: () => useHostsStore().updateSessionStatus(HOST, "disconnected") });
 		await menu();
-		expect(button("Start recording")).toBeUndefined();
+		expect(menuEntry("Start recording")).toBeUndefined();
 		useRecordingsStore().open = new Map([[T, REC]]);
 		await settle();
 		await menu();
-		expect(button("Stop recording and save…")).toBeDefined();
+		expect(menuEntry("Stop recording and save…")).toBeDefined();
 	});
 
 	// Mutation caught: Start offered whenever the terminal is not dead (an orphan the hub refuses).
@@ -6071,13 +6104,13 @@ describe("TerminalPane recording (#80)", () => {
 		useChannelsStore().updateChannelStatus(T, "orphan");
 		await settle();
 		await menu();
-		expect(button("Start recording")).toBeUndefined();
+		expect(menuEntry("Start recording")).toBeUndefined();
 	});
 
 	it("offers no Start on an ended terminal", async () => {
 		await openEnded({ setUp: () => useHostsStore().updateSessionStatus(HOST, "active") });
 		await menu();
-		expect(button("Start recording")).toBeUndefined();
+		expect(menuEntry("Start recording")).toBeUndefined();
 	});
 });
 

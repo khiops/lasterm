@@ -1,20 +1,35 @@
 /**
- * Where the host menu is drawn, in a real layout (#1190): opened at the window's bottom and right
- * edges, it ends inside the window; in a window shorter than itself, it scrolls.
+ * The menus of a host, a tab, a terminal, a terminal group and the profiles list in a real layout
+ * (#1190, #1378): the host's submenu from the keyboard, where each one is drawn, and whether its
+ * texts read in every theme.
  */
-import type { Host } from "@lasterm/shared";
+import type { Channel, ChannelGroup, Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, describe, expect, it } from "vitest";
-import { type App, createApp, h, nextTick } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { type App, createApp, h, nextTick, reactive, type VNode } from "vue";
 import "../styles/base.css";
 import { useHostsStore } from "../stores/hosts.js";
+import { type HostVisibleProfile, useProfilesStore } from "../stores/profiles.js";
+import { TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
+import ChannelGroupHeader from "./ChannelGroupHeader.vue";
+import ChannelItem from "./ChannelItem.vue";
+import {
+	EVERY_THEME,
+	inEachState,
+	textContrast,
+	textsIn,
+	withoutTransitions,
+} from "./calm-look.fixture.js";
 import HostContextMenu from "./HostContextMenu.vue";
+import ProfileDropdown from "./ProfileDropdown.vue";
+import TabContextMenu from "./TabContextMenu.vue";
 
 const STAMP = "2026-09-29T00:00:00.000Z";
-const PI: Host = {
-	id: "pi",
+const host = (id: string, more: Partial<Host> = {}): Host => ({
+	id,
 	type: "ssh",
-	label: "pi",
+	label: id,
 	iconType: "auto",
 	trustRemoteHints: "ask",
 	sortOrder: 0,
@@ -22,37 +37,374 @@ const PI: Host = {
 	arch: null,
 	createdAt: STAMP,
 	updatedAt: STAMP,
+	...more,
+});
+const CHANNEL: Channel = {
+	id: "c1",
+	sessionId: "s1",
+	groupId: "ops",
+	cols: 80,
+	rows: 24,
+	status: "live",
+	displayTitle: "build",
+	createdAt: STAMP,
+	updatedAt: STAMP,
+};
+const GROUP: ChannelGroup = {
+	id: "web",
+	hostId: "h1",
+	name: "web",
+	sortOrder: 0,
+	collapsed: false,
+	createdAt: STAMP,
 };
 
-let app: App | null = null;
-afterEach(() => {
-	app?.unmount();
-	app = null;
-	document.body.innerHTML = "";
+const apps: App[] = [];
+let pinia: ReturnType<typeof createPinia>;
+let still: HTMLStyleElement;
+
+beforeEach(() => {
+	pinia = createPinia();
+	setActivePinia(pinia);
+	still = withoutTransitions();
 });
 
-async function openAt(x: number, y: number): Promise<DOMRect> {
-	const pinia = createPinia();
-	setActivePinia(pinia);
-	useHostsStore().hosts = [PI];
+afterEach(async () => {
+	still.remove();
+	for (const app of apps.splice(0)) app.unmount();
+	document.body.innerHTML = "";
+	document.documentElement.removeAttribute("style");
+	vi.restoreAllMocks();
+	await userEvent.unhover(document.body);
+});
+
+function mount(render: () => VNode): void {
 	const root = document.createElement("div");
 	document.body.appendChild(root);
-	app = createApp({ render: () => h(HostContextMenu, { visible: true, hostId: "pi", x, y }) });
+	const app = createApp({ render });
 	app.use(pinia);
 	app.mount(root);
-	await nextTick();
-	await nextTick();
-	const menu = document.body.querySelector<HTMLElement>(".ctx-menu");
-	if (menu === null) throw new Error("no menu");
-	return menu.getBoundingClientRect();
+	apps.push(app);
 }
 
-describe("the host menu stays inside the window (#1190)", () => {
-	it("opened at the bottom right corner, it ends inside the window", async () => {
-		const rect = await openAt(window.innerWidth - 2, window.innerHeight - 2);
-		expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
-		expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
-		expect(rect.top).toBeGreaterThanOrEqual(0);
-		expect(rect.left).toBeGreaterThanOrEqual(0);
+async function drawn(): Promise<void> {
+	await nextTick();
+	await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+}
+
+const menu = () => document.querySelector<HTMLElement>("[data-app-menu]");
+const submenu = () => document.querySelector<HTMLElement>('[role="menu"] [role="menu"]');
+const focused = () => document.activeElement?.textContent?.trim();
+
+function insideWindow(el: Element | null): void {
+	const box = (el as Element).getBoundingClientRect();
+	expect(box.width).toBeGreaterThan(0);
+	expect(box.left).toBeGreaterThanOrEqual(0);
+	expect(box.top).toBeGreaterThanOrEqual(0);
+	expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+	expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+}
+
+/** `count` groups with names wider than a menu, the host `pi` being in the second one. */
+function groups(count: number): void {
+	const store = useHostsStore();
+	store.hostGroups = Array.from({ length: count }, (_, i) => ({
+		id: `g${i}`,
+		name: `Group ${i} with a rather long name, longer than its menu is wide`,
+		sortOrder: i,
+		createdAt: STAMP,
+		updatedAt: STAMP,
+	}));
+	store.hosts = [host("pi", { hostGroupId: "g1" }), host("nas")];
+}
+
+/** The host's menu, whose owner closes it when told, as App.vue does. */
+function openHost(x = 20, y = 20) {
+	const state = reactive({ hostId: "pi" as string | null, x, y });
+	const told: string[] = [];
+	mount(() =>
+		h(HostContextMenu, {
+			visible: state.hostId !== null,
+			hostId: state.hostId ?? "",
+			x: state.x,
+			y: state.y,
+			onClose: () => {
+				told.push("close");
+				state.hostId = null;
+			},
+		}),
+	);
+	return { state, told };
+}
+
+/** On "Move to group", then in it. */
+async function enterGroups(): Promise<void> {
+	await userEvent.keyboard("{End}{ArrowUp}{ArrowRight}");
+	await drawn();
+}
+
+describe("the host menu's groups (#1378)", () => {
+	it("open with Right on the first one, Left and Escape coming back out of them", async () => {
+		groups(3);
+		openHost();
+		await drawn();
+		for (const key of ["{ArrowLeft}", "{Escape}"]) {
+			await enterGroups();
+			expect(focused()).toBe("Ungrouped");
+			await userEvent.keyboard(key);
+			await drawn();
+			expect(submenu()).toBeNull();
+			expect(focused()).toBe("Move to Group");
+			expect(menu()).not.toBeNull();
+		}
+	});
+
+	it("tick the host's present one alone, and announce it as checked", async () => {
+		groups(3);
+		openHost();
+		await drawn();
+		await enterGroups();
+		const choices = [...(submenu()?.querySelectorAll('[role="menuitemradio"]') ?? [])];
+		expect(choices.map((el) => el.getAttribute("aria-checked"))).toEqual([
+			"false",
+			"false",
+			"true",
+			"false",
+		]);
+		expect(choices.map((el) => el.querySelector("svg")?.checkVisibility() === true)).toEqual([
+			false,
+			false,
+			true,
+			false,
+		]);
+	});
+
+	it("stay open when the pointer leaves them, the keyboard being in them", async () => {
+		groups(3);
+		openHost();
+		await drawn();
+		await userEvent.hover(document.querySelector('[aria-haspopup="menu"]') as Element);
+		await drawn();
+		await enterGroups();
+		await userEvent.unhover(submenu() as Element);
+		await drawn();
+		expect(focused()).toBe("Ungrouped");
+	});
+});
+
+it("leaves a second host's menu alone when the first one's Duplicate is answered", async () => {
+	groups(1);
+	const store = useHostsStore();
+	let answer: () => void = () => {};
+	vi.spyOn(store, "fetchHosts").mockResolvedValue();
+	vi.spyOn(store, "duplicateHost").mockReturnValue(
+		new Promise((done) => {
+			answer = () => done({ ok: true, host: host("pi2") });
+		}),
+	);
+	const { state, told } = openHost();
+	await drawn();
+	await userEvent.click(
+		[...document.querySelectorAll<HTMLElement>(".app-menu-item")].find(
+			(el) => el.textContent?.trim() === "Duplicate",
+		) as HTMLElement,
+	);
+	await drawn();
+	expect(menu()).toBeNull();
+	expect(told.splice(0)).toEqual(["close"]);
+	Object.assign(state, { hostId: "nas", x: 60 });
+	await drawn();
+	const had = document.activeElement;
+	expect(menu()?.contains(had)).toBe(true);
+	answer();
+	await drawn();
+	expect(told).toEqual([]);
+	expect(menu()?.getAttribute("aria-label")).toBe("nas");
+	expect(document.activeElement).toBe(had);
+});
+
+/** Open the menu of what `selector` draws, as a right click at (x, y) does. */
+function contextMenuOn(selector: string, x: number, y: number): void {
+	document
+		.querySelector(selector)
+		?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: x, clientY: y }));
+}
+
+/** Each menu, opened at a point; the profiles list is under its button, wherever that is. */
+const MENUS: [string, (x: number, y: number) => void][] = [
+	[
+		"host",
+		(x, y) => {
+			groups(3);
+			useHostsStore().updateSessionStatus("pi", "active");
+			openHost(x, y);
+		},
+	],
+	[
+		"tab",
+		(x, y) =>
+			mount(() =>
+				h(TabContextMenu, {
+					visible: true,
+					x,
+					y,
+					label: "build",
+					tab: { id: "t1" } as never,
+					activeChannelId: "c1",
+					tabIndex: 1,
+					tabCount: 2,
+					isWelcome: false,
+					isCustomTitle: false,
+				}),
+			),
+	],
+	[
+		"listed terminal",
+		(x, y) => {
+			mount(() =>
+				h(ChannelItem, {
+					channel: CHANNEL,
+					index: 1,
+					isSelected: false,
+					isUnread: false,
+					focusable: true,
+					availableGroups: [GROUP],
+				}),
+			);
+			contextMenuOn(".channel-item", x, y);
+		},
+	],
+	[
+		"terminal group",
+		(x, y) => {
+			mount(() => h(ChannelGroupHeader, { group: GROUP, count: 2, hasDeadChannels: true }));
+			contextMenuOn(".group-header", x, y);
+		},
+	],
+	[
+		"profiles",
+		(x, y) => {
+			vi.spyOn(useProfilesStore(), "fetchHostProfiles").mockResolvedValue([
+				{ id: "p1", name: "PowerShell 7", shell: "pwsh.exe", overrideType: "default" },
+				{ id: "p2", name: "bash", shell: "/bin/bash", iconType: "emoji", iconValue: "🐚" },
+			] as unknown as HostVisibleProfile[]);
+			const anchor = document.createElement("button");
+			anchor.style.cssText = `position:fixed;left:${x - 10}px;top:${y - 10}px;width:20px;height:20px`;
+			document.body.appendChild(anchor);
+			const state = reactive({ visible: false });
+			mount(() => h(ProfileDropdown, { visible: state.visible, anchorEl: anchor, hostId: "pi" }));
+			state.visible = true;
+		},
+	],
+];
+
+it("the profiles list is under its button, their right edges in line", async () => {
+	await page.viewport(800, 600);
+	(MENUS.find(([name]) => name === "profiles") as (typeof MENUS)[number])[1](500, 100);
+	await drawn();
+	const box = (menu() as HTMLElement).getBoundingClientRect();
+	expect([box.right, box.top]).toEqual([510, 114]);
+});
+
+describe.each([
+	[800, 600],
+	[480, 700],
+	[360, 640],
+] as const)("in a window of %i by %i", (width, height) => {
+	const CORNERS = [
+		[0, 0],
+		[width - 1, 0],
+		[0, height - 1],
+		[width - 1, height - 1],
+	] as const;
+
+	it.each(MENUS)("the %s menu ends inside it from each corner", async (_, open) => {
+		await page.viewport(width, height);
+		for (const [x, y] of CORNERS) {
+			open(x, y);
+			await drawn();
+			insideWindow(menu());
+			expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+			apps.pop()?.unmount();
+		}
+	});
+
+	it("the host's 40 groups end inside it, End reaching the last entry, in view", async () => {
+		await page.viewport(width, height);
+		groups(40);
+		for (const [x, y] of CORNERS) {
+			openHost(x, y);
+			await drawn();
+			await enterGroups();
+			// Drawn in the menu's own flow, it is the menu that ends inside and scrolls.
+			if (getComputedStyle(submenu() as Element).position !== "static") insideWindow(submenu());
+			await userEvent.keyboard("{End}");
+			await drawn();
+			expect(focused()).toBe("+ New group");
+			insideWindow(menu());
+			insideWindow(document.activeElement);
+			const entry = document.activeElement as Element;
+			const box = entry.getBoundingClientRect();
+			// Not hidden by what scrolls it.
+			expect(
+				entry.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+			).toBe(true);
+			apps.pop()?.unmount();
+		}
+	});
+});
+
+/** WCAG's 3:1, which a disabled entry has here. */
+const DISABLED_CONTRAST = 3;
+
+describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
+	it.each(MENUS)("every text of the %s menu reads, in each state", async (_, open) => {
+		await page.viewport(800, 600);
+		useThemeStore().applyTheme(EVERY_THEME[name] as (typeof EVERY_THEME)[string]);
+		open(100, 100);
+		await drawn();
+		const entries = [...document.querySelectorAll<HTMLElement>(".app-menu-item")];
+		expect(entries.length).toBeGreaterThan(1);
+		for (const entry of entries) {
+			const off = entry.matches(":disabled");
+			for (const keyboard of off ? [false] : [false, true]) {
+				(keyboard ? entry : (menu() as HTMLElement)).focus();
+				await inEachState(entry, (state) => {
+					for (const text of textsIn(entry)) {
+						const what = `${text.textContent?.trim()} ${state}, keyboard ${keyboard}`;
+						expect(textContrast(text), what).toBeGreaterThanOrEqual(
+							off ? DISABLED_CONTRAST : TEXT_CONTRAST_AA,
+						);
+					}
+				});
+			}
+		}
+	});
+
+	it("the profiles list reads while it waits, and in its command field", async () => {
+		useThemeStore().applyTheme(EVERY_THEME[name] as (typeof EVERY_THEME)[string]);
+		let reply: (profiles: HostVisibleProfile[]) => void = () => {};
+		vi.spyOn(useProfilesStore(), "fetchHostProfiles").mockReturnValue(
+			new Promise((done) => {
+				reply = done;
+			}),
+		);
+		const state = reactive({ visible: false });
+		mount(() =>
+			h(ProfileDropdown, { visible: state.visible, anchorEl: document.body, hostId: "pi" }),
+		);
+		state.visible = true;
+		await drawn();
+		const waiting = textsIn(menu() as Element);
+		expect(waiting).toHaveLength(1);
+		expect(textContrast(waiting[0] as Element)).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		reply([{ id: "p1", name: "bash", shell: "/bin/bash" } as HostVisibleProfile]);
+		await drawn();
+		await userEvent.keyboard("{End}{Enter}");
+		await drawn();
+		const field = menu()?.querySelector("input") as HTMLInputElement;
+		expect(document.activeElement).toBe(field);
+		expect(textContrast(field)).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		expect(textContrast(field, "::placeholder")).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
 	});
 });

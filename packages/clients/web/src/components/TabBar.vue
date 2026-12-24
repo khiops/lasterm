@@ -158,6 +158,7 @@
 			:visible="ctxMenu.visible"
 			:x="ctxMenu.x"
 			:y="ctxMenu.y"
+			:label="ctxTab ? tabLabel(ctxTab.id) : ''"
 			:tab="ctxTab"
 			:active-channel-id="ctxTab ? getActiveChannelId(ctxTab.id) : null"
 			:tab-index="ctxTabIndex"
@@ -167,7 +168,7 @@
 			@close="ctxMenu.visible = false"
 			@rename="onCtxRename"
 			@reset-title="onCtxResetTitle"
-			@close-tab="(idx) => emit('close-tab', idx)"
+			@close-tab="closeTabFromKeyboard"
 			@close-others="(idx) => emit('close-others', idx)"
 			@close-to-right="(idx) => emit('close-to-right', idx)"
 			@close-all="emit('close-all')"
@@ -435,6 +436,16 @@ function focusTab(tabId: string | null): void {
 	[...tabs].find((el) => el.dataset.tabId === tabId)?.focus();
 }
 
+/** Close a tab, the keyboard staying in the bar, on the tab that takes its place. */
+function closeTabFromKeyboard(idx: number): void {
+	const ids = visibleTabs.value.map(({ tab }) => tab.id);
+	const at = ids.indexOf(props.tabs[idx]?.id ?? "");
+	const neighbour = ids[at + 1] ?? ids[at - 1] ?? null;
+	keyboardTabId.value = neighbour;
+	emit("close-tab", idx);
+	void nextTick(() => focusTab(neighbour));
+}
+
 function onTabKeydown(event: KeyboardEvent, tabId: string, idx: number): void {
 	// A tab being renamed keeps its keys, and a chord is the window's.
 	if (event.target !== event.currentTarget || event.defaultPrevented) return;
@@ -449,11 +460,7 @@ function onTabKeydown(event: KeyboardEvent, tabId: string, idx: number): void {
 	}
 	if (event.key === "Delete") {
 		event.preventDefault();
-		// The keyboard stays in the bar, on the tab that takes the closed one's place.
-		const neighbour = ids[at + 1] ?? ids[at - 1] ?? null;
-		keyboardTabId.value = neighbour;
-		emit("close-tab", idx);
-		void nextTick(() => focusTab(neighbour));
+		closeTabFromKeyboard(idx);
 		return;
 	}
 	const next = listMove(ids.length, at, event.key, "horizontal");

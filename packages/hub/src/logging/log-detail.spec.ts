@@ -306,6 +306,9 @@ describe("when it ends (A9)", () => {
 		expect(home.lines().at(-1)).toEqual(output[0]);
 		await until("off", () => agent.wishes().at(-1)?.level === "off");
 		expect(await hub.machine(host.id)).toMatchObject({ on: false, state: "ended", date: ENDS_AT });
+		// Stopping writes what is still queued: no other count comes.
+		await hub.stop();
+		expect(home.lines().filter(({ type }) => type === "OUTPUT")).toEqual(output);
 	});
 
 	it("while running and silent: found at the next look, within a minute", async () => {
@@ -630,7 +633,7 @@ describe("config.toml asks for detail (A11)", () => {
 				{ id: copy, on: true, state: "not_connected", date: null },
 			]),
 		);
-		// A hub that has stopped has written every line it was to write.
+		// Stopping writes what is still queued, within the hub's own bound.
 		await hub.stop();
 		expect(home.lines().filter(({ channelId }) => channelId === unrecorded)).toEqual([]);
 	});

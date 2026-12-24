@@ -2153,35 +2153,48 @@ describe("the keyboard, once what had it is gone", () => {
 		else expect(paneWithKeyboard()).toBe("P1");
 	});
 
-	it.each([
-		[
-			"in the field of the name once deleting a host asks for it",
-			{ code: "TERMINALS_WOULD_END", message: "2 terminals", terminals: 2, unreachable: 0 },
-			"input",
-		],
-		[
-			"on Delete once deleting a host is refused",
-			{ code: "HOST_BUSY", message: "busy" },
-			".btn-danger",
-		],
-	])("is %s", async (_, error, place) => {
+	it("stays in the question that deletes a host, whatever the hub answers", async () => {
 		const { hub } = await oneTerminal({ hosts: HOSTS });
-		// Late enough for the browser to take the keyboard off the disabled button.
-		hub.answers.set(`DELETE /api/hosts/${HOST_B}`, async () => {
+		const refusals = [
+			{ code: "HOST_BUSY", message: "busy" },
+			{ code: "TERMINALS_WOULD_END", message: "two", terminals: 2, unreachable: 0 },
+			{ code: "HOST_BUSY", message: "busy" },
+		];
+		const refuse = async () => {
+			// Late enough for the browser to take the keyboard off the disabled button.
 			await new Promise((done) => setTimeout(done, 100));
-			return json({ error }, 409);
-		});
+			return json({ error: refusals.shift() }, 409);
+		};
+		hub.answers.set(`DELETE /api/hosts/${HOST_B}`, refuse);
+		hub.answers.set(`DELETE /api/hosts/${HOST_B}?force=true`, refuse);
 		await openHostMenu();
 		(button("Delete", menu() as Element) as HTMLElement).focus();
 		await userEvent.keyboard("{Enter}");
 		await settle();
 		const question = document.querySelector(".delete-host-modal") as Element;
-		(button("Delete", question) as HTMLElement).focus();
+		const confirm = button("Delete", question) as HTMLButtonElement;
+		const sendAndWait = async () => {
+			await userEvent.keyboard("{Enter}");
+			await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+			await vi.waitFor(() =>
+				expect(question.querySelector('[role="alert"], .typing-text')).not.toBeNull(),
+			);
+			await settle();
+		};
+		confirm.focus();
+		await sendAndWait();
+		expect(document.activeElement, "refused").toBe(confirm);
+		await sendAndWait();
+		const name = question.querySelector("input") as HTMLInputElement;
+		expect(document.activeElement, "asked for the name").toBe(name);
+		await userEvent.keyboard(question.querySelector(".typing-text strong")?.textContent ?? "");
+		confirm.focus();
 		await userEvent.keyboard("{Enter}");
 		await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
-		await vi.waitFor(() => expect(question.querySelector('input, [role="alert"]')).not.toBeNull());
+		await vi.waitFor(() => expect(question.querySelector('[role="alert"]')).not.toBeNull());
 		await settle();
-		expect(document.activeElement).toBe(question.querySelector(place));
+		expect(refusals).toEqual([]);
+		expect(document.activeElement, "refused, the name given").toBe(confirm);
 	});
 
 	it.each(["Add Host", "Import SSH Config"])(

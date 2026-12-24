@@ -87,6 +87,17 @@ describe("GroupActionDialog's refusal (#734)", () => {
 		).toBe(false);
 	});
 
+	it("says a second refusal anew, in the same words", async () => {
+		mountDialog();
+		error.value = "Host group with this name already exists";
+		await nextTick();
+		const first = alert();
+		document.body.querySelector<HTMLButtonElement>(".group-action-dialog .btn-primary")?.click();
+		await nextTick();
+		expect(alert()?.textContent).toBe("Host group with this name already exists");
+		expect(first?.isConnected).toBe(false);
+	});
+
 	it("drops it once the parent clears it", async () => {
 		mountDialog();
 		error.value = "Could not reach the hub: Failed to fetch";

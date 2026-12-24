@@ -53,7 +53,7 @@ const toastStore = useToastStore();
 	pointer-events: none;
 }
 
-/* On the floating surface, opaque, so that neither a wallpaper nor the window's material shows
+/* On the floating surface, opaque once in, so that neither a wallpaper nor the window's material shows
    through (#830). Its level is its icon: a drawing of its own, in the level's colour. */
 .toast-item {
 	display: flex;

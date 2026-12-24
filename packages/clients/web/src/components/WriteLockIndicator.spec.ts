@@ -168,6 +168,19 @@ describe("WriteRequestDialog", () => {
 		}
 	});
 
+	it("gives another request a card of its own, so that a press begun on the first allows neither", async () => {
+		const store = useWriteLockStore();
+		store.handleWriteRequest(CHANNEL, "first");
+		mountIndicator();
+		await nextTick();
+		const allow = document.querySelector(".wrd-allow");
+		expect(allow).not.toBeNull();
+		store.handleWriteRequest(CHANNEL, "second");
+		await nextTick();
+		expect(allow?.isConnected).toBe(false);
+		expect(document.querySelectorAll(".wrd-allow")).toHaveLength(1);
+	});
+
 	it("authorizes only the requesting client when Allow is chosen", async () => {
 		useWriteLockStore().handleWriteRequest(CHANNEL, "requester");
 		mountIndicator();

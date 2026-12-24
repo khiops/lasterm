@@ -1670,6 +1670,13 @@ describe("a paste waiting for an answer", () => {
 				box.bottom > free.top;
 			if (!there.has(el)) expect(over, `over it: ${el.className}`).toBe(false);
 		}
+		// Nor its own pane: the card is all there is of the question.
+		const added = [...document.querySelectorAll("*")].filter((el) => !there.has(el));
+		expect(added.filter((el) => !question()?.contains(el))).toEqual([]);
+		for (const pseudo of ["::before", "::after", "::backdrop"])
+			expect(getComputedStyle(question() as Element, pseudo).content, pseudo).toMatch(
+				/none|normal/,
+			);
 		// What a real terminal does of a press: this one is a double.
 		const input = other.querySelector("textarea") as HTMLElement;
 		other.addEventListener("mouseup", () => input.focus(), { once: true });

@@ -30,7 +30,7 @@ import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostVerifyStore } from "../stores/host-verify.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { type RecordingRow, useRecordingsStore } from "../stores/recordings.js";
-import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
+import { contrastRatio, useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import { settingsKeyHints } from "../utils/key-hints.js";
@@ -413,8 +413,8 @@ const CASES: Record<string, Case> = {
 			await vi.waitFor(() => one(".rec-file-error"));
 		},
 		buttons: [
-			["Open a .cast file…", "ordinary"],
 			["Close", "ordinary"],
+			["Open a .cast file…", "ordinary"],
 		],
 	},
 	"a recording replayed": {
@@ -515,6 +515,9 @@ it("gives the questions outside a dialog's row the same order and kinds", async 
 	expect(getComputedStyle(backdrop).backgroundColor, "dims nothing").toBe("rgba(0, 0, 0, 0)");
 
 	await open(CASES["the recordings"]!);
+	const rows = document.querySelectorAll(".rec-row .app-button");
+	expect(rows.length).toBeGreaterThan(0);
+	expect([...rows].map(kindOf), "a row's own").toEqual([...rows].map(() => "ordinary"));
 	await press(".rec-discard");
 	expect(rowOf(".rec-row__confirm")).toEqual([
 		["Keep", "ordinary"],
@@ -672,7 +675,7 @@ describe.each(DISPLAY_LANGUAGES.map(({ locale }) => locale))(
 				inView(card, `the dialog, ${size}`);
 				inOrder(card.querySelectorAll(".dialog-frame__buttons button"), size);
 				for (const part of card.querySelectorAll(
-					"h2, .dialog-frame__buttons .app-button, .dialog-frame__close",
+					"h2, .dialog-frame__buttons .app-button, .dialog-frame__close, .player__controls button, .player__controls select",
 				))
 					inView(part, `${part.textContent?.trim() || "the cross"}, ${size}`);
 			};
@@ -744,7 +747,20 @@ it("keeps the paste question's buttons in view in a small pane, in every languag
 		for (const el of document.querySelectorAll(".paste-confirm__actions button"))
 			inView(el, el.textContent?.trim() ?? "");
 	}
+	// A pane made low by its separator.
+	await mount(() =>
+		h("div", { style: "position: relative; width: 340px; height: 150px" }, [paste()]),
+	);
+	const card = one(".paste-confirm");
+	expect(card.scrollHeight, "nothing of it to scroll to").toBeLessThanOrEqual(card.clientHeight);
+	inView(one(".paste-confirm__title"), "its title, low");
+	for (const el of document.querySelectorAll(".paste-confirm__actions button"))
+		inView(el, `${el.textContent?.trim()}, low`);
 });
+
+async function* refused(): AsyncIterable<string> {
+	yield "not a recording";
+}
 
 const paste = (first = LONG_NAME) =>
 	h(PasteConfirm, {
@@ -760,7 +776,7 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		const seen = new Set<string>();
 		const reads = (el: Element, state: string, pseudo?: string) => {
 			const ratio = textContrast(el, pseudo);
-			const least = el.matches(":disabled, :disabled *") ? 3 : TEXT_CONTRAST_AA;
+			const least = el.matches(":disabled, :disabled *") ? 3 : 4.5;
 			expect(
 				ratio,
 				`${what}, "${el.textContent?.trim().slice(0, 40)}" ${el.className} ${state}: ${ratio.toFixed(2)}`,
@@ -771,7 +787,8 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		expect(texts.length, what).toBeGreaterThan(0);
 		for (const el of texts) reads(el, "at rest");
 		for (const el of card.querySelectorAll("button:enabled, a, label, input.app-field, select")) {
-			const look = `${el.className} ${el.querySelector("input:checked") !== null}`;
+			const level = el.closest(".toast-item")?.className;
+			const look = `${el.className} ${el.querySelector("input:checked") !== null} ${level}`;
 			if (seen.has(look)) continue;
 			seen.add(look);
 			await inEachState(el, (state) => {
@@ -817,6 +834,12 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			for (const icon of document.querySelectorAll(".abv-icon, .hkw-icon, .adf-icon"))
 				isSeen(icon, `${name}, its drawing`);
 		}
+		await mount(() => h(CloseModal, { visible: true, remember: true }));
+		expect(document.querySelectorAll(".remember-row input:checked")).toHaveLength(1);
+		await expectReadable(one(".close-dialog"), "the window closed, its choice remembered");
+		await mount(() => h(CastPlayer, { chunks: refused, title: "a file that is no recording" }));
+		await vi.waitFor(() => one(".player__error"));
+		await expectReadable(one(".player"), "a replay refused");
 		await mount(() => h(CloseModal, { visible: true, storeUpdate: true, busy: true }));
 		expect(document.querySelectorAll(".close-dialog button:disabled")).toHaveLength(2);
 		await expectReadable(one(".close-dialog"), "the window closed for the Store, at work");

@@ -146,6 +146,7 @@ async function onDelete(): Promise<void> {
 	const hostId = props.hostId;
 	const sentFrom = opening;
 	const force = consent.value !== null;
+	deleteError.value = null;
 	submitting.value = true;
 	let answer: HostDeleteAnswer | undefined;
 	const reason = await whyRefused(

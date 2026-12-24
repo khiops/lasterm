@@ -120,7 +120,8 @@ defineExpose({ card });
 </script>
 
 <style scoped>
-/* In a pane too short for all of it, what is said scrolls first, then the card. */
+/* In a pane too short for all of it, what is said and what to remember scroll: the title, Cancel
+   and Paste stay in view. */
 .paste-confirm {
 	position: absolute;
 	left: 50%;
@@ -156,10 +157,14 @@ defineExpose({ card });
 
 .paste-confirm__content {
 	flex: 0 1 auto;
-	min-height: 64px;
-	padding: 8px 16px 14px;
+	min-height: 0;
+	padding: 8px 16px 0;
 	overflow-y: auto;
 	overflow-wrap: anywhere;
+}
+
+.paste-confirm__content > :last-child {
+	margin-bottom: 14px;
 }
 
 .paste-confirm__text {
@@ -188,6 +193,9 @@ defineExpose({ card });
 
 .paste-confirm__options {
 	display: flex;
+	flex-shrink: 1;
+	min-height: 0;
+	overflow-y: auto;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px 16px;

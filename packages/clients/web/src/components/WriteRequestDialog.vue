@@ -1,8 +1,10 @@
 <template>
-	<!-- In the corner, with nothing drawn over the window: a press beside it goes to what is there. -->
+	<!-- In the corner, with nothing drawn over the window: a press beside it goes to what is there.
+	     Another request brings a new card: a press begun on the first allows nothing of the second. -->
 	<Teleport to="body">
 		<DialogFrame
 			v-if="request"
+			:key="`${request.channelId} ${request.fromClientId}`"
 			class="wrd-card"
 			role="dialog"
 			aria-modal="true"

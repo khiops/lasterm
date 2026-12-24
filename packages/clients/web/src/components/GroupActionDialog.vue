@@ -28,7 +28,7 @@
 			</label>
 			<p
 				v-if="error"
-				:key="error"
+				:key="`${attempts} ${error}`"
 				class="action-error text-error"
 				role="alert"
 				@vue:mounted="showError"
@@ -123,6 +123,9 @@ watch(
 	{ immediate: true },
 );
 
+/** Tells a second refusal in the same words from the first. */
+const attempts = ref(0);
+
 /** A refusal comes under what scrolls: bring it into view. */
 function showError({ el }: VNode): void {
 	(el as HTMLElement).scrollIntoView({ block: "nearest" });
@@ -130,6 +133,7 @@ function showError({ el }: VNode): void {
 
 function onConfirm(): void {
 	if (props.inputLabel && !inputVal.value.trim()) return;
+	attempts.value++;
 	emit("confirm", props.inputLabel ? inputVal.value.trim() : undefined);
 }
 </script>

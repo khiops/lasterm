@@ -44,11 +44,11 @@
 				<span class="abv-hash-label">{{ t(prompt.previousSha256 ? agentVerification.previousApproval : agentVerification.previous) }}</span>
 				<AppButton
 					class="abv-hash-value abv-hash-old"
-					:title="t(copiedOld ? dialogActions.copied : dialogActions.copy)"
-					@click="copyOld"
+					:title="t(isCopied('old') ? dialogActions.copied : dialogActions.copy)"
+					@click="copy('old', prompt.previousSha256 ?? prompt.pinnedSha256)"
 				>
 					<span>{{ prompt.previousSha256 ?? prompt.pinnedSha256 }}</span>
-					<AppIcon :name="copiedOld ? 'check' : 'copy'" />
+					<AppIcon :name="isCopied('old') ? 'check' : 'copy'" />
 				</AppButton>
 			</div>
 
@@ -57,11 +57,11 @@
 				<AppButton
 					class="abv-hash-value"
 					:class="{ 'abv-hash-new': changed }"
-					:title="t(copiedNew ? dialogActions.copied : dialogActions.copy)"
-					@click="copyNew"
+					:title="t(isCopied('new') ? dialogActions.copied : dialogActions.copy)"
+					@click="copy('new', prompt.remoteSha256)"
 				>
 					<span>{{ prompt.remoteSha256 }}</span>
-					<AppIcon :name="copiedNew ? 'check' : 'copy'" />
+					<AppIcon :name="isCopied('new') ? 'check' : 'copy'" />
 				</AppButton>
 			</div>
 
@@ -125,25 +125,17 @@ const { onKeydown } = useModalFocus({
 	fallback: () => props.fallbackFocus?.() ?? null,
 });
 
-const copiedOld = ref(false);
-const copiedNew = ref(false);
+/** What was just copied, and from which question: the next one shows its own as not copied. */
+const copied = ref<string | null>(null);
+const isCopied = (which: "old" | "new") => copied.value === `${which} ${prompt.value?.promptId}`;
 
-async function copyOld(): Promise<void> {
-	const previous = prompt.value?.previousSha256 ?? prompt.value?.pinnedSha256;
-	if (!previous) return;
-	await navigator.clipboard.writeText(previous);
-	copiedOld.value = true;
+async function copy(which: "old" | "new", value: string | undefined): Promise<void> {
+	if (!value) return;
+	const mark = `${which} ${prompt.value?.promptId}`;
+	await navigator.clipboard.writeText(value);
+	copied.value = mark;
 	setTimeout(() => {
-		copiedOld.value = false;
-	}, 1500);
-}
-
-async function copyNew(): Promise<void> {
-	if (!prompt.value) return;
-	await navigator.clipboard.writeText(prompt.value.remoteSha256);
-	copiedNew.value = true;
-	setTimeout(() => {
-		copiedNew.value = false;
+		if (copied.value === mark) copied.value = null;
 	}, 1500);
 }
 

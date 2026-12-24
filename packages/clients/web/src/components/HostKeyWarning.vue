@@ -25,11 +25,11 @@
 				<span class="hkw-fp-label">{{ t(hostVerification.previousKey) }}</span>
 				<AppButton
 					class="hkw-fp-value"
-					:title="t(copiedOld ? dialogActions.copied : dialogActions.copy)"
-					@click="copyOld"
+					:title="t(isCopied('old') ? dialogActions.copied : dialogActions.copy)"
+					@click="copy('old', prompt.oldFingerprint)"
 				>
 					<span>{{ prompt.oldFingerprint }}</span>
-					<AppIcon :name="copiedOld ? 'check' : 'copy'" />
+					<AppIcon :name="isCopied('old') ? 'check' : 'copy'" />
 				</AppButton>
 			</div>
 
@@ -37,11 +37,11 @@
 				<span class="hkw-fp-label">{{ t(prompt.firstConnect ? hostVerification.fingerprint : hostVerification.newKey) }}</span>
 				<AppButton
 					class="hkw-fp-value"
-					:title="t(copiedNew ? dialogActions.copied : dialogActions.copy)"
-					@click="copyNew"
+					:title="t(isCopied('new') ? dialogActions.copied : dialogActions.copy)"
+					@click="copy('new', prompt.fingerprint)"
 				>
 					<span>{{ prompt.fingerprint }}</span>
-					<AppIcon :name="copiedNew ? 'check' : 'copy'" />
+					<AppIcon :name="isCopied('new') ? 'check' : 'copy'" />
 				</AppButton>
 			</div>
 
@@ -149,8 +149,19 @@ const { onKeydown } = useModalFocus({
 	fallback: () => props.fallbackFocus?.() ?? null,
 });
 
-const copiedOld = ref(false);
-const copiedNew = ref(false);
+/** What was just copied, and from which question: the next one shows its own as not copied. */
+const copied = ref<string | null>(null);
+const isCopied = (which: "old" | "new") => copied.value === `${which} ${prompt.value?.promptId}`;
+
+async function copy(which: "old" | "new", value: string | undefined): Promise<void> {
+	if (!value) return;
+	const mark = `${which} ${prompt.value?.promptId}`;
+	await navigator.clipboard.writeText(value);
+	copied.value = mark;
+	setTimeout(() => {
+		if (copied.value === mark) copied.value = null;
+	}, 1500);
+}
 
 /**
  * The checkbox is a setting, not part of the answer to this prompt: it says
@@ -194,24 +205,6 @@ async function saveTrustKnownHosts(event: Event): Promise<void> {
 	} finally {
 		savingPreference.value = false;
 	}
-}
-
-async function copyOld(): Promise<void> {
-	if (!prompt.value) return;
-	await navigator.clipboard.writeText(prompt.value.oldFingerprint);
-	copiedOld.value = true;
-	setTimeout(() => {
-		copiedOld.value = false;
-	}, 1500);
-}
-
-async function copyNew(): Promise<void> {
-	if (!prompt.value) return;
-	await navigator.clipboard.writeText(prompt.value.fingerprint);
-	copiedNew.value = true;
-	setTimeout(() => {
-		copiedNew.value = false;
-	}, 1500);
 }
 
 function promptIdFromEvent(event: MouseEvent): string | undefined {

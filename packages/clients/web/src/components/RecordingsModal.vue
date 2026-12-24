@@ -47,9 +47,9 @@
 			>{{ fileError }}</p>
 
 			<template #buttons>
+				<AppButton size="large" class="rec-close" @click="emit('close')">{{ copyLanguage(recordingsMessages.close) }}</AppButton>
 				<AppButton size="large" class="rec-open" @click="fileInput?.click()">{{ copyLanguage(recordingsMessages.open) }}</AppButton>
 				<input ref="fileInput" type="file" accept=".cast" class="rec-file" @change="onFile" />
-				<AppButton size="large" class="rec-close" @click="emit('close')">{{ copyLanguage(recordingsMessages.close) }}</AppButton>
 			</template>
 		</DialogFrame>
 
@@ -277,9 +277,5 @@ async function onFile(event: Event): Promise<void> {
 
 .rec-file-error {
 	margin: 12px 0 0;
-}
-
-.rec-open {
-	margin-right: auto;
 }
 </style>

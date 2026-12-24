@@ -87,6 +87,30 @@ describe("agent binary verification", () => {
 		expect(document.querySelector(".abv-hash-new")?.textContent).toBe(remoteSha256);
 	});
 
+	it("marks a value as copied for its own question only", async () => {
+		vi.stubGlobal("navigator", { clipboard: { writeText: async () => {} } });
+		try {
+			await mountPrompt();
+			const value = () => document.querySelector<HTMLButtonElement>(".abv-hash-value");
+			value()?.click();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(value()?.title).toBe("Copied!");
+			const store = useAgentVerifyStore();
+			const shown = store.currentPrompt;
+			if (!shown) throw new Error("no question");
+			store.reject("prompt-1");
+			store.handleAgentVerify({
+				...shown,
+				promptId: "prompt-2",
+				remoteSha256: "c".repeat(64),
+			});
+			await nextTick();
+			expect(value()?.title).toBe("Click to copy");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("keeps the question open past 30 seconds and accepts a manual answer", async () => {
 		vi.useFakeTimers();
 		const { sent } = await mountPrompt();

@@ -106,6 +106,19 @@ describe("DeleteHostModal when the hub refuses (#734)", () => {
 		expect(onClose).toHaveBeenCalledOnce();
 	});
 
+	it("says a second refusal anew, in the same words", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			refusal(409, "HOST_BUSY", "This host's agent is being stopped."),
+		);
+		mountModal();
+		await clickDelete();
+		const first = alert();
+		expect(first).not.toBeNull();
+		await clickDelete();
+		expect(alert()?.textContent).toBe("This host's agent is being stopped.");
+		expect(first?.isConnected).toBe(false);
+	});
+
 	it("says so when the hub does not answer", async () => {
 		vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("Failed to fetch"));
 		const { onClose } = mountModal();

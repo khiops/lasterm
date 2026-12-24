@@ -1730,8 +1730,14 @@ impl Engine {
                     self.ordered(live, vec![retried, to(Mode::Running)])?;
                     live.resumed = true;
                     live.started_again.clear();
-                    // At once, but no answer that brought nothing is forgotten.
-                    for tries in live.tries.values_mut() {
+                    // At once, but no answer that brought nothing is forgotten,
+                    // unless bytes came before the pause.
+                    for (item, tries) in &mut live.tries {
+                        let kept = live.download.item(*item).kept;
+                        if kept > tries.furthest {
+                            tries.furthest = kept;
+                            tries.in_vain = 0;
+                        }
                         tries.not_before = Duration::ZERO;
                     }
                     live.waits = None;

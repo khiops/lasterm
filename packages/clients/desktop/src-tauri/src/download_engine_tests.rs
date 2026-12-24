@@ -471,7 +471,7 @@ impl HookedDisk {
             Act::Go => Ok(()),
             Act::Wait(go) => {
                 wait("the test's word", || go.load(Ordering::SeqCst));
-                Ok(())
+                self.alive()
             }
             Act::Fail(error) => Err(error),
             Act::Die => {
@@ -2267,6 +2267,26 @@ mod a_changed_file {
         assert_eq!(bench.hub.log().len(), 4);
     }
 
+    /// Bytes that came before the pause are no progress of the first 409.
+    #[test]
+    fn three_409_after_a_resume_that_kept_more() {
+        let (bench, id, _) = run(Reply::Cut(MIB));
+        bench.until_still();
+        bench.hub.reply("a", [Reply::Hold(MIB / 2)]);
+        bench.advance(Duration::from_secs(5));
+        bench.until("more bytes", |bench| {
+            bench.view(&id).download.written == (MIB + MIB / 2) as u64
+        });
+        bench.order(&id, NOW);
+        bench.until_status(&id, Status::Paused);
+        bench
+            .hub
+            .reply("a", [0; 3].map(|_| Reply::Refuse(409, "FILE_CHANGED")));
+        bench.order(&id, Order::Resume);
+        failed(&bench, &id);
+        assert_eq!(bench.hub.log().len(), 5);
+    }
+
     #[test]
     fn three_409_fail_it_after_a_click_too() {
         let (bench, id, _) = run(Reply::Cut(MIB));
@@ -3351,10 +3371,12 @@ mod comes_back_interrupted {
         assert_eq!(bench.read("a").unwrap(), b"theirs");
     }
 
-    /// Quit and resume later, as a file takes its name.
+    /// Quit and resume later, as a file takes its name: the app ends once that
+    /// is recorded, or before.
     #[test]
-    fn a_file_being_placed_is_found_saved() {
-        for when in [When::Before, When::After] {
+    fn a_file_being_placed_is_not_fetched_again() {
+        let both = [When::Before, When::After];
+        for (when, recorded) in both.into_iter().flat_map(|it| [(it, true), (it, false)]) {
             let mut bench = Bench::new();
             bench.set(1, 7);
             bench.host_file("a", b"a", "ms1");
@@ -3363,17 +3385,22 @@ mod comes_back_interrupted {
             let id = bench.start(&["a", "b"]);
             placed.arrived();
             bench.engine.interrupt_all();
+            bench.disk.dead.store(!recorded, Ordering::SeqCst);
             placed.go();
             bench.until_still();
             assert_eq!(bench.hub.asked(), ["a"]);
             bench.restart();
             assert_eq!(bench.status(&id), Status::Interrupted);
-            assert_eq!(bench.items(&id), ["saved", "waiting"]);
-            assert_eq!(bench.tree(), ["a"]);
+            if recorded {
+                assert_eq!(bench.items(&id), ["saved", "waiting"]);
+                assert_eq!(bench.tree(), ["a"]);
+            }
             bench.hub.forget();
             bench.order(&id, Order::Resume);
             bench.until_status(&id, Status::Ended);
             assert_eq!(bench.hub.asked(), ["b"]);
+            assert_eq!(bench.items(&id), ["saved", "saved"]);
+            assert_eq!(bench.tree(), ["a", "b"]);
         }
     }
 

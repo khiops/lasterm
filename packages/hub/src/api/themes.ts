@@ -65,7 +65,7 @@ export function registerThemeRoutes(
 			return reply.code(201).send({ name });
 		} catch (err) {
 			if (err instanceof ThemeError) {
-				return reply.code(400).send({
+				return reply.code(err.code === "BUNDLED_THEME" ? 409 : 400).send({
 					error: { code: err.code, message: err.message },
 				});
 			}
@@ -88,7 +88,7 @@ export function registerThemeRoutes(
 			return reply.code(200).send({ name });
 		} catch (err) {
 			if (err instanceof ThemeError) {
-				return reply.code(400).send({
+				return reply.code(err.code === "BUNDLED_THEME" ? 409 : 400).send({
 					error: { code: err.code, message: err.message },
 				});
 			}

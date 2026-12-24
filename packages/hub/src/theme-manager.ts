@@ -104,11 +104,14 @@ export class ThemeManager {
 
 	/**
 	 * Save a theme to disk. Validates before writing.
-	 * Throws on invalid theme or invalid name.
+	 * Throws on invalid theme, invalid name or the name of a bundled theme.
 	 */
 	async save(theme: LastermTheme): Promise<void> {
 		if (!THEME_NAME_REGEX.test(theme.name)) {
 			throw new ThemeError("INVALID_NAME", `Theme name must match ${THEME_NAME_REGEX}`);
+		}
+		if (this.isBundled(theme.name)) {
+			throw new ThemeError("BUNDLED_THEME", `Cannot replace bundled theme "${theme.name}"`);
 		}
 
 		const result = validateTheme(theme);

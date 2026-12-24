@@ -40,6 +40,7 @@
 				<label class="theme-editor-label" for="te-name">{{ t('name') }}</label>
 				<input
 					id="te-name"
+					ref="nameInput"
 					v-model="draft.name"
 					class="theme-editor-input app-field"
 					:aria-invalid="nameError ? 'true' : undefined"
@@ -176,13 +177,23 @@
 
 		<!-- Save error -->
 		<div v-if="saveError" class="theme-editor-save-error text-error">{{ saveError }}</div>
+
+		<ConfirmDialog
+			:visible="askingToReplace"
+			:title="t('replaceTitle')"
+			:message="t('replaceAsk', { name: draft.name })"
+			:confirm-label="t('replace')"
+			:fallback-focus="() => nameInput"
+			@confirm="replaceOther"
+			@cancel="askingToReplace = false"
+		/>
 	</div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onUnmounted } from "vue";
 import type { LastermTheme, LastermThemeColors, LastermThemeUi } from "@lasterm/shared";
-import { THEME_NAME_REGEX } from "@lasterm/shared";
+import { BUNDLED_THEME_NAMES, THEME_NAME_REGEX } from "@lasterm/shared";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { message } from "../../i18n/messages.js";
 import { settingsRuntimeMessages } from "../../i18n/settings-runtime-messages.js";
@@ -194,6 +205,7 @@ import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
 import AppButton from "../AppButton.vue";
 import AppIcon from "../AppIcon.vue";
+import ConfirmDialog from "../ConfirmDialog.vue";
 
 const props = defineProps<{
 	theme?: LastermTheme;
@@ -264,6 +276,7 @@ const nameError = computed(() => {
 	if (draft.name === "") return t("nameRequired");
 	if (!THEME_NAME_REGEX.test(draft.name))
 		return t("nameSyntax");
+	if (!isNew.value && BUNDLED_THEME_NAMES.has(draft.name)) return t("nameBundled");
 	return "";
 });
 
@@ -352,8 +365,26 @@ function handleExport() {
 
 // ── Save ────────────────────────────────────────────────────────────
 
-async function handleSave() {
+const nameInput = ref<HTMLInputElement | null>(null);
+const askingToReplace = ref(false);
+
+/** An edit is saved under the name typed: the name of another theme would replace that one. */
+function handleSave() {
 	if (nameError.value) return;
+	const taken = themeStore.availableThemes.some((other) => other.name === draft.name);
+	if (!isNew.value && draft.name !== source.name && taken) {
+		askingToReplace.value = true;
+		return;
+	}
+	void save();
+}
+
+function replaceOther() {
+	askingToReplace.value = false;
+	void save();
+}
+
+async function save() {
 	saving.value = true;
 	saveFailure.value = null;
 

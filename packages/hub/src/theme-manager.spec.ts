@@ -326,6 +326,14 @@ describe("ThemeManager", () => {
 				expect((err as ThemeError).code).toBe("INVALID_NAME");
 			}
 		});
+
+		it("rejects a bundled theme's name with specific error", async () => {
+			await manager.init();
+
+			await expect(manager.save({ ...VALID_CUSTOM_THEME, name: "dracula" })).rejects.toMatchObject({
+				code: "BUNDLED_THEME",
+			});
+		});
 	});
 
 	describe("delete()", () => {

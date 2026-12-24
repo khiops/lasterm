@@ -2,7 +2,7 @@
  * Appearance › Host rail › Badge size (#623): one rail for every host, so the
  * setting is global and offered nowhere else.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
+import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
@@ -264,6 +264,132 @@ describe("Appearance › Theme editor", () => {
 		theme.setGlobalTheme(BUNDLED_THEMES["one-half-light"]!);
 
 		expect(ground()).toBe("#282a36");
+	});
+});
+
+// An edit is saved under the name typed: another theme that bears it is only replaced on a yes (#1452).
+describe("Appearance › Theme editor › the name of another theme", () => {
+	const own = (name: string, author: string): LastermTheme => ({
+		...BUNDLED_THEMES.nord!,
+		name,
+		author,
+	});
+	const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+	const field = (id: string) => root.querySelector<HTMLInputElement>(id)!;
+	const saveButton = () => root.querySelector<HTMLButtonElement>(".theme-editor-btn--primary")!;
+	/** Each theme sent to the hub: where, its name and its author. */
+	const sent = () =>
+		mocks.hubFetch.mock.calls
+			.filter(([, init]) => init?.method !== undefined)
+			.map(([url, init]) => {
+				const { name, author } = JSON.parse(String(init?.body)) as LastermTheme;
+				return [init?.method, new URL(url, "https://hub.test").pathname, name, author];
+			});
+
+	function type(id: string, text: string) {
+		field(id).value = text;
+		field(id).dispatchEvent(new Event("input"));
+	}
+
+	/** The theme "mine" open in the editor beside "model", with a new author and `name` typed. */
+	async function editMineAs(name: string) {
+		const themes = [...Object.values(BUNDLED_THEMES), own("mine", "me"), own("model", "someone")];
+		mocks.hubFetch.mockImplementation(async (_url, init) =>
+			init?.method === undefined ? Response.json(themes) : Response.json({ name }),
+		);
+		mount("global");
+		vi.spyOn(useThemeStore(), "setTheme").mockResolvedValue();
+		await vi.waitFor(() => expect(root.querySelector('[aria-label="Edit mine"]')).not.toBeNull());
+		root.querySelector<HTMLElement>('[aria-label="Edit mine"]')?.click();
+		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).not.toBeNull());
+		type("#te-author", "edited");
+		type("#te-name", name);
+		await nextTick();
+	}
+
+	afterEach(() => {
+		mocks.hubFetch.mockReset();
+		mocks.hubFetch.mockImplementation(async () => new Response("[]", { status: 404 }));
+	});
+
+	it("asks before replacing it, and goes back to the draft as it was on Cancel", async () => {
+		await editMineAs("model");
+		saveButton().click();
+		await vi.waitFor(() => expect(question()).not.toBeNull());
+		expect(question()?.querySelector(".confirm-message")?.textContent).toBe(
+			'A theme named "model" already exists. Replace it?',
+		);
+		expect(
+			[...question()!.querySelectorAll("button")].map((button) => button.textContent?.trim()),
+		).toEqual(["Cancel", "Replace"]);
+
+		question()?.querySelector<HTMLElement>(".confirm-cancel")?.click();
+		await vi.waitFor(() => expect(question()).toBeNull());
+		expect(field("#te-name").value).toBe("model");
+		expect(field("#te-author").value).toBe("edited");
+		expect(sent()).toEqual([]);
+	});
+
+	it("replaces it once told to", async () => {
+		await editMineAs("model");
+		saveButton().click();
+		await vi.waitFor(() => expect(question()).not.toBeNull());
+		question()?.querySelector<HTMLElement>(".btn-danger")?.click();
+
+		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).toBeNull());
+		expect(question()).toBeNull();
+		expect(sent()).toEqual([["PUT", "/api/themes/model", "model", "edited"]]);
+	});
+
+	it.each(["mine", "brand-new"])("asks nothing to save it as %s", async (name) => {
+		await editMineAs(name);
+		saveButton().click();
+
+		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).toBeNull());
+		expect(sent()).toEqual([["PUT", `/api/themes/${name}`, name, "edited"]]);
+	});
+
+	it("refuses the name of a theme that comes with Lasterm", async () => {
+		await editMineAs("dracula");
+
+		expect(root.querySelector("#te-name-error")?.textContent).toBe(
+			"This name belongs to a theme that comes with Lasterm. Choose another one.",
+		);
+		expect(saveButton().disabled).toBe(true);
+	});
+
+	it("leaves a new theme as it was: no name refused, nothing asked, and the hub answers", async () => {
+		await editMineAs("mine");
+		root.querySelector<HTMLElement>(".theme-editor-close")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".theme-picker-btn")).not.toBeNull());
+		root.querySelector<HTMLElement>(".theme-picker-btn")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).not.toBeNull());
+		type("#te-name", "dracula");
+		await nextTick();
+		expect(root.querySelector("#te-name-error")).toBeNull();
+
+		type("#te-name", "model");
+		await nextTick();
+		saveButton().click();
+		await vi.waitFor(() =>
+			expect(sent().map((call) => call.slice(0, 3))).toEqual([["POST", "/api/themes", "model"]]),
+		);
+		expect(question()).toBeNull();
+	});
+
+	it("keeps the keyboard in the editor when the replacement fails", async () => {
+		await editMineAs("model");
+		mocks.hubFetch.mockImplementation(async () => new Response("{}", { status: 500 }));
+		saveButton().focus();
+		saveButton().click();
+		await vi.waitFor(() => expect(question()).not.toBeNull());
+		question()?.querySelector<HTMLElement>(".btn-danger")?.click();
+
+		await vi.waitFor(() =>
+			expect(root.querySelector(".theme-editor-save-error")?.textContent).toBe("Save failed (500)"),
+		);
+		expect(root.querySelector(".theme-editor")?.contains(document.activeElement)).toBe(true);
+		expect(field("#te-name").value).toBe("model");
 	});
 });
 

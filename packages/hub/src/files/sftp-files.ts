@@ -44,6 +44,7 @@ export const SFTP_IDLE_MS = 60_000;
 const LINK_CONCURRENCY = 32;
 
 /** SFTP version 3 status codes (draft-ietf-secsh-filexfer-02). */
+const END_OF_FOLDER = 1;
 const NO_SUCH_FILE = 2;
 const PERMISSION_DENIED = 3;
 
@@ -253,26 +254,54 @@ export class SftpFileBackend implements FileBackend, TreeBackend {
 				throw new FileAccessError("NOT_A_DIRECTORY", `${what}: ${REASONS.NOT_A_DIRECTORY}`);
 			}
 			signal.throwIfAborted();
-			let found: FileEntryWithStats[];
+			let entries: FileEntryWithStats[];
 			try {
-				found = await sftpRequest<FileEntryWithStats[]>(session, (done) => {
-					session.channel.readdir(this.wire(dir), done);
-				});
+				entries = await this.readFolder(session, dir, { signal, most });
 			} catch (error) {
+				if (error instanceof FileAccessError || signal.aborted) throw error;
 				// Win32-OpenSSH gives most failures its generic code: whether it went is asked.
 				if (statusOf(error) !== undefined && (await this.lstatOrNull(session, dir)) === null) {
 					return "gone";
 				}
-				throw await this.explain(session, error, dir, what);
+				throw this.failure(error, what);
 			}
-			const entries = found.filter(({ filename }) => filename !== "." && filename !== "..");
-			if (entries.length > most) throw tooManyItems();
 			const items = await mapLimited(entries, LINK_CONCURRENCY, (entry) => {
 				signal.throwIfAborted();
 				return this.treeItem(session, dir, entry);
 			});
 			return items.filter((item) => item !== null);
 		}, what);
+	}
+
+	/** The entries of `dir`, one answer of the server after another, within `bounds`. */
+	private async readFolder(
+		session: SftpSession,
+		dir: string,
+		{ signal, most }: FolderBounds,
+	): Promise<FileEntryWithStats[]> {
+		const { channel } = session;
+		const handle = await sftpRequest<Buffer>(session, (done) => {
+			channel.opendir(this.wire(dir), done);
+		});
+		const entries: FileEntryWithStats[] = [];
+		try {
+			for (;;) {
+				signal.throwIfAborted();
+				const read = await sftpRequest<FileEntryWithStats[]>(session, (done) => {
+					channel.readdir(handle, done);
+				});
+				for (const entry of read) entries.push(entry);
+				if (entries.length > most) throw tooManyItems();
+			}
+		} catch (error) {
+			if (statusOf(error) !== END_OF_FOLDER) throw error;
+			return entries;
+		} finally {
+			// Nothing waits for it, and a channel that closed took the handle with it.
+			void sftpRequest<void>(session, (done) => {
+				channel.close(handle, (error) => done(error, undefined));
+			}).catch(() => {});
+		}
 	}
 
 	stat(path: string): Promise<FileEntry> {
@@ -446,7 +475,7 @@ export class SftpFileBackend implements FileBackend, TreeBackend {
 			}
 			if (!hasType(known.mode)) return unreadable(filename, "FILE_ACCESS_FAILED");
 		}
-		return treeItemOf(entryFromMode(filename, known.mode, known.size, known.mtime));
+		return treeItemOf(entryFromMode(filename, known.mode, known.size ?? null, known.mtime));
 	}
 
 	/** Whether the server still answers over this session: any reply, a refusal included. */

@@ -103,6 +103,17 @@ export interface StartFolderSettings {
 	readonly env: Readonly<Record<string, string>>;
 }
 
+/** How long an SFTP server has to say it still answers, before the host is asked over SSH commands. */
+const SFTP_ANSWER_MS = 10_000;
+
+/** What `answer` says, or false once `ms` went by without it. */
+function within(ms: number, answer: Promise<boolean>): Promise<boolean> {
+	return new Promise((resolve, reject) => {
+		const late = setTimeout(() => resolve(false), ms);
+		answer.then(resolve, reject).finally(() => clearTimeout(late));
+	});
+}
+
 /** The errors that say the fallback folder cannot be opened, rather than that the host cannot be reached. */
 const FALLBACK_REFUSALS: ReadonlySet<FileErrorCode> = new Set<FileErrorCode & FallbackErrorCode>([
 	"NOT_FOUND",
@@ -251,21 +262,29 @@ class RemoteFiles implements FileBackend {
 		const exec =
 			loop === null ? this.exec : this.exec.through((script, ms) => loop.run(script, ms));
 		let last: Promise<unknown> = Promise.resolve();
+		const inTurn = <T>(command: () => Promise<T>): Promise<T> => {
+			const turn = last.then(command);
+			last = turn.catch(() => {});
+			return turn;
+		};
 		return {
 			treeFolder: (dir, bounds) =>
 				this.either((backend) => {
 					if (backend === this.sftp) return this.sftp.treeFolder(dir, bounds);
-					const turn = last.then(() => {
+					return inTurn(async () => {
 						bounds.signal.throwIfAborted();
 						return exec.treeFolder(dir);
 					});
-					last = turn.catch(() => {});
-					return turn;
 				}),
 			answers: async () => {
 				if (this.shared.lost) return false;
-				if (this.support()?.offered !== false && (await this.sftp.answers())) return true;
-				return exec.answers();
+				if (
+					this.support()?.offered !== false &&
+					(await within(SFTP_ANSWER_MS, this.sftp.answers()))
+				) {
+					return true;
+				}
+				return inTurn(() => exec.answers());
 			},
 			close: () => loop?.release(),
 		};

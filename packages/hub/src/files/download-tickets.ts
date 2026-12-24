@@ -32,6 +32,11 @@ export interface TicketGrant<T = unknown> {
 	readonly tokenHash?: string | null;
 }
 
+/** A ticket's grant once used, with the token that asked for it. */
+export interface UsedTicket extends TicketGrant {
+	readonly tokenId: string;
+}
+
 interface Held extends TicketGrant {
 	readonly ticket: string;
 	readonly tokenId: string;
@@ -61,15 +66,21 @@ export class DownloadTickets {
 	 * Use `ticket` for a request of `kind` on `hostId`: its grant, once, or null
 	 * when it is unknown, expired, used, of another kind or for another host.
 	 */
-	take(ticket: string, kind: TicketKind, hostId: string): TicketGrant | null {
+	take(ticket: string, kind: TicketKind, hostId: string): UsedTicket | null {
 		this.sweep();
 		const index = this.held.findIndex((held) => tokensEqual(held.ticket, ticket));
 		if (index === -1) return null;
 		const held = this.held[index] as Held;
 		if (held.kind !== kind || held.hostId !== hostId) return null;
 		this.held.splice(index, 1);
-		const { kind: ofKind, payload, tokenHash } = held;
-		return { kind: ofKind, hostId, payload, ...(tokenHash !== undefined && { tokenHash }) };
+		const { kind: ofKind, payload, tokenHash, tokenId } = held;
+		return {
+			kind: ofKind,
+			hostId,
+			payload,
+			tokenId,
+			...(tokenHash !== undefined && { tokenHash }),
+		};
 	}
 
 	private sweep(): void {
@@ -83,6 +94,6 @@ export class DownloadTickets {
 declare module "fastify" {
 	interface FastifyRequest {
 		/** The grant of the download ticket the auth hook took for this request (#840), or null. */
-		downloadGrant: TicketGrant | null;
+		downloadGrant: UsedTicket | null;
 	}
 }

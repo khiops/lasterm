@@ -292,11 +292,8 @@ export function registerFileContentRoutes(server: FastifyInstance, deps: FileCon
 		try {
 			endOpening = deps.responseOpening(deps.files.hostOf(target).hostId);
 			opened = await deps.files.openForRead(target, path);
-			// A ticket does not say whose it is: its response counts for itself.
-			const download =
-				downloadId === undefined || grant !== null
-					? undefined
-					: `${request.authTokenId ?? "local"} ${downloadId}`;
+			const tokenId = grant?.tokenId ?? request.authTokenId ?? "local";
+			const download = downloadId === undefined ? undefined : `${tokenId} ${downloadId}`;
 			release = deps.responseOpen(opened.hostId, download);
 		} catch (error) {
 			return failed(request, reply, error);

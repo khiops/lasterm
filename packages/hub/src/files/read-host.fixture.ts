@@ -61,7 +61,7 @@ export interface ReadBackendKind {
 		sftpBetween?: (path: string) => Promise<void>;
 		sftpBeforeRecheck?: (path: string) => Promise<void>;
 		/** What the mock SFTP server does before a request, and which types it leaves out. */
-		sftpServer?: Pick<SftpServerOptions, "before" | "withoutType" | "exec">;
+		sftpServer?: Pick<SftpServerOptions, "before" | "withoutType" | "withoutSize" | "exec">;
 		/** The environment a host's SSH commands run with. */
 		execEnv?: NodeJS.ProcessEnv;
 		/** Whether a host without SFTP is taken for one that offers it. */

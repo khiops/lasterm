@@ -830,6 +830,14 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 				});
 				expect(response.statusCode).toBe(200);
 			}
+			// A ticket's request counts for the token that asked for it.
+			const byTicket = await server.inject({
+				method: "GET",
+				url: `/api/channels/${CHANNEL}/files/content?ticket=${await ticketFor(at("f.txt"))}`,
+				headers: { "x-lasterm-download": longest },
+			});
+			expect(byTicket.statusCode).toBe(200);
+			expect(named.pop()).toBe(named[0]);
 			expect(calls.slice(0, 4)).toEqual([
 				`opening ${localHostId}`,
 				`open ${localHostId}`,

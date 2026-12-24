@@ -8508,8 +8508,11 @@ describe("downloads from a host hold its connection (#840)", { timeout: 20_000 }
 		const alone = [h.sm.downloadOpened(h.host.id), h.sm.downloadOpened(h.host.id)];
 		expect(h.sm.disconnectHost(h.host.id)).toMatchObject({ downloads: 3 });
 		for (const release of [...alone, ...folder]) release();
-		// Another host's are that host's alone.
+		// Two of one token, then the same one of two hosts.
+		const two = ["token-a folder", "token-a other"].map((id) => h.sm.downloadOpened(h.host.id, id));
 		h.sm.downloadOpened("01K840OTHER000000000000001", "token-a folder");
+		expect(h.sm.disconnectHost(h.host.id)).toMatchObject({ downloads: 2 });
+		for (const release of two) release();
 		expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
 	});
 

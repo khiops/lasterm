@@ -75,6 +75,9 @@ function readStrings(data: Buffer | undefined, count: number): Buffer[] {
 	return strings;
 }
 
+/** The requests `before` is called with. */
+type SftpBefore = "LSTAT" | "OPENDIR" | "READDIR" | "REALPATH";
+
 export interface SftpServerOptions {
 	sftp?: boolean;
 	/** False: refuse every exec request, as a server that runs no command for this account. */
@@ -146,18 +149,18 @@ export interface SftpServerOptions {
 	/** Told each time a file handle is closed (#840). */
 	onCloseFile?: () => void;
 	/**
-	 * Called with each LSTAT and OPENDIR before it is served, and waited for: an
-	 * errno code it gives is what the request fails with (#840).
+	 * Called with each of these requests before it is served, and waited for: an
+	 * errno code it gives is what the request fails with (#840). A READDIR has no path.
 	 */
-	before?: (
-		request: "LSTAT" | "OPENDIR",
-		path: string,
-	) => string | undefined | Promise<string | undefined>;
+	before?: (request: SftpBefore, path: string) => string | undefined | Promise<string | undefined>;
 	/**
 	 * What to answer of an entry's type (#840): as it is when undefined, left out
-	 * of its folder's `listing`, or left out `always`, LSTAT's answer included.
+	 * of its folder's `listing`, of a `stat` alone, or left out `always`, LSTAT's
+	 * answer included.
 	 */
-	withoutType?: (name: string) => "listing" | "always" | undefined;
+	withoutType?: (name: string) => "listing" | "stat" | "always" | undefined;
+	/** Leave an entry's size out of its folder's listing (#840). */
+	withoutSize?: (name: string) => boolean;
 	/** The server's own key, a new one by default. */
 	hostKey?: string;
 	/** Let any key in too, for a hub that signs in with one. */
@@ -408,7 +411,7 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 						return mapped === null ? Promise.reject(missing()) : Promise.resolve(mapped);
 					};
 					/** What `before` says of a request, as the rejection it stands for. */
-					const allowed = async (request: "LSTAT" | "OPENDIR", path: string): Promise<void> => {
+					const allowed = async (request: SftpBefore, path: string): Promise<void> => {
 						const code = await options.before?.(request, path);
 						if (code !== undefined) throw Object.assign(new Error(code), { code });
 					};
@@ -439,7 +442,9 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 									(stat) =>
 										sftp.attrs(
 											id,
-											options.withoutType?.(nameOf(path)) === "always"
+											["always", event.toLowerCase()].includes(
+												options.withoutType?.(nameOf(path)) ?? "",
+											)
 												? typeless(attrsOf(stat))
 												: attrsOf(stat),
 										),
@@ -510,28 +515,35 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 							sftp.status(id, codes.EOF);
 							return;
 						}
-						void Promise.all(
-							batch.map(async (name) => {
-								if (dir.from === "") {
-									const drive = `${name}:`;
-									const attrs = { mode: 0o040755, size: 0, uid: 0, gid: 0, atime: 0, mtime: 0 };
-									return { filename: drive, longname: drive, attrs };
-								}
-								const stat = await fs.lstat(join(dir.from, name)).catch(() => null);
-								if (stat === null) return null;
-								const attrs = attrsOf(stat);
-								return {
-									filename: name,
-									longname: name,
-									attrs: options.withoutType?.(name) === undefined ? attrs : typeless(attrs),
-								};
-							}),
-						).then((names) =>
-							sftp.name(
-								id,
-								names.filter((name) => name !== null),
-							),
-						);
+						void Promise.resolve(options.before?.("READDIR", ""))
+							.then(() =>
+								Promise.all(
+									batch.map(async (name) => {
+										if (dir.from === "") {
+											const drive = `${name}:`;
+											const attrs = { mode: 0o040755, size: 0, uid: 0, gid: 0, atime: 0, mtime: 0 };
+											return { filename: drive, longname: drive, attrs };
+										}
+										const stat = await fs.lstat(join(dir.from, name)).catch(() => null);
+										if (stat === null) return null;
+										const attrs = attrsOf(stat);
+										if (options.withoutSize?.(name)) delete (attrs as Partial<Attributes>).size;
+										return {
+											filename: name,
+											longname: name,
+											attrs: ["listing", "always"].includes(options.withoutType?.(name) ?? "")
+												? typeless(attrs)
+												: attrs,
+										};
+									}),
+								),
+							)
+							.then((names) =>
+								sftp.name(
+									id,
+									names.filter((name) => name !== null),
+								),
+							);
 					});
 					// A NAME answer to REALPATH or READLINK carries no attributes.
 					const noAttrs = {} as Attributes;
@@ -550,7 +562,9 @@ export async function startSftpServer(options: SftpServerOptions = {}): Promise<
 								: windowsView && /^\/\/[^/]/.test(path)
 									? `/${path}`
 									: path;
-						sftp.name(id, [{ filename: real, longname: real, attrs: noAttrs }]);
+						void Promise.resolve(options.before?.("REALPATH", path)).then(() =>
+							sftp.name(id, [{ filename: real, longname: real, attrs: noAttrs }]),
+						);
 					});
 					sftp.on("READLINK", (id, path) => {
 						void resolve(path)

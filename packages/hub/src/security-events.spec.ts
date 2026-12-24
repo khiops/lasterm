@@ -20,6 +20,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getBootAssetToken } from "./asset-token.js";
 import { createToken, revokeToken } from "./auth.js";
 import { FakeFilesAgent, sent } from "./files/agent-files.fixture.js";
+import { FileAccessError } from "./files/host-files.js";
+import { HostFilesService } from "./files/host-files-service.js";
 import { HubLogger } from "./logging/hub-logger.js";
 import { SecurityLog } from "./logging/security-log.js";
 import { createServer, startServer as listen } from "./server.fixture.js";
@@ -1043,7 +1045,7 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 				);
 				ws.send(encodeMessage({ type: "PING" }));
 				await eventually(() => expect(received.some((m) => m.type === "PONG")).toBe(true));
-				const from = serverLog.mark();
+				let from = serverLog.mark();
 
 				const get = (channelId: string, route: string, at: string) =>
 					hub.inject({
@@ -1123,6 +1125,21 @@ describe("the paths and names a client browses leave no trace in the logs (#832)
 					(await tree(filePath)).statusCode,
 					(await tree(path.join(folder, `${newName}-gone`))).statusCode,
 				]).toEqual([200, 409, 404]);
+				expect(serverLog.shipped(from)).toEqual([]);
+				// A host's own words, and a failure nobody expected, may name the path: these
+				// are logged as errors, without it.
+				const reading = vi.spyOn(HostFilesService.prototype, "tree");
+				const failures = [];
+				for (const failure of [
+					new FileAccessError("FILE_ACCESS_FAILED", `the host said ${filePath}`),
+					new Error(`it failed at ${filePath}`),
+				]) {
+					reading.mockRejectedValueOnce(failure);
+					failures.push((await tree(folder)).statusCode);
+				}
+				reading.mockRestore();
+				expect(failures).toEqual([502, 500]);
+				from = serverLog.mark();
 				expect(`${serverLog.text()}\n${log.text()}`).not.toContain(ticketValue);
 
 				// The logs' own ticket (#1339): used, refused, then in a message somebody

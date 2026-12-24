@@ -156,16 +156,19 @@ interface Folder {
 /**
  * Read the folder `root` and all it holds. Fails with the reader's own error
  * when that folder cannot be listed, with `HOST_NOT_CONNECTED` when the host is
- * lost on the way, with `TOO_MANY_ITEMS` past `limits`, and once `signal` is
+ * lost on the way, with `TOO_MANY_ITEMS` past `limits`, and once `client` is
  * aborted, after which no other folder is read.
  */
 export async function walkTree(
 	reader: TreeReader,
 	root: string,
 	style: PathStyle,
-	signal: AbortSignal,
+	client: AbortSignal,
 	limits: TreeLimits = TREE_LIMITS,
 ): Promise<{ path: string; entries: readonly TreeEntry[] }> {
+	/** Aborted by the first failure, so that no other folder is read for nobody. */
+	const ended = new AbortController();
+	const signal = AbortSignal.any([client, ended.signal]);
 	const answer = new Answer(root, limits);
 	const bounds: FolderBounds = { signal, most: limits.entries };
 	const waiting: Folder[] = [{ path: root, entry: null }];
@@ -231,23 +234,29 @@ export async function walkTree(
 		}
 	};
 
-	const running = new Set<Promise<void>>();
+	let running = 0;
+	/** Goes on with the loop below, once a folder ended. */
+	let wake = (): void => {};
 	/** The first failure: two folders may end before the loop below runs again. */
 	let failure: { error: unknown } | null = null;
 	for (let next = 0; ; ) {
-		signal.throwIfAborted();
+		client.throwIfAborted();
 		if (failure !== null) throw (failure as { error: unknown }).error;
-		while (running.size < FOLDERS_AT_ONCE && next < waiting.length) {
-			const visiting = visit(waiting[next++] as Folder)
+		while (running < FOLDERS_AT_ONCE && next < waiting.length) {
+			void visit(waiting[next++] as Folder)
 				.catch((error: unknown) => {
 					failure ??= { error };
+					ended.abort();
 				})
 				.finally(() => {
-					running.delete(visiting);
+					running--;
+					wake();
 				});
-			running.add(visiting);
+			running++;
 		}
-		if (running.size === 0) return { path: root, entries: answer.entries };
-		await Promise.race(running);
+		if (running === 0) return { path: root, entries: answer.entries };
+		await new Promise<void>((resolve) => {
+			wake = resolve;
+		});
 	}
 }

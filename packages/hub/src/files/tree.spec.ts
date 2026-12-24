@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
 	promises as fs,
 	mkdirSync,
@@ -12,6 +12,7 @@ import { get } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { Client as SshClient } from "ssh2";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WINDOWS_REPLY_MARKER } from "../session/ssh-file-transport.js";
@@ -133,6 +134,7 @@ describe.each(RUNNING)("the tree of a folder over $name (#840)", (kind) => {
 		const isOfMany = ({ rel_path }: TreeEntry) => rel_path.startsWith("many/");
 		const many = entries.filter(isOfMany);
 		const others = entries.filter((entry) => !isOfMany(entry));
+		if (process.env.CI !== undefined) expect(fileLink, "a link to a file was made").toBe(true);
 		// A link to a file is a file over SSH commands on Windows, which does not tell it.
 		const toFile = kind.transport === "exec" && windowsMachine ? "file" : "link";
 		expect(kindsOf(others)).toEqual({
@@ -472,6 +474,79 @@ describe("what a failure that does not say may mean (#840)", () => {
 		expect(response.json().error?.code).toBe("FILE_ACCESS_FAILED");
 	});
 
+	it("says a refused folder refused, whatever a later look leaves out", async () => {
+		const h = await start(sftpKind(machineStyle), {
+			sftpServer: {
+				before: (request) => (request === "OPENDIR" ? "EACCES" : undefined),
+				withoutType: () => "stat",
+			},
+		});
+		const response = await ask(h);
+		expect(response.json().error?.code).toBe("PERMISSION_DENIED");
+	});
+
+	it("gives no size a server left out", async () => {
+		const h = await start(sftpKind(machineStyle), { sftpServer: { withoutSize: () => true } });
+		writeFileSync(h.local("f"), "x");
+		expect(await entriesOf(h)).toEqual([
+			{ rel_path: "f", kind: "file", size: null, mtime: expect.any(String) },
+		]);
+	});
+
+	it("takes a server's refusal to run a command for an answer, its SFTP silent", async () => {
+		const wait = globalThis.setTimeout;
+		vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) =>
+			wait(run, ms === 10_000 ? 50 : ms)) as typeof setTimeout);
+		const h = await start(sftpKind(machineStyle), {
+			sftpServer: {
+				exec: false,
+				before: (request, path) =>
+					request === "REALPATH"
+						? new Promise(() => {})
+						: request === "OPENDIR" && lastName(path) === "fails"
+							? "EIO"
+							: undefined,
+			},
+		});
+		mkdirSync(h.local("fails"));
+		expect(kindsOf(await entriesOf(h))).toEqual({ fails: "unreadable FILE_ACCESS_FAILED" });
+	});
+
+	it.skipIf(windowsMachine)(
+		"asks whether the host answers in the one session it may take",
+		async () => {
+			const h = await start(execKind("posix"), {
+				allowExec: (running) => running === 0,
+				// The folder that holds "cut" alone is cut short.
+				rewriteStdout: (stdout) =>
+					stdout.includes(Buffer.from("cut/").toString("base64"))
+						? stdout.subarray(0, stdout.lastIndexOf("\nZ") + 1)
+						: stdout,
+			});
+			const expected: Record<string, string> = {};
+			for (let i = 0; i < 12; i++) {
+				mkdirSync(h.local(`d${i}`));
+				expected[`d${i}`] = i === 3 ? "unreadable FILE_ACCESS_FAILED" : "directory";
+			}
+			writeFileSync(h.local("d3", "cut"), "x");
+			expect(kindsOf(await entriesOf(h))).toEqual(expected);
+		},
+	);
+
+	it("keeps a folder a host cannot tell gone from refused", async () => {
+		const h = await start(LOCAL, {
+			treeReader: {
+				treeFolder: async (dir) => {
+					if (lastName(dir) === "folder") throw new FileAccessError("NOT_FOUND", "not there");
+					return [folder];
+				},
+				answers: async () => true,
+				close: () => {},
+			},
+		});
+		expect(kindsOf(await entriesOf(h))).toEqual({ folder: "unreadable NOT_FOUND" });
+	});
+
 	it("goes on over SSH commands when SFTP does not open", async () => {
 		const h = await start(execKind(machineStyle), { saysSftp: true });
 		mkdirSync(h.local("folder"));
@@ -521,6 +596,44 @@ describe("what SSH commands print of a folder (#840)", () => {
 			fine: "file",
 		});
 	});
+
+	it.runIf(windowsMachine)(
+		"says an entry PowerShell could not look at, and leaves out a folder that went",
+		async () => {
+			const host = new ExecFileBackend(
+				{} as SshClient,
+				"windows",
+				() => false,
+				async (script) => {
+					const broken = script
+						.replace("function Ent($e){", "function Ent($e){if($e.Name -eq 'odd'){throw 'no'};")
+						.replace("try{$i=", "if($p.EndsWith('went')){[IO.Directory]::Delete($p)};try{$i=");
+					const encoded = Buffer.from(broken, "utf16le").toString("base64");
+					const { stdout, stderr } = await promisify(execFile)("powershell.exe", [
+						"-NoProfile",
+						"-NonInteractive",
+						"-EncodedCommand",
+						encoded,
+					]);
+					return { stdout, stderr, exitCode: 0 };
+				},
+			);
+			const h = await start(LOCAL, {
+				treeReader: {
+					treeFolder: (dir) => host.treeFolder(dir),
+					answers: async () => true,
+					close: () => {},
+				},
+			});
+			writeFileSync(h.local("odd"), "x");
+			writeFileSync(h.local("fine"), "x");
+			mkdirSync(h.local("went"));
+			expect(kindsOf(await entriesOf(h))).toEqual({
+				odd: "unreadable FILE_ACCESS_FAILED",
+				fine: "file",
+			});
+		},
+	);
 
 	it("measures the whole path of what Windows names", async () => {
 		let longest = "";
@@ -671,6 +784,68 @@ describe("a tree nobody waits for, or too large (#840)", () => {
 		await (await leaving).left;
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(asked).toEqual(["LSTAT"]);
+	});
+
+	it("reads no more of a large folder once its client left, over SFTP", async () => {
+		let answers = 0;
+		let leaving: ReturnType<typeof leavingClient> | null = null;
+		const h = await start(sftpKind(machineStyle), {
+			sftpServer: {
+				before: async (request) => {
+					if (request !== "READDIR") return undefined;
+					answers++;
+					const client = await leaving;
+					client?.leave();
+					await client?.left;
+					return undefined;
+				},
+			},
+		});
+		for (let i = 0; i < 300; i++) writeFileSync(h.local(`f${i}`), "");
+		leaving = leavingClient(h);
+		await (await leaving).left;
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(answers).toBe(1);
+	});
+
+	it("tells the folders still being read that the tree is refused", async () => {
+		const directory = (name: string) =>
+			({ name, kind: "directory", size: null, mtime: null }) as const;
+		let still: AbortSignal | null = null;
+		const told: (boolean | undefined)[] = [];
+		const h = await start(LOCAL, {
+			treeReader: {
+				treeFolder: async (dir, { signal }) => {
+					if (lastName(dir) === "lost") throw new FileAccessError("HOST_NOT_CONNECTED", "lost");
+					if (lastName(dir) !== "slow") return [directory("slow"), directory("lost")];
+					still = signal;
+					return new Promise<never>(() => {});
+				},
+				answers: async () => true,
+				// Before the answer is sent, whose end would tell them too.
+				close: () => told.push(still?.aborted),
+			},
+		});
+		expect((await ask(h)).statusCode).toBe(409);
+		expect(told).toEqual([true]);
+	});
+
+	it.each([
+		["100,000 files", "file", 100_000, 200],
+		["100,001 files", "file", 100_001, 413],
+		["200,000 entries", "other", 200_000, 200],
+		["200,001 entries", "other", 200_001, 413],
+	] as const)("takes a tree up to its limits: %s", async (_what, kind, count, status) => {
+		const items = Array.from({ length: count }, (_, i) => ({
+			name: `${i}`,
+			kind,
+			size: 1,
+			mtime: null,
+		}));
+		const h = await start(LOCAL, {
+			treeReader: { treeFolder: async () => items, answers: async () => true, close: () => {} },
+		});
+		expect((await ask(h)).statusCode).toBe(status);
 	});
 
 	it.skipIf(windowsMachine)(

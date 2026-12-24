@@ -83,12 +83,13 @@ export function posixScript(body: string): string {
  * the one name): `S` then `stat -c '%f %s %Y'` per name (raw mode in
  * hexadecimal, size, mtime), `- - -` for one that could not be read, gone or
  * not; `N` then every name, each followed by `/` (the one byte no name holds),
- * as Base64; `L` then, per link, its index, the followed mode (`-` when it
+ * as Base64; `L` then, unless `T` is set, per link, its index, the followed mode (`-` when it
  * leads nowhere) and its target as Base64; then `E`. `stat -c` is GNU
  * coreutils' and BusyBox's alike. One `stat` for the whole group, unless one
  * name fails it.
  */
-const POSIX_GROUP = `g() {
+const POSIX_GROUP = `T=
+g() {
 	case $1 in '*'|'.[!.]*'|'..?*') [ "$#" -gt 1 ] || [ -e "$1" ] || [ -L "$1" ] || return 0;; esac
 	echo S
 	if s=$(stat -c '%f %s %Y' -- "$@" 2>/dev/null); then printf '%s\\n' "$s"
@@ -100,7 +101,7 @@ const POSIX_GROUP = `g() {
 	i=0
 	for f do
 		i=$((i+1))
-		[ -L "$f" ] || continue
+		[ -z "$T" ] && [ -L "$f" ] || continue
 		k=$(stat -L -c %f -- "$f" 2>/dev/null) || k=-
 		printf '%s %s ' "$i" "$k"
 		readlink -- "$f" | base64 | tr -d '\\n'
@@ -116,7 +117,7 @@ const LISTED = "Z";
 /**
  * The script that lists `dir`, its hidden entries too when `hidden` (see
  * `POSIX_GROUP`); with `tree`, for a download of it, a `dir` that is a link is
- * refused, and `LISTED` ends the answer.
+ * refused, nothing is asked of its links, and `LISTED` ends the answer.
  */
 export function posixListScript(dir: string, hidden: boolean, tree = false): string {
 	return posixScript(
@@ -128,6 +129,7 @@ export function posixListScript(dir: string, hidden: boolean, tree = false): str
 			`cd -- "$d" 2>/dev/null && [ -r . ] || r PERMISSION_DENIED`,
 			`printf '%s\\nOK\\n' "$M"`,
 			POSIX_GROUP,
+			...(tree ? ["T=1"] : []),
 			...(hidden ? ["g .[!.]*", "g ..?*"] : []),
 			"g *",
 			...(tree ? [`echo ${LISTED}`] : []),
@@ -521,6 +523,12 @@ export function parseWindowsEntries(
 	return entries;
 }
 
+/** Whether a command failed on the server's own refusal: of a channel, or to run it on one. */
+function isRefusal(error: unknown): boolean {
+	const { reason, message } = (error ?? {}) as { reason?: unknown; message?: unknown };
+	return typeof reason === "number" || message === "Unable to exec";
+}
+
 // ─── The backend ──────────────────────────────────────────────────────────────
 
 /** What runs a Windows script in place of an SSH command of its own: a `PowerShellLoop`. */
@@ -599,15 +607,15 @@ export class ExecFileBackend implements FileBackend, TreeBackend {
 		throw new FileAccessError("FILE_ACCESS_FAILED", `${what}: the host's answer was cut short`);
 	}
 
-	/** Whether the host still runs a command. */
+	/** Whether the host still answers: a command it runs, or refuses to run. */
 	async answers(): Promise<boolean> {
 		const what = "The host did not answer";
 		try {
 			if (this.style === "windows") await this.windows(windowsScript(null, "Ans 'OK'"), what);
 			else await this.posix(posixScript("r OK"), what);
 			return true;
-		} catch {
-			return false;
+		} catch (error) {
+			return !this.lost() && isRefusal((error as Error).cause);
 		}
 	}
 

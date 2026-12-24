@@ -1048,6 +1048,44 @@ describe("config writes — CONFIG_CHANGED to every client", () => {
 		expect(announced).toEqual([{ type: "CONFIG_CHANGED", scope: "appearance" }]);
 	});
 
+	it("keeps where Settings opens for the next start, with the appearance (#1390)", async () => {
+		await miniServer.inject({
+			method: "PUT",
+			url: "/api/config/appearance",
+			payload: { theme: "nord" },
+		});
+		const res = await miniServer.inject({
+			method: "PUT",
+			url: "/api/config/appearance",
+			payload: { settingsPlacement: "centre" },
+		});
+		expect(res.statusCode).toBe(200);
+		expect(readFileSync(join(tempDir, "config.toml"), "utf8")).toContain(
+			'settings_placement = "centre"',
+		);
+		// The next start, read as a client reads it.
+		const afterRestart = async (): Promise<unknown> => {
+			const next = Fastify({ logger: false });
+			const resolver = new ConfigResolver(metaDal);
+			resolver.loadFromFile(tempDir);
+			registerConfigRoutes(next, metaDal, resolver);
+			const cascade = await next.inject({ method: "GET", url: "/api/config/cascade" });
+			await next.close();
+			const { appearance } = cascade.json() as {
+				appearance: { settingsPlacement: unknown; theme: unknown };
+			};
+			return [appearance.settingsPlacement, appearance.theme];
+		};
+		expect(await afterRestart()).toEqual(["centre", "nord"]);
+
+		await miniServer.inject({
+			method: "PUT",
+			url: "/api/config/appearance",
+			payload: { settingsPlacement: "right" },
+		});
+		expect(await afterRestart()).toEqual(["right", "nord"]);
+	});
+
 	describe("the appearance", () => {
 		const file = (): string => join(tempDir, "config.toml");
 		const BEFORE = `[appearance]

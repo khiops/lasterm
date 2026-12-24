@@ -1,6 +1,6 @@
 <template>
 	<div class="confirmations-category">
-		<section class="settings-section settings-section--first">
+		<section>
 			<h3 class="section-title">{{ message(language.locale, settingsCategoryMessages.confirmations) }}</h3>
 
 			<p class="confirmations-help">
@@ -11,14 +11,18 @@
 			</p>
 
 			<label v-for="entry in CONFIRMATIONS" :key="entry.key" class="confirmation-row">
-				<input
-					type="checkbox"
-					:checked="asked[entry.key]"
-					@change="onToggle(entry.key, ($event.target as HTMLInputElement).checked)"
-				/>
 				<span class="confirmation-text">
 					<span class="confirmation-label">{{ message(language.locale, confirmationSettingLabels[entry.key]) }}</span>
 					<span class="confirmation-description">{{ message(language.locale, confirmationSettingDescriptions[entry.key]) }}</span>
+				</span>
+				<span class="app-switch">
+					<input
+						type="checkbox"
+						role="switch"
+						:checked="asked[entry.key]"
+						@change="onToggle(entry.key, ($event.target as HTMLInputElement).checked)"
+					/>
+					<span class="app-switch__track" />
 				</span>
 			</label>
 		</section>
@@ -53,35 +57,52 @@ function onToggle(key: ConfirmationKey, wanted: boolean): void {
 </script>
 
 <style scoped>
+.section-title {
+	margin: 8px 0 4px;
+	color: var(--s-text);
+	font-size: 14px;
+	font-weight: 600;
+}
+
 .confirmations-help {
-	margin: 0 0 16px;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
+	margin: 0 0 10px;
 	max-width: 62ch;
+	color: var(--s-soft);
+	font-size: 12px;
 }
 
 .confirmation-row {
 	display: flex;
-	gap: 10px;
-	align-items: flex-start;
-	padding: 8px 0;
+	align-items: center;
+	justify-content: space-between;
+	gap: 20px;
+	min-height: 50px;
+	box-sizing: border-box;
+	padding: 10px 0;
 	cursor: pointer;
+}
+
+.confirmation-row + .confirmation-row {
+	border-top: 1px solid var(--s-line);
 }
 
 .confirmation-text {
 	display: flex;
+	flex: 1;
 	flex-direction: column;
 	gap: 2px;
+	min-width: 0;
 }
 
 .confirmation-label {
+	color: var(--s-text);
 	font-size: 13px;
-	color: var(--nt-fg);
+	font-weight: 500;
 }
 
 .confirmation-description {
+	max-width: 58ch;
+	color: var(--s-soft);
 	font-size: 12px;
-	color: var(--nt-text-secondary);
-	max-width: 62ch;
 }
 </style>

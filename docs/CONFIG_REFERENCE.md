@@ -219,7 +219,7 @@ Manual edits take effect when the hub restarts or after the next successful shor
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | theme | string | `"catppuccin-mocha"` | UI theme name |
-| settings_placement | `"right"` \| `"centre"` | `"right"` | Where Settings opens: as a panel against the right edge, or as a dialog in the middle of the window. In a window narrower than 744px or shorter than 480px, on the right. Settings › Appearance › Settings open |
+| settings_placement | `"right"` \| `"centre"` | `"right"` | Where Settings opens: at the right, with the rest of the window in view, or in the middle of the window. In a window narrower than 640px it fills the window; in a wider one shorter than 480px it is on the right. Settings › Appearance › Settings open |
 
 **New installations.** The first start of a release build creates this file with `theme = "lasterm-dark"`, and
 `enabled = true`, `dark_theme = "lasterm-dark"` and `light_theme = "lasterm-light"` under `[appearance.auto_switch]`:

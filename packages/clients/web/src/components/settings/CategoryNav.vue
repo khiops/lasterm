@@ -1,29 +1,45 @@
 <template>
 	<nav ref="navEl" class="category-nav" :aria-label="message(language.locale, settingsNavigationMessages.categories)">
-		<button
-			v-for="cat in visibleCategories"
-			:key="cat.id"
-			class="category-item"
-			:class="{ active: modelValue === cat.id }"
-			:data-category-id="cat.id"
-			:tabindex="cat.id === modelValue ? 0 : -1"
-			:aria-current="modelValue === cat.id ? 'page' : undefined"
-			@click="emit('update:modelValue', cat.id)"
-			@keydown="onKeydown($event, cat.id)"
+		<div
+			v-for="group in groups"
+			:key="group.id"
+			class="category-group"
+			role="group"
+			:aria-labelledby="`${headingId}-${group.id}`"
 		>
-			{{ message(language.locale, settingsCategoryMessages[cat.id]) }}
-		</button>
+			<h3 :id="`${headingId}-${group.id}`" class="category-heading">
+				{{ message(language.locale, settingsGroupMessages[group.id]) }}
+			</h3>
+			<button
+				v-for="cat in group.categories"
+				:key="cat.id"
+				type="button"
+				class="category-item surface-row"
+				:class="{ 'surface-row--selected': modelValue === cat.id }"
+				:data-category-id="cat.id"
+				:tabindex="cat.id === modelValue ? 0 : -1"
+				:aria-current="modelValue === cat.id ? 'page' : undefined"
+				@click="emit('update:modelValue', cat.id)"
+				@keydown="onKeydown($event, cat.id)"
+			>
+				{{ message(language.locale, settingsCategoryMessages[cat.id]) }}
+			</button>
+		</div>
 	</nav>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { message } from "../../i18n/messages.js";
-import { settingsCategoryMessages, settingsNavigationMessages } from "../../i18n/settings-navigation-messages.js";
+import {
+	settingsCategoryMessages,
+	settingsGroupMessages,
+	settingsNavigationMessages,
+} from "../../i18n/settings-navigation-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import type { Scope } from "../../stores/settings.js";
 import { listMove } from "../../utils/focus-zones.js";
-import { getVisibleSettingsCategories } from "./settingsCategories.js";
+import { getVisibleSettingsCategories, groupedSettingsCategories } from "./settingsCategories.js";
 
 const props = defineProps<{
 	modelValue: string;
@@ -39,10 +55,12 @@ const emit = defineEmits<{
 
 const language = useDisplayLanguageStore();
 const navEl = ref<HTMLElement | null>(null);
+const headingId = `settings-group-${useId()}`;
 
 const visibleCategories = computed(() =>
 	getVisibleSettingsCategories(props.scope, props.showDesktop === true),
 );
+const groups = computed(() => groupedSettingsCategories(visibleCategories.value));
 
 // Auto-select first visible category if the active one becomes hidden after scope change
 watch(
@@ -86,40 +104,57 @@ function onKeydown(event: KeyboardEvent, id: keyof typeof settingsCategoryMessag
 
 <style scoped>
 .category-nav {
-	width: 160px;
-	min-width: 160px;
-	border-right: 1px solid var(--nt-border);
-	padding: 12px 0;
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
+	flex: 1;
+	min-height: 0;
+	padding: 0 8px 8px;
 	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: var(--s-edge) transparent;
+}
+
+.category-heading {
+	margin: 0;
+	padding: 11px 10px 3px;
+	color: var(--s-soft);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.category-group:first-child .category-heading {
+	padding-top: 6px;
 }
 
 .category-item {
+	position: relative;
 	display: block;
 	width: 100%;
-	padding: 8px 20px;
-	font-size: 13px;
-	color: var(--nt-text-secondary);
-	background: transparent;
+	min-height: 28px;
+	padding: 4px 10px;
 	border: none;
+	border-radius: 8px;
+	font: inherit;
 	text-align: left;
+	overflow-wrap: anywhere;
 	cursor: pointer;
-	transition:
-		color 0.15s ease,
-		background 0.15s ease;
-	border-radius: 0;
 }
 
-.category-item:hover {
-	color: var(--nt-fg);
-	background: var(--nt-hover);
+.category-item.surface-row--selected {
+	font-weight: 500;
 }
 
-.category-item.active {
-	color: var(--nt-fg);
-	font-weight: 600;
-	background: var(--nt-bg-surface);
+.category-item.surface-row--selected::before {
+	content: "";
+	position: absolute;
+	top: 7px;
+	bottom: 7px;
+	left: 2px;
+	width: 3px;
+	border-radius: 2px;
+	background: var(--s-mark);
+}
+
+/* Inside: the list scrolls, and would cut a ring drawn outside. */
+.category-item:focus-visible {
+	outline-offset: -2px;
 }
 </style>

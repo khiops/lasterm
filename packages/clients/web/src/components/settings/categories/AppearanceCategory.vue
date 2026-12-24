@@ -13,13 +13,9 @@
 				<span class="scope-override-text">
 					{{ text(scope === 'host' ? copy.hostOverride : copy.channelOverride) }}
 				</span>
-				<button
-					class="scope-override-reset"
-					type="button"
-					@click="resetThemeOverride"
-				>
+				<AppButton kind="quiet" size="small" class="scope-override-reset" @click="resetThemeOverride">
 					{{ text(copy.reset) }}
-				</button>
+				</AppButton>
 			</div>
 
 			<ThemePicker
@@ -38,15 +34,13 @@
 					:is-overridden="true"
 				>
 					<div
-						class="segmented"
+						class="app-segments"
 						role="radiogroup"
 						:aria-label="text(copy.settingsPlacement)"
 					>
 						<label
 							v-for="option in PLACEMENT_OPTIONS"
 							:key="option.value"
-							class="segmented-option"
-							:class="{ 'segmented-option--on': placement === option.value }"
 						>
 							<input
 								type="radio"
@@ -151,15 +145,13 @@
 					:is-overridden="true"
 				>
 					<div
-						class="segmented"
+						class="app-segments"
 						role="radiogroup"
 						:aria-label="text(copy.badgeSize)"
 					>
 						<label
 							v-for="option in BADGE_SIZE_OPTIONS"
 							:key="option.value"
-							class="segmented-option"
-							:class="{ 'segmented-option--on': badgeSize === option.value }"
 						>
 							<input
 								type="radio"
@@ -205,6 +197,7 @@ import {
 } from "@lasterm/shared";
 import ThemePicker from "../ThemePicker.vue";
 import ThemeEditor from "../ThemeEditor.vue";
+import AppButton from "../../AppButton.vue";
 import SettingRow from "../SettingRow.vue";
 import SettingControl from "../SettingControl.vue";
 import { useAutoSwitch } from "../../../composables/useAutoSwitch.js";
@@ -510,104 +503,25 @@ function onKeyHintsToggle(value: unknown) {
 }
 
 .settings-section {
-	margin-top: 24px;
-	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
+	margin-top: 28px;
 }
 
 .section-title {
-	margin: 0 0 12px 0;
-	font-size: 13px;
+	margin: 0 0 4px;
+	color: var(--s-text);
+	font-size: 14px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
 .scope-override-banner {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	padding: 8px 12px;
-	margin-bottom: 12px;
-	background: rgba(var(--nt-accent-rgb), 0.1);
-	border: 1px solid rgba(var(--nt-accent-rgb), 0.3);
-	border-radius: 6px;
-}
-
-.scope-override-text {
-	font-size: 12px;
-	color: var(--nt-fg);
-}
-
-.scope-override-reset {
-	padding: 4px 10px;
-	background: transparent;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-size: 11px;
-	font-family: inherit;
-	font-weight: 600;
-	cursor: pointer;
-	white-space: nowrap;
-}
-
-.scope-override-reset:hover {
-	background: var(--nt-hover);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent);
-}
-
-/* One choice among a few: segments, the chosen one filled with the accent, as the exit
-   card's "Always do this" scopes are. */
-.segmented {
-	display: inline-flex;
-	flex-shrink: 0;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	overflow: hidden;
-}
-
-.segmented-option {
-	position: relative;
-	padding: 4px 12px;
-	font-size: 12px;
-	background: transparent;
-	color: var(--nt-text-strong);
-	cursor: pointer;
-}
-
-.segmented-option + .segmented-option {
-	border-left: 1px solid var(--nt-border);
-}
-
-.segmented-option:not(.segmented-option--on):hover {
-	background: var(--nt-hover);
-}
-
-.segmented-option--on {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-/* The radio itself is not drawn; the segment is. It stays in the page for the
-   keyboard and screen readers. */
-.segmented-option input {
-	position: absolute;
-	inset: 0;
-	margin: 0;
-	opacity: 0;
-	cursor: pointer;
-}
-
-.segmented-option:has(input:focus-visible) {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: -2px;
-}
-
-/* On the chosen segment, filled with the accent, the ring takes the text's colour. */
-.segmented-option--on:has(input:focus-visible) {
-	outline-color: var(--nt-accent-fg);
+	gap: 8px 12px;
+	margin: 4px 0 14px;
+	padding: 8px 8px 8px 12px;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
 }
 </style>

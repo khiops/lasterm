@@ -1,5 +1,11 @@
 import { nextTick, onBeforeUnmount, onUnmounted, type Ref, watch } from "vue";
-import { firstTabbable, isTabbable, topModalDialog, trapTab } from "../utils/focusable.js";
+import {
+	firstTabbable,
+	isFocusable,
+	isTabbable,
+	topModalDialog,
+	trapTab,
+} from "../utils/focusable.js";
 
 /** The last modal that opted into opening above the modal already shown. */
 let topLayer = 10200;
@@ -28,24 +34,54 @@ function initialFocus(dialog: HTMLElement): HTMLElement | null {
 	return initial && isTabbable(initial) ? initial : firstTabbable(dialog);
 }
 
-function restoreControl(control: HTMLElement | null): boolean {
-	if (!control?.isConnected || control.matches(":disabled")) return false;
-	control.focus();
-	return document.activeElement === control;
+/** Whether `el` can have the keyboard: the page itself never counts, nor what an open modal covers. */
+function canHaveKeyboard(el: Element | null, top: HTMLElement | null): el is HTMLElement {
+	if (!(el instanceof HTMLElement) || el === document.body) return false;
+	return isFocusable(el) && (top === null || top.contains(el));
 }
 
-function restoreModalFocus(dialog: HTMLElement, back: HTMLElement | null): void {
-	const active = document.activeElement;
-	if (dialog.contains(active) && !active?.matches(":disabled")) return;
-	if (dialog.contains(back) && restoreControl(back)) return;
-	const previous = openDialogs.get(dialog)?.lastControl ?? null;
-	if (!dialog.contains(previous) || !restoreControl(previous)) initialFocus(dialog)?.focus();
+let windowPlace: () => HTMLElement | null = () => null;
+
+/** Name the window's own place for the keyboard, once nothing nearer can take it. App.vue's to call. */
+export function setWindowPlace(place: () => HTMLElement | null): void {
+	windowPlace = place;
+}
+
+/**
+ * Give the keyboard back once what held it closes (#1398), to the first of these that takes it:
+ * `back`, what had it before; `nearer`, a place of the caller's own; the dialog still open, on its
+ * last control used or else its first; the window's own place.
+ *
+ * At once: a caller that must wait for the page waits itself.
+ */
+export function giveKeyboardBack(back: Element | null, nearer?: () => HTMLElement | null): void {
+	const top = syncModalFocus();
+	const places = [
+		() => back,
+		() => nearer?.() ?? null,
+		() => (top === null ? null : (openDialogs.get(top)?.lastControl ?? null)),
+		() => (top === null ? windowPlace() : initialFocus(top)),
+	];
+	for (const place of places) {
+		const el = place();
+		if (!canHaveKeyboard(el, top)) continue;
+		el.focus();
+		if (document.activeElement === el) return;
+	}
+}
+
+/** The same, unless something that can have the keyboard has it: nothing is taken from it. */
+export function giveLostKeyboardBack(
+	back: Element | null,
+	nearer?: () => HTMLElement | null,
+): void {
+	if (!canHaveKeyboard(document.activeElement, syncModalFocus())) giveKeyboardBack(back, nearer);
 }
 
 /**
  * A modal dialog's keyboard (#637): when it opens the keyboard goes into it, onto `initial` or its
- * first control; when it closes the keyboard goes back where it was. Esc closes it, and Tab goes
- * round inside it. `onKeydown` goes on the dialog's element.
+ * first control; when it closes the keyboard goes back where it was, or where `giveKeyboardBack`
+ * says. Esc closes it, and Tab goes round inside it. `onKeydown` goes on the dialog's element.
  *
  * The window leaves a modal dialog's keys to it (App.vue runs none of its own behind one), so the
  * dialog is where they are handled.
@@ -59,7 +95,7 @@ export function useModalFocus(options: {
 	close?: () => void;
 	/** Where the keyboard lands on open, when not the first control. */
 	initial?: () => HTMLElement | null;
-	/** Where it goes on close when what it came from is gone: a deleted item's button. */
+	/** Where it goes on close when what it came from is gone, if nearer than `giveKeyboardBack`'s. */
 	fallback?: () => HTMLElement | null;
 	/** Open above the modal already shown, so visibility and keyboard ownership agree. */
 	raiseOnOpen?: boolean;
@@ -76,17 +112,11 @@ export function useModalFocus(options: {
 	};
 
 	function restoreFocus(back: HTMLElement | null, restoreOutside: boolean): void {
-		// The opener can disappear when the dialog finishes its work.
+		// The opener can disappear when the dialog finishes its work, and a caller can already have
+		// returned the keyboard to its own.
 		void nextTick(() => {
 			const top = syncModalFocus();
-			if (top !== null) {
-				restoreModalFocus(top, back);
-				return;
-			}
-			// A caller can already have returned focus to its own opener.
-			const active = document.activeElement;
-			if (active !== null && active !== document.body) return;
-			if (restoreOutside && !restoreControl(back)) options.fallback?.()?.focus();
+			if (restoreOutside || top !== null) giveLostKeyboardBack(back, options.fallback);
 		});
 	}
 
@@ -123,7 +153,9 @@ export function useModalFocus(options: {
 		{ immediate: true },
 	);
 	onBeforeUnmount(() => {
-		ownedFocusAtUnmount = openRoot?.contains(document.activeElement) ?? false;
+		const active = document.activeElement;
+		ownedFocusAtUnmount =
+			active === null || active === document.body || openRoot?.contains(active) === true;
 	});
 	onUnmounted(() => {
 		if (openRoot === null) return;

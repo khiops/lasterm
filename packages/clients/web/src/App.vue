@@ -5,13 +5,13 @@
 		<WriteRequestDialog />
 
 		<!-- Auth-prompt dialog — SSH password / passphrase, rendered via Teleport -->
-		<AuthPromptDialog :fallback-focus="activePaneTarget" />
+		<AuthPromptDialog />
 
 		<!-- Host key warning dialog — SSH host key mismatch (TOFU), rendered via Teleport -->
-		<HostKeyWarning :fallback-focus="activePaneTarget" />
+		<HostKeyWarning />
 
 		<!-- Agent binary verify dialog — remote agent SHA256 TOFU, rendered via Teleport -->
-		<AgentBinaryVerify :fallback-focus="activePaneTarget" />
+		<AgentBinaryVerify />
 
 		<!-- Agent deploy failed dialog — AGENT_NOT_AVAILABLE error with retry, rendered via Teleport -->
 		<AgentDeployFailed />
@@ -43,7 +43,6 @@
 			v-model:remember="desktopCloseRemember"
 			:visible="desktopCloseAttempt !== null"
 			:busy="false"
-			:fallback-focus="activePaneTarget"
 			@select="onCloseModalSelect"
 			@cancel="onCloseModalCancel"
 		/>
@@ -66,7 +65,6 @@
 			:confirm-label="confirmDialog.visible ? confirmDialog.confirmLabel : copy(appMessages.startAgent)"
 			:show-remember="confirmDialog.visible && confirmDialog.showRemember"
 			:primary="!confirmDialog.visible"
-			:fallback-focus="activePaneTarget"
 			@confirm="confirmDialog.visible ? onConfirmAction($event) : agentVerifyStore.respondToMigration(true)"
 			@cancel="confirmDialog.visible ? onCancelConfirm() : agentVerifyStore.respondToMigration(false)"
 		/>
@@ -488,7 +486,7 @@ import {
 	useActiveWallpaper,
 } from './composables/useActiveWallpaper.js';
 import { useAutoSwitch } from './composables/useAutoSwitch.js';
-import { useModalFocus } from './composables/useModalFocus.js';
+import { setWindowPlace, useModalFocus } from './composables/useModalFocus.js';
 import { usePairingTheme } from './composables/usePairingTheme.js';
 import { useCommandPalette } from './composables/useCommandPalette.js';
 import { useHostRailResize } from './composables/useHostRailResize.js';
@@ -596,7 +594,7 @@ import {
 	focusZoneOrder,
 	zoneAfter,
 } from './utils/focus-zones.js';
-import { isRendered, isTabbable, tabbables, topModalDialog } from './utils/focusable.js';
+import { firstTabbable, isFocusable, isRendered, isTabbable, tabbables, topModalDialog } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
@@ -1050,7 +1048,6 @@ const { onKeydown: onPairingGeneratorKeydown } = useModalFocus({
 	close: () => {
 		showPairingGenerator.value = false;
 	},
-	fallback: () => activePaneTarget(),
 });
 let desktopCloseUnlisten: (() => void) | null = null;
 let hubExitUnlisten: (() => void) | null = null;
@@ -2253,27 +2250,15 @@ watch([showSettings, commandPalette.isOpen, shortcutsOverlay.isOpen, sshPortsHos
 	onShortcutContextChange, { flush: 'sync' });
 
 // Settings gives the keyboard back to where it was when it opened; opened from the palette,
-// that was nowhere any more, and the keyboard goes to the pane (#637). The panel stays in the page
-// for its leave transition, its control still focused: a keyboard still in it was given back
-// nowhere, and would fall to the page once the panel is gone (#940).
+// that was nowhere any more, and the keyboard goes to the window's place (#637). The panel stays in
+// the page for its leave transition, its control still focused: a keyboard still in it was given
+// back nowhere, and would fall to the page once the panel is gone (#940).
 watch(showSettings, (open) => {
 	if (open) return;
 	void nextTick(() => {
 		const active = document.activeElement;
 		if (active === null || active === document.body || active.closest('.settings-panel') !== null)
-			focusActivePane();
-	});
-});
-
-// The shortcuts overlay does the same (#639): opened from the palette, it has nowhere to give the
-// keyboard back to either. Nor has it on the pairing screen, opened while a code was checked, whose
-// field was disabled.
-watch(shortcutsOverlay.isOpen, (open) => {
-	if (open) return;
-	void nextTick(() => {
-		const active = document.activeElement;
-		if (active !== null && active !== document.body) return;
-		if (!focusActivePane()) document.querySelector<HTMLElement>('.code-input')?.focus();
+			windowPlace()?.focus();
 	});
 });
 
@@ -2403,6 +2388,19 @@ function activePaneTarget(): HTMLElement | null {
 	if (pane === null) return document.querySelector<HTMLElement>('.pane-empty button');
 	return paneFocusTarget(pane.leaf.id);
 }
+
+/**
+ * The window's own place for the keyboard, when what had it is gone (#1398): the focused pane, or
+ * the files panel when it fills the tab, the panes under it being inert; without a terminal, the
+ * pairing code, or else the window's first control.
+ */
+function windowPlace(): HTMLElement | null {
+	const place = filesFillsTab.value ? filesZoneEntry(1) : activePaneTarget();
+	if (place !== null && isFocusable(place)) return place;
+	const code = document.querySelector<HTMLElement>('.code-input');
+	return code !== null && isFocusable(code) ? code : firstTabbable(document.body);
+}
+setWindowPlace(windowPlace);
 
 /** Give the keyboard back to the focused pane; whether anything took it. */
 function focusActivePane(): boolean {

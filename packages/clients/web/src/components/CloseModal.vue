@@ -53,7 +53,6 @@ const props = defineProps<{
 	visible: boolean;
 	busy?: boolean;
 	storeUpdate?: boolean;
-	fallbackFocus?: () => HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -75,7 +74,6 @@ const { onKeydown } = useModalFocus({
 	raiseOnOpen: true,
 	initial: () => root.value?.querySelector<HTMLElement>(".close-cancel") ?? null,
 	close: onCancel,
-	fallback: () => props.fallbackFocus?.() ?? null,
 });
 
 function select(action: CloseModalAction): void {

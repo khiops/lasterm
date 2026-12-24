@@ -274,11 +274,7 @@ function clock(seconds: number): string {
 		: `${clockNumber.value.format(m)}:${rest}`;
 }
 
-/** Where the keyboard was before the player opened: it goes back there when the player closes. */
-let returnTo: Element | null = null;
-
 onMounted(async () => {
-	returnTo = document.activeElement;
 	opened.value = true;
 	let parsed: ParsedCast | { error: string } | null;
 	try {
@@ -310,7 +306,6 @@ onUnmounted(() => {
 	opened.value = false;
 	observer?.disconnect();
 	playback.value?.dispose();
-	if (returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus();
 });
 </script>
 

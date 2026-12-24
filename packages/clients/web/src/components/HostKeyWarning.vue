@@ -127,10 +127,6 @@ import AppIcon from "./AppIcon.vue";
 import DialogFrame from "./DialogFrame.vue";
 import InlineMessage from "./InlineMessage.vue";
 
-const props = defineProps<{
-	/** Where the keyboard goes on close when what had it before is gone. */
-	fallbackFocus?: () => HTMLElement | null;
-}>();
 const store = useHostVerifyStore();
 const language = useDisplayLanguageStore();
 function t(value: LocalizedMessage): string {
@@ -146,7 +142,6 @@ const { onKeydown } = useModalFocus({
 	close: () => store.reject(prompt.value?.promptId),
 	initial: () => dialogEl.value?.querySelector<HTMLElement>(".hkw-reject") ?? null,
 	inertRoot: () => dialogEl.value?.parentElement ?? null,
-	fallback: () => props.fallbackFocus?.() ?? null,
 });
 
 /** What was just copied, and from which question: the next one shows its own as not copied. */

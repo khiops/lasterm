@@ -62,6 +62,7 @@ import {
 	whileDragged,
 	withoutTransitions,
 } from "./components/calm-look.fixture.js";
+import { useHostsStore } from "./stores/hosts.js";
 import { useSessionStore } from "./stores/session.js";
 import { useThemeStore } from "./stores/theme.js";
 
@@ -1981,5 +1982,208 @@ describe("a paste waiting for an answer", () => {
 			["T2", "x"],
 			["T1", "make\rmake install"],
 		]);
+	});
+});
+
+// What had the keyboard can go while a dialog or a menu is open: the window's own place takes it.
+describe("the keyboard, once what had it is gone", () => {
+	const HOSTS = [
+		{ id: HOST_A, label: "alpha", type: "local" as const },
+		{ id: HOST_B, label: "beta", type: "ssh" as const },
+	];
+	const badge = () =>
+		document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${HOST_B}"]`);
+	const menu = () => document.querySelector<HTMLElement>("[data-app-menu]");
+	const openHostMenu = async () => {
+		badge()?.focus();
+		badge()?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+	};
+	const maximizeFiles = async () => {
+		focusPane("P1");
+		await press("E", { ctrl: true, shift: true });
+		await click("Maximize the files panel");
+		await settle();
+		expect(document.querySelector(".pane-area")?.hasAttribute("inert")).toBe(true);
+	};
+	const inFilesPanel = () => document.activeElement?.closest("#files-panel") !== null;
+
+	it("is in the active pane after a host is deleted from its own button", async () => {
+		const { hub } = await oneTerminal({ hosts: HOSTS });
+		hub.answers.set(`DELETE /api/hosts/${HOST_B}`, () => {
+			hub.hosts = hub.hosts.filter((host) => host.id !== HOST_B);
+			return json({});
+		});
+		await openHostMenu();
+		(button("Delete", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		const question = document.querySelector(".delete-host-modal") as Element;
+		(button("Delete", question) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await vi.waitFor(() => expect(badge()).toBeNull());
+		await settle();
+		expect(document.querySelector(".delete-host-modal")).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it.each(["Add Host", "Import SSH Config"])(
+		"is in the active pane after %s, opened from the palette, is closed",
+		async (row) => {
+			await oneTerminal();
+			focusPane("P1");
+			await runPaletteRow(row);
+			expect(document.activeElement?.closest('[aria-modal="true"]')).not.toBeNull();
+			await userEvent.keyboard("{Escape}");
+			await settle();
+			expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+			expect(paneWithKeyboard()).toBe("P1");
+		},
+	);
+
+	it.each(["Add Host", "Generate Pairing Code", "Keyboard Shortcuts", "Settings"])(
+		"is in the files panel that fills the tab after %s is closed",
+		async (row) => {
+			await oneTerminal();
+			await maximizeFiles();
+			await runPaletteRow(row);
+			expect(document.activeElement?.closest('[aria-modal="true"]')).not.toBeNull();
+			await userEvent.keyboard("{Escape}");
+			await vi.waitFor(() => expect(document.querySelector('[aria-modal="true"]')).toBeNull());
+			await settle();
+			expect(inFilesPanel()).toBe(true);
+		},
+	);
+
+	it("is in the active pane when the host of an open menu goes and the menu is closed", async () => {
+		const { hub } = await oneTerminal({ hosts: HOSTS });
+		await openHostMenu();
+		hub.hosts = hub.hosts.filter((host) => host.id !== HOST_B);
+		await useHostsStore().fetchHosts();
+		await settle();
+		expect(badge()).toBeNull();
+		if (menu() !== null) await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("is in the active pane after Escape in a menu whose opener has gone", async () => {
+		await oneTerminal({ hosts: HOSTS });
+		await openHostMenu();
+		badge()?.remove();
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("stays in the dialog an entry opened, and closing it gives it to the active pane", async () => {
+		await oneTerminal({ hosts: HOSTS });
+		await openHostMenu();
+		(button("Edit Host", menu() as Element) as HTMLElement).focus();
+		badge()?.remove();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("is where it was before the palette once that is closed, or in the active pane", async () => {
+		await oneTerminal({ hosts: HOSTS });
+		focusPane("P1");
+		await press("P", { ctrl: true, shift: true });
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(paneWithKeyboard()).toBe("P1");
+
+		badge()?.focus();
+		await press("P", { ctrl: true, shift: true });
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(document.activeElement).toBe(badge());
+
+		await press("P", { ctrl: true, shift: true });
+		badge()?.remove();
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("is in the form of the SSH ports after a port is refused, what was typed kept", async () => {
+		await oneTerminal({
+			hosts: HOSTS,
+			answers: {
+				[`GET /api/hosts/${HOST_B}/ssh-ports`]: () => json([]),
+				// Late enough for the browser to take the keyboard off the disabled button.
+				[`POST /api/hosts/${HOST_B}/ssh-ports`]: async () => {
+					await new Promise((done) => setTimeout(done, 100));
+					return json({ error: { code: "SSH_PORT_CLAIMED", message: "claimed" } }, 409);
+				},
+			},
+		});
+		await openHostMenu();
+		(button("SSH Ports…", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		const ports = document.querySelector(".ports-dialog") as Element;
+		(button("Add port", ports) as HTMLElement).click();
+		await settle();
+		const [, remote] = ports.querySelectorAll<HTMLInputElement>(".ports-fields input");
+		await userEvent.fill(remote as Element, "5522");
+		(button("Save port", ports) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+		await vi.waitFor(() => expect(ports.querySelector('[role="alert"]')).not.toBeNull());
+		await settle();
+		expect(document.activeElement).toBe(button("Save port", ports));
+		expect(remote?.value).toBe("5522");
+	});
+
+	it("is in the active pane after a press beside a dialog whose text was pressed first", async () => {
+		await oneTerminal();
+		focusPane("P1");
+		await runPaletteRow("Add Host");
+		const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+		// A press on text takes the keyboard off its control.
+		(document.activeElement as HTMLElement).blur();
+		await userEvent.click(dialog.parentElement as Element, { position: { x: 5, y: 5 } });
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	it("is on the window's first control when there is no terminal", async () => {
+		await mountWindow();
+		await runPaletteRow("Add Host");
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).not.toBe(document.body);
+	});
+
+	it("stays in the settings when a dialog over them closes and its button is gone", async () => {
+		await oneTerminal();
+		await press(",", { ctrl: true });
+		const panel = document.querySelector(".settings-panel") as HTMLElement;
+		const opener = document.createElement("button");
+		panel.append(opener);
+		opener.focus();
+		window.dispatchEvent(
+			new CustomEvent("nt:window-background-restart", { detail: { effect: "mica" } }),
+		);
+		await settle();
+		expect(document.querySelector(".confirm-dialog")?.contains(document.activeElement)).toBe(true);
+		opener.remove();
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(document.querySelector(".confirm-dialog")).toBeNull();
+		expect(panel.contains(document.activeElement)).toBe(true);
 	});
 });

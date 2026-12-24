@@ -34,6 +34,7 @@ import {
 	usableEntries,
 } from "../composables/openMenu.js";
 import { useMenuPlacement } from "../composables/useMenuPlacement.js";
+import { giveKeyboardBack, giveLostKeyboardBack } from "../composables/useModalFocus.js";
 
 /**
  * Every context menu of the window (#1378): `AppMenuItem`s, `AppSubmenu`s and `<hr>`s, kept inside
@@ -41,9 +42,9 @@ import { useMenuPlacement } from "../composables/useMenuPlacement.js";
  *
  * It takes the keyboard when it opens, on its first entry that can be used, and holds it itself
  * while there is none. The arrows, Home and End move, Enter and Space choose. Escape, Tab and a
- * choice close it and give the keyboard back to what had it; a press elsewhere, the keyboard going
- * elsewhere or another menu opening close it and leave the keyboard there. App.vue keeps the
- * window's shortcuts from what is pressed in it.
+ * choice close it and give the keyboard back to what had it, or where `giveKeyboardBack` says; a
+ * press elsewhere, the keyboard going elsewhere or another menu opening close it and leave the
+ * keyboard there. App.vue keeps the window's shortcuts from what is pressed in it.
  *
  * - `x`, `y`: where it opens, in the window's pixels; with `alignEnd`, `x` is its right edge. Other
  *   ones while it is open are another opening.
@@ -98,12 +99,17 @@ function end(giveBack: boolean): void {
 	const { origin } = self;
 	self.origin = null;
 	menuClosed(self);
-	if (giveBack && origin?.isConnected && !origin.matches(":disabled")) origin.focus();
+	if (giveBack) giveKeyboardBack(origin);
 }
 
 /** Closed by its owner, what it was for being gone: only a keyboard still in it is given back. */
 function endByOwner(): void {
-	if (live) end(menuEl.value?.contains(document.activeElement) === true);
+	if (!live) return;
+	const { origin } = self;
+	const had = menuEl.value?.contains(document.activeElement) === true;
+	end(had);
+	// What had the keyboard before can go in the same update as the menu.
+	if (had) void nextTick(() => giveLostKeyboardBack(origin));
 }
 
 watch(

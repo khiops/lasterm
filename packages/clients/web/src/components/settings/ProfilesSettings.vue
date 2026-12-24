@@ -4,15 +4,15 @@
 		<ProfileForm
 			v-if="formMode !== 'list'"
 			v-bind="editingProfile !== undefined ? { profile: editingProfile } : {}"
-			@saved="handleSaved"
-			@cancel="formMode = 'list'"
+			@saved="closeForm"
+			@cancel="closeForm"
 		/>
 
 		<!-- ── List view ──────────────────────────────────────────────────── -->
 		<template v-else>
 			<div class="profiles-header">
 				<h3 class="profiles-title">{{ t('title') }}</h3>
-				<AppButton kind="main" @click="openCreate">{{ t('add') }}</AppButton>
+				<AppButton kind="main" class="profile-add" @click="openCreate">{{ t('add') }}</AppButton>
 			</div>
 
 			<div v-if="profilesStore.loading" class="profiles-loading">
@@ -29,6 +29,7 @@
 					v-for="(profile, index) in profilesStore.profiles"
 					:key="profile.id"
 					class="profile-card"
+					:data-profile-id="profile.id"
 				>
 					<!-- Reorder controls -->
 					<div class="reorder-col" role="group" :aria-label="t('reorder')">
@@ -84,7 +85,7 @@
 
 					<!-- Actions -->
 					<div class="profile-actions">
-						<AppButton size="small" :label="t('editProfile')" @click="openEdit(profile)">
+						<AppButton size="small" class="profile-edit" :label="t('editProfile')" @click="openEdit(profile)">
 							{{ t('edit') }}
 						</AppButton>
 						<AppButton size="small" :label="t('deleteProfile')" @click="confirmDelete(profile)">
@@ -128,14 +129,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import type { LaunchProfile, SupportedOs } from "@lasterm/shared";
 import AppButton from "../AppButton.vue";
 import AppIcon from "../AppIcon.vue";
 import DialogFrame from "../DialogFrame.vue";
 import InlineMessage from "../InlineMessage.vue";
 import ProfileForm from "./ProfileForm.vue";
-import { useModalFocus } from "../../composables/useModalFocus.js";
+import { giveLostKeyboardBack, useModalFocus } from "../../composables/useModalFocus.js";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { message } from "../../i18n/messages.js";
 import { profilesSettingsMessages } from "../../i18n/profile-navigation-messages.js";
@@ -161,16 +162,34 @@ const editingProfile = ref<LaunchProfile | undefined>(undefined);
 function openCreate(): void {
 	editingProfile.value = undefined;
 	formMode.value = "create";
+	focusName();
 }
 
 function openEdit(profile: LaunchProfile): void {
 	editingProfile.value = profile;
 	formMode.value = "edit";
+	focusName();
 }
 
-function handleSaved(_profile: LaunchProfile): void {
+// The list and the form replace each other (#1416): the button pressed goes with its own.
+function focusName(): void {
+	void nextTick(() => settingsEl.value?.querySelector<HTMLElement>("#pf-name")?.focus());
+}
+
+/** Back to the list, the keyboard on "Edit" of the profile the form was for, or on "Add profile". */
+function closeForm(): void {
+	const id = editingProfile.value?.id;
 	formMode.value = "list";
 	editingProfile.value = undefined;
+	void nextTick(() => {
+		const row = [...(settingsEl.value?.querySelectorAll<HTMLElement>("[data-profile-id]") ?? [])].find(
+			(el) => el.dataset.profileId === id,
+		);
+		giveLostKeyboardBack(
+			row?.querySelector(".profile-edit") ?? null,
+			() => settingsEl.value?.querySelector<HTMLElement>(".profile-add") ?? null,
+		);
+	});
 }
 
 // ── Delete ───────────────────────────────────────────────────────────────────

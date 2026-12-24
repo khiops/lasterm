@@ -184,3 +184,98 @@ describe("Deleting a profile", () => {
 		expect(document.activeElement).not.toBe(document.body);
 	});
 });
+
+// The list and the form replace each other: the button that had the keyboard goes with its own.
+describe("A profile's form", () => {
+	const named = (name: string): HTMLButtonElement => {
+		const found = [...root.querySelectorAll("button")].find(
+			(el) => (el.getAttribute("aria-label") ?? el.textContent?.trim()) === name,
+		);
+		if (found === undefined) throw new Error(`no button "${name}"`);
+		return found;
+	};
+	const editButtons = () => [
+		...root.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit profile"]'),
+	];
+	const use = async (el: HTMLElement | undefined) => {
+		el?.focus();
+		expect(document.activeElement).toBe(el);
+		el?.click();
+		await settle();
+	};
+
+	it("opens on the name, to add or to edit", async () => {
+		mountProfiles();
+		await settle();
+		await use(named("+ Add Profile"));
+		expect(document.activeElement?.id).toBe("pf-name");
+		await use(named("Cancel"));
+		await use(editButtons()[1]);
+		expect(document.activeElement?.id).toBe("pf-name");
+	});
+
+	it("gives the keyboard back to Add profile when a new one is cancelled", async () => {
+		mountProfiles();
+		await settle();
+		await use(named("+ Add Profile"));
+		await use(named("Cancel"));
+		expect(document.activeElement).toBe(named("+ Add Profile"));
+	});
+
+	it("gives it back to Edit of the profile whose changes are cancelled", async () => {
+		mountProfiles();
+		await settle();
+		await use(editButtons()[1]);
+		await use(named("Cancel"));
+		expect(document.activeElement).toBe(editButtons()[1]);
+	});
+
+	it("has the keyboard on Save again once the hub has refused it", async () => {
+		mountProfiles();
+		await settle();
+		let refuse = (_: Error) => {};
+		vi.spyOn(useProfilesStore(), "updateProfile").mockImplementation(
+			() =>
+				new Promise((_, reject) => {
+					refuse = reject;
+				}),
+		);
+		await use(editButtons()[1]);
+		const save = named("Save");
+		await use(save);
+		expect(save.disabled).toBe(true);
+		// A browser takes the keyboard off a disabled button.
+		save.blur();
+		refuse(new Error("no"));
+		await settle();
+		expect(root.querySelector('[role="alert"]')).not.toBeNull();
+		expect(document.activeElement).toBe(save);
+	});
+
+	it("gives it back to Edit of the profile saved, or to Add profile for a new one", async () => {
+		mountProfiles();
+		await settle();
+		const store = useProfilesStore();
+		vi.spyOn(store, "updateProfile").mockImplementation(async (id) => {
+			// The hub's order can change with it.
+			store.profiles = [profile("p2", "Zsh", 0), profile("p1", "Bash", 1)];
+			return profile(id, "Zsh", 0);
+		});
+		await use(editButtons()[1]);
+		await use(named("Save"));
+		expect(document.activeElement).toBe(editButtons()[0]);
+
+		vi.spyOn(store, "createProfile").mockResolvedValue(profile("p3", "Fish", 2));
+		await use(named("+ Add Profile"));
+		for (const [id, value] of [
+			["pf-name", "Fish"],
+			["pf-shell", "fish"],
+		]) {
+			const field = document.getElementById(id as string) as HTMLInputElement;
+			field.value = value as string;
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+		}
+		await use(named("Save"));
+		expect(document.activeElement).toBe(named("+ Add Profile"));
+	});
+});

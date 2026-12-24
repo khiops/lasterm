@@ -1,10 +1,11 @@
 /*
  * lasterm — CSS custom property system
  *
- * 46 variables total, organized in 3 tiers:
- *   Tier 1: Terminal colors (from theme.colors)  — 22 vars
- *   Tier 2: UI chrome (from theme.ui)            — 19 vars (incl. 4 badge semantic)
- *   Tier 3: Computed / derived                    — 11 vars (incl. 6 RGB triplets)
+ * Organized in 3 tiers, and the surfaces worked out from them:
+ *   Tier 1: Terminal colors (from theme.colors)
+ *   Tier 2: UI chrome (from theme.ui, incl. 4 badge semantic)
+ *   Tier 3: Computed / derived (incl. RGB triplets)
+ *   Surfaces: ground, card and float (#1378)
  *
  * Default values match catppuccin-mocha so the app renders
  * correctly before JavaScript applies the active theme.
@@ -128,17 +129,186 @@
 	/* Scrollbar (Block 7) */
 	--nt-scrollbar-width: 6px;
 
+	/* ── Surfaces (#1378) ────────────────────────────────────────────────
+	   The ground the window is made of, the cards on it, and what floats over
+	   both: each with the text, the washes and the marks that read on it.
+	   Worked out from the theme by utils/surface-colours.ts, and set by
+	   applyTheme at runtime. A component reads them through the classes
+	   below, never by the surface's name. */
+	--nt-ground: #181825;
+	--nt-ground-text: #cdd6f4;
+	--nt-ground-text-soft: #a9b0cb;
+	--nt-ground-text-disabled: #696e82;
+	--nt-ground-hover: rgba(205, 214, 244, 0.07);
+	--nt-ground-selected: rgba(205, 214, 244, 0.12);
+	--nt-ground-pressed: rgba(205, 214, 244, 0.18);
+	--nt-ground-line: #282938;
+	--nt-ground-mark: #89b4fa;
+	--nt-ground-main: #cdd6f4;
+	--nt-ground-main-hover: #b4bbd7;
+	--nt-ground-main-pressed: #9ea5be;
+	--nt-ground-main-text: #181825;
+	--nt-ground-danger: #f38ba8;
+	--nt-ground-danger-rest: rgba(243, 139, 168, 0.12);
+	--nt-ground-danger-hover: rgba(243, 139, 168, 0.18);
+	--nt-ground-danger-pressed: rgba(243, 139, 168, 0.24);
+	--nt-card: #1e1e2e;
+	--nt-card-text: #cdd6f4;
+	--nt-card-text-soft: #aab1cc;
+	--nt-card-text-disabled: #6d7187;
+	--nt-card-hover: rgba(205, 214, 244, 0.07);
+	--nt-card-selected: rgba(205, 214, 244, 0.12);
+	--nt-card-pressed: rgba(205, 214, 244, 0.18);
+	--nt-card-line: #2e2f40;
+	--nt-card-mark: #89b4fa;
+	--nt-card-main: #cdd6f4;
+	--nt-card-main-hover: #b5bcd8;
+	--nt-card-main-pressed: #a0a6c1;
+	--nt-card-main-text: #1e1e2e;
+	--nt-card-danger: #f390ab;
+	--nt-card-danger-rest: rgba(243, 139, 168, 0.12);
+	--nt-card-danger-hover: rgba(243, 139, 168, 0.18);
+	--nt-card-danger-pressed: rgba(243, 139, 168, 0.24);
+	--nt-float: #29293a;
+	--nt-float-text: #cdd6f4;
+	--nt-float-text-soft: #b2b8d2;
+	--nt-float-text-disabled: #73778e;
+	--nt-float-hover: rgba(205, 214, 244, 0.07);
+	--nt-float-selected: rgba(205, 214, 244, 0.12);
+	--nt-float-pressed: rgba(205, 214, 244, 0.18);
+	--nt-float-line: #38394b;
+	--nt-float-mark: #89b4fa;
+	--nt-float-main: #cdd6f4;
+	--nt-float-main-hover: #b6beda;
+	--nt-float-main-pressed: #a2a9c4;
+	--nt-float-main-text: #29293a;
+	--nt-float-danger: #f5a2b9;
+	--nt-float-danger-rest: rgba(243, 139, 168, 0.12);
+	--nt-float-danger-hover: rgba(243, 139, 168, 0.18);
+	--nt-float-danger-pressed: rgba(243, 139, 168, 0.24);
+	--nt-ground-rgb: 24, 24, 37;
+	--nt-card-rgb: 30, 30, 46;
+	--nt-card-active-line: #5e78a8;
+	--nt-card-live: #a6e3a1;
+	--nt-card-waiting: #f9e2af;
+
 	/* Overlays */
 	--nt-overlay: rgba(0, 0, 0, 0.5);
 	--nt-overlay-heavy: rgba(0, 0, 0, 0.7);
 	--nt-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
 }
 
-/* A variable a component reads and an ancestor may set: HostBadge's ring, which
-   the lists it sits in set to their own ground. Declared, unset, at the root,
-   which it is anyway, so that the linter knows it (#936). */
-:root {
-	--host-badge-ring: initial;
+/* The surface an element is on (#1378): its own text, washes and marks, for
+   everything inside it, down to the next surface. The ground is the default. */
+:root,
+.surface-ground {
+	--s-ground: var(--nt-ground);
+	--s-text: var(--nt-ground-text);
+	--s-soft: var(--nt-ground-text-soft);
+	--s-disabled: var(--nt-ground-text-disabled);
+	--s-hover: var(--nt-ground-hover);
+	--s-selected: var(--nt-ground-selected);
+	--s-pressed: var(--nt-ground-pressed);
+	--s-line: var(--nt-ground-line);
+	--s-mark: var(--nt-ground-mark);
+	--s-main: var(--nt-ground-main);
+	--s-main-hover: var(--nt-ground-main-hover);
+	--s-main-pressed: var(--nt-ground-main-pressed);
+	--s-main-text: var(--nt-ground-main-text);
+	--s-danger: var(--nt-ground-danger);
+	--s-danger-rest: var(--nt-ground-danger-rest);
+	--s-danger-hover: var(--nt-ground-danger-hover);
+	--s-danger-pressed: var(--nt-ground-danger-pressed);
+}
+
+.surface-card {
+	--s-ground: var(--nt-card);
+	--s-text: var(--nt-card-text);
+	--s-soft: var(--nt-card-text-soft);
+	--s-disabled: var(--nt-card-text-disabled);
+	--s-hover: var(--nt-card-hover);
+	--s-selected: var(--nt-card-selected);
+	--s-pressed: var(--nt-card-pressed);
+	--s-line: var(--nt-card-line);
+	--s-mark: var(--nt-card-mark);
+	--s-main: var(--nt-card-main);
+	--s-main-hover: var(--nt-card-main-hover);
+	--s-main-pressed: var(--nt-card-main-pressed);
+	--s-main-text: var(--nt-card-main-text);
+	--s-danger: var(--nt-card-danger);
+	--s-danger-rest: var(--nt-card-danger-rest);
+	--s-danger-hover: var(--nt-card-danger-hover);
+	--s-danger-pressed: var(--nt-card-danger-pressed);
+}
+
+.surface-float {
+	--s-ground: var(--nt-float);
+	--s-text: var(--nt-float-text);
+	--s-soft: var(--nt-float-text-soft);
+	--s-disabled: var(--nt-float-text-disabled);
+	--s-hover: var(--nt-float-hover);
+	--s-selected: var(--nt-float-selected);
+	--s-pressed: var(--nt-float-pressed);
+	--s-line: var(--nt-float-line);
+	--s-mark: var(--nt-float-mark);
+	--s-main: var(--nt-float-main);
+	--s-main-hover: var(--nt-float-main-hover);
+	--s-main-pressed: var(--nt-float-main-pressed);
+	--s-main-text: var(--nt-float-main-text);
+	--s-danger: var(--nt-float-danger);
+	--s-danger-rest: var(--nt-float-danger-rest);
+	--s-danger-hover: var(--nt-float-danger-hover);
+	--s-danger-pressed: var(--nt-float-danger-pressed);
+}
+
+/* A card (#1378): a pane, or the docked files panel's frame. It paints no ground of
+   its own, which its parts do, each once; the window's ground, outside its rounded
+   corners, is the shadow's, clipped by the box it fills: never under the card. */
+.app-card {
+	box-sizing: border-box;
+	border: 1px solid var(--nt-card-line);
+	border-radius: 10px;
+	box-shadow: 0 0 0 14px rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
+}
+
+/* A row that selects something: a host's terminal, a tab, a result. One ground
+   per state, the strongest for any two together, so washes never add up. */
+.surface-row {
+	background: transparent;
+	color: var(--s-soft);
+}
+
+.surface-row:hover {
+	background: var(--s-hover);
+	color: var(--s-text);
+}
+
+.surface-row--selected {
+	background: var(--s-selected);
+	color: var(--s-text);
+}
+
+.surface-row:active,
+.surface-row--selected:hover {
+	background: var(--s-pressed);
+	color: var(--s-text);
+}
+
+.surface-row:focus {
+	outline: none;
+}
+
+/* Forced colours drop washes and drawn-in lines: the one selected keeps an outline. */
+@media (forced-colors: active) {
+	.surface-row--selected {
+		outline: 1px solid Highlight;
+		outline-offset: -1px;
+	}
+}
+
+.surface-row:focus-visible {
+	outline: 2px solid var(--s-mark);
+	outline-offset: -2px;
 }
 
 /* ── Base body styles ────────────────────────────────────────────────── */

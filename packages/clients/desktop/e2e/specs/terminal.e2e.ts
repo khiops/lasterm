@@ -43,7 +43,7 @@ function paneState(): Promise<{ lock: string | null; overlay: string | null }> {
 	return browser.execute((selector: string) => {
 		const pane = document.querySelector(selector);
 		return {
-			lock: pane?.querySelector(".wl-label")?.textContent?.trim() ?? null,
+			lock: pane?.querySelector(".wl-dot")?.getAttribute("aria-label") ?? null,
 			overlay: pane?.querySelector(".exit-overlay")?.textContent?.trim() ?? null,
 		};
 	}, VISIBLE_PANE);
@@ -68,7 +68,7 @@ async function waitFor(
 
 async function waitForWriter(context: string): Promise<void> {
 	await waitFor(
-		async () => (await paneState()).lock === "Writer",
+		async () => (await paneState()).lock === "You have write access",
 		READY_MS,
 		async () =>
 			`${context}: the visible pane never became the writer (${JSON.stringify(await paneState())})`,
@@ -142,7 +142,7 @@ describe("a terminal, used", () => {
 		);
 		await browser.execute((selector: string) => {
 			const restart = Array.from(
-				document.querySelector(selector)?.querySelectorAll(".exit-overlay .exit-btn") ?? [],
+				document.querySelector(selector)?.querySelectorAll(".exit-overlay button") ?? [],
 			).find((button) => button.textContent?.trim() === "Restart");
 			(restart as HTMLButtonElement | undefined)?.click();
 		}, VISIBLE_PANE);

@@ -578,11 +578,15 @@ export function useTerminal(
 		containerRef.value?.classList.add(FOLLOWS_CLASS);
 		if (term.cols !== size.cols || term.rows !== size.rows) term.resize(size.cols, size.rows);
 		// xterm's element spans its pane, and its scrollbar its right edge: as
-		// wide as a fit to this size would have made the pane, it keeps the
-		// scrollbar against the last column and leaves the rest to the ground.
+		// wide as a fit to this size would have made the pane, its padding
+		// included, it keeps the scrollbar against the last column and leaves
+		// the rest to the ground.
 		const cell = measuredCellWidth(term);
 		if (term.element && cell > 0) {
-			term.element.style.width = `${Math.ceil(size.cols * cell + fitScrollbarWidth(term))}px`;
+			const { paddingLeft, paddingRight } = getComputedStyle(term.element);
+			const inset = (Number.parseFloat(paddingLeft) || 0) + (Number.parseFloat(paddingRight) || 0);
+			const text = size.cols * cell + fitScrollbarWidth(term);
+			term.element.style.width = `${Math.ceil(text + inset)}px`;
 		}
 	}
 

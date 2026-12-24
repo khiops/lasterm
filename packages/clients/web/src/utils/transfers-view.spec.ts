@@ -254,6 +254,14 @@ describe("an upload's row", () => {
 		expect(chipFor(list, "r1", { locale: "ja", formatLocale: "ja-JP" })?.text).toBe("↑ 1 · 64%");
 	});
 
+	it("says a question shorter on the chip than in the panel, in French", () => {
+		const french = { locale: "fr", formatLocale: "fr-FR" } as const;
+		const list = [upload("4", "A", "a1", [file(0, "q", "conflict")])];
+		expect(chipFor(list, "a1", french)?.text).toBe("⚠ 1 à décider");
+		expect(groupSummary("pi", list, french).text).toContain("1 en attente de décision");
+		expect(transfersCount(list, french).text).toBe("1 en attente de décision");
+	});
+
 	it("tells the desktop shell only what this window sends, as its set_uploads_in_progress counts", () => {
 		const list = [
 			running("1", "R", "r1"),

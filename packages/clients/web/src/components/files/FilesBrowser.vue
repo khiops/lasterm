@@ -6,57 +6,53 @@
 		<!-- The path bar: Up, the folders down to this one (F2 or Ctrl+L edits it as text),
 		     Refresh, and the Following toggle. -->
 		<div class="files-pathbar">
-			<button
-				type="button"
-				class="files-tool"
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				:disabled="parent === null"
-				:aria-label="t('up')"
+				:label="t('up')"
 				:title="t('upShortcut')"
 				@click="goUp"
 			>
 				<FilesIcon name="up" />
-			</button>
+			</AppButton>
 			<input
 				v-if="editingPath"
 				ref="pathInput"
 				v-model="pathText"
-				class="files-path-input"
+				class="files-path-input app-field"
 				type="text"
 				:aria-label="t('path')"
 				spellcheck="false"
 				autocomplete="off"
-				@keydown.enter.prevent="submitPath"
-				@keydown.esc.prevent="stopEditing"
+				@keydown.enter="answer($event, submitPath)"
+				@keydown.esc="answer($event, stopEditing)"
 				@blur="stopEditing"
 			/>
 			<nav v-else class="files-crumbs" :aria-label="t('path')" @dblclick="startEditing">
 				<ol ref="crumbsList">
 					<li v-for="(crumb, i) in crumbs" :key="crumb.path">
 						<span v-if="i > 0" class="files-crumbs__sep" aria-hidden="true">›</span>
-						<button
-							type="button"
+						<AppButton
+							kind="quiet"
+							size="small"
 							class="files-crumb"
 							:aria-current="i === crumbs.length - 1 ? 'location' : undefined"
 							@click="browseTo(crumb.path)"
 						>
 							{{ crumb.label }}
-						</button>
+						</AppButton>
 					</li>
 				</ol>
 			</nav>
-			<button
-				type="button"
-				class="files-tool"
-				:aria-label="t('refresh')"
-				:title="t('refresh')"
-				@click="reload"
-			>
+			<AppButton kind="quiet" size="small" icon :label="t('refresh')" @click="reload">
 				<FilesIcon name="refresh" />
-			</button>
-			<button
-				type="button"
+			</AppButton>
+			<AppButton
+				kind="quiet"
+				size="small"
 				class="files-follow"
-				:class="{ 'files-follow--on': followShown }"
 				:aria-pressed="followShown"
 				:disabled="block !== null"
 				:aria-describedby="block !== null ? followHintId : undefined"
@@ -65,7 +61,7 @@
 			>
 				<FilesIcon name="follow" />
 				<span>{{ t(followShown ? 'following' : 'follow') }}</span>
-			</button>
+			</AppButton>
 			<span v-if="block !== null" :id="followHintId" hidden>{{ followTitle }}</span>
 		</div>
 
@@ -79,14 +75,7 @@
 				<span>{{ line.path === undefined ? line.text : `${line.text} ` }}</span>
 				<code v-if="line.path !== undefined" class="files-status__path">{{ line.path }}</code>
 				{{ line.goThere ? " " : "" }}
-				<button
-					v-if="line.goThere"
-					type="button"
-					class="files-link"
-					@click="goThere"
-				>
-					{{ t('goThere') }}
-				</button>
+				<AppButton v-if="line.goThere" size="small" @click="goThere">{{ t('goThere') }}</AppButton>
 			</p>
 		</div>
 
@@ -103,20 +92,15 @@
 			@drop="onListDrop"
 		>
 			<div v-if="tint !== null" class="files-tint" :style="tint" aria-hidden="true" />
-			<p v-if="dropText !== null" class="files-drop-note" aria-hidden="true">{{ dropText }}</p>
+			<p v-if="dropText !== null" class="files-drop-note app-float surface-float" aria-hidden="true">{{ dropText }}</p>
 			<p v-if="loading && listing === null" class="files-note">{{ t('loading') }}</p>
-			<div v-else-if="failure !== null" class="files-card files-card--error" role="alert">
-				<p class="files-card__text">{{ failureText }}</p>
-				<div class="files-card__actions">
-					<button
-						v-if="failure.code === 'HOST_NOT_CONNECTED'"
-						type="button"
-						class="files-btn files-btn--primary"
-						@click="connect"
-					>
+			<div v-else-if="failure !== null" class="files-failure" role="alert">
+				<p class="files-failure__text">{{ failureText }}</p>
+				<div class="files-failure__actions">
+					<AppButton @click="reload">{{ t('retry') }}</AppButton>
+					<AppButton v-if="failure.code === 'HOST_NOT_CONNECTED'" kind="main" @click="connect">
 						{{ t('connect') }}
-					</button>
-					<button type="button" class="files-btn" @click="reload">{{ t('retry') }}</button>
+					</AppButton>
 				</div>
 			</div>
 			<p v-else-if="listing !== null && listing.entries.length === 0" class="files-note">
@@ -166,17 +150,20 @@
 								@keydown="onResizeKey(column, $event)"
 								@dblclick="resetWidth(column)"
 							/>
-							<button
-								type="button"
+							<AppButton
+								kind="quiet"
+								size="small"
 								class="files-sort"
 								:data-sort="column"
 								@click="sortBy(column)"
 							>
 								<span class="files-sort__label">{{ message(language.locale, filesColumnMessages[column]) }}</span>
-								<span class="files-sort__arrow" aria-hidden="true">{{
-									sort.key !== column ? "" : sort.descending ? "▼" : "▲"
-								}}</span>
-							</button>
+								<FilesIcon
+									v-if="sort.key === column"
+									class="files-sort__arrow"
+									:name="sort.descending ? 'down' : 'up'"
+								/>
+							</AppButton>
 						</div>
 					</div>
 					<div
@@ -190,10 +177,9 @@
 							<div
 								v-for="row in visibleRows"
 								:key="row.entry.name"
-								class="files-row"
+								class="files-row surface-row"
 								:class="{
-									'files-row--current': row.index === current,
-									'files-row--selected': selection.selected.value.has(row.entry.name),
+									'surface-row--selected files-row--selected': selection.selected.value.has(row.entry.name),
 									'files-row--drop': dropHere === 'row' && dropFolder === row.entry.name,
 								}"
 								:data-drop-folder="isFolderEntry(row.entry) ? row.entry.name : undefined"
@@ -205,7 +191,7 @@
 								:tabindex="row.index === current ? 0 : -1"
 								:data-index="row.index"
 								data-zone-item
-								:style="{ transform: `translateY(${row.index * ROW_HEIGHT}px)` }"
+								:style="{ height: `${ROW_HEIGHT}px`, transform: `translateY(${row.index * ROW_HEIGHT}px)` }"
 								@click="onRowClick(row.index, $event)"
 								@dblclick="onRowDoubleClick(row.index, $event)"
 								@focus="current = row.index"
@@ -229,9 +215,7 @@
 					</div>
 				</div>
 			<FilesColumnsMenu
-				v-if="menuAt !== null"
-				:x="menuAt.x"
-				:y="menuAt.y"
+				:at="columnsAt"
 				:chosen="chosen"
 				@toggle="toggleColumn"
 				@reset="resetColumns"
@@ -254,55 +238,53 @@
 				<input
 					ref="nameInput"
 					v-model="newName"
-					class="files-path-input"
+					class="files-path-input app-field"
 					type="text"
 					:aria-label="t('newFolderName')"
 					:placeholder="t('folderName')"
 					spellcheck="false"
 					autocomplete="off"
-					@keydown.enter.prevent="createFolder"
-					@keydown.esc.prevent="stopNaming"
+					@keydown.enter="answer($event, createFolder)"
+					@keydown.esc="answer($event, stopNaming)"
 				/>
-				<button type="button" class="files-btn files-btn--primary" :disabled="creating" @click="createFolder">
+				<AppButton size="small" @click="stopNaming">{{ message(language.locale, dialogActions.cancel) }}</AppButton>
+				<AppButton size="small" kind="main" :disabled="creating || !canWrite" @click="createFolder">
 					{{ t('create') }}
-				</button>
-				<button type="button" class="files-btn" @click="stopNaming">{{ message(language.locale, dialogActions.cancel) }}</button>
+				</AppButton>
 			</template>
 			<template v-else>
-				<button
-					type="button"
-					class="files-btn"
-					:disabled="!writer || listing === null"
+				<AppButton
+					ref="uploadButton"
+					kind="main"
+					size="small"
+					data-files-upload
+					aria-haspopup="menu"
+					:aria-expanded="uploadAt !== null"
+					:disabled="!canWrite"
 					:aria-describedby="writer ? undefined : readerNoteId"
-					@click="startNaming"
-				>
-					<FilesIcon name="folder-plus" />
-					{{ t('newFolder') }}
-				</button>
-				<button
-					type="button"
-					class="files-btn"
-					:disabled="!writer || listing === null"
-					:aria-describedby="writer ? undefined : readerNoteId"
-					@click="pick('files')"
+					@click="toggleUploadMenu"
+					@keydown.down.prevent="openUploadMenu"
 				>
 					<FilesIcon name="upload" />
-					{{ t('uploadFiles') }}
-				</button>
-				<button
-					type="button"
-					class="files-btn"
-					:disabled="!writer || listing === null"
-					:aria-describedby="writer ? undefined : readerNoteId"
-					@click="pick('folder')"
+					{{ t('upload') }}
+					<FilesIcon name="chevron-down" />
+				</AppButton>
+				<AppMenu
+					:open="uploadAt !== null"
+					:x="uploadAt?.x ?? 0"
+					:y="uploadAt?.y ?? 0"
+					:label="t('upload')"
+					:return-to="uploadButtonEl"
+					:opener="uploadButtonEl"
+					@close="uploadAt = null"
 				>
-					<FilesIcon name="folder" />
-					{{ t('uploadFolder') }}
-				</button>
+					<AppMenuItem @choose="pick('files')">{{ t('pickFiles') }}</AppMenuItem>
+					<AppMenuItem @choose="pick('folder')">{{ t('pickFolder') }}</AppMenuItem>
+				</AppMenu>
 				<!-- Reading is anyone's: a reader downloads too (#840). -->
-				<button
-					type="button"
-					class="files-btn"
+				<AppButton
+					size="small"
+					data-files-download
 					:disabled="downloadBlocked !== null || downloading"
 					:title="downloadBlocked ?? undefined"
 					:aria-describedby="downloadBlocked !== null ? downloadNoteId : undefined"
@@ -310,19 +292,32 @@
 				>
 					<FilesIcon name="download" />
 					{{ downloadLabel }}
-				</button>
+				</AppButton>
 				<span :id="downloadNoteId" hidden>{{ downloadBlocked }}</span>
+				<AppButton
+					ref="newFolderButton"
+					kind="quiet"
+					size="small"
+					icon
+					class="files-actions__new-folder"
+					:label="t('newFolder')"
+					:disabled="!canWrite"
+					:aria-describedby="writer ? undefined : readerNoteId"
+					@click="startNaming"
+				>
+					<FilesIcon name="folder-plus" />
+				</AppButton>
 			</template>
 			<p v-if="selectionNote !== null" class="files-actions__note">
 				{{ selectionNote }} ·
-				<button type="button" class="files-link" @click="clearSelection">{{ c('clearSelection') }}</button>
+				<AppButton kind="quiet" size="small" @click="clearSelection">{{ c('clearSelection') }}</AppButton>
 			</p>
 			<p v-if="downloadBlocked !== null && selection.selected.value.size > 0" class="files-actions__note">
 				{{ downloadBlocked }}
 			</p>
 			<p v-if="!writer" :id="readerNoteId" class="files-actions__note">
 				{{ t('writerOnly') }}
-				<button type="button" class="files-link" @click="requestWrite">{{ t('requestWrite') }}</button>
+				<AppButton size="small" @click="requestWrite">{{ t('requestWrite') }}</AppButton>
 			</p>
 			<p v-if="createFailure !== null" class="files-actions__note files-actions__note--warn" role="alert">
 				{{ createFailure.message }}
@@ -393,6 +388,9 @@ import { createHostFolder, type FileListingView, listHostFiles } from "../../uti
 import { hostConnectionFailure } from "../../utils/host-connection.js";
 import { isTauriRuntime } from "../../utils/tauri-runtime.js";
 import { overlayText, refusalText } from "../../utils/upload-drop.js";
+import AppButton from "../AppButton.vue";
+import AppMenu from "../AppMenu.vue";
+import AppMenuItem from "../AppMenuItem.vue";
 import DownloadCard from "./DownloadCard.vue";
 import FilesColumnsMenu from "./FilesColumnsMenu.vue";
 import FilesIcon from "./FilesIcon.vue";
@@ -439,8 +437,8 @@ function t(key: keyof typeof filesBrowserMessages, parameters?: Readonly<Record<
 	return message(language.locale, filesBrowserMessages[key], parameters);
 }
 
-/** The height of a row, in pixels: the list draws only the rows in view. */
-const ROW_HEIGHT = 24;
+/** The height of a row, in pixels: the list draws only the rows in view, each in a box this high. */
+const ROW_HEIGHT = 28;
 /** Rows drawn above and below the view. */
 const OVERSCAN = 8;
 /** Rows assumed in view before the list has been measured. */
@@ -480,8 +478,8 @@ const names = computed(() => sorted.value.map((entry) => entry.name));
 const selection = useNameSelection(names);
 const now = ref(new Date());
 let sequence = 0;
-/** The folder to put the keyboard on once the next listing arrives: the one just left by Up. */
-let focusName: string | null = null;
+/** The entry to put the keyboard on once its parent is listed: the folder left by Up, in the folder asked for, or one just made, in the path it was made in. */
+let focusNext: { name: string; asked?: string | undefined; path?: string } | null = null;
 
 const style = computed(() => pathStyleOf(props.hostOs, listing.value?.path ?? wanted.value ?? null));
 const shownPath = computed(() => listing.value?.path ?? wanted.value ?? null);
@@ -538,8 +536,9 @@ const failureText = computed(() => {
 async function load(): Promise<void> {
 	const mine = ++sequence;
 	const channelId = props.channelId;
+	const folder = wanted.value;
 	loading.value = true;
-	const answer = await listHostFiles(props.channelId, wanted.value, props.showHidden);
+	const answer = await listHostFiles(props.channelId, folder, props.showHidden);
 	if (mine !== sequence) return;
 	loading.value = false;
 	now.value = new Date();
@@ -558,10 +557,13 @@ async function load(): Promise<void> {
 	listing.value = answer.value;
 	listedFor.value = channelId;
 	selection.listed(`${channelId} ${answer.value.path}`);
-	const asked = focusName;
+	const here =
+		focusNext !== null &&
+		(focusNext.path === undefined ? focusNext.asked === folder : focusNext.path === answer.value.path);
+	const asked = here ? (focusNext?.name ?? null) : null;
 	const want = asked ?? kept ?? null;
 	const named = want === null ? -1 : sorted.value.findIndex((entry) => entry.name === want);
-	focusName = null;
+	focusNext = null;
 	if (named !== -1) current.value = named;
 	else if (changed || current.value >= answer.value.entries.length) current.value = 0;
 	if (named !== -1 && asked !== null) void nextTick(() => focusRow(named));
@@ -597,8 +599,11 @@ function goUp(): void {
 	const to = parent.value;
 	if (from === null || to === null) return;
 	const crumb = crumbs.value.at(-1);
-	focusName = crumb === undefined ? null : crumb.label.replace(/\\$/, "");
 	browseTo(to);
+	focusNext =
+		crumb === undefined
+			? null
+			: { name: crumb.label.replace(/\\$/, ""), asked: wanted.value };
 }
 
 function openRow(index: number): void {
@@ -625,11 +630,20 @@ function toggleFollowing(): void {
 
 // A path longer than the bar shows its end: the folder listed, and the ones just above it.
 const crumbsList = ref<HTMLElement | null>(null);
+function showPathEnd(): void {
+	const list = crumbsList.value;
+	if (list !== null) list.scrollLeft = list.scrollWidth;
+}
+watch([crumbs, crumbsList], showPathEnd, { flush: "post" });
+// A bar wide enough for the whole path scrolls back to its start: made narrow again, it would
+// hide the folder listed.
 watch(
-	[crumbs, crumbsList],
-	() => {
-		const list = crumbsList.value;
-		if (list !== null) list.scrollLeft = list.scrollWidth;
+	crumbsList,
+	(list, _was, onCleanup) => {
+		if (list === null || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(showPathEnd);
+		observer.observe(list);
+		onCleanup(() => observer.disconnect());
 	},
 	{ flush: "post" },
 );
@@ -651,6 +665,13 @@ function startEditing(): void {
 
 function stopEditing(): void {
 	editingPath.value = false;
+}
+
+/** A key that answers a field, unless it is the input method's own, for a text still being composed. */
+function answer(event: KeyboardEvent, act: () => void): void {
+	if (event.isComposing) return;
+	event.preventDefault();
+	act();
 }
 
 function submitPath(): void {
@@ -739,6 +760,7 @@ watch(
 		widthObserver = new ResizeObserver(() => {
 			listWidth.value = el.clientWidth;
 			scrollbarWidth.value = el.offsetWidth - el.clientWidth;
+			onScroll();
 		});
 		widthObserver.observe(el);
 	},
@@ -924,32 +946,32 @@ function onResizeKey(column: FilesColumn, event: KeyboardEvent): void {
 
 // ─── The columns chosen, from the headers' menu ──────────────────────────────
 
-const menuAt = ref<{ x: number; y: number } | null>(null);
-/** Where the keyboard goes back to when the menu is left by it. */
-let menuOrigin: HTMLElement | null = null;
-/** The header row it was opened on, for the keyboard to go back to when the origin is gone. */
-let menuHead: HTMLElement | null = null;
+const columnsAt = ref<{ x: number; y: number; header: HTMLElement | null } | null>(null);
+/** The row of headers it was opened on: Name takes the keyboard when the header that asked is hidden. */
+let headRow: HTMLElement | null = null;
+let askedFrom: HTMLElement | null = null;
 
 function openColumnsMenu(event: MouseEvent): void {
 	event.preventDefault();
-	const wrap = (event.currentTarget as HTMLElement).closest(".files-list-wrap");
-	if (wrap === null) return;
-	const box = wrap.getBoundingClientRect();
-	menuHead = event.currentTarget as HTMLElement;
-	menuOrigin = (event.target as HTMLElement).closest<HTMLElement>("button, [role=separator]");
-	menuAt.value = {
-		x: Math.max(0, Math.min(event.clientX - box.left, box.width - 170)),
-		y: Math.max(0, Math.min(event.clientY - box.top, box.height - 140)),
-	};
+	headRow = event.currentTarget as HTMLElement;
+	askedFrom =
+		(event.target as HTMLElement).closest<HTMLElement>("button, [role=separator]") ?? nameHeader();
+	columnsAt.value = { x: event.clientX, y: event.clientY, header: askedFrom };
 }
 
-function closeColumnsMenu(refocus: boolean): void {
-	menuAt.value = null;
-	if (!refocus) return;
-	// The header it came from, unless the choice just hid it: then the Name header.
-	const hidden = menuOrigin?.closest<HTMLElement>("[role=columnheader]")?.style.display === "none";
-	const back = menuOrigin === null || hidden ? menuHead?.querySelector<HTMLElement>(".files-sort") : menuOrigin;
-	void nextTick(() => back?.focus());
+function nameHeader(): HTMLElement | null {
+	return headRow?.querySelector<HTMLElement>('[data-sort="name"]') ?? null;
+}
+
+function closeColumnsMenu(byKeyboard: boolean): void {
+	columnsAt.value = null;
+	if (byKeyboard) void nextTick(focusHeader);
+}
+
+/** The header the menu came from, unless a choice just hid it: then Name. */
+function focusHeader(): void {
+	const hidden = askedFrom?.closest<HTMLElement>("[role=columnheader]")?.style.display === "none";
+	(hidden ? nameHeader() : askedFrom)?.focus();
 }
 
 function toggleColumn(column: FilesColumn): void {
@@ -964,7 +986,7 @@ function resetColumns(): void {
 		...choiceValues(DEFAULT_FILES_COLUMNS),
 		...widthValues({ ...DEFAULT_FILES_COLUMN_WIDTHS }),
 	});
-	closeColumnsMenu(true);
+	void nextTick(focusHeader);
 }
 
 function onScroll(): void {
@@ -1076,14 +1098,21 @@ onUnmounted(() => {
 
 // ─── A new folder, the writer's ──────────────────────────────────────────────
 
+/** This window may write in the folder shown. */
+const canWrite = computed(() => props.writer && listing.value !== null);
+
 const naming = ref(false);
 const newName = ref("");
 const creating = ref(false);
+/** Which opening of the field this is: a creation answers the one that asked, not a later one. */
+let namings = 0;
 const createFailure = ref<{ message: string } | null>(null);
 const nameInput = ref<HTMLInputElement | null>(null);
+const newFolderButton = ref<{ $el: HTMLButtonElement } | null>(null);
 const readerNoteId = useId();
 
 function startNaming(): void {
+	namings++;
 	createFailure.value = null;
 	newName.value = "";
 	naming.value = true;
@@ -1093,21 +1122,31 @@ function startNaming(): void {
 function stopNaming(): void {
 	naming.value = false;
 	createFailure.value = null;
+	void nextTick(() => {
+		const button = newFolderButton.value?.$el;
+		if (button?.disabled === false) button.focus();
+	});
 }
 
 async function createFolder(): Promise<void> {
 	const name = newName.value.trim();
 	const at = listing.value?.path;
-	if (name === "" || at === undefined || creating.value) return;
+	if (name === "" || at === undefined || creating.value || !canWrite.value) return;
+	// The lock as it stands now: the property follows it one drawing later.
+	if (!writeLockStore.isWriter(props.channelId)) return;
+	const mine = namings;
 	creating.value = true;
-	const answer = await createHostFolder(props.channelId, joinPath(at, name, style.value));
+	const made = await createHostFolder(props.channelId, joinPath(at, name, style.value));
 	creating.value = false;
-	if (!answer.ok) {
-		createFailure.value = answer;
+	const left = mine !== namings || !naming.value;
+	if (!made.ok) {
+		if (!left) createFailure.value = made;
 		return;
 	}
-	naming.value = false;
-	focusName = name;
+	if (!left) {
+		naming.value = false;
+		focusNext = { name, path: at };
+	}
 	await load();
 }
 
@@ -1176,10 +1215,48 @@ const dropText = computed(() => {
 	}, language);
 });
 
-/** "Upload files…", "Upload folder…": to the folder shown. */
+const uploadButton = ref<{ $el: HTMLButtonElement } | null>(null);
+/** Where the "Upload" menu is open, in the window's pixels; null while closed. */
+const uploadAt = ref<{ x: number; y: number } | null>(null);
+/** The menu's two entries and its frame, in pixels, and what it leaves around it. */
+const UPLOAD_MENU_HEIGHT = 72;
+const MENU_GAP = 4;
+
+function uploadButtonEl(): HTMLElement | null {
+	return uploadButton.value?.$el ?? null;
+}
+
+/** Under the button, or above it where the window ends first. */
+function openUploadMenu(): void {
+	const box = uploadButtonEl()?.getBoundingClientRect();
+	if (box === undefined || !canWrite.value || uploadAt.value !== null) return;
+	const below = box.bottom + MENU_GAP;
+	const fits = below + UPLOAD_MENU_HEIGHT + MENU_GAP <= window.innerHeight;
+	uploadAt.value = { x: box.left, y: fits ? below : box.top - MENU_GAP - UPLOAD_MENU_HEIGHT };
+}
+
+function toggleUploadMenu(): void {
+	if (uploadAt.value === null) openUploadMenu();
+	else uploadAt.value = null;
+}
+
+// The lock can go, and a refresh can fail, while a menu is open.
+watch(canWrite, (can) => {
+	if (!can) uploadAt.value = null;
+});
+// The headers go with the last row.
+watch(
+	() => sorted.value.length > 0,
+	(headed) => {
+		if (!headed) columnsAt.value = null;
+	},
+);
+
+/** "Files…", "Folder…": to the folder shown, by the writer, asked again since the menu opened. */
 function pick(kind: "files" | "folder"): void {
 	const at = listing.value?.path;
-	if (at === undefined) return;
+	// The lock as it stands now: the property follows it one drawing later.
+	if (at === undefined || !writeLockStore.isWriter(props.channelId)) return;
 	void transfers.pickAndUpload(kind, { channelId: props.channelId, paneId: null, dir: at, place: "panel" });
 }
 
@@ -1298,8 +1375,11 @@ function onCardDone(): void {
 
 async function connect(): Promise<void> {
 	if (props.hostId === null) return;
+	const before = sequence;
 	const answer = await hostsStore.connectHost(props.hostId);
 	if (!answer.ok) {
+		// Asked again meanwhile: what the panel shows is newer than this refusal.
+		if (before !== sequence) return;
 		failure.value = { code: "HOST_NOT_CONNECTED", message: hostConnectionFailure(answer) };
 		return;
 	}
@@ -1324,50 +1404,13 @@ defineExpose({ reload });
 .files-pathbar {
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	padding: 6px 8px 4px;
-}
-
-.files-tool,
-.files-follow {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	flex-shrink: 0;
-	height: 24px;
-	padding: 0 6px;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-sidebar-text, var(--nt-fg));
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.files-tool:hover:not(:disabled),
-.files-follow:hover:not(:disabled) {
-	border-color: var(--nt-border);
-}
-
-.files-tool:disabled,
-.files-follow:disabled {
-	opacity: 0.45;
-	cursor: default;
-}
-
-.files-follow--on {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
+	gap: 2px;
+	padding: 4px 6px 4px 8px;
 }
 
 .files-crumbs {
 	flex: 1;
 	min-width: 0;
-	overflow: hidden;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
 	height: 24px;
 }
 
@@ -1376,7 +1419,7 @@ defineExpose({ reload });
 	align-items: center;
 	height: 100%;
 	margin: 0;
-	padding: 0 4px;
+	padding: 0;
 	list-style: none;
 	overflow-x: auto;
 	scrollbar-width: none;
@@ -1385,79 +1428,55 @@ defineExpose({ reload });
 
 .files-crumbs li {
 	display: inline-flex;
+	flex-shrink: 0;
 	align-items: center;
 }
 
 .files-crumbs__sep {
-	padding: 0 2px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
-.files-crumb {
-	padding: 0 3px;
-	border: none;
-	background: none;
-	color: var(--nt-text-secondary);
-	font: inherit;
+.files-crumbs .files-crumb {
+	padding: 0 5px;
 	font-size: 12px;
-	cursor: pointer;
 }
 
-.files-crumb[aria-current="location"] {
-	color: var(--nt-sidebar-text, var(--nt-fg));
+.files-crumbs .files-crumb[aria-current="location"] {
+	color: var(--s-text);
 	font-weight: 600;
 }
 
-.files-crumb:hover {
-	text-decoration: underline;
+/* Inside the box the folders scroll in, which would cut a ring drawn around them. */
+.files-crumbs .files-crumb:focus-visible {
+	outline-offset: -2px;
 }
 
-.files-path-input {
-	flex: 1;
-	min-width: 0;
+.files-browser .files-path-input {
+	flex: 1 1 100px;
 	height: 24px;
-	padding: 0 6px;
-	border: 1px solid var(--nt-accent);
-	border-radius: 4px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	font: inherit;
-	font-size: 12px;
+	padding: 0 8px;
+	border-radius: 6px;
 }
 
 .files-status {
-	padding: 0 10px 4px;
+	padding: 0 12px 4px;
 }
 
 .files-status__line {
 	margin: 0;
 	font-size: 11px;
 	line-height: 1.5;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	overflow-wrap: anywhere;
 }
 
 .files-status__line--warn {
-	color: var(--nt-badge-warning, var(--nt-text-secondary));
+	color: var(--s-warning);
 }
 
 .files-status__path {
 	margin-right: 4px;
 	font-family: ui-monospace, monospace;
-}
-
-.files-link {
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-weight: 600;
-	cursor: pointer;
-}
-
-.files-link:hover {
-	text-decoration: underline;
 }
 
 .files-list-wrap {
@@ -1466,7 +1485,6 @@ defineExpose({ reload });
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-	border-top: 1px solid var(--nt-border);
 }
 
 /* The host's tint, over the list and under nothing that takes a click. */
@@ -1479,15 +1497,15 @@ defineExpose({ reload });
 
 /* A drag over the list (#837): its edge says where the files go, or that they cannot. */
 .files-list-wrap--drop {
-	box-shadow: inset 0 0 0 2px var(--nt-accent);
+	box-shadow: inset 0 0 0 2px var(--s-mark);
 }
 
 .files-list-wrap--refused {
-	box-shadow: inset 0 0 0 2px var(--nt-border);
+	box-shadow: inset 0 0 0 2px var(--s-edge);
 }
 
 .files-row--drop {
-	box-shadow: inset 0 0 0 2px var(--nt-accent);
+	box-shadow: inset 0 0 0 2px var(--s-mark);
 }
 
 .files-drop-note {
@@ -1497,12 +1515,8 @@ defineExpose({ reload });
 	bottom: 8px;
 	z-index: 3;
 	margin: 0;
-	padding: 6px 8px;
-	border-radius: 4px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
+	padding: 8px 12px;
+	border-radius: 10px;
 	font-size: 12px;
 	overflow-wrap: anywhere;
 	pointer-events: none;
@@ -1530,8 +1544,6 @@ defineExpose({ reload });
 .files-head {
 	flex-shrink: 0;
 	height: 24px;
-	border-bottom: 1px solid var(--nt-border);
-	color: var(--nt-text-secondary);
 	font-size: 11px;
 	user-select: none;
 }
@@ -1542,33 +1554,21 @@ defineExpose({ reload });
 	height: 100%;
 }
 
-.files-sort {
-	display: flex;
-	align-items: center;
-	gap: 2px;
+.files-head .files-sort {
+	justify-content: flex-start;
+	gap: 3px;
 	width: 100%;
-	height: 100%;
 	padding: 0;
-	border: none;
-	background: none;
-	color: inherit;
-	font: inherit;
-	text-align: left;
-	cursor: pointer;
 }
 
-.files-sort:hover {
-	color: var(--nt-text-strong);
-}
-
-.files-sort:focus-visible {
-	outline: 2px solid var(--nt-accent);
+/* The cell lets nothing of its neighbours be covered. */
+.files-head .files-sort:focus-visible {
 	outline-offset: -2px;
 }
 
 .files-colhead[aria-sort="ascending"] .files-sort,
 .files-colhead[aria-sort="descending"] .files-sort {
-	color: var(--nt-text-strong);
+	color: var(--s-text);
 	font-weight: 600;
 }
 
@@ -1576,20 +1576,18 @@ defineExpose({ reload });
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	white-space: nowrap;
+	line-height: 1.35;
 }
 
-.files-sort__arrow {
-	flex-shrink: 0;
-	font-size: 8px;
+.files-sort .files-sort__arrow {
+	width: 11px;
+	height: 11px;
 }
 
 /* Size and Modified read from the right, as their values do. */
 .files-colhead--size .files-sort,
 .files-colhead--modified .files-sort {
 	flex-direction: row-reverse;
-	justify-content: flex-start;
-	text-align: right;
 }
 
 /* The edge a column is dragged by: on its left, over the gap, a wider target than its line. */
@@ -1610,18 +1608,15 @@ defineExpose({ reload });
 	position: absolute;
 	top: 4px;
 	bottom: 4px;
-	right: 3px;
-	width: 1px;
-	background: var(--nt-border);
+	right: 2px;
+	width: 3px;
+	border-radius: 1px;
 }
 
 .files-resize:hover::after,
 .files-resize--active::after,
 .files-resize:focus-visible::after {
-	right: 2px;
-	width: 3px;
-	border-radius: 1px;
-	background: var(--nt-accent);
+	background: var(--s-mark);
 }
 
 .files-list {
@@ -1635,36 +1630,62 @@ defineExpose({ reload });
 	position: relative;
 }
 
+/* Drawn a little in from the list's edges, its cells still in line with the headers. */
 .files-row {
 	position: absolute;
 	top: 0;
-	left: 0;
-	right: 0;
-	height: 24px;
-	color: var(--nt-sidebar-text, var(--nt-fg));
+	left: 4px;
+	right: 4px;
+	padding: 0 calc(var(--files-pad, 10px) - 4px);
+	border-radius: 8px;
 	cursor: default;
-	outline: none;
 	user-select: none;
 }
 
-.files-row:hover {
-	background: var(--nt-hover);
+.files-row--selected::before {
+	content: "";
+	position: absolute;
+	top: 6px;
+	bottom: 6px;
+	left: 0;
+	width: 3px;
+	border-radius: 2px;
+	background: var(--s-mark);
 }
 
-.files-row--selected,
-.files-row--selected.files-row--current {
-	background: color-mix(in srgb, var(--nt-accent) 26%, transparent);
-}
+/* Forced colours drop shadows and fills: the row selected, where the files go, the edge with the keyboard. */
+@media (forced-colors: active) {
+	.files-row--selected::before {
+		forced-color-adjust: none;
+		background: Highlight;
+	}
 
-.files-row--current {
-	background: var(--nt-hover);
-}
+	.files-list-wrap--drop,
+	.files-row.files-row--drop {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
 
-.files-row:focus-visible {
-	box-shadow: inset 0 0 0 2px var(--nt-accent);
+	.files-list-wrap--refused {
+		outline: 2px dashed GrayText;
+		outline-offset: -2px;
+	}
+
+	.files-resize:focus-visible {
+		outline: 2px solid Highlight;
+	}
+
+	.files-pathbar .files-follow.app-button[aria-pressed="true"] {
+		forced-color-adjust: none;
+		background: Highlight;
+		border-color: Highlight;
+		color: HighlightText;
+		outline-color: CanvasText;
+	}
 }
 
 .files-row__name {
+	color: var(--s-text);
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -1677,7 +1698,7 @@ defineExpose({ reload });
 .files-row__owner {
 	min-width: 0;
 	overflow: hidden;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-size: 11px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1696,71 +1717,39 @@ defineExpose({ reload });
 
 .files-note {
 	margin: 0;
-	padding: 12px 10px;
+	padding: 12px;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .files-note--foot {
-	padding: 4px 10px;
+	padding: 4px 12px;
 	font-size: 11px;
 }
 
-/* What asks or warns sits on the exit card's opaque ground, whatever the panel's opacity. */
-.files-card {
-	margin: 10px;
-	padding: 10px 12px;
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
+.files-failure {
+	display: grid;
+	gap: 10px;
+	justify-items: center;
+	margin: auto;
+	padding: 16px;
+	max-height: 100%;
+	overflow-y: auto;
+	text-align: center;
 }
 
-.files-card__text {
-	margin: 0 0 8px;
+.files-failure__text {
+	margin: 0;
 	font-size: 12px;
 	line-height: 1.4;
 	overflow-wrap: anywhere;
 }
 
-.files-card__actions {
+.files-failure__actions {
 	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
 	gap: 6px;
-}
-
-.files-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 3px 10px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.files-btn--primary {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.files-btn:disabled {
-	opacity: 0.5;
-	cursor: default;
-}
-
-.files-btn:focus-visible,
-.files-tool:focus-visible,
-.files-follow:focus-visible,
-.files-crumb:focus-visible,
-.files-link:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
 }
 
 .files-actions {
@@ -1768,19 +1757,21 @@ defineExpose({ reload });
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
-	padding: 6px 8px;
-	border-top: 1px solid var(--nt-border);
-	color: var(--nt-sidebar-text, var(--nt-fg));
+	padding: 8px 10px;
+}
+
+.files-actions__new-folder {
+	margin-left: auto;
 }
 
 .files-actions__note {
 	flex-basis: 100%;
 	margin: 0;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .files-actions__note--warn {
-	color: var(--nt-badge, var(--nt-text-secondary));
+	color: var(--s-danger);
 }
 </style>

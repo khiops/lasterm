@@ -1,4 +1,4 @@
-import { encodeMessage } from "@lasterm/shared";
+import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_FALLBACK_RELOAD_KEY, resetIpcFallbackForTests } from "../utils/tauri-ipc-fallback.js";
 import { createWsClient } from "./ws-client.js";
@@ -35,7 +35,11 @@ function relayFrame(payload: Uint8Array, sequence = 1n, marker = 1): ArrayBuffer
 }
 
 describe("DesktopWsClient", () => {
+	/** Closed after each test: one that failed its relay would reconnect in the next. */
+	const stalled: ReturnType<typeof createWsClient>[] = [];
+
 	afterEach(() => {
+		for (const client of stalled.splice(0)) client.close();
 		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
 		ipc.callback = undefined;
 		ipc.invoke.mockClear();
@@ -174,6 +178,7 @@ describe("DesktopWsClient", () => {
 		});
 		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const client = createWsClient();
+		stalled.push(client);
 		await client.connect("ws://127.0.0.1:4100/ws");
 		return { client, consoleError };
 	}
@@ -222,6 +227,179 @@ describe("DesktopWsClient", () => {
 			"[DesktopWsClient] Transport failure:",
 			"WebSocket relay send queue is full",
 		);
+		client.close();
+	});
+
+	/** What native was handed. */
+	const handed = () =>
+		ipc.invoke.mock.calls
+			.filter(([command]) => command === "relay_hub_ws_send")
+			.map((call) => (call as unknown as [string, ArrayBuffer])[1]);
+
+	/** An upload's list, its paths of 60 characters. */
+	const list = (files: number, dir = "/home/me"): ProtocolMessage => ({
+		type: "TRANSFER_START",
+		requestId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		channelId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		dir,
+		onConflict: "ask",
+		items: Array.from({ length: files }, (_, i) => ({
+			relPath: `${String(i).padStart(6, "0")}${"x".repeat(50)}.txt`,
+			kind: "file" as const,
+			size: 48_213,
+			mtime: 1_735_064_000_123,
+		})),
+	});
+
+	/** From here on native takes a message only when told to. */
+	const releaseOneByOne = (): (() => void) => {
+		ipc.invoke.mockClear();
+		let release = (): void => undefined;
+		ipc.invoke.mockImplementation((command: string) =>
+			command === "relay_hub_ws_send"
+				? new Promise<void>((resolve) => {
+						release = resolve;
+					})
+				: Promise.resolve(),
+		);
+		return () => release();
+	};
+
+	/** What native is handed as it takes `count` messages, one after the other. */
+	const taken = async (count: number, release: () => void): Promise<unknown[]> => {
+		for (let sent = 1; sent <= count; sent++) {
+			await vi.waitFor(() => expect(handed()).toHaveLength(sent));
+			release();
+		}
+		return handed().map((payload) => decodeMessage(new Uint8Array(payload)));
+	};
+
+	// 12,000 files make a list of 1.3 MB, more than all the small messages that may wait (#1459).
+	it("sends an upload's long list in its turn, between what is typed before and after", async () => {
+		const { client } = await clientWithStalledSends();
+		const release = releaseOneByOne();
+		const typed = (text: string): ProtocolMessage => ({
+			type: "INPUT",
+			channelId: "c1",
+			data: new TextEncoder().encode(text),
+		});
+		const messages = [typed("before"), list(12_000), typed("after")];
+
+		for (const message of messages) client.send(message);
+
+		expect(await taken(3, release)).toEqual(messages);
+		expect(client.isConnected).toBe(true);
+	});
+
+	it.each(["before", "after"])(
+		"holds 64 small messages beside a long list sent %s them",
+		async (when) => {
+			const { client } = await clientWithStalledSends();
+			const small: ProtocolMessage = { type: "ATTACH", channelId: "01ARZ3NDEKTSV4RRFFQ69G5FAV" };
+
+			if (when === "before") client.send(list(5_000));
+			for (let i = 0; i < 64; i++) client.send(small);
+			if (when === "after") client.send(list(5_000));
+			expect(client.isConnected).toBe(true);
+			client.send(small);
+
+			expect(client.isConnected).toBe(false);
+		},
+	);
+
+	it("still bounds the bytes of the small messages that wait behind a long list", async () => {
+		const { client } = await clientWithStalledSends();
+		const third = new Uint8Array(340 * 1024).fill(120);
+
+		client.send(list(5_000));
+		for (let i = 0; i < 3; i++) client.send({ type: "INPUT", channelId: "c1", data: third });
+		expect(client.isConnected).toBe(true);
+		client.send({ type: "INPUT", channelId: "c1", data: third });
+
+		expect(client.isConnected).toBe(false);
+	});
+
+	// A reconnection starts again every upload that was under way, all at once. Each of
+	// these lists is 525 KB: small on its own, and over 1 MiB with the other.
+	it("sends the lists of two uploads that start again together", async () => {
+		const { client } = await clientWithStalledSends();
+		const release = releaseOneByOne();
+		const lists = [list(5_000, "/home/me/one"), list(5_000, "/home/me/two")];
+
+		for (const message of lists) client.send(message);
+
+		expect(await taken(2, release)).toEqual(lists);
+		expect(client.isConnected).toBe(true);
+	});
+
+	// Two messages of 49.75 MiB fit on their own: only with the two lists do they pass 100 MiB.
+	it("bounds the lists and the long messages that wait to 100 MiB in all", async () => {
+		const { client } = await clientWithStalledSends();
+		const long: ProtocolMessage = {
+			type: "INPUT",
+			channelId: "c1",
+			data: new Uint8Array(49.75 * 1024 * 1024),
+		};
+
+		client.send(list(5_000));
+		client.send(list(5_000));
+		client.send(long);
+		expect(client.isConnected).toBe(true);
+		client.send(long);
+
+		expect(client.isConnected).toBe(false);
+	});
+
+	it("does not hand native a message over 100 MiB", async () => {
+		const { client, consoleError } = await clientWithStalledSends();
+		ipc.invoke.mockClear();
+
+		client.send({ type: "INPUT", channelId: "c1", data: new Uint8Array(100 * 1024 * 1024) });
+
+		expect(client.isConnected).toBe(false);
+		expect(consoleError).toHaveBeenCalledWith(
+			"[DesktopWsClient] Transport failure:",
+			"WebSocket relay message exceeds its bounded size",
+		);
+		await vi.waitFor(() =>
+			expect(ipc.invoke).toHaveBeenCalledWith("relay_hub_ws_close", { relayId: "41" }),
+		);
+		expect(handed()).toEqual([]);
+	});
+
+	it("receives the answer to thousands of files that are all there already", async () => {
+		const { client } = await clientWithStalledSends();
+		const answer: ProtocolMessage = {
+			type: "TRANSFER_ACCEPTED",
+			requestId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			transferId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			channelId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			hostId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			dir: "/home/me/photos/summer-holidays",
+			joined: false,
+			folderConflicts: [],
+			items: Array.from({ length: 6_098 }, (_, itemId) => ({
+				itemId,
+				state: "conflict" as const,
+				existing: { kind: "file" as const, size: 48_213, mtime: "2024-12-24T18:13:20.123Z" },
+			})),
+		};
+		const received: ProtocolMessage[] = [];
+		client.on("TRANSFER_ACCEPTED", (message) => received.push(message));
+		const bytes = encodeMessage(answer);
+		expect(bytes.byteLength).toBeGreaterThan(512 * 1024);
+
+		// As native sends it: 256 KiB at a time, the last one marked.
+		const chunk = 256 * 1024;
+		for (let i = 0; i * chunk < bytes.byteLength; i++) {
+			const last = (i + 1) * chunk >= bytes.byteLength;
+			ipc.callback?.(
+				relayFrame(bytes.slice(i * chunk, (i + 1) * chunk), BigInt(i + 1), last ? 1 : 0),
+			);
+		}
+
+		expect(received).toEqual([answer]);
+		expect(client.isConnected).toBe(true);
 		client.close();
 	});
 

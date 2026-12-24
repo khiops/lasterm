@@ -210,8 +210,11 @@ describe("the files panel's form", () => {
 		await settle();
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
-		expect(document.querySelector(`.files-panel--${form}`)).not.toBeNull();
-		expect(box(".pane-area").width).toBe(form === "docked" ? 480 : width);
+		// The app learns the new width with the next frame, which a busy machine paints late.
+		await vi.waitFor(() => {
+			expect(document.querySelector(`.files-panel--${form}`)).not.toBeNull();
+			expect(box(".pane-area").width).toBe(form === "docked" ? 480 : width);
+		});
 	});
 
 	// T1, which another window writes, in the middle column of three, above P4.
@@ -291,6 +294,8 @@ describe("the files panel's form", () => {
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 		const edge = document.querySelector(".files-resize-handle") as HTMLElement;
+		// Half of the 800 px: the app has learnt the new width.
+		await vi.waitFor(() => expect(edge.getAttribute("aria-valuemax")).toBe("400"));
 		const x = edge.getBoundingClientRect().left;
 		edge.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x }));
 		document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: x - 60 }));

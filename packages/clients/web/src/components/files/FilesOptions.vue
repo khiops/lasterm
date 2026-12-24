@@ -289,7 +289,9 @@ function ask(key: ScopedOptionKey, value: unknown): void {
 	if (pending.value === null) return;
 	void nextTick(() => {
 		const group = Array.isArray(question.value) ? question.value[0] : question.value;
-		[...(group?.querySelectorAll<HTMLElement>("button") ?? [])].at(-1)?.focus();
+		[...(group?.querySelectorAll<HTMLElement>("button") ?? [])].at(-1)?.focus({ preventScroll: true });
+		// Whole: the button alone in view would lie over the title.
+		group?.scrollIntoView({ block: "nearest" });
 	});
 }
 

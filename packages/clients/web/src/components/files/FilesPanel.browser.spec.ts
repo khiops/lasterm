@@ -701,6 +701,11 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		await settle();
 		const options = root.querySelector(".files-options") as HTMLElement;
 		const question = root.querySelector(".files-scope") as HTMLElement;
+		// Opened below what was in view, it is brought there whole.
+		const opened = question.getBoundingClientRect();
+		const around = options.getBoundingClientRect();
+		expect(opened.top).toBeGreaterThanOrEqual(around.top - 1);
+		expect(opened.bottom).toBeLessThanOrEqual(around.bottom + 1);
 		// Warnings enough for the question not to fit.
 		for (let i = 0; i < 6; i++) {
 			const more = document.createElement("p");

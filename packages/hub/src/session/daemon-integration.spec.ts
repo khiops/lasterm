@@ -444,6 +444,18 @@ describe("the hub's detailed logging", () => {
 	const heard = ({ window }: Bench, type: string): number =>
 		window.heard.filter((message) => message.type === type).length;
 
+	/**
+	 * The detail is written in the background, in order: once a line queued now is
+	 * in the file, all those queued before it are. The line is for a message the
+	 * agent sends of a type the hub does not know, listed as `other`.
+	 */
+	async function written({ home, agent }: Pick<Bench, "home" | "agent">): Promise<void> {
+		const marks = () => home.lines().filter(({ type }) => type === "other").length;
+		const before = marks();
+		agent.send({ type: "SPEC_MARK" } as unknown as ProtocolMessage);
+		await until("the detail written", () => marks() > before);
+	}
+
 	describe("output is counted, not listed", () => {
 		beforeEach(() => setClock(ON_AT));
 
@@ -517,13 +529,14 @@ describe("the hub's detailed logging", () => {
 			}
 			window.send({ type: "PING" } as ProtocolMessage);
 			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
-			await pause(100);
+			await written({ home, agent });
 			await advance(11_000);
 			await until("counts", () => counts(home, "SNAPSHOT_RES").length > 0);
 			expect(total(counts(home, "SNAPSHOT_RES"), "count")).toBe(3);
 			expect(counts(home, "RESIZE")).toHaveLength(1);
 			expect(total(counts(home, "RESIZE"), "count")).toBe(1_040);
-			expect(home.lines().filter((line) => line.msg === "message received")).toEqual([]);
+			const listed = home.lines().filter((line) => line.msg === "message received");
+			expect(listed.filter(({ type }) => type !== "other")).toEqual([]);
 			agent.stream.resume();
 			await until("the last resize", () =>
 				agent.got.some((m) => m.type === "RESIZE" && (m as { cols: number }).cols === 81),
@@ -539,7 +552,7 @@ describe("the hub's detailed logging", () => {
 			for (let i = 0; i < 5; i += 1) agent.output(channelId, "abc");
 			await until("five", () => heard(it, "OUTPUT") === 5);
 			await hub.turn(machine, false);
-			await pause(50);
+			await until("the count", () => counts(home, "OUTPUT").length > 0);
 			expect(counts(home, "OUTPUT")).toEqual([
 				expect.objectContaining({ hostId, count: 5, bytes: 15 }),
 			]);
@@ -628,15 +641,15 @@ describe("the hub's detailed logging", () => {
 			await hub.turn("local", true);
 			window.send(key(channelId));
 			await until("21 keys", () => keys(agent) === 21);
-			await pause(50);
+			await written({ home, agent });
 			expect(typing(home)).toEqual([only("INPUT", channelId)]);
 
 			await advance(10_100);
 			window.send(key(channelId));
 			window.send(key(channelId));
 			await until("23 keys", () => keys(agent) === 23);
+			await written({ home, agent });
 			await hub.turn("local", false);
-			await pause(50);
 			expect(typing(home)).toEqual([only("INPUT", channelId), only("INPUT", channelId)]);
 		});
 
@@ -675,7 +688,7 @@ describe("the hub's detailed logging", () => {
 				"both cancelled",
 				() => agent.got.filter(({ type }) => type === "PASTE_CANCEL").length === 2,
 			);
-			await pause(50);
+			await written({ home, agent });
 			expect(typing(home).sort((a, b) => (String(a.type) < String(b.type) ? -1 : 1))).toEqual([
 				only("PASTE", channelId),
 				only("PASTE_ACK", channelId, "received"),
@@ -700,11 +713,13 @@ describe("the hub's detailed logging", () => {
 				stderr.mockClear();
 				for (let i = 0; i < 21; i += 1) window.send(key(channelId));
 				await until("21 keys", () => keys(agent) === 21);
-				await pause(100);
+				await written({ home, agent });
 				expect(home.lines().filter(({ type }) => type === "ERROR")).toEqual([
 					{ ...only("ERROR", channelId, "received"), code },
 				]);
-				expect(stderr.mock.calls).toEqual([]);
+				// The usual log, at its most detailed here, has its line for the mark alone.
+				const said = stderr.mock.calls.map(([text]) => String(text));
+				expect(said.filter((text) => !text.includes("SPEC_MARK"))).toEqual([]);
 			},
 		);
 
@@ -738,7 +753,7 @@ describe("the hub's detailed logging", () => {
 			for (let i = 0; i < 1_020; i += 1) window.send(key(channelId));
 			window.send({ type: "PING" } as ProtocolMessage);
 			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
-			await pause(50);
+			await written({ home, agent });
 			const said = stderr.mock.calls.map(([text]) => String(text));
 			expect(said.filter((text) => text.includes("send queue"))).toHaveLength(1);
 			expect(typing(home)).toHaveLength(1);

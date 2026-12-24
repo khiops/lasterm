@@ -3541,6 +3541,12 @@ async fn a_terminal_outlives_a_detail_that_cannot_be_written() {
 
 /// Make `channel` print the 5 MB of `file`, and return once it has.
 async fn print_file(hub: &mut Hub, channel: &str, file: &std::path::Path, marker: &str) {
+    ask_to_print(hub, channel, file, marker).await;
+    file_printed(hub, channel, marker).await;
+}
+
+/// Ask `channel` to print `file`, then `<marker>`.
+async fn ask_to_print(hub: &mut Hub, channel: &str, file: &std::path::Path, marker: &str) {
     let (print, end) = if cfg!(windows) {
         ("type", format!("echo ^<{marker}^>"))
     } else {
@@ -3552,6 +3558,10 @@ async fn print_file(hub: &mut Hub, channel: &str, file: &std::path::Path, marker
         &format!("{print} \"{}\" {separator} {end}", file.display()),
     )
     .await;
+}
+
+/// Wait until what [`ask_to_print`] asked for is printed.
+async fn file_printed(hub: &mut Hub, channel: &str, marker: &str) {
     hub.prints(channel, &format!("<{marker}>")).await;
     hub.quiet(channel).await;
 }
@@ -3575,14 +3585,18 @@ async fn output_is_counted_not_listed() {
         .await;
     }
     tokio::time::sleep_until(begun + Duration::from_secs(15)).await;
-    // Not read for a while, so that the agent holds output back.
-    let reading = hub.reading.clone();
-    reading.send_replace(false);
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        reading.send_replace(true);
-    });
-    print_file(&mut hub, &channel, &file, "second").await;
+    // Not read for a while, and until the agent has held output back: a busy
+    // machine can take longer than that to start printing.
+    hub.reading.send_replace(false);
+    ask_to_print(&mut hub, &channel, &file, "second").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    fixture
+        .detail_with("output held back", |line| {
+            line.message().starts_with("output held back")
+        })
+        .await;
+    hub.reading.send_replace(true);
+    file_printed(&mut hub, &channel, "second").await;
     assert!(
         counted_output(&fixture.detail(), &channel).0 > 0,
         "no line before the terminal ends"

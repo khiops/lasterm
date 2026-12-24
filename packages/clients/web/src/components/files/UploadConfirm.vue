@@ -216,6 +216,7 @@ function applyDir(): void {
 .upload-confirm__to {
 	flex: 1;
 	min-width: 0;
+	margin-block: 4px;
 }
 
 .upload-confirm__input {

@@ -26,6 +26,7 @@ vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 import "../../styles/base.css";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { type DownloadRequest, useDownloadCardStore } from "../../stores/download-card.js";
+import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useThemeStore } from "../../stores/theme.js";
 import { useTransfersStore } from "../../stores/transfers.js";
@@ -170,6 +171,18 @@ const DOWNLOADS: Record<string, () => void | Promise<void>> = {
 		askDownload({ entries: [entry("www", "directory")] });
 	},
 	"a download that waits for an answer": () => askDownload(),
+	"a download, more names left out than shown": () =>
+		askDownload({
+			entries: [
+				entry("a.txt", "file"),
+				...Array.from({ length: 25 }, (_, i) => entry(`link-${i}`, "symlink")),
+			],
+		}),
+	"a download answered": async () => {
+		askDownload();
+		await settle();
+		useDownloadCardStore().existing = "replace";
+	},
 	"a download that starts": async () => {
 		askDownload();
 		await settle();
@@ -188,7 +201,7 @@ const FORMS = [
 const control = (el: Element) => el.closest("button, label, input");
 const least = (el: Element) =>
 	control(el)?.matches(":disabled") === true ||
-	el.closest("label")?.querySelector(":disabled") !== undefined
+	(el.closest("label")?.querySelector(":disabled") ?? null) !== null
 		? 3
 		: 4.5;
 
@@ -252,7 +265,13 @@ describe("the cards' texts read (#1378)", () => {
 			const field = shownCard().querySelector<HTMLInputElement>('input[type="text"]');
 			if (field === null) throw new Error("no field");
 			expectReads(field, "typed");
+			await inEachState(field, (state) => expectReads(field, `typed, ${state}`));
+			field.focus();
+			expectReads(field, "typed, focused");
 			await expectReadable(shownCard(), "a folder typed");
+			shownCard().querySelector<HTMLElement>('input[value="global"]')?.click();
+			await settle();
+			await expectReadable(shownCard(), "not asked again, everywhere");
 		},
 	);
 
@@ -296,6 +315,17 @@ describe("the cards' texts read (#1378)", () => {
 			expect(getComputedStyle(card()).backgroundColor, "its ground").toBe(ground);
 			expect(card().querySelector("button")).toBeNull();
 		}
+		const panel = useFilesPanelStore();
+		for (const live of [
+			{ cwd: "/srv", source: "process", otherHost: "db-01" },
+			{ cwd: "/srv", source: "process", atPrompt: false, foreground: "vim" },
+		] as unknown as NonNullable<ReturnType<typeof panel.liveCwdFor>>[]) {
+			panel.setLiveCwd(ON_NAS, live);
+			transfers.setDropHover({ ...hover, decision: { kind: "take" } as never });
+			await settle();
+			expect(textsIn(card()).length, "its warning").toBeGreaterThan(1);
+			for (const el of textsIn(card())) expectReads(el, "a warning");
+		}
 		transfers.setDropHover(null);
 		transfers.noteRefusal("p1", ON_NAS, "reader");
 		await settle();
@@ -326,7 +356,21 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 			expect(at.top, `${what}, ${name}, top`).toBeGreaterThanOrEqual(outer.top - 0.5);
 			expect(at.bottom, `${what}, ${name}, bottom`).toBeLessThanOrEqual(outer.bottom + 0.5);
 		};
+		content.scrollTop = 0;
+		// What changes where it goes is beside the path, however long, before any scroll.
+		const change = card.querySelector(".files-question__to button");
+		if (change !== null)
+			expect(
+				change.getBoundingClientRect().bottom,
+				`${what}, its folder's button`,
+			).toBeLessThanOrEqual(content.getBoundingClientRect().bottom + 0.5);
+		const overflows = content.scrollHeight > content.clientHeight;
 		content.scrollTop = content.scrollHeight;
+		if (overflows) expect(content.scrollTop, `${what}, scrolled`).toBeGreaterThan(0);
+		const last = (content.lastElementChild as Element).getBoundingClientRect();
+		expect(last.bottom, `${what}, its end`).toBeLessThanOrEqual(
+			content.getBoundingClientRect().bottom + 0.5,
+		);
 		expect(card.scrollHeight, `${what}, nothing of the card itself to scroll to`).toBe(
 			card.clientHeight,
 		);
@@ -375,6 +419,25 @@ describe("the cards keep their title and buttons in view (#1378)", () => {
 		askDownload({ entries: [entry("www", "directory")], archive: true });
 		await settle();
 		await expectKept(panel, "an archive of 12,000 files and as many folders");
+	});
+
+	it("in a panel whose transfers take all they can", async () => {
+		const root = await mountPanel(DARK, { width: 300 });
+		useFilesPanelStore().setTransfersShare(0.7);
+		const panel = root.querySelector(".files-browser") as Element;
+		ask({}, { dir: LONG_DIR });
+		await settle();
+		const card = shownCard();
+		const at = card.getBoundingClientRect();
+		const outer = panel.getBoundingClientRect();
+		expect(at.bottom, "above the transfers").toBeLessThanOrEqual(outer.bottom + 0.5);
+		card.scrollTop = card.scrollHeight;
+		await frames();
+		for (const button of card.querySelectorAll(".files-question__buttons button")) {
+			const box = button.getBoundingClientRect();
+			const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+			expect(button.contains(middle), button.textContent ?? "").toBe(true);
+		}
 	});
 
 	it.each(DISPLAY_LANGUAGES)("in a pane of 320 by 240 px, in $locale", async ({ locale }) => {

@@ -252,6 +252,7 @@ async function start(): Promise<void> {
 .download-card__to {
 	flex: 1;
 	min-width: 0;
+	margin-block: 4px;
 }
 
 .download-card__question {

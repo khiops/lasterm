@@ -1126,6 +1126,14 @@ describe("TerminalPane takes what it draws with when it changes", () => {
 			buttons()[0]?.click();
 			await settle();
 			expect(root.querySelector(".upload-drop")).toBeNull();
+			const claim = vi.spyOn(useWriteLockStore(), "claim");
+			if (reason !== "reader") return;
+			transfers.noteRefusal(null, T, reason);
+			await settle();
+			buttons()[1]?.click();
+			await settle();
+			expect(claim.mock.calls).toEqual([[T]]);
+			expect(root.querySelector(".upload-drop")).toBeNull();
 		},
 	);
 

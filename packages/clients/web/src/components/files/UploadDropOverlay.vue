@@ -133,6 +133,8 @@ function requestWrite(): void {
 
 .upload-drop__card {
 	max-width: min(460px, 100%);
+	max-height: 100%;
+	overflow-y: auto;
 	padding: 12px 16px;
 	border-color: var(--upload-drop-accent, var(--s-mark));
 	font-size: 13px;

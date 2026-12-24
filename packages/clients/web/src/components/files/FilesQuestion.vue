@@ -41,9 +41,12 @@ defineExpose({ card });
 	line-height: 1.4;
 }
 
+/* The panel's buttons under it give way first. Where the transfers leave less, what is left
+   under the path is enough to scroll in, over what the list has no room for. */
 .files-question--panel {
+	position: relative;
 	flex: 0 1 auto;
-	min-height: 160px;
+	min-height: min(160px, max(48px, 100% - 75px));
 	max-height: 72%;
 	margin: 8px;
 }
@@ -81,7 +84,7 @@ defineExpose({ card });
 
 .files-question__content {
 	flex: 0 1 auto;
-	min-height: 0;
+	min-height: 40px;
 	padding: 8px 12px 0;
 	overflow-y: auto;
 	overflow-wrap: anywhere;
@@ -100,7 +103,7 @@ defineExpose({ card });
 .files-question__content :slotted(.files-question__to) {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
+	align-items: flex-start;
 	gap: 6px 8px;
 	margin: 0 0 8px;
 }

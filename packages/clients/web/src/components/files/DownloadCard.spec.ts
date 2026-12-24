@@ -357,6 +357,17 @@ describe("says what will be missing", () => {
 	});
 
 	it.each([
+		// "D:\\" ends with its own separator: 3 characters, then "d", a separator and the name.
+		[254, false],
+		[255, true],
+	])("a name of %i characters on a drive's root: long path %s", async (length, long) => {
+		trees["/srv/app/d"] = [{ relPath: "n".repeat(length), kind: "file", size: 1 }];
+		shell.offerFolder = async () => ({ id: "D2", path: "D:\\" });
+		await open([folder("d")]);
+		expect(text().includes("Some paths are longer than 259 characters")).toBe(long);
+	});
+
+	it.each([
 		["10,000 files", 10_000, 0, false],
 		["10,001 files", 10_001, 0, true],
 		["10 GB", 1, 10_737_418_240, false],
@@ -426,6 +437,21 @@ describe("says what will be missing", () => {
 		button("Read again")?.click();
 		await settle();
 		expect(startButton().textContent?.trim()).toBe("Download 1 file");
+	});
+
+	it("says that the host is lost without waiting for the other reading", async () => {
+		const left: AbortSignal[] = [];
+		mocks.readHostTree.mockImplementation((_host, path, signal) => {
+			if (path === "/srv/app/two")
+				return Promise.resolve({ ok: false, code: "HOST_NOT_CONNECTED", message: "gone" });
+			left.push(signal);
+			return new Promise((end) =>
+				signal.addEventListener("abort", () => end({ ok: false, code: "X", message: "left" })),
+			);
+		});
+		await open([folder("one"), folder("two")]);
+		expect(left[0]?.aborted).toBe(true);
+		expect(button("Read again")).toBeDefined();
 	});
 
 	it.each(["Cancel", "Esc"])("%s starts nothing, while the folders are read too", async (how) => {

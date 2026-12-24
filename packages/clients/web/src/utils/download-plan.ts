@@ -269,8 +269,8 @@ export function countWritten(
 }
 
 /** Whether something is written under a full path that some Windows programs cannot open. */
-export function hasLongPath(items: readonly PlanItem[], destinationLength: number): boolean {
-	return items.some(
-		(item) => destinationLength + 1 + item.path.length > WINDOWS_COMMON_PATH_LENGTH,
-	);
+export function hasLongPath(items: readonly PlanItem[], destination: string): boolean {
+	// A drive's root ends with its separator.
+	const before = destination.replace(/[\\/]$/, "").length + 1;
+	return items.some((item) => before + item.path.length > WINDOWS_COMMON_PATH_LENGTH);
 }

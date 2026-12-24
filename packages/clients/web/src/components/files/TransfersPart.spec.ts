@@ -418,8 +418,11 @@ describe("downloads", () => {
 		});
 
 		it("offers the folder for an empty folder saved alone, and not when nothing was", async () => {
-			await say(onAd([{ kind: "directory", state: "saved" }], { status: "ended" }));
+			await say(
+				onAd([{ kind: "directory", state: "saved" }], { status: "ended", written: 0, total: 0 }),
+			);
 			expect(state()).toBe("1 of 1 saved");
+			expect(row().querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")).toBe("100");
 			expect(labels()).toEqual(["Show in folder"]);
 			await say(onAd(["cancelled"], { status: "ended" }));
 			expect(row().querySelector("[data-download-reveal]")).toBeNull();
@@ -452,6 +455,33 @@ describe("downloads", () => {
 				["logs", { order: "cancel", items: [1] }],
 			]);
 		});
+	});
+
+	it("offers Retry and Cancel on a folder of its own, one that holds no file", async () => {
+		await say(
+			onAd(
+				[
+					{ kind: "directory", name: "refused", state: "failed", reason: "denied" },
+					{ kind: "directory", name: "to-do", state: "waiting" },
+					{ name: "a.log", state: "under_way" },
+				],
+				{},
+			),
+		);
+		(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+		await settle();
+		const press = (name: string) => {
+			const node = [...row().querySelectorAll(".node__row")].find(
+				(one) => textOf(one.querySelector(".node__name")) === name,
+			);
+			(node?.querySelector(".node__btn") as HTMLButtonElement | null)?.click();
+		};
+		press("refused");
+		press("to-do");
+		expect(shell.orders).toEqual([
+			["logs", { order: "retry", items: [0] }],
+			["logs", { order: "cancel", items: [1] }],
+		]);
 	});
 
 	describe("their terminal, their host, or neither there any more", () => {
@@ -558,6 +588,11 @@ describe("downloads", () => {
 					) as HTMLButtonElement
 				).click();
 			press("Replace");
+			await settle();
+			// The next answer is for its own file, until the box is ticked again.
+			expect(all.checked).toBe(false);
+			all.click();
+			await settle();
 			press("Skip");
 			await settle();
 			expect(shell.orders).toEqual([
@@ -585,6 +620,17 @@ describe("downloads", () => {
 					},
 				],
 			]);
+		});
+
+		it("says how many files its list leaves out", async () => {
+			await say(
+				onAd(
+					Array.from({ length: 203 }, (_, at) => question(at + 1, true)),
+					{ status: "asking" },
+				),
+			);
+			expect(row().querySelectorAll(".transfer-conflicts__file")).toHaveLength(200);
+			expect(textOf(row().querySelector(".transfer-conflicts__more"))).toBe("3 more");
 		});
 	});
 });

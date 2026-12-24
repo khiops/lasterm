@@ -36,6 +36,9 @@
 						</button>
 					</span>
 				</li>
+				<li v-if="folder.waiting.length > ROWS_SHOWN" class="transfer-conflicts__more">
+					{{ t(uploadPreflightMessages.more, { count: number(folder.waiting.length - ROWS_SHOWN) }) }}
+				</li>
 			</ul>
 		</div>
 		<div v-if="files.length > 0" class="transfer-conflicts__block">
@@ -58,6 +61,9 @@
 							{{ t(ACTION_LABELS[action]) }}
 						</button>
 					</span>
+				</li>
+				<li v-if="files.length > ROWS_SHOWN" class="transfer-conflicts__more">
+					{{ t(uploadPreflightMessages.more, { count: number(files.length - ROWS_SHOWN) }) }}
 				</li>
 			</ul>
 		</div>
@@ -99,6 +105,7 @@ import { interruptedUploadMessages } from "../../i18n/interrupted-upload-message
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { pasteConfirmMessages } from "../../i18n/terminal-dialog-messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
+import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
@@ -165,6 +172,8 @@ function answer(scope: TransferScope, action: TransferConflictAction): void {
 			waiting.value.filter((item) => scope === "upload" || item.itemId === scope),
 			action,
 		);
+		// For those files only: a question that comes next is not answered by this tick.
+		applyToAll.value = false;
 		return;
 	}
 	void transfers.resolve(props.upload.id, scope, action, always.value ? where.value : "once");
@@ -250,6 +259,11 @@ function answer(scope: TransferScope, action: TransferConflictAction): void {
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 2px 8px;
+	padding: 2px 0;
+	font-size: 11px;
+}
+
+.transfer-conflicts__more {
 	padding: 2px 0;
 	font-size: 11px;
 }

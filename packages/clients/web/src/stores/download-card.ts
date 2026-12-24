@@ -87,7 +87,7 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		() =>
 			request.value?.windows === true &&
 			folder.value !== null &&
-			hasLongPath(plan.value?.items ?? [], folder.value.path.length),
+			hasLongPath(plan.value?.items ?? [], folder.value.path),
 	);
 
 	/** What the button still waits for, or why it has nothing to do; null when it can be pressed. */
@@ -136,22 +136,25 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 		const waiting = asked.entries.flatMap((entry, at) => (entry.kind === "directory" ? [at] : []));
 		const lost: { readonly message: string }[] = [];
 		let done = false;
+		/** This reading is no longer the one the card waits for. */
+		const left = () => reading !== mine || request.value !== asked;
 		const next = async (): Promise<void> => {
 			for (let at = waiting.shift(); at !== undefined && !done; at = waiting.shift()) {
 				const entry = asked.entries[at] as FileEntryView;
 				const path = joinPath(asked.dir, entry.name, asked.style);
 				const tree = await readHostTree(asked.hostId, path, mine.signal);
-				if (mine.signal.aborted || done) return;
+				if (left() || done) return;
 				got[at] = { entry, tree };
 				if (!tree.ok && readingFailure(tree.code) === "stopped") lost.push(tree);
-				// Nothing more to learn: no download can be offered.
-				if (lost.length > 0 || isTooMany(got)) done = true;
+				// Nothing more to learn, no download can be offered: what is still being read is left.
+				if (lost.length > 0 || isTooMany(got)) {
+					done = true;
+					mine.abort();
+				}
 			}
 		};
 		await Promise.all(Array.from({ length: FOLDERS_AT_ONCE }, next));
-		if (mine.signal.aborted) return;
-		// What is still being read has nothing left to say.
-		if (done) mine.abort();
+		if (left()) return;
 		if (lost[0] !== undefined) {
 			failure.value = lost[0];
 			phase.value = "lost";

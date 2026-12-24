@@ -68,6 +68,7 @@ import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import {
 	buildTree,
 	bytesText,
+	isFullyPlaced,
 	needsAttention,
 	percentOf,
 	type UploadCounts,
@@ -105,7 +106,10 @@ const number = (count: number) => formatCount(language.formatLocale, count);
 const open = ref(false);
 
 const warn = computed(() => needsAttention(props.totals));
-const percent = computed(() => percentOf(props.totals));
+/** Empty files and folders have no bytes to count: the bar is full once they are all there. */
+const percent = computed(() =>
+	props.totals.bytes === 0 && isFullyPlaced(props.totals) ? 100 : percentOf(props.totals),
+);
 const bytes = computed(() => bytesText(props.totals, props.rate, language));
 const tree = computed(() => (open.value ? buildTree(props.items()) : []));
 const shownRoots = computed(() => tree.value.slice(0, ROWS_SHOWN));

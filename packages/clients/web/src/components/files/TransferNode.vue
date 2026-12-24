@@ -64,6 +64,7 @@ import {
 	percentOf,
 	retriable,
 	type TreeNode,
+	type UploadCounts,
 } from "../../utils/transfers-view.js";
 import FilesIcon from "./FilesIcon.vue";
 
@@ -98,8 +99,14 @@ const warn = computed(() => {
 	const states = props.node.counts.states;
 	return (states.failed ?? 0) + (states.conflict ?? 0) > 0 || props.node.item.state === "failed";
 });
-const retryCount = computed(() => retriable(props.node.counts));
-const cancelCount = computed(() => cancellable(props.node.counts));
+/** A folder that holds no file is fetched, retried and cancelled as itself in a download. */
+const counted = computed<UploadCounts>(() =>
+	props.direction === "download" && isFolder.value && props.node.counts.files === 0
+		? { files: 1, bytes: 0, acked: 0, states: { [props.node.item.state]: 1 } }
+		: props.node.counts,
+);
+const retryCount = computed(() => retriable(counted.value));
+const cancelCount = computed(() => cancellable(counted.value));
 const percent = computed(() => percentOf({ bytes: props.node.item.size, acked: props.node.item.acked }));
 const shownChildren = computed(() => props.node.children.slice(0, ROWS_SHOWN));
 </script>

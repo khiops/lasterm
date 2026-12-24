@@ -79,6 +79,23 @@ export function giveLostKeyboardBack(
 }
 
 /**
+ * For a part drawn with `v-if` that goes away with the button pressed in it (#1441): the keyboard,
+ * if it was in it, goes to `to`, looked for in what was around it once the page is drawn again.
+ */
+export function useKeyboardAfter(
+	shown: () => boolean,
+	part: Ref<HTMLElement | null>,
+	to: (around: HTMLElement) => HTMLElement | null,
+): void {
+	// Before the page is drawn again: the button still has the keyboard.
+	watch(shown, (now) => {
+		const around = part.value?.parentElement;
+		if (now || !around || !part.value?.contains(document.activeElement)) return;
+		void nextTick(() => giveLostKeyboardBack(null, () => to(around)));
+	});
+}
+
+/**
  * A modal dialog's keyboard (#637): when it opens the keyboard goes into it, onto `initial` or its
  * first control; when it closes the keyboard goes back where it was, or where `giveKeyboardBack`
  * says. Esc closes it, and Tab goes round inside it. `onKeydown` goes on the dialog's element.

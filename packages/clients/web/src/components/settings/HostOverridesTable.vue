@@ -59,7 +59,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { nextTick, ref, onMounted } from "vue";
+import { giveLostKeyboardBack } from "../../composables/useModalFocus.js";
 import { toCamelCase } from "@lasterm/shared";
 import { hostModalMessages } from "../../i18n/host-modal-messages.js";
 import { message } from "../../i18n/messages.js";
@@ -174,6 +175,8 @@ async function readAgain(hostId: string): Promise<void> {
 async function handleOverrideChange(hostId: string, value: string): Promise<void> {
 	if (authStore.token === null) return;
 
+	// The list, disabled meanwhile, loses the keyboard.
+	const had = document.activeElement;
 	saving.value = new Set(saving.value).add(hostId);
 
 	try {
@@ -218,6 +221,7 @@ async function handleOverrideChange(hostId: string, value: string): Promise<void
 		const next = new Set(saving.value);
 		next.delete(hostId);
 		saving.value = next;
+		void nextTick(() => giveLostKeyboardBack(had));
 	}
 }
 

@@ -163,7 +163,7 @@ import AppButton from "../AppButton.vue";
 import DialogFrame from "../DialogFrame.vue";
 import FontCard from "./FontCard.vue";
 import { useFileDrop } from "../../composables/useFileDrop.js";
-import { useModalFocus } from "../../composables/useModalFocus.js";
+import { giveLostKeyboardBack, useModalFocus } from "../../composables/useModalFocus.js";
 import { fontPickerMessages as copy } from "../../i18n/font-picker-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
 import { listMove } from "../../utils/focus-zones.js";
@@ -368,6 +368,8 @@ async function onDelete(family: string): Promise<void> {
 		}
 	}
 	await configStore.loadFonts();
+	// Its card is gone with its button.
+	void nextTick(() => giveLostKeyboardBack(null));
 
 	if (props.modelValue === family) {
 		emit("update:modelValue", undefined);

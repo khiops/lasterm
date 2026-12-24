@@ -489,3 +489,68 @@ it.each(["one-half-dark", "solarized-light"])(
 		expect(outline(segment)).toBe(ring(segment));
 	},
 );
+
+// A button that goes away once pressed leaves the keyboard at the place it was about (#1441).
+describe("the keyboard, once the button pressed is gone", () => {
+	const use = async (el: HTMLElement) => {
+		el.focus();
+		expect(document.activeElement).toBe(el);
+		await userEvent.keyboard("{Enter}");
+		await nextTick();
+		await nextTick();
+	};
+
+	it("is on the row's own control after its reset", async () => {
+		await open({ scope: "host" });
+		const reset = one(".reset-button");
+		const row = reset.closest(".setting-row") as HTMLElement;
+		await use(reset);
+		expect(row.querySelector(".reset-button")).toBeNull();
+		expect(document.activeElement).toBe(row.querySelector("select"));
+	});
+
+	it("is on the theme chosen after the reset of Appearance", async () => {
+		await open({ category: "appearance", scope: "host" });
+		const [inherited, own] = Object.values(BUNDLED_THEMES);
+		useThemeStore().currentTheme = inherited!;
+		useSettingsStore().cascade!.terminal.host = { theme: own!.name };
+		await nextTick();
+		await use(one(".scope-override-reset"));
+		expect(document.querySelector(".scope-override-reset")).toBeNull();
+		expect(document.activeElement?.matches(".theme-card")).toBe(true);
+		expect((document.activeElement as HTMLElement).title).toBe(inherited!.name);
+	});
+
+	it("is on the first setting of Wallpaper after its reset", async () => {
+		await open({ category: "wallpaper", scope: "host" });
+		useSettingsStore().cascade!.terminal.host = { wallpaperBlur: 3 };
+		await nextTick();
+		await use(one(".scope-override-banner button"));
+		await vi.waitFor(() => expect(document.querySelector(".scope-override-banner")).toBeNull());
+		await nextTick();
+		expect(document.activeElement).toBe(one(".settings-content select"));
+	});
+
+	it("is on the upload of Wallpaper after a picture is deleted", async () => {
+		await open({ category: "wallpaper" });
+		await vi.waitFor(() => one(".wallpaper-delete"));
+		mocks.hubFetch.mockImplementation(async () => Response.json({ wallpapers: [] }));
+		await use(one(".wallpaper-delete"));
+		await vi.waitFor(() => expect(document.querySelector(".wallpaper-delete")).toBeNull());
+		await vi.waitFor(() => expect(document.activeElement).toBe(one(".wallpaper-upload-btn")));
+	});
+
+	it("is on the name of a theme's editor, then on the button that opened it", async () => {
+		await open({ category: "appearance" });
+		const themes = useThemeStore();
+		const mine = { ...Object.values(BUNDLED_THEMES)[0]!, name: "mine" };
+		themes.availableThemes = [...themes.availableThemes, mine];
+		await nextTick();
+		for (const opener of [".theme-picker-new", ".theme-card-edit"]) {
+			await use(one(opener));
+			expect(document.activeElement?.id, opener).toBe("te-name");
+			await use(one(".theme-editor-close"));
+			expect(document.activeElement, opener).toBe(one(opener));
+		}
+	});
+});

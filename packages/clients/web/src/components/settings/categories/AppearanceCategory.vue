@@ -1,15 +1,15 @@
 <template>
-	<div class="appearance-category">
+	<div ref="pageEl" class="appearance-category">
 		<!-- Theme Picker / Editor -->
 		<ThemeEditor
 			v-if="editorMode === 'editor'"
 			v-bind="editorProps"
-			@saved="handleEditorSaved"
-			@close="editorMode = 'picker'"
+			@saved="closeEditor"
+			@close="closeEditor"
 		/>
 		<template v-else>
 			<!-- Scope override banner (host/channel only) -->
-			<div v-if="hasScopeOverride" class="scope-override-banner">
+			<div v-if="hasScopeOverride" ref="overrideEl" class="scope-override-banner">
 				<span class="scope-override-text">
 					{{ text(scope === 'host' ? copy.hostOverride : copy.channelOverride) }}
 				</span>
@@ -187,7 +187,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch } from "vue";
+import { ref, computed, nextTick, reactive, watch } from "vue";
 import {
 	type AppearanceConfig,
 	DEFAULT_LAYOUT_CONFIG,
@@ -201,6 +201,7 @@ import AppButton from "../../AppButton.vue";
 import SettingRow from "../SettingRow.vue";
 import SettingControl from "../SettingControl.vue";
 import { useAutoSwitch } from "../../../composables/useAutoSwitch.js";
+import { giveLostKeyboardBack, useKeyboardAfter } from "../../../composables/useModalFocus.js";
 import { appearanceMessages as copy } from "../../../i18n/appearance-messages.js";
 import { type LocalizedMessage, message } from "../../../i18n/messages.js";
 import { settingsMessages } from "../../../i18n/settings-messages.js";
@@ -209,6 +210,7 @@ import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useThemeStore } from "../../../stores/theme.js";
 import { useSettingsStore } from "../../../stores/settings.js";
 import type { Scope } from "../../../stores/settings.js";
+import { firstTabbable } from "../../../utils/focusable.js";
 import { keyHintsShown } from "../../../utils/key-hints.js";
 
 const props = defineProps<{
@@ -246,19 +248,39 @@ const editorProps = computed(() => {
 function openNewTheme() {
 	editingTheme.value = undefined;
 	baseTheme.value = undefined;
-	editorMode.value = "editor";
+	openEditor();
 }
 
 function openEditTheme(theme: LastermTheme) {
 	editingTheme.value = theme;
 	baseTheme.value = undefined;
-	editorMode.value = "editor";
+	openEditor();
 }
 
-function handleEditorSaved(_theme: LastermTheme) {
+// The list and the editor replace each other: the button pressed goes with its own (#1441).
+const pageEl = ref<HTMLElement | null>(null);
+
+function openEditor(): void {
+	editorMode.value = "editor";
+	void nextTick(() => pageEl.value?.querySelector<HTMLElement>("#te-name")?.focus());
+}
+
+/** Back to the list, the keyboard on the pencil of the theme edited, or on "New". */
+function closeEditor(saved?: LastermTheme): void {
+	const name = (saved ?? editingTheme.value)?.name;
+	const edited = editingTheme.value !== undefined;
 	editorMode.value = "picker";
 	editingTheme.value = undefined;
 	baseTheme.value = undefined;
+	void nextTick(() => {
+		const card = [...(pageEl.value?.querySelectorAll<HTMLElement>(".theme-card") ?? [])].find(
+			(el) => el.title === name,
+		);
+		giveLostKeyboardBack(
+			edited ? (card?.parentElement?.querySelector(".theme-card-edit") ?? null) : null,
+			() => pageEl.value?.querySelector<HTMLElement>(".theme-picker-new") ?? null,
+		);
+	});
 }
 
 // ── Scope override detection ──────────────────────────────────────────
@@ -267,6 +289,15 @@ const hasScopeOverride = computed(() => {
 	if (props.scope === "global") return false;
 	return settingsStore.isOverridden(props.scope, "terminal", "theme");
 });
+
+// Reset, its button goes: the keyboard is on the theme now chosen, or on the list's search.
+const overrideEl = ref<HTMLElement | null>(null);
+useKeyboardAfter(
+	() => hasScopeOverride.value,
+	overrideEl,
+	(page) =>
+		page.querySelector<HTMLElement>('.theme-card[aria-pressed="true"]') ?? firstTabbable(page),
+);
 
 async function resetThemeOverride(): Promise<void> {
 	await settingsStore.resetSetting(props.scope, "terminal", "theme");

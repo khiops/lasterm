@@ -99,6 +99,32 @@ describe("Per-Host Overrides", () => {
 		expect(badge()).toBe("Default");
 	});
 
+	it("gives the keyboard back to the list, disabled while the hub answered (#1441)", async () => {
+		mocks.hubFetch.mockResolvedValueOnce(hostProfiles());
+		await mount();
+		let answer = (_: Response) => {};
+		mocks.hubFetch.mockReturnValueOnce(
+			new Promise<Response>((done) => {
+				answer = done;
+			}),
+		);
+		const control = select() as HTMLSelectElement;
+		control.focus();
+		control.value = "pin";
+		control.dispatchEvent(new Event("change"));
+		await settle();
+		expect(control.disabled).toBe(true);
+		// A browser takes the keyboard off a disabled list; happy-dom leaves it there.
+		const elsewhere = document.createElement("button");
+		document.body.append(elsewhere);
+		elsewhere.focus();
+		elsewhere.remove();
+		expect(document.activeElement).toBe(document.body);
+		answer(new Response(null, { status: 204 }));
+		await settle();
+		expect(document.activeElement).toBe(control);
+	});
+
 	it("names the override in the active language and sends the unchanged default value", async () => {
 		mocks.hubFetch.mockResolvedValueOnce(hostProfiles());
 		await mount();

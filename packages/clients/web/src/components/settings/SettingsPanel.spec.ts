@@ -642,13 +642,24 @@ describe("Settings: in the centre", () => {
 		expect(document.activeElement).toBe(opener);
 	});
 
-	it("keeps Tab inside", async () => {
+	it("comes back from the detail to the menu with Escape", async () => {
+		place("centre");
+		const { close } = mountPanel({ category: "terminal" });
+		await open();
+		el(".stub-input").focus();
+		await press("Escape");
+		expect(document.activeElement).toBe(menuItem("terminal"));
+		expect(close).not.toHaveBeenCalled();
+	});
+
+	it("goes round inside it with Tab and Shift+Tab", async () => {
 		place("centre");
 		mountPanel();
 		await open();
 		el(".settings-about-btn").focus();
 		await press("Tab");
-		expect(el(".settings-panel").contains(document.activeElement)).toBe(true);
-		expect(document.activeElement).not.toBe(el(".settings-about-btn"));
+		expect(document.activeElement).toBe(el(".settings-close"));
+		await press("Tab", { shiftKey: true });
+		expect(document.activeElement).toBe(el(".settings-about-btn"));
 	});
 });

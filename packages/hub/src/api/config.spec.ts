@@ -1057,9 +1057,25 @@ describe("config writes — CONFIG_CHANGED to every client", () => {
 		expect(readFileSync(join(tempDir, "config.toml"), "utf8")).toContain(
 			'settings_placement = "centre"',
 		);
-		const restarted = new ConfigResolver(metaDal);
-		restarted.loadFromFile(tempDir);
-		expect(restarted.appearance.settingsPlacement).toBe("centre");
+		// The next start, read as a client reads it.
+		const afterRestart = async (): Promise<unknown> => {
+			const next = Fastify({ logger: false });
+			const resolver = new ConfigResolver(metaDal);
+			resolver.loadFromFile(tempDir);
+			registerConfigRoutes(next, metaDal, resolver);
+			const cascade = await next.inject({ method: "GET", url: "/api/config/cascade" });
+			await next.close();
+			return (cascade.json() as { appearance: { settingsPlacement: unknown } }).appearance
+				.settingsPlacement;
+		};
+		expect(await afterRestart()).toBe("centre");
+
+		await miniServer.inject({
+			method: "PUT",
+			url: "/api/config/appearance",
+			payload: { settingsPlacement: "right" },
+		});
+		expect(await afterRestart()).toBe("right");
 	});
 
 	it("announces the global terminal profile", async () => {

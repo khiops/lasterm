@@ -417,8 +417,9 @@ watch(
 }
 
 /* In the middle, where the window has room for the panel and a margin round it; a narrower
-   window keeps the panel on the right. 744px is the panel's 680px and two 32px margins. */
-@media (min-width: 744px) {
+   window keeps the panel on the right. 744px is the panel's 680px and two 32px margins; under
+   480px of height the margins would leave the detail no room. */
+@media (min-width: 744px) and (min-height: 480px) {
 	.settings-overlay--centre {
 		justify-content: center;
 		align-items: center;

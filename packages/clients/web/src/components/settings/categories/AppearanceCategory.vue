@@ -621,4 +621,9 @@ function onKeyHintsToggle(value: unknown) {
 	outline: 2px solid var(--nt-accent);
 	outline-offset: -2px;
 }
+
+/* On the chosen segment, filled with the accent, the ring takes the text's colour. */
+.segmented-option--on:has(input:focus-visible) {
+	outline-color: var(--nt-accent-fg);
+}
 </style>

@@ -2,7 +2,6 @@
  * Appearance › Host rail › Badge size (#623): one rail for every host, so the
  * setting is global and offered nowhere else.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
@@ -173,9 +172,9 @@ describe("Appearance › Settings open", () => {
 		expect(placement("In the centre")?.checked).toBe(false);
 	});
 
-	it("is not offered for a host or a terminal", () => {
-		mount("host");
-		expect(placement("In the centre")).toBeNull();
+	it.each(["host", "channel"] as const)("is not offered at %s scope", (scope) => {
+		mount(scope);
+		expect(root.querySelector('input[name="settings-placement"]')).toBeNull();
 	});
 
 	it("applies the choice at once and saves it with the appearance", async () => {
@@ -190,27 +189,25 @@ describe("Appearance › Settings open", () => {
 		]);
 	});
 
-	it("previews a hovered theme in the centre too, and restores the one in force", async () => {
-		vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
-			run(0);
-			return 1;
-		});
+	it.each([
+		["fr", "Ouverture des paramètres", "À droite", "Au centre"],
+		["es", "Apertura de la configuración", "A la derecha", "En el centro"],
+		["de", "Einstellungen öffnen sich", "Rechts", "In der Mitte"],
+		["pt-BR", "Abertura das configurações", "À direita", "No centro"],
+		["zh-Hans", "设置打开位置", "右侧", "居中"],
+		["ja", "設定を開く位置", "右側", "中央"],
+	] as const)("names the choice in %s", async (locale, group, right, centre) => {
+		localStorage.clear();
 		mount("global");
-		const themes = useThemeStore();
-		themes.availableThemes = [BUNDLED_THEMES["one-half-dark"]!, BUNDLED_THEMES["solarized-light"]!];
-		themes.initialize();
-		themes.appearance = { ...themes.appearance, settingsPlacement: "centre" };
+		await useDisplayLanguageStore().choose(locale);
 		await nextTick();
-		const background = () => document.documentElement.style.getPropertyValue("--nt-bg");
-		const before = background();
-		const card = [...root.querySelectorAll<HTMLElement>(".theme-card")].find((c) =>
-			c.textContent?.includes("solarized-light"),
-		);
-		card?.dispatchEvent(new MouseEvent("mouseenter"));
-		expect(background()).toBe("#fdf6e3");
-		card?.dispatchEvent(new MouseEvent("mouseleave"));
-		expect(background()).toBe(before);
-		vi.unstubAllGlobals();
-		document.documentElement.removeAttribute("style");
+		const choice = root
+			.querySelector('input[name="settings-placement"]')
+			?.closest('[role="radiogroup"]');
+		expect(choice?.getAttribute("aria-label")).toBe(group);
+		expect(
+			[...(choice?.querySelectorAll("label") ?? [])].map((l) => l.textContent?.trim()),
+		).toEqual([right, centre]);
+		localStorage.clear();
 	});
 });

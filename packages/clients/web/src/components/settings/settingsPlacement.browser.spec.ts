@@ -2,9 +2,10 @@
  * Where Settings sits (#1390): against the right edge, or in the middle of the window with a
  * margin round it. happy-dom lays nothing out, so this runs in a browser.
  */
+import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { type App, createApp, nextTick } from "vue";
 import { useSettingsStore } from "../../stores/settings.js";
 import { useThemeStore } from "../../stores/theme.js";
@@ -23,16 +24,20 @@ afterEach(async () => {
 	await page.viewport(414, 896);
 });
 
-async function open(settingsPlacement: "right" | "centre"): Promise<void> {
+async function open(
+	settingsPlacement: "right" | "centre",
+	category = "confirmations",
+	onClose = () => {},
+): Promise<void> {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const themes = useThemeStore();
 	themes.appearance = { ...themes.appearance, settingsPlacement };
 	vi.spyOn(useSettingsStore(), "loadCascade").mockResolvedValue();
-	useSettingsStore().activeCategory = "confirmations";
+	useSettingsStore().activeCategory = category;
 	const root = document.createElement("div");
 	document.body.appendChild(root);
-	app = createApp(SettingsPanel, { visible: true });
+	app = createApp(SettingsPanel, { visible: true, onClose });
 	app.use(pinia);
 	app.mount(root);
 	await nextTick();
@@ -76,4 +81,82 @@ it("shows the panel on the right in a window too narrow for the margin", async (
 	await open("centre");
 	await expectBox([64, 0, 636, 500]);
 	expect(radius()).toBe("0px");
+});
+
+const element = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+const choice = (value: string) => element(`input[name="settings-placement"][value="${value}"]`);
+
+it("moves when the choice is made in it, keeping the page, the focus and a typed value", async () => {
+	await page.viewport(1200, 800);
+	await open("right", "appearance");
+	const search = element(".theme-picker-input") as HTMLInputElement;
+	await userEvent.fill(search, "o");
+	await userEvent.click(choice("centre").closest("label")!);
+	await expectBox([260, 80, 680, 640]);
+	expect(element(".theme-picker-input")).toBe(search);
+	expect(search.value).toBe("o");
+	expect(document.activeElement).toBe(choice("centre"));
+	expect(useSettingsStore().activeCategory).toBe("appearance");
+});
+
+it.each(["right", "centre"] as const)(
+	"previews the theme under the pointer on the window, and restores it: %s",
+	async (placement) => {
+		await page.viewport(1200, 800);
+		await open(placement, "appearance");
+		const themes = useThemeStore();
+		themes.availableThemes = [BUNDLED_THEMES["solarized-light"]!];
+		themes.initialize();
+		const background = () => document.documentElement.style.getPropertyValue("--nt-bg");
+		const before = background();
+		await expect.poll(() => document.querySelectorAll(".theme-card").length).toBe(1);
+		await userEvent.hover(element(".theme-card"));
+		await expect.poll(background).toBe("#fdf6e3");
+		await userEvent.unhover(element(".theme-card"));
+		await expect.poll(background).toBe(before);
+		document.documentElement.removeAttribute("style");
+	},
+);
+
+it.each(["right", "centre"] as const)("closes with a click beside it: %s", async (placement) => {
+	await page.viewport(1200, 800);
+	const close = vi.fn();
+	await open(placement, "confirmations", close);
+	await expectBox(placement === "right" ? [520, 0, 680, 800] : [260, 80, 680, 640]);
+	await userEvent.click(element(".settings-overlay"), { position: { x: 20, y: 400 } });
+	expect(close).toHaveBeenCalledOnce();
+});
+
+it.each(["right", "centre"] as const)(
+	"shows the whole choice in a narrow window: %s",
+	async (placement) => {
+		await page.viewport(700, 500);
+		await open(placement, "appearance");
+		const group = choice("centre").closest('[role="radiogroup"]')!;
+		group.scrollIntoView({ block: "center" });
+		const box = group.getBoundingClientRect();
+		const detail = element(".settings-content").getBoundingClientRect();
+		expect(box.left).toBeGreaterThanOrEqual(detail.left);
+		expect(box.right).toBeLessThanOrEqual(detail.right);
+		expect(box.width).toBeGreaterThan(100);
+	},
+);
+
+it("shows the panel on the right in a window too short for the margin", async () => {
+	await page.viewport(1200, 400);
+	await open("centre");
+	await expectBox([520, 0, 680, 400]);
+});
+
+it("rings the chosen segment in a colour its fill does not hide", async () => {
+	await page.viewport(1200, 800);
+	await open("centre", "appearance");
+	useThemeStore().applyTheme(BUNDLED_THEMES["one-half-dark"]!);
+	await userEvent.click(choice("centre").closest("label")!);
+	// The keyboard's focus, not the click's: away and back.
+	await userEvent.keyboard("{ArrowLeft}{ArrowRight}");
+	const segment = getComputedStyle(choice("centre").closest("label")!);
+	expect(segment.outlineStyle).toBe("solid");
+	expect(segment.outlineColor).not.toBe(segment.backgroundColor);
+	document.documentElement.removeAttribute("style");
 });

@@ -23,7 +23,7 @@ import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { ListedDownload } from "../../utils/desktop-downloads.js";
-import type { ResumeState } from "../../utils/transfers-view.js";
+import type { ResumeState, UploadView } from "../../utils/transfers-view.js";
 import type { HandleStore, KeptItem, KeptUpload } from "../../utils/upload-handles.js";
 import TransfersPart from "./TransfersPart.vue";
 
@@ -109,6 +109,12 @@ const text = (el: Element | null | undefined): string =>
 	el?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 const buttons = (el: Element): string[] =>
 	[...el.querySelectorAll<HTMLButtonElement>("button")].map((b) => text(b));
+/** Each button's words, and how it is drawn. */
+const kinds = (el: Element | null) =>
+	[...(el?.querySelectorAll("button") ?? [])].map((button) => [
+		text(button),
+		/app-button--(main|ordinary|quiet|danger)/.exec(button.className)?.[1],
+	]);
 
 beforeEach(async () => {
 	localStorage.clear();
@@ -229,7 +235,10 @@ describe("interrupted uploads", () => {
 		expect(text(line.querySelector("[data-interrupted-show]"))).toBe(
 			"3 interrupted uploads · kept until Nov 12",
 		);
-		expect(buttons(line)).toEqual(["3 interrupted uploads · kept until Nov 12", "Resume"]);
+		expect(kinds(line)).toEqual([
+			["3 interrupted uploads · kept until Nov 12", undefined],
+			["Resume", "quiet"],
+		]);
 		expect(useTransfersStore().interrupted).toHaveLength(3);
 		(line.querySelector("[data-interrupted-resume-all]") as HTMLButtonElement).click();
 		// Only this device's kept one, its access asked within the click.
@@ -255,6 +264,62 @@ describe("interrupted uploads", () => {
 		]);
 		await settle();
 		expect(text(rows()[0]?.querySelector("[data-interrupted-note]"))).toBe("Discarding…");
+	});
+
+	it("draws Resume all as the main button, Discard all alone as one that destroys", () => {
+		expect(kinds(root.querySelector("[data-interrupted-uploads]"))).toEqual([
+			["Resume all", "main"],
+			["Not now", "ordinary"],
+			["Discard all", "danger"],
+			["Resume", "quiet"],
+			["Discard", "quiet"],
+			["Discard", "quiet"],
+			["Discard", "quiet"],
+		]);
+		// Nothing takes the keyboard when the block shows.
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it("discards one upload with its own Discard", () => {
+		rows()[1]?.querySelector<HTMLButtonElement>("[data-interrupted-discard]")?.click();
+		expect(sent.filter((msg) => msg.type === "TRANSFER_DISCARD")).toEqual([
+			{ type: "TRANSFER_DISCARD", transferIds: [THEIRS] },
+		]);
+	});
+
+	it("asks about changed files with Cancel, Resend all, Skip all", async () => {
+		const transfers = useTransfersStore();
+		const changed = (itemId: number) => ({
+			itemId,
+			relPath: `${itemId}.jpg`,
+			was: { size: 10, lastModified: 0 },
+			now: { size: 11, lastModified: 0 },
+			answer: null,
+		});
+		const upload = transfers.uploads.find(({ id }) => id === OURS);
+		if (upload === undefined) throw new Error("no upload");
+		const resume: ResumeState = {
+			phase: "changed",
+			files: [changed(1), changed(2)],
+			gone: 0,
+			unreadable: 0,
+		};
+		Object.assign(upload, { resume });
+		await settle();
+		const answer = vi.spyOn(transfers, "answerChanged").mockReturnValue(undefined);
+		const cancel = vi.spyOn(transfers, "cancelResume").mockReturnValue(undefined);
+		const foot = root.querySelector(".interrupted__changed-all") as HTMLElement;
+		expect(kinds(foot)).toEqual([
+			["Cancel", "ordinary"],
+			["Send all again from the start", "ordinary"],
+			["Skip all", "ordinary"],
+		]);
+		for (const button of foot.querySelectorAll("button")) button.click();
+		expect(cancel.mock.calls).toEqual([[OURS]]);
+		expect(answer.mock.calls).toEqual([
+			[OURS, "all", "restart"],
+			[OURS, "all", "skip"],
+		]);
 	});
 
 	it("leaves another device's upload to it once its terminal ended", async () => {
@@ -361,6 +426,8 @@ describe("interrupted downloads", () => {
 		const block = root.querySelector("[data-interrupted-uploads]");
 		expect(text(block?.querySelector(".interrupted__title"))).toBe("Interrupted transfers");
 		expect(rows()).toHaveLength(4);
+		const ways = rows().map((one) => one.querySelector("[role=img]")?.getAttribute("aria-label"));
+		expect(ways).toEqual(["Upload", "Upload", "Upload", "Download"]);
 		expect(text(row().querySelector(".interrupted__dest"))).toBe("→ This computer › Downloads");
 		expect(text(row().querySelector(".interrupted__placed"))).toBe(
 			"2 of 3 saved · Kept until Nov 14",
@@ -427,6 +494,10 @@ describe("interrupted downloads", () => {
 
 	it("are discarded one by one, the keyboard staying in the block", async () => {
 		await say(logs(), logs({ id: "other" }));
+		expect(kinds(row())).toEqual([
+			["Connect and resume", "quiet"],
+			["Discard", "quiet"],
+		]);
 		const discard = row().querySelector("[data-interrupted-discard]") as HTMLButtonElement;
 		discard.focus();
 		discard.click();
@@ -453,6 +524,29 @@ describe("interrupted downloads", () => {
 		// The row itself, not a button of it, which a held Enter would press.
 		expect(document.activeElement).toBe(root.querySelector('[data-transfer-id="other"]'));
 		inSight.mockRestore();
+	});
+
+	it("are discarded with the uploads this window may discard, and no other", async () => {
+		const transfers = useTransfersStore();
+		const OTHER = "01ARZ3NDEKTSV4RRFFQ69G5FC2";
+		const of = (id: string) => {
+			const upload = transfers.uploads.find((one) => one.id === id);
+			if (upload === undefined) throw new Error(`no upload ${id}`);
+			return upload;
+		};
+		// Side by side: one to discard, one waiting for its files, one being checked, one of a
+		// terminal another window writes to, and a download.
+		Object.assign(of(THEIRS), { resume: { phase: "redrop", why: "unsupported" } });
+		Object.assign(of(UNKEPT), { resume: { phase: "checking" } });
+		(transfers.uploads as UploadView[]).push({ ...of(OURS), id: "LOCKED", channelId: OTHER });
+		useWriteLockStore().locks.set(OTHER, { holder: "01ARZ3NDEKTSV4RRFFQ69G5FOT" } as never);
+		await say(logs());
+		expect(rows()).toHaveLength(5);
+		(root.querySelector("[data-interrupted-discard-all]") as HTMLButtonElement).click();
+		expect(sent.filter((msg) => msg.type === "TRANSFER_DISCARD")).toEqual([
+			{ type: "TRANSFER_DISCARD", transferIds: [OURS, THEIRS] },
+		]);
+		expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
 	});
 
 	it("fold with the uploads on Not now, and are discarded with them", async () => {

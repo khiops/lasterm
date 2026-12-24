@@ -4,11 +4,10 @@
  * the theme's text levels are made of, so this runs in a browser: the panel mounted with its own
  * rules and base.css, its listing failed and an option's change asking its scope.
  */
-import { BUNDLED_THEMES, DEFAULT_LAYOUT_CONFIG, DEFAULT_PROFILE, type Host } from "@lasterm/shared";
-import { createPinia, setActivePinia } from "pinia";
+import { BUNDLED_THEMES, DEFAULT_LAYOUT_CONFIG } from "@lasterm/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
-import { type App, createApp, h, nextTick } from "vue";
+import { h } from "vue";
 
 const mocks = vi.hoisted(() => ({ listHostFiles: vi.fn(), hubFetch: vi.fn() }));
 
@@ -21,82 +20,36 @@ vi.mock("../../utils/host-files.js", () => ({
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import "../../styles/base.css";
-import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
-import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../../stores/theme.js";
+import { contrastRatio, TEXT_CONTRAST_AA } from "../../stores/theme.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
 import FilesBrowser from "./FilesBrowser.vue";
-import FilesPanel from "./FilesPanel.vue";
+import {
+	answerCascade,
+	frames,
+	mountIn,
+	mountPanel,
+	NAS,
+	ON_NAS,
+	openPanelStores,
+	settle,
+	unmountPanel,
+} from "./files-panel.fixture.js";
 import TransfersPart from "./TransfersPart.vue";
 
-const NAS = "01ARZ3NDEKTSV4RRFFQ69G5FN1";
-const ON_NAS = "01ARZ3NDEKTSV4RRFFQ69G5FC1";
-
-let app: App | null = null;
-
-/** Every request answered and every render done: a response's body is read in a later task. */
-async function settle(): Promise<void> {
-	for (let i = 0; i < 8; i++) {
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await nextTick();
-	}
-}
-
 beforeEach(() => {
-	localStorage.clear();
-	setActivePinia(createPinia());
+	openPanelStores();
+	useFilesPanelStore().setOptionsExpanded(true);
 	// The listing fails: the host is not connected, so the card offers Connect and Retry.
 	mocks.listHostFiles.mockResolvedValue({ ok: false, code: "HOST_NOT_CONNECTED", message: "x" });
-	// This terminal and its host both set "Follow the terminal's directory".
-	const layers = {
-		global: {},
-		host: { transferFollowCwd: true },
-		channel: { transferFollowCwd: true },
-	};
-	mocks.hubFetch.mockImplementation(async (url: string) => {
-		if (!String(url).startsWith("/api/config/cascade")) return new Response("{}", { status: 503 });
-		const resolved = { ...DEFAULT_PROFILE, ...layers.global, ...layers.host, ...layers.channel };
-		return new Response(
-			JSON.stringify({ terminal: { defaults: DEFAULT_PROFILE, ...layers, resolved } }),
-			{ status: 200, headers: { "Content-Type": "application/json" } },
-		);
-	});
-	useHostsStore().hosts = [
-		{
-			id: NAS,
-			type: "ssh",
-			label: "nas",
-			iconType: "auto",
-			trustRemoteHints: "ignore",
-			sortOrder: 0,
-			os: "linux",
-			arch: null,
-		} as Host,
-	];
-	useChannelsStore().registerChannelHost(ON_NAS, NAS);
-	const panel = useFilesPanelStore();
-	panel.setChannelsInTabs(new Set([ON_NAS]));
-	panel.setFocused(ON_NAS);
-	panel.openFor(null);
-	panel.setOptionsExpanded(true);
+	mocks.hubFetch.mockImplementation(answerCascade);
 });
 
-afterEach(() => {
-	app?.unmount();
-	app = null;
-	document.body.replaceChildren();
-	document.documentElement.removeAttribute("style");
-});
-
-/** Two frames: a `ResizeObserver` reports a size before the frame that paints it. */
-async function frames(): Promise<void> {
-	for (let i = 0; i < 2; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
-	await settle();
-}
+afterEach(unmountPanel);
 
 /** The files browser alone in a box `width` px wide, listing `entries`. */
 async function mountBrowserIn(width: number, entries: FileEntryView[]): Promise<HTMLElement> {
@@ -107,48 +60,28 @@ async function mountBrowserIn(width: number, entries: FileEntryView[]): Promise<
 	useFilesPanelStore().browse(ON_NAS, "/srv/drop");
 	const root = document.createElement("div");
 	root.style.cssText = `display: flex; flex-direction: column; width: ${width}px; height: 400px`;
-	document.body.appendChild(root);
-	app = createApp({
-		render: () =>
-			h(FilesBrowser, {
-				channelId: ON_NAS,
-				hostId: NAS,
-				hostLabel: "nas",
-				hostOs: "linux",
-				writer: true,
-				followByDefault: false,
-				showHidden: false,
-				sftpUnavailable: false,
-				agentUpdatable: false,
-				shell: "bash",
-				tint: null,
-			}),
-	});
-	app.mount(root);
+	mountIn(root, () =>
+		h(FilesBrowser, {
+			channelId: ON_NAS,
+			hostId: NAS,
+			hostLabel: "nas",
+			hostOs: "linux",
+			writer: true,
+			followByDefault: false,
+			showHidden: false,
+			sftpUnavailable: false,
+			agentUpdatable: false,
+			shell: "bash",
+			tint: null,
+		}),
+	);
 	await frames();
 	return root;
 }
 
 /** The panel, drawn under `theme` at 80 % opacity, with both its cards up. */
 async function mountWithCards(theme: (typeof BUNDLED_THEMES)[string]): Promise<HTMLElement> {
-	const themeStore = useThemeStore();
-	themeStore.applyTheme(theme);
-	themeStore.applyOpacity({ terminal: 100, sidebar: 80, hostRail: 100, tabBar: 100 });
-	const root = document.createElement("div");
-	root.style.cssText = "position: relative; width: 320px; height: 640px";
-	document.body.appendChild(root);
-	app = createApp({
-		render: () =>
-			h(FilesPanel, {
-				form: "docked",
-				side: "right",
-				width: 300,
-				attachedOnScreen: true,
-				over: null,
-			}),
-	});
-	app.mount(root);
-	await settle();
+	const root = await mountPanel(theme, { opacity: 80 });
 	const follow = [...root.querySelectorAll<HTMLElement>(".files-option")]
 		.find((row) => row.textContent?.includes("Follow the terminal's directory"))
 		?.querySelector<HTMLInputElement>('input[role="switch"]');
@@ -567,7 +500,10 @@ describe("the pause buttons' text", () => {
 		const box = hint();
 		return box?.checkVisibility() ? box.textContent : null;
 	};
-	const progress = async (written: number, status: "running" | "pausing" = "running") => {
+	const progress = async (
+		written: number,
+		status: "running" | "pausing" | "paused" = "running",
+	) => {
 		shell.say([
 			listedDownload("logs", ["under_way", "waiting"], {
 				hostId: NAS,
@@ -584,9 +520,7 @@ describe("the pause buttons' text", () => {
 		stop = useDownloadsStore().follow(shell);
 		root = document.createElement("div");
 		root.style.cssText = "width: 320px; height: 300px; margin: 60px";
-		document.body.append(root);
-		app = createApp({ render: () => h(TransfersPart, { focusedChannelId: ON_NAS }) });
-		app.mount(root);
+		mountIn(root, () => h(TransfersPart, { focusedChannelId: ON_NAS }));
 		await settle();
 		await progress(1);
 		await userEvent.unhover(main());
@@ -630,7 +564,12 @@ describe("the pause buttons' text", () => {
 			expect(seen()).toBeNull();
 		});
 
-		it("are the same element after ten updates, each button with its own text", async () => {
+		it.each([
+			["disconnected", "Connect and resume"],
+			["active", "Resume"],
+		] as const)("are the same element after ten updates, host %s", async (session, resume) => {
+			useHostsStore().updateSessionStatus(NAS, session);
+			await settle();
 			main().focus();
 			await settle();
 			const button = main();
@@ -642,6 +581,10 @@ describe("the pause buttons' text", () => {
 			await progress(12, "pausing");
 			expect(main().textContent?.trim()).toBe("Pause now");
 			expect(seen()).toBe(PAUSE_NOW);
+			expect(document.activeElement).toBe(button);
+			await progress(12, "paused");
+			expect(main().textContent?.trim()).toBe(resume);
+			expect(main()).toBe(button);
 			expect(document.activeElement).toBe(button);
 		});
 
@@ -678,6 +621,33 @@ describe("the pause buttons' text", () => {
 		await settle();
 		expect(shell.orders).toEqual([["logs", { order: "pause" }]]);
 		expect(document.activeElement).toBe(main());
+	});
+
+	it("Discard says what it removes: on hover, and under it without hover", async () => {
+		shell.say([
+			listedDownload("logs", ["failed"], {
+				hostId: NAS,
+				terminal: ON_NAS,
+				status: "ended",
+				holdsPartial: true,
+			}),
+		]);
+		await settle();
+		const discard = root.querySelector("[data-download-discard]") as HTMLElement;
+		const said = document.getElementById(discard.getAttribute("aria-describedby") ?? "");
+		expect(said?.textContent).toBe("Removes the files that could not be saved under their names");
+		expect(said?.checkVisibility()).toBe(false);
+		await userEvent.hover(discard);
+		expect(said?.checkVisibility()).toBe(true);
+		await userEvent.unhover(discard);
+		expect(said?.checkVisibility()).toBe(false);
+
+		await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });
+		await frames();
+		expect(said?.checkVisibility()).toBe(true);
+		expect(said?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+			discard.getBoundingClientRect().bottom,
+		);
 	});
 
 	it("pause text without hover: under each button, always", async () => {

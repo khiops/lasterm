@@ -929,6 +929,13 @@ function expectMark(css: string, ground: Rgb, what: string): void {
 	expect(ratio, `${what}: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(MARK);
 }
 
+/** A ring of 2 px, in a colour that shows on `ground`. */
+function expectRing(el: Element, ground: Rgb, what: string): void {
+	const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
+	expect([outlineStyle, outlineWidth], what).toEqual(["solid", "2px"]);
+	expectMark(outlineColor, ground, what);
+}
+
 /** The mark is on screen: beside a point, as an edge can fall between two pixels, a colour apart from the ground. */
 async function expectDrawnMark([x, y]: [number, number], ground: Rgb, what: string) {
 	const at = await pixels();
@@ -1006,7 +1013,9 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 				);
 			});
 		}
-		for (const el of document.querySelectorAll(".off")) {
+		const off = document.querySelectorAll(".app-button.off:disabled");
+		expect(off).toHaveLength(8);
+		for (const el of off) {
 			await inEachState(
 				el,
 				(state) => {
@@ -1046,6 +1055,7 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 
 	it("reads a destructive button whose colour the theme got wrong", async () => {
 		mount(buttons);
+		const drawn: string[] = [];
 		for (const badgeDanger of [42, undefined, "#8a1c1c"]) {
 			await showTheme({ ...theme, ui: { ...theme.ui, badgeDanger } } as typeof theme);
 			const destructive = document.querySelectorAll(".app-button--danger:not(.off)");
@@ -1054,7 +1064,10 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 				expect(textContrast(el), `${el.textContent}, ${badgeDanger}`).toBeGreaterThanOrEqual(
 					READABLE,
 				);
+			drawn.push([...destructive].map((el) => getComputedStyle(el).color).join());
 		}
+		// A wrong colour is as none: the theme's own danger, not another kind of button.
+		expect(drawn[0]).toBe(drawn[1]);
 	});
 
 	/** The window with a tab of two terminals and an empty pane, and a tab of an ended one. */
@@ -1065,7 +1078,13 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 				{ id: HOST_A, label: "alpha", type: "local" },
 				{ id: HOST_B, label: "beta", type: "ssh", connected: true },
 			],
-			channels: [terminal("T1"), terminal("T2"), terminal("T3", { status: "dead" })],
+			channels: [
+				terminal("T1"),
+				terminal("T2"),
+				terminal("T3", { status: "dead" }),
+				// In no tab: the empty pane offers it back.
+				terminal("T9"),
+			],
 			layout: {
 				tabs: [
 					{
@@ -1106,6 +1125,9 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 					const ground = drawnGround(row);
 					grounds[lit + state] = ground.join();
 					if (lit === "") return;
+					expect(row.querySelector(".channel-item__pill") !== null, what).toBe(
+						selector === ".channel-item",
+					);
 					const [box, pill] = [row, row.querySelector(".channel-item__pill")].map((el) =>
 						el?.getBoundingClientRect(),
 					) as [DOMRect, DOMRect | undefined];
@@ -1130,10 +1152,14 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		}
 	});
 
-	it("reads the first row of each kind in the palette, and the row that adds a host, in every state", async () => {
+	it("reads the first row of each kind in the palette, and the rows that add a host or take a terminal back, in every state", async () => {
 		await openWindow();
 		const add = one(".picker-row--add");
 		await inEachState(add, (state) => expectReadable(add, `the row that adds a host, ${state}`));
+		const back = one(".picker-row:has(.picker-terminal-title)");
+		await inEachState(back, (state) =>
+			expectReadable(back, `a terminal to take back, ${state}`, ".picker-terminal-title"),
+		);
 		vi.spyOn(useProfilesStore(), "loadHostProfiles").mockResolvedValue();
 		useProfilesStore().hostProfiles = [
 			{
@@ -1185,11 +1211,7 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		const palette = one(".palette-card");
 		const input = one(".palette-input");
 		expect(document.activeElement, "the field with the keyboard").toBe(input);
-		expectMark(
-			getComputedStyle(one(".palette-search")).borderBottomColor,
-			drawnGround(palette),
-			"the field's focus",
-		);
+		expectRing(one(".palette-search"), drawnGround(palette), "the field's focus");
 		expect(textContrast(input, "::placeholder"), "the hint").toBeGreaterThanOrEqual(READABLE);
 		await userEvent.fill(input, "@beta");
 		await settle(2);
@@ -1230,6 +1252,8 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		const input = one(".search-overlay__input");
 		expect(textContrast(input), "the text typed").toBeGreaterThanOrEqual(READABLE);
 		expect(textContrast(input, "::placeholder"), "the hint").toBeGreaterThanOrEqual(READABLE);
+		input.focus();
+		expectRing(input, drawnGround(bar), "the field's focus, over an error");
 		for (const said of [".search-overlay__match-count", ".search-overlay__regex-error"])
 			expect(textsIn(bar), said).toContain(one(said));
 	});
@@ -1328,11 +1352,23 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		};
 		await reads('[data-pane-id="P2"] .terminal-loading');
 		await reads('[data-pane-id="P3"] .exit-card');
+		hub.answersSpawns = false;
+		one('[data-pane-id="P3"] .exit-card .app-button--main').click();
+		await settle();
+		const restart = hub.frames("SPAWN").at(-1);
+		hub.hear({
+			type: "ERROR",
+			code: "HOST_UNREACHABLE",
+			message: "alpha cannot be reached",
+			hostId: restart?.hostId,
+			hostStatus: "disconnected",
+			requestId: restart?.requestId,
+		});
+		await reads('[data-pane-id="P3"] .exit-status:has(.app-button)');
 
 		useHostsStore().rememberDisconnectedByUser(HOST_B, true);
 		await reads('[data-pane-id="P4"] .detached-banner');
 
-		hub.answersSpawns = false;
 		one(".vacant-pane .picker-row").click();
 		await settle();
 		const spawn = hub.frames("SPAWN").at(-1);
@@ -1409,13 +1445,25 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 			const style = getComputedStyle(dot);
 			const full = (coloursIn(style.backgroundColor)[0]?.[3] ?? 0) > 0;
 			shapes.push([full, style.borderTopStyle, style.width].join(" "));
+			const box = dot.getBoundingClientRect();
+			if (full || holder !== null)
+				await expectDrawnMark(
+					[box.left + (full ? 5 : 1), box.top + 5],
+					drawnGround(dot.parentElement),
+					"the dot",
+				);
 			expectMark(
 				full ? style.backgroundColor : style.borderTopColor,
 				drawnGround(dot.parentElement),
 				`the dot, ${shapes.at(-1)}`,
 			);
 		}
-		expect(new Set(shapes).size, shapes.join(" | ")).toBe(4);
+		expect(shapes).toEqual([
+			"true none 10px",
+			"false solid 10px",
+			"false dashed 10px",
+			"false solid 7px",
+		]);
 	});
 
 	it("reads a host's initials on a tint of its colour, in the rail and in a tab", async () => {
@@ -1438,7 +1486,9 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		}));
 		await showTheme();
 		await settle();
+		const tints: Record<string, Rgb> = {};
 		for (const [i, colour] of HOST_COLOURS.entries()) {
+			tints[colour] = drawnGround(one(`[data-host-id="host-${i}"] .badge`));
 			const drawn: Array<[string, string, string]> = [
 				["in the rail", `[data-host-id="host-${i}"]`, ".badge-initials"],
 				["in a tab", `.tab:has([data-tab-id="TAB${i}"])`, ".tab__host-initials"],
@@ -1475,6 +1525,27 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 				expect(tint, badge).not.toEqual([255, 255, 0]);
 				expect(tint, badge).not.toEqual(drawnGround(one(".host-rail")));
 			}
+		}
+		// Each host keeps its own colour in its tint.
+		if (isBundled)
+			expect(new Set([tints["#0000ff"], tints["#ffff00"], tints["#808080"]].map(String)).size).toBe(
+				3,
+			);
+	});
+
+	it("rings the field a tab or a listed terminal is renamed in", async () => {
+		await openWindow();
+		for (const [name, field] of [
+			[".tab__label", ".tab-rename-input"],
+			[".channel-item__label", ".channel-rename-input"],
+		] as const) {
+			await userEvent.dblClick(one(name));
+			const input = await vi.waitFor(() => one(field));
+			expect(document.activeElement, field).toBe(input);
+			const { borderTopStyle, borderTopColor, borderLeftColor } = getComputedStyle(input);
+			expect([borderTopStyle, borderLeftColor], field).toEqual(["solid", borderTopColor]);
+			expectMark(borderTopColor, drawnGround(input.parentElement), field);
+			await userEvent.keyboard("{Escape}");
 		}
 	});
 

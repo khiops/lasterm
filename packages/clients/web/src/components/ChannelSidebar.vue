@@ -70,7 +70,6 @@
 					<div
 						class="group-drag-zone"
 						:class="{
-							'group-drag-zone--drag': dragGroupId === group.id,
 							'group-drag-zone--over-top': dragOverId === group.id && dragPosition === 'top',
 							'group-drag-zone--over-bottom': dragOverId === group.id && dragPosition === 'bottom',
 						}"
@@ -494,11 +493,6 @@ function onAddGroup(): void {
 /* Drag-and-drop zones */
 .group-drag-zone {
 	position: relative;
-	transition: opacity 0.15s;
-}
-
-.group-drag-zone--drag {
-	opacity: 0.5;
 }
 
 .group-drag-zone--over-top::before,

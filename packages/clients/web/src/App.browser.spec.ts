@@ -145,6 +145,24 @@ describe("the files panel's form", () => {
 		expect(box(".pane-area").width).toBeCloseTo(area - 300 - 4, 0);
 	});
 
+	// 300 px for the panel and 4 for its handle, beside the 480 px the panes keep.
+	it.each([
+		[784, "docked"],
+		[783, "overlay"],
+	])("in a pane area of %i px, is %s", async (width, form) => {
+		await mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		await page.viewport(1400 - box(".pane-area").width + width, 900);
+		await vi.waitFor(() => expect(box(".pane-area").width).toBe(width));
+		await settle();
+		focusPane("P1");
+		await press("E", { ctrl: true, shift: true });
+		expect(document.querySelector(`.files-panel--${form}`)).not.toBeNull();
+		expect(box(".pane-area").width).toBe(form === "docked" ? 480 : width);
+	});
+
 	// T1, which another window writes, in the middle column of three, above P4.
 	it("floats the writer's panel a reader follows over that terminal's pane, and resizes nothing", async () => {
 		const { hub } = await mountWindow({
@@ -186,6 +204,10 @@ describe("the files panel's form", () => {
 		expect(panel.bottom).toBeLessThanOrEqual(followed?.bottom ?? Number.NaN);
 		expect(panel.width).toBeGreaterThan(0);
 		expect(panel.height).toBeGreaterThan(0);
+
+		focusPane("P4");
+		await settle();
+		expect(placeOf(box("#files-panel")), "another pane active").toEqual(placeOf(panel));
 	});
 
 	// Only a docked panel has an edge to drag; its width is `[layout] transfer_panel_width`.
@@ -789,6 +811,7 @@ describe("the active terminal's line", () => {
 		const line = themeColour("--nt-card-line");
 		expect(sameColour(drawn(empty.left, empty.top + 200), line, 1)).toBe(true);
 		expect(sameColour(drawn(empty.left + 200, empty.top), line, 1)).toBe(true);
+		expect(sameColour(drawn(empty.left, empty.top), [24, 24, 37], 2), "its corner").toBe(true);
 	});
 
 	it("goes once one of the two terminals is detached, or while the second has yet to start", async () => {
@@ -807,6 +830,12 @@ describe("the active terminal's line", () => {
 		await settle();
 		const picker = document.querySelector(".vacant-pane");
 		expect(picker, "an empty pane").not.toBeNull();
+		const box = picker?.getBoundingClientRect() as DOMRect;
+		await userEvent.click(picker?.querySelector(".picker-input") as Element);
+		await settle();
+		const drawn = await pixels();
+		const edge = drawn(box.left, box.top + box.height / 2);
+		expect(sameColour(edge, themeColour("--nt-card-line"), 1), "the empty pane in use").toBe(true);
 		focusPane("P1");
 		await settle();
 		expect(await marked("P1")).toEqual([false]);

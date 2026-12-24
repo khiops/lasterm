@@ -238,20 +238,18 @@ export async function inEachState(
 	el.scrollIntoView({ block: "nearest", inline: "nearest" });
 	await mouse("mouseMoved", null);
 	await read("at rest");
-	await mouse("mouseMoved", el);
-	if (!el.matches(":hover")) throw new Error("the pointer is not over the element");
-	await read("hovered");
-	if (press) {
+	try {
+		await mouse("mouseMoved", el);
+		if (!el.matches(":hover")) throw new Error("the pointer is not over the element");
+		await read("hovered");
+		if (!press) return;
 		await mouse("mousePressed", el);
-		try {
-			if (!el.matches(":active")) throw new Error("the element is not pressed");
-			await read("pressed");
-		} finally {
-			await mouse("mouseMoved", null);
-			await mouse("mouseReleased", null);
-		}
+		if (!el.matches(":active")) throw new Error("the element is not pressed");
+		await read("pressed");
+	} finally {
+		await mouse("mouseMoved", null);
+		if (press) await mouse("mouseReleased", null);
 	}
-	await mouse("mouseMoved", null);
 }
 
 /** Run `read` while `el` is dragged, the pointer `aside` pixels to its right. */

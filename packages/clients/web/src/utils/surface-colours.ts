@@ -151,6 +151,18 @@ function groundsOf(theme: LastermTheme): { ground: string; card: string; float: 
 	};
 }
 
+/**
+ * The active pane's line lies between its card, under `tint` where the terminal takes one, and the
+ * window's ground: seen on all of them, or on the card's alone where no colour is.
+ */
+export function activeLine(theme: LastermTheme, tint?: { color: string; share: number }): string {
+	const { ground, card } = groundsOf(theme);
+	const inside = tint === undefined ? [card] : [card, mix(solid(tint.color), card, tint.share)];
+	const line = mix(solid(theme.ui.accent), card, 0.6);
+	const everywhere = fit(line, [...inside, ground], MARK);
+	return worst(everywhere, inside) >= MARK ? everywhere : fit(line, inside, MARK);
+}
+
 /** Every variable of the three surfaces, ready to set on the root element. */
 export function surfaceVariables(theme: LastermTheme): Record<string, string> {
 	const variables: Record<string, string> = {};
@@ -161,14 +173,9 @@ export function surfaceVariables(theme: LastermTheme): Record<string, string> {
 		}
 	}
 	const { ground, card } = surfaces;
+	variables["--nt-card-active-line"] = activeLine(theme);
 	variables["--nt-ground-rgb"] = rgb(ground).join(", ");
 	variables["--nt-card-rgb"] = rgb(card).join(", ");
-	// The active pane's line lies between its card and the ground: seen on both, or on the card
-	// where no colour is.
-	const line = mix(solid(theme.ui.accent), card, 0.6);
-	const onBoth = fit(line, [card, ground], MARK);
-	variables["--nt-card-active-line"] =
-		worst(onBoth, [card]) >= MARK ? onBoth : fit(line, [card], MARK);
 	// The write dot, in a pane's header.
 	variables["--nt-card-live"] = fit(solid(theme.colors.green), [card], MARK);
 	variables["--nt-card-waiting"] = fit(solid(theme.colors.yellow), [card], MARK);

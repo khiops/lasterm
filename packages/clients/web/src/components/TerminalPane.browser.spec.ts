@@ -11,11 +11,13 @@ import { userEvent } from "vitest/browser";
 import { type Ref, ref } from "vue";
 import "../styles/base.css";
 import { useChannelsStore } from "../stores/channels.js";
+import { useConfigStore } from "../stores/config.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
+import { useNotificationStore } from "../stores/notifications.js";
 import { useRecordingsStore } from "../stores/recordings.js";
 import { useSessionStore } from "../stores/session.js";
-import { TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
+import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
 import { useTransfersStore } from "../stores/transfers.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import {
@@ -42,6 +44,7 @@ import {
 	lastOutput,
 	mount,
 	mountPane,
+	press,
 	refuse,
 	root,
 	S,
@@ -283,7 +286,14 @@ describe("TerminalPane colours, drawn (#1382)", () => {
 /** A live pane on a host with this look, 400×500 at the page's corner, once its terminal answered. */
 async function openLook(
 	visualProfile: Partial<VisualProfile> = {},
-	props: { beside?: Ref<string | null>; activeAt?: Ref<number> } = {},
+	{
+		size = {},
+		...props
+	}: {
+		beside?: Ref<string | null>;
+		activeAt?: Ref<number>;
+		size?: { cols?: number; rows?: number };
+	} = {},
 ): Promise<HTMLElement> {
 	mountPane(ref(T), "live", {
 		...props,
@@ -294,7 +304,7 @@ async function openLook(
 	sized();
 	root.style.cssText += "; position: absolute; top: 0; left: 0";
 	await vi.waitFor(() => expect(attaches().length).toBeGreaterThan(0));
-	attachOk(T, "");
+	attachOk(T, "", size);
 	await settle();
 	return one(".terminal-pane") as HTMLElement;
 }
@@ -342,7 +352,49 @@ describe("TerminalPane's header under what covers its terminal", () => {
 		const after = await pixels();
 		expect(drawnOver(after, header)).toEqual(headerBefore);
 		expect(drawnOver(after, terminal)).not.toEqual(terminalBefore);
+		// The veil itself, far from the words at its middle.
+		const corner = terminal.getBoundingClientRect();
+		const veiled = after(corner.left + 3, corner.top + 10);
+		expect(veiled).not.toEqual(before(corner.left + 3, corner.top + 10));
 	});
+
+	it("stays clear of the search and of the unread lines, which open below it", async () => {
+		await openLook();
+		// The unread lines show when the terminal comes back to the front.
+		useChannelsStore().selectChannel(S);
+		await settle();
+		useNotificationStore().addUnreadLines(T, 5);
+		useChannelsStore().selectChannel(T);
+		await settle();
+		press({ ctrlKey: true, shiftKey: true, key: "F" }, "\u0006");
+		await settle();
+		const bottom = one(".pane-header").getBoundingClientRect().bottom;
+		for (const bar of [".search-overlay", ".unread-lines-bar"]) {
+			const box = one(bar).getBoundingClientRect();
+			expect(box.height, bar).toBeGreaterThan(0);
+			expect(box.top, bar).toBeGreaterThanOrEqual(bottom);
+		}
+	});
+});
+
+describe("TerminalPane's search at the bottom", () => {
+	it.each(["bottom-right", "bottom-bar"] as const)(
+		"shows what is wrong with an expression, at the %s",
+		async (position) => {
+			const config = useConfigStore();
+			config.uiConfig = { ...config.uiConfig, search: { ...config.uiConfig.search, position } };
+			await openLook();
+			useConfigStore().uiConfig = config.uiConfig;
+			press({ ctrlKey: true, shiftKey: true, key: "F" }, "\u0006");
+			await settle();
+			await userEvent.click(one('button[title="Use Regular Expression"]'));
+			await userEvent.fill(one(".search-overlay__input"), "[");
+			const error = await vi.waitFor(() => one(".search-overlay__regex-error"));
+			const [said, pane] = [error, one(".terminal-pane")].map((el) => el.getBoundingClientRect());
+			expect(said!.bottom).toBeLessThanOrEqual(pane!.bottom);
+			expect(clickAtMiddleOf(error)).toBe(error);
+		},
+	);
 });
 
 describe("TerminalPane drawn at the size another client gives its terminal", () => {
@@ -387,6 +439,22 @@ describe("TerminalPane drawn at the size another client gives its terminal", () 
 			}
 		},
 	);
+
+	it("tints the terminal alone, not the ground beside it", async () => {
+		await openLook(
+			{ tint: { enabled: true, color: "#ffffff", opacity: 15 } },
+			{ size: { cols: 20, rows: 5 } },
+		);
+		const xterm = one(".xterm") as HTMLElement;
+		xterm.style.height = "90px";
+		const box = xterm.getBoundingClientRect();
+		const at = await pixels();
+		// White at 15 % over the theme's #282c34.
+		expect(sameColour(at(box.left + 3, box.top + 40), [72, 76, 82], 2)).toBe(true);
+		const ground = themeColour("--nt-ground");
+		expect(sameColour(at(box.right + 20, box.top + 40), ground, 4), "beside it").toBe(true);
+		expect(sameColour(at(box.left + 100, box.bottom + 40), ground, 4), "below it").toBe(true);
+	});
 
 	it("scrolls when it is smaller than the terminal", async () => {
 		await openLook(); // 100 columns of 9 px, in 400 px
@@ -441,6 +509,36 @@ describe("TerminalPane's active line and the environment's border", () => {
 			}
 		},
 	);
+
+	it.each([
+		["strong", 3],
+		["subtle", 2],
+	] as const)("shows on a terminal its host tints, inside a %s border", async (style, depth) => {
+		const pane = await openLook(
+			{
+				border: { style, color: "#e5c07b" },
+				tint: { enabled: true, color: "#ffffff", opacity: 15 },
+			},
+			{ activeAt: ref(0) },
+		);
+		const theme = BUNDLED_THEMES["one-half-dark"]!;
+		useThemeStore().applyTheme({
+			...theme,
+			colors: { ...theme.colors, background: "#757575" },
+			ui: { ...theme.ui, sidebar: "#757575", accent: "#ffffff" },
+		});
+		await settle();
+		const { left } = pane.getBoundingClientRect();
+		const at = await pixels();
+		for (const part of [".pane-header", ".terminal-container"]) {
+			const box = one(part).getBoundingClientRect();
+			const y = box.top + box.height / 2;
+			const [line, beside] = [at(left + depth, y), at(left + depth + 2, y)];
+			expect(contrastRatio(line, beside), `${part}: ${line} on ${beside}`).toBeGreaterThanOrEqual(
+				3,
+			);
+		}
+	});
 });
 
 describe("TerminalPane's header", () => {
@@ -552,6 +650,8 @@ describe("TerminalPane's header", () => {
 					![...header.querySelectorAll(".wl-action-text")].some(shown) && "labels",
 					chipIsCut() && "chip",
 				].filter((step) => step !== false);
+				const labels = [...header.querySelectorAll(".wl-action-text")].map(shown);
+				expect(labels[0], `both actions' words, ${width} px`).toBe(labels[1]);
 				if (steps.at(-1) !== dropped.join()) steps.push(dropped.join());
 				if (width >= wordsFit)
 					expect([...header.querySelectorAll(".wl-action-text")].map(shown), `${width} px`).toEqual(
@@ -575,6 +675,7 @@ describe("TerminalPane's header", () => {
 			for (const action of actions) {
 				const box = action.getBoundingClientRect();
 				expect([box.width, box.height]).toEqual([24, 24]);
+				expect(shown(action.querySelector("svg.app-icon path")), "its drawing").toBe(true);
 				expect(box.right).toBeLessThanOrEqual(around.right);
 				expect(box.top).toBeGreaterThanOrEqual(around.top);
 				expect(box.bottom).toBeLessThanOrEqual(around.bottom);

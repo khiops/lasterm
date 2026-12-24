@@ -172,7 +172,9 @@ describe("TabBar keyboard", () => {
 	// #1378: the two are side by side, so a click on one is never a click on the other.
 	it("closes a tab that is not selected without selecting it, no button inside another", () => {
 		const { selectTab, closeTab } = mountBar(["t0", "t1", "t2"], 0);
-		(whole("t2").querySelector(".tab__close") as HTMLElement).click();
+		const close = whole("t2").querySelector(".tab__close") as HTMLElement;
+		expect(close).toBeInstanceOf(HTMLButtonElement);
+		close.click();
 		expect(closeTab).toHaveBeenCalledExactlyOnceWith(2);
 		expect(selectTab).not.toHaveBeenCalled();
 		expect(root.querySelectorAll("button button, [role=tab] [role=button]")).toHaveLength(0);

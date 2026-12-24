@@ -19,6 +19,8 @@ const active = ref(0);
 const ids = ref<string[]>([]);
 /** Where a drop put a tab (from, to) or a pane (its terminal, to). */
 const dropped: Array<[number | string, number]> = [];
+/** The tabs whose close was asked for. */
+const closed: number[] = [];
 
 afterEach(() => {
 	app?.unmount();
@@ -32,6 +34,7 @@ async function mountBar(count: number, widthPx: number): Promise<HTMLElement> {
 	ids.value = Array.from({ length: count }, (_, i) => `t${i}`);
 	active.value = 0;
 	dropped.length = 0;
+	closed.length = 0;
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	host = document.createElement("div");
@@ -49,6 +52,7 @@ async function mountBar(count: number, widthPx: number): Promise<HTMLElement> {
 				onSelectTab: (i: number) => {
 					active.value = i;
 				},
+				onCloseTab: (i: number) => closed.push(i),
 				onReorderTab: (from: number, to: number) => dropped.push([from, to]),
 				onMoveToNewTab: (channelId: string, to: number) => dropped.push([channelId, to]),
 			}),
@@ -356,6 +360,14 @@ describe("a tab and its close button", () => {
 			}
 		},
 	);
+
+	it("closes under a real click on its cross, and does not become the one selected", async () => {
+		const third = tabs(await mountBar(3, 600))[2] as HTMLElement;
+		await userEvent.hover(third);
+		await userEvent.click(third.querySelector(".tab__close") as Element);
+		expect(closed).toEqual([2]);
+		expect(active.value).toBe(0);
+	});
 
 	it("is one stop of the Tab key, never its close button", async () => {
 		const bar = await mountBar(3, 720);

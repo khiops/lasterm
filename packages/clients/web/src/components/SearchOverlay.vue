@@ -349,8 +349,10 @@ function toggleOption(key: keyof SearchOptions): void {
 	color: var(--s-soft);
 }
 
+/* Beside its line, which tells an error too. */
 .search-overlay__input:focus {
-	border-color: var(--s-mark);
+	outline: 2px solid var(--s-mark);
+	outline-offset: -1px;
 }
 
 .search-overlay__input--error {
@@ -440,6 +442,14 @@ function toggleOption(key: keyof SearchOptions): void {
 	border-radius: 3px;
 	box-shadow: var(--nt-shadow);
 	z-index: 12;
+}
+
+/* A bar at the bottom of the pane opens them above it, where the pane shows them. */
+.search-overlay--bottom-right :is(.search-overlay__regex-error, .search-overlay__history),
+.search-overlay--bottom-bar :is(.search-overlay__regex-error, .search-overlay__history) {
+	top: auto;
+	bottom: 100%;
+	margin: 0 0 2px;
 }
 
 .search-overlay__history-item {

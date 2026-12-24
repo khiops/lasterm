@@ -985,13 +985,13 @@ function onTabDragEnd(): void {
 .tab-rename-input {
 	flex: 1;
 	background: transparent;
-	border: none;
-	border-bottom: 1px solid var(--s-soft);
+	border: 1px solid var(--s-mark);
+	border-radius: 4px;
 	color: inherit;
 	font: inherit;
 	outline: none;
 	width: 100%;
-	padding: 0;
+	padding: 0 3px;
 	min-width: 0;
 }
 

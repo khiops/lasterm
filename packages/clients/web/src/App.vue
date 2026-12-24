@@ -925,7 +925,7 @@ const filesForm = computed(() =>
 	filesPanelForm({
 		windowWidth: windowWidth.value,
 		areaWidth: terminalBodyWidth.value,
-		panelWidth: filesPanelWidth.value,
+		panelWidth: filesPanelWidth.value + FILES_HANDLE_WIDTH,
 		follows: filesPanel.followsWriter,
 	}),
 );

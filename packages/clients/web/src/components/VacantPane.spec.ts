@@ -442,9 +442,22 @@ describe("CommandPalette's rows", () => {
 	});
 
 	it("say their kind under Recent, save an action, and a host keeps its row", async () => {
-		await open(["channel:ch-mig", "profile:plain", "action:files-show", "host:web-2"]);
+		await open([
+			"channel:ch-mig",
+			"profile:plain",
+			"action:files-show",
+			"host:web-2",
+			"profile:chosen",
+		]);
 		const recent = under("Recent");
-		expect(recent.map(({ kind }) => kind)).toEqual(["Channel", "Profile", null, null]);
+		expect(recent.map(({ kind }) => kind)).toEqual(["Channel", "Profile", null, null, "Profile"]);
+		expect(recent.map(({ picture }) => picture)).toEqual([
+			"drawing",
+			"drawing",
+			"drawing",
+			"",
+			"🦊",
+		]);
 		const host = [...document.querySelectorAll(".palette-item")][3];
 		expect(host?.querySelector(".host-pick-row__label")?.textContent).toBe("web-2");
 	});

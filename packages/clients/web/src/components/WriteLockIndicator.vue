@@ -146,6 +146,13 @@ function handleRelease(): void {
 	background: var(--nt-card-live);
 }
 
+/* Forced colours draw no ground but the system's: the full dot takes the text's colour. */
+@media (forced-colors: active) {
+	.state-writer .wl-dot {
+		background: CanvasText;
+	}
+}
+
 .state-reader .wl-dot {
 	border: 2px solid var(--s-soft);
 }

@@ -270,6 +270,13 @@ onUnmounted(() => {
 	border: 1px solid var(--s-soft);
 }
 
+/* Forced colours draw no ground but the system's: a full dot takes the text's colour. */
+@media (forced-colors: active) {
+	.channel-item__status:not(.channel-item__status--dead) {
+		background: CanvasText;
+	}
+}
+
 @keyframes pulse {
 	0%, 100% { opacity: 1; }
 	50% { opacity: 0.4; }
@@ -285,13 +292,13 @@ onUnmounted(() => {
 .channel-rename-input {
 	flex: 1;
 	background: transparent;
-	border: none;
-	border-bottom: 1px solid var(--s-mark);
+	border: 1px solid var(--s-mark);
+	border-radius: 4px;
 	color: inherit;
 	font: inherit;
 	outline: none;
 	width: 100%;
-	padding: 0;
+	padding: 0 3px;
 }
 
 /* Welcome tab star */

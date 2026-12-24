@@ -6,7 +6,7 @@
 			`terminal-pane--border-${visualProfile.border.style}`,
 			{ 'terminal-pane--active': active, 'terminal-pane--marked': active && marked },
 		]"
-		:style="borderStyle"
+		:style="[borderStyle, activeLineStyle]"
 		@contextmenu.prevent="showContextMenu"
 	>
 		<!-- Pane header — always rendered so fitAddon.fit() calculates correct rows -->
@@ -40,7 +40,7 @@
 
 		<!-- The terminal, and all that is laid over it alone: tint, veils and messages stop at the
 		     header and the banner above. -->
-		<div ref="terminalArea" class="terminal-area">
+		<div ref="terminalArea" class="terminal-area" :style="{ '--pane-tint': tintStyle?.backgroundColor }">
 			<div v-if="error" class="terminal-error">
 				<div class="terminal-error__box surface-float">
 					<span>{{ errorText }}</span>
@@ -168,6 +168,37 @@
 			<div v-if="ready && !sessionStore.connected" class="reconnecting-overlay">
 				<span class="reconnecting-text surface-float">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
 			</div>
+
+			<!-- Unread lines bar -->
+			<UnreadLinesBar
+				:line-count="unreadBarCount"
+				:show="showUnreadBar"
+				@mark-read="markRead"
+				@jump-to-bottom="jumpToBottom"
+			/>
+
+			<!-- Search overlay -->
+			<SearchOverlay
+				:is-open="search.isOpen.value"
+				:match-count="effectiveMatchCount"
+				:current-match="effectiveCurrentMatch"
+				:regex-error="search.regexError.value"
+				:query="search.query.value"
+				:options="search.options.value"
+				:position="searchPosition"
+				:show-scope-toggle="props.hasMultiplePanes"
+				:scope="searchScope"
+				:match-pane="matchPaneName"
+				:history="searchHistory.history.value"
+				@search="onSearchEmit"
+				@find-next="onFindNext"
+				@find-previous="onFindPrevious"
+				@close="onSearchClose"
+				@update:options="onSearchOptionsUpdate"
+				@update:scope="onScopeUpdate"
+				@select-history="onSelectHistory"
+				@add-to-history="onAddToHistory"
+			/>
 		</div>
 
 		<!-- Files dragged over the terminal, and a drop's confirmation (#837): over the terminal
@@ -189,37 +220,6 @@
 			:host-label="paneHost?.label ?? copyLanguage(terminalMessages.thisHost)"
 			@paste="onPasteConfirmed"
 			@cancel="onPasteCancelled"
-		/>
-
-		<!-- Unread lines bar -->
-		<UnreadLinesBar
-			:line-count="unreadBarCount"
-			:show="showUnreadBar"
-			@mark-read="markRead"
-			@jump-to-bottom="jumpToBottom"
-		/>
-
-		<!-- Search overlay -->
-		<SearchOverlay
-			:is-open="search.isOpen.value"
-			:match-count="effectiveMatchCount"
-			:current-match="effectiveCurrentMatch"
-			:regex-error="search.regexError.value"
-			:query="search.query.value"
-			:options="search.options.value"
-			:position="searchPosition"
-			:show-scope-toggle="props.hasMultiplePanes"
-			:scope="searchScope"
-			:match-pane="matchPaneName"
-			:history="searchHistory.history.value"
-			@search="onSearchEmit"
-			@find-next="onFindNext"
-			@find-previous="onFindPrevious"
-			@close="onSearchClose"
-			@update:options="onSearchOptionsUpdate"
-			@update:scope="onScopeUpdate"
-			@select-history="onSelectHistory"
-			@add-to-history="onAddToHistory"
 		/>
 
 		<!-- Context menu -->
@@ -299,7 +299,7 @@ import { useSearchHistory } from '../composables/useSearchHistory.js';
 import { useSearchShortcuts } from '../composables/useSearchShortcuts.js';
 import { useTabTitle } from '../composables/useTabTitle.js';
 import { ATTACH_SUPERSEDED, useTerminal } from '../composables/useTerminal.js';
-import { useVisualProfile } from '../composables/useVisualProfile.js';
+import { clampOpacity, useVisualProfile } from '../composables/useVisualProfile.js';
 import { useWaitForHost } from '../composables/useWaitForHost.js';
 import { useWaitingAnswer } from '../composables/useWaitingAnswer.js';
 import { useWindowFocus } from '../composables/useWindowFocus.js';
@@ -310,6 +310,7 @@ import { useHostsStore } from '../stores/hosts.js';
 import { useRecordingsStore } from '../stores/recordings.js';
 import { useNotificationStore } from '../stores/notifications.js';
 import { useSessionStore } from '../stores/session.js';
+import { useThemeStore } from '../stores/theme.js';
 import { useWriteLockStore } from '../stores/writelock.js';
 import { useToastStore } from '../stores/toast.js';
 import { useTransfersStore } from '../stores/transfers.js';
@@ -404,6 +405,7 @@ const emit = defineEmits<{
 // ---------------------------------------------------------------------------
 
 const sessionStore = useSessionStore();
+const themeStore = useThemeStore();
 const channelsStore = useChannelsStore();
 
 /**
@@ -687,6 +689,12 @@ const { profile: visualProfile, bannerText, borderStyle, tintStyle } = useVisual
 	paneHost,
 	paneHostGroupName,
 );
+
+const activeLineStyle = computed(() => {
+	const { color, opacity } = visualProfile.value.tint;
+	if (tintStyle.value === null) return {};
+	return { "--nt-card-active-line": themeStore.activeLineOver(color, clampOpacity(opacity)) };
+});
 
 // ---------------------------------------------------------------------------
 // Write-lock awareness
@@ -2394,6 +2402,7 @@ function onDragEnd(): void {
 }
 
 .terminal-area {
+	--pane-tint: transparent;
 	position: relative;
 	flex: 1;
 	min-height: 0;
@@ -2435,6 +2444,7 @@ function onDragEnd(): void {
 }
 
 .terminal-container--follows :deep(.xterm) {
+	position: relative;
 	background: rgba(var(--terminal-ground-rgb), var(--nt-terminal-alpha));
 	box-shadow:
 		1px 1px 0 var(--nt-card-line),
@@ -2447,6 +2457,20 @@ function onDragEnd(): void {
 	pointer-events: none;
 	z-index: 3;
 	will-change: opacity;
+}
+
+/* Over the terminal alone, where another client gives it its size: not on the ground beside it. */
+.terminal-container--follows + .tint-overlay {
+	display: none;
+}
+
+.terminal-container--follows :deep(.xterm)::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	pointer-events: none;
+	background: var(--pane-tint);
 }
 
 .terminal-loading,

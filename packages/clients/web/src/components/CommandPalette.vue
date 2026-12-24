@@ -201,9 +201,11 @@ function typeOf(row: Extract<DisplayRow, { kind: "item" }>): string | null {
 	border-bottom: 1px solid var(--s-line);
 }
 
-/* The field's focus, across the card's width. */
+/* The field is the whole row: its ring goes round it, inside the card's corners. */
 .palette-search:focus-within {
-	border-bottom-color: var(--s-mark);
+	outline: 2px solid var(--s-mark);
+	outline-offset: -2px;
+	border-radius: 11px 11px 0 0;
 }
 
 .palette-search-icon {

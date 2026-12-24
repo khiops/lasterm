@@ -15,6 +15,7 @@ import {
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import {
+	activeLine,
 	optionalHex,
 	solid,
 	surfaceVariables,
@@ -107,11 +108,20 @@ export const useThemeStore = defineStore("theme", () => {
 	/** The theme the window's colours were last set from. */
 	const paintedTheme = shallowRef<LastermTheme | null>(null);
 
-	/** A host's badge colours in the window's theme (#1378). */
-	function hostTint(colour: string): ReturnType<typeof tintOf> {
+	function windowTheme(): LastermTheme {
 		const theme = paintedTheme.value ?? BUNDLED_THEMES[DEFAULT_THEME_NAME];
 		if (theme === undefined) throw new Error("the default theme is missing");
-		return tintOf(colour, theme);
+		return theme;
+	}
+
+	/** A host's badge colours in the window's theme (#1378). */
+	function hostTint(colour: string): ReturnType<typeof tintOf> {
+		return tintOf(colour, windowTheme());
+	}
+
+	/** The active pane's line in the window's theme, where its host tints the terminal by `percent`. */
+	function activeLineOver(color: string, percent: number): string {
+		return activeLine(windowTheme(), { color, share: percent / 100 });
 	}
 
 	// ── Apply theme: set CSS variables on :root ─────────────────────────
@@ -450,6 +460,7 @@ export const useThemeStore = defineStore("theme", () => {
 		reloadAppearance,
 		applyTheme,
 		hostTint,
+		activeLineOver,
 		applyOpacity,
 		applyScrollbar,
 		updateAppearance,

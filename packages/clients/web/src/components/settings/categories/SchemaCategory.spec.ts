@@ -215,7 +215,9 @@ describe("Settings › File transfer", () => {
 			config.fonts = [];
 		});
 		vi.spyOn(config, "loadSystemFonts").mockResolvedValue();
-		const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }));
+		const fetch = vi.fn(
+			async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }),
+		);
 		vi.stubGlobal("fetch", fetch);
 		const press = async (selector: string) => {
 			document.querySelector<HTMLElement>(selector)?.click();
@@ -228,7 +230,9 @@ describe("Settings › File transfer", () => {
 		await vi.waitFor(() => expect(config.loadFonts).toHaveBeenCalled());
 		await nextTick();
 		expect(
-			fetch.mock.calls.map(([url, init]) => `${init?.method} ${new URL(url).pathname}`),
+			fetch.mock.calls.map(
+				([url, init]) => `${init?.method} ${new URL(url, "http://hub").pathname}`,
+			),
 		).toEqual(["DELETE /api/fonts/Hack"]);
 		expect(update.mock.calls).toEqual(written);
 		// The picker closes in both cases.

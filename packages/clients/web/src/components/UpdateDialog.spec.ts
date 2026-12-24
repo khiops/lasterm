@@ -215,7 +215,7 @@ describe("when the update dialog shows (AC-8)", () => {
 			"Installing the update may close Lasterm, or the Microsoft Store may ask you to close it. Save your work first: terminals on this computer can end, whoever is viewing them, and file transfers in progress stop. Terminals kept by a Lasterm agent on another host usually keep running (a host that ends a user's processes at logout may end them): select the host after the update to reattach them. Other SSH terminals end.",
 		);
 		expect(body?.textContent).toContain("Update now asks before opening the Microsoft Store");
-		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
+		expect(dialog()?.querySelector("h2")?.textContent).toBe(
 			"A new version of Lasterm has been published",
 		);
 	});
@@ -223,7 +223,7 @@ describe("when the update dialog shows (AC-8)", () => {
 	it("shows the running version and keeps the Store offer unnumbered", async () => {
 		const offer = { key: KEY_25, occurrence: 1, mandatory: false, signal: "true" } as const;
 		await mountDialog(eligible({ offer }));
-		expect(dialog()?.querySelector("#update-dialog-title")?.textContent).toBe(
+		expect(dialog()?.querySelector("h2")?.textContent).toBe(
 			"A new version of Lasterm has been published",
 		);
 		expect(document.querySelector("#update-dialog-body > p")?.textContent).toBe(
@@ -465,8 +465,15 @@ describe("the update dialog's keyboard and names (AC-10)", () => {
 		expect(document.activeElement?.textContent?.trim()).toBe("Later");
 		expect(dialog()?.getAttribute("role")).toBe("dialog");
 		expect(dialog()?.getAttribute("aria-modal")).toBe("true");
-		expect(dialog()?.getAttribute("aria-labelledby")).toBe("update-dialog-title");
-		const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+		const name = document.getElementById(dialog()?.getAttribute("aria-labelledby") ?? "");
+		expect(name?.textContent).toBe("A new version of Lasterm has been published");
+		// Later is the first control and Update now the last: Shift+Tab goes round.
+		const tab = new KeyboardEvent("keydown", {
+			key: "Tab",
+			shiftKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
 		document.activeElement?.dispatchEvent(tab);
 		expect(tab.defaultPrevented).toBe(true);
 		expect(document.activeElement?.textContent?.trim()).toBe("Update now");

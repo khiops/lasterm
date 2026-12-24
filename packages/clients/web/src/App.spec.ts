@@ -1470,7 +1470,7 @@ describe("the window's shortcuts", () => {
 		const { hub } = await oneTerminal();
 		focusPane("P1");
 		await press("/", { ctrl: true });
-		const help = document.querySelector<HTMLElement>(".shortcuts-overlay");
+		const help = document.querySelector(".shortcuts-dialog")?.parentElement;
 		if (!help) throw new Error("no Shortcut Help");
 		hub.hear({
 			type: "AUTH_PROMPT",
@@ -1481,7 +1481,7 @@ describe("the window's shortcuts", () => {
 			deliveryEpoch: 0,
 		});
 		await settle();
-		const password = document.querySelector<HTMLElement>(".apd-backdrop");
+		const password = document.querySelector(".apd-card")?.parentElement;
 		if (!password) throw new Error("no SSH password prompt");
 		expect(Number(getComputedStyle(password).zIndex)).toBeGreaterThan(
 			Number(getComputedStyle(help).zIndex),
@@ -3087,7 +3087,7 @@ describe("the host-group dialogs when the hub refuses", () => {
 	const groupWindow = () =>
 		mountWindow({ hosts: [ALPHA, OPS], hostGroups: [{ id: "G1", name: "ops" }] });
 	const dialogShown = () =>
-		document.querySelector(".group-action-dialog .dialog-title")?.textContent?.trim() ?? null;
+		document.querySelector(".group-action-dialog h2")?.textContent?.trim() ?? null;
 	const refusalShown = () =>
 		document.querySelector('.group-action-dialog [role="alert"]')?.textContent?.trim() ?? null;
 	const refuse = (hub: FakeHub, request: string) =>
@@ -3107,6 +3107,27 @@ describe("the host-group dialogs when the hub refuses", () => {
 
 		expect(dialogShown()).toBe(dialog.title);
 		expect(refusalShown()).toBe("The hub keeps that group as it is.");
+	});
+
+	it.each(DIALOGS)("says a second refusal of $title only once it has come", async (dialog) => {
+		const { hub } = await groupWindow();
+		refuse(hub, dialog.request);
+		await dialog.open();
+		await dialog.confirm();
+		expect(refusalShown()).toBe("The hub keeps that group as it is.");
+
+		let answer: () => void = () => {};
+		hub.answers.set(
+			dialog.request,
+			() =>
+				new Promise<Response>((resolve) => {
+					answer = () => resolve(json({ error: { code: "X", message: "Still not." } }, 409));
+				}),
+		);
+		await dialog.confirm();
+		expect(refusalShown()).toBeNull();
+		answer();
+		await vi.waitFor(() => expect(refusalShown()).toBe("Still not."));
 	});
 
 	it("requires a fresh Enter before deleting a group revealed by an SSH password response", async () => {
@@ -4126,7 +4147,7 @@ it("keeps the host-key decision above a standalone password prompt and restores 
 	});
 	await settle();
 	expect(document.activeElement).toBe(button("Reject"));
-	expect(password?.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	expect(password?.closest(".apd-card")?.parentElement?.inert).toBe(true);
 	expect((await press("Tab", {}, document.body)).defaultPrevented).toBe(true);
 	expect(document.activeElement).toBe(button("SHA256:standalone-key"));
 	await press("Enter", {}, password);
@@ -4227,7 +4248,7 @@ it("gives the keyboard to the host-key decision that covers SSH Ports", async ()
 it.each([
 	{
 		title: "Verify Remote Agent",
-		selector: '[aria-labelledby="abv-title"]',
+		selector: ".abv-card",
 		decision: "Reject",
 		message: {
 			type: "AGENT_BINARY_VERIFY",
@@ -4243,7 +4264,7 @@ it.each([
 	},
 	{
 		title: "Agent binary not available",
-		selector: '[aria-labelledby="adf-title"]',
+		selector: ".adf-card",
 		decision: "Close",
 		message: {
 			type: "ERROR",
@@ -4301,20 +4322,22 @@ it("keeps a native close request pending while the SSH password prompt has focus
 	portsControl.dispatchEvent(new Event("input", { bubbles: true }));
 	const requestClose = listeners.get("desktop-close-requested");
 	if (!requestClose) throw new Error("Missing native close listener.");
-	const closeDialog = () => document.querySelector('[role="dialog"][aria-label="Close Lasterm"]');
+	const closeDialog = () => document.querySelector(".close-dialog");
 
 	portsControl.focus();
 	requestClose({ event: "desktop-close-requested", id: 0, payload: { attemptId: 40 } });
 	await settle();
-	const closeCancel = () => closeDialog()?.querySelector('button[aria-label="Cancel"]');
+	const closeCancel = () => closeDialog()?.querySelector(".close-cancel");
 	expect(closeCancel()).toBeDefined();
 	expect(document.activeElement).toBe(closeCancel());
 	const quit = button("Quit completely");
 	expect(quit).toBeDefined();
+	const first = closeDialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+	first?.focus();
 	expect((await press("Tab", { shift: true })).defaultPrevented).toBe(true);
 	expect(document.activeElement).toBe(quit);
 	expect((await press("Tab")).defaultPrevented).toBe(true);
-	expect(document.activeElement).toBe(closeCancel());
+	expect(document.activeElement).toBe(first);
 	await press("Escape");
 	expect(invoke).toHaveBeenCalledWith("cancel_desktop_close", { attemptId: 40 });
 	expect(document.activeElement).toBe(portsControl);
@@ -4388,7 +4411,7 @@ it("keeps a native close request pending while the SSH password prompt has focus
 		firstConnect: true,
 	});
 	await settle();
-	expect(nextPassword.closest<HTMLElement>(".apd-backdrop")?.inert).toBe(true);
+	expect(nextPassword.closest(".apd-card")?.parentElement?.inert).toBe(true);
 	const responses = hub.frames("AUTH_PROMPT_RESPONSE").length;
 	// An Enter that was targeted at the password before the key warning arrived must not submit it.
 	await press("Enter", {}, nextPassword);
@@ -4562,9 +4585,9 @@ describe("updating an older agent, from the host's menu (#1185)", () => {
 		expect(asking()).toBe(true);
 
 		await press("/", { ctrl: true });
-		const overlay = document.querySelector(".shortcuts-overlay");
+		const overlay = document.querySelector(".shortcuts-dialog")?.parentElement;
 		const confirmation = document.querySelector(".confirm-dialog")?.parentElement;
-		if (overlay === null || !confirmation) throw new Error("both dialogs must be open");
+		if (!overlay || !confirmation) throw new Error("both dialogs must be open");
 		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
 		expect(Number(getComputedStyle(overlay).zIndex)).toBeGreaterThan(
 			Number(getComputedStyle(confirmation).zIndex),

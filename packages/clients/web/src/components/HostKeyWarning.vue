@@ -1,114 +1,119 @@
 <template>
 	<Teleport to="body">
-		<div
+		<DialogFrame
 			v-if="prompt"
-			class="hkw-backdrop"
+			ref="frame"
+			class="hkw-card"
+			role="dialog"
+			aria-modal="true"
+			:title="t(prompt.firstConnect ? hostVerification.first : hostVerification.changed)"
+			:layer="10200"
+			:width="500"
 			@keydown.stop="onKeydown"
 		>
-			<div
-					ref="dialogEl"
-					class="hkw-card"
-					role="dialog"
-					aria-modal="true"
-					aria-labelledby="hkw-title"
+			<template #icon>
+				<AppIcon name="warning" class="hkw-icon" :class="prompt.firstConnect ? 'text-warning' : 'text-error'" />
+			</template>
+
+			<p class="hkw-hostname">{{ prompt.hostname }}</p>
+
+			<p class="hkw-warning" :class="prompt.firstConnect ? 'text-soft' : 'text-error'">
+				{{ t(prompt.firstConnect ? hostVerification.verifyFingerprint : hostVerification.changedWarning) }}
+			</p>
+
+			<div v-if="!prompt.firstConnect && prompt.oldFingerprint" class="hkw-fingerprint-block">
+				<span class="hkw-fp-label">{{ t(hostVerification.previousKey) }}</span>
+				<AppButton
+					class="hkw-fp-value"
+					:title="t(isCopied('old') ? dialogActions.copied : dialogActions.copy)"
+					@click="copy('old', prompt.oldFingerprint)"
 				>
-				<div class="hkw-header">
-					<span class="hkw-icon" aria-hidden="true">&#9888;</span>
-					<h3 id="hkw-title" class="hkw-title">
-						{{ t(prompt.firstConnect ? hostVerification.first : hostVerification.changed) }}
-					</h3>
-				</div>
+					<span>{{ prompt.oldFingerprint }}</span>
+					<AppIcon :name="isCopied('old') ? 'check' : 'copy'" />
+				</AppButton>
+			</div>
 
-				<p class="hkw-hostname">{{ prompt.hostname }}</p>
+			<div class="hkw-fingerprint-block">
+				<span class="hkw-fp-label">{{ t(prompt.firstConnect ? hostVerification.fingerprint : hostVerification.newKey) }}</span>
+				<AppButton
+					class="hkw-fp-value"
+					:title="t(isCopied('new') ? dialogActions.copied : dialogActions.copy)"
+					@click="copy('new', prompt.fingerprint)"
+				>
+					<span>{{ prompt.fingerprint }}</span>
+					<AppIcon :name="isCopied('new') ? 'check' : 'copy'" />
+				</AppButton>
+			</div>
 
-				<p class="hkw-warning">
-					{{ t(prompt.firstConnect ? hostVerification.verifyFingerprint : hostVerification.changedWarning) }}
-				</p>
-
-				<template v-if="!prompt.firstConnect && prompt.oldFingerprint">
-					<div class="hkw-fingerprint-block">
-						<span class="hkw-fp-label">{{ t(hostVerification.previousKey) }}</span>
-						<button
-							class="hkw-fp-value"
-							type="button"
-							:title="t(copiedOld ? dialogActions.copied : dialogActions.copy)"
-							@click="copyOld"
-						>{{ prompt.oldFingerprint }}</button>
-					</div>
-				</template>
-
-				<div class="hkw-fingerprint-block">
-					<span class="hkw-fp-label">{{ t(prompt.firstConnect ? hostVerification.fingerprint : hostVerification.newKey) }}</span>
-					<button
-						class="hkw-fp-value"
-						:class="{ 'hkw-fp-new': !prompt.firstConnect }"
-						type="button"
-						:title="t(copiedNew ? dialogActions.copied : dialogActions.copy)"
-						@click="copyNew"
-					>{{ prompt.fingerprint }}</button>
-				</div>
-
-				<!-- What the hub found in the known_hosts files it reads, and no more: it
-				     cannot tell whether OpenSSH uses those files, and the line may be the
-				     host's ~/.ssh/config alias rather than the address shown (#1217). -->
-				<template v-if="prompt.knownHosts?.verdict === 'trusted'">
-					<p class="hkw-known">
-						<InlineMessage :value="hostVerification.exactKey">
-							<template #location><code>{{ prompt.knownHosts.file }}:{{ prompt.knownHosts.line }}</code></template>
-						</InlineMessage>
-					</p>
-					<!-- The setting applies to first connections only: offered on a
-					     changed key, it would promise a question it never skips. -->
-					<template v-if="prompt.firstConnect">
-						<label class="hkw-known-choice">
-							<input
-								v-model="trustKnownHosts"
-								type="checkbox"
-								:disabled="savingPreference"
-								@change="saveTrustKnownHosts"
-							/>
-							<span>
-								<InlineMessage :value="hostVerification.trustKnown">
-									<template #knownHosts><code>known_hosts</code></template>
-								</InlineMessage>
-							</span>
-						</label>
-						<p v-if="preferenceError !== null" class="hkw-known-error">{{ message(language.locale, hostVerification.saveFailed, { detail: preferenceError }) }}</p>
-					</template>
-				</template>
-
-				<p v-else-if="prompt.knownHosts?.verdict === 'other-key'" class="hkw-known-warning">
-					<InlineMessage :value="hostVerification.differentKey">
+			<!-- What the hub found in the known_hosts files it reads, and no more: it
+			     cannot tell whether OpenSSH uses those files, and the line may be the
+			     host's ~/.ssh/config alias rather than the address shown (#1217). -->
+			<template v-if="prompt.knownHosts?.verdict === 'trusted'">
+				<p class="hkw-known">
+					<InlineMessage :value="hostVerification.exactKey">
 						<template #location><code>{{ prompt.knownHosts.file }}:{{ prompt.knownHosts.line }}</code></template>
 					</InlineMessage>
 				</p>
+				<!-- The setting applies to first connections only: offered on a
+				     changed key, it would promise a question it never skips. -->
+				<template v-if="prompt.firstConnect">
+					<label class="hkw-known-choice app-check">
+						<input
+							v-model="trustKnownHosts"
+							type="checkbox"
+							:disabled="savingPreference"
+							@change="saveTrustKnownHosts"
+						/>
+						<span>
+							<InlineMessage :value="hostVerification.trustKnown">
+								<template #knownHosts><code>known_hosts</code></template>
+							</InlineMessage>
+						</span>
+					</label>
+					<p
+						v-if="preferenceError !== null"
+						class="hkw-known-error text-error"
+						role="alert"
+						@vue:mounted="showError"
+					>{{ message(language.locale, hostVerification.saveFailed, { detail: preferenceError }) }}</p>
+				</template>
+			</template>
 
-				<div class="hkw-actions dialog-button-row">
-					<button
-						class="hkw-btn hkw-reject btn btn-secondary"
-						:data-prompt-id="prompt.promptId"
-						@click="handleReject"
-					>{{ t(dialogActions.reject) }}</button>
-					<button
-						class="hkw-btn hkw-trust-once btn btn-secondary btn-secondary-outline"
-						:data-prompt-id="prompt.promptId"
-						@click="handleTrustOnce"
-					>{{ t(dialogActions.trustOnce) }}</button>
-					<button
-						class="hkw-btn hkw-accept btn"
-						:data-prompt-id="prompt.promptId"
-						@click="handleAccept"
-					>
-						{{ t(prompt.firstConnect ? dialogActions.trustPermanently : hostVerification.acceptNewKey) }}
-					</button>
-				</div>
-			</div>
-		</div>
+			<p v-else-if="prompt.knownHosts?.verdict === 'other-key'" class="hkw-known-warning text-warning">
+				<InlineMessage :value="hostVerification.differentKey">
+					<template #location><code>{{ prompt.knownHosts.file }}:{{ prompt.knownHosts.line }}</code></template>
+				</InlineMessage>
+			</p>
+
+			<template #buttons>
+				<AppButton
+					size="large"
+					class="hkw-reject"
+					:data-prompt-id="prompt.promptId"
+					@click="handleReject"
+				>{{ t(dialogActions.reject) }}</AppButton>
+				<AppButton
+					size="large"
+					class="hkw-trust-once"
+					:data-prompt-id="prompt.promptId"
+					@click="handleTrustOnce"
+				>{{ t(dialogActions.trustOnce) }}</AppButton>
+				<AppButton
+					size="large"
+					:kind="prompt.firstConnect ? 'main' : 'danger'"
+					class="hkw-accept"
+					:data-prompt-id="prompt.promptId"
+					@click="handleAccept"
+				>
+					{{ t(prompt.firstConnect ? dialogActions.trustPermanently : hostVerification.acceptNewKey) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, type VNode } from "vue";
 import { dialogActions, hostVerification } from "../i18n/dialog-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { useAuthStore } from "../stores/auth.js";
@@ -117,6 +122,9 @@ import { useHostVerifyStore } from "../stores/host-verify.js";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
+import DialogFrame from "./DialogFrame.vue";
 import InlineMessage from "./InlineMessage.vue";
 
 const props = defineProps<{
@@ -129,7 +137,8 @@ function t(value: LocalizedMessage): string {
 	return message(language.locale, value);
 }
 const prompt = computed(() => store.currentPrompt);
-const dialogEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const dialogEl = computed(() => frame.value?.card ?? null);
 const { onKeydown } = useModalFocus({
 	raiseOnOpen: true,
 	open: () => prompt.value ?? false,
@@ -140,8 +149,20 @@ const { onKeydown } = useModalFocus({
 	fallback: () => props.fallbackFocus?.() ?? null,
 });
 
-const copiedOld = ref(false);
-const copiedNew = ref(false);
+/** What was just copied, and from which question: the next one shows its own as not copied. */
+const copied = ref<string[]>([]);
+const isCopied = (which: "old" | "new") =>
+	copied.value.includes(`${which} ${prompt.value?.promptId}`);
+
+async function copy(which: "old" | "new", value: string | undefined): Promise<void> {
+	if (!value) return;
+	const mark = `${which} ${prompt.value?.promptId}`;
+	await navigator.clipboard.writeText(value);
+	copied.value.push(mark);
+	setTimeout(() => {
+		copied.value.shift();
+	}, 1500);
+}
 
 /**
  * The checkbox is a setting, not part of the answer to this prompt: it says
@@ -157,6 +178,11 @@ const copiedNew = ref(false);
 const trustKnownHosts = ref(false);
 const savingPreference = ref(false);
 const preferenceError = ref<string | null>(null);
+
+/** A refusal comes under what scrolls: bring it into view. */
+function showError({ el }: VNode): void {
+	(el as HTMLElement).scrollIntoView({ block: "nearest" });
+}
 
 async function saveTrustKnownHosts(event: Event): Promise<void> {
 	const wanted = (event.currentTarget as HTMLInputElement).checked;
@@ -182,24 +208,6 @@ async function saveTrustKnownHosts(event: Event): Promise<void> {
 	}
 }
 
-async function copyOld(): Promise<void> {
-	if (!prompt.value) return;
-	await navigator.clipboard.writeText(prompt.value.oldFingerprint);
-	copiedOld.value = true;
-	setTimeout(() => {
-		copiedOld.value = false;
-	}, 1500);
-}
-
-async function copyNew(): Promise<void> {
-	if (!prompt.value) return;
-	await navigator.clipboard.writeText(prompt.value.fingerprint);
-	copiedNew.value = true;
-	setTimeout(() => {
-		copiedNew.value = false;
-	}, 1500);
-}
-
 function promptIdFromEvent(event: MouseEvent): string | undefined {
 	return (event.currentTarget as HTMLElement | null)?.dataset.promptId;
 }
@@ -218,148 +226,64 @@ function handleReject(event: MouseEvent): void {
 </script>
 
 <style scoped>
-.hkw-backdrop {
-	position: fixed;
-	inset: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	background: rgba(0, 0, 0, 0.55);
-	z-index: 10200;
-}
-
-.hkw-card {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 10px;
-	padding: 24px 28px;
-	width: 440px;
-	max-width: calc(100vw - 48px);
-	box-shadow: var(--nt-shadow);
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-	animation: hkw-slide-in 0.2s ease-out;
-}
-
-@keyframes hkw-slide-in {
-	from {
-		transform: translateY(-12px);
-		opacity: 0;
-	}
-	to {
-		transform: translateY(0);
-		opacity: 1;
-	}
-}
-
-.hkw-header {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-}
-
 .hkw-icon {
-	font-size: 20px;
-	color: #e5534b;
-	flex-shrink: 0;
-}
-
-.hkw-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: #e5534b;
+	width: 20px;
+	height: 20px;
 }
 
 .hkw-hostname {
-	margin: 0;
-	font-size: 13px;
-	font-weight: 500;
-	color: var(--nt-fg);
+	margin: 0 0 6px;
+	font-weight: 600;
 }
 
 .hkw-warning {
 	margin: 0;
-	font-size: 12px;
-	color: var(--nt-text-muted);
-	line-height: 1.5;
 }
 
 .hkw-fingerprint-block {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
+	margin-top: 14px;
 }
 
 .hkw-fp-label {
-	font-size: 11px;
-	color: var(--nt-text-muted);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
+	color: var(--s-soft);
+	font-size: 12px;
 }
 
-.hkw-fp-value {
+.hkw-fp-value.app-button {
+	height: auto;
+	min-height: 30px;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 7px 10px;
 	font-family: monospace;
-	font-size: 11px;
-	background: var(--nt-tab-bar);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	padding: 6px 8px;
-	color: var(--nt-fg);
-	cursor: pointer;
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 1.45;
 	text-align: left;
+	white-space: normal;
 	word-break: break-all;
-	transition: border-color 0.12s;
 }
 
-.hkw-fp-value:hover {
-	border-color: var(--nt-accent);
-}
-
-.hkw-fp-new {
-	border-color: rgba(229, 83, 75, 0.4);
+.hkw-known,
+.hkw-known-choice,
+.hkw-known-error,
+.hkw-known-warning {
+	margin: 14px 0 0;
 }
 
 .hkw-known {
-	margin: 0 0 8px;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
-}
-
-.hkw-known code {
-	font-size: 11px;
+	color: var(--s-soft);
 }
 
 .hkw-known-choice {
-	display: flex;
-	gap: 8px;
 	align-items: flex-start;
-	margin: 0 0 12px;
-	font-size: 12px;
-	color: var(--nt-text-secondary);
-	cursor: pointer;
+	font-size: 13px;
 }
 
 .hkw-known-error {
-	margin: -6px 0 12px;
-	font-size: 12px;
-	color: var(--nt-danger);
+	margin-top: 6px;
 }
-
-.hkw-known-warning {
-	margin: 0 0 12px;
-	font-size: 12px;
-	color: var(--nt-badge-warning, #f9e2af);
-}
-
-.hkw-actions {
-	margin-top: 4px;
-}
-
-.hkw-accept {
-	--dialog-button-bg: #e5534b;
-	--dialog-button-fg: #000;
-}
-
 </style>

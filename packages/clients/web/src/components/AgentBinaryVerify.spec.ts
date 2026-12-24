@@ -88,12 +88,14 @@ describe("agent binary verification", () => {
 	});
 
 	it("marks a value as copied for its own question only", async () => {
-		vi.stubGlobal("navigator", { clipboard: { writeText: async () => {} } });
+		const writeText = vi.fn(async () => {});
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
 		try {
 			await mountPrompt();
 			const value = () => document.querySelector<HTMLButtonElement>(".abv-hash-value");
 			value()?.click();
 			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(writeText.mock.calls).toEqual([["b".repeat(64)]]);
 			expect(value()?.title).toBe("Copied!");
 			const store = useAgentVerifyStore();
 			const shown = store.currentPrompt;

@@ -3077,6 +3077,27 @@ describe("the host-group dialogs when the hub refuses", () => {
 		expect(refusalShown()).toBe("The hub keeps that group as it is.");
 	});
 
+	it.each(DIALOGS)("says a second refusal of $title only once it has come", async (dialog) => {
+		const { hub } = await groupWindow();
+		refuse(hub, dialog.request);
+		await dialog.open();
+		await dialog.confirm();
+		expect(refusalShown()).toBe("The hub keeps that group as it is.");
+
+		let answer: () => void = () => {};
+		hub.answers.set(
+			dialog.request,
+			() =>
+				new Promise<Response>((resolve) => {
+					answer = () => resolve(json({ error: { code: "X", message: "Still not." } }, 409));
+				}),
+		);
+		await dialog.confirm();
+		expect(refusalShown()).toBeNull();
+		answer();
+		await vi.waitFor(() => expect(refusalShown()).toBe("Still not."));
+	});
+
 	it("requires a fresh Enter before deleting a group revealed by an SSH password response", async () => {
 		const { hub } = await groupWindow();
 		await rightClick(document.querySelector(".group-header"));

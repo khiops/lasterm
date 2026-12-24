@@ -1,6 +1,7 @@
 <template>
 	<!-- In the corner, with nothing drawn over the window: a press beside it goes to what is there.
-	     Another request brings a new card: a press begun on the first allows nothing of the second. -->
+	     A request of another client, or for another terminal, brings a new card: a press begun on
+	     the first does not allow it. -->
 	<Teleport to="body">
 		<DialogFrame
 			v-if="request"
@@ -147,11 +148,9 @@ function autoDeny(): void {
 @keyframes slide-in {
 	from {
 		transform: translateY(16px);
-		opacity: 0;
 	}
 	to {
 		transform: translateY(0);
-		opacity: 1;
 	}
 }
 

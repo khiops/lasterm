@@ -120,8 +120,8 @@ defineExpose({ card });
 </script>
 
 <style scoped>
-/* In a pane too short for all of it, what is said and what to remember scroll: the title, Cancel
-   and Paste stay in view. */
+/* In a pane too short for all of it, what is said and what to remember scroll, and the title,
+   Cancel and Paste stay in view; lower than those, the card scrolls. */
 .paste-confirm {
 	position: absolute;
 	left: 50%;

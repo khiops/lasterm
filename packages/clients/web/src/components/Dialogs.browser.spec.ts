@@ -515,14 +515,25 @@ it("gives the questions outside a dialog's row the same order and kinds", async 
 	expect(getComputedStyle(backdrop).backgroundColor, "dims nothing").toBe("rgba(0, 0, 0, 0)");
 
 	await open(CASES["the recordings"]!);
-	const rows = document.querySelectorAll(".rec-row .app-button");
-	expect(rows.length).toBeGreaterThan(0);
-	expect([...rows].map(kindOf), "a row's own").toEqual([...rows].map(() => "ordinary"));
+	const own = [...document.querySelectorAll('[data-recording$="2"] button')];
+	expect(own.map((el) => [el.textContent?.trim(), kindOf(el)])).toEqual([
+		["Replay", "ordinary"],
+		["Save…", "ordinary"],
+		["Discard", "ordinary"],
+	]);
 	await press(".rec-discard");
 	expect(rowOf(".rec-row__confirm")).toEqual([
 		["Keep", "ordinary"],
 		["Discard", "danger"],
 	]);
+});
+
+it("starts on opening a file when there is no recording", async () => {
+	await mount(
+		() => h(RecordingsModal),
+		() => vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue(),
+	);
+	expect(document.activeElement?.textContent?.trim()).toBe("Open a .cast file…");
 });
 
 describe("leaving a dialog that has no cross", () => {
@@ -793,7 +804,7 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			seen.add(look);
 			await inEachState(el, (state) => {
 				if (state === "pressed") oneWash(el, `${what}, ${look}`);
-				if (el.textContent?.trim() || el instanceof HTMLInputElement) reads(el, state);
+				for (const text of el instanceof HTMLInputElement ? [el] : textsIn(el)) reads(text, state);
 				if (el instanceof HTMLInputElement && el.placeholder !== "")
 					reads(el, `${state}, its placeholder`, "::placeholder");
 				for (const icon of el.querySelectorAll("svg")) isSeen(icon, `${what}, an icon ${state}`);
@@ -874,6 +885,10 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 
 		await mount(() => h("div", { style: "position: relative; height: 500px" }, [paste()]));
 		await expectReadable(one(".paste-confirm"), "a paste");
+		await userEvent.click(one('.paste-confirm input[value="global"]'));
+		await settle();
+		expect(document.querySelectorAll(".paste-confirm input:checked")).toHaveLength(2);
+		await expectReadable(one(".paste-confirm"), "a paste, everywhere from now on");
 
 		// Under the rail and in the settings, on the window's own ground.
 		await mount(() =>

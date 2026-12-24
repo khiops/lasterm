@@ -150,16 +150,17 @@ const { onKeydown } = useModalFocus({
 });
 
 /** What was just copied, and from which question: the next one shows its own as not copied. */
-const copied = ref<string | null>(null);
-const isCopied = (which: "old" | "new") => copied.value === `${which} ${prompt.value?.promptId}`;
+const copied = ref<string[]>([]);
+const isCopied = (which: "old" | "new") =>
+	copied.value.includes(`${which} ${prompt.value?.promptId}`);
 
 async function copy(which: "old" | "new", value: string | undefined): Promise<void> {
 	if (!value) return;
 	const mark = `${which} ${prompt.value?.promptId}`;
 	await navigator.clipboard.writeText(value);
-	copied.value = mark;
+	copied.value.push(mark);
 	setTimeout(() => {
-		if (copied.value === mark) copied.value = null;
+		copied.value.shift();
 	}, 1500);
 }
 

@@ -100,12 +100,14 @@ describe("the host key question", () => {
 	});
 
 	it("marks a value as copied for its own question only", async () => {
-		vi.stubGlobal("navigator", { clipboard: { writeText: async () => {} } });
+		const writeText = vi.fn(async () => {});
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
 		try {
 			await ask(true, KNOWN);
 			const value = () => document.querySelector<HTMLButtonElement>(".hkw-card .app-button[title]");
 			value()?.click();
 			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(writeText.mock.calls).toEqual([["SHA256:new"]]);
 			expect(value()?.title).toBe("Copied!");
 			const store = useHostVerifyStore();
 			store.reject("prompt-1");

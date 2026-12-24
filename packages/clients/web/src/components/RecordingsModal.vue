@@ -103,6 +103,9 @@ const full = computed(() => recordings.capBytes > 0 && recordings.usedBytes >= r
 const { onKeydown } = useModalFocus({
 	open: () => opened.value,
 	root,
+	// With no recording, what there is to do is to open a file.
+	initial: () =>
+		recordings.rows.length === 0 ? (root.value?.querySelector<HTMLElement>(".rec-open") ?? null) : null,
 	close: () => {
 		if (playing.value === null) emit("close");
 	},

@@ -82,17 +82,13 @@ function onLocalLstat(actions: Record<string, () => void>): void {
 	syncBuiltinESMExports();
 }
 
-/** An environment whose `stat` fails for the name `unreadable`, as for a file gone or out of reach. */
-function statFailingFor(name: string): NodeJS.ProcessEnv {
+/** An environment whose `stat` runs `first` in its shell, then what it is. */
+function statAfter(first: string): NodeJS.ProcessEnv {
 	const bin = join(process.env.TMPDIR ?? "/tmp", `lasterm-stat-${process.pid}-${Date.now()}`);
 	mkdirSync(bin);
 	restore.push(() => rmSync(bin, { recursive: true, force: true }));
 	const real = execFileSync("/bin/sh", ["-c", "command -v stat"]).toString().trim();
-	writeFileSync(
-		join(bin, "stat"),
-		`#!/bin/sh\nfor a do case $a in *${name}) exit 1;; esac; done\nexec ${real} "$@"\n`,
-		{ mode: 0o755 },
-	);
+	writeFileSync(join(bin, "stat"), `#!/bin/sh\n${first}\nexec ${real} "$@"\n`, { mode: 0o755 });
 	return { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` };
 }
 
@@ -343,7 +339,10 @@ describe("entries that change or refuse while a folder is read (#840)", () => {
 	);
 
 	it.skipIf(windowsMachine)("does not say gone what a POSIX shell could not look at", async () => {
-		const h = await start(execKind("posix"), { execEnv: statFailingFor("vanished") });
+		// As for a file gone, or out of reach.
+		const h = await start(execKind("posix"), {
+			execEnv: statAfter("for a do case $a in *vanished) exit 1;; esac; done"),
+		});
 		writeFileSync(h.local("vanished"), "x");
 		writeFileSync(h.local("fine"), "x");
 		mkdirSync(h.local("alone"));
@@ -500,18 +499,21 @@ describe("a tree nobody waits for, or too large (#840)", () => {
 			let commands = 0;
 			let leave = (): void => {};
 			const h = await start(execKind("posix"), {
+				execEnv: statAfter("sleep 0.2"),
 				allowExec: () => {
 					if (++commands === 5) leave();
 					return true;
 				},
 			});
-			for (let i = 0; i < 200; i++) mkdirSync(h.local(`d${i}`));
+			for (let i = 0; i < 20; i++) {
+				mkdirSync(h.local(`d${i}`));
+				writeFileSync(h.local(`d${i}`, "f"), "x");
+			}
 			const client = await leavingClient(h);
 			leave = client.leave;
 			await client.left;
-			await new Promise((resolve) => setTimeout(resolve, 500));
-			expect(commands).toBeGreaterThanOrEqual(5);
-			expect(commands).toBeLessThanOrEqual(40);
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			expect(commands).toBe(5);
 		},
 	);
 

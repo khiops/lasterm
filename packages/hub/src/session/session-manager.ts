@@ -446,9 +446,7 @@ export class SessionManager {
 	/** The uploads to each host (#833): they hold its connection as its terminals do. */
 	private transfers: HostTransfers | null = null;
 	/** The downloads that read from each host (#840). */
-	private readonly downloads = new DownloadHolds((hostId) => {
-		if (this.transfersOn(hostId) === 0) this.transfersEnded(hostId);
-	});
+	private readonly downloads = new DownloadHolds((hostId) => this.transfersEnded(hostId));
 	/** Replaces an agent older than this hub once it holds nothing of it (#805). */
 	private readonly retirement: AgentRetirement;
 	/**

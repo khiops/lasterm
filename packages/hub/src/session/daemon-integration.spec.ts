@@ -446,14 +446,17 @@ describe("the hub's detailed logging", () => {
 
 	/**
 	 * The detail is written in the background, in order: once a line queued now is
-	 * in the file, all those queued before it are. The line is for a message the
-	 * agent sends of a type the hub does not know, listed as `other`.
+	 * in the file, all those queued before it that could be written are. The line
+	 * is for a message the agent sends of a type the hub does not know, listed as
+	 * `other`, with a channel id of its own. Gives that id.
 	 */
-	async function written({ home, agent }: Pick<Bench, "home" | "agent">): Promise<void> {
-		const marks = () => home.lines().filter(({ type }) => type === "other").length;
-		const before = marks();
-		agent.send({ type: "SPEC_MARK" } as unknown as ProtocolMessage);
-		await until("the detail written", () => marks() > before);
+	async function written({ home, agent }: Pick<Bench, "home" | "agent">): Promise<string> {
+		const channelId = generateId();
+		agent.send({ type: "SPEC_MARK", channelId } as unknown as ProtocolMessage);
+		await until("the detail written", () =>
+			home.lines().some((line) => line.channelId === channelId),
+		);
+		return channelId;
 	}
 
 	describe("output is counted, not listed", () => {
@@ -529,14 +532,14 @@ describe("the hub's detailed logging", () => {
 			}
 			window.send({ type: "PING" } as ProtocolMessage);
 			await until("all taken", () => window.heard.some(({ type }) => type === "PONG"));
-			await written({ home, agent });
+			const mark = await written({ home, agent });
 			await advance(11_000);
 			await until("counts", () => counts(home, "SNAPSHOT_RES").length > 0);
 			expect(total(counts(home, "SNAPSHOT_RES"), "count")).toBe(3);
 			expect(counts(home, "RESIZE")).toHaveLength(1);
 			expect(total(counts(home, "RESIZE"), "count")).toBe(1_040);
 			const listed = home.lines().filter((line) => line.msg === "message received");
-			expect(listed.filter(({ type }) => type !== "other")).toEqual([]);
+			expect(listed).toEqual([expect.objectContaining({ type: "other", channelId: mark })]);
 			agent.stream.resume();
 			await until("the last resize", () =>
 				agent.got.some((m) => m.type === "RESIZE" && (m as { cols: number }).cols === 81),
@@ -718,8 +721,21 @@ describe("the hub's detailed logging", () => {
 					{ ...only("ERROR", channelId, "received"), code },
 				]);
 				// The usual log, at its most detailed here, has its line for the mark alone.
-				const said = stderr.mock.calls.map(([text]) => String(text));
-				expect(said.filter((text) => !text.includes("SPEC_MARK"))).toEqual([]);
+				const said = stderr.mock.calls.map(([text]) => String(text)).join("");
+				expect(
+					said
+						.split("\n")
+						.filter(Boolean)
+						.map((line) => JSON.parse(line)),
+				).toEqual([
+					{
+						ts: expect.any(String),
+						lvl: "debug",
+						msg: "lasterm-agent: received message",
+						connId: expect.any(Number),
+						messageType: "SPEC_MARK",
+					},
+				]);
 			},
 		);
 

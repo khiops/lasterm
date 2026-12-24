@@ -3584,17 +3584,32 @@ async fn output_is_counted_not_listed() {
         ])
         .await;
     }
-    tokio::time::sleep_until(begun + Duration::from_secs(15)).await;
+    // The agent says a terminal's output is held back once in 10 seconds: past
+    // that since the first print, the next time has a line of its own.
+    let again = tokio::time::Instant::now() + Duration::from_secs(10);
+    tokio::time::sleep_until(again.max(begun + Duration::from_secs(15))).await;
+    let held_back_lines = || {
+        let lines = fixture.detail();
+        let held = lines
+            .iter()
+            .filter(|l| l.message().starts_with("output held back"));
+        held.count()
+    };
+    let before = held_back_lines();
     // Not read for a while, and until the agent has held output back: a busy
     // machine can take longer than that to start printing.
     hub.reading.send_replace(false);
     ask_to_print(&mut hub, &channel, &file, "second").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    fixture
-        .detail_with("output held back", |line| {
-            line.message().starts_with("output held back")
-        })
-        .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while held_back_lines() == before {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the agent did not hold the second print back; the detail holds\n{}",
+            fixture.detail_text()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     hub.reading.send_replace(true);
     file_printed(&mut hub, &channel, "second").await;
     assert!(

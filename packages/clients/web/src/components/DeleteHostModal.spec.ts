@@ -68,10 +68,10 @@ function refusal(status: number, code: string, message: string): Response {
 
 /** The dialog is teleported to the body. */
 const alert = (): HTMLElement | null =>
-	document.body.querySelector(".dialog-actions [role='alert']");
+	document.body.querySelector(".delete-host-modal [role='alert']");
 
 async function clickDelete(): Promise<void> {
-	document.body.querySelector<HTMLButtonElement>(".dialog-actions .btn-danger")?.click();
+	document.body.querySelector<HTMLButtonElement>(".delete-host-modal .btn-danger")?.click();
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
@@ -104,6 +104,19 @@ describe("DeleteHostModal when the hub refuses (#734)", () => {
 		expect(alert()).toBeNull();
 		expect(onDeleted).toHaveBeenCalledOnce();
 		expect(onClose).toHaveBeenCalledOnce();
+	});
+
+	it("says a second refusal anew, in the same words", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			refusal(409, "HOST_BUSY", "This host's agent is being stopped."),
+		);
+		mountModal();
+		await clickDelete();
+		const first = alert();
+		expect(first).not.toBeNull();
+		await clickDelete();
+		expect(alert()?.textContent).toBe("This host's agent is being stopped.");
+		expect(first?.isConnected).toBe(false);
 	});
 
 	it("says so when the hub does not answer", async () => {

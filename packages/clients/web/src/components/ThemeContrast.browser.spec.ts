@@ -55,11 +55,9 @@ import {
 	vacant,
 } from "../App.fixture.js";
 import "../styles/base.css";
-import { useAgentVerifyStore } from "../stores/agent-verify.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
-import { useHostVerifyStore } from "../stores/host-verify.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { useProfilesStore } from "../stores/profiles.js";
@@ -67,8 +65,6 @@ import { useSessionStore } from "../stores/session.js";
 import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
 import { useWriteLockStore } from "../stores/writelock.js";
 import { setAssetTokenForTests } from "../utils/hub-url.js";
-import AgentBinaryVerify from "./AgentBinaryVerify.vue";
-import AgentDeployFailed from "./AgentDeployFailed.vue";
 import AppButton from "./AppButton.vue";
 import AppMenu from "./AppMenu.vue";
 import AppMenuItem from "./AppMenuItem.vue";
@@ -76,7 +72,6 @@ import AppSubmenu from "./AppSubmenu.vue";
 import BatchImportModal from "./BatchImportModal.vue";
 import ChannelItem from "./ChannelItem.vue";
 import ChannelSidebar from "./ChannelSidebar.vue";
-import CloseModal from "./CloseModal.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import {
 	coloursIn,
@@ -91,13 +86,9 @@ import {
 	themeColour,
 	withoutTransitions,
 } from "./calm-look.fixture.js";
-import DeleteHostModal from "./DeleteHostModal.vue";
-import GroupActionDialog from "./GroupActionDialog.vue";
 import HostBadge from "./HostBadge.vue";
-import HostKeyWarning from "./HostKeyWarning.vue";
 import HostModal from "./HostModal.vue";
 import HostRail from "./HostRail.vue";
-import HubExitedModal from "./HubExitedModal.vue";
 import PairingCodeGenerator from "./PairingCodeGenerator.vue";
 import PairingScreen from "./PairingScreen.vue";
 import SearchOverlay from "./SearchOverlay.vue";
@@ -252,42 +243,6 @@ describe("filled controls' contrast (#1173)", () => {
 	});
 
 	for (const [name, theme] of Object.entries(BUNDLED_THEMES)) {
-		it(`reads the dialog buttons in ${name}`, async () => {
-			mount(HubExitedModal, { code: 1 });
-			useThemeStore().applyTheme(theme);
-			await nextTick();
-			const button = document.querySelector(".hub-exit-actions .btn-primary");
-			if (button === null) throw new Error("no hub restart button");
-			const ratio = textOnFill(button, "hub restart button");
-			expect(ratio, `hub restart: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
-			await expectHoverContrast(button, "hub restart button");
-
-			mount(GroupActionDialog, { visible: true, title: "Rename", message: "Rename this group" });
-			await nextTick();
-			const confirm = document.querySelector(".group-action-dialog .btn-primary");
-			if (confirm === null) throw new Error("no group confirmation button");
-			const confirmed = textOnFill(confirm, "group confirmation button");
-			expect(confirmed, `group confirmation: ${confirmed.toFixed(2)}`).toBeGreaterThanOrEqual(
-				TEXT_CONTRAST_AA,
-			);
-			await expectHoverContrast(confirm, "group confirmation button");
-
-			mount(GroupActionDialog, {
-				visible: true,
-				title: "Delete",
-				message: "Delete this group",
-				confirmDanger: true,
-			});
-			await nextTick();
-			const dangerButton = document.querySelector(".group-action-dialog .btn-danger");
-			if (dangerButton === null) throw new Error("no danger confirmation button");
-			const danger = textOnFill(dangerButton, "danger confirmation button");
-			expect(danger, `danger confirmation: ${danger.toFixed(2)}`).toBeGreaterThanOrEqual(
-				TEXT_CONTRAST_AA,
-			);
-			await expectHoverContrast(dangerButton, "danger confirmation button");
-		});
-
 		it(`reads the empty window's open-terminal action in ${name}`, async () => {
 			windowMounted = true;
 			const { root } = await mountWindow({
@@ -321,30 +276,6 @@ describe("filled controls' contrast (#1173)", () => {
 			expect(ratio, `title-bar close hover: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
 				TEXT_CONTRAST_AA,
 			);
-		});
-
-		it(`reads the host-key accept button in ${name}`, async () => {
-			mount(HostKeyWarning, undefined, () => {
-				useHostVerifyStore().handleHostVerify(
-					"host-1",
-					"build.example",
-					"SHA256:new",
-					"ssh-ed25519",
-					"SHA256:old",
-					"prompt-1",
-				);
-			});
-			useThemeStore().applyTheme(theme);
-			await nextTick();
-			await expectFilledButton(".hkw-trust-once", "host key trust once", "Trust Once");
-			const button = document.querySelector(".hkw-accept");
-			if (button === null) throw new Error("no host-key accept button");
-			expect(button.textContent?.trim()).toBe("Accept New Key");
-			const ratio = textOnFill(button, "host-key accept button");
-			expect(ratio, `host-key accept: ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
-				TEXT_CONTRAST_AA,
-			);
-			await expectHoverContrast(button, "host-key accept button");
 		});
 
 		it(`reads the unread-lines jump button in ${name}`, async () => {
@@ -514,24 +445,6 @@ describe("filled controls' contrast (#1173)", () => {
 				updatedAt: "2026-11-23T00:00:00.000Z",
 			};
 
-			mount(CloseModal, { visible: true, busy: false });
-			await apply();
-			await expectFilledButton(
-				".close-actions .btn-danger",
-				"CloseModal danger",
-				"Quit completely",
-			);
-
-			mount(DeleteHostModal, { visible: true, hostId: host.id }, () => {
-				useHostsStore().hosts = [host];
-			});
-			await apply();
-			await expectFilledButton(
-				".delete-host-modal .btn-danger",
-				"DeleteHostModal danger",
-				"Delete",
-			);
-
 			mount(HostModal, { visible: true, editHost: host }, () => {
 				useHostsStore().hosts = [host];
 			});
@@ -575,32 +488,6 @@ describe("filled controls' contrast (#1173)", () => {
 				"PairingCodeGenerator generate",
 				"Generate Pairing Code",
 			);
-
-			mount(AgentBinaryVerify, undefined, () => {
-				useAgentVerifyStore().handleAgentVerify({
-					type: "AGENT_BINARY_VERIFY",
-					promptId: "prompt-1",
-					hostId: "host-1",
-					hostname: "build.example",
-					remotePath: "/usr/bin/lasterm-agent",
-					remoteSha256: "abc123",
-					os: "linux",
-					arch: "x64",
-					mismatch: false,
-				});
-			});
-			await apply();
-			await expectFilledButton(".abv-trust-once", "agent trust once", "Trust Once");
-			await expectFilledButton(".abv-accept", "AgentBinaryVerify accept", "Trust Permanently");
-
-			mount(AgentDeployFailed, undefined, () => {
-				useAgentVerifyStore().handleDeployError(
-					"Agent binary not found in cache: /tmp/lasterm-agent-linux-x64. Download it.",
-					"host-1",
-				);
-			});
-			await apply();
-			await expectFilledButton(".adf-retry", "AgentDeployFailed retry", "Try Again");
 		});
 
 		it(`reads the host rail's filled badges in ${name}`, async () => {

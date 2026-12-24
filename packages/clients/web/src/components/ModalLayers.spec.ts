@@ -47,6 +47,11 @@ function mount(
 	return pinia;
 }
 
+/** The layer of a dialog: its backdrop's. */
+function layerOf(card: string): number {
+	return Number(getComputedStyle(document.querySelector(card)?.parentElement as Element).zIndex);
+}
+
 function pressEscape(): void {
 	document.activeElement?.dispatchEvent(
 		new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
@@ -60,17 +65,13 @@ describe("modal layers follow the dialog that opened last", () => {
 		const overlay = useShortcutsOverlay();
 		overlay.open();
 		await settle();
-		const helpLayer = Number(
-			getComputedStyle(document.querySelector(".shortcuts-overlay") as Element).zIndex,
-		);
+		const helpLayer = layerOf(".shortcuts-dialog");
 		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
 
 		visible.value = true;
 		await settle();
 
-		const closeLayer = Number(
-			getComputedStyle(document.querySelector(".close-overlay") as Element).zIndex,
-		);
+		const closeLayer = layerOf(".close-dialog");
 		expect(closeLayer).toBeGreaterThan(helpLayer);
 		expect(document.activeElement?.closest(".close-dialog")).not.toBeNull();
 		pressEscape();
@@ -94,15 +95,11 @@ describe("modal layers follow the dialog that opened last", () => {
 		);
 		await settle();
 		expect(document.activeElement?.closest(".hkw-card")).not.toBeNull();
-		const trustLayer = Number(
-			getComputedStyle(document.querySelector(".hkw-backdrop") as Element).zIndex,
-		);
+		const trustLayer = layerOf(".hkw-card");
 
 		useShortcutsOverlay().open();
 		await settle();
-		const helpLayer = Number(
-			getComputedStyle(document.querySelector(".shortcuts-overlay") as Element).zIndex,
-		);
+		const helpLayer = layerOf(".shortcuts-dialog");
 		expect(helpLayer).toBeGreaterThan(trustLayer);
 		expect(document.activeElement?.closest(".shortcuts-dialog")).not.toBeNull();
 		pressEscape();

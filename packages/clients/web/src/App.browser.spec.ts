@@ -31,7 +31,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import { DEFAULT_APPEARANCE, DEFAULT_PROFILE } from "@lasterm/shared";
 import "./styles/base.css";
-import { type ChannelRow, json } from "./App.doubles.fixture.js";
+import { type ChannelRow, CLIENT_HERE, json } from "./App.doubles.fixture.js";
 import {
 	button,
 	click,
@@ -1710,5 +1710,70 @@ describe("a menu over the window", () => {
 		await oneTerminal(GROUPED);
 		await openGroupMenu();
 		expect(menu()?.contains(elementShownAt(menu()))).toBe(true);
+	});
+});
+
+// The question about a paste of several lines belongs to its pane: the others go on being used.
+describe("a paste waiting for an answer", () => {
+	it("leaves the other pane to the mouse and the keyboard, and sends nothing in its own", async () => {
+		const { hub } = await mountWindow({
+			channels: [live("T1", CLIENT_HERE), live("T2", CLIENT_HERE)],
+			layout: {
+				tabs: [{ id: "TAB1", root: split("horizontal", term("T1", "P1"), term("T2", "P2")) }],
+			},
+		});
+		const inputs = () =>
+			hub.frames("INPUT").map((f) => [f.channelId, new TextDecoder().decode(f.data as Uint8Array)]);
+		const question = () => pane("P1")?.querySelector(".paste-confirm") ?? null;
+		focusPane("P1");
+		const there = new Set(document.querySelectorAll("*"));
+		const clipboardData = new DataTransfer();
+		clipboardData.setData("text/plain", "make\nmake install");
+		pane("P1")
+			?.querySelector("textarea")
+			?.dispatchEvent(
+				new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+			);
+		await settle();
+		expect(question()?.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement?.tagName, "a key typed on does not paste").not.toBe("BUTTON");
+
+		const other = pane("P2")?.querySelector(".xterm") as Element;
+		expect(other.contains(elementShownAt(other)), "nothing covers the other pane").toBe(true);
+		const free = other.getBoundingClientRect();
+		for (const el of document.querySelectorAll("*")) {
+			const box = el.getBoundingClientRect();
+			const over =
+				box.left < free.right &&
+				box.right > free.left &&
+				box.top < free.bottom &&
+				box.bottom > free.top;
+			if (!there.has(el)) expect(over, `over it: ${el.className}`).toBe(false);
+		}
+		// Nor its own pane: the card is all there is of the question.
+		const added = [...document.querySelectorAll("*")].filter((el) => !there.has(el));
+		expect(added.filter((el) => !question()?.contains(el))).toEqual([]);
+		for (const pseudo of ["::before", "::after", "::backdrop"])
+			expect(getComputedStyle(question() as Element, pseudo).content, pseudo).toMatch(
+				/none|normal/,
+			);
+		// What a real terminal does of a press: this one is a double.
+		const input = other.querySelector("textarea") as HTMLElement;
+		other.addEventListener("mouseup", () => input.focus(), { once: true });
+		await userEvent.click(other);
+		await settle();
+		expect(document.activeElement).toBe(input);
+		await userEvent.keyboard("x");
+
+		expect(inputs()).toEqual([["T2", "x"]]);
+		expect(question()).not.toBeNull();
+
+		await userEvent.click(button("Paste", question() as Element) as HTMLElement);
+		await settle();
+		expect(question()).toBeNull();
+		expect(inputs()).toEqual([
+			["T2", "x"],
+			["T1", "make\rmake install"],
+		]);
 	});
 });

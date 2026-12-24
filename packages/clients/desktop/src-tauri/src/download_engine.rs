@@ -278,6 +278,8 @@ struct Counting {
 /// An item a thread works on.
 struct Run {
     stop: Arc<AtomicBool>,
+    /// Set by Cancel: a Retry then starts another run, this one records nothing.
+    cancelled: Arc<AtomicBool>,
     written: Arc<AtomicU64>,
 }
 
@@ -621,6 +623,7 @@ struct Work {
     folders: Vec<String>,
     host_id: String,
     stop: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
     written: Arc<AtomicU64>,
 }
 
@@ -749,6 +752,7 @@ impl Engine {
             let item = live.download.item(index).clone();
             let run = Run {
                 stop: Arc::new(AtomicBool::new(false)),
+                cancelled: Arc::new(AtomicBool::new(false)),
                 written: Arc::new(AtomicU64::new(item.kept)),
             };
             let work = Work {
@@ -765,6 +769,7 @@ impl Engine {
                 root: live.download.head.root.clone(),
                 host_id: live.download.head.host_id.clone(),
                 stop: run.stop.clone(),
+                cancelled: run.cancelled.clone(),
                 written: run.written.clone(),
             };
             if let Some((_, until)) = &mut live.waits {
@@ -791,7 +796,9 @@ impl Engine {
         let Some(live) = inner.find(&work.id) else {
             return Err(End::Done);
         };
-        if live.download.item(work.index).state != State::Waiting {
+        if live.download.item(work.index).state != State::Waiting
+            || work.cancelled.load(Ordering::SeqCst)
+        {
             return Err(End::Done);
         }
         live.record(self.disk(), changes)
@@ -858,7 +865,8 @@ impl Engine {
         let live = inner.find(&work.id)?;
         let item = live.download.item(work.index);
         let interrupted = matches!(live.download.mode, Mode::Interrupted(_));
-        (item.state == State::Waiting && !interrupted).then(|| item.clone())
+        let cancelled = work.cancelled.load(Ordering::SeqCst);
+        (item.state == State::Waiting && !interrupted && !cancelled).then(|| item.clone())
     }
 
     fn plan_has(&self, work: &Work, name: &str) -> bool {
@@ -1367,7 +1375,7 @@ impl Engine {
         };
         let item = live.download.item(index);
         let kept = item.kept;
-        let recorded = if item.state != State::Waiting {
+        let recorded = if item.state != State::Waiting || work.cancelled.load(Ordering::SeqCst) {
             // An order came first: only the record matters now.
             match end {
                 End::NotRecorded => Err(io::Error::other("not recorded")),
@@ -1722,7 +1730,10 @@ impl Engine {
                     self.ordered(live, vec![retried, to(Mode::Running)])?;
                     live.resumed = true;
                     live.started_again.clear();
-                    live.tries.clear();
+                    // At once, but no answer that brought nothing is forgotten.
+                    for tries in live.tries.values_mut() {
+                        tries.not_before = Duration::ZERO;
+                    }
                     live.waits = None;
                     live.host_gone = false;
                 }
@@ -1730,13 +1741,10 @@ impl Engine {
             Order::Retry { items } => {
                 known(&items, live)?;
                 let before = failed_items(&live.download);
-                let mut changes = Vec::new();
+                let mut changes = vec![Change::Retried { items, at }];
                 if mode == Mode::Ended {
-                    // First: cut short after it, the record still says that
-                    // files are left to place.
                     changes.push(to(Mode::Running));
                 }
-                changes.push(Change::Retried { items, at });
                 self.ordered(live, changes)?;
                 for item in before {
                     if live.download.item(item).state == State::Waiting {
@@ -1754,9 +1762,10 @@ impl Engine {
             Order::Cancel { items } => {
                 known(&items, live)?;
                 self.ordered(live, vec![Change::Cancelled { items, at }])?;
-                for item in live.runs.keys() {
+                for (item, run) in &live.runs {
                     if live.download.item(*item).state == State::Cancelled {
-                        live.stop(*item);
+                        run.cancelled.store(true, Ordering::SeqCst);
+                        run.stop.store(true, Ordering::SeqCst);
                     }
                 }
             }

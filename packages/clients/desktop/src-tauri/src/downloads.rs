@@ -1648,14 +1648,25 @@ Connection: close
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
     fn engine_asks_about_a_file_that_changed() {
-        let bench = held(b"theirs");
-        bench.write("a", b"mine");
-        let id = bench.start_counted(&["a"], Some(Answer::Replace));
-        bench.until("the request", |bench| bench.hub.open() == ["a"]);
-        bench.write("a", b"mine, edited");
-        bench.hub.release("a");
-        asked_then_kept_both(&bench, &id, b"mine, edited", b"theirs");
+        // The second one keeps its size: only its time says so.
+        for edited in [b"mine, edited".as_slice(), b"MINE"] {
+            let bench = held(b"theirs");
+            bench.write("a", b"mine");
+            let id = bench.start_counted(&["a"], Some(Answer::Replace));
+            bench.until("the request", |bench| bench.hub.open() == ["a"]);
+            bench.write("a", edited);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(bench.dest.join("a"))
+                .unwrap();
+            file.set_modified(std::time::SystemTime::now() + Duration::from_secs(10))
+                .unwrap();
+            drop(file);
+            bench.hub.release("a");
+            asked_then_kept_both(&bench, &id, edited, b"theirs");
+        }
     }
 
     /// Two files that differ by an id a double rounds to one number (#1344), the
@@ -1892,12 +1903,11 @@ Connection: close
             let id = bench.start_counted(&["a"], Some(Answer::Replace));
             stopped.arrived();
             let (engine, cancelled) = (bench.engine.clone(), id.clone());
-            let cancel = std::thread::spawn(move || {
-                let _ = engine.order(&cancelled, Order::Cancel { items: None });
-            });
-            std::thread::sleep(Duration::from_millis(50));
+            let cancel =
+                std::thread::spawn(move || engine.order(&cancelled, Order::Cancel { items: None }));
+            bench.until("the order", |bench| bench.items(&id) == ["cancelled"]);
             stopped.go();
-            cancel.join().unwrap();
+            cancel.join().unwrap().unwrap();
             bench.until_status(&id, Status::Ended);
             assert_eq!(bench.items(&id), ["saved"]);
             assert_eq!(bench.tree(), ["a"]);

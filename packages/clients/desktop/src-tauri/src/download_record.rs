@@ -718,9 +718,15 @@ impl Journal {
         }
         let mut download = Download::new(head).ok()?;
         for line in lines {
-            let change: Change = serde_json::from_slice(line).ok()?;
-            download.check(&change).ok()?;
-            download.apply(change);
+            let changes: Vec<Change> = if line.starts_with(b"[") {
+                serde_json::from_slice(line).ok()?
+            } else {
+                vec![serde_json::from_slice(line).ok()?]
+            };
+            for change in changes {
+                download.check(&change).ok()?;
+                download.apply(change);
+            }
         }
         let journal = Self {
             file: open_record(path).ok()?,
@@ -730,16 +736,17 @@ impl Journal {
         Some((journal, download))
     }
 
-    /// Write `changes`. None of them stays after an error; a kill midway can
-    /// leave the first ones, so their order matters.
+    /// Write `changes` as one line: after an error or a kill midway, a start
+    /// finds all of them or none.
     pub fn write(&mut self, disk: &dyn Disk, changes: &[Change]) -> io::Result<()> {
-        let mut lines = Vec::new();
-        for change in changes {
-            serde_json::to_writer(&mut lines, change).map_err(io::Error::other)?;
-            lines.push(b'\n');
+        let mut line = match changes {
+            [change] => serde_json::to_vec(change),
+            changes => serde_json::to_vec(changes),
         }
-        disk.add_line(&mut self.file, self.length, &lines)?;
-        self.length += lines.len() as u64;
+        .map_err(io::Error::other)?;
+        line.push(b'\n');
+        disk.add_line(&mut self.file, self.length, &line)?;
+        self.length += line.len() as u64;
         Ok(())
     }
 

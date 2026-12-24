@@ -436,6 +436,8 @@ pub(crate) struct HookedDisk {
     pub ids: Mutex<Option<FileId>>,
     /// Another program holds the partials: none can be identified.
     held: AtomicBool,
+    /// The disk of the records is full: a line is written in part, then refused.
+    fills_up: AtomicBool,
     written: Arc<AtomicU64>,
 }
 
@@ -451,6 +453,7 @@ impl HookedDisk {
             missing: AtomicBool::new(false),
             ids: Mutex::new(None),
             held: AtomicBool::new(false),
+            fills_up: AtomicBool::new(false),
             written: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -553,6 +556,13 @@ impl Disk for HookedDisk {
         })
     }
     fn add_line(&self, record: &mut File, at: u64, line: &[u8]) -> io::Result<()> {
+        if self.fills_up.load(Ordering::SeqCst) {
+            // Up to the end of a line when there are several, else half of it.
+            let first = line.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+            let fits = if first < line.len() { first } else { first / 2 };
+            RealDisk.add_line(record, at, &line[..fits])?;
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         let text = String::from_utf8(line.to_vec()).unwrap();
         self.step(Op::Record(text), || RealDisk.add_line(record, at, line))
     }
@@ -2032,7 +2042,7 @@ mod gives_up_a_file_that_never_advances {
         unusable([
             wrong("bytes 1048576-2097151/3145728", MIB),
             wrong("bytes 1048576-3145727/4194304", 2 * MIB),
-            wrong("bytes 1048576-3145726/3145728", 2 * MIB - 1),
+            wrong("bytes 1048576-3145726/3145728", 2 * MIB),
         ]);
     }
 
@@ -2044,6 +2054,11 @@ mod gives_up_a_file_that_never_advances {
     #[test]
     fn three_416() {
         unusable([0; 3].map(|_| Reply::Refuse(416, "RANGE_NOT_SATISFIABLE")));
+    }
+
+    #[test]
+    fn three_failed_accesses_on_the_host() {
+        unusable([0; 3].map(|_| Reply::Refuse(502, "FILE_ACCESS_FAILED")));
     }
 
     #[test]
@@ -2059,14 +2074,20 @@ mod gives_up_a_file_that_never_advances {
 
     #[test]
     fn another_unit_starts_a_new_count() {
-        let (bench, id, content) = run([Reply::Cut(MIB)]);
+        let (bench, id, content) = run([Reply::Cut(MIB), Reply::Cut(0), Reply::Cut(0)]);
         bench.until_still();
+        for _ in 0..2 {
+            bench.advance(Duration::from_secs(5));
+            bench.until_still();
+        }
+        // Two in vain so far: the first one of the other unit is no third.
         bench.host_file("a", &content, "s1");
+        bench.hub.reply("a", [Reply::Cut(0)]);
         bench.hub.reply("a", [0; 4].map(|_| Reply::Cut(100 * KIB)));
         bench.until_status_with_time(&id, Status::Ended);
         assert_eq!(bench.items(&id), ["saved", "saved"]);
         assert!(bench.read("a").unwrap() == content);
-        assert_eq!(bench.hub.log().len(), 7);
+        assert_eq!(bench.hub.log().len(), 10);
     }
 
     #[test]
@@ -2223,6 +2244,26 @@ mod a_changed_file {
             .reply("a", [0; 3].map(|_| Reply::Refuse(409, "FILE_CHANGED")));
         bench.order(&id, Order::Resume);
         failed(&bench, &id);
+        assert_eq!(bench.hub.log().len(), 4);
+    }
+
+    /// A Pause and a Resume between them do not start the count again.
+    #[test]
+    fn two_409_then_a_third_after_resume() {
+        let (bench, id, _) = run(Reply::Cut(MIB));
+        bench.until_still();
+        for _ in 0..2 {
+            bench.hub.reply("a", [Reply::Refuse(409, "FILE_CHANGED")]);
+            bench.advance(Duration::from_secs(5));
+            bench.until_still();
+        }
+        assert_eq!(bench.items(&id), ["waiting"]);
+        bench.order(&id, NOW);
+        bench.until_status(&id, Status::Paused);
+        bench.hub.reply("a", [Reply::Refuse(409, "FILE_CHANGED")]);
+        bench.order(&id, Order::Resume);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["failed"]);
         assert_eq!(bench.hub.log().len(), 4);
     }
 
@@ -2794,7 +2835,7 @@ mod a_name_of_another_kind {
             let before = bench.tree();
             let id = bench.start_counted(paths, Some(Answer::Skip));
             bench.until_status(&id, Status::Ended);
-            assert!(bench.items(&id).iter().all(|state| *state == "skipped"));
+            assert_eq!(bench.items(&id), vec!["skipped"; paths.len()]);
             assert_eq!(bench.tree(), before);
             assert_eq!(bench.hub.log(), []);
         }
@@ -2831,18 +2872,16 @@ mod a_name_of_another_kind {
     #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
     fn nothing_is_written_through_a_junction() {
         let outside = |bench: &Bench| bench.base.join("outside");
-        for counted in [true, false] {
+        for answer in [Some(Answer::Replace), None, Some(Answer::KeepBoth)] {
             let bench = Bench::new();
             bench.host_file("docs/x", b"their x", "ms1");
             std::fs::create_dir(outside(&bench)).unwrap();
             link_folder(&bench.dest.join("docs"), &outside(&bench));
-            let id = if counted {
-                bench.start_counted(&DOCS[..2], Some(Answer::Replace))
-            } else {
-                bench.start(&DOCS[..2])
-            };
-            bench.until_status(&id, Status::Asking);
-            bench.answer(&id, &[0], Answer::KeepBoth);
+            let id = bench.start_counted(&DOCS[..2], answer);
+            if answer != Some(Answer::KeepBoth) {
+                bench.until_status(&id, Status::Asking);
+                bench.answer(&id, &[0], Answer::KeepBoth);
+            }
             bench.until_status(&id, Status::Ended);
             assert_eq!(bench.read("docs (2)/x").unwrap(), b"their x");
             assert_eq!(std::fs::read_dir(outside(&bench)).unwrap().count(), 0);
@@ -3113,6 +3152,27 @@ mod retry_and_cancel {
         assert_eq!(bench.hub.asked().len(), 4);
     }
 
+    /// Cancel, then Retry, before the first run is over: what it still had to
+    /// record is not taken for the new one's.
+    #[test]
+    fn retried_at_once_it_starts_from_zero() {
+        let bench = Bench::new();
+        let content = bytes(MIB, 21);
+        bench.host_file("a", &content, "ms1");
+        let last_byte = Stopped::at(&bench.disk, When::Before, |op| *op == Op::Sync);
+        let id = bench.start(&["a"]);
+        last_byte.arrived();
+        bench.order(&id, Order::Cancel { items: None });
+        bench.retry(&id);
+        last_byte.go();
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["saved"]);
+        assert_eq!(bench.tree(), ["a"]);
+        assert!(bench.read("a").unwrap() == content);
+        let ranges: Vec<_> = bench.hub.log().into_iter().map(|it| it.range).collect();
+        assert_eq!(ranges, [None, None]);
+    }
+
     #[test]
     fn killed_around_the_removal_it_stays_cancelled() {
         for when in [When::Before, When::After] {
@@ -3140,6 +3200,57 @@ mod retry_and_cancel {
             assert_eq!(bench.items(&id), ["cancelled", "saved"]);
             assert_eq!(bench.tree(), ["b"]);
             assert_eq!(bench.hub.asked(), ["b"]);
+        }
+    }
+}
+
+mod an_order_is_recorded_before_it_removes {
+    use super::*;
+
+    const BOTH: [When; 2] = [When::Before, When::After];
+
+    fn killed_as_it_removes(bench: &mut Bench, when: When, order: impl Fn(&Bench)) {
+        assert_eq!(bench.partials().len(), 1);
+        die_at(&bench.disk, when, 1, Op::removes_a_partial);
+        order(bench);
+        bench.until("the kill", is_dead);
+        bench.restart();
+        assert_eq!(bench.partials(), [""; 0]);
+    }
+
+    #[test]
+    fn a_late_skip() {
+        for when in BOTH {
+            let mut bench = Bench::new();
+            bench.host_file("a", b"theirs", "ms1");
+            bench.hub.reply("a", [Reply::Hold(2)]);
+            let id = bench.start(&["a"]);
+            bench.until("the request", |bench| bench.hub.open() == ["a"]);
+            bench.write("a", b"appeared");
+            bench.hub.release("a");
+            bench.until_status(&id, Status::Asking);
+            killed_as_it_removes(&mut bench, when, |bench| {
+                bench.answer(&id, &[0], Answer::Skip);
+            });
+            assert!(bench.listed(&id).is_none());
+            assert_eq!(bench.read("a").unwrap(), b"appeared");
+        }
+    }
+
+    #[test]
+    fn a_discard() {
+        for when in BOTH {
+            let mut bench = Bench::new();
+            bench.host_file("a", &bytes(MIB, 22), "ms1");
+            bench.hub.reply("a", [Reply::Hold(100 * KIB)]);
+            let id = bench.start(&["a"]);
+            bench.until("some bytes", |bench| bench.view(&id).items[0].written > 0);
+            bench.order(&id, NOW);
+            bench.until_status(&id, Status::Paused);
+            killed_as_it_removes(&mut bench, when, |bench| {
+                bench.order(&id, Order::Discard);
+            });
+            assert!(bench.listed(&id).is_none());
         }
     }
 }
@@ -3222,13 +3333,13 @@ mod comes_back_interrupted {
         let id = bench.start(&["a"]);
         bench.until_status(&id, Status::Ended);
         let record = bench.record_files()[0].clone();
-        let before = std::fs::read_to_string(&record).unwrap().lines().count();
+        let before = std::fs::read_to_string(&record).unwrap().len();
         bench.retry(&id);
         bench.until_status(&id, Status::Ended);
         let after = std::fs::read_to_string(&record).unwrap();
-        let kept: Vec<&str> = after.lines().take(before + 1).collect();
         bench.kill();
-        std::fs::write(&record, kept.join("\n") + "\n").unwrap();
+        // Midway through the line of Retry.
+        std::fs::write(&record, &after[..before + 12]).unwrap();
         bench.outside.reachable.store(false, Ordering::SeqCst);
         bench.restart();
         assert_eq!(
@@ -3238,6 +3349,47 @@ mod comes_back_interrupted {
         bench.order(&id, Order::Resume);
         bench.until_status(&id, Status::Ended);
         assert_eq!(bench.read("a").unwrap(), b"theirs");
+    }
+
+    /// Quit and resume later, as a file takes its name.
+    #[test]
+    fn a_file_being_placed_is_found_saved() {
+        for when in [When::Before, When::After] {
+            let mut bench = Bench::new();
+            bench.set(1, 7);
+            bench.host_file("a", b"a", "ms1");
+            bench.host_file("b", b"b", "ms1");
+            let placed = Stopped::at(&bench.disk, when, |op| op.takes("a"));
+            let id = bench.start(&["a", "b"]);
+            placed.arrived();
+            bench.engine.interrupt_all();
+            placed.go();
+            bench.until_still();
+            assert_eq!(bench.hub.asked(), ["a"]);
+            bench.restart();
+            assert_eq!(bench.status(&id), Status::Interrupted);
+            assert_eq!(bench.items(&id), ["saved", "waiting"]);
+            assert_eq!(bench.tree(), ["a"]);
+            bench.hub.forget();
+            bench.order(&id, Order::Resume);
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.hub.asked(), ["b"]);
+        }
+    }
+
+    #[test]
+    fn an_order_the_disk_had_no_room_for_leaves_no_part() {
+        let (mut bench, id) = failed_placement();
+        bench.disk.fills_up.store(true, Ordering::SeqCst);
+        let refusal = bench.engine.order(&id, Order::Resume).unwrap_err();
+        assert!(refusal.starts_with("NOT_RECORDED: "), "{refusal}");
+        bench.kill();
+        bench.restart();
+        assert_eq!(bench.items(&id), ["failed"]);
+        assert_eq!(
+            bench.view(&id).download.interruption,
+            Some(Interruption::NotPlaced)
+        );
     }
 
     #[test]
@@ -3358,6 +3510,21 @@ mod unfinished_downloads_expire {
         // Closed past the date: gone once the setting is read.
         bench.set(2, 7);
         bench.engine.tick();
+        gone(&bench, &id);
+    }
+
+    /// Interrupted while the app runs, never read back from its record.
+    #[test]
+    fn the_app_never_started_again() {
+        let (mut bench, id) = paused();
+        bench.disk.missing.store(true, Ordering::SeqCst);
+        bench.engine.order(&id, Order::Resume).unwrap_err();
+        bench.disk.missing.store(false, Ordering::SeqCst);
+        assert_eq!(bench.status(&id), Status::Interrupted);
+        bench.set(2, 7);
+        bench.advance(days(6));
+        there(&bench, &id);
+        bench.advance(days(2));
         gone(&bench, &id);
     }
 

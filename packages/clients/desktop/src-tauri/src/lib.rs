@@ -279,14 +279,13 @@ const RELAY_RESPONSE_FRAME_HEADER_BYTES: usize = RELAY_FRAME_ENVELOPE_BYTES + 1;
 const RELAY_RESPONSE_DATA_FRAME: u8 = 0;
 const RELAY_RESPONSE_END_FRAME: u8 = 1;
 const RELAY_RESPONSE_ERROR_FRAME: u8 = 2;
-/// A hub OUTPUT batch is at most 256 KiB before MessagePack metadata. This cap
-/// leaves room for that envelope while keeping one native WebSocket message
-/// bounded independently of whether the webview drains its IPC channel.
-const HUB_WS_MAX_MESSAGE_BYTES: usize = RELAY_CHUNK_BYTES * 2;
-/// One capped WebSocket message plus the one IPC frame awaiting its ACK.
-#[cfg(test)]
-const HUB_WS_OUTPUT_BUFFERED_BYTES: usize =
-    HUB_WS_MAX_MESSAGE_BYTES + RELAY_RESPONSE_FRAME_HEADER_BYTES + RELAY_CHUNK_BYTES + 1;
+/// The largest WebSocket message the relay takes, from the webview and from the
+/// hub: the hub's own limit (`WS_MAX_MESSAGE_BYTES` in its `ws-handler.ts`), so
+/// that an upload's list it takes from a browser passes here too (#1459).
+/// `MAX_RELAYED_MESSAGE_BYTES` in the web client's `desktop-ws-client.ts` is the
+/// same. Nothing is reserved for it ahead of a message, and the relay reads the
+/// next one from the hub only once the webview has taken the last.
+const HUB_WS_MAX_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
 /// At most this many unsent webview-to-hub messages exist in native memory.
 const HUB_WS_INPUT_QUEUE_MESSAGES: usize = 2;
 const INSTANCE_ACQUIRE_RETRY_INTERVAL: Duration = Duration::from_millis(100);
@@ -4827,6 +4826,32 @@ where
     }
 }
 
+/// Opens the pinned WebSocket to the hub. A message over the relay's limit is
+/// refused as its frame states its size, before its bytes are read.
+async fn dial_hub_ws(
+    port: u16,
+    expected_spki: Vec<u8>,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    String,
+> {
+    let mut config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+    config.max_message_size = Some(HUB_WS_MAX_MESSAGE_BYTES);
+    config.max_frame_size = Some(HUB_WS_MAX_MESSAGE_BYTES);
+    let tls_config = pinned_hub_tls_config(expected_spki)?;
+    let (socket, _) = wait_for_hub_ws_connect(
+        tokio_tungstenite::connect_async_tls_with_config(
+            relay_hub_ws_url(port),
+            Some(config),
+            false,
+            Some(tokio_tungstenite::Connector::Rustls(Arc::new(tls_config))),
+        ),
+        HUB_REQUEST_TIMEOUT,
+    )
+    .await?;
+    Ok(socket)
+}
+
 #[tauri::command]
 async fn relay_hub_ws_connect(
     stream: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
@@ -4838,27 +4863,7 @@ async fn relay_hub_ws_connect(
         Ok(connection) => connection,
         Err(error) => return Err(error),
     };
-    let mut config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-    config.max_message_size = Some(HUB_WS_MAX_MESSAGE_BYTES);
-    config.max_frame_size = Some(HUB_WS_MAX_MESSAGE_BYTES);
-    let tls_config = match pinned_hub_tls_config(connection.expected_spki) {
-        Ok(config) => config,
-        Err(error) => return Err(error),
-    };
-    let (socket, _) = match wait_for_hub_ws_connect(
-        tokio_tungstenite::connect_async_tls_with_config(
-            relay_hub_ws_url(connection.port),
-            Some(config),
-            false,
-            Some(tokio_tungstenite::Connector::Rustls(Arc::new(tls_config))),
-        ),
-        HUB_REQUEST_TIMEOUT,
-    )
-    .await
-    {
-        Ok(socket) => socket,
-        Err(error) => return Err(error),
-    };
+    let socket = dial_hub_ws(connection.port, connection.expected_spki).await?;
 
     let (input_sender, input) = tokio::sync::mpsc::channel(HUB_WS_INPUT_QUEUE_MESSAGES);
     let (acknowledgement_sender, acknowledgement) = tokio::sync::mpsc::channel(1);
@@ -4939,7 +4944,7 @@ async fn relay_hub_ws_send(request: tauri::ipc::Request<'_>) -> Result<(), Strin
             return Err(format!("WebSocket input {RAW_IPC_REFUSAL}"));
         }
     };
-    input.send(bytes.clone()).await.map_err(|_| {
+    input.send(bytes).await.map_err(|_| {
         close_hub_ws_relay(relay_id);
         "WebSocket relay is no longer active".to_string()
     })
@@ -7736,10 +7741,11 @@ mod tests {
         };
 
         assert_eq!(send(Raw(vec![7])), (Ok(()), Some(vec![7]), false));
-        let (answer, sent, closed) = send(Raw(vec![8; HUB_WS_MAX_MESSAGE_BYTES]));
+        let limit = 104_857_600; // 100 MiB
+        let (answer, sent, closed) = send(Raw(vec![8; limit]));
         assert_eq!((answer, closed), (Ok(()), false));
         assert!(
-            sent == Some(vec![8; HUB_WS_MAX_MESSAGE_BYTES]),
+            sent == Some(vec![8; limit]),
             "the whole message reached the hub"
         );
         assert_eq!(
@@ -7754,10 +7760,7 @@ mod tests {
         );
         let too_big = serde_json::json!("WebSocket input exceeds the bounded relay message size");
         assert_eq!(send(Raw(Vec::new())), (Err(too_big.clone()), None, true));
-        assert_eq!(
-            send(Raw(vec![9; HUB_WS_MAX_MESSAGE_BYTES + 1])),
-            (Err(too_big), None, true)
-        );
+        assert_eq!(send(Raw(vec![9; limit + 1])), (Err(too_big), None, true));
     }
 
     /// DK1: a full native queue holds the next send back until the writer
@@ -11117,10 +11120,10 @@ mod tests {
             });
         let (hub_sender, mut hub_receiver) = tokio::sync::mpsc::channel(2);
         hub_sender
-            .try_send(vec![1; HUB_WS_MAX_MESSAGE_BYTES])
+            .try_send(vec![1; RELAY_CHUNK_BYTES * 2])
             .expect("queue first hub message");
         hub_sender
-            .try_send(vec![2; HUB_WS_MAX_MESSAGE_BYTES])
+            .try_send(vec![2; RELAY_CHUNK_BYTES * 2])
             .expect("queue second hub message");
         let (_ack_sender, mut acknowledgements) = tokio::sync::mpsc::channel(1);
         let outstanding = Arc::new(Mutex::new(None));
@@ -11173,10 +11176,6 @@ mod tests {
         assert!(
             delivered[0].len() <= RELAY_RESPONSE_FRAME_HEADER_BYTES + RELAY_CHUNK_BYTES + 1,
             "the one pending IPC frame is bounded to its envelope, marker, and 256 KiB payload"
-        );
-        assert!(
-            HUB_WS_MAX_MESSAGE_BYTES + delivered[0].len() <= HUB_WS_OUTPUT_BUFFERED_BYTES,
-            "the native output relay holds at most one 512 KiB WebSocket message and one 256 KiB IPC frame"
         );
     }
 
@@ -12182,6 +12181,182 @@ mod tests {
         });
     }
 
+    /// A hub's end of the relay's WebSocket, over TLS with `key_pair`'s key. Reads
+    /// give up after 10 s.
+    fn accept_hub_ws(
+        listener: std::net::TcpListener,
+        key_pair: &rcgen::KeyPair,
+    ) -> tokio_tungstenite::tungstenite::WebSocket<
+        rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStream>,
+    > {
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+        let certificate = rcgen::CertificateParams::new(Vec::<String>::new())
+            .unwrap()
+            .self_signed(key_pair)
+            .unwrap()
+            .der()
+            .clone();
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certificate],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pair.serialize_der())),
+            )
+            .unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let connection = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+        let mut limits = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+        limits.max_message_size = None;
+        limits.max_frame_size = None;
+        tokio_tungstenite::tungstenite::accept_with_config(
+            rustls::StreamOwned::new(connection, socket),
+            Some(limits),
+        )
+        .unwrap()
+    }
+
+    /// A registered relay, gone with the test that made it, a failed one included.
+    struct RunningRelay {
+        id: u64,
+        task: tauri::async_runtime::JoinHandle<()>,
+    }
+
+    impl Drop for RunningRelay {
+        fn drop(&mut self) {
+            self.task.abort();
+            if let Ok(mut relays) = hub_ws_relays().lock() {
+                relays.remove(&self.id);
+            }
+        }
+    }
+
+    /// An upload names all its files in one message, and its answer does too
+    /// (#1459). The relay takes them for bytes: these have the size of a list of
+    /// 5,000 files with paths of 60 characters, and of the answer to 6,098 files
+    /// that are all at the destination already.
+    #[test]
+    fn messages_as_long_as_an_upload_of_thousands_of_files_cross_the_relay_both_ways() {
+        use tauri::ipc::InvokeBody::Raw;
+        use tokio_tungstenite::tungstenite::{Error, Message};
+        const LIST_BYTES: usize = 525_138;
+        const ANSWER_BYTES: usize = 524_303;
+        let key_pair = rcgen::KeyPair::generate().unwrap();
+        let expected_spki = key_pair.subject_public_key_info();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hub = std::thread::spawn(move || {
+            let mut socket = accept_hub_ws(listener, &key_pair);
+            let list = socket.read().unwrap().into_data();
+            socket
+                .send(Message::Binary(vec![6; ANSWER_BYTES].into()))
+                .unwrap();
+            // The head alone of a frame one byte over 100 MiB.
+            let mut head = vec![0x82, 127];
+            head.extend(104_857_601_u64.to_be_bytes());
+            std::io::Write::write_all(socket.get_mut(), &head).unwrap();
+            std::io::Write::flush(socket.get_mut()).unwrap();
+            let closed = loop {
+                match socket.read() {
+                    Ok(_) => {}
+                    Err(Error::Io(error)) => {
+                        break !matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        )
+                    }
+                    Err(_) => break true,
+                }
+            };
+            (list, closed)
+        });
+
+        let ipc = RelayIpc::new();
+        let id = NEXT_RELAY_ID.fetch_add(1, Ordering::Relaxed);
+        let (event_sender, events) = mpsc::channel();
+        let channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody> =
+            tauri::ipc::Channel::new(move |body| {
+                let _ = event_sender.send(body);
+                Ok(())
+            });
+        let (input_sender, input) = tokio::sync::mpsc::channel(HUB_WS_INPUT_QUEUE_MESSAGES);
+        let (acknowledgement_sender, acknowledgement) = tokio::sync::mpsc::channel(1);
+        let (close_sender, close) = tokio::sync::mpsc::unbounded_channel();
+        let outstanding = Arc::new(Mutex::new(None));
+        let socket = tauri::async_runtime::block_on(dial_hub_ws(port, expected_spki)).unwrap();
+        hub_ws_relays().lock().unwrap().insert(
+            id,
+            HubWsRelay {
+                input: input_sender,
+                acknowledgement: acknowledgement_sender.clone(),
+                outstanding: outstanding.clone(),
+                close: close_sender,
+            },
+        );
+        let relay = RunningRelay {
+            id,
+            task: tauri::async_runtime::spawn(relay_hub_ws_stream(
+                socket,
+                channel,
+                id,
+                HubWsRelayReceivers {
+                    input,
+                    acknowledgement,
+                    close,
+                },
+                outstanding.clone(),
+                explorer_menu::ExplorerMenu::default(),
+            )),
+        };
+
+        let sent = ipc.invoke(
+            "relay_hub_ws_send",
+            ("x-lasterm-ws-id", id),
+            Raw(vec![5; LIST_BYTES]),
+        );
+        assert_eq!(sent, Ok(()), "the relay took the list");
+
+        let mut answer = Vec::new();
+        let mut markers = Vec::new();
+        let refusal = loop {
+            match events
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the relay says something")
+            {
+                tauri::ipc::InvokeResponseBody::Raw(frame) => {
+                    markers.push(frame[RELAY_RESPONSE_FRAME_HEADER_BYTES]);
+                    answer.extend_from_slice(&frame[RELAY_RESPONSE_FRAME_HEADER_BYTES + 1..]);
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    let identity = loop {
+                        if let Some(identity) = outstanding.lock().unwrap().clone() {
+                            break identity;
+                        }
+                        assert!(Instant::now() < deadline, "the frame earned no credit");
+                        std::thread::yield_now();
+                    };
+                    accept_hub_ws_ack(&acknowledgement_sender, &outstanding, identity);
+                }
+                tauri::ipc::InvokeResponseBody::Json(event) => break event,
+            }
+        };
+
+        assert!(
+            answer == vec![6; ANSWER_BYTES],
+            "the webview got the whole answer"
+        );
+        assert_eq!(markers, [0, 0, 1], "only its last piece says it is the end");
+        assert!(
+            refusal.contains("transport_error") && refusal.contains("104857601"),
+            "a message over 100 MiB is refused as its frame states it: {refusal}"
+        );
+        let (list, closed) = hub.join().unwrap();
+        assert!(list == vec![5; LIST_BYTES], "the hub got the whole list");
+        assert!(closed, "the refusal closed the connection to the hub");
+        drop(relay);
+    }
+
     #[test]
     fn acknowledged_webview_reads_the_next_hub_message() {
         let read_count = Arc::new(AtomicUsize::new(0));
@@ -12197,10 +12372,10 @@ mod tests {
             });
         let (hub_sender, mut hub_receiver) = tokio::sync::mpsc::channel(2);
         hub_sender
-            .try_send(vec![1; HUB_WS_MAX_MESSAGE_BYTES])
+            .try_send(vec![1; RELAY_CHUNK_BYTES * 2])
             .expect("queue first hub message");
         hub_sender
-            .try_send(vec![2; HUB_WS_MAX_MESSAGE_BYTES])
+            .try_send(vec![2; RELAY_CHUNK_BYTES * 2])
             .expect("queue second hub message");
         let (ack_sender, mut acknowledgements) = tokio::sync::mpsc::channel(1);
         let outstanding = Arc::new(Mutex::new(None));

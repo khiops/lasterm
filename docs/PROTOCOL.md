@@ -1053,7 +1053,8 @@ None of these limits sends `AUTH_FAIL`, which is a verdict on the token. After e
 first handles the messages it completes, as usual, then checks the 64 KiB if the connection is still
 unauthenticated; a socket already being closed may have been sent its close code before. The largest message a client sends
 is a TRANSFER_START (§ 4.19), which names every item of an upload. On a hub without authentication,
-which only tests run, the last limit alone applies.
+which only tests run, the last limit alone applies. The desktop app relays its window's messages under
+that same limit, in each direction, and closes the connection past it.
 
 `AUTH_FAIL` is a verdict on the token: a client that receives it discards the token and pairs
 again. When the hub cannot read its token store it has no verdict, so it sends no `AUTH_FAIL` and
@@ -1151,7 +1152,7 @@ screen it was not written for shows something wrong without saying so:
 - a spool the hub cannot read leaves `last_output` out: the refusal goes as an older hub's.
 
 The tail is sent when it totals at most 128 KiB, else `tail: []` and `truncated`. A snapshot stored above 256 KiB is not sent (`snapshot: null`, `truncated`): the
-answer stays under the 512 KiB the desktop takes in one message. The pane draws it at `cols` ×
+answer stays under 512 KiB. The pane draws it at `cols` ×
 `rows` under its exit card, read-only.
 
 A cached ATTACH_OK (`cached: true`: the agent is gone, or did not answer the hub's ATTACH) carries

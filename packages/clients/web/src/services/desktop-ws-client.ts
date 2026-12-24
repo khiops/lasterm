@@ -17,7 +17,11 @@ type PendingRelaySend = {
 };
 type ConnectionState = "connected" | "closed" | "superseded";
 
-const MAX_RELAYED_MESSAGE_BYTES = 512 * 1024;
+/**
+ * The largest message sent or received: the native relay's limit
+ * (`HUB_WS_MAX_MESSAGE_BYTES` in the desktop's `lib.rs`), which is the hub's.
+ */
+const MAX_RELAYED_MESSAGE_BYTES = 100 * 1024 * 1024;
 /**
  * Room for the burst every reconnect brings: one ATTACH per open pane, the
  * AUTH before them, and the resize each pane sends once it is attached. Two
@@ -25,7 +29,11 @@ const MAX_RELAYED_MESSAGE_BYTES = 512 * 1024;
  * fails the transport — whose reconnect sent the same burst again.
  */
 const MAX_PENDING_RELAY_SENDS = 64;
-/** What those sends may hold, so a bounded count cannot mean unbounded memory. */
+/**
+ * What those sends may hold, so a bounded count cannot mean unbounded memory.
+ * A message larger than this, an upload's list, is not one of them (#1459): it
+ * waits beside them, all such lists within `MAX_RELAYED_MESSAGE_BYTES`.
+ */
 const MAX_PENDING_RELAY_BYTES = 1024 * 1024;
 const RELAY_FRAME_ENVELOPE_BYTES = 33;
 
@@ -143,19 +151,32 @@ export class DesktopWsClient implements IWsClient {
 		this.pendingSends = this.pendingSends.filter((pending) =>
 			this._isCurrentRelay(pending.relayId, pending.generation),
 		);
-		const queuedBytes = this.pendingSends.reduce(
-			(total, pending) => total + pending.payload.byteLength,
-			0,
-		);
-		if (
-			this.pendingSends.length >= MAX_PENDING_RELAY_SENDS ||
-			queuedBytes + payload.byteLength > MAX_PENDING_RELAY_BYTES
-		) {
+		if (payload.byteLength > MAX_RELAYED_MESSAGE_BYTES) {
+			this._transportFailure(
+				"WebSocket relay message exceeds its bounded size",
+				relayId,
+				generation,
+			);
+			return;
+		}
+		if (!this._hasRoomFor(payload)) {
 			this._transportFailure("WebSocket relay send queue is full", relayId, generation);
 			return;
 		}
 		this.pendingSends.push({ relayId, generation, payload });
 		void this._drainSends();
+	}
+
+	private _hasRoomFor(payload: ArrayBuffer): boolean {
+		const isLarge = (bytes: ArrayBuffer) => bytes.byteLength > MAX_PENDING_RELAY_BYTES;
+		const large = isLarge(payload);
+		const alike = this.pendingSends.filter((pending) => isLarge(pending.payload) === large);
+		const bytes = alike.reduce(
+			(total, pending) => total + pending.payload.byteLength,
+			payload.byteLength,
+		);
+		if (large) return bytes <= MAX_RELAYED_MESSAGE_BYTES;
+		return alike.length < MAX_PENDING_RELAY_SENDS && bytes <= MAX_PENDING_RELAY_BYTES;
 	}
 
 	on(type: string, callback: MessageListener): () => void {

@@ -4,7 +4,7 @@
  * says whether it is the theme in use, previews on focus as it does on hover, and its edit button
  * shows whenever the keyboard is on either.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
+import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
 import { createPinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
@@ -22,7 +22,7 @@ afterEach(() => {
 	root?.remove();
 });
 
-function mountCard(props: { isActive: boolean; isCustom?: boolean }) {
+function mountCard(props: { isActive: boolean; isCustom?: boolean; theme?: LastermTheme }) {
 	const handlers = {
 		onPreview: vi.fn(),
 		"onPreview-clear": vi.fn(),
@@ -65,6 +65,12 @@ describe("ThemeCard", () => {
 		} finally {
 			await language.choose("system");
 		}
+	});
+
+	it("shows a name with tags as it is written", () => {
+		mountCard({ isActive: false, theme: { ...THEME, name: "<b>mine</b>" } });
+		expect(root.querySelector(".theme-card-name")?.textContent).toBe("<b>mine</b>");
+		expect(root.querySelector("b")).toBeNull();
 	});
 
 	it("says whether it is the theme in use", () => {

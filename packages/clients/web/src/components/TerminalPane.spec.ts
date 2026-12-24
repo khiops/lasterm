@@ -1129,7 +1129,7 @@ describe("TerminalPane takes what it draws with when it changes", () => {
 				useHostsStore().hosts = [host(HOST, "pi", JSON.stringify({ theme: "nord" }))];
 			},
 		});
-		useThemeStore().applyTheme(BUNDLED_THEMES.dracula!);
+		useThemeStore().setGlobalTheme(BUNDLED_THEMES.dracula!);
 		await settle();
 
 		useHostsStore().hosts = [host(HOST, "pi")];
@@ -2901,7 +2901,7 @@ describe("TerminalPane switched to another terminal (#966)", () => {
 	it("draws the terminal it switched to in the theme set last", async () => {
 		const channel = await showingT();
 		const later = BUNDLED_THEMES.nord!;
-		useThemeStore().applyTheme(later);
+		useThemeStore().setGlobalTheme(later);
 		await settle();
 
 		await switched(channel);
@@ -2974,7 +2974,7 @@ describe("TerminalPane switched to another terminal (#966)", () => {
 				];
 			},
 		});
-		useThemeStore().applyTheme(BUNDLED_THEMES.dracula!);
+		useThemeStore().setGlobalTheme(BUNDLED_THEMES.dracula!);
 		await settle();
 		useChannelsStore().registerChannelHost(U, PI);
 

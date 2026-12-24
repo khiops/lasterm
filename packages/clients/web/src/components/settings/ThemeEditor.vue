@@ -253,7 +253,6 @@ function cloneTheme(t: LastermTheme): {
 const source = getSourceTheme();
 const draft = reactive(cloneTheme(source));
 const basedOnName = ref(source.name);
-const originalTheme = themeStore.currentTheme ?? source;
 const saving = ref(false);
 type SaveFailure = { detail: string } | { status: number } | { network: true };
 const saveFailure = ref<SaveFailure | null>(null);
@@ -332,34 +331,19 @@ function buildThemeFromDraft(): LastermTheme {
 	};
 }
 
-let previewRaf: number | null = null;
 watch(
 	() => ({ ...draft.colors, ...draft.ui, type: draft.type }),
-	() => {
-		if (previewRaf !== null) cancelAnimationFrame(previewRaf);
-		previewRaf = requestAnimationFrame(() => {
-			themeStore.applyTheme(buildThemeFromDraft());
-			previewRaf = null;
-		});
-	},
+	() => themeStore.previewHover(buildThemeFromDraft()),
 	{ deep: true },
 );
 
-// ── Cancel: restore original theme ──────────────────────────────────
+// ── Cancel, or leave: the draft stops showing ───────────────────────
 
 function handleCancel() {
-	if (originalTheme) {
-		themeStore.applyTheme(originalTheme);
-	}
 	emit("close");
 }
 
-// Restore theme on unmount if not saved
-onUnmounted(() => {
-	if (originalTheme) {
-		themeStore.applyTheme(originalTheme);
-	}
-});
+onUnmounted(() => themeStore.clearPreview());
 
 // ── Export ───────────────────────────────────────────────────────────
 

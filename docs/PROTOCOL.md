@@ -3113,7 +3113,7 @@ hub drops its record; an interrupted one stays across restarts until it is resum
 | GET | `/api/config/cascade` | ● | Full 4-layer cascade, the merged result included (query: `?host_id=X&channel_id=Y`) |
 | PUT | `/api/config/global` | ● | `{ terminal: {...} }` → `{ ok }`. A `null` inside `terminal.env` is a removal, written `false` in `config.toml` (which has no null) and read back as `null`. A file-transfer value outside its table (CONFIG_REFERENCE.md `[terminal]`) 400 `INVALID_VALUE`, and nothing is written |
 | PUT | `/api/config/ui` | ● | `{ <section>: { <key>: value } }` → `{ ok }`. A key the section does not have 400 `VALIDATION_ERROR`, a value its rule refuses 400 `INVALID_VALUE`. `transfer` is a section (#835) |
-| PUT | `/api/config/appearance` | ● | `{ theme?, autoSwitch?, ... }` → `{ ok }` |
+| PUT | `/api/config/appearance` | ● | `{ theme?, autoSwitch?, ... }` → `{ ok }`. `config.toml` is written once, with every key given or none |
 | GET | `/api/config/elevation` | ● | Current elevation config |
 | PUT | `/api/config/elevation` | ● | `{ methodLinux?, methodDarwin?, ... }` → `{ ok }`. A method the OS does not have, or an empty custom command, 400 `INVALID_VALUE` |
 | GET | `/api/config/ssh` | ● | `{ trustKnownHosts, remoteDaemon }`, the `[ssh]` section |

@@ -244,23 +244,6 @@ const hasScopeOverride = computed(() => {
 
 async function resetThemeOverride(): Promise<void> {
 	await settingsStore.resetSetting(props.scope, "terminal", "theme");
-	// Apply the inherited theme following the cascade: channel → host → global
-	if (props.scope === "channel") {
-		const hostThemeName = settingsStore.getValue("host", "terminal", "theme") as string | undefined;
-		if (hostThemeName) {
-			const hostTheme = themeStore.availableThemes.find((t) => t.name === hostThemeName);
-			if (hostTheme) {
-				themeStore.setScopeOverride(hostTheme);
-				themeStore.applyTheme(hostTheme);
-				return;
-			}
-		}
-	}
-	// Host scope reset, or no host override — fall back to global
-	themeStore.setScopeOverride(null);
-	if (themeStore.currentTheme !== null) {
-		themeStore.applyTheme(themeStore.currentTheme);
-	}
 }
 
 // ── Active theme for current scope ────────────────────────────────────
@@ -283,14 +266,11 @@ const activeThemeForScope = computed(() => {
 // ── Theme selection (scope-aware) ──────────────────────────────────────
 
 async function onThemeSelect(theme: LastermTheme): Promise<void> {
-	// Always apply immediately for visual feedback
-	themeStore.applyTheme(theme);
-
 	if (props.scope === "global") {
-		themeStore.setScopeOverride(null);
 		await themeStore.setTheme(theme);
 	} else if (props.scope === "host" || props.scope === "channel") {
-		themeStore.setScopeOverride(theme);
+		// Saved for the host or the terminal the settings are open on, which need not be the one
+		// in front: the window follows the saved settings (App.vue).
 		await settingsStore.updateSetting(props.scope, "terminal", "theme", theme.name);
 	}
 }
@@ -325,7 +305,11 @@ watch(
 function onAutoSwitchToggle(value: unknown) {
 	const checked = Boolean(value);
 	autoSwitch.enabled.value = checked;
+	// Switched off, the global theme it had picked becomes the saved one, in the same write: a
+	// start would otherwise bring back the one saved before following (#1383).
+	const followed = checked ? undefined : themeStore.currentTheme?.name;
 	themeStore.updateAppearance({
+		...(followed !== undefined && { theme: followed }),
 		autoSwitch: {
 			enabled: checked,
 			darkTheme: autoSwitch.darkThemeName.value,

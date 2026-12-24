@@ -1,10 +1,44 @@
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LastermTheme } from "@lasterm/shared";
 import { BUNDLED_THEME_NAMES, BUNDLED_THEMES } from "@lasterm/shared";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeError, ThemeManager } from "./theme-manager.js";
+
+/** What a test makes the file calls do: throw, or act first. Absent, the real call runs. */
+const fsHooks = vi.hoisted(() => ({
+	readFile: undefined as ((path: string) => void) | undefined,
+	open: undefined as ((path: string) => void) | undefined,
+	write: undefined as ((write: (text: string) => void) => void) | undefined,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:fs/promises")>();
+	return {
+		...actual,
+		readFile: (async (path: string, ...rest: []) => {
+			fsHooks.readFile?.(String(path));
+			return actual.readFile(path, ...rest);
+		}) as typeof actual.readFile,
+	};
+});
+vi.mock("node:fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:fs")>();
+	return {
+		...actual,
+		openSync: ((path: string, ...rest: [string]) => {
+			fsHooks.open?.(String(path));
+			return actual.openSync(path, ...rest);
+		}) as typeof actual.openSync,
+		writeFileSync: ((target: number | string, ...rest: [string]) => {
+			if (typeof target === "number") {
+				fsHooks.write?.((text) => actual.writeFileSync(target, text));
+			}
+			actual.writeFileSync(target, ...rest);
+		}) as typeof actual.writeFileSync,
+	};
+});
 
 const VALID_CUSTOM_THEME: LastermTheme = {
 	name: "test-custom",
@@ -88,6 +122,90 @@ describe("ThemeManager", () => {
 			const raw = await readFile(draculaPath, "utf-8");
 			const parsed = JSON.parse(raw) as LastermTheme;
 			expect(parsed.author).toBe("Modified");
+		});
+
+		describe("a bundled theme's file", () => {
+			const THEIRS = "someone else's file\n";
+			let file: string;
+			let warnings: string[];
+			beforeEach(async () => {
+				await mkdir(join(tempDir, "themes"));
+				file = join(tempDir, "themes", "lasterm-dark.json");
+				warnings = [];
+				vi.spyOn(process.stderr, "write").mockImplementation((text) => {
+					warnings.push(String(text));
+					return true;
+				});
+			});
+			afterEach(() => {
+				fsHooks.readFile = undefined;
+				fsHooks.open = undefined;
+				fsHooks.write = undefined;
+				vi.restoreAllMocks();
+			});
+
+			it("keeps its bytes when it cannot be read", async () => {
+				await writeFile(file, THEIRS);
+				fsHooks.readFile = (path) => {
+					if (path === file) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+				};
+
+				await manager.init();
+
+				fsHooks.readFile = undefined;
+				expect(await readFile(file, "utf-8")).toBe(THEIRS);
+				expect(warnings).toEqual([]);
+			});
+
+			it("keeps its bytes when it appears while the hub adds its own", async () => {
+				fsHooks.open = (path) => {
+					if (!path.startsWith(file)) return;
+					fsHooks.open = undefined;
+					writeFileSync(file, THEIRS);
+				};
+
+				await manager.init();
+
+				expect(await readFile(file, "utf-8")).toBe(THEIRS);
+				expect(warnings).toEqual([]);
+			});
+
+			it("is not left half written, and is added at the next start", async () => {
+				let failed = false;
+				fsHooks.open = (path) => {
+					if (failed || !path.startsWith(file)) return;
+					failed = true;
+					fsHooks.write = (write) => {
+						fsHooks.write = undefined;
+						write('{ "name": "las');
+						throw Object.assign(new Error("ENOSPC: injected"), { code: "ENOSPC" });
+					};
+				};
+
+				await manager.init();
+
+				expect(failed).toBe(true);
+				expect(existsSync(file)).toBe(false);
+				// Every other one is added all the same, and nothing else is left.
+				expect((await readdir(join(tempDir, "themes"))).length).toBe(10);
+				expect(warnings).toEqual([expect.stringMatching(/lasterm-dark.*ENOSPC/)]);
+
+				await manager.init();
+
+				expect(JSON.parse(await readFile(file, "utf-8"))).toEqual(BUNDLED_THEMES["lasterm-dark"]);
+				expect(warnings).toHaveLength(1);
+			});
+		});
+
+		it("lets the hub start when the folder cannot be made", async () => {
+			await writeFile(join(tempDir, "themes"), "");
+			const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+			try {
+				await manager.init();
+				expect(stderr).toHaveBeenCalledTimes(1);
+			} finally {
+				stderr.mockRestore();
+			}
 		});
 	});
 

@@ -21,6 +21,7 @@ import { boundDaemonLog } from "./logging/daemon-log.js";
 import { HubLogger } from "./logging/hub-logger.js";
 import { runLogGc } from "./logging/log-gc.js";
 import { SecurityLog } from "./logging/security-log.js";
+import { initNewInstallation } from "./new-installation.js";
 import { openBrowser } from "./open-browser.js";
 import { shutdownWhenStdinCloses } from "./parent-stdin.js";
 import { retireAddonCacheOfEarlierVersions } from "./retired-addon-cache.js";
@@ -168,6 +169,9 @@ export async function startHub(
 	// attacker-chosen TLS paths from a directory the later check would refuse.
 	// initAuth keeps its own call for direct callers and to shorten the window.
 	checkConfigDirectoryPermissions(configDir);
+	// Before the first read of config.toml just below, and before the databases
+	// and the themes folder exist: what tells a new installation is their absence.
+	initNewInstallation(stateDir, configDir);
 
 	// Every hub writes `logs/hub.jsonl`, because the security events of SECURITY.md
 	// § 7.1 go there whichever entry point started it. What else the hub logs there

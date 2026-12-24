@@ -281,7 +281,7 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 	/** Each theme sent to the hub: where, its name, its author and its red. */
 	const sent = () =>
 		mocks.hubFetch.mock.calls
-			.filter(([, init]) => init?.body !== undefined)
+			.filter(([, init]) => init?.method !== "GET" && init?.method !== undefined)
 			.map(([url, init]) => {
 				const { name, author, colors } = JSON.parse(String(init?.body)) as LastermTheme;
 				return [init?.method, new URL(url, "https://hub.test").pathname, name, author, colors.red];
@@ -390,32 +390,103 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 		expect(question()).toBeNull();
 	});
 
-	it("saves nothing while the hub cannot say whether the name is taken", async () => {
+	it.each([
+		["answers 500", async () => new Response("{}", { status: 500 }), "Save failed (500)"],
+		["cannot be reached", () => Promise.reject(new Error("unreachable")), "unreachable"],
+	])("saves nothing when the hub, asked about the name, %s", async (_how, answer, shown) => {
 		await editMineAs("model");
-		mocks.hubFetch.mockImplementation(async () => new Response("{}", { status: 500 }));
+		mocks.hubFetch.mockImplementation(answer);
 		saveButton().click();
 
 		await vi.waitFor(() =>
-			expect(root.querySelector(".theme-editor-save-error")?.textContent).toBe("Save failed (500)"),
+			expect(root.querySelector(".theme-editor-save-error")?.textContent).toBe(shown),
 		);
 		expect(question()).toBeNull();
 		expect(sent()).toEqual([]);
 		expect(saveButton().disabled).toBe(false);
 	});
 
+	/** Save pressed for a free name, the hub's answer about it held back until the function returned. */
+	async function saveHeld() {
+		await editMineAs("brand-new");
+		const hub = mocks.hubFetch.getMockImplementation()!;
+		let release = () => {};
+		mocks.hubFetch.mockImplementation(async (url, init) => {
+			if (init?.method === "GET") await new Promise<void>((resolve) => (release = resolve));
+			return hub(url, init);
+		});
+		saveButton().click();
+		await nextTick();
+		return async () => {
+			release();
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		};
+	}
+
+	it("saves nothing when the editor is closed before the hub answers about the name", async () => {
+		const release = await saveHeld();
+		root.querySelector<HTMLElement>(".theme-editor-close")?.click();
+		await release();
+
+		expect(sent()).toEqual([]);
+	});
+
+	it("saves nothing under another name typed before the hub answers, and saves the last colour", async () => {
+		const release = await saveHeld();
+		type("#te-name", "model");
+		await release();
+		expect(sent()).toEqual([]);
+		expect(root.querySelector(".theme-editor")).not.toBeNull();
+
+		type("#te-name", "brand-new");
+		await nextTick();
+		saveButton().click();
+		await nextTick();
+		type('[aria-label="Red hex color"]', "#bb0000");
+		await release();
+		await vi.waitFor(() =>
+			expect(sent()).toEqual([["PUT", "/api/themes/brand-new", "brand-new", "edited", "#bb0000"]]),
+		);
+	});
+
 	it.each([
-		["fr", "Un thème nommé « model » existe déjà. Le remplacer ?", "Annuler", "Remplacer"],
-		["es", "Ya existe un tema llamado «model». ¿Reemplazarlo?", "Cancelar", "Reemplazar"],
-		["de", "Ein Farbschema namens „model“ gibt es bereits. Ersetzen?", "Abbrechen", "Ersetzen"],
-		["pt-BR", "Já existe um tema chamado “model”. Substituir?", "Cancelar", "Substituir"],
-		["zh-Hans", "已存在名为“model”的主题。要替换它吗？", "取消", "替换"],
+		[
+			"fr",
+			"Remplacer le thème",
+			"Un thème nommé « model » existe déjà. Le remplacer ?",
+			"Annuler",
+			"Remplacer",
+		],
+		[
+			"es",
+			"Reemplazar tema",
+			"Ya existe un tema llamado «model». ¿Reemplazarlo?",
+			"Cancelar",
+			"Reemplazar",
+		],
+		[
+			"de",
+			"Farbschema ersetzen",
+			"Ein Farbschema namens „model“ gibt es bereits. Ersetzen?",
+			"Abbrechen",
+			"Ersetzen",
+		],
+		[
+			"pt-BR",
+			"Substituir tema",
+			"Já existe um tema chamado “model”. Substituir?",
+			"Cancelar",
+			"Substituir",
+		],
+		["zh-Hans", "替换主题", "已存在名为“model”的主题。要替换它吗？", "取消", "替换"],
 		[
 			"ja",
+			"テーマを置き換える",
 			"「model」という名前のテーマは既にあります。置き換えますか？",
 			"キャンセル",
 			"置き換える",
 		],
-	] as const)("asks in %s", async (locale, text, cancel, replace) => {
+	] as const)("asks in %s", async (locale, title, text, cancel, replace) => {
 		await editMineAs("model");
 		const language = useDisplayLanguageStore();
 		try {
@@ -424,6 +495,7 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 			await vi.waitFor(() =>
 				expect(question()?.querySelector(".confirm-message")?.textContent).toBe(text),
 			);
+			expect(question()?.textContent).toContain(title);
 			expect(
 				[...question()!.querySelectorAll("button")].map((button) => button.textContent?.trim()),
 			).toEqual([cancel, replace]);
@@ -444,6 +516,7 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 			app = createApp(SettingsPanel, { visible: true });
 			app.use(pinia);
 			app.mount(root);
+			root.remove();
 			root = document.querySelector<HTMLElement>(".settings-panel")!;
 		});
 		const pressed = async (key: string) => {

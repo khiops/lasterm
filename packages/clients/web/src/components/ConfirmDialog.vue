@@ -61,8 +61,6 @@ const props = withDefaults(
 		cancelLabel?: string;
 		showRemember?: boolean;
 		primary?: boolean;
-		/** Where the keyboard goes on close when what had it before is gone. */
-		fallbackFocus?: () => HTMLElement | null;
 	}>(),
 	{
 		showRemember: false,
@@ -78,8 +76,7 @@ const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage) => localize(language.locale, key);
 
 // A modal alertdialog (#1189): the keyboard goes onto Cancel, the harmless answer; Esc cancels;
-// Tab stays inside; and the keyboard goes back to where it was, or to `fallbackFocus` when that is
-// gone (a menu entry that opened the question). The window's shortcuts wait behind a modal dialog
+// Tab stays inside; and the keyboard goes where `giveKeyboardBack` says. The window's shortcuts wait behind a modal dialog
 // (#637, #1220).
 const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
 const dialogEl = computed(() => frame.value?.card ?? null);
@@ -88,7 +85,6 @@ const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root: dialogEl,
 	close: () => emit("cancel"),
-	fallback: () => props.fallbackFocus?.() ?? null,
 	initial: () => dialogEl.value?.querySelector<HTMLElement>(".confirm-cancel") ?? null,
 });
 

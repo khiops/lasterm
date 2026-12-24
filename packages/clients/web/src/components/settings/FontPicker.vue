@@ -163,7 +163,7 @@ import AppButton from "../AppButton.vue";
 import DialogFrame from "../DialogFrame.vue";
 import FontCard from "./FontCard.vue";
 import { useFileDrop } from "../../composables/useFileDrop.js";
-import { useModalFocus } from "../../composables/useModalFocus.js";
+import { giveLostKeyboardBack, useModalFocus } from "../../composables/useModalFocus.js";
 import { fontPickerMessages as copy } from "../../i18n/font-picker-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
 import { listMove } from "../../utils/focus-zones.js";
@@ -338,6 +338,11 @@ const { isDragging, onDragEnter, onDragOver, onDragLeave, onDrop } = useFileDrop
 	uploadFiles,
 	new Set([".ttf", ".otf", ".woff", ".woff2"]),
 );
+
+// A deleted font's card goes with its button, before the files of the others are loaded.
+watch(fonts, () => {
+	if (props.show) giveLostKeyboardBack(null);
+}, { flush: "post" });
 
 async function onDelete(family: string): Promise<void> {
 	error.value = null;

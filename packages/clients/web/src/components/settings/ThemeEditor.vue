@@ -179,18 +179,19 @@
 		<div v-if="saveError" class="theme-editor-save-error text-error">{{ saveError }}</div>
 
 		<ConfirmDialog
-			:visible="replacement !== null"
+			:visible="askingToReplace"
 			:title="t('replaceTitle')"
-			:message="t('replaceAsk', { name: replacement?.name ?? '' })"
+			:message="t('replaceAsk', { name: draft.name })"
 			:confirm-label="t('replace')"
 			@confirm="replaceOther"
-			@cancel="replacement = null"
+			@cancel="askingToReplace = false"
 		/>
 	</div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onUnmounted } from "vue";
+import { ref, reactive, computed, nextTick, watch, onUnmounted } from "vue";
+import { giveLostKeyboardBack } from "../../composables/useModalFocus.js";
 import type { LastermTheme, LastermThemeColors, LastermThemeUi } from "@lasterm/shared";
 import { BUNDLED_THEME_NAMES, THEME_NAME_REGEX } from "@lasterm/shared";
 import { dialogActions } from "../../i18n/dialog-messages.js";
@@ -367,8 +368,11 @@ function handleExport() {
 const nameInput = ref<HTMLInputElement | null>(null);
 /** Whether the hub is being asked if the name typed is another theme's. */
 const checkingName = ref(false);
-/** The draft that would replace another theme, while that is being asked. */
-const replacement = ref<LastermTheme | null>(null);
+const askingToReplace = ref(false);
+let closed = false;
+onUnmounted(() => {
+	closed = true;
+});
 
 function hubRequest(path: string, method: string, body?: LastermTheme): Promise<Response> {
 	return hubFetch(`${hubBaseUrl()}${path}`, {
@@ -391,24 +395,23 @@ const failureFrom = (err: unknown): SaveFailure =>
 
 /**
  * An edit is saved under the name typed, so the name of another theme would replace that one. The
- * hub says whether there is one: the list read before may be out of date.
+ * hub says whether there is one: the list read before may be out of date. Its answer is worth
+ * nothing once the editor is closed or another name typed: that name waits for its own Save.
  */
 async function handleSave() {
 	if (nameError.value || checkingName.value) return;
-	saveFailure.value = null;
-	const theme = buildThemeFromDraft();
-	if (!isNew.value && theme.name !== source.name) {
+	const name = draft.name;
+	if (!isNew.value && name !== source.name) {
+		saveFailure.value = null;
 		checkingName.value = true;
 		try {
-			const response = await hubRequest(`/api/themes/${encodeURIComponent(theme.name)}`, "GET");
-			if (response.ok) {
-				replacement.value = theme;
-				return;
-			}
-			if (response.status !== 404) {
-				saveFailure.value = await failureOf(response);
-				return;
-			}
+			const response = await hubRequest(`/api/themes/${encodeURIComponent(name)}`, "GET");
+			// Only the status counts; an answer left unread would hold the desktop's relay.
+			if (response.ok || response.status === 404) await response.body?.cancel();
+			else saveFailure.value = await failureOf(response);
+			if (closed || draft.name !== name || saveFailure.value !== null) return;
+			askingToReplace.value = response.ok;
+			if (askingToReplace.value) return;
 		} catch (err) {
 			saveFailure.value = failureFrom(err);
 			return;
@@ -416,19 +419,20 @@ async function handleSave() {
 			checkingName.value = false;
 		}
 	}
-	await save(theme);
+	await save();
 }
 
 function replaceOther() {
-	const theme = replacement.value;
-	replacement.value = null;
-	if (theme === null) return;
+	askingToReplace.value = false;
 	// Save is off while the hub answers, and the keyboard would leave the editor with it.
 	nameInput.value?.focus();
-	void save(theme);
+	void save();
 }
 
-async function save(theme: LastermTheme) {
+async function save() {
+	const theme = buildThemeFromDraft();
+	// The button, disabled meanwhile, loses the keyboard.
+	const had = document.activeElement;
 	saving.value = true;
 	saveFailure.value = null;
 
@@ -451,6 +455,7 @@ async function save(theme: LastermTheme) {
 		saveFailure.value = failureFrom(err);
 	} finally {
 		saving.value = false;
+		if (saveFailure.value !== null) void nextTick(() => giveLostKeyboardBack(had));
 	}
 }
 </script>

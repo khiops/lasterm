@@ -489,3 +489,146 @@ it.each(["one-half-dark", "solarized-light"])(
 		expect(outline(segment)).toBe(ring(segment));
 	},
 );
+
+// A button that goes away once pressed leaves the keyboard at the place it was about (#1441).
+describe("the keyboard, once the button pressed is gone", () => {
+	const use = async (el: HTMLElement) => {
+		el.focus();
+		expect(document.activeElement).toBe(el);
+		await userEvent.keyboard("{Enter}");
+		await nextTick();
+		await nextTick();
+	};
+
+	it.each(["host", "channel"] as const)(
+		"is on the row's own control after its reset: %s",
+		async (scope) => {
+			await open({ scope });
+			useSettingsStore().cascade!.terminal[scope] = { cursorStyle: "underline" };
+			await nextTick();
+			const reset = one(".reset-button");
+			const row = reset.closest(".setting-row") as HTMLElement;
+			await use(reset);
+			expect(row.querySelector(".reset-button")).toBeNull();
+			expect(document.activeElement).toBe(row.querySelector("select"));
+		},
+	);
+
+	it.each(["host", "channel"] as const)(
+		"is on the search of the themes after the reset of Appearance: %s",
+		async (scope) => {
+			await open({ category: "appearance", scope });
+			const [current, hosts, own] = Object.values(BUNDLED_THEMES);
+			useThemeStore().currentTheme = current!;
+			const { terminal } = useSettingsStore().cascade!;
+			terminal.host = { theme: hosts!.name };
+			terminal[scope] = { theme: own!.name };
+			await nextTick();
+			await use(one(".scope-override-reset"));
+			expect(document.querySelector(".scope-override-reset")).toBeNull();
+			// A card with the keyboard shows its theme over the window's.
+			expect(document.activeElement).toBe(one(".theme-picker-input"));
+			await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+			expect(useThemeStore().previewTheme).toBeNull();
+		},
+	);
+
+	it("is on the row whose own control is disabled, after its reset", async () => {
+		await open({ category: "wallpaper", scope: "host" });
+		useSettingsStore().cascade!.terminal.host = { backgroundMode: "solid", wallpaperBlur: 3 };
+		await nextTick();
+		const row = [...document.querySelectorAll(".setting-row")].find(
+			(el) => el.querySelector('input[type="range"]:disabled') && el.querySelector(".reset-button"),
+		) as HTMLElement;
+		await use(row.querySelector(".reset-button") as HTMLElement);
+		expect(row.querySelector(".reset-button")).toBeNull();
+		expect(document.activeElement).toBe(row);
+	});
+
+	it.each([
+		["New for a new one", ".theme-picker-new", ".theme-picker-new"],
+		[
+			"its pencil for one renamed",
+			".theme-card-edit",
+			'.theme-card[title="ours"] ~ .theme-card-edit',
+		],
+	])("is, after a theme is saved, on %s", async (_, opener, back) => {
+		await open({ category: "appearance" });
+		const themes = useThemeStore();
+		const mine = { ...Object.values(BUNDLED_THEMES)[0]!, name: "mine" };
+		themes.availableThemes = [...themes.availableThemes, mine];
+		vi.spyOn(themes, "setTheme").mockResolvedValue();
+		vi.spyOn(themes, "loadThemes").mockImplementation(async () => {
+			themes.availableThemes = [...Object.values(BUNDLED_THEMES), { ...mine, name: "ours" }];
+		});
+		await nextTick();
+		await use(one(opener));
+		await userEvent.fill(one("#te-name"), "ours");
+		mocks.hubFetch.mockResolvedValueOnce(Response.json({}));
+		const save = [...document.querySelectorAll<HTMLElement>(".theme-editor button")].find(
+			(el) => el.textContent?.trim() === "Save",
+		) as HTMLElement;
+		await use(save);
+		await vi.waitFor(() => expect(document.querySelector(".theme-editor")).toBeNull());
+		await nextTick();
+		expect(document.activeElement).toBe(one(back));
+	});
+
+	it("is on Save again once the hub has refused a theme", async () => {
+		await open({ category: "appearance" });
+		await use(one(".theme-picker-new"));
+		await userEvent.keyboard("mine");
+		let refuse = (_: Response) => {};
+		mocks.hubFetch.mockReturnValueOnce(
+			new Promise<Response>((done) => {
+				refuse = done;
+			}),
+		);
+		const save = [...document.querySelectorAll<HTMLElement>(".theme-editor button")].find(
+			(el) => el.textContent?.trim() === "Save",
+		) as HTMLButtonElement;
+		await use(save);
+		expect(save.disabled).toBe(true);
+		await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+		refuse(Response.json({ message: "refused" }, { status: 400 }));
+		await vi.waitFor(() => expect(save.disabled).toBe(false));
+		await nextTick();
+		expect(document.activeElement).toBe(save);
+	});
+
+	it.each(["host", "channel"] as const)(
+		"is on the first setting of Wallpaper after its reset: %s",
+		async (scope) => {
+			await open({ category: "wallpaper", scope });
+			useSettingsStore().cascade!.terminal[scope] = { wallpaperBlur: 3 };
+			await nextTick();
+			await use(one(".scope-override-banner button"));
+			await vi.waitFor(() => expect(document.querySelector(".scope-override-banner")).toBeNull());
+			await nextTick();
+			expect(document.activeElement).toBe(one(".settings-content select"));
+		},
+	);
+
+	it("is on the upload of Wallpaper after a picture is deleted", async () => {
+		await open({ category: "wallpaper" });
+		await vi.waitFor(() => one(".wallpaper-delete"));
+		mocks.hubFetch.mockImplementation(async () => Response.json({ wallpapers: [] }));
+		await use(one(".wallpaper-delete"));
+		await vi.waitFor(() => expect(document.querySelector(".wallpaper-delete")).toBeNull());
+		await vi.waitFor(() => expect(document.activeElement).toBe(one(".wallpaper-upload-btn")));
+	});
+
+	it("is on the name of a theme's editor, then on the button that opened it", async () => {
+		await open({ category: "appearance" });
+		const themes = useThemeStore();
+		const mine = { ...Object.values(BUNDLED_THEMES)[0]!, name: "mine" };
+		themes.availableThemes = [...themes.availableThemes, mine];
+		await nextTick();
+		for (const opener of [".theme-picker-new", ".theme-card-edit"]) {
+			await use(one(opener));
+			expect(document.activeElement?.id, opener).toBe("te-name");
+			await use(one(".theme-editor-close"));
+			expect(document.activeElement, opener).toBe(one(opener));
+		}
+	});
+});

@@ -320,7 +320,7 @@ describe("theme writes — CONFIG_CHANGED", () => {
 			const res = await mini.inject({
 				method,
 				url: method === "PUT" ? "/api/themes/dracula" : "/api/themes",
-				payload: { ...VALID_CUSTOM_THEME, name: "dracula" },
+				payload: method === "PUT" ? VALID_CUSTOM_THEME : { ...VALID_CUSTOM_THEME, name: "dracula" },
 			});
 
 			expect(res.statusCode).toBe(409);

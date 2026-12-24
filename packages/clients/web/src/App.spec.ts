@@ -4055,6 +4055,21 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	expect(document.activeElement).toBe(badge);
 });
 
+it("gives the keyboard to the button that adds a host when SSH Ports closes with its host gone", async () => {
+	await mountWindow({
+		hosts: [ALPHA, BRAVO],
+		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
+	});
+	await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${BRAVO.id}"]`));
+	await click("SSH Ports…");
+	expect(dialogs()).toContain("SSH Ports · bravo");
+	const hostsStore = useHostsStore();
+	hostsStore.hosts = hostsStore.hosts.filter(({ id }) => id !== BRAVO.id);
+	await settle();
+	expect(dialogs()).not.toContain("SSH Ports · bravo");
+	expect(document.activeElement?.getAttribute("aria-label")).toBe("Add new host");
+});
+
 it("keeps SSH Ports behind a password prompt when the menu action arrives late", async () => {
 	const { hub } = await mountWindow({
 		hosts: [ALPHA, BRAVO],

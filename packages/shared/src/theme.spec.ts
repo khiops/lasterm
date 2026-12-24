@@ -176,8 +176,13 @@ describe("validateTheme", () => {
 			expect(result.valid).toBe(true);
 		});
 
-		it("has exactly 9 bundled themes", () => {
-			expect(themeEntries.length).toBe(9);
+		it("has exactly 11 bundled themes, the two neutral ones included", () => {
+			expect(themeEntries.length).toBe(11);
+			expect(BUNDLED_THEMES["lasterm-dark"]).toMatchObject({ name: "lasterm-dark", type: "dark" });
+			expect(BUNDLED_THEMES["lasterm-light"]).toMatchObject({
+				name: "lasterm-light",
+				type: "light",
+			});
 		});
 	});
 });

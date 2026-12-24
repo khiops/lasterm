@@ -3,24 +3,29 @@
 		<!-- Header: host label + new channel button -->
 		<div class="sidebar-header">
 			<span class="sidebar-header__label" :title="hostLabel">{{ hostLabel }}</span>
-			<button
+			<AppButton
 				v-if="hasDeadChannels"
+				kind="quiet"
+				size="small"
+				icon
 				class="sidebar-header__clear-btn"
-				:title="t('purgeAll')"
-				:aria-label="t('purgeAll')"
+				:label="t('purgeAll')"
 				@click="emit('purge-dead')"
 			>
-				<span aria-hidden="true">&#x1F5D1;</span>
-			</button>
-			<button
+				<AppIcon name="trash" />
+			</AppButton>
+			<AppButton
+				kind="quiet"
+				size="small"
+				icon
 				class="sidebar-header__new-btn"
 				:disabled="activeHostId === null"
+				:label="t('newChannel')"
 				:title="t(activeHostId === null ? 'selectHostFirst' : 'newChannel')"
-				:aria-label="t('newChannel')"
 				@click="onNewChannel"
 			>
-				<span class="sidebar-header__new-icon" aria-hidden="true">+</span>
-			</button>
+				<AppIcon name="plus" />
+			</AppButton>
 		</div>
 
 		<!-- Channel list, grouped -->
@@ -50,9 +55,9 @@
 			>
 				<p class="sidebar-state-text">{{ t('noTerminals') }}</p>
 				<!-- Selecting a host does not connect it: a first terminal does. -->
-				<button type="button" class="sidebar-state-action" @click="emit('new-channel')">
+				<AppButton class="sidebar-state-action" @click="emit('new-channel')">
 					{{ t('openTerminal') }}
-				</button>
+				</AppButton>
 			</div>
 
 			<!-- Populated channel list -->
@@ -65,7 +70,6 @@
 					<div
 						class="group-drag-zone"
 						:class="{
-							'group-drag-zone--drag': dragGroupId === group.id,
 							'group-drag-zone--over-top': dragOverId === group.id && dragPosition === 'top',
 							'group-drag-zone--over-bottom': dragOverId === group.id && dragPosition === 'bottom',
 						}"
@@ -147,13 +151,14 @@
 
 		<!-- Footer: add group button -->
 		<div v-if="activeHostId !== null" class="sidebar-footer">
-			<button
+			<AppButton
+				kind="quiet"
 				class="sidebar-footer__add-group"
 				:title="t('addChannelGroup')"
 				@click="onAddGroup"
 			>
 				{{ t('addGroup') }}
-			</button>
+			</AppButton>
 		</div>
 	</div>
 </template>
@@ -168,6 +173,8 @@ import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useConfigStore } from "../stores/config.js";
 import { listMove } from "../utils/focus-zones.js";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 import ChannelGroupHeader from "./ChannelGroupHeader.vue";
 import ChannelItem from "./ChannelItem.vue";
 
@@ -328,7 +335,6 @@ const dragPosition = ref<"top" | "bottom">("top");
 function onGroupDragStart(event: DragEvent, groupId: string): void {
 	dragGroupId.value = groupId;
 	event.dataTransfer?.setData("text/plain", groupId);
-	// Slight delay so the ghost image captures un-faded state
 	if (event.dataTransfer) {
 		event.dataTransfer.effectAllowed = "move";
 	}
@@ -429,78 +435,20 @@ function onAddGroup(): void {
 .sidebar-header {
 	display: flex;
 	align-items: center;
-	padding: 10px 8px 8px;
-	gap: 6px;
+	padding: 8px 8px 4px 12px;
+	gap: 4px;
 	flex-shrink: 0;
-	border-bottom: 1px solid var(--nt-border);
 }
 
 .sidebar-header__label {
 	flex: 1;
 	font-size: 12px;
 	font-weight: 600;
-	color: var(--nt-fg);
+	color: var(--s-text);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	user-select: none;
-}
-
-.sidebar-header__new-btn {
-	flex-shrink: 0;
-	width: 22px;
-	height: 22px;
-	border-radius: 4px;
-	border: none;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	font-size: 18px;
-	line-height: 1;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-	transition: background 0.1s, color 0.1s;
-	padding: 0;
-}
-
-.sidebar-header__new-btn:not(:disabled):hover {
-	background: var(--nt-border);
-	color: var(--nt-accent);
-}
-
-.sidebar-header__new-btn:disabled {
-	cursor: not-allowed;
-	opacity: 0.35;
-}
-
-.sidebar-header__new-icon {
-	display: block;
-	line-height: 1;
-	margin-top: -1px;
-}
-
-.sidebar-header__clear-btn {
-	flex-shrink: 0;
-	width: 22px;
-	height: 22px;
-	border-radius: 4px;
-	border: none;
-	background: transparent;
-	color: var(--nt-text-secondary);
-	font-size: 14px;
-	line-height: 1;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-	transition: background 0.1s, color 0.1s;
-	padding: 0;
-}
-
-.sidebar-header__clear-btn:hover {
-	background: var(--nt-border);
-	color: var(--nt-badge);
 }
 
 /* Scrollable list */
@@ -510,7 +458,7 @@ function onAddGroup(): void {
 	overflow-x: hidden;
 	padding: 4px 0;
 	scrollbar-width: thin;
-	scrollbar-color: var(--nt-border) transparent;
+	scrollbar-color: var(--nt-scrollbar-thumb) transparent;
 }
 
 .sidebar-list::-webkit-scrollbar {
@@ -522,7 +470,7 @@ function onAddGroup(): void {
 }
 
 .sidebar-list::-webkit-scrollbar-thumb {
-	background: var(--nt-border);
+	background: var(--nt-scrollbar-thumb);
 	border-radius: 2px;
 }
 
@@ -530,43 +478,20 @@ function onAddGroup(): void {
 .sidebar-state {
 	padding: 8px 12px;
 	font-size: 12px;
-	color: var(--nt-sidebar-text);
-	font-style: italic;
+	color: var(--s-soft);
 }
 
 .sidebar-state-text {
 	margin: 0 0 8px;
 }
 
-.sidebar-state-action {
-	padding: 4px 10px;
-	font-size: 12px;
-	font-family: inherit;
-	font-style: normal;
-	color: var(--nt-fg);
-	background: var(--nt-bg-surface);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	cursor: pointer;
-}
-
-.sidebar-state-action:hover {
-	border-color: var(--nt-accent);
-}
-
 .sidebar-state--error {
-	color: var(--nt-badge);
-	font-style: normal;
+	color: var(--s-danger);
 }
 
 /* Drag-and-drop zones */
 .group-drag-zone {
 	position: relative;
-	transition: opacity 0.15s;
-}
-
-.group-drag-zone--drag {
-	opacity: 0.5;
 }
 
 .group-drag-zone--over-top::before,
@@ -574,7 +499,7 @@ function onAddGroup(): void {
 	content: "";
 	display: block;
 	height: 2px;
-	background: var(--nt-accent);
+	background: var(--s-mark);
 	border-radius: 1px;
 	margin: 0 8px;
 }
@@ -599,24 +524,9 @@ function onAddGroup(): void {
 .sidebar-footer {
 	flex-shrink: 0;
 	padding: 6px 8px;
-	border-top: 1px solid var(--nt-border);
 }
 
 .sidebar-footer__add-group {
 	width: 100%;
-	padding: 5px 8px;
-	background: none;
-	border: 1px dashed var(--nt-tab-hover);
-	border-radius: 4px;
-	color: var(--nt-text-secondary);
-	font-size: 11px;
-	cursor: pointer;
-	transition: border-color 0.1s, color 0.1s;
-	text-align: center;
-}
-
-.sidebar-footer__add-group:hover {
-	border-color: var(--nt-accent);
-	color: var(--nt-accent);
 }
 </style>

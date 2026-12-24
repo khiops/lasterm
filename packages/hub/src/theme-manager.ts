@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LastermTheme } from "@lasterm/shared";
 import {
@@ -7,6 +7,7 @@ import {
 	THEME_NAME_REGEX,
 	validateTheme,
 } from "@lasterm/shared";
+import { createNewFileSync, isDefinitelyAbsent } from "./new-file.js";
 
 export class ThemeManager {
 	private readonly themesDir: string;
@@ -16,19 +17,39 @@ export class ThemeManager {
 	}
 
 	/**
-	 * Ensure themes directory exists and copy bundled themes that are missing.
+	 * Add each bundled theme to the themes directory where no file bears its name.
+	 * What is there keeps its bytes, readable or not. What cannot be added is left
+	 * for the next start, with one warning for them all: the hub starts without it.
 	 */
 	async init(): Promise<void> {
-		await mkdir(this.themesDir, { recursive: true });
-
-		for (const [name, theme] of Object.entries(BUNDLED_THEMES)) {
-			const filePath = join(this.themesDir, `${name}.json`);
+		const failures: string[] = [];
+		const attempt = async (what: string, action: () => Promise<void>): Promise<boolean> => {
 			try {
-				await readFile(filePath);
-				// File exists — do not overwrite (copy-if-missing)
-			} catch {
-				await writeFile(filePath, JSON.stringify(theme, null, "\t"), "utf-8");
+				await action();
+				return true;
+			} catch (error) {
+				failures.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+				return false;
 			}
+		};
+
+		const ready = await attempt("themes folder", async () => {
+			await mkdir(this.themesDir, { recursive: true });
+		});
+		if (ready) {
+			for (const [name, theme] of Object.entries(BUNDLED_THEMES)) {
+				await attempt(name, async () => {
+					const filePath = join(this.themesDir, `${name}.json`);
+					if (await isAbsent(filePath)) {
+						createNewFileSync(filePath, JSON.stringify(theme, null, "\t"));
+					}
+				});
+			}
+		}
+		if (failures.length > 0) {
+			process.stderr.write(
+				`[themes] WARN bundled themes not added to ${this.themesDir}: ${failures.join("; ")}\n`,
+			);
 		}
 	}
 
@@ -121,6 +142,17 @@ export class ThemeManager {
 	 */
 	isBundled(name: string): boolean {
 		return BUNDLED_THEME_NAMES.has(name);
+	}
+}
+
+/** Whether nothing bears this name; a path that cannot be examined is thrown. */
+async function isAbsent(filePath: string): Promise<boolean> {
+	try {
+		await lstat(filePath);
+		return false;
+	} catch (error) {
+		if (isDefinitelyAbsent(error)) return true;
+		throw error;
 	}
 }
 

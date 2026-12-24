@@ -68,8 +68,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* The gap between two cards: the window's ground, and a mark while hovered or dragged. */
 .pane-splitter {
-	background: var(--nt-border);
+	background: rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
 	flex-shrink: 0;
 	transition: background 0.15s;
 	z-index: 10;
@@ -77,7 +78,7 @@ onUnmounted(() => {
 
 .pane-splitter:hover,
 .pane-splitter:active {
-	background: var(--nt-text-secondary);
+	background: var(--nt-ground-mark);
 }
 
 .pane-splitter--vertical {

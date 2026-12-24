@@ -1934,6 +1934,7 @@
 		"transferChipMessages.running.other": "{count},{percent}",
 		"transferMessages.cancelled": "{count}",
 		"transferMessages.conflict": "{count}",
+		"transferMessages.conflictChip": "{count}",
 		"transferMessages.failed": "{count}",
 		"transferMessages.interrupted": "{count}",
 		"transferMessages.keptUntil": "{date},{summary}",
@@ -2082,7 +2083,6 @@
 		"writeLockMessages.force": "",
 		"writeLockMessages.forceTitle": "",
 		"writeLockMessages.free": "",
-		"writeLockMessages.noLock": "",
 		"writeLockMessages.otherLock": "{client}",
 		"writeLockMessages.reader": "",
 		"writeLockMessages.reconnecting": "",
@@ -2091,7 +2091,6 @@
 		"writeLockMessages.releaseTitle": "",
 		"writeLockMessages.request": "",
 		"writeLockMessages.requestTitle": "",
-		"writeLockMessages.writer": "",
 		"writeLockMessages.yourLock": ""
 	}
 }

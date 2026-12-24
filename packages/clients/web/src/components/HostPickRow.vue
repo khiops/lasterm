@@ -74,7 +74,7 @@ const countText = computed(() => terminalCountText(props.count, language.locale,
 
 .host-pick-row__label {
 	font-size: 13px;
-	color: var(--nt-fg);
+	color: var(--s-text);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -84,7 +84,7 @@ const countText = computed(() => terminalCountText(props.count, language.locale,
 
 .host-pick-row__address {
 	font-size: 12px;
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -93,7 +93,7 @@ const countText = computed(() => terminalCountText(props.count, language.locale,
 
 .host-pick-row__count {
 	font-size: 12px;
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
 }
@@ -106,29 +106,23 @@ const countText = computed(() => terminalCountText(props.count, language.locale,
 	text-align: right;
 }
 
-.host-pick-row__action[data-tone="accent"] {
-	color: var(--nt-accent);
-}
-
-.host-pick-row__action[data-tone="live"] {
-	color: var(--nt-green);
-}
-
+.host-pick-row__action[data-tone="accent"],
 .host-pick-row__action[data-tone="warn"] {
-	color: var(--nt-yellow);
+	color: var(--s-text);
 }
 
 .host-pick-row__action[data-tone="error"] {
-	color: var(--nt-danger);
+	color: var(--s-danger);
 }
 
+.host-pick-row__action[data-tone="live"],
 .host-pick-row__action[data-tone="muted"] {
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 }
 
 .host-pick-row__hint {
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	white-space: nowrap;
 }
 
@@ -137,7 +131,7 @@ const countText = computed(() => terminalCountText(props.count, language.locale,
 	padding-left: 34px;
 	font-size: 12px;
 	line-height: 16px;
-	color: var(--nt-text-muted);
+	color: var(--s-soft);
 	text-align: left;
 	white-space: normal;
 	overflow-wrap: anywhere;

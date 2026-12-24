@@ -468,8 +468,9 @@ describe("the writer's panel a reader follows", () => {
 
 describe("the panel's grounds and cards", () => {
 	interface Drawn {
-		/** The terminal list's ground at 80 %. */
+		/** The card's ground, at the terminal list's 80 %. */
 		docked: string;
+		floating: string;
 		/** The exit card's: the theme's background, opaque. */
 		opaque: string;
 		text: string;
@@ -481,7 +482,8 @@ describe("the panel's grounds and cards", () => {
 		[
 			"one-half-dark",
 			{
-				docked: "rgba(33, 37, 43, 0.8)",
+				docked: "rgba(40, 44, 52, 0.8)",
+				floating: "#282c34",
 				opaque: "rgb(40, 44, 52)",
 				text: "#dcdfe4",
 				border: "#3e4452",
@@ -491,7 +493,8 @@ describe("the panel's grounds and cards", () => {
 		[
 			"solarized-light",
 			{
-				docked: "rgba(238, 232, 213, 0.8)",
+				docked: "rgba(253, 246, 227, 0.8)",
+				floating: "#fdf6e3",
 				opaque: "rgb(253, 246, 227)",
 				text: "#5f747b",
 				border: "#d6ceb0",
@@ -507,13 +510,13 @@ describe("the panel's grounds and cards", () => {
 	}
 
 	it.each(DRAWN)(
-		"takes the terminal list's ground and opacity, and an opaque one when floating: %s",
+		"takes a card's ground at the terminal list's opacity, and an opaque one when floating: %s",
 		async (theme, drawn) => {
 			applyTheme(theme);
 			for (const [form, ground] of [
 				["docked", drawn.docked],
-				["overlay", drawn.opaque],
-				["sheet", drawn.opaque],
+				["overlay", drawn.floating],
+				["sheet", drawn.floating],
 			] as const) {
 				props.form = form;
 				await mountPanel();

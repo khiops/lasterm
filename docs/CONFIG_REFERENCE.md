@@ -220,6 +220,13 @@ Manual edits take effect when the hub restarts or after the next successful shor
 |-----|------|---------|-------------|
 | theme | string | `"catppuccin-mocha"` | UI theme name |
 
+**New installations.** The first start of a release build creates this file with `theme = "lasterm-dark"`, and
+`enabled = true`, `dark_theme = "lasterm-dark"` and `light_theme = "lasterm-light"` under `[appearance.auto_switch]`:
+the neutral themes, dark or light as the system is. It does so only when `meta.db` (state directory), `config.toml` and
+`themes/` (configuration directory) are all absent. An existing installation's file is neither created nor changed, and
+the defaults of these tables apply to every key it leaves out. When the file cannot be created, for instance on a file
+system without hard links, the hub prints a warning and starts on those defaults, and keeps them at the next starts.
+
 #### [appearance.auto_switch] — Auto Theme Switching
 
 | Key | Type | Default | Description |

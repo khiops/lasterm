@@ -698,7 +698,7 @@ export function chipFor(
 		failed > 0 ? "failed" : deciding > 0 ? "deciding" : null;
 	for (const state of ["failed", "deciding"] as const) {
 		const n = sides.reduce((all, { sum }) => all + (warns(sum) === state ? sum[state] : 0), 0);
-		const text = state === "failed" ? transferMessages.failed : transferMessages.conflict;
+		const text = state === "failed" ? transferMessages.failed : transferMessages.conflictChip;
 		if (n > 0) texts.push(`⚠ ${counted(text, n, display)}`);
 		for (const side of sides)
 			if (side.sum[state] > 0) labels.push(say(side.labels[state], side.sum[state]));

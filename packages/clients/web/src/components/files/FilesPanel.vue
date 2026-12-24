@@ -8,6 +8,7 @@
 		:class="[
 			`files-panel--${form}`,
 			`files-panel--${side}`,
+			{ 'app-card': form !== 'sheet' },
 			{ 'files-panel--follows': filesPanel.followsWriter, 'files-panel--maximized': maximized },
 		]"
 		:style="panelStyle"
@@ -353,27 +354,25 @@ function onSplitDown(event: PointerEvent): void {
 </script>
 
 <style scoped>
-/* The terminal list's ground, so the panel follows its opacity under Mica, Acrylic, a
-   see-through window or a wallpaper. Floating, it takes the exit card's opaque ground. */
+/* A card, at the terminal list's opacity, so the panel follows it under Mica, Acrylic, a
+   see-through window or a wallpaper. Floating, it is opaque. */
 .files-panel {
 	position: relative;
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
 	flex-shrink: 0;
-	background: rgba(var(--nt-sidebar-rgb), var(--nt-sidebar-alpha));
-	color: var(--nt-sidebar-text, var(--nt-fg));
+	background: rgba(var(--nt-card-rgb), var(--nt-sidebar-alpha));
+	--nt-sidebar-text: var(--nt-card-text);
+	color: var(--nt-sidebar-text);
 	font-size: 12px;
 	overflow: hidden;
 	z-index: 5;
 }
 
-.files-panel--docked.files-panel--right {
-	border-left: 1px solid var(--nt-border);
-}
-
-.files-panel--docked.files-panel--left {
-	border-right: 1px solid var(--nt-border);
+/* The ground outside its corners stays inside its own box. */
+.files-panel--docked {
+	clip-path: inset(0);
 }
 
 /* Floating over the right of the pane area, below the pane header, so that its folder button
@@ -381,10 +380,10 @@ function onSplitDown(event: PointerEvent): void {
    floats the same way over its own terminal's pane, which App.vue measures (#838). */
 .files-panel--overlay {
 	position: absolute;
+	/* A card's line and a pane's header. */
 	top: 29px;
 	bottom: 0;
-	background: rgb(var(--nt-bg-rgb));
-	border: 1px solid var(--nt-border);
+	background: var(--nt-card);
 	box-shadow: var(--nt-shadow);
 	z-index: 30;
 }
@@ -402,7 +401,7 @@ function onSplitDown(event: PointerEvent): void {
 	position: absolute;
 	inset: 0;
 	width: auto;
-	background: rgb(var(--nt-bg-rgb));
+	background: var(--nt-card);
 	z-index: 30;
 }
 

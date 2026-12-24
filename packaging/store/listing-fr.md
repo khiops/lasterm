@@ -21,7 +21,7 @@ POINTS FORTS
 • Une barre d’hôtes : un badge, une couleur et un point d’état pour chacun, dans les groupes et l’ordre que vous choisissez.
 • Onglets, panneaux divisés, et recherche dans un panneau ou dans tous.
 • Profils de lancement : shell, environnement, dossier de travail et élévation avec sudo, doas, pkexec ou gsudo.
-• Neuf thèmes, par hôte et par terminal, avec Mica et Acrylic sous Windows 11.
+• Onze thèmes, par hôte et par terminal, avec Mica et Acrylic sous Windows 11.
 • Pas de compte, pas de télémétrie : Lasterm n’envoie rien sur vous, votre ordinateur ou vos terminaux. Les mises à jour arrivent par le Store.
 
 Logiciel libre, sous licence AGPL-3.0.
@@ -35,7 +35,7 @@ Logiciel libre, sous licence AGPL-3.0.
 - Une barre d’hôtes avec l’état de chacun d’un coup d’œil
 - Onglets, panneaux divisés et recherche dans tous les panneaux
 - Profils de lancement avec environnement, dossier de travail et élévation
-- Neuf thèmes, par hôte et par terminal ; Mica et Acrylic sous Windows 11
+- Onze thèmes, par hôte et par terminal ; Mica et Acrylic sous Windows 11
 - Pas de compte, pas de télémétrie
 
 ## Mots-clés (7 au plus, 40 caractères chacun)

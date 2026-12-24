@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import "../styles/base.css";
 import TitleBar from "./TitleBar.vue";
 
 let app: App | null = null;
@@ -62,11 +63,11 @@ describe("TitleBar's buttons", () => {
 
 describe("TitleBar's Restore icon", () => {
 	it("fills its front square with the bar's ground, and leaves the back one empty", async () => {
-		document.documentElement.style.setProperty("--nt-bg", "rgb(1, 2, 3)");
+		document.documentElement.style.setProperty("--nt-ground", "rgb(1, 2, 3)");
 		expect(await restoreSquares()).toEqual(["none", "rgb(1, 2, 3)"]);
 	});
 
 	it("fills it with the default ground before a theme is applied", async () => {
-		expect(await restoreSquares()).toEqual(["none", "rgb(30, 30, 46)"]);
+		expect(await restoreSquares()).toEqual(["none", "rgb(24, 24, 37)"]);
 	});
 });

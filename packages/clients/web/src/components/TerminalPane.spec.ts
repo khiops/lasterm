@@ -440,6 +440,22 @@ describe("TerminalPane given back the terminal it spawned (#965)", () => {
 		return channel;
 	}
 
+	// #1378: the hub knows no terminal yet, so there is nothing to ask it for.
+	it("shows write access to nobody, with no action, until its terminal has started", async () => {
+		const access = () => ({
+			state: root.querySelector(".wl-indicator")?.className,
+			actions: root.querySelectorAll(".wl-indicator button").length,
+		});
+		openNew(HOST);
+		await vi.waitFor(() => expect(spawns()).toHaveLength(1));
+		await settle();
+		expect(access()).toEqual({ state: "wl-indicator state-free", actions: 0 });
+
+		spawnOk(REAL);
+		await settle();
+		expect(access().actions).toBeGreaterThan(0);
+	});
+
 	it("does not attach the terminal it has just spawned", async () => {
 		await spawnedReal();
 
@@ -816,14 +832,17 @@ describe("TerminalPane: one size per terminal (#831)", () => {
 		expect([terminal().cols, terminal().rows]).toEqual([120, 40]);
 	});
 
-	it("gives a terminal drawn at another's size a ground of its own, and lets its pane scroll", async () => {
+	it("draws a terminal at another's size on its own ground alone, and lets its pane scroll", async () => {
 		themed("one-half-dark");
 		await openLive();
 		const container = root.querySelector(".terminal-container")!;
 
 		expect(getComputedStyle(container).overflow).toBe("auto");
-		// The theme's host rail, #1e2127, not the terminal's own ground.
-		expect(rgba(getComputedStyle(container).backgroundColor)).toEqual([30, 33, 39, 1]);
+		// The terminal keeps its own ground, #282c34, and nothing is drawn under it.
+		expect(rgba(getComputedStyle(container).backgroundColor)?.[3] ?? 0).toBe(0);
+		expect(rgba(getComputedStyle(container.querySelector(".xterm")!).backgroundColor)).toEqual([
+			40, 44, 52, 1,
+		]);
 	});
 });
 
@@ -2534,9 +2553,8 @@ describe("TerminalPane switched to another terminal (#966)", () => {
 	const counts = () =>
 		root.querySelector(".search-overlay__match-count")?.textContent?.trim() ?? null;
 	const regexOn = () =>
-		root
-			.querySelector('button[title="Use Regular Expression"]')
-			?.classList.contains("search-overlay__toggle--active") ?? false;
+		root.querySelector('button[title="Use Regular Expression"]')?.getAttribute("aria-pressed") ===
+		"true";
 	const regexError = () =>
 		root.querySelector(".search-overlay__regex-error")?.textContent?.trim() ?? "";
 	const searches = () => xterm.searches as StandInSearch[];
@@ -4728,15 +4746,15 @@ function rgba(css: string): [number, number, number, number] | null {
 	return null;
 }
 
-/** What `el`'s text is read on: the nearest ground that is not transparent. */
-function groundOf(el: Element): [number, number, number] {
-	for (let at: Element | null = el; at !== null; at = at.parentElement) {
-		const colour = rgba(getComputedStyle(at).backgroundColor);
-		if (colour === null || colour[3] === 0) continue;
-		if (colour[3] !== 1) throw new Error(`${at.className}: a ground that is not opaque`);
-		return [colour[0], colour[1], colour[2]];
-	}
-	throw new Error(`${el.className}: no ground`);
+/** What `el`'s text is read on: the washes under it, over the nearest opaque ground. */
+function groundOf(el: Element | null): [number, number, number] {
+	if (el === null) throw new Error("no opaque ground");
+	const colour = rgba(getComputedStyle(el).backgroundColor);
+	if (colour?.[3] === 1) return [colour[0], colour[1], colour[2]];
+	const under = groundOf(el.parentElement);
+	if (colour === null) return under;
+	const [r, g, b, a] = colour;
+	return [r * a + under[0] * (1 - a), g * a + under[1] * (1 - a), b * a + under[2] * (1 - a)];
 }
 
 /**
@@ -4760,16 +4778,16 @@ describe("TerminalPane overlay card colours (#574)", () => {
 	it.each([
 		{
 			theme: "one-half-dark",
-			ground: [40, 44, 52, 1],
+			ground: [51, 55, 63, 1],
 			text: [220, 223, 228, 1],
-			border: [62, 68, 82, 1],
+			border: [66, 70, 78, 1],
 			shadow: "0 4px 24px rgba(0, 0, 0, 0.6)",
 		},
 		{
 			theme: "one-half-light",
 			ground: [250, 250, 250, 1],
 			text: [56, 58, 66, 1],
-			border: [208, 208, 208, 1],
+			border: [233, 233, 233, 1],
 			shadow: "0 4px 24px rgba(0, 0, 0, 0.15)",
 		},
 	])(

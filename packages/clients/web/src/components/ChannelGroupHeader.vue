@@ -1,6 +1,6 @@
 <template>
 	<div
-		class="group-header"
+		class="group-header surface-row"
 		:class="{ 'group-header--collapsed': group.collapsed }"
 		@click="emit('toggle')"
 		@contextmenu.prevent="onContextMenu"
@@ -146,22 +146,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 	display: flex;
 	align-items: center;
 	gap: 5px;
-	padding: 4px 8px 4px 8px;
-	margin-top: 8px;
+	padding: 4px 8px;
+	margin: 8px 4px 0;
 	cursor: pointer;
 	user-select: none;
-	color: var(--nt-sidebar-text);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.08em;
-	border-radius: 4px;
+	border-radius: 6px;
 	transition: color 0.1s, background 0.1s;
-}
-
-.group-header:hover {
-	color: var(--nt-text-muted);
-	background: var(--nt-bg);
 }
 
 /* Chevron: points right when collapsed, down when expanded */
@@ -171,7 +163,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 	transition: transform 0.15s ease;
 	/* Default (not collapsed): rotate to point down */
 	transform: rotate(90deg);
-	color: var(--nt-text-secondary);
 }
 
 .group-header--collapsed .group-header__chevron {
@@ -187,20 +178,19 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 .group-header__input {
 	flex: 1;
-	background: var(--nt-border);
-	border: 1px solid var(--nt-accent);
-	border-radius: 3px;
-	color: var(--nt-fg);
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.08em;
+	min-width: 0;
+	background: transparent;
+	border: 1px solid var(--s-mark);
+	border-radius: 4px;
+	color: var(--s-text);
+	font: inherit;
 	padding: 1px 4px;
 	outline: none;
 }
 
 .group-header__count {
-	font-size: 10px;
-	color: var(--nt-text-secondary);
+	font-size: 11px;
+	font-weight: 400;
 	min-width: 12px;
 	text-align: right;
 }

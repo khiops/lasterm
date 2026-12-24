@@ -47,7 +47,7 @@ const hints = computed(() => {
 
 .key-hint-strip__line {
 	padding: 6px 12px;
-	border-top: 1px solid var(--s-line);
+	border-top: 1px solid var(--nt-border);
 	font-size: 11px;
 	line-height: 16px;
 	color: var(--s-soft);

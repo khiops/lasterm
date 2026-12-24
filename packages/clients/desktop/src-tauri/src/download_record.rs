@@ -486,11 +486,14 @@ impl Download {
             | Change::FromZero { item, .. }
             | Change::Kept { item, .. }
             | Change::Abandoned { item }
-            | Change::Placing { item, .. }
-            | Change::Saved { item, .. }
             | Change::Asking { item, .. }
             | Change::Failed { item, .. }
             | Change::Skipped { item } => self.check_index(*item),
+            // What is below a folder goes under the name it took.
+            Change::Placing { item, name } | Change::Saved { item, name, .. } => {
+                crate::checked_rel_path(name)?;
+                self.check_index(*item)
+            }
             Change::Answered { items, .. } => {
                 items.iter().try_for_each(|item| self.check_index(*item))
             }
@@ -727,7 +730,8 @@ impl Journal {
         Some((journal, download))
     }
 
-    /// Write `changes`, all or none of them.
+    /// Write `changes`. None of them stays after an error; a kill midway can
+    /// leave the first ones, so their order matters.
     pub fn write(&mut self, disk: &dyn Disk, changes: &[Change]) -> io::Result<()> {
         let mut lines = Vec::new();
         for change in changes {

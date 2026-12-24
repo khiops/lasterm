@@ -1234,7 +1234,10 @@ mod tests {
                 bench.hub.reply(name, [Reply::Hold(0)]);
             }
             let id = bench.start(&["a", "b"]);
-            bench.until("the request", |bench| bench.hub.open() == ["a"]);
+            // Its size is known from the answer: the tray then gives a percentage.
+            bench.until("the answer", |bench| {
+                bench.view(&id).items[0].total == Some(1)
+            });
             bench.engine.tick();
             (bench, id)
         }
@@ -1267,6 +1270,10 @@ mod tests {
             bench.hub.release("a");
             bench.hub.release("b");
             bench.until_status(id, Status::Ended);
+            // The gate hears of it just after the page can see it.
+            bench.until("the report", |bench| {
+                bench.gate.lock().unwrap().0.downloads().in_progress == 0
+            });
         }
 
         fn tray(bench: &Bench) -> String {
@@ -1300,9 +1307,12 @@ mod tests {
                  restart once everything ends."
             );
             let name = tray_text_idle();
-            assert_eq!(tray(&bench), format!("{name} — 1 download"));
+            assert_eq!(tray(&bench), format!("{name} — 1 download · 0 %"));
             wait_for_the_end(&bench);
-            assert_eq!(tray(&bench), format!("{name} — quits after 1 download"));
+            assert_eq!(
+                tray(&bench),
+                format!("{name} — quits after 1 download · 0 %")
+            );
         }
 
         #[test]

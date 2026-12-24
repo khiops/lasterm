@@ -9,8 +9,8 @@ use std::io::Write;
 use std::net::{Shutdown, TcpListener, TcpStream};
 
 const SOURCE: &str = "/home/me/";
-/// What the engine waits for bytes here, in place of the minute it ships with.
-const SILENCE: Duration = Duration::from_millis(400);
+/// What the engine waits for bytes in the test of a silent hub.
+const SILENCE: Duration = Duration::from_secs(1);
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const START: u64 = 1_800_000_000_000;
 const KIB: usize = 1024;
@@ -41,6 +41,8 @@ pub(crate) enum Reply {
     /// A 206 with this Content-Range, and this many bytes of the file from there.
     Partial(String, usize, usize),
     NoEtag,
+    /// The range asked, under the ETag of another version.
+    OtherEtag,
     /// The whole file whatever the range asked, cut after this many bytes.
     WholeCut(usize),
     /// No header, until the client leaves.
@@ -64,6 +66,8 @@ struct HubState {
     left: Vec<String>,
     /// Send this many bytes at a time, each once the last ones are written.
     paced: Option<(usize, Arc<AtomicU64>)>,
+    /// The bytes the app has written to its disk.
+    written: Arc<AtomicU64>,
     epoch: u64,
 }
 
@@ -258,6 +262,7 @@ fn send(
             return hold(shared, stream, path, epoch).map(|_| false);
         }
         Some(Reply::NoEtag) => etag_line.clear(),
+        Some(Reply::OtherEtag) => etag_line = "etag: \"1-ms9\"\r\n".to_string(),
         Some(Reply::Cut(at)) => stop = at,
         Some(Reply::WholeCut(at)) => {
             stop = at;
@@ -291,7 +296,11 @@ fn send(
         )?,
     }
     let stop = stop.min(body.len());
-    let paced = shared.lock().unwrap().paced.clone();
+    let (paced, app_wrote) = {
+        let state = shared.lock().unwrap();
+        (state.paced.clone(), state.written.clone())
+    };
+    let before = app_wrote.load(Ordering::SeqCst);
     match paced {
         None => stream.write_all(&body[..stop])?,
         Some((piece, written)) => {
@@ -316,6 +325,17 @@ fn send(
         }
         stream.write_all(&body[stop..])?;
         return Ok(true);
+    }
+    if stop < body.len() {
+        // The app takes what came before the cut: an antivirus that filters
+        // connections can lose the end of what a server sent just before closing.
+        let started = std::time::Instant::now();
+        while app_wrote.load(Ordering::SeqCst) < before + stop as u64
+            && shared.lock().unwrap().epoch == epoch
+            && started.elapsed() < Duration::from_secs(2)
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     Ok(stop == body.len())
 }
@@ -361,6 +381,8 @@ pub(crate) enum Op {
     Cut(u64),
     Write(usize),
     Sync,
+    /// A partial opened again.
+    Open,
     TakeName(PathBuf),
     Replace(PathBuf),
     Link(PathBuf),
@@ -412,6 +434,8 @@ pub(crate) struct HookedDisk {
     pub missing: AtomicBool,
     /// The id of every file but a partial: a test cannot choose a real one.
     pub ids: Mutex<Option<FileId>>,
+    /// Another program holds the partials: none can be identified.
+    held: AtomicBool,
     written: Arc<AtomicU64>,
 }
 
@@ -426,6 +450,7 @@ impl HookedDisk {
             dead: AtomicBool::new(false),
             missing: AtomicBool::new(false),
             ids: Mutex::new(None),
+            held: AtomicBool::new(false),
             written: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -474,8 +499,12 @@ impl Disk for HookedDisk {
     fn look(&self, path: &Path) -> io::Result<Seen> {
         self.alive()?;
         let seen = RealDisk.look(path)?;
+        let partial = Op::name(path).ends_with(PARTIAL_END);
+        if partial && matches!(seen, Seen::File(_)) && self.held.load(Ordering::SeqCst) {
+            return Ok(Seen::File(None));
+        }
         Ok(match (seen, *self.ids.lock().unwrap()) {
-            (Seen::File(Some(known)), Some(id)) if !Op::name(path).ends_with(PARTIAL_END) => {
+            (Seen::File(Some(known)), Some(id)) if !partial => {
                 Seen::File(Some(Known { id, ..known }))
             }
             _ => seen,
@@ -489,8 +518,7 @@ impl Disk for HookedDisk {
         self.step(Op::Create(path.into()), || RealDisk.create_partial(path))
     }
     fn open_partial(&self, path: &Path) -> io::Result<File> {
-        self.alive()?;
-        RealDisk.open_partial(path)
+        self.step(Op::Open, || RealDisk.open_partial(path))
     }
     fn identify(&self, file: &File) -> io::Result<Known> {
         self.alive()?;
@@ -661,8 +689,9 @@ pub(crate) fn bytes(length: usize, seed: u32) -> Vec<u8> {
 
 #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
 impl Bench {
+    /// The minute the app ships with: a busy machine never passes for a silent hub.
     pub fn new() -> Self {
-        Self::with_silence(SILENCE)
+        Self::with_silence(downloads::IDLE_LIMIT)
     }
 
     /// The client gives up an answer that stays silent for `silence`.
@@ -682,6 +711,7 @@ impl Bench {
             silence,
         });
         let (engine, disk, updates, gate) = Self::app(&outside, &base);
+        hub.lock().written = disk.written.clone();
         Self {
             base,
             dest,
@@ -755,6 +785,7 @@ impl Bench {
         let (engine, disk, updates, gate) = Self::app(&self.outside, &self.base);
         self.engine = engine;
         self.disk = disk;
+        self.hub.lock().written = self.disk.written.clone();
         self.disk.hook(move |op, when| {
             if when == When::Before {
                 hook(op)
@@ -782,7 +813,7 @@ impl Bench {
         self.base.join("state").join("downloads")
     }
 
-    fn record_files(&self) -> Vec<PathBuf> {
+    pub fn record_files(&self) -> Vec<PathBuf> {
         records_in(&self.records())
     }
 
@@ -1000,6 +1031,19 @@ fn die_at(
     });
 }
 
+/// The first cut or write of a partial from now on.
+fn first_change(disk: &HookedDisk) -> Arc<Mutex<Option<Op>>> {
+    let first = Arc::new(Mutex::new(None));
+    let seen = first.clone();
+    disk.hook(move |op, _| {
+        if matches!(op, Op::Cut(_) | Op::Write(_)) {
+            seen.lock().unwrap().get_or_insert_with(|| op.clone());
+        }
+        Act::Go
+    });
+    first
+}
+
 /// A step held until the test lets it go on.
 #[derive(Clone, Default)]
 pub(crate) struct Stopped {
@@ -1205,7 +1249,12 @@ mod keeps_to_the_limit_and_order {
             .map(|request| request.download)
             .collect();
         assert_eq!(ids, vec![Some(id.clone()); 3]);
-        assert!((1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert!(
+            (1..=64).contains(&id.len())
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+        );
         let other = bench.start(&["short"]);
         assert_ne!(other, id);
     }
@@ -1362,7 +1411,7 @@ mod pause_now_continues_from_the_bytes_kept {
     /// A file of 3 MiB, of which the hub sent one and holds the rest back:
     /// nothing but an order ends its request during the test.
     fn at_one_mebibyte() -> (Bench, String, Vec<u8>) {
-        let bench = Bench::with_silence(Duration::from_secs(60));
+        let bench = Bench::new();
         let content = bytes(3 * MIB, 4);
         bench.host_file("big", &content, "ms1");
         bench.hub.reply("big", [Reply::Hold(MIB)]);
@@ -1466,8 +1515,10 @@ mod pause_now_continues_from_the_bytes_kept {
         let mut longer = bench.read(&partial).unwrap();
         longer.extend([7; 1000]);
         bench.write(&partial, &longer);
+        let first = first_change(&bench.disk);
         let asked = resumed(&bench, &id, &content);
         assert_eq!(asked[0].range.as_deref(), Some("bytes=1048576-"));
+        assert_eq!(*first.lock().unwrap(), Some(Op::Cut(1_048_576)));
     }
 
     #[test]
@@ -1510,7 +1561,7 @@ mod a_pause_holds {
         bench.hub.reply("a", [Reply::Hold(200 * KIB)]);
         let id = bench.start(&["a", "b"]);
         bench.until("some bytes", |bench| {
-            bench.items(&id)[1] == "saved" && bench.view(&id).items[0].written > 0
+            bench.items(&id)[1] == "saved" && bench.view(&id).items[0].written == 200 * KIB as u64
         });
         bench.order(&id, NOW);
         bench.until_status(&id, Status::Paused);
@@ -1542,6 +1593,30 @@ mod a_pause_holds {
         bench.restart();
         still_paused(&bench, &id);
         assert_eq!(bench.view(&id).items[0].written, 200 * KIB as u64);
+        assert_eq!(bench.view(&id).download.terminal, "01TERMINAL");
+    }
+
+    /// The app ended in the middle of a line of the record.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn through_a_kill_that_cut_its_record() {
+        let (mut bench, id) = paused();
+        bench.kill();
+        let record = bench.record_files()[0].clone();
+        let mut lines = std::fs::read(&record).unwrap();
+        lines.extend(b"{\"do\":\"mode\",\"mo");
+        std::fs::write(&record, lines).unwrap();
+        // What is recorded next does not join the piece left there.
+        for _ in 0..2 {
+            bench.restart();
+            still_paused(&bench, &id);
+            bench.hub.reply("a", [Reply::Hold(0)]);
+            bench.order(&id, Order::Resume);
+            bench.until("the request", |bench| bench.hub.open() == ["a"]);
+            assert_eq!(bench.hub.log()[0].range.as_deref(), Some("bytes=204800-"));
+            bench.order(&id, NOW);
+            bench.until_status(&id, Status::Paused);
+        }
     }
 }
 
@@ -1657,7 +1732,8 @@ mod continues_after_a_lost_connection {
 
     #[test]
     fn while_another_file_goes_on() {
-        let bench = Bench::with_silence(Duration::from_secs(60));
+        let mut bench = Bench::new();
+        bench.set(1, 7);
         bench.host_file("long", &bytes(2 * MIB, 5), "ms1");
         bench.host_file("a", b"a", "ms1");
         bench.host_file("b", b"b", "ms1");
@@ -1670,6 +1746,11 @@ mod continues_after_a_lost_connection {
             ],
         );
         let id = bench.start(&["long", "a", "b"]);
+        // First: an answer ends the wait another file's refusal started.
+        bench.until("the long file's bytes", |bench| {
+            bench.view(&id).items[0].written == MIB as u64
+        });
+        bench.set(2, 7);
         for asked in [2, 3] {
             bench.until("the refusal", |bench| {
                 bench.hub.log().len() == asked && bench.engine.lock().under_way == 1
@@ -1684,10 +1765,12 @@ mod continues_after_a_lost_connection {
 
     #[test]
     fn a_time_in_another_unit_starts_from_zero() {
-        let (bench, content) = one_file(2 * MIB);
+        let (bench, _) = one_file(2 * MIB);
         bench.hub.reply("a", [Reply::Cut(MIB)]);
         let id = bench.start(&["a"]);
         bench.until_still();
+        // Changed as well, which the other unit does not tell.
+        let content = bytes(2 * MIB, 26);
         bench.host_file("a", &content, "s1");
         whole_within_15_s(&bench, &id, &content);
         assert_eq!(bench.hub.log().len(), 2);
@@ -1712,6 +1795,75 @@ mod continues_after_a_lost_connection {
             );
         }
         assert_eq!(bench.hub.asked(), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_removed_host_leaves_no_partial() {
+        let mut bench = Bench::new();
+        bench.set(1, 7);
+        for name in ["a", "b"] {
+            bench.host_file(name, &bytes(200 * KIB, 27), "ms1");
+            bench.hub.reply(name, [Reply::Cut(100 * KIB)]);
+        }
+        let id = bench.start(&["a", "b"]);
+        bench.until_still();
+        assert_eq!(bench.partials().len(), 2);
+        bench.hub.reply("a", [Reply::Refuse(404, "HOST_NOT_FOUND")]);
+        bench.advance(Duration::from_secs(5));
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["failed", "failed"]);
+        assert_eq!(bench.tree(), [""; 0]);
+    }
+
+    /// Whole before the host went, and waiting for its place behind another file.
+    #[test]
+    fn a_removed_host_does_not_fail_a_whole_file_that_waits() {
+        let mut bench = Bench::new();
+        bench.host_file("x", b"x", "ms1");
+        bench.host_file("a", b"a", "ms1");
+        bench.hub.reply("x", [Reply::Hold(0)]);
+        bench.hub.reply("a", [Reply::Hold(0)]);
+        die_at(&bench.disk, When::Before, 1, |op| op.takes("a"));
+        let id = bench.start(&["x", "a"]);
+        bench.until("both requests", |bench| bench.hub.open().len() == 2);
+        bench.hub.release("a");
+        bench.until("the kill", is_dead);
+        bench.restart();
+        bench.set(1, 7);
+        bench.hub.reply("x", [Reply::Refuse(404, "HOST_NOT_FOUND")]);
+        bench.order(&id, Order::Resume);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.items(&id), ["failed", "saved"]);
+        assert_eq!(bench.read("a").unwrap(), b"a");
+        assert_eq!(bench.hub.asked(), ["x"]);
+    }
+
+    /// Another program holds the partial for a moment: its bytes are kept.
+    #[test]
+    fn a_partial_held_for_a_moment_is_continued() {
+        for as_it_is_opened in [true, false] {
+            let (bench, content) = one_file(2 * MIB);
+            bench.hub.reply("a", [Reply::Cut(MIB)]);
+            let id = bench.start(&["a"]);
+            bench.until_still();
+            bench.hub.forget();
+            if as_it_is_opened {
+                bench.disk.hook(|op, when| match op {
+                    Op::Open if when == When::Before => Act::Fail(denied()),
+                    _ => Act::Go,
+                });
+            } else {
+                bench.disk.held.store(true, Ordering::SeqCst);
+            }
+            bench.advance(Duration::from_secs(5));
+            bench.until_still();
+            assert_eq!(bench.items(&id), ["waiting"]);
+            bench.disk.hook(|_, _| Act::Go);
+            bench.disk.held.store(false, Ordering::SeqCst);
+            whole_within_15_s(&bench, &id, &content);
+            let last = bench.hub.log().last().unwrap().clone();
+            assert_eq!(last.range.as_deref(), Some("bytes=1048576-"));
+        }
     }
 
     #[test]
@@ -1740,7 +1892,9 @@ mod continues_after_a_lost_connection {
     fn a_silent_response_is_given_up() {
         assert_eq!(downloads::IDLE_LIMIT, Duration::from_secs(60));
         for silent in [Reply::Mute, Reply::Hold(0), Reply::Hold(10)] {
-            let (bench, content) = one_file(KIB);
+            let bench = Bench::with_silence(SILENCE);
+            let content = bytes(KIB, 6);
+            bench.host_file("a", &content, "ms1");
             bench.hub.reply("a", [silent]);
             let id = bench.start(&["a"]);
             bench.until("the request", |bench| !bench.hub.log().is_empty());
@@ -1883,6 +2037,11 @@ mod gives_up_a_file_that_never_advances {
     }
 
     #[test]
+    fn three_right_ranges_of_another_version() {
+        unusable([0; 3].map(|_| Reply::OtherEtag));
+    }
+
+    #[test]
     fn three_416() {
         unusable([0; 3].map(|_| Reply::Refuse(416, "RANGE_NOT_SATISFIABLE")));
     }
@@ -1890,7 +2049,10 @@ mod gives_up_a_file_that_never_advances {
     #[test]
     fn the_whole_file_after_a_range_is_written_from_zero() {
         let (bench, id, content) = run([Reply::Cut(MIB), Reply::WholeCut(usize::MAX)]);
+        bench.until_still();
+        let first = first_change(&bench.disk);
         bench.until_status_with_time(&id, Status::Ended);
+        assert_eq!(*first.lock().unwrap(), Some(Op::Cut(0)));
         assert_eq!(bench.items(&id), ["saved", "saved"]);
         assert!(bench.read("a").unwrap() == content);
     }
@@ -1958,6 +2120,7 @@ mod a_changed_file {
     fn continuing_by_itself_it_fails() {
         let (bench, id, _) = run(Reply::Hold(MIB));
         bench.outside.reachable.store(false, Ordering::SeqCst);
+        bench.hub.cut_all();
         bench.until_still();
         change(&bench, 9);
         bench.outside.reachable.store(true, Ordering::SeqCst);
@@ -2012,13 +2175,55 @@ mod a_changed_file {
     }
 
     #[test]
+    fn a_second_change_after_retry_fails_it_too() {
+        let (bench, id, _) = run(Reply::Cut(MIB));
+        bench.until_still();
+        change(&bench, 9);
+        failed(&bench, &id);
+        bench.hub.reply("a", [Reply::Cut(MIB)]);
+        bench.retry(&id);
+        bench.until_still();
+        assert_eq!(bench.items(&id), ["waiting"]);
+        change(&bench, 10);
+        failed(&bench, &id);
+    }
+
+    /// Its unit is read all the same.
+    #[test]
+    fn from_a_time_before_1970_it_fails() {
+        let bench = Bench::new();
+        bench.host_file("a", &bytes(2 * MIB, 8), "ms-86400000");
+        bench.hub.reply("a", [Reply::Cut(MIB)]);
+        let id = bench.start(&["a"]);
+        bench.until_still();
+        change(&bench, 9);
+        failed(&bench, &id);
+    }
+
+    #[test]
     fn one_409_is_no_change() {
-        let (bench, id, old) = run(Reply::Cut(MIB));
-        bench.hub.reply("a", [Reply::Refuse(409, "FILE_CHANGED")]);
-        bench.until_status_with_time(&id, Status::Ended);
-        assert_eq!(bench.items(&id), ["saved"]);
-        assert!(bench.read("a").unwrap() == old);
-        assert_eq!(bench.hub.log().len(), 3);
+        for then in [None, Some(Reply::WholeCut(usize::MAX))] {
+            let (bench, id, old) = run(Reply::Cut(MIB));
+            let replies = [Reply::Refuse(409, "FILE_CHANGED")];
+            bench.hub.reply("a", replies.into_iter().chain(then));
+            bench.until_status_with_time(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["saved"]);
+            assert!(bench.read("a").unwrap() == old);
+            assert_eq!(bench.hub.log().len(), 3);
+        }
+    }
+
+    #[test]
+    fn three_409_fail_it_after_resume() {
+        let (bench, id, _) = run(Reply::Hold(MIB));
+        bench.order(&id, NOW);
+        bench.until_status(&id, Status::Paused);
+        bench
+            .hub
+            .reply("a", [0; 3].map(|_| Reply::Refuse(409, "FILE_CHANGED")));
+        bench.order(&id, Order::Resume);
+        failed(&bench, &id);
+        assert_eq!(bench.hub.log().len(), 4);
     }
 
     #[test]
@@ -2407,6 +2612,24 @@ mod existing_files {
         assert_eq!(bench.read("a.txt").unwrap(), b"their a.txt");
     }
 
+    /// It changed while the name about to be taken was recorded.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn replace_looks_once_more_after_its_record() {
+        let bench = with_existing(&["a"]);
+        let target = bench.dest.join("a");
+        bench.disk.hook(move |op, when| {
+            if when == When::After && op.records("placing") {
+                std::fs::write(&target, b"changed meanwhile").unwrap();
+            }
+            Act::Go
+        });
+        let id = bench.start_counted(&["a"], Some(Answer::Replace));
+        bench.until_status(&id, Status::Asking);
+        assert_eq!(bench.read("a").unwrap(), b"changed meanwhile");
+        assert_eq!(bench.partials().len(), 1);
+    }
+
     #[test]
     fn keep_both_takes_the_first_free_number() {
         let bench = with_existing(&["a.txt"]);
@@ -2549,6 +2772,42 @@ mod a_name_of_another_kind {
         assert_eq!(bench.items(&id), ["skipped", "skipped", "saved"]);
         assert_eq!(bench.tree(), ["docs", "y"]);
         assert_eq!(bench.hub.asked(), ["y"]);
+    }
+
+    /// What has the name of a folder or a file of the plan, and is neither.
+    #[expect(clippy::disallowed_methods, reason = "a test's own folder")]
+    fn others() -> [(Bench, &'static [&'static str]); 2] {
+        let folder = Bench::new();
+        folder.host_file("y", b"their y", "ms1");
+        std::fs::create_dir(folder.dest.join("y")).unwrap();
+        let junction = Bench::new();
+        junction.host_file("docs/x", b"their x", "ms1");
+        let outside = junction.base.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        link_folder(&junction.dest.join("docs"), &outside);
+        [(folder, &["y"]), (junction, &DOCS[..2])]
+    }
+
+    #[test]
+    fn skip_leaves_out_a_file_for_a_folder_and_a_folder_for_a_junction() {
+        for (bench, paths) in others() {
+            let before = bench.tree();
+            let id = bench.start_counted(paths, Some(Answer::Skip));
+            bench.until_status(&id, Status::Ended);
+            assert!(bench.items(&id).iter().all(|state| *state == "skipped"));
+            assert_eq!(bench.tree(), before);
+            assert_eq!(bench.hub.log(), []);
+        }
+    }
+
+    #[test]
+    fn replace_is_not_offered_for_a_folder_or_a_junction() {
+        for (bench, paths) in others() {
+            let id = bench.start_counted(paths, Some(Answer::Replace));
+            bench.until_status(&id, Status::Asking);
+            let question = bench.view(&id).items[0].question.clone().unwrap();
+            assert_eq!((question.size, question.can_replace), (None, false));
+        }
     }
 
     #[test]
@@ -2765,25 +3024,23 @@ mod retry_and_cancel {
 
     #[test]
     fn a_failed_folder_and_what_it_holds() {
-        let bench = Bench::new();
-        bench.host_file("docs/x", b"x", "ms1");
-        bench.disk.hook(|op, when| match op {
-            Op::CreateFolder(_) if when == When::Before => Act::Fail(denied()),
-            _ => Act::Go,
-        });
-        let id = bench.start(&["docs/", "docs/x"]);
-        bench.until_status(&id, Status::Ended);
-        assert_eq!(bench.items(&id), ["failed", "failed"]);
-        bench.disk.hook(|_, _| Act::Go);
-        bench.order(
-            &id,
-            Order::Retry {
-                items: Some(vec![1]),
-            },
-        );
-        bench.until_status(&id, Status::Ended);
-        assert_eq!(bench.items(&id), ["saved", "saved"]);
-        assert_eq!(bench.tree(), ["docs/", "docs/x"]);
+        for asked in [0, 1] {
+            let bench = Bench::new();
+            bench.host_file("docs/x", b"x", "ms1");
+            bench.disk.hook(|op, when| match op {
+                Op::CreateFolder(_) if when == When::Before => Act::Fail(denied()),
+                _ => Act::Go,
+            });
+            let id = bench.start(&["docs/", "docs/x"]);
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["failed", "failed"]);
+            bench.disk.hook(|_, _| Act::Go);
+            let items = Some(vec![asked]);
+            bench.order(&id, Order::Retry { items });
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["saved", "saved"]);
+            assert_eq!(bench.tree(), ["docs/", "docs/x"]);
+        }
     }
 
     #[test]
@@ -2835,7 +3092,10 @@ mod retry_and_cancel {
         }
         bench.hub.reply("a", [Reply::Hold(0)]);
         let id = bench.start(&["a", "b", "c"]);
-        bench.until("its partial", |bench| bench.partials().len() == 1);
+        // Its own partial is there once its answer was taken in.
+        bench.until("its partial", |bench| {
+            bench.view(&id).items[0].total.is_some()
+        });
         bench.order(
             &id,
             Order::Cancel {
@@ -3206,6 +3466,26 @@ mod resume_needs_its_folder {
     }
 
     #[test]
+    fn a_folder_waits_for_resume_too() {
+        let bench = Bench::new();
+        let looks = AtomicU64::new(0);
+        // The first look is the start's, the second the folder's own.
+        let step = Stopped::at(&bench.disk, When::Before, move |op| {
+            *op == Op::IsFolder && looks.fetch_add(1, Ordering::SeqCst) == 1
+        });
+        let id = bench.start(&["docs/"]);
+        step.arrived();
+        bench.engine.interrupt_all();
+        step.go();
+        bench.until_still();
+        assert_eq!(bench.status(&id), Status::Interrupted);
+        assert_eq!(bench.tree(), [""; 0]);
+        bench.order(&id, Order::Resume);
+        bench.until_status(&id, Status::Ended);
+        assert_eq!(bench.tree(), ["docs/"]);
+    }
+
+    #[test]
     fn gone_as_a_file_is_placed() {
         let bench = Bench::new();
         bench.host_file("a", b"a", "ms1");
@@ -3500,6 +3780,28 @@ mod removes_only_its_partials {
                 fetched_again(&bench, then);
             }
         }
+    }
+
+    /// The folder a file goes in, under a name that leaves the destination: the
+    /// record cannot be trusted, and stays as it is.
+    #[test]
+    fn a_folder_that_leaves_the_destination() {
+        let mut bench = Bench::new();
+        bench.host_file("docs/x", &bytes(200 * KIB, 28), "ms1");
+        bench.hub.reply("docs/x", [Reply::Cut(100 * KIB)]);
+        bench.start(&["docs/", "docs/x"]);
+        bench.until_still();
+        bench.kill();
+        edit_record(&bench, |record| {
+            let (plan, changes) = record.split_once('\n').unwrap();
+            let changes = changes.replace("\"name\":\"docs\"", "\"name\":\"..\"");
+            format!("{plan}\n{changes}")
+        });
+        let tree = bench.tree();
+        bench.restart();
+        assert_eq!(bench.engine.whole().downloads, []);
+        assert_eq!(bench.tree(), tree);
+        assert_eq!(bench.record_files().len(), 1);
     }
 
     /// The app's own file, under a name no partial has.

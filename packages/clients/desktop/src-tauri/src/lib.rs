@@ -12543,6 +12543,12 @@ mod tests {
             })
         };
         let good = item("good", None, "directory");
+        let created = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let steps = created.clone();
+        bench.disk.hook(move |_, _| {
+            steps.fetch_add(1, Ordering::SeqCst);
+            download_engine::tests::Act::Go
+        });
         let mut names = vec!["a/b", "../a", "..", ".", ""];
         if cfg!(windows) {
             names.extend(["a\\b", "a:b"]);
@@ -12570,6 +12576,8 @@ mod tests {
         bench.engine.tick();
         bench.until_still();
         assert_eq!(bench.tree(), [""; 0]);
+        assert_eq!(bench.record_files().len(), 0);
+        assert_eq!(created.load(Ordering::SeqCst), 0, "no step on the disk");
         // And a good one is taken, by the same way.
         let id = start(&folder, serde_json::json!([good])).unwrap();
         bench.until_status(&id, download_engine::Status::Ended);

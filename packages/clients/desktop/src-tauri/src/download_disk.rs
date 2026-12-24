@@ -93,7 +93,12 @@ fn since_epoch(time: SystemTime) -> (i64, u32) {
         Ok(after) => (after.as_secs() as i64, after.subsec_nanos()),
         Err(before) => {
             let before = before.duration();
-            (-(before.as_secs() as i64), before.subsec_nanos())
+            let seconds = -(before.as_secs() as i64);
+            // Counted up from the second before, as after 1970.
+            match before.subsec_nanos() {
+                0 => (seconds, 0),
+                nanos => (seconds - 1, 1_000_000_000 - nanos),
+            }
         }
     }
 }
@@ -395,5 +400,14 @@ mod tests {
             assert_eq!(serde_json::from_str::<FileId>(text).unwrap(), id);
         }
         assert!(serde_json::from_str::<FileId>("\"42\"").is_err());
+    }
+
+    #[test]
+    fn a_time_before_1970_is_not_the_one_as_long_after() {
+        let half = Duration::from_millis(500);
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert_eq!(since_epoch(epoch + half), (0, 500_000_000));
+        assert_eq!(since_epoch(epoch - half), (-1, 500_000_000));
+        assert_eq!(since_epoch(epoch - 2 * half), (-1, 0));
     }
 }

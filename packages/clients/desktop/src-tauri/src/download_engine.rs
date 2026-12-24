@@ -833,6 +833,9 @@ impl Engine {
 
     fn create_folder(&self, work: &Work) -> End {
         let _door = self.door.lock();
+        if self.still_to_place(work).is_none() {
+            return End::Done;
+        }
         let settled = settle_folder(
             self.disk(),
             &Placement {
@@ -846,6 +849,16 @@ impl Engine {
             &mut |name| self.about_to_take(work, name),
         );
         self.record_settled(work, settled)
+    }
+
+    /// The item of `work` as it is now. None when an order came first, or when
+    /// nothing moves before Resume.
+    fn still_to_place(&self, work: &Work) -> Option<Item> {
+        let mut inner = self.lock();
+        let live = inner.find(&work.id)?;
+        let item = live.download.item(work.index);
+        let interrupted = matches!(live.download.mode, Mode::Interrupted(_));
+        (item.state == State::Waiting && !interrupted).then(|| item.clone())
     }
 
     fn plan_has(&self, work: &Work, name: &str) -> bool {
@@ -936,7 +949,7 @@ impl Engine {
     /// Bring the partial of `work` to its last byte. Err with how the try ended otherwise.
     fn fetch(&self, work: &Work) -> Result<(), End> {
         let mut item = work.item.clone();
-        if item.partial.is_some() && !self.partial_holds(work, &item) {
+        if item.partial.is_some() && !self.partial_holds(work, &item)? {
             if let Some(name) = self.taken_before(work, &item) {
                 return Err(self.record_saved(work, name, false));
             }
@@ -1022,15 +1035,30 @@ impl Engine {
     }
 
     /// Whether the partial is there, the app's own, with every byte recorded.
-    fn partial_holds(&self, work: &Work, item: &Item) -> bool {
+    /// Err when that cannot be told now: its bytes are kept.
+    fn partial_holds(&self, work: &Work, item: &Item) -> Result<bool, End> {
         let Some(partial) = &item.partial else {
-            return false;
+            return Ok(false);
         };
         let Some(path) = partial_path(&work.dir(), &partial.name) else {
-            return false;
+            return Ok(false);
         };
-        matches!(self.disk().look(&path), Ok(Seen::File(Some(seen)))
-            if partial.id == Some(seen.id) && seen.size >= item.kept)
+        match self.disk().look(&path) {
+            Ok(Seen::File(Some(seen))) => Ok(partial.id == Some(seen.id) && seen.size >= item.kept),
+            Ok(Seen::File(None)) => Err(self.held(item, &io::ErrorKind::PermissionDenied.into())),
+            Err(error) => Err(self.held(item, &error)),
+            Ok(_) => Ok(false),
+        }
+    }
+
+    /// Another program may hold the partial of `item` for a moment: it is tried
+    /// again, as after an answer that brought nothing.
+    fn held(&self, item: &Item, error: &io::Error) -> End {
+        End::Vain {
+            reached: item.kept,
+            reason: messages::DOWNLOAD_WRITE_FAILED.with(self.world.locale(), error),
+            code: None,
+        }
     }
 
     /// The name `item` had taken when the app ended before recording it: the
@@ -1165,13 +1193,16 @@ impl Engine {
         let Some(path) = partial_path(&work.dir(), &partial.name) else {
             return Err(again());
         };
-        let Ok(mut file) = self.disk().open_partial(&path) else {
-            return Err(again());
+        let mut file = match self.disk().open_partial(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(again()),
+            Err(error) => return Err(self.held(item, &error)),
         };
         // Looked at through the file itself: it is the one that gets cut.
         match self.disk().identify(&file) {
             Ok(seen) if partial.id == Some(seen.id) && seen.size >= length => {}
-            _ => return Err(again()),
+            Ok(_) => return Err(again()),
+            Err(error) => return Err(self.held(item, &error)),
         }
         self.disk()
             .cut(&mut file, length)
@@ -1278,15 +1309,7 @@ impl Engine {
         if !self.disk().is_folder(&long_path(&work.root)) {
             return Some(End::FolderMissing);
         }
-        let mut inner = self.lock();
-        let live = inner.find(&work.id)?;
-        let item = live.download.item(work.index).clone();
-        let interrupted = matches!(live.download.mode, Mode::Interrupted(_));
-        drop(inner);
-        // An order came first, or nothing moves before Resume.
-        if item.state != State::Waiting || interrupted {
-            return None;
-        }
+        let item = self.still_to_place(work)?;
         let partial = item.partial.as_ref()?;
         let path = partial_path(&work.dir(), &partial.name)?;
         // A link given its name, whose partial was still to remove.
@@ -1324,11 +1347,13 @@ impl Engine {
         let index = work.index;
         let now = self.world.now();
         let mut inner = self.lock();
-        inner.under_way -= 1;
         let Some(live) = inner.find(&work.id) else {
+            inner.under_way -= 1;
             return self.leave(inner);
         };
         live.runs.remove(&index);
+        // A removed host fails other files too, each with a partial to remove.
+        let to_clean = (!matches!(end, End::HostGone)).then_some(index);
         if let Some((_, until)) = &mut live.waits {
             *until = now.min(*until);
         }
@@ -1392,8 +1417,9 @@ impl Engine {
             self.interrupt(live, Interruption::NotRecorded);
         }
         drop(inner);
-        self.clean(&work.id, Some(index));
+        self.clean(&work.id, to_clean);
         let mut inner = self.lock();
+        inner.under_way -= 1;
         self.settle_mode(&mut inner, &work.id);
         self.leave(inner);
     }
@@ -2172,7 +2198,8 @@ fn plan_paths(items: &[PlanItem]) -> Result<Vec<Vec<String>>, String> {
 
 /// The unit of the time an ETag of the hub holds: `"<size>-<unit><time>"`.
 fn time_unit(etag: &str) -> Option<&str> {
-    let time = etag.trim_matches('"').rsplit_once('-')?.1;
+    // A time before 1970 has a `-` of its own.
+    let time = etag.trim_matches('"').split_once('-')?.1;
     let digits = time.find(|c: char| !c.is_ascii_alphabetic())?;
     Some(&time[..digits])
 }

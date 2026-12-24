@@ -645,6 +645,13 @@ pub(crate) fn settle_file(
         if let Err(error) = placing(&name) {
             return Settled::Refused(error);
         }
+        // Recording that took time: only the very file agreed to is replaced.
+        if replaces
+            && !matches!(disk.look(&target), Ok(Seen::File(Some(known)))
+                if to_place.agreed == Some(known))
+        {
+            continue;
+        }
         let taken = if replaces {
             disk.replace(partial, &target).map(|()| false)
         } else {
@@ -1658,23 +1665,23 @@ Connection: close
         let id_of = |file| FileId { volume: 42, file };
         let mut bench = held(b"theirs");
         bench.write("a", b"mine");
-        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_992));
+        *bench.disk.ids.lock().unwrap() = Some(id_of(10_977_524_102_549_848));
         let id = bench.start_counted(&["a"], Some(Answer::Replace));
         bench.until("the request", |bench| bench.hub.open() == ["a"]);
         bench.restart();
         // Same bytes, size and time: only its id says it is another one.
-        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_993));
+        *bench.disk.ids.lock().unwrap() = Some(id_of(10_977_524_102_549_849));
         bench.order(&id, Order::Resume);
         asked_then_kept_both(&bench, &id, b"mine", b"theirs");
 
         // And the same one is replaced.
         let mut bench = held(b"theirs");
         bench.write("a", b"mine");
-        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_993));
+        *bench.disk.ids.lock().unwrap() = Some(id_of(10_977_524_102_549_849));
         let id = bench.start_counted(&["a"], Some(Answer::Replace));
         bench.until("the request", |bench| bench.hub.open() == ["a"]);
         bench.restart();
-        *bench.disk.ids.lock().unwrap() = Some(id_of(9_007_199_254_740_993));
+        *bench.disk.ids.lock().unwrap() = Some(id_of(10_977_524_102_549_849));
         bench.order(&id, Order::Resume);
         bench.until_status(&id, Status::Ended);
         assert_eq!(bench.read("a").unwrap(), b"theirs");

@@ -4182,7 +4182,7 @@ it("opens SSH ports for the host that owns the menu", async () => {
 	expect(document.activeElement).toBe(badge);
 });
 
-it("gives the keyboard to the button that adds a host when SSH Ports closes with its host gone", async () => {
+it("gives the keyboard to the terminal in front when SSH Ports closes with its host gone", async () => {
 	await mountWindow({
 		hosts: [ALPHA, BRAVO],
 		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
@@ -4194,7 +4194,7 @@ it("gives the keyboard to the button that adds a host when SSH Ports closes with
 	hostsStore.hosts = hostsStore.hosts.filter(({ id }) => id !== BRAVO.id);
 	await settle();
 	expect(dialogs()).not.toContain("SSH Ports · bravo");
-	expect(document.activeElement?.getAttribute("aria-label")).toBe("Add new host");
+	expect(document.activeElement?.closest(".terminal-pane")).not.toBeNull();
 });
 
 it("closes a host's menu when a password prompt takes the keyboard", async () => {

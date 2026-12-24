@@ -13,7 +13,7 @@
 			</div>
 			<div class="theme-picker-actions">
 				<AppButton
-					class="theme-picker-btn"
+					class="theme-picker-btn theme-picker-new"
 					:title="t(copy.create)"
 					@click="$emit('create-theme')"
 				>

@@ -39,7 +39,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onUnmounted } from "vue";
+import { computed, nextTick, ref, watch, onUnmounted } from "vue";
+import { giveLostKeyboardBack } from "../composables/useModalFocus.js";
 import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { writeLockMessages as copy } from "../i18n/write-lock-messages.js";
 import { useWriteLockStore } from "../stores/writelock.js";
@@ -99,6 +100,9 @@ watch(
 			startCountdown();
 		} else {
 			clearCountdownTimer();
+			// Answered from the keyboard, or by itself with the keyboard in it.
+			if (document.activeElement?.closest(".wrd-card"))
+				void nextTick(() => giveLostKeyboardBack(null));
 		}
 	},
 	{ immediate: true },

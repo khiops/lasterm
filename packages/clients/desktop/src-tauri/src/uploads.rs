@@ -1,25 +1,29 @@
-//! This window's uploads, as the desktop shell sees them (#837).
+//! This window's uploads (#837) and the app's downloads (#840), as quitting and
+//! the tray see them.
 //!
 //! The page holds the uploads: their files, their handles, their progress. The
-//! shell only hears a summary, on every change, and uses it for three things:
+//! shell only hears a summary, on every change. The download engine is in the
+//! shell, and gives its own. They serve two things:
 //!
 //! - **Quitting asks** while some run: quit now and resume them at the next
 //!   start, quit once they end, or cancel. "Once they end" is a quit that waits
-//!   here, in [`QuitGate`], until the page reports none left.
+//!   here, in [`QuitGate`], until none is left of either.
 //! - **The tray says how they go**, in its tooltip and in the first line of its
 //!   menu (Linux shows no tray tooltips): [`tray_text`], changed at most once a
 //!   second by [`TrayTextThrottle`].
-//! - **Nothing else.** While the page reports no upload, every quit proceeds as it
-//!   did, and the tray keeps its "Lasterm" and its menu.
+//!
+//! While there is neither, every quit proceeds without a question, and the tray
+//! keeps its "Lasterm" and its menu.
 //!
 //! Everything here is plain state, so that the rules are testable without a
 //! window; `lib.rs` carries the answers out.
 
+use crate::download_engine::Report as DownloadsReport;
 use crate::native_messages::{self, Message};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
-/// The tray's text while no upload runs: the one it was built with, this
+/// The tray's text while no transfer runs: the one it was built with, this
 /// build's product name ("Lasterm", or "Lasterm Dev", #1084).
 pub fn tray_text_idle() -> &'static str {
     crate::channel::product_name()
@@ -89,13 +93,13 @@ pub enum Answer {
     Cancel,
 }
 
-/// What a quit gesture does, given the uploads.
+/// What a quit gesture does, given the uploads and downloads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Start {
-    /// No upload runs: quit as before, asking nothing.
+    /// None runs: quit, asking nothing.
     Proceed,
-    /// Ask, naming how many run.
-    Ask { in_progress: u32 },
+    /// Ask, naming how many uploads and downloads run.
+    Ask { in_progress: u32, downloads: u32 },
     /// The question is already on screen; it answers this gesture too.
     AlreadyAsking,
 }
@@ -136,6 +140,8 @@ struct Pending {
 pub struct QuitGate {
     report: UploadsReport,
     seq: u64,
+    downloads: DownloadsReport,
+    downloads_rev: u64,
     asking: Option<Ending>,
     pending: Option<Pending>,
 }
@@ -146,13 +152,22 @@ impl QuitGate {
         if self.asking.is_some() {
             return Start::AlreadyAsking;
         }
-        if self.report.in_progress == 0 {
+        if self.none_in_progress() {
             return Start::Proceed;
         }
         self.asking = Some(ending);
         Start::Ask {
             in_progress: self.report.in_progress,
+            downloads: self.downloads.in_progress,
         }
+    }
+
+    fn none_in_progress(&self) -> bool {
+        self.report.in_progress == 0 && self.downloads.in_progress == 0
+    }
+
+    fn waiting(&self) -> u32 {
+        self.report.waiting + self.downloads.waiting
     }
 
     /// The answer to the question [`Self::request`] asked for.
@@ -168,12 +183,12 @@ impl QuitGate {
                 Step::End(ending)
             }
             // They may all have ended while the question was on screen.
-            Answer::WhenFinished if self.report.in_progress == 0 => {
+            Answer::WhenFinished if self.none_in_progress() => {
                 self.pending = None;
                 Step::End(ending)
             }
             Answer::WhenFinished => {
-                let waiting = self.report.waiting;
+                let waiting = self.waiting();
                 self.pending = Some(Pending {
                     ending,
                     waiting_told: waiting,
@@ -197,35 +212,48 @@ impl QuitGate {
         }
         self.seq = seq;
         self.report = report;
+        self.follow()
+    }
+
+    /// The download engine's report. A `rev` not above the last arrived out of
+    /// order, as for the page's.
+    pub fn report_downloads(&mut self, rev: u64, downloads: DownloadsReport) -> Step {
+        if rev <= self.downloads_rev {
+            return Step::Nothing;
+        }
+        self.downloads_rev = rev;
+        self.downloads = downloads;
+        self.follow()
+    }
+
+    /// What a waiting quit does now that a report changed.
+    fn follow(&mut self) -> Step {
+        let none = self.none_in_progress();
+        let waiting = self.waiting();
         let Some(pending) = self.pending.as_mut() else {
             return Step::Nothing;
         };
-        if report.in_progress == 0 {
+        if none {
             let ending = pending.ending;
             self.pending = None;
             return Step::End(ending);
         }
         let told = pending.waiting_told;
-        pending.waiting_told = report.waiting;
-        if pending.ending == Ending::Quit && report.waiting > told {
-            Step::Notify {
-                waiting: report.waiting,
-            }
+        pending.waiting_told = waiting;
+        if pending.ending == Ending::Quit && waiting > told {
+            Step::Notify { waiting }
         } else {
             Step::Nothing
         }
     }
 
     /// A new document in the window: it holds no uploads yet, and numbers its
-    /// reports from the start again. A quit waiting on the old document's
-    /// uploads ends now, since they went with it.
+    /// reports from the start again. The old document's uploads went with it, so
+    /// a waiting quit ends now, unless downloads, which the shell runs, go on.
     pub fn page_started(&mut self) -> Step {
         self.seq = 0;
         self.report = UploadsReport::default();
-        match self.pending.take() {
-            Some(pending) => Step::End(pending.ending),
-            None => Step::Nothing,
-        }
+        self.follow()
     }
 
     /// Cancel the quit that waits, from the tray or the page. True when there
@@ -241,6 +269,10 @@ impl QuitGate {
     pub fn uploads(&self) -> UploadsReport {
         self.report
     }
+
+    pub fn downloads(&self) -> DownloadsReport {
+        self.downloads
+    }
 }
 
 fn plural(count: u32, one: Message, many: Message, locale: &str) -> String {
@@ -253,17 +285,76 @@ fn plural(count: u32, one: Message, many: Message, locale: &str) -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct TrayTransferStatus {
     uploads: UploadsReport,
+    downloads: DownloadsReport,
     pending: Option<Ending>,
 }
 
 impl TrayTransferStatus {
-    pub(super) fn new(uploads: UploadsReport, pending: Option<Ending>) -> Self {
-        Self { uploads, pending }
+    pub(super) fn new(
+        uploads: UploadsReport,
+        downloads: DownloadsReport,
+        pending: Option<Ending>,
+    ) -> Self {
+        Self {
+            uploads,
+            downloads,
+            pending,
+        }
     }
 
     pub(super) fn text(self, locale: &str) -> String {
-        localized_tray_text(tray_text_idle(), &self.uploads, self.pending, locale)
+        let name = tray_text_idle();
+        if self.downloads.in_progress == 0 {
+            return localized_tray_text(name, &self.uploads, self.pending, locale);
+        }
+        tray_text_with_downloads(name, self, locale)
     }
+}
+
+/// "2 uploads and 1 download", or the only one of the two there is.
+fn transfers(uploads: u32, downloads: u32, locale: &str) -> String {
+    use native_messages::*;
+
+    let ups = || plural(uploads, UPLOAD_COUNT_ONE, UPLOAD_COUNT_MANY, locale);
+    let downs = || plural(downloads, DOWNLOAD_COUNT_ONE, DOWNLOAD_COUNT_MANY, locale);
+    match (uploads, downloads) {
+        (_, 0) => ups(),
+        (0, _) => downs(),
+        _ => TWO_TRANSFERS.with_pair(locale, ups(), downs()),
+    }
+}
+
+/// The tray's text while downloads are in progress. Both percentages together
+/// would say nothing, so it is shown while only one of the two runs.
+fn tray_text_with_downloads(name: &str, status: TrayTransferStatus, locale: &str) -> String {
+    use native_messages::*;
+
+    let TrayTransferStatus {
+        uploads,
+        downloads,
+        pending,
+    } = status;
+    let what = transfers(uploads.in_progress, downloads.in_progress, locale);
+    let mut parts = vec![match pending {
+        Some(Ending::Quit) => TRAY_QUIT_AFTER.with(locale, what),
+        Some(Ending::Restart) => TRAY_RESTART_AFTER.with(locale, what),
+        None => what,
+    }];
+    let moving = downloads.in_progress > downloads.waiting;
+    if let Some(percent) = downloads
+        .percent
+        .filter(|_| moving && uploads.in_progress == 0)
+    {
+        parts.push(TRAY_PERCENT.with(locale, percent));
+    }
+    let waiting = uploads.waiting + downloads.waiting;
+    if waiting > 0 {
+        parts.push(TRAY_WAITING.with(locale, waiting));
+    }
+    if uploads.failed > 0 {
+        parts.push(TRAY_FAILED.with(locale, uploads.failed));
+    }
+    fitted(name, &parts)
 }
 
 #[cfg(test)]
@@ -301,6 +392,10 @@ fn localized_tray_text(
     if uploads.failed > 0 {
         parts.push(TRAY_FAILED.with(locale, uploads.failed));
     }
+    fitted(name, &parts)
+}
+
+fn fitted(name: &str, parts: &[String]) -> String {
     let mut text = format!("{name} — {}", parts.join(" · "));
     // Drop trailing detail whole so the Windows tooltip still has complete
     // words and no split surrogate pairs.
@@ -375,7 +470,7 @@ impl<T: Eq> TrayTextThrottle<T> {
 }
 
 /// The tray menu's lines above "Show Lasterm" and "Quit", which exist only
-/// while there is something to say: none while no upload runs.
+/// while there is something to say: none while no transfer runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrayMenuTop {
     /// The tray's text as a disabled first line.
@@ -416,7 +511,14 @@ pub struct Question {
     pub cancel: &'static str,
 }
 
-pub fn question(ending: Ending, in_progress: u32, locale: &str) -> Question {
+/// `at_risk`: the downloads' record cannot be written now.
+pub fn question(
+    ending: Ending,
+    in_progress: u32,
+    downloads: u32,
+    at_risk: bool,
+    locale: &str,
+) -> Question {
     use native_messages::*;
 
     let (title, one, many, resume, finish) = match ending {
@@ -436,9 +538,22 @@ pub fn question(ending: Ending, in_progress: u32, locale: &str) -> Question {
         ),
     };
     let [resume_later, when_finished, cancel] = consent_labels(locale, [resume, finish, CANCEL]);
+    let mut message = if downloads == 0 {
+        plural(in_progress, one, many, locale)
+    } else {
+        let both = match ending {
+            Ending::Quit => QUIT_TRANSFERS,
+            Ending::Restart => RESTART_TRANSFERS,
+        };
+        both.with(locale, transfers(in_progress, downloads, locale))
+    };
+    if downloads > 0 && at_risk {
+        message.push_str("\n\n");
+        message.push_str(DOWNLOAD_PROGRESS_AT_RISK.text(locale));
+    }
     Question {
         title: title.text(locale),
-        message: plural(in_progress, one, many, locale),
+        message,
         resume_later,
         when_finished,
         cancel,
@@ -466,9 +581,12 @@ pub fn answer_for_label(question: &Question, label: &str) -> Answer {
 }
 
 /// The words of the notice that asks for an answer a waiting quit needs. Other
-/// uploads may run beside the ones waiting, or none: "any other uploads".
-pub fn waiting_notice(waiting: u32, locale: &str) -> String {
-    if waiting == 1 {
+/// uploads may run beside the ones waiting, or none: "any other uploads". With
+/// `downloads`, some of those waiting are downloads, which may wait for their host.
+pub fn waiting_notice(waiting: u32, downloads: bool, locale: &str) -> String {
+    if downloads {
+        native_messages::WAITING_NOTICE_TRANSFERS.with(locale, waiting)
+    } else if waiting == 1 {
         native_messages::WAITING_NOTICE_ONE.text(locale).to_owned()
     } else {
         native_messages::WAITING_NOTICE_MANY.with(locale, waiting)
@@ -506,7 +624,13 @@ mod tests {
     #[test]
     fn a_quit_while_uploads_run_asks_once_with_their_count() {
         let mut gate = gate_with(running(2));
-        assert_eq!(gate.request(Ending::Quit), Start::Ask { in_progress: 2 });
+        assert_eq!(
+            gate.request(Ending::Quit),
+            Start::Ask {
+                in_progress: 2,
+                downloads: 0
+            }
+        );
         // A second gesture while the question is up does not ask again.
         assert_eq!(gate.request(Ending::Quit), Start::AlreadyAsking);
     }
@@ -526,7 +650,13 @@ mod tests {
         assert_eq!(gate.answer(Answer::Cancel), Step::Nothing);
         assert_eq!(gate.pending(), None);
         // And the next gesture asks again.
-        assert_eq!(gate.request(Ending::Quit), Start::Ask { in_progress: 2 });
+        assert_eq!(
+            gate.request(Ending::Quit),
+            Start::Ask {
+                in_progress: 2,
+                downloads: 0
+            }
+        );
     }
 
     #[test]
@@ -649,7 +779,13 @@ mod tests {
         gate.answer(Answer::WhenFinished);
 
         // The tray's Quit, while it waits: Cancel keeps the waiting quit.
-        assert_eq!(gate.request(Ending::Quit), Start::Ask { in_progress: 1 });
+        assert_eq!(
+            gate.request(Ending::Quit),
+            Start::Ask {
+                in_progress: 1,
+                downloads: 0
+            }
+        );
         assert_eq!(gate.answer(Answer::Cancel), Step::Nothing);
         assert_eq!(gate.pending(), Some(Ending::Quit));
 
@@ -662,7 +798,13 @@ mod tests {
     #[test]
     fn a_restart_asks_the_same_and_waits_the_same() {
         let mut gate = gate_with(running(1));
-        assert_eq!(gate.request(Ending::Restart), Start::Ask { in_progress: 1 });
+        assert_eq!(
+            gate.request(Ending::Restart),
+            Start::Ask {
+                in_progress: 1,
+                downloads: 0
+            }
+        );
         assert_eq!(
             gate.answer(Answer::WhenFinished),
             Step::Wait {
@@ -930,7 +1072,7 @@ mod tests {
     #[test]
     fn each_button_gives_its_answer_and_anything_else_cancels() {
         for ending in [Ending::Quit, Ending::Restart] {
-            let question = question(ending, 2, ENGLISH);
+            let question = question(ending, 2, 0, false, ENGLISH);
             assert!(question.message.starts_with("2 uploads in progress."));
             assert_eq!(
                 answer_for_label(&question, question.resume_later),
@@ -943,7 +1085,7 @@ mod tests {
             assert_eq!(answer_for_label(&question, question.cancel), Answer::Cancel);
             assert_eq!(answer_for_label(&question, ""), Answer::Cancel);
         }
-        assert!(question(Ending::Quit, 1, ENGLISH)
+        assert!(question(Ending::Quit, 1, 0, false, ENGLISH)
             .message
             .starts_with("1 upload in progress."));
     }
@@ -952,22 +1094,22 @@ mod tests {
     #[test]
     fn the_question_says_it_of_one_upload_and_them_of_several() {
         assert_eq!(
-            question(Ending::Quit, 1, ENGLISH).message,
+            question(Ending::Quit, 1, 0, false, ENGLISH).message,
             "1 upload in progress.\n\nQuit now and resume it at the next start, or keep Lasterm \
              running hidden and quit once it ends."
         );
         assert_eq!(
-            question(Ending::Quit, 2, ENGLISH).message,
+            question(Ending::Quit, 2, 0, false, ENGLISH).message,
             "2 uploads in progress.\n\nQuit now and resume them at the next start, or keep \
              Lasterm running hidden and quit once they end."
         );
         assert_eq!(
-            question(Ending::Restart, 1, ENGLISH).message,
+            question(Ending::Restart, 1, 0, false, ENGLISH).message,
             "1 upload in progress.\n\nRestart now and resume it after the restart, or restart \
              once it ends."
         );
         assert_eq!(
-            question(Ending::Restart, 2, ENGLISH).message,
+            question(Ending::Restart, 2, 0, false, ENGLISH).message,
             "2 uploads in progress.\n\nRestart now and resume them after the restart, or \
              restart once they end."
         );
@@ -998,12 +1140,12 @@ mod tests {
     #[test]
     fn the_waiting_notice_counts_one_upload_and_several() {
         assert_eq!(
-            waiting_notice(1, ENGLISH),
+            waiting_notice(1, false, ENGLISH),
             "An upload is waiting for your answer. Lasterm will quit once it is answered and any \
              other uploads end."
         );
         assert_eq!(
-            waiting_notice(2, ENGLISH),
+            waiting_notice(2, false, ENGLISH),
             "2 uploads are waiting for your answer. Lasterm will quit once they are answered and \
              any other uploads end."
         );
@@ -1020,7 +1162,8 @@ mod tests {
         };
         assert_eq!(tray_text_idle(), name);
         assert_eq!(
-            TrayTransferStatus::new(report(1, 0, 0, None), None).text(ENGLISH),
+            TrayTransferStatus::new(report(1, 0, 0, None), DownloadsReport::default(), None)
+                .text(ENGLISH),
             format!("{name} — 1 upload")
         );
     }
@@ -1029,8 +1172,16 @@ mod tests {
     fn a_transfer_tray_report_and_its_queued_update_are_rendered_in_the_current_locale() {
         let start = Instant::now();
         let mut throttle = TrayTextThrottle::default();
-        let status = TrayTransferStatus::new(report(2, 1, 0, Some(40)), Some(Ending::Quit));
-        let updated = TrayTransferStatus::new(report(2, 1, 1, Some(50)), Some(Ending::Quit));
+        let status = TrayTransferStatus::new(
+            report(2, 1, 0, Some(40)),
+            DownloadsReport::default(),
+            Some(Ending::Quit),
+        );
+        let updated = TrayTransferStatus::new(
+            report(2, 1, 1, Some(50)),
+            DownloadsReport::default(),
+            Some(Ending::Quit),
+        );
         assert_eq!(throttle.offer(status, start), TrayTextStep::Show);
         assert_eq!(
             throttle.offer(updated, start + Duration::from_millis(100)),
@@ -1065,6 +1216,248 @@ mod tests {
                 "{text}"
             );
             assert!(text.contains("4294967295"), "{text}");
+        }
+    }
+
+    /// The quit question, the engine's own reports in the gate (#840).
+    mod downloads_count_when_quitting {
+        use super::*;
+        use crate::download_engine::tests::{denied, Act, Bench, Op, Reply};
+        use crate::download_engine::{Order, Status};
+
+        /// One download, a file of two under way.
+        fn downloading() -> (Bench, String) {
+            let mut bench = Bench::new();
+            bench.set(1, 7);
+            for name in ["a", "b"] {
+                bench.host_file(name, name.as_bytes(), "ms1");
+                bench.hub.reply(name, [Reply::Hold(0)]);
+            }
+            let id = bench.start(&["a", "b"]);
+            // Its size is known from the answer: the tray then gives a percentage.
+            bench.until("the answer", |bench| {
+                bench.view(&id).items[0].total == Some(1)
+            });
+            bench.engine.tick();
+            (bench, id)
+        }
+
+        fn request(bench: &Bench, ending: Ending) -> Start {
+            bench.gate.lock().unwrap().0.request(ending)
+        }
+
+        fn answer(bench: &Bench, answer: Answer) -> Step {
+            bench.gate.lock().unwrap().0.answer(answer)
+        }
+
+        fn wait_for_the_end(bench: &Bench) {
+            request(bench, Ending::Quit);
+            let step = answer(bench, Answer::WhenFinished);
+            assert!(matches!(step, Step::Wait { .. }), "{step:?}");
+        }
+
+        fn page_started(bench: &Bench) -> Step {
+            bench.gate.lock().unwrap().0.page_started()
+        }
+
+        fn ended(bench: &Bench) -> bool {
+            bench.engine.tick();
+            let gate = bench.gate.lock().unwrap();
+            gate.1.contains(&Step::End(Ending::Quit))
+        }
+
+        fn finish(bench: &Bench, id: &str) {
+            bench.hub.release("a");
+            bench.hub.release("b");
+            bench.until_status(id, Status::Ended);
+            // The gate hears of it just after the page can see it.
+            bench.until("the report", |bench| {
+                bench.gate.lock().unwrap().0.downloads().in_progress == 0
+            });
+        }
+
+        fn tray(bench: &Bench) -> String {
+            let gate = bench.gate.lock().unwrap();
+            TrayTransferStatus::new(gate.0.uploads(), gate.0.downloads(), gate.0.pending())
+                .text(ENGLISH)
+        }
+
+        #[test]
+        fn one_download_is_named() {
+            let (bench, _) = downloading();
+            for ending in [Ending::Quit, Ending::Restart] {
+                let start = request(&bench, ending);
+                assert_eq!(
+                    start,
+                    Start::Ask {
+                        in_progress: 0,
+                        downloads: 1
+                    }
+                );
+                answer(&bench, Answer::Cancel);
+            }
+            assert_eq!(
+                question(Ending::Quit, 0, 1, false, ENGLISH).message,
+                "In progress: 1 download.\n\nQuit now and resume at the next start, or keep \
+                 Lasterm running hidden and quit once everything ends."
+            );
+            assert_eq!(
+                question(Ending::Restart, 0, 1, false, ENGLISH).message,
+                "In progress: 1 download.\n\nRestart now and resume after the restart, or \
+                 restart once everything ends."
+            );
+            let name = tray_text_idle();
+            assert_eq!(tray(&bench), format!("{name} — 1 download · 0 %"));
+            wait_for_the_end(&bench);
+            assert_eq!(
+                tray(&bench),
+                format!("{name} — quits after 1 download · 0 %")
+            );
+        }
+
+        #[test]
+        fn with_uploads_both_are_named() {
+            let (bench, _) = downloading();
+            bench.gate.lock().unwrap().0.report(1, running(2));
+            assert_eq!(
+                request(&bench, Ending::Quit),
+                Start::Ask {
+                    in_progress: 2,
+                    downloads: 1
+                }
+            );
+            let asked = question(Ending::Quit, 2, 1, false, ENGLISH).message;
+            assert!(
+                asked.starts_with("In progress: 2 uploads and 1 download.\n"),
+                "{asked}"
+            );
+            let name = tray_text_idle();
+            assert_eq!(tray(&bench), format!("{name} — 2 uploads and 1 download"));
+        }
+
+        #[test]
+        fn a_paused_one_asks_nothing() {
+            let (bench, id) = downloading();
+            bench.order(&id, Order::PauseNow);
+            bench.until_status(&id, Status::Paused);
+            bench.engine.tick();
+            assert_eq!(request(&bench, Ending::Quit), Start::Proceed);
+            assert_eq!(tray(&bench), tray_text_idle());
+        }
+
+        #[test]
+        fn one_waiting_for_its_host_is_told_as_waiting() {
+            let bench = Bench::new();
+            bench.host_file("a", b"a", "ms1");
+            bench
+                .hub
+                .always(Some(Reply::Refuse(409, "HOST_NOT_CONNECTED")));
+            let id = bench.start(&["a"]);
+            bench.until_status(&id, Status::Waiting);
+            bench.engine.tick();
+            told_as_waiting(&bench);
+        }
+
+        fn told_as_waiting(bench: &Bench) {
+            let name = tray_text_idle();
+            assert_eq!(tray(bench), format!("{name} — 1 download · 1 waiting"));
+            request(bench, Ending::Quit);
+            assert_eq!(
+                answer(bench, Answer::WhenFinished),
+                Step::Wait {
+                    ending: Ending::Quit,
+                    notify: Some(1)
+                }
+            );
+            assert_eq!(
+                waiting_notice(1, true, ENGLISH),
+                "Transfers waiting for your answer or for their host: 1. Lasterm will quit once \
+                 everything in progress ends."
+            );
+            // The page asks its questions again after a reload: the quit waits.
+            assert_eq!(page_started(bench), Step::Nothing);
+            assert!(!ended(bench));
+        }
+
+        #[test]
+        fn one_with_only_answers_left_is_told_as_waiting() {
+            let bench = Bench::new();
+            bench.host_file("a", b"a", "ms1");
+            bench.write("a", b"mine");
+            let id = bench.start_counted(&["a"], None);
+            bench.until_status(&id, Status::Asking);
+            bench.engine.tick();
+            told_as_waiting(&bench);
+            bench.answer(&id, &[0], crate::download_record::Answer::Skip);
+            bench.until_status(&id, Status::Ended);
+            assert!(ended(&bench));
+        }
+
+        #[test]
+        fn resume_later_starts_no_other_file() {
+            let (mut bench, id) = downloading();
+            request(&bench, Ending::Quit);
+            assert_eq!(answer(&bench, Answer::ResumeLater), Step::End(Ending::Quit));
+            bench.engine.interrupt_all();
+            bench.hub.release("a");
+            bench.until_still();
+            bench.advance(Duration::from_secs(60));
+            assert_eq!(bench.hub.asked(), ["a"]);
+            assert_eq!(bench.status(&id), Status::Interrupted);
+            bench.restart();
+            assert_eq!(bench.status(&id), Status::Interrupted);
+        }
+
+        #[test]
+        fn a_reload_ends_a_waiting_quit_without_a_download() {
+            let (bench, id) = downloading();
+            bench.gate.lock().unwrap().0.report(1, running(1));
+            wait_for_the_end(&bench);
+            finish(&bench, &id);
+            assert!(!ended(&bench));
+            assert_eq!(page_started(&bench), Step::End(Ending::Quit));
+        }
+
+        #[test]
+        fn a_reload_with_a_download_waits_for_it() {
+            let (bench, id) = downloading();
+            bench.gate.lock().unwrap().0.report(1, running(1));
+            wait_for_the_end(&bench);
+            assert_eq!(page_started(&bench), Step::Nothing);
+            assert!(!ended(&bench));
+            finish(&bench, &id);
+            assert!(ended(&bench));
+        }
+
+        #[test]
+        fn a_reload_with_both_waits_for_the_upload_the_new_page_reports() {
+            let (bench, id) = downloading();
+            wait_for_the_end(&bench);
+            page_started(&bench);
+            bench.gate.lock().unwrap().0.report(1, running(1));
+            finish(&bench, &id);
+            assert!(!ended(&bench));
+            let step = bench.gate.lock().unwrap().0.report(2, running(0));
+            assert_eq!(step, Step::End(Ending::Quit));
+        }
+
+        #[test]
+        fn a_record_that_cannot_be_written_is_said() {
+            let (bench, _) = downloading();
+            assert!(!bench.engine.progress_at_risk());
+            bench.disk.hook(|op, _| match op {
+                Op::Record(_) => Act::Fail(denied()),
+                _ => Act::Go,
+            });
+            assert!(bench.engine.progress_at_risk());
+            let asked = question(Ending::Quit, 0, 1, true, ENGLISH).message;
+            assert!(
+                asked.ends_with(
+                    "\n\nLasterm cannot save the state of the downloads now: their last progress \
+                     may be lost."
+                ),
+                "{asked}"
+            );
         }
     }
 }

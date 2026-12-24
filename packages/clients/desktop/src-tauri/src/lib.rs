@@ -5,6 +5,10 @@ use window_material::WindowSurface;
 mod build_channel;
 mod channel;
 mod display_language;
+mod download_commands;
+mod download_disk;
+mod download_engine;
+mod download_record;
 mod downloads;
 mod explorer_menu;
 pub mod hub_log;
@@ -2664,28 +2668,31 @@ fn read_hub_auth_token_from_config_dir(
 }
 
 fn read_hub_auth_token_at(config_dir: &Path) -> Option<String> {
-    let auth_path = config_dir.join("auth.json");
-    eprintln!("[lasterm] checking auth.json at: {}", auth_path.display());
+    eprintln!(
+        "[lasterm] checking auth.json at: {}",
+        config_dir.join("auth.json").display()
+    );
+    hub_auth_token_in(config_dir).unwrap_or_else(|error| {
+        eprintln!("[lasterm] auto-auth: {error}");
+        None
+    })
+}
+
+/// The same without a line in the log, for what reads it with each request.
+fn hub_auth_token_in(config_dir: &Path) -> Result<Option<String>, String> {
     // auth.json carries the hub bearer token.  It follows the same protected
     // descriptor walk as runtime.json and the pin store.
-    let contents = match read_protected_file(&auth_path) {
-        Ok(Some(contents)) => contents,
-        Ok(None) => return None,
-        Err(error) => {
-            eprintln!("[lasterm] auto-auth: {error}");
-            return None;
-        }
+    let Some(contents) = read_protected_file(&config_dir.join("auth.json"))? else {
+        return Ok(None);
     };
-    let parsed: serde_json::Value = serde_json::from_str(&contents).ok()?;
-    let token = parsed.get("token")?.as_str()?.to_string();
+    let token = serde_json::from_str::<serde_json::Value>(&contents)
+        .ok()
+        .and_then(|parsed| Some(parsed.get("token")?.as_str()?.to_string()));
 
     // Only inject if it looks like a valid 64-char lowercase hex string
-    let valid = token.len() == 64 && token.chars().all(|c| matches!(c, 'a'..='f' | '0'..='9'));
-    if valid {
-        Some(token)
-    } else {
-        None
-    }
+    Ok(token.filter(|token| {
+        token.len() == 64 && token.chars().all(|c| matches!(c, 'a'..='f' | '0'..='9'))
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -5692,7 +5699,7 @@ fn apply_quit_action(app: tauri::AppHandle, action: QuitAction) {
 
 /// Every quit gesture: the tray's Quit, Quit completely in the close question
 /// or its native fallback, and a window close under the "Quit completely"
-/// preference. While this window sends uploads, it asks first (#837).
+/// preference. While uploads or downloads are in progress, it asks first (#837, #840).
 fn request_app_quit(app: tauri::AppHandle) {
     // A hub that has died has nothing left to stop, nor a record to ask it by:
     // a quit would only fail, and leave the app with no way out but the hub
@@ -5712,7 +5719,10 @@ fn request_app_quit(app: tauri::AppHandle) {
     let start = uploads_shell().gate.request(Ending::Quit);
     match start {
         Start::Proceed => begin_hub_quit(app),
-        Start::Ask { in_progress } => ask_about_uploads(app, Ending::Quit, in_progress),
+        Start::Ask {
+            in_progress,
+            downloads,
+        } => ask_about_uploads(app, Ending::Quit, in_progress, downloads),
         Start::AlreadyAsking => {}
     }
 }
@@ -5756,6 +5766,7 @@ fn begin_hub_quit(app: tauri::AppHandle) {
 /// The hub was asked to stop by the same coordination a real quit uses, so the
 /// replacement starts against a hub that is gone rather than one it must fight.
 fn finish_quit(app: &tauri::AppHandle) {
+    download_commands::interrupt_all(app);
     // From here the window closing is the leaving, not a question about it.
     QUIT_DECIDED.store(true, Ordering::SeqCst);
     if RESTART_AFTER_QUIT.swap(false, Ordering::SeqCst) {
@@ -5822,13 +5833,17 @@ fn relaunch_detached() -> std::io::Result<()> {
 /// and the replacement would then meet a hub on its way out rather than start
 /// its own.
 ///
-/// While this window sends uploads, it asks first, as quitting does (#837).
+/// While uploads or downloads are in progress, it asks first, as quitting does
+/// (#837, #840).
 #[tauri::command]
 fn restart_desktop(app: tauri::AppHandle) {
     let start = uploads_shell().gate.request(Ending::Restart);
     match start {
         Start::Proceed => restart_now(&app),
-        Start::Ask { in_progress } => ask_about_uploads(app, Ending::Restart, in_progress),
+        Start::Ask {
+            in_progress,
+            downloads,
+        } => ask_about_uploads(app, Ending::Restart, in_progress, downloads),
         Start::AlreadyAsking => {}
     }
 }
@@ -5982,10 +5997,10 @@ fn cancel_desktop_close(attempt_id: u64) {
 
 // ── This window's uploads (#837) ─────────────────────────────────────────────
 //
-// The page tells the shell its uploads on every change (`set_uploads_in_progress`);
-// the rules are in `uploads.rs`, and this carries them out: the question when
-// quitting, the quit that waits, the tray's text. While the page reports none,
-// nothing here acts.
+// The page tells the shell its uploads on every change (`set_uploads_in_progress`),
+// and the download engine its downloads (#840); the rules are in `uploads.rs`, and
+// this carries them out: the question when quitting, the quit that waits, the
+// tray's text. While neither reports any, nothing here acts.
 
 /// What the shell knows of the uploads, and the tray text it shows for them.
 /// Never held across a dialog, a main-thread call or a quit.
@@ -6051,7 +6066,11 @@ fn update_uploads(
 fn carry_out_uploads_step(app: &tauri::AppHandle, step: Step) {
     match step {
         Step::Nothing => {}
-        Step::End(Ending::Quit) => begin_hub_quit(app.clone()),
+        Step::End(Ending::Quit) => {
+            // No other file starts while the hub ends.
+            download_commands::interrupt_all(app);
+            begin_hub_quit(app.clone());
+        }
         Step::End(Ending::Restart) => restart_now(app),
         Step::Wait { ending, notify } => {
             // A quit leaves: the window goes to the tray now, and the app with
@@ -6067,13 +6086,15 @@ fn carry_out_uploads_step(app: &tauri::AppHandle, step: Step) {
     }
 }
 
-/// "N uploads in progress": quit (or restart) now and resume them later, once
+/// "N uploads and M downloads in progress": quit (or restart) now and resume them later, once
 /// they end, or not. Asked over the window, shown again if it was in the tray,
 /// and owned by it, so that it is the window Enter goes to (#874).
-fn ask_about_uploads(app: tauri::AppHandle, ending: Ending, in_progress: u32) {
+fn ask_about_uploads(app: tauri::AppHandle, ending: Ending, in_progress: u32, downloads: u32) {
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindow);
-        let question = uploads::question(ending, in_progress, native_locale(&app));
+        let at_risk = download_commands::progress_at_risk(&app);
+        let locale = native_locale(&app);
+        let question = uploads::question(ending, in_progress, downloads, at_risk, locale);
         if !question.has_distinct_actions() {
             update_uploads(&app, |gate| gate.answer(Answer::Cancel));
             return;
@@ -6121,6 +6142,7 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
     std::thread::spawn(move || {
         let owner = quit_dialog_owner(&app, DialogPlacement::OverWindowIfShown);
         let locale = native_locale(&app);
+        let downloads = uploads_shell().gate.downloads().waiting > 0;
         let channel = channel::build_channel();
         let mut label = show_label(channel, locale);
         let mut later = messages::LATER.text(locale);
@@ -6130,7 +6152,7 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
         }
         let show = confirm_native_prompt(
             app.dialog()
-                .message(uploads::waiting_notice(waiting, locale))
+                .message(uploads::waiting_notice(waiting, downloads, locale))
                 .title(channel.product_name())
                 .kind(MessageDialogKind::Info)
                 .owned_by(owner.as_ref()),
@@ -6152,7 +6174,11 @@ fn notify_uploads_waiting(app: tauri::AppHandle, waiting: u32) {
 fn refresh_uploads_tray(app: &tauri::AppHandle, pending_changed: bool) {
     let step = {
         let mut shell = uploads_shell();
-        let status = uploads::TrayTransferStatus::new(shell.gate.uploads(), shell.gate.pending());
+        let status = uploads::TrayTransferStatus::new(
+            shell.gate.uploads(),
+            shell.gate.downloads(),
+            shell.gate.pending(),
+        );
         shell.tray_text.offer(status, Instant::now())
     };
     follow_tray_text_step(app, step, pending_changed);
@@ -7128,6 +7154,11 @@ fn setup_app(
     // there before the page that takes them can exist.
     app.manage(open_folder::OpenFolderQueue::with_initial(folder));
 
+    // The unfinished downloads (#840), before the page that asks for them.
+    if let Err(error) = download_commands::open(app.handle()) {
+        eprintln!("[lasterm] WARN: folder downloads are not available: {error}");
+    }
+
     // `create: false` keeps the main window config in tauri.conf.json while
     // letting us install the builder-only new-window boundary. Construct it
     // before any startup path can look it up by label.
@@ -7450,6 +7481,15 @@ pub fn run() {
                 download_hub_file_to,
                 cancel_hub_download,
                 reveal_downloaded,
+                download_commands::downloads_state,
+                download_commands::take_download_notices,
+                download_commands::download_destination,
+                download_commands::pick_download_folder,
+                download_commands::pick_download_file,
+                download_commands::count_download,
+                download_commands::start_host_download,
+                download_commands::order_download,
+                download_commands::set_download_settings,
                 open_logs_folder,
                 take_open_folder_requests,
                 has_open_folder_requests,
@@ -8039,7 +8079,7 @@ mod tests {
     /// however the dialog reports it, and closing it any other way cancels.
     #[test]
     fn the_uploads_question_reads_each_button() {
-        let question = uploads::question(Ending::Quit, 2, messages::ENGLISH);
+        let question = uploads::question(Ending::Quit, 2, 0, false, messages::ENGLISH);
         let custom = |label: &str| MessageDialogResult::Custom(label.to_string());
         assert_eq!(
             uploads_answer(&question, &custom("Quit and resume later")),
@@ -8063,8 +8103,8 @@ mod tests {
             Answer::Cancel
         );
 
-        let german = uploads::question(Ending::Quit, 2, "de");
-        let french = uploads::question(Ending::Quit, 2, "fr");
+        let german = uploads::question(Ending::Quit, 2, 0, false, "de");
+        let french = uploads::question(Ending::Quit, 2, 0, false, "fr");
         assert_eq!(
             uploads_answer(&german, &custom("Beenden und später fortsetzen")),
             Answer::ResumeLater
@@ -12448,5 +12488,99 @@ mod tests {
         assert_eq!(release["identifier"], "app.lasterm.desktop");
         assert_eq!(release["productName"], "Lasterm");
         assert_eq!(release["app"]["windows"][0]["title"], "Lasterm");
+    }
+
+    /// The plans the download engine refuses, through the command the page calls
+    /// (#840): nothing is created, though a good folder comes first.
+    #[test]
+    fn start_host_download_refuses_a_bad_plan() {
+        let bench = crate::download_engine::tests::Bench::new();
+        let app = tauri::test::mock_builder()
+            .manage(download_commands::Downloads(bench.engine.clone()))
+            .invoke_handler(tauri::generate_handler![
+                download_commands::start_host_download
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("build the mock app");
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("open the mock webview");
+        let folder = bench.request(&["x"]).folder_id;
+        let start = |folder: &str, items: serde_json::Value| {
+            let body = serde_json::json!({ "request": {
+                "folder_id": folder,
+                "label": "docs",
+                "host_id": "01HOST",
+                "host_name": "raspberrypi",
+                "terminal": "01TERMINAL",
+                "items": items,
+                "count_id": null,
+                "existing": null,
+            }});
+            let url = if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            };
+            tauri::test::get_ipc_response(
+                &webview,
+                tauri::webview::InvokeRequest {
+                    cmd: "start_host_download".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: url.parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(body),
+                    headers: Default::default(),
+                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                },
+            )
+            .map(|response| response.deserialize::<String>().unwrap())
+            .map_err(|error| error.as_str().unwrap().to_string())
+        };
+        let item = |name: &str, parent: Option<u32>, kind: &str| {
+            serde_json::json!({
+                "name": name, "parent": parent, "kind": kind, "source": "/x", "size": null
+            })
+        };
+        let good = item("good", None, "directory");
+        let created = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let steps = created.clone();
+        bench.disk.hook(move |_, _| {
+            steps.fetch_add(1, Ordering::SeqCst);
+            download_engine::tests::Act::Go
+        });
+        let mut names = vec!["a/b", "../a", "..", ".", ""];
+        if cfg!(windows) {
+            names.extend(["a\\b", "a:b"]);
+        }
+        let mut bad: Vec<_> = names
+            .into_iter()
+            .map(|name| ("INVALID_PATH: ", vec![item(name, Some(0), "file")]))
+            .collect();
+        // Itself, a later item, and a file are no earlier folder.
+        for items in [
+            vec![item("a", Some(1), "file")],
+            vec![item("a", Some(2), "file"), item("later", None, "directory")],
+            vec![item("f", None, "file"), item("a", Some(1), "file")],
+        ] {
+            bad.push(("INVALID_PLAN: ", items));
+        }
+        for (code, items) in bad {
+            let mut plan = vec![good.clone()];
+            plan.extend(items);
+            let refused = start(&folder, plan.clone().into()).unwrap_err();
+            assert!(refused.starts_with(code), "{plan:?}: {refused}");
+        }
+        let refused = start("0000", serde_json::json!([good])).unwrap_err();
+        assert!(refused.starts_with("UNKNOWN_FOLDER: "), "{refused}");
+        bench.engine.tick();
+        bench.until_still();
+        assert_eq!(bench.tree(), [""; 0]);
+        assert_eq!(bench.record_files().len(), 0);
+        assert_eq!(created.load(Ordering::SeqCst), 0, "no step on the disk");
+        // And a good one is taken, by the same way.
+        let id = start(&folder, serde_json::json!([good])).unwrap();
+        bench.until_status(&id, download_engine::Status::Ended);
+        assert_eq!(bench.tree(), ["good/"]);
     }
 }

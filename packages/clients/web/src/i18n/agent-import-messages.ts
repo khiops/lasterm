@@ -10,15 +10,6 @@ export const agentImportMessages = {
 		"导入代理",
 		"エージェントをインポート",
 	],
-	dialog: [
-		"Import agent",
-		"Importer un agent",
-		"Importar agente",
-		"Agenten importieren",
-		"Importar agente",
-		"导入代理",
-		"エージェントをインポート",
-	],
 	close: ["Close", "Fermer", "Cerrar", "Schließen", "Fechar", "关闭", "閉じる"],
 	closeImport: [
 		"Close agent import",

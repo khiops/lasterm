@@ -228,18 +228,16 @@ describe("filled controls' contrast (#1173)", () => {
 		await click("Change shortcut: Command Palette");
 
 		const recorder = document.querySelector(".keybinding-recorder");
-		const cancel = recorder?.querySelector<HTMLButtonElement>(".btn-secondary");
-		const save = recorder?.querySelector<HTMLButtonElement>(".btn-primary");
+		const [cancel, save] = recorder?.querySelectorAll<HTMLButtonElement>("button") ?? [];
 		if (!cancel || !save) throw new Error("Missing shortcut recorder actions");
 		expect([cancel.textContent?.trim(), save.textContent?.trim()]).toEqual(["Cancel", "Save"]);
-		expect([cancel.offsetHeight, save.offsetHeight]).toEqual([28, 28]);
+		expect([cancel.offsetHeight, save.offsetHeight]).toEqual([36, 36]);
 		expect(save.disabled).toBe(true);
-		expect(getComputedStyle(save).opacity).toBe("0.5");
 
 		await press("Y", { ctrl: true, shift: true, code: "KeyY" });
 		expect(save.disabled).toBe(false);
-		await expectFilledButton(".keybinding-recorder .btn-primary", "shortcut save", "Save");
-		expect(textOnFill(cancel, "shortcut cancel")).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
+		await expectFilledButton(".keybinding-recorder .app-button--main", "shortcut save", "Save");
+		expect(textContrast(cancel)).toBeGreaterThanOrEqual(TEXT_CONTRAST_AA);
 	});
 
 	for (const [name, theme] of Object.entries(BUNDLED_THEMES)) {

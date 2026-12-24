@@ -122,7 +122,7 @@ function setNoColor(checked: boolean): void {
 
 /** Clicks Save, and returns the request it sent to the hub: its method and its body. */
 async function save(): Promise<{ method: string; url: string; body: Record<string, unknown> }> {
-	el<HTMLButtonElement>(".form-header-actions .btn-primary")?.click();
+	el<HTMLButtonElement>(".form-header-actions .app-button--main")?.click();
 	for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 	const saves = fetchSpy.mock.calls.filter(
 		([, init]) => init?.method === "PUT" || init?.method === "POST",
@@ -181,9 +181,11 @@ describe("ProfileForm colour: No color (#665)", () => {
 it("translates visible validation and accessible action names while keeping the open draft", async () => {
 	mountForm({ ...FULL, args: ["--option={argument}"], env: { TEST_TOKEN: "example" } });
 	type("#pf-name", "");
-	el<HTMLButtonElement>(".form-header-actions .btn-primary")?.click();
+	el<HTMLButtonElement>(".form-header-actions .app-button--main")?.click();
 	await nextTick();
 	expect(el('[role="alert"]')?.textContent?.trim()).toBe("Name is required.");
+	expect(el("#pf-name")?.getAttribute("aria-invalid")).toBe("true");
+	expect(el("#pf-shell")?.hasAttribute("aria-invalid")).toBe(false);
 
 	await useDisplayLanguageStore().choose("fr");
 	await nextTick();
@@ -197,9 +199,44 @@ it("translates visible validation and accessible action names while keeping the 
 	expect(el<HTMLInputElement>(".env-key")?.value).toBe("TEST_TOKEN");
 	expect(el<HTMLInputElement>(".env-value")?.type).toBe("password");
 	expect(el(".env-reveal")?.getAttribute("aria-label")).toBe("Afficher");
+	type("#pf-shell", "/bin/zsh");
+	await nextTick();
+	expect(el("#pf-name")?.getAttribute("aria-invalid"), "another field").toBe("true");
+	type("#pf-name", "Named");
+	await nextTick();
+	expect(el("#pf-name")?.hasAttribute("aria-invalid"), "typed in").toBe(false);
 	expect(
 		fetchSpy.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
 	).toBe(false);
+});
+
+it("outlines a name already taken, and not the one typed while the hub was refusing it", async () => {
+	mountForm(BARE);
+	let refuse: (() => void) | null = null;
+	fetchSpy.mockImplementation(async (_input, init) => {
+		if (init?.method !== "PUT") return new Response("[]");
+		await new Promise<void>((done) => {
+			refuse = done;
+		});
+		return new Response("{}", { status: 409 });
+	});
+	const save = async (whileWaiting: () => void) => {
+		type("#pf-name", "Taken");
+		await nextTick();
+		el<HTMLButtonElement>(".form-header-actions .app-button--main")?.click();
+		await nextTick();
+		await vi.waitFor(() => expect(refuse).not.toBeNull());
+		try {
+			whileWaiting();
+		} finally {
+			refuse?.();
+			refuse = null;
+		}
+		await vi.waitFor(() => expect(el('[role="alert"]')).not.toBeNull());
+		return el("#pf-name")?.getAttribute("aria-invalid");
+	};
+	expect(await save(() => {})).toBe("true");
+	expect(await save(() => type("#pf-name", "Free"))).toBeNull();
 });
 
 describe("ProfileForm save (#665)", () => {

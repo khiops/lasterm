@@ -1,5 +1,5 @@
 <template>
-	<div class="agent-manager-category">
+	<div class="agent-manager-category surface-card">
 		<section class="agent-section agent-section--first">
 			<div class="section-heading">
 				<div>
@@ -8,14 +8,14 @@
 				</div>
 			</div>
 
-			<label class="daemon-row">
+			<label class="daemon-row app-check">
 				<input v-model="remoteDaemon" type="checkbox" :disabled="savingDaemon" />
 				<span>
 					{{ text(copy.keepRemoteAgent) }}
 					<span class="daemon-note">{{ text(copy.daemonLifetime) }}</span>
 				</span>
 			</label>
-			<p v-if="daemonError" class="agent-warning">{{ saveErrorText(daemonError.reason) }}</p>
+			<p v-if="daemonError" class="agent-error text-error">{{ saveErrorText(daemonError.reason) }}</p>
 		</section>
 
 		<section class="agent-section">
@@ -24,9 +24,7 @@
 					<h3 class="section-title">{{ text(copy.agents) }}</h3>
 					<p class="section-note">{{ text(copy.cachedForTargets) }}</p>
 				</div>
-				<button class="agent-button agent-button--secondary" type="button" @click="refresh">
-					{{ text(copy.refresh) }}
-				</button>
+				<AppButton @click="refresh">{{ text(copy.refresh) }}</AppButton>
 			</div>
 
 			<div class="version-triplet" :aria-label="text(copy.versionDiagnostic)">
@@ -44,7 +42,7 @@
 				</div>
 			</div>
 
-			<div v-if="versionMismatch" class="agent-warning">
+			<div v-if="versionMismatch" class="agent-warning text-warning">
 				{{ mismatchParts[0] }}<a
 					:href="EXTERNAL_LINKS.updatePathIssue"
 					target="_blank"
@@ -57,28 +55,20 @@
 
 		<section class="agent-section">
 			<div class="agent-toolbar">
-				<button
-					class="agent-button"
-					type="button"
+				<AppButton
+					kind="main"
 					:disabled="bulkFetching || fetchAllTargets.length === 0"
 					@click="onFetchAll"
 				>
 					{{ text(bulkFetching ? copy.fetching : copy.fetchAll) }}
-				</button>
-				<button
-					class="agent-button agent-button--secondary"
-					type="button"
-					:disabled="pruning"
-					@click="onPruneStale"
-				>
+				</AppButton>
+				<AppButton class="agent-prune" :aria-disabled="pruning || undefined" @click="askToPrune">
 					{{ text(pruning ? copy.pruning : copy.prune) }}
-				</button>
-				<button class="agent-button agent-button--secondary" type="button" @click="showImport = true">
-					{{ text(copy.import) }}
-				</button>
+				</AppButton>
+				<AppButton @click="showImport = true">{{ text(copy.import) }}</AppButton>
 			</div>
 
-			<div v-if="store.lastError" class="agent-error">{{ operationError(copy.loadFailed, store.lastError) }}</div>
+			<p v-if="store.lastError" class="agent-error text-error">{{ operationError(copy.loadFailed, store.lastError) }}</p>
 			<div v-if="store.loading && sortedTargets.length === 0" class="agent-empty">
 				{{ text(copy.loading) }}
 			</div>
@@ -107,7 +97,7 @@
 								<td>
 									<span
 										class="status-badge"
-										:class="`status-badge--${target.status}`"
+										:class="[`status-badge--${target.status}`, STATUS_TONES[target.status]]"
 									>
 										{{ statusText(target.status) }}
 									</span>
@@ -124,15 +114,14 @@
 									</div>
 								</td>
 								<td class="action-col">
-									<button
+									<AppButton
 										v-if="canFetchTarget(target)"
-										class="agent-button agent-button--compact"
-										type="button"
+										size="small"
 										:disabled="store.isTargetInFlight(target.os, target.arch) || target.status === 'cached'"
 										@click="onFetchTarget(target)"
 									>
 										{{ fetchButtonLabel(target) }}
-									</button>
+									</AppButton>
 								</td>
 							</tr>
 							<tr v-if="progressFor(target)" class="progress-row">
@@ -161,6 +150,14 @@
 		</section>
 
 		<AgentImportModal :show="showImport" @close="showImport = false" />
+		<ConfirmDialog
+			:visible="askingToPrune"
+			:title="text(copy.prune)"
+			:message="text(copy.pruneConfirm)"
+			:confirm-label="text(copy.prune)"
+			@confirm="onPruneStale"
+			@cancel="askingToPrune = false"
+		/>
 	</div>
 </template>
 
@@ -170,6 +167,8 @@ import { computed, inject, onMounted, ref, watch } from "vue";
 import { agentManagerMessages as copy } from "../../../i18n/agent-manager-messages.js";
 import { formatSize } from "../../../utils/files-panel.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../../../i18n/messages.js";
+import AppButton from "../../AppButton.vue";
+import ConfirmDialog from "../../ConfirmDialog.vue";
 import AgentImportModal from "../AgentImportModal.vue";
 import {
 	agentTargetKey,
@@ -281,6 +280,7 @@ const toastStore = useToastStore();
 
 const showImport = ref(false);
 const bulkFetching = ref(false);
+const askingToPrune = ref(false);
 const pruning = ref(false);
 
 const effectiveDesktopVersion = computed(() => props.desktopVersion ?? injectedDesktopVersion);
@@ -380,6 +380,16 @@ const targetStatuses: Record<AgentTargetStatus, LocalizedMessage> = {
 	unsupported: copy.unsupported,
 };
 
+/** Each state's colour, beside its name. */
+const STATUS_TONES: Partial<Record<AgentTargetStatus, string>> = {
+	bundled: "text-soft",
+	cached: "text-success",
+	stale: "text-warning",
+	untrusted: "text-error",
+	error: "text-error",
+	unsupported: "text-soft",
+};
+
 function statusText(status: AgentTargetStatus): string {
 	return Object.hasOwn(targetStatuses, status) ? text(targetStatuses[status]) : status;
 }
@@ -421,9 +431,14 @@ async function onFetchAll(): Promise<void> {
 	}
 }
 
-async function onPruneStale(): Promise<void> {
-	if (!window.confirm(text(copy.pruneConfirm))) return;
+function askToPrune(): void {
+	if (!pruning.value) askingToPrune.value = true;
+}
 
+async function onPruneStale(): Promise<void> {
+	// A second press before the question is gone asks for nothing more.
+	if (!askingToPrune.value) return;
+	askingToPrune.value = false;
 	pruning.value = true;
 	try {
 		const removed = await store.pruneStale();
@@ -467,12 +482,13 @@ function formatProgress(progress: AgentFetchJob | null): string {
 .agent-manager-category {
 	display: flex;
 	flex-direction: column;
+	color: var(--s-text);
 }
 
 .agent-section {
 	margin-top: 24px;
 	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 }
 
 .agent-section--first {
@@ -493,29 +509,36 @@ function formatProgress(progress: AgentFetchJob | null): string {
 	margin: 0;
 	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
 .section-note {
 	margin: 4px 0 0;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
+}
+
+.daemon-row {
+	align-items: flex-start;
+	font-size: 13px;
+}
+
+.daemon-note {
+	display: block;
+	margin-top: 4px;
+	color: var(--s-soft);
+	font-size: 12px;
 }
 
 .version-triplet {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	overflow: hidden;
+	border: 1px solid var(--s-line);
+	border-radius: 8px;
 }
 
 .triplet-item {
 	padding: 10px 12px;
-	border-left: 1px solid var(--nt-border);
-	background: var(--nt-bg-surface);
+	border-left: 1px solid var(--s-line);
 	min-width: 0;
 }
 
@@ -531,40 +554,26 @@ function formatProgress(progress: AgentFetchJob | null): string {
 
 .triplet-label {
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	margin-bottom: 3px;
 }
 
 .triplet-value {
 	font-size: 13px;
-	color: var(--nt-fg);
 	font-family: ui-monospace, "SFMono-Regular", monospace;
 }
 
 .agent-warning,
 .agent-error {
-	margin-top: 12px;
-	padding: 9px 11px;
-	border-radius: 6px;
+	margin: 12px 0 0;
 	font-size: 12px;
 	line-height: 1.4;
-}
-
-.agent-warning {
-	border: 1px solid var(--nt-yellow, #e5c07b);
-	color: var(--nt-yellow, #e5c07b);
-	background: rgba(229, 192, 123, 0.12);
+	overflow-wrap: anywhere;
 }
 
 .agent-warning a {
 	color: inherit;
 	font-weight: 600;
-}
-
-.agent-error {
-	border: 1px solid var(--nt-red, #e06c75);
-	color: var(--nt-red, #e06c75);
-	background: rgba(224, 108, 117, 0.12);
 }
 
 .agent-toolbar {
@@ -575,74 +584,46 @@ function formatProgress(progress: AgentFetchJob | null): string {
 	flex-wrap: wrap;
 }
 
-.agent-button {
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	background: var(--nt-accent);
-	border: 1px solid var(--nt-accent);
-	border-radius: 6px;
-	color: var(--nt-bg);
-	cursor: pointer;
-	transition:
-		background 0.15s ease,
-		border-color 0.15s ease,
-		opacity 0.15s ease;
-}
-
-.agent-button:hover:not(:disabled) {
-	filter: brightness(1.08);
-}
-
-.agent-button:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.agent-button--secondary {
-	background: rgba(var(--nt-fg-rgb, 171, 178, 191), 0.06);
-	border-color: var(--nt-border);
-	color: var(--nt-fg);
-}
-
-.agent-button--compact {
-	padding: 4px 9px;
-	min-width: 68px;
+/* While it works it keeps the keyboard, which a disabled button loses. */
+.agent-toolbar .agent-prune[aria-disabled="true"] {
+	background: transparent;
+	color: var(--s-disabled);
+	cursor: default;
 }
 
 .agent-empty {
 	padding: 24px 0;
 	text-align: center;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-size: 13px;
 }
 
 .targets-table-wrap {
 	overflow-x: auto;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
 }
 
 .targets-table {
 	width: 100%;
 	border-collapse: collapse;
 	font-size: 12px;
-	color: var(--nt-fg);
 }
 
 .targets-table th,
 .targets-table td {
 	padding: 9px 10px;
-	border-bottom: 1px solid var(--nt-border);
+	border-bottom: 1px solid var(--s-line);
 	text-align: left;
 	vertical-align: middle;
 }
 
+.targets-table th:first-child,
+.targets-table td:first-child {
+	padding-left: 0;
+}
+
 .targets-table th {
-	color: var(--nt-text-secondary);
-	background: var(--nt-bg-surface);
-	font-weight: 600;
+	color: var(--s-soft);
+	font-weight: 500;
 }
 
 .targets-table tbody tr:last-child td {
@@ -655,62 +636,18 @@ function formatProgress(progress: AgentFetchJob | null): string {
 
 .mono-cell {
 	font-family: ui-monospace, "SFMono-Regular", monospace;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	white-space: nowrap;
 }
 
 .status-badge {
 	display: inline-flex;
 	align-items: center;
-	padding: 2px 7px;
-	border-radius: 999px;
+	padding: 1px 7px;
 	border: 1px solid currentColor;
+	border-radius: 10px;
 	font-size: 11px;
-	font-weight: 600;
-	text-transform: capitalize;
 	white-space: nowrap;
-}
-
-.status-badge--bundled,
-.daemon-row {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	font-size: 13px;
-	cursor: pointer;
-}
-
-.daemon-note {
-	display: block;
-	margin-top: 4px;
-	color: var(--nt-text-secondary);
-	font-size: 12px;
-}
-
-.status-badge--cached {
-	color: var(--nt-green, #98c379);
-	background: rgba(152, 195, 121, 0.12);
-}
-
-.status-badge--stale {
-	color: var(--nt-yellow, #e5c07b);
-	background: rgba(229, 192, 123, 0.12);
-}
-
-.status-badge--missing {
-	color: var(--nt-accent);
-	background: rgba(var(--nt-accent-rgb, 97, 175, 239), 0.12);
-}
-
-.status-badge--untrusted,
-.status-badge--error {
-	color: var(--nt-red, #e06c75);
-	background: rgba(224, 108, 117, 0.12);
-}
-
-.status-badge--unsupported {
-	color: var(--nt-text-secondary);
-	background: rgba(var(--nt-fg-rgb, 171, 178, 191), 0.06);
 }
 
 .version-cell {
@@ -721,18 +658,18 @@ function formatProgress(progress: AgentFetchJob | null): string {
 }
 
 .expected-version {
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	font-size: 11px;
 }
 
-.action-col {
+.targets-table .action-col {
 	width: 86px;
+	padding-right: 2px;
 	text-align: right;
 }
 
 .progress-row td {
 	padding-top: 0;
-	background: var(--nt-bg);
 }
 
 .target-progress {
@@ -745,14 +682,13 @@ function formatProgress(progress: AgentFetchJob | null): string {
 	gap: 12px;
 	margin-bottom: 4px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
-	text-transform: capitalize;
+	color: var(--s-soft);
 }
 
 .progress-track {
 	height: 6px;
-	border-radius: 999px;
-	background: var(--nt-bg-surface);
+	border-radius: 3px;
+	background: var(--s-selected);
 	overflow: hidden;
 }
 
@@ -760,7 +696,7 @@ function formatProgress(progress: AgentFetchJob | null): string {
 	height: 100%;
 	width: 100%;
 	border-radius: inherit;
-	background: var(--nt-accent);
+	background: var(--s-mark);
 	transition: width 0.15s ease;
 }
 
@@ -783,10 +719,9 @@ function formatProgress(progress: AgentFetchJob | null): string {
 		grid-template-columns: 1fr;
 	}
 
-	.triplet-item,
-	.triplet-item:first-child {
+	.triplet-item {
 		border-left: none;
-		border-top: 1px solid var(--nt-border);
+		border-top: 1px solid var(--s-line);
 	}
 
 	.triplet-item:first-child {

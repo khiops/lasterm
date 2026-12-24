@@ -406,14 +406,14 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 		expect(saveButton().disabled).toBe(false);
 	});
 
-	/** Save pressed for a free name, the hub's answer about it held back until the function returned. */
-	async function saveHeld() {
-		await editMineAs("brand-new");
+	/** Save pressed for `name`, the hub's answer about it held back until the function returned. */
+	async function saveHeld(name: string, status?: number) {
+		await editMineAs(name);
 		const hub = mocks.hubFetch.getMockImplementation()!;
 		let release = () => {};
 		mocks.hubFetch.mockImplementation(async (url, init) => {
 			if (init?.method === "GET") await new Promise<void>((resolve) => (release = resolve));
-			return hub(url, init);
+			return status === undefined ? hub(url, init) : new Response("{}", { status });
 		});
 		saveButton().click();
 		await nextTick();
@@ -424,24 +424,33 @@ describe("Appearance › Theme editor › the name of another theme", () => {
 	}
 
 	it("saves nothing when the editor is closed before the hub answers about the name", async () => {
-		const release = await saveHeld();
+		const release = await saveHeld("brand-new");
 		root.querySelector<HTMLElement>(".theme-editor-close")?.click();
 		await release();
 
 		expect(sent()).toEqual([]);
 	});
 
-	it("saves nothing under another name typed before the hub answers, and saves the last colour", async () => {
-		const release = await saveHeld();
-		type("#te-name", "model");
-		await release();
-		expect(sent()).toEqual([]);
-		expect(root.querySelector(".theme-editor")).not.toBeNull();
+	it.each([
+		["is free", "brand-new", undefined],
+		["is taken", "model", undefined],
+		["cannot be told", "model", 500],
+	])(
+		"does nothing once another name is typed, whether the first %s",
+		async (_what, name, status) => {
+			const release = await saveHeld(name, status);
+			type("#te-name", "other");
+			await release();
 
-		type("#te-name", "brand-new");
-		await nextTick();
-		saveButton().click();
-		await nextTick();
+			expect(saveButton().textContent?.trim()).toBe("Save");
+			expect(question()).toBeNull();
+			expect(root.querySelector(".theme-editor-save-error")).toBeNull();
+			expect(sent()).toEqual([]);
+		},
+	);
+
+	it("saves the colour chosen before the hub answers about the name", async () => {
+		const release = await saveHeld("brand-new");
 		type('[aria-label="Red hex color"]', "#bb0000");
 		await release();
 		await vi.waitFor(() =>

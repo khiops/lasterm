@@ -395,8 +395,8 @@ const failureFrom = (err: unknown): SaveFailure =>
 
 /**
  * An edit is saved under the name typed, so the name of another theme would replace that one. The
- * hub says whether there is one: the list read before may be out of date. Its answer is worth
- * nothing once the editor is closed or another name typed: that name waits for its own Save.
+ * hub says whether there is one: the list read before may be out of date. What it says counts for
+ * nothing if the editor is closed by then, or shows another name.
  */
 async function handleSave() {
 	if (nameError.value || checkingName.value) return;
@@ -404,20 +404,23 @@ async function handleSave() {
 	if (!isNew.value && name !== source.name) {
 		saveFailure.value = null;
 		checkingName.value = true;
+		let taken = false;
+		let failure: SaveFailure | null = null;
 		try {
 			const response = await hubRequest(`/api/themes/${encodeURIComponent(name)}`, "GET");
-			// Only the status counts; an answer left unread would hold the desktop's relay.
-			if (response.ok || response.status === 404) await response.body?.cancel();
-			else saveFailure.value = await failureOf(response);
-			if (closed || draft.name !== name || saveFailure.value !== null) return;
-			askingToReplace.value = response.ok;
-			if (askingToReplace.value) return;
+			taken = response.ok;
+			if (!taken && response.status !== 404) failure = await failureOf(response);
+			// Left unread, the answer would hold the desktop's relay.
+			else await response.body?.cancel().catch(() => {});
 		} catch (err) {
-			saveFailure.value = failureFrom(err);
-			return;
+			failure = failureFrom(err);
 		} finally {
 			checkingName.value = false;
 		}
+		if (closed || draft.name !== name) return;
+		saveFailure.value = failure;
+		askingToReplace.value = taken;
+		if (failure !== null || taken) return;
 	}
 	await save();
 }

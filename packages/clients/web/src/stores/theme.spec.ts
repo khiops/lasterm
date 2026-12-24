@@ -671,8 +671,8 @@ describe("useThemeStore — a hub that lists only some of the bundled themes", (
 		);
 	}
 
-	const allBut = (missing: string) =>
-		Object.values(BUNDLED_THEMES).filter((theme) => theme.name !== missing);
+	const allBut = (...missing: string[]) =>
+		Object.values(BUNDLED_THEMES).filter((theme) => !missing.includes(theme.name));
 
 	/** What a start does with "follow the system" on, for the two neutral themes. */
 	async function startFollowing() {
@@ -695,11 +695,11 @@ describe("useThemeStore — a hub that lists only some of the bundled themes", (
 	const shownBackground = () =>
 		setPropertyMock.mock.calls.filter((call) => call[0] === "--nt-bg").at(-1)?.[1];
 
-	for (const missing of ["lasterm-light", "lasterm-dark"]) {
+	for (const missing of [["lasterm-light"], ["lasterm-dark"], ["lasterm-light", "lasterm-dark"]]) {
 		for (const startDark of [false, true]) {
-			it(`follows the system without ${missing}, started ${startDark ? "dark" : "light"}`, async () => {
+			it(`follows the system without ${missing.join(" nor ")}, started ${startDark ? "dark" : "light"}`, async () => {
 				systemDark = startDark;
-				hubListing(allBut(missing));
+				hubListing(allBut(...missing));
 
 				await startFollowing();
 				expect(shownBackground()).toBe(startDark ? "#1e1e1e" : "#ffffff");
@@ -757,16 +757,19 @@ describe("useThemeStore — a hub that lists only some of the bundled themes", (
 	});
 
 	it("offers any other missing theme too, and keeps the hub's own ones", async () => {
-		const own = { ...nordTheme, name: "my-own" };
+		const own = {
+			...nordTheme,
+			name: "my-own",
+			colors: { ...nordTheme.colors, background: "#345678" },
+		};
 		hubListing([...allBut("nord"), own]);
 		const store = useThemeStore();
 
 		await store.loadThemes();
 
-		const names = store.availableThemes.map((theme) => theme.name);
-		expect(names).toContain("nord");
-		expect(names).toContain("my-own");
-		expect(names).toHaveLength(12);
+		expect(store.availableThemes).toContainEqual(nordTheme);
+		expect(store.availableThemes).toContainEqual(own);
+		expect(store.availableThemes).toHaveLength(12);
 	});
 
 	it("keeps the very same list when a reading fails and nothing is missing", async () => {

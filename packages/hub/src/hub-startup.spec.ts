@@ -1333,7 +1333,7 @@ describe("startHub and the theme of a new installation", () => {
 
 	it("lets a config.toml that appears meanwhile win, its log settings included", async () => {
 		const theirs =
-			'[appearance]\ntheme = "nord"\n\n[logging]\nlevel = "error"\noutput = "stderr"\n';
+			'[appearance]\ntheme = "nord"\n\n[logging]\nlevel = "error"\nformat = "text"\noutput = "stderr"\n';
 		// At the last moment: a look just before taking the name would find nothing.
 		fsHooks.publish = (path) => {
 			if (path !== configFile) return;
@@ -1349,7 +1349,8 @@ describe("startHub and the theme of a new installation", () => {
 		expect(warnings).toEqual([]);
 		// The early reading of the file decides where the start's own lines go, and at what level.
 		expect(printed).toContain("security: hub start");
-		expect(printed).toContain("an error line");
+		expect(printed).toMatch(/^\S+ ERROR.* an error line$/m);
+		expect(printed).not.toContain("hub started");
 		expect(printed).not.toContain("a warning line");
 		expect(existsSync(join(stateDir, "logs", "hub.jsonl"))).toBe(false);
 	});

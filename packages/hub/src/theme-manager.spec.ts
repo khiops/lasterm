@@ -23,10 +23,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 			fsHooks.readFile?.(String(path));
 			return actual.readFile(path, ...rest);
 		}) as typeof actual.readFile,
-		// A file that cannot be read says so to a look at its permissions too.
-		access: (async (path: string, ...rest: []) => {
-			fsHooks.readFile?.(String(path));
-			return actual.access(path, ...rest);
+		// Asking whether a file can be read is refused as reading it is; whether it exists is not.
+		access: (async (path: string, mode = actual.constants.F_OK) => {
+			if (mode & actual.constants.R_OK) fsHooks.readFile?.(String(path));
+			return actual.access(path, mode);
 		}) as typeof actual.access,
 	};
 });

@@ -321,8 +321,10 @@ export class HubHome {
 
 	/** Every line of the detail, in the order it was written. */
 	lines(): DetailLine[] {
+		// A line still being written has no line feed yet.
 		return this.text()
 			.split("\n")
+			.slice(0, -1)
 			.filter(Boolean)
 			.map((line) => JSON.parse(line) as DetailLine);
 	}

@@ -4,14 +4,15 @@
 			<h3 class="theme-editor-title">
 				{{ t(isNew ? 'new' : 'edit') }}
 			</h3>
-			<button
+			<AppButton
+				kind="quiet"
+				icon
 				class="theme-editor-close"
-				type="button"
-				:aria-label="t('close')"
+				:label="t('close')"
 				@click="handleCancel"
 			>
-				&#10005;
-			</button>
+				<AppIcon name="close" />
+			</AppButton>
 		</div>
 
 		<div class="theme-editor-body">
@@ -20,7 +21,7 @@
 				<label class="theme-editor-label" for="te-based-on">{{ t('basedOn') }}</label>
 				<select
 					id="te-based-on"
-					class="theme-editor-select"
+					class="theme-editor-select app-field"
 					:value="basedOnName"
 					@change="handleBasedOnChange"
 				>
@@ -40,14 +41,15 @@
 				<input
 					id="te-name"
 					v-model="draft.name"
-					class="theme-editor-input"
-					:class="{ 'theme-editor-input--error': nameError }"
+					class="theme-editor-input app-field"
+					:aria-invalid="nameError ? 'true' : undefined"
+					:aria-describedby="nameError ? 'te-name-error' : undefined"
 					type="text"
 					placeholder="my-custom-theme"
 					autocomplete="off"
 					spellcheck="false"
 				/>
-				<span v-if="nameError" class="theme-editor-error">{{ nameError }}</span>
+				<span v-if="nameError" id="te-name-error" class="theme-editor-error text-error">{{ nameError }}</span>
 			</div>
 
 			<!-- Author -->
@@ -56,7 +58,7 @@
 				<input
 					id="te-author"
 					v-model="draft.author"
-					class="theme-editor-input"
+					class="theme-editor-input app-field"
 					type="text"
 					:placeholder="t('optional')"
 					autocomplete="off"
@@ -69,24 +71,18 @@
 				<span id="te-type-label" class="theme-editor-label">{{ t('type') }}</span>
 				<!-- Two buttons, one pressed: which one says so to the keyboard too (#637). -->
 				<div class="theme-editor-toggle" role="group" aria-labelledby="te-type-label">
-					<button
-						class="theme-editor-toggle-btn"
-						:class="{ 'theme-editor-toggle-btn--active': draft.type === 'dark' }"
-						type="button"
+					<AppButton
 						:aria-pressed="draft.type === 'dark'"
 						@click="draft.type = 'dark'"
 					>
 						{{ t('dark') }}
-					</button>
-					<button
-						class="theme-editor-toggle-btn"
-						:class="{ 'theme-editor-toggle-btn--active': draft.type === 'light' }"
-						type="button"
+					</AppButton>
+					<AppButton
 						:aria-pressed="draft.type === 'light'"
 						@click="draft.type = 'light'"
 					>
 						{{ t('light') }}
-					</button>
+					</AppButton>
 				</div>
 			</div>
 
@@ -106,12 +102,12 @@
 							<input
 								:id="`te-color-${key}`"
 								type="color"
-								class="theme-editor-color-picker"
+								class="theme-editor-color-picker app-field"
 								:value="getColorValue(key)"
 								@input="setColorValue(key, ($event.target as HTMLInputElement).value)"
 							/>
 							<input
-								class="theme-editor-color-hex"
+								class="theme-editor-color-hex app-field"
 								type="text"
 								:aria-label="t('hexColor', { field: message(language.locale, label) })"
 								:value="getColorValue(key)"
@@ -140,12 +136,12 @@
 							<input
 								:id="`te-ui-${key}`"
 								type="color"
-								class="theme-editor-color-picker"
+								class="theme-editor-color-picker app-field"
 								:value="getUiValue(key)"
 								@input="setUiValue(key, ($event.target as HTMLInputElement).value)"
 							/>
 							<input
-								class="theme-editor-color-hex"
+								class="theme-editor-color-hex app-field"
 								type="text"
 								:aria-label="t('hexColor', { field: message(language.locale, label) })"
 								:value="getUiValue(key)"
@@ -161,32 +157,25 @@
 
 		<!-- Actions -->
 		<div class="theme-editor-actions">
-			<button
-				class="theme-editor-btn theme-editor-btn--secondary"
-				type="button"
-				@click="handleCancel"
-			>
+			<AppButton size="large" @click="handleCancel">
 				{{ message(language.locale, dialogActions.cancel) }}
-			</button>
-			<button
-				class="theme-editor-btn theme-editor-btn--secondary"
-				type="button"
-				@click="handleExport"
-			>
+			</AppButton>
+			<AppButton size="large" @click="handleExport">
 				{{ t('exportJson') }}
-			</button>
-			<button
-				class="theme-editor-btn theme-editor-btn--primary"
-				type="button"
+			</AppButton>
+			<AppButton
+				size="large"
+				kind="main"
+				class="theme-editor-btn--primary"
 				:disabled="!!nameError || saving"
 				@click="handleSave"
 			>
 				{{ t(saving ? 'saving' : 'save') }}
-			</button>
+			</AppButton>
 		</div>
 
 		<!-- Save error -->
-		<div v-if="saveError" class="theme-editor-save-error">{{ saveError }}</div>
+		<div v-if="saveError" class="theme-editor-save-error text-error">{{ saveError }}</div>
 	</div>
 </template>
 
@@ -203,6 +192,8 @@ import { useThemeStore } from "../../stores/theme.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { hubBaseUrl } from "../../utils/hub-url.js";
 import { hubFetch } from "../../utils/hub-fetch.js";
+import AppButton from "../AppButton.vue";
+import AppIcon from "../AppIcon.vue";
 
 const props = defineProps<{
 	theme?: LastermTheme;
@@ -408,63 +399,27 @@ async function handleSave() {
 .theme-editor {
 	display: flex;
 	flex-direction: column;
-	height: 100%;
+	color: var(--s-text);
 }
 
 .theme-editor-header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	padding-bottom: 12px;
-	border-bottom: 1px solid var(--nt-border);
-	margin-bottom: 16px;
+	margin-bottom: 8px;
 }
 
 .theme-editor-title {
 	margin: 0;
 	font-size: 14px;
-	font-weight: 700;
-	color: var(--nt-fg);
-}
-
-.theme-editor-close {
-	background: transparent;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 14px;
-	cursor: pointer;
-	padding: 4px;
-	line-height: 1;
-	border-radius: 4px;
-}
-
-.theme-editor-close:hover {
-	color: var(--nt-fg);
-	background: var(--nt-hover);
+	font-weight: 600;
 }
 
 .theme-editor-body {
-	flex: 1;
-	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
 	padding-bottom: 16px;
-	scrollbar-width: thin;
-	scrollbar-color: var(--nt-scrollbar-thumb) var(--nt-scrollbar-track);
-}
-
-.theme-editor-body::-webkit-scrollbar {
-	width: 6px;
-}
-
-.theme-editor-body::-webkit-scrollbar-track {
-	background: var(--nt-scrollbar-track);
-}
-
-.theme-editor-body::-webkit-scrollbar-thumb {
-	background: var(--nt-scrollbar-thumb);
-	border-radius: 3px;
 }
 
 .theme-editor-field {
@@ -474,206 +429,77 @@ async function handleSave() {
 }
 
 .theme-editor-label {
-	font-size: 11px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	color: var(--nt-text-secondary);
-}
-
-.theme-editor-input {
-	padding: 6px 10px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-size: 13px;
-	font-family: inherit;
-	outline: none;
-	caret-color: var(--nt-accent);
-}
-
-.theme-editor-input:focus {
-	border-color: var(--nt-accent);
-}
-
-.theme-editor-input--error {
-	border-color: var(--nt-danger);
+	color: var(--s-soft);
+	font-size: 12px;
+	font-weight: 500;
 }
 
 .theme-editor-error {
-	font-size: 11px;
-	color: var(--nt-danger);
+	font-size: 12px;
 }
 
-.theme-editor-select {
-	padding: 6px 10px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-size: 13px;
-	font-family: inherit;
-	outline: none;
-	cursor: pointer;
-}
-
-.theme-editor-select:focus {
-	border-color: var(--nt-accent);
-}
-
+/* Two buttons, the pressed one lit. */
 .theme-editor-toggle {
 	display: flex;
-	gap: 0;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	overflow: hidden;
-	width: fit-content;
-}
-
-.theme-editor-toggle-btn {
-	padding: 5px 16px;
-	background: transparent;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 12px;
-	font-family: inherit;
-	cursor: pointer;
-}
-
-.theme-editor-toggle-btn--active {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
+	gap: 6px;
 }
 
 .theme-editor-section {
-	margin-top: 4px;
+	padding-top: 14px;
+	border-top: 1px solid var(--s-line);
 }
 
 .theme-editor-section-label {
-	margin: 0 0 10px 0;
-	font-size: 11px;
-	font-weight: 700;
-	text-transform: uppercase;
-	letter-spacing: 0.08em;
-	color: var(--nt-text-secondary);
+	margin: 0 0 10px;
+	font-size: 13px;
+	font-weight: 600;
 }
 
 .theme-editor-colors {
 	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 8px 16px;
+	grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+	gap: 8px 20px;
 }
 
 .theme-editor-color {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
 	gap: 8px;
 }
 
 .theme-editor-color-label {
+	flex: 1;
+	min-width: 0;
 	font-size: 12px;
-	color: var(--nt-fg);
-	white-space: nowrap;
-	flex-shrink: 0;
-	min-width: 80px;
+	line-height: 1.3;
+	overflow-wrap: break-word;
 }
 
 .theme-editor-color-controls {
 	display: flex;
+	flex-shrink: 0;
 	align-items: center;
 	gap: 4px;
 }
 
-.theme-editor-color-picker {
-	width: 24px;
-	height: 24px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	padding: 0;
-	cursor: pointer;
-	background: transparent;
-	flex-shrink: 0;
-}
-
-.theme-editor-color-picker::-webkit-color-swatch-wrapper {
-	padding: 2px;
-}
-
-.theme-editor-color-picker::-webkit-color-swatch {
-	border: none;
-	border-radius: 2px;
-}
-
 .theme-editor-color-hex {
-	width: 76px;
-	padding: 3px 6px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 3px;
-	color: var(--nt-fg);
-	font-size: 11px;
-	font-family: monospace;
-	outline: none;
-	text-transform: uppercase;
-}
-
-.theme-editor-color-hex:focus {
-	border-color: var(--nt-accent);
+	width: 88px;
+	font-family: ui-monospace, "SFMono-Regular", monospace;
 }
 
 .theme-editor-actions {
 	display: flex;
-	gap: 8px;
+	flex-wrap: wrap;
 	justify-content: flex-end;
-	padding-top: 12px;
-	border-top: 1px solid var(--nt-border);
-	flex-shrink: 0;
-}
-
-.theme-editor-btn {
-	padding: 6px 16px;
-	border-radius: 4px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	cursor: pointer;
-	border: 1px solid var(--nt-border);
-}
-
-.theme-editor-btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.theme-editor-btn--secondary {
-	background: transparent;
-	color: var(--nt-fg);
-}
-
-.theme-editor-btn--secondary:hover:not(:disabled) {
-	background: var(--nt-hover);
-}
-
-.theme-editor-btn--primary {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
-	border-color: var(--nt-accent);
-}
-
-.theme-editor-btn--primary:hover:not(:disabled) {
-	filter: brightness(1.1);
+	gap: 8px;
+	padding-top: 14px;
+	border-top: 1px solid var(--s-line);
 }
 
 .theme-editor-save-error {
 	margin-top: 8px;
-	padding: 6px 10px;
-	background: rgba(var(--nt-danger-rgb, 224, 108, 117), 0.08);
-	border: 1px solid var(--nt-danger);
-	border-radius: 4px;
-	color: var(--nt-danger);
 	font-size: 12px;
-	text-align: center;
+	text-align: right;
+	overflow-wrap: anywhere;
 }
 </style>

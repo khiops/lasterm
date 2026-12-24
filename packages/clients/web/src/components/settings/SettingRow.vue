@@ -1,26 +1,26 @@
 <template>
 	<div class="setting-row" :class="{ overridden: isNonGlobal && isOverridden, inherited: isNonGlobal && !isOverridden }">
-		<div v-if="isNonGlobal && isOverridden" class="override-bar" />
-		<div class="setting-main">
-			<div class="setting-info">
+		<div class="setting-info">
+			<div class="setting-name">
+				<span v-if="isNonGlobal && isOverridden" class="override-dot" aria-hidden="true" />
 				<label :id="labelId" class="setting-label">{{ label }}</label>
-				<p v-if="description" class="setting-description">{{ description }}</p>
-				<p v-if="isNonGlobal && !isOverridden && inheritedFrom" class="setting-inherited">
-					{{ inheritedText }}
-				</p>
+				<span v-if="isNonGlobal && isOverridden" :id="stateId" class="visually-hidden">
+					{{ message(language.locale, settingRowMessages.overridden) }}
+				</span>
 			</div>
-			<div class="setting-actions">
-				<slot />
-				<button
-					v-if="isNonGlobal && isOverridden"
-					class="reset-button"
-					type="button"
-					:title="resetLabel"
-					@click="emit('reset')"
-				>
-					{{ resetLabel }}
-				</button>
-			</div>
+			<p v-if="description" class="setting-description">{{ description }}</p>
+			<p v-if="isNonGlobal && !isOverridden && inheritedFrom" class="setting-inherited">
+				{{ inheritedText }}
+			</p>
+		</div>
+		<div class="setting-actions">
+			<slot />
+		</div>
+		<!-- After the control, which the keyboard comes to first. -->
+		<div v-if="isNonGlobal && isOverridden" class="setting-reset">
+			<AppButton kind="quiet" size="small" class="reset-button" @click="emit('reset')">
+				{{ resetLabel }}
+			</AppButton>
 		</div>
 	</div>
 </template>
@@ -31,7 +31,8 @@ import { formatCount, message } from "../../i18n/messages.js";
 import { settingRowMessages } from "../../i18n/shared-settings-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import type { Scope } from "../../stores/settings.js";
-import { SETTING_ROW_LABEL_ID } from "./settingRowLabel.js";
+import AppButton from "../AppButton.vue";
+import { SETTING_ROW_LABEL_ID, SETTING_ROW_STATE_ID } from "./settingRowLabel.js";
 
 const props = defineProps<{
 	label: string;
@@ -51,6 +52,13 @@ const labelId = `setting-label-${useId()}`;
 provide(SETTING_ROW_LABEL_ID, labelId);
 
 const isNonGlobal = computed(() => props.scope !== "global");
+
+/** And described by "Set here", when it is. */
+const stateId = `setting-state-${useId()}`;
+provide(
+	SETTING_ROW_STATE_ID,
+	computed(() => (isNonGlobal.value && props.isOverridden ? stateId : undefined)),
+);
 const language = useDisplayLanguageStore();
 
 const resetLabel = computed(() =>
@@ -83,79 +91,87 @@ const inheritedText = computed(() => {
 
 <style scoped>
 .setting-row {
-	position: relative;
-	padding: 8px 0;
-	border-bottom: 1px solid var(--nt-border);
-}
-
-.setting-row.inherited {
-	opacity: 0.6;
-}
-
-.override-bar {
-	position: absolute;
-	left: -12px;
-	top: 4px;
-	bottom: 4px;
-	width: 4px;
-	background: var(--nt-accent);
-	border-radius: 2px;
-}
-
-.setting-main {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 12px;
+	gap: 8px 20px;
+	min-height: 50px;
+	box-sizing: border-box;
+	padding: 10px 0;
 }
 
+.setting-row + .setting-row {
+	border-top: 1px solid var(--s-line);
+}
+
+/* The control goes under the name where the two do not fit. */
 .setting-info {
-	flex: 1;
+	flex: 1 1 160px;
 	min-width: 0;
 }
 
+.setting-name {
+	position: relative;
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.override-dot {
+	flex-shrink: 0;
+	align-self: center;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--s-mark);
+	/* Forced colours drop the fill, not this. */
+	outline: 1px solid transparent;
+	outline-offset: -1px;
+}
+
 .setting-label {
+	min-width: 0;
+	color: var(--s-text);
 	font-size: 13px;
 	font-weight: 500;
-	color: var(--nt-fg);
-	display: block;
+	overflow-wrap: anywhere;
 }
 
-.setting-description {
-	margin: 2px 0 0;
-	font-size: 11px;
-	color: var(--nt-text-secondary);
-}
-
+.setting-description,
 .setting-inherited {
+	max-width: 58ch;
 	margin: 2px 0 0;
-	font-size: 11px;
-	color: var(--nt-text-secondary);
-	font-style: italic;
+	color: var(--s-soft);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.setting-reset {
+	flex: 0 0 100%;
+	margin: -6px 0 -3px -8px;
+}
+
+.reset-button.app-button {
+	max-width: 100%;
+	height: auto;
+	min-height: 24px;
+	line-height: 1.3;
+	text-align: left;
+	white-space: normal;
 }
 
 .setting-actions {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	flex-shrink: 0;
+	max-width: 100%;
 }
 
-.reset-button {
-	padding: 2px 8px;
-	font-size: 11px;
-	color: var(--nt-accent);
-	background: transparent;
-	border: 1px solid var(--nt-accent);
-	border-radius: 3px;
-	cursor: pointer;
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
 	white-space: nowrap;
-	transition:
-		background 0.15s ease,
-		color 0.15s ease;
-}
-
-.reset-button:hover {
-	background: var(--nt-accent);
-	color: var(--nt-accent-fg);
 }
 </style>

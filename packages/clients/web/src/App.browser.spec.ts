@@ -63,6 +63,7 @@ import {
 	withoutTransitions,
 } from "./components/calm-look.fixture.js";
 import { useSessionStore } from "./stores/session.js";
+import { useSettingsStore } from "./stores/settings.js";
 import { useThemeStore } from "./stores/theme.js";
 import { useTransfersStore } from "./stores/transfers.js";
 import type { UploadView } from "./utils/transfers-view.js";
@@ -1609,6 +1610,47 @@ describe("the dialog of the pairing code", () => {
 		expect(holdsKeyboard()).toBe(true);
 	});
 });
+
+// Settings leave the window in view on the right, and a part of it in the centre: a theme is seen on
+// it before it is chosen (#1378).
+it.each(["right", "centre"] as const)(
+	"a theme card tries its theme on the window while the pointer or the keyboard is on it: %s",
+	async (settingsPlacement) => {
+		await oneTerminal({
+			answers: {
+				"GET /api/config/cascade": () =>
+					json({
+						appearance: { ...DEFAULT_APPEARANCE, theme: "nord", settingsPlacement },
+						terminal: { resolved: DEFAULT_PROFILE, host: null, channel: null },
+					}),
+			},
+		});
+		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
+		useSettingsStore().openAt({
+			hostId: null,
+			channelId: null,
+			category: "appearance",
+			scope: "global",
+		});
+		const card = (theme: string) =>
+			document.querySelector<HTMLElement>(`.theme-card[title="${theme}"]`);
+		await vi.waitFor(() => expect(card("dracula")).not.toBeNull());
+		expect(document.querySelector(".settings-overlay--centre") !== null).toBe(
+			settingsPlacement === "centre",
+		);
+
+		await userEvent.hover(card("dracula") as Element);
+		await vi.waitFor(() => expect(windowGround()).toBe(DRACULA));
+		await userEvent.hover(document.querySelector(".settings-title") as Element);
+		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
+
+		card("dracula")?.focus();
+		await vi.waitFor(() => expect(windowGround()).toBe(DRACULA));
+		document.querySelector<HTMLElement>(".settings-close")?.focus();
+		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
+		expect(useThemeStore().currentTheme?.name).toBe("nord");
+	},
+);
 
 it("a confirmation over the settings is on top, holds the keyboard and gives it back to them", async () => {
 	await oneTerminal();

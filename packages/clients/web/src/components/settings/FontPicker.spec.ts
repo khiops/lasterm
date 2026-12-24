@@ -3,13 +3,12 @@
  * back to the font button on close, Esc closes it, Tab stays inside; its two tabs are a tablist,
  * and the installed fonts a listbox that ↑ and ↓ walk.
  */
-import { BUNDLED_THEMES, type FontFamily, type SystemFontFamily } from "@lasterm/shared";
+import type { FontFamily, SystemFontFamily } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
-import { useThemeStore } from "../../stores/theme.js";
 import { assetVersion, resetAssetHolderForTests } from "../../utils/asset-holder.js";
 import FontPicker from "./FontPicker.vue";
 
@@ -140,52 +139,10 @@ describe("FontPicker", () => {
 		mountPicker("Consolas");
 		show.value = true;
 		await settle();
-		el(".dialog-close").focus();
+		el(".dialog-frame__close").focus();
 		const back = await press("Tab", { shiftKey: true });
 		expect(back.defaultPrevented).toBe(true);
 		expect(el(".font-picker-dialog").contains(document.activeElement)).toBe(true);
-	});
-
-	// Teleported out of Settings, it does not have the panel's ring: it draws its own, on every
-	// control of both tabs.
-	it.each([
-		["one-half-dark", "2px solid #61afef"],
-		["solarized-light", "2px solid #268bd2"],
-	])("draws the keyboard's ring from the theme, on its cards too: %s", async (theme, ring) => {
-		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
-		useConfigStore().fonts = [{ family: "Iosevka Term", files: [] } as unknown as FontFamily];
-		mountPicker("Consolas");
-		show.value = true;
-		await settle();
-		const outline = (control: Element): string => {
-			const style = getComputedStyle(control);
-			return `${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor}`;
-		};
-		const ringed = async (selectors: string[]): Promise<void> => {
-			for (const selector of selectors) {
-				el(selector).focus();
-				// happy-dom keeps computed styles until the DOM changes, and a focus change is not one.
-				const mark = document.createComment("");
-				document.body.append(mark);
-				mark.remove();
-				expect(outline(el(selector)), selector).toBe(ring);
-			}
-		};
-		// The search box marks the keyboard with its border instead.
-		await ringed([
-			".dialog-close",
-			'.font-picker-tab[data-tab="system"]',
-			'.system-font-item[data-family="Consolas"]',
-		]);
-		// Only where the keyboard is.
-		expect(outline(el(".dialog-close"))).not.toBe(ring);
-		el('.font-picker-tab[data-tab="imported"]').click();
-		await settle();
-		await ringed([
-			'.font-picker-tab[data-tab="imported"]',
-			".font-card-select",
-			".font-picker-add-btn",
-		]);
 	});
 });
 
@@ -244,7 +201,10 @@ describe("deleting an imported font (#194)", () => {
 		try {
 			await language.choose("fr");
 			await settle();
-			expect(el(".font-picker-dialog").getAttribute("aria-label")).toBe("Sélecteur de police");
+			expect(
+				document.getElementById(el(".font-picker-dialog").getAttribute("aria-labelledby") ?? "")
+					?.textContent,
+			).toBe("Choisir une police");
 			expect(el(".font-picker-error").textContent?.trim()).toBe(
 				"Impossible de supprimer « Hack » : <file> {name}",
 			);

@@ -175,6 +175,7 @@ function controlBindings(def: SettingDefinition): Record<string, unknown> {
 		...(def.min !== undefined && { min: def.min }),
 		...(def.max !== undefined && { max: def.max }),
 		...(def.step !== undefined && { step: def.step }),
+		...(def.commitOnChange && { commitOnChange: true }),
 		...(placeholder !== undefined && { placeholder }),
 	};
 }

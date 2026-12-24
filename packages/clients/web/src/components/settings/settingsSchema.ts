@@ -37,6 +37,8 @@ export interface SettingDefinition {
 	 * of one group follow each other, and the first carries the heading.
 	 */
 	group?: string;
+	/** Saved when the field is left or Enter is pressed: a number half typed would act. */
+	commitOnChange?: true;
 	/** What an empty text field means, shown in it. */
 	placeholder?: string;
 }
@@ -538,6 +540,20 @@ export const settingsSchema: SettingDefinition[] = [
 		section: "transfer",
 		scopes: ["global"],
 		group: "Panel",
+	},
+	{
+		// On the way to 30, a 3 would discard the downloads left four days ago.
+		commitOnChange: true,
+		key: "keepUnfinishedDownloadsDays",
+		label: "Keep unfinished downloads (days, 0 for no limit)",
+		type: "number",
+		category: "transfer",
+		section: "transfer",
+		scopes: ["global"],
+		group: "Panel",
+		min: 0,
+		max: 365,
+		step: 1,
 	},
 ];
 

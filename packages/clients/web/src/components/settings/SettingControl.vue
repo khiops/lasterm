@@ -21,7 +21,8 @@
 			:max="max"
 			:step="step"
 			:disabled="disabled"
-			@input="onInput"
+			@input="commitOnChange || onInput($event)"
+			@change="commitOnChange && onNumberCommitted($event)"
 		/>
 
 		<select
@@ -126,6 +127,8 @@ const props = defineProps<{
 	max?: number;
 	step?: number;
 	disabled?: boolean;
+	/** A number is given once the field is left or Enter pressed, never while it is typed. */
+	commitOnChange?: boolean;
 	placeholder?: string;
 	/** What names the control outside a setting row, and what describes a switch: ids. */
 	labelIds?: string;
@@ -152,6 +155,13 @@ function onInput(event: Event): void {
 	} else {
 		emit("update:modelValue", target.value);
 	}
+}
+
+/** What is not a whole number of the range changes nothing: the field shows the value kept. */
+function onNumberCommitted(event: Event): void {
+	const target = event.target as HTMLInputElement;
+	if (target.value === "" || !target.checkValidity()) target.value = String(props.modelValue ?? "");
+	else emit("update:modelValue", Number(target.value));
 }
 
 function onSelectChange(event: Event): void {

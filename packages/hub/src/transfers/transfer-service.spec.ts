@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import type { TransferStartItem } from "@lasterm/shared";
 import { describe, expect, it, vi } from "vitest";
 import { FileAccessError } from "../files/host-files.js";
@@ -12,6 +20,7 @@ import {
 } from "../files/upload-backends.fixture.js";
 import {
 	CHANNEL,
+	HOST,
 	itemOf,
 	itemsOf,
 	READER,
@@ -381,7 +390,7 @@ describe("retry and cancel", () => {
 			).rejects.toMatchObject({ code: "ITEM_NOT_SENDING" });
 		}));
 
-	it("retry sends again only what failed, was cancelled or interrupted: a placed file never twice", () =>
+	it("retry sends again only what failed, a cancelled file only by its own, a placed one never twice", () =>
 		on(kind, async (h, s) => {
 			let fail = true;
 			s.world.wrap = (backend) => ({
@@ -403,6 +412,7 @@ describe("retry and cancel", () => {
 				file("f/ok.txt", data),
 				file("f/flaky.txt", data),
 				file("other.txt", data),
+				file("f/stopped.txt", data),
 			]);
 			await sendFile(s, transferId, "f/ok.txt", data);
 			await waitState(s, transferId, "f/ok.txt", "placed");
@@ -414,23 +424,97 @@ describe("retry and cancel", () => {
 			await waitFor(() => expect(temporaries(h, h.at("f"))).toEqual([]));
 			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 3 });
 			await waitState(s, transferId, "other.txt", "cancelled");
+			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 4 });
+			await waitState(s, transferId, "f/stopped.txt", "cancelled");
+			const cancelled = () =>
+				itemsOf(s, transferId).flatMap((item) =>
+					item.state === "cancelled" ? [item.item_id] : [],
+				);
+
+			// The upload's retry: its failed file only.
+			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+			expect(cancelled()).toEqual([3, 4]);
+			await expect(sendFile(s, transferId, "f/flaky.txt", data)).rejects.toMatchObject({
+				code: "NO_SPACE",
+			});
+			await waitState(s, transferId, "f/flaky.txt", "failed");
 
 			fail = false;
 			const opensBefore = new Map(s.world.opened);
-			// The folder's retry: its failed file only, never its placed one.
+			// The folder's retry: its failed file only, neither its placed one nor its cancelled one.
 			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: 0 });
 			await sendFile(s, transferId, "f/flaky.txt", data);
 			await waitState(s, transferId, "f/flaky.txt", "placed");
-			expect(itemOf(s, transferId, "other.txt").state).toBe("cancelled");
-			// The upload's retry: the cancelled one.
-			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
-			await sendFile(s, transferId, "other.txt", data);
-			await waitState(s, transferId, "other.txt", "placed");
+			expect(cancelled()).toEqual([3, 4]);
+			// Each cancelled file's own retry, which leaves the other.
+			for (const [scope, path] of [
+				[3, "other.txt"],
+				[4, "f/stopped.txt"],
+			] as const) {
+				await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope });
+				expect(cancelled()).toEqual(scope === 3 ? [4] : []);
+				await sendFile(s, transferId, path, data);
+				await waitState(s, transferId, path, "placed");
+			}
 			const openedAgain = [...s.world.opened].filter(
 				([path, count]) => count > (opensBefore.get(path) ?? 0),
 			);
 			expect(openedAgain.some(([path]) => path.includes("ok.txt"))).toBe(false);
-			expect(itemsOf(s, transferId).every((item) => item.state === "placed")).toBe(true);
+			expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(Array(5).fill("placed"));
+		}));
+
+	it.each(["cancelled", "failed"] as const)(
+		"a file's own retry makes its %s folder again, and leaves the file beside it",
+		(was) =>
+			on(LOCAL_BACKEND, async (h, s) => {
+				let refuse = was === "failed";
+				s.world.wrap = (backend) => ({
+					mkdirs: async (paths) =>
+						refuse
+							? paths.map(() => ({
+									kind: "failed" as const,
+									error: new FileAccessError("PERMISSION_DENIED", "permission denied"),
+								}))
+							: backend.mkdirs(paths),
+				});
+				// A file has the folder's name: the folder waits for an answer.
+				if (was === "cancelled") writeFileSync(h.local(h.at("docs")), "a file");
+				const data = content("d");
+				const { transferId } = await startUpload(s, h.dir, [
+					dir("docs"),
+					file("docs/a.txt", data),
+					file("docs/b.txt", data),
+				]);
+				if (was === "cancelled") {
+					s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: "upload" });
+					rmSync(h.local(h.at("docs")));
+				}
+				const states = () => itemsOf(s, transferId).map((item) => item.state);
+				await waitFor(() => expect(states()).toEqual([was, was, was]));
+				refuse = false;
+				await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: 1 });
+				await sendFile(s, transferId, "docs/a.txt", data);
+				await waitState(s, transferId, "docs/a.txt", "placed");
+				expect(states()).toEqual(["placed", "placed", was]);
+			}),
+	);
+
+	it("a folder's retry stays in that folder, its host connected", () =>
+		on(LOCAL_BACKEND, async (h, s) => {
+			s.world.maxConcurrent = 0;
+			const data = content("d");
+			const { transferId } = await startUpload(s, h.dir, [
+				dir("in"),
+				file("in/a.txt", data),
+				file("in/b.txt", data),
+				file("out.txt", data),
+			]);
+			await waitState(s, transferId, "in", "placed");
+			s.service.interruptOn(HOST);
+			const states = () => itemsOf(s, transferId).map((item) => item.state);
+			expect(states()).toEqual(["placed", "interrupted", "interrupted", "interrupted"]);
+			await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: 0 });
+			expect(states()).toEqual(["placed", "queued", "queued", "interrupted"]);
 		}));
 
 	it("a window that leaves interrupts what it sends; the same drop again joins, skips what is placed and resumes", () =>

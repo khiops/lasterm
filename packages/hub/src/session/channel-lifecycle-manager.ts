@@ -1442,11 +1442,9 @@ export class ChannelLifecycleManager {
 	/**
 	 * What an ATTACH_OK may carry after its snapshot.
 	 *
-	 * The desktop transport caps one hub message at 512 KiB on purpose, so that
-	 * a webview which is slow to drain cannot be flooded. A tail built from the
-	 * spool ignored that: a channel with a long history produced a 6 MB message,
-	 * the socket refused it, and the whole connection went down — taking every
-	 * pane's attach with it, each stuck on "Connecting…" for ever.
+	 * Bounded so that a webview which is slow to drain is not flooded: without
+	 * it, a channel with a long history gives a message of several megabytes, at
+	 * every attach of its pane.
 	 *
 	 * Output that does not fit is not sent at all: a stream cut anywhere but a
 	 * boundary leaves the emulator in a state nobody chose. The snapshot goes
@@ -1457,11 +1455,10 @@ export class ChannelLifecycleManager {
 	/**
 	 * The largest stored snapshot an answer read from the spool carries, an
 	 * ended terminal's (#927) or a cached ATTACH_OK (#1004).
-	 * With the tail's 128 KiB, the answer stays under the 512 KiB the desktop
-	 * takes in one message; a snapshot stores more than MessagePack sends, since
-	 * JSON escapes every control byte. A dead terminal's snapshot never changes:
-	 * one too large would drop the desktop's connection at every attach of its
-	 * pane, again after every reconnect, for as long as the spool keeps it.
+	 * With the tail's 128 KiB, the answer stays under 512 KiB; a snapshot stores
+	 * more than MessagePack sends, since JSON escapes every control byte. A dead
+	 * terminal's snapshot never changes: a large one would be sent again at every
+	 * attach of its pane, for as long as the spool keeps it.
 	 */
 	private static readonly MAX_ENDED_SNAPSHOT_BYTES = 256 * 1024;
 

@@ -109,8 +109,7 @@ describe("ws-handler codec round-trips", () => {
 
 	// An ended terminal's refusal carries what it last printed (#927): nested
 	// keys go snake_case on the wire like every other, its output stays bytes,
-	// and the largest answer the hub builds still fits the 512 KiB the desktop
-	// takes in one message.
+	// and the largest answer the hub builds stays under 512 KiB.
 	it("ERROR CHANNEL_DEAD with its last output round-trips", () => {
 		const KIB = 1024;
 		// A snapshot stored at exactly the hub's 256 KiB bound: half escape-heavy,

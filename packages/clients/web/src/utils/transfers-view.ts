@@ -390,17 +390,18 @@ export function isFullyPlaced(counts: UploadCounts): boolean {
 		counts.files > 0 &&
 		count(counts.states, "placed") === counts.files &&
 		!needsAttention(counts) &&
+		count(counts.states, "cancelled") === 0 &&
 		retriable(counts) === 0
 	);
 }
 
-/** How many files under a node a Retry would send again. */
+/**
+ * How many of these the Retry of a folder, or of a whole upload, takes again: files, and in a
+ * download the folders that failed. What the person cancelled is left alone, and has a Retry of
+ * its own.
+ */
 export function retriable(counts: UploadCounts): number {
-	return (
-		count(counts.states, "failed") +
-		count(counts.states, "cancelled") +
-		count(counts.states, "interrupted")
-	);
+	return count(counts.states, "failed") + count(counts.states, "interrupted");
 }
 
 /** How many files under a node a Cancel would stop. */
@@ -964,33 +965,38 @@ export interface FolderConflict {
 	readonly waiting: readonly UploadItemView[];
 }
 
+/** The topmost of `folders` that holds the item at `relPath`, or null. */
+function topFolderOf(relPath: string, folders: { has(relPath: string): boolean }): string | null {
+	for (let end = relPath.indexOf("/"); end !== -1; end = relPath.indexOf("/", end + 1)) {
+		const folder = relPath.slice(0, end);
+		if (folders.has(folder)) return folder;
+	}
+	return null;
+}
+
 /**
  * The folders of an upload that exist where it goes, with files waiting under them: the top ones
- * only, each said once ("7 of 120").
+ * only, each said once ("7 of 120"). Read again at every progress of an upload of thousands of
+ * files, so each item is read once, whatever the number of folders (#1459).
  */
 export function folderConflicts(
 	upload: Pick<UploadView, "items" | "folderConflicts">,
 ): FolderConflict[] {
+	const files = upload.items.filter((item) => item.state === "conflict" && item.kind === "file");
+	if (files.length === 0) return [];
 	const byId = new Map(upload.items.map((item) => [item.itemId, item]));
-	const out: FolderConflict[] = [];
-	const shown: string[] = [];
-	const sorted = [...upload.folderConflicts]
-		.map((fc) => ({ fc, item: byId.get(fc.itemId) }))
-		.filter((x): x is { fc: TransferFolderConflicts; item: UploadItemView } => x.item !== undefined)
-		.sort((a, b) => a.item.relPath.split("/").length - b.item.relPath.split("/").length);
-	for (const { fc, item } of sorted) {
-		if (shown.some((top) => item.relPath.startsWith(`${top}/`))) continue;
-		const waiting = upload.items.filter(
-			(other) =>
-				other.kind === "file" &&
-				other.state === "conflict" &&
-				other.relPath.startsWith(`${item.relPath}/`),
-		);
-		if (waiting.length === 0) continue;
-		shown.push(item.relPath);
-		out.push({ item, conflicting: fc.conflicting, total: fc.total, waiting });
+	const existing = new Map<string, FolderConflict & { waiting: UploadItemView[] }>();
+	for (const { itemId, conflicting, total } of upload.folderConflicts) {
+		const item = byId.get(itemId);
+		if (item !== undefined) existing.set(item.relPath, { item, conflicting, total, waiting: [] });
 	}
-	return out;
+	for (const file of files) {
+		const folder = topFolderOf(file.relPath, existing);
+		if (folder !== null) existing.get(folder)?.waiting.push(file);
+	}
+	return [...existing.values()]
+		.filter((folder) => folder.waiting.length > 0)
+		.sort((a, b) => a.item.relPath.split("/").length - b.item.relPath.split("/").length);
 }
 
 /**
@@ -1024,10 +1030,9 @@ export function folderConflictText(
 export function fileConflicts(
 	upload: Pick<UploadView, "items" | "folderConflicts">,
 ): UploadItemView[] {
-	const folders = folderConflicts(upload).map((fc) => fc.item.relPath);
+	const folders = new Set(folderConflicts(upload).map((fc) => fc.item.relPath));
 	return upload.items.filter(
-		(item) =>
-			item.state === "conflict" && !folders.some((top) => item.relPath.startsWith(`${top}/`)),
+		(item) => item.state === "conflict" && topFolderOf(item.relPath, folders) === null,
 	);
 }
 

@@ -618,7 +618,15 @@ impl Download {
             }
             Change::Retried { items, at } => {
                 self.last = at;
+                // What was cancelled is left alone, unless it is named itself or a
+                // folder that what goes again is in.
+                let named: BTreeSet<u32> = items.iter().flatten().copied().collect();
                 let mut selected = self.selected(items.as_ref());
+                selected.retain(|index| match self.item(*index).state {
+                    State::Failed { .. } => true,
+                    State::Cancelled => named.contains(index),
+                    _ => false,
+                });
                 // What a folder holds needs that folder.
                 for index in selected.clone() {
                     let mut parent = self.item(index).plan.parent;

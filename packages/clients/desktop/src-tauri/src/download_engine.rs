@@ -2,9 +2,9 @@
 //! holds their state and records it; the page gives plans and orders, and shows
 //! the state it is given.
 //!
-//! Every order, and every step on the disk, is recorded before it is done
-//! ([`crate::download_record`]), so that the next start knows of every partial
-//! and of every file that took its name. One file at a time takes its name, over
+//! Every order, and every step on the disk, is recorded before it is done, and
+//! what the step came to after it ([`crate::download_record`]), so that the next
+//! start knows of every partial and of every file that took its name. One file at a time takes its name, over
 //! all the downloads: two of them can then never act on one name together,
 //! however it is spelled.
 //!
@@ -412,7 +412,7 @@ impl Live {
         // While the host is out of reach, one file at a time finds out.
         let fetches = match self.waits {
             None => true,
-            Some((_, until)) => until <= now && self.runs.is_empty(),
+            Some((_, until)) => until <= now,
         };
         self.download.ready.iter().copied().find(|index| {
             let item = self.download.item(*index);
@@ -430,9 +430,22 @@ impl Live {
         self.runs.is_empty() && self.download.ready.is_empty() && self.download.counts.asking > 0
     }
 
+    /// What it waits for by itself. After an answer that ended early, the next
+    /// try tells whether its host is still there.
+    fn waits_for(&self) -> Option<WaitsFor> {
+        let ready = &self.download.ready;
+        let rests = self.download.mode == Mode::Running
+            && self.runs.is_empty()
+            && !ready.is_empty()
+            && ready.iter().all(|item| self.tries.contains_key(item));
+        self.waits
+            .map(|(why, _)| why)
+            .or_else(|| rests.then_some(WaitsFor::Host))
+    }
+
     fn status(&self) -> Status {
         match self.download.mode {
-            Mode::Running if self.waits.is_some() => Status::Waiting,
+            Mode::Running if self.waits_for().is_some() => Status::Waiting,
             Mode::Running if self.only_asks() => Status::Asking,
             Mode::Running => Status::Running,
             Mode::Pausing => Status::Pausing,
@@ -477,7 +490,7 @@ impl Live {
             started: download.head.started,
             last: download.last,
             status: self.status(),
-            waits_for: self.waits.map(|(why, _)| why),
+            waits_for: self.waits_for(),
             interruption: match download.mode {
                 Mode::Interrupted(why) => Some(why),
                 _ => None,
@@ -557,6 +570,9 @@ struct Inner {
     removed: Vec<String>,
     notices: bool,
     reported: Report,
+    /// Of the bytes of the downloads in progress, as of the last tick: counting
+    /// them reads every item.
+    percent: Option<u8>,
     destinations: HashMap<String, Destination>,
     counts: VecDeque<Counting>,
     /// Save dialogs on screen, and the files saved while one was.
@@ -751,6 +767,12 @@ impl Engine {
                 stop: run.stop.clone(),
                 written: run.written.clone(),
             };
+            if let Some((_, until)) = &mut live.waits {
+                if !work.item.is_folder() && !work.item.is_whole() {
+                    // The others wait for what this one finds.
+                    *until = Duration::MAX;
+                }
+            }
             live.runs.insert(index, run);
             live.changed.download = true;
             live.changed.items.insert(index);
@@ -1136,6 +1158,7 @@ impl Engine {
                 .err()
                 .unwrap_or(End::Again)
         };
+        self.refuse_links(work).map_or(Ok(()), Err)?;
         let Some(partial) = &item.partial else {
             return Err(again());
         };
@@ -1174,6 +1197,7 @@ impl Engine {
         let name = downloads::partial_name(&item.plan.name, &downloads::random_hex());
         let path = long_path(&work.dir().join(&name));
         self.note(work, vec![Change::Partial { item: index, name }])?;
+        self.refuse_links(work).map_or(Ok(()), Err)?;
         let created = self
             .disk()
             .create_partial(&path)
@@ -1257,24 +1281,25 @@ impl Engine {
         let mut inner = self.lock();
         let live = inner.find(&work.id)?;
         let item = live.download.item(work.index).clone();
+        let interrupted = matches!(live.download.mode, Mode::Interrupted(_));
         drop(inner);
-        // An order came first.
-        if item.state != State::Waiting {
+        // An order came first, or nothing moves before Resume.
+        if item.state != State::Waiting || interrupted {
             return None;
         }
         let partial = item.partial.as_ref()?;
         let path = partial_path(&work.dir(), &partial.name)?;
         // A link given its name, whose partial was still to remove.
         if let Some(name) = self.taken_before(work, &item) {
-            let left = self.disk().remove(&path).is_err();
-            return Some(self.record_saved(work, name, left));
+            return Some(self.record_saved(work, name, true));
         }
         if let Some(end) = self.refuse_links(work) {
             return Some(end);
         }
         // What a kill left past the last byte recorded is no part of the file.
-        if !matches!(self.disk().look(&path), Ok(Seen::File(Some(seen))) if seen.size == item.kept)
-        {
+        let whole = matches!(self.disk().look(&path), Ok(Seen::File(Some(seen)))
+            if partial.id == Some(seen.id) && seen.size == item.kept);
+        if !whole {
             if let Err(end) = self.go_on(work, &item, item.kept) {
                 return Some(end);
             }
@@ -1304,6 +1329,9 @@ impl Engine {
             return self.leave(inner);
         };
         live.runs.remove(&index);
+        if let Some((_, until)) = &mut live.waits {
+            *until = now.min(*until);
+        }
         live.changed.download = true;
         live.changed.items.insert(index);
         let failed = |reason, code| Change::Failed {
@@ -1601,6 +1629,16 @@ impl Engine {
     // ── Orders ──────────────────────────────────────────────────────────────
 
     pub fn order(self: &Arc<Self>, id: &str, order: Order) -> Result<(), String> {
+        self.order_while(id, order, |_| true)
+    }
+
+    /// `order`, unless `holds` is no longer true of the download when it is taken.
+    fn order_while(
+        self: &Arc<Self>,
+        id: &str,
+        order: Order,
+        holds: impl Fn(&Live) -> bool,
+    ) -> Result<(), String> {
         let at = self.world.wall();
         let resumes = matches!(order, Order::Resume | Order::Retry { .. });
         let folder_there = {
@@ -1614,6 +1652,7 @@ impl Engine {
         let mut inner = self.lock();
         let live = inner
             .find(id)
+            .filter(|live| holds(live))
             .ok_or("UNKNOWN_DOWNLOAD: it is no longer there")?;
         let known = |items: &Option<Vec<u32>>, live: &Live| {
             let count = live.download.items.len();
@@ -1665,10 +1704,13 @@ impl Engine {
             Order::Retry { items } => {
                 known(&items, live)?;
                 let before = failed_items(&live.download);
-                let mut changes = vec![Change::Retried { items, at }];
+                let mut changes = Vec::new();
                 if mode == Mode::Ended {
+                    // First: cut short after it, the record still says that
+                    // files are left to place.
                     changes.push(to(Mode::Running));
                 }
+                changes.push(Change::Retried { items, at });
                 self.ordered(live, changes)?;
                 for item in before {
                     if live.download.item(item).state == State::Waiting {
@@ -2007,6 +2049,7 @@ impl Engine {
         self.discard_expired();
         let mut inner = self.lock();
         let update = self.update(&mut inner);
+        inner.percent = percent_of(&inner);
         self.leave(inner);
         if let Some(update) = update {
             self.world.changed(&update);
@@ -2056,11 +2099,16 @@ impl Engine {
     fn discard_expired(self: &Arc<Self>) {
         let now = self.world.now();
         let wall = self.world.wall();
+        let days = self.lock().keep_days.filter(|days| *days > 0);
+        let Some(days) = days else {
+            return;
+        };
+        let is_expired = |live: &Live| {
+            matches!(live.download.mode, Mode::Paused | Mode::Interrupted(_))
+                && wall.saturating_sub(live.download.last) > u64::from(days) * DAY_MS
+        };
         let expired: Vec<(String, PathBuf)> = {
             let mut inner = self.lock();
-            let Some(days) = inner.keep_days.filter(|days| *days > 0) else {
-                return;
-            };
             if inner
                 .expiry_seen
                 .is_some_and(|seen| now.saturating_sub(seen) < IDLE_TICK)
@@ -2071,10 +2119,7 @@ impl Engine {
             inner
                 .live
                 .iter()
-                .filter(|live| {
-                    matches!(live.download.mode, Mode::Paused | Mode::Interrupted(_))
-                        && wall.saturating_sub(live.download.last) > u64::from(days) * DAY_MS
-                })
+                .filter(|live| is_expired(live))
                 .map(|live| {
                     let head = &live.download.head;
                     (head.id.clone(), head.root.clone())
@@ -2083,8 +2128,9 @@ impl Engine {
         };
         for (id, root) in expired {
             if self.disk().is_folder(&long_path(&root)) {
-                // Not recorded, it is tried again at the next look.
-                let _ = self.order(&id, Order::Discard);
+                // Not recorded, it is tried again at the next look; resumed
+                // meanwhile, it stays.
+                let _ = self.order_while(&id, Order::Discard, is_expired);
             }
         }
     }
@@ -2133,7 +2179,6 @@ fn time_unit(etag: &str) -> Option<&str> {
 
 fn report_of(inner: &Inner) -> Report {
     let mut report = Report::default();
-    let mut bytes = (0, 0);
     for live in &inner.live {
         if !live.download.mode.in_progress() {
             continue;
@@ -2142,11 +2187,20 @@ fn report_of(inner: &Inner) -> Report {
         if matches!(live.status(), Status::Waiting | Status::Asking) {
             report.waiting += 1;
         }
-        let (written, total) = live.bytes();
-        bytes = (bytes.0 + written, bytes.1 + total);
     }
-    report.percent = (bytes.1 > 0).then(|| (bytes.0 * 100 / bytes.1).min(100) as u8);
+    report.percent = inner.percent.filter(|_| report.in_progress > 0);
     report
+}
+
+fn percent_of(inner: &Inner) -> Option<u8> {
+    let mut bytes = (0, 0);
+    for live in &inner.live {
+        if live.download.mode.in_progress() {
+            let (written, total) = live.bytes();
+            bytes = (bytes.0 + written, bytes.1 + total);
+        }
+    }
+    (bytes.1 > 0).then(|| (bytes.0 * 100 / bytes.1).min(100) as u8)
 }
 
 #[cfg(test)]

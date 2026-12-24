@@ -380,10 +380,12 @@ the interface starts one yet. The page gives the plan and orders, and shows what
   name, or a hard link where the file system has no such step. Replace covers only the very file that
   was counted or shown, by its id, size and time; any other one is asked about. Nothing is written
   through a link below the destination.
-- **The record.** Each download has a file in the desktop's data folder: its plan, then a line per
-  change, written before the change is made. After a crash or a quit the download comes back
+- **The record.** Each download has a file in the desktop's data folder: its plan, then a line for
+  each order and each step on the disk, written before it is done, and one for what a step came to.
+  After a crash or a quit the download comes back
   interrupted, and goes on at Resume. A paused or interrupted one is discarded, with its partials,
-  `keep_unfinished_downloads_days` after its last byte or order, once the page gave that setting.
+  `keep_unfinished_downloads_days` after its last byte or order, once the page gave that setting;
+  not while its folder is out of reach.
 
 **Quitting the desktop while uploads run (#837, decisions.md UPLOADS-DESKTOP).** The page tells the
 shell, on every change, the uploads this window sends: `set_uploads_in_progress({ seq, inProgress,

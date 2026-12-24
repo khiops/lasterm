@@ -618,7 +618,6 @@ pub(crate) fn settle_file(
 ) -> Settled {
     let mut number = 1;
     let mut attempt = 1;
-    let mut told: Option<String> = None;
     loop {
         let name = match free_name(to_place, &mut number, false) {
             Some(name) => name,
@@ -642,11 +641,9 @@ pub(crate) fn settle_file(
             (Seen::File(known), _) => return Settled::Asks(known),
             (Seen::Folder | Seen::Other, _) => return Settled::Asks(None),
         };
-        if told.as_ref() != Some(&name) {
-            if let Err(error) = placing(&name) {
-                return Settled::Refused(error);
-            }
-            told = Some(name.clone());
+        // At each try: a cancel may have come during the pause.
+        if let Err(error) = placing(&name) {
+            return Settled::Refused(error);
         }
         let taken = if replaces {
             disk.replace(partial, &target).map(|()| false)
@@ -1611,7 +1608,8 @@ Connection: close
         bench.until_status(id, Status::Asking);
         assert_eq!(bench.items(id), ["asking"]);
         assert_eq!(bench.read("a").unwrap(), there);
-        assert_eq!(bench.partials().len(), 1);
+        // One the app left when it was killed goes once this one is settled.
+        bench.until("one partial", |bench| bench.partials().len() == 1);
         assert_eq!(bench.read(&bench.partials()[0]).unwrap(), theirs);
         bench.hub.forget();
         bench.answer(id, &[0], Answer::KeepBoth);
@@ -1838,6 +1836,38 @@ Connection: close
             stopped.arrived();
             bench.cancel(&id);
             stopped.go();
+            bench.until_status(&id, Status::Ended);
+            assert_eq!(bench.items(&id), ["cancelled"]);
+            assert_eq!(bench.read("a"), existing.then(|| b"mine".to_vec()));
+            assert_eq!(bench.partials(), [""; 0]);
+
+            // While it waits for a file another program holds.
+            let bench = Bench::new();
+            bench.host_file("a", b"theirs", "ms1");
+            if existing {
+                bench.write("a", b"mine");
+            }
+            let (go, waits) = (
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let (held, arrived) = (go.clone(), waits.clone());
+            bench.disk.hook(move |op, when| match op {
+                Op::TakeName(_) | Op::Replace(_)
+                    if when == When::Before && !arrived.load(Ordering::SeqCst) =>
+                {
+                    Act::Fail(denied())
+                }
+                Op::Pause if when == When::Before => {
+                    arrived.store(true, Ordering::SeqCst);
+                    Act::Wait(held.clone())
+                }
+                _ => Act::Go,
+            });
+            let id = bench.start_counted(&["a"], Some(Answer::Replace));
+            bench.until("the pause", |_| waits.load(Ordering::SeqCst));
+            bench.cancel(&id);
+            go.store(true, Ordering::SeqCst);
             bench.until_status(&id, Status::Ended);
             assert_eq!(bench.items(&id), ["cancelled"]);
             assert_eq!(bench.read("a"), existing.then(|| b"mine".to_vec()));

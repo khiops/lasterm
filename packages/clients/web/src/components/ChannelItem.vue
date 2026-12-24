@@ -38,68 +38,64 @@
 	</div>
 
 	<!-- Context menu -->
-	<Teleport to="body">
-		<div
-			v-if="contextMenuVisible"
-			ref="menuEl"
-			class="channel-context-menu"
-			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
-			@click.stop
+	<AppMenu
+		class="channel-context-menu"
+		:open="menuAt !== null"
+		:x="menuAt?.x ?? 0"
+		:y="menuAt?.y ?? 0"
+		:label="displayLabel"
+		@close="menuAt = null"
+	>
+		<AppMenuItem @choose="emit('openNewTab', channel.id)">{{ t('openNewTab') }}</AppMenuItem>
+		<AppMenuItem @choose="emit('openCurrentTab', channel.id)">{{ t('openCurrentTab') }}</AppMenuItem>
+
+		<hr />
+
+		<AppMenuItem @choose="onRename">{{ t('rename') }}</AppMenuItem>
+		<AppMenuItem v-if="!isSavedOutput" @choose="emit('configureCommand', channel.id)">
+			{{ t('configureCommand') }}
+		</AppMenuItem>
+		<AppMenuItem @choose="emit('setWelcome', channel.id)">
+			{{ t(channel.isWelcome ? 'unsetWelcome' : 'setWelcome') }}
+		</AppMenuItem>
+
+		<template v-if="channel.status === 'dead' && !isSavedOutput">
+			<hr />
+			<AppMenuItem @choose="emit('restart', channel.id)">{{ t('restart') }}</AppMenuItem>
+		</template>
+
+		<hr v-if="availableGroups.length > 0 || channel.groupId != null" />
+		<AppMenuItem v-if="channel.groupId != null" @choose="emit('moveToGroup', channel.id, null)">
+			{{ t('removeFromGroup') }}
+		</AppMenuItem>
+		<AppMenuItem
+			v-for="group in availableGroups"
+			:key="group.id"
+			@choose="emit('moveToGroup', channel.id, group.id)"
 		>
-			<button class="channel-context-menu__item" @click="onAction('openNewTab')">{{ t('openNewTab') }}</button>
-			<button class="channel-context-menu__item" @click="onAction('openCurrentTab')">{{ t('openCurrentTab') }}</button>
+			{{ t('moveToGroup', { name: group.name }) }}
+		</AppMenuItem>
 
-			<div class="channel-context-menu__sep"></div>
-
-			<button class="channel-context-menu__item" @click="onAction('rename')">{{ t('rename') }}</button>
-			<button v-if="!isSavedOutput" class="channel-context-menu__item" @click="onAction('configureCommand')">{{ t('configureCommand') }}</button>
-			<button class="channel-context-menu__item" @click="onAction('setWelcome')">
-				{{ t(channel.isWelcome ? 'unsetWelcome' : 'setWelcome') }}
-			</button>
-
-			<div v-if="channel.status === 'dead' && !isSavedOutput" class="channel-context-menu__sep"></div>
-			<button
-				v-if="channel.status === 'dead' && !isSavedOutput"
-				class="channel-context-menu__item"
-				@click="onAction('restart')"
-			>{{ t('restart') }}</button>
-
-			<div v-if="availableGroups.length > 0 || channel.groupId != null" class="channel-context-menu__sep"></div>
-			<button v-if="channel.groupId != null" class="channel-context-menu__item" @click="onMoveToGroup(null)">
-				{{ t('removeFromGroup') }}
-			</button>
-			<button
-				v-for="group in availableGroups"
-				:key="group.id"
-				class="channel-context-menu__item"
-				@click="onMoveToGroup(group.id)"
-			>
-				{{ t('moveToGroup', { name: group.name }) }}
-			</button>
-
-			<div class="channel-context-menu__sep"></div>
-			<button
-				v-if="channel.status !== 'dead'"
-				class="channel-context-menu__item channel-context-menu__item--danger"
-				@click="onAction('destroy')"
-			>{{ t('killTerminal') }}</button>
-			<button
-				v-if="channel.status === 'dead'"
-				class="channel-context-menu__item channel-context-menu__item--danger"
-				@click="onAction('delete')"
-			>{{ t('deleteTerminal') }}</button>
-		</div>
-	</Teleport>
+		<hr />
+		<AppMenuItem v-if="channel.status !== 'dead'" danger @choose="emit('destroy', channel.id)">
+			{{ t('killTerminal') }}
+		</AppMenuItem>
+		<AppMenuItem v-else danger @choose="emit('delete', channel.id)">
+			{{ t('deleteTerminal') }}
+		</AppMenuItem>
+	</AppMenu>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, ref } from "vue";
 import type { Channel, ChannelGroup } from "@lasterm/shared";
 import { useRename } from "../composables/useRename.js";
 import { formatCount, message } from "../i18n/messages.js";
 import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useNotificationStore } from "../stores/notifications.js";
+import AppMenu from "./AppMenu.vue";
+import AppMenuItem from "./AppMenuItem.vue";
 
 const props = defineProps<{
 	channel: Channel;
@@ -157,63 +153,16 @@ function startRename(): void {
 // Context menu
 // -------------------------------------------------------------------------
 
-const contextMenuVisible = ref(false);
-const contextMenuX = ref(0);
-const contextMenuY = ref(0);
-const menuEl = ref<HTMLElement | null>(null);
+const menuAt = ref<{ x: number; y: number } | null>(null);
 
 function onContextMenu(event: MouseEvent): void {
-	contextMenuX.value = event.clientX;
-	contextMenuY.value = event.clientY;
-	contextMenuVisible.value = true;
+	menuAt.value = { x: event.clientX, y: event.clientY };
 }
 
-type ContextAction =
-	| "openNewTab"
-	| "openCurrentTab"
-	| "rename"
-	| "configureCommand"
-	| "setWelcome"
-	| "restart"
-	| "destroy"
-	| "delete";
-
-function onAction(action: ContextAction): void {
-	contextMenuVisible.value = false;
-	if (action === "rename") {
-		startRename();
-		emit("triggerRename", props.channel.id);
-		return;
-	}
-	(emit as (event: string, ...args: unknown[]) => void)(action, props.channel.id);
+function onRename(): void {
+	startRename();
+	emit("triggerRename", props.channel.id);
 }
-
-function onMoveToGroup(groupId: string | null): void {
-	contextMenuVisible.value = false;
-	emit("moveToGroup", props.channel.id, groupId);
-}
-
-// Close on click-outside (same pattern as TabContextMenu)
-function onClickOutside(event: MouseEvent): void {
-	if (menuEl.value && !menuEl.value.contains(event.target as Node)) {
-		contextMenuVisible.value = false;
-	}
-}
-
-// Close on Escape
-function onKeydown(e: KeyboardEvent): void {
-	if (e.key === "Escape") contextMenuVisible.value = false;
-}
-
-onMounted(() => {
-	document.addEventListener("mousedown", onClickOutside, true);
-	window.addEventListener("keydown", onKeydown);
-});
-
-onUnmounted(() => {
-	document.removeEventListener("mousedown", onClickOutside, true);
-	window.removeEventListener("keydown", onKeydown);
-});
 </script>
 
 <style scoped>
@@ -340,50 +289,5 @@ onUnmounted(() => {
 	height: 8px;
 	border-radius: 50%;
 	background: var(--s-mark);
-}
-
-/* Context menu */
-.channel-context-menu {
-	position: fixed;
-	z-index: 1000;
-	background: var(--nt-border);
-	border: 1px solid var(--nt-tab-hover);
-	border-radius: 6px;
-	padding: 4px;
-	min-width: 160px;
-	box-shadow: var(--nt-shadow);
-}
-
-.channel-context-menu__item {
-	display: block;
-	width: 100%;
-	padding: 6px 10px;
-	text-align: left;
-	background: none;
-	border: none;
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-size: 13px;
-	cursor: pointer;
-	transition: background 0.1s;
-}
-
-.channel-context-menu__item:hover {
-	background: var(--nt-tab-hover);
-}
-
-.channel-context-menu__sep {
-	height: 1px;
-	background: var(--nt-tab-hover);
-	margin: 4px 0;
-}
-
-.channel-context-menu__item--danger {
-	color: var(--nt-badge);
-}
-
-.channel-context-menu__item--danger:hover {
-	background: var(--nt-badge);
-	color: var(--nt-fg);
 }
 </style>

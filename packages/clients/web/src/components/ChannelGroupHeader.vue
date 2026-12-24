@@ -31,37 +31,35 @@
 	</div>
 
 	<!-- Context menu -->
-	<Teleport to="body">
-		<div
-			v-if="contextMenuVisible"
-			class="group-context-menu"
-			:style="{ top: `${contextMenuY}px`, left: `${contextMenuX}px` }"
-			@click.stop
-		>
-			<button class="group-context-menu__item" @click="onRename">{{ message(language.locale, terminalNavigationMessages.rename) }}</button>
-			<button v-if="hasDeadChannels" class="group-context-menu__item" @click="onPurgeDead">
-				{{ message(language.locale, terminalNavigationMessages.purgeGroup) }}
-			</button>
-			<div class="group-context-menu__sep"></div>
-			<button class="group-context-menu__item group-context-menu__item--danger" @click="onDelete">
-				{{ message(language.locale, terminalNavigationMessages.deleteGroup) }}
-			</button>
-		</div>
-		<div
-			v-if="contextMenuVisible"
-			class="group-context-menu__backdrop"
-			@click="contextMenuVisible = false"
-			@contextmenu.prevent="contextMenuVisible = false"
-		></div>
-	</Teleport>
+	<AppMenu
+		class="group-context-menu"
+		:open="menuAt !== null"
+		:x="menuAt?.x ?? 0"
+		:y="menuAt?.y ?? 0"
+		:label="group.name"
+		@close="menuAt = null"
+	>
+		<AppMenuItem @choose="startEdit">
+			{{ message(language.locale, terminalNavigationMessages.rename) }}
+		</AppMenuItem>
+		<AppMenuItem v-if="hasDeadChannels" @choose="emit('purgeDead', group.id)">
+			{{ message(language.locale, terminalNavigationMessages.purgeGroup) }}
+		</AppMenuItem>
+		<hr />
+		<AppMenuItem danger @choose="emit('delete', group.id)">
+			{{ message(language.locale, terminalNavigationMessages.deleteGroup) }}
+		</AppMenuItem>
+	</AppMenu>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onUnmounted } from "vue";
+import { ref, nextTick } from "vue";
 import type { ChannelGroup } from "@lasterm/shared";
 import { formatCount, message } from "../i18n/messages.js";
 import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppMenu from "./AppMenu.vue";
+import AppMenuItem from "./AppMenuItem.vue";
 
 const props = defineProps<{
 	group: ChannelGroup;
@@ -108,37 +106,11 @@ function cancelEdit(): void {
 // Context menu
 // -------------------------------------------------------------------------
 
-const contextMenuVisible = ref(false);
-const contextMenuX = ref(0);
-const contextMenuY = ref(0);
+const menuAt = ref<{ x: number; y: number } | null>(null);
 
 function onContextMenu(event: MouseEvent): void {
-	contextMenuX.value = event.clientX;
-	contextMenuY.value = event.clientY;
-	contextMenuVisible.value = true;
+	menuAt.value = { x: event.clientX, y: event.clientY };
 }
-
-function onRename(): void {
-	contextMenuVisible.value = false;
-	startEdit();
-}
-
-function onDelete(): void {
-	contextMenuVisible.value = false;
-	emit("delete", props.group.id);
-}
-
-function onPurgeDead(): void {
-	contextMenuVisible.value = false;
-	emit("purgeDead", props.group.id);
-}
-
-function onKeydown(e: KeyboardEvent): void {
-	if (e.key === "Escape") contextMenuVisible.value = false;
-}
-
-window.addEventListener("keydown", onKeydown);
-onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <style scoped>
@@ -193,58 +165,5 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 	font-weight: 400;
 	min-width: 12px;
 	text-align: right;
-}
-
-/* Context menu */
-.group-context-menu__backdrop {
-	position: fixed;
-	inset: 0;
-	z-index: 999;
-}
-
-.group-context-menu {
-	position: fixed;
-	z-index: 1000;
-	background: var(--nt-border);
-	border: 1px solid var(--nt-tab-hover);
-	border-radius: 6px;
-	padding: 4px;
-	min-width: 140px;
-	box-shadow: var(--nt-shadow);
-}
-
-.group-context-menu__item {
-	display: block;
-	width: 100%;
-	padding: 6px 10px;
-	text-align: left;
-	background: none;
-	border: none;
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-size: 13px;
-	cursor: pointer;
-	transition: background 0.1s;
-	text-transform: none;
-	letter-spacing: normal;
-	font-weight: normal;
-}
-
-.group-context-menu__item:hover {
-	background: var(--nt-tab-hover);
-}
-
-.group-context-menu__item--danger {
-	color: var(--nt-badge);
-}
-
-.group-context-menu__item--danger:hover {
-	background: rgba(var(--nt-badge-rgb), 0.15);
-}
-
-.group-context-menu__sep {
-	height: 1px;
-	background: var(--nt-tab-hover);
-	margin: 4px 0;
 }
 </style>

@@ -2108,10 +2108,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const profileChord = profile >= 1 && profile <= 9;
 
 	if (modalActionKey) {
-		// A held key can outlive the dialog or menu that accepted it.
-		const terminalMenu = event.target instanceof Element &&
-			event.target.closest('[data-terminal-context-menu]') !== null;
-		const ownsActionKey = dialog !== null || terminalMenu;
+		// A held key can outlive the dialog that accepted it.
+		const ownsActionKey = dialog !== null;
 		if (!event.repeat) {
 			if (ownsActionKey) heldActionKeys.add(event.key);
 			else heldActionKeys.delete(event.key);

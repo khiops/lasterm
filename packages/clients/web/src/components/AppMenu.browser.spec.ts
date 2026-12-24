@@ -243,6 +243,51 @@ describe("the keyboard in a menu", () => {
 		},
 	);
 
+	it("goes round the entries of a menu inside it when it is itself a group", async () => {
+		const was = before();
+		const state = reactive({ open: true });
+		mount(() =>
+			h(
+				AppMenu,
+				{
+					role: "group",
+					open: state.open,
+					x: 20,
+					y: 20,
+					label: "Things",
+					onClose: () => {
+						state.open = false;
+					},
+				},
+				() =>
+					h("div", { role: "menu", "aria-label": "Letters" }, [
+						...["A", "B", "C"].map((text) => h(AppMenuItem, { key: text }, () => text)),
+					]),
+			),
+		);
+		await drawn();
+		expect(focused()).toBe("A");
+		for (const [key, at] of [
+			["ArrowDown", "B"],
+			["End", "C"],
+			["ArrowDown", "A"],
+			["ArrowUp", "C"],
+			["Home", "A"],
+		]) {
+			await userEvent.keyboard(`{${key}}`);
+			expect(focused(), key).toBe(at);
+		}
+		const box = document.querySelector<HTMLElement>("[data-app-menu]") as HTMLElement;
+		expect(box.getAttribute("role")).toBe("group");
+		box.focus();
+		await userEvent.keyboard("{End}");
+		expect(focused()).toBe("C");
+		await userEvent.keyboard("{Escape}");
+		await drawn();
+		expect(menus()).toBe(0);
+		expect(document.activeElement).toBe(was);
+	});
+
 	it("goes to the first entry when the one it was on goes, or to the menu", async () => {
 		const { state, told } = open(LETTERS);
 		await drawn();

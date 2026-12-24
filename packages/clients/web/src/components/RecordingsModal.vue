@@ -62,7 +62,7 @@ import { formatCount, message, type LocalizedMessage } from "../i18n/messages.js
 import { recordingsMessages } from "../i18n/recordings-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { CAST_FILE_MAX_BYTES } from "@lasterm/shared";
-import { computed, nextTick, onMounted, onUnmounted, ref, type VNode } from "vue";
+import { computed, nextTick, onMounted, ref, type VNode } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { type RecordingRow, useRecordingsStore } from "../stores/recordings.js";
 import { useToastStore } from "../stores/toast.js";
@@ -96,7 +96,6 @@ const fileError = ref<string | null>(null);
 const discarding = ref<string | null>(null);
 const playing = ref<{ chunks: () => AsyncIterable<string>; title: string } | null>(null);
 const opened = ref(false);
-let returnTo: Element | null = null;
 
 const full = computed(() => recordings.capBytes > 0 && recordings.usedBytes >= recordings.capBytes);
 
@@ -112,13 +111,8 @@ const { onKeydown } = useModalFocus({
 });
 
 onMounted(() => {
-	returnTo = document.activeElement;
 	opened.value = true;
 	void recordings.refresh();
-});
-
-onUnmounted(() => {
-	if (returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus();
 });
 
 function size(bytes: number): string {

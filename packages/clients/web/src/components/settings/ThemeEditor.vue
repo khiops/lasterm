@@ -180,7 +180,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onUnmounted } from "vue";
+import { ref, reactive, computed, nextTick, watch, onUnmounted } from "vue";
+import { giveLostKeyboardBack } from "../../composables/useModalFocus.js";
 import type { LastermTheme, LastermThemeColors, LastermThemeUi } from "@lasterm/shared";
 import { THEME_NAME_REGEX } from "@lasterm/shared";
 import { dialogActions } from "../../i18n/dialog-messages.js";
@@ -354,6 +355,8 @@ function handleExport() {
 
 async function handleSave() {
 	if (nameError.value) return;
+	// The button, disabled meanwhile, loses the keyboard.
+	const had = document.activeElement;
 	saving.value = true;
 	saveFailure.value = null;
 
@@ -391,6 +394,7 @@ async function handleSave() {
 		saveFailure.value = err instanceof Error ? { detail: err.message } : { network: true };
 	} finally {
 		saving.value = false;
+		if (saveFailure.value !== null) void nextTick(() => giveLostKeyboardBack(had));
 	}
 }
 </script>

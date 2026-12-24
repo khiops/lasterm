@@ -127,6 +127,7 @@ import { useChannelsStore } from '../../stores/channels.js';
 import { windowShortcutOf } from '../../utils/app-shortcuts.js';
 import { routedShortcut, settingsShortcut } from '../../utils/shortcut-presses.js';
 import { nextInCycle } from '../../utils/focus-zones.js';
+import { setDialogPlace } from '../../composables/useModalFocus.js';
 import { firstTabbable, trapTab } from '../../utils/focusable.js';
 import { controlKindOf, type KeyHint, settingsKeyHints } from '../../utils/key-hints.js';
 import { useHostsStore } from '../../stores/hosts.js';
@@ -267,6 +268,8 @@ function menuItem(): HTMLElement | null {
 function detailEntry(): HTMLElement | null {
 	return firstTabbable(contentEl.value) ?? contentEl.value;
 }
+
+setDialogPlace(panelEl, detailEntry);
 
 function focusMenu(): void {
 	menuItem()?.focus();

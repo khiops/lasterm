@@ -1,12 +1,11 @@
 /**
- * The files panel's cards in every bundled theme (#836, #936): whatever asks or warns reads at
- * 4.5:1 or better on its ground, as the exit card does. happy-dom computes no colour-mix(), which
- * the theme's text levels are made of, so this runs in a browser: the panel mounted with its own
- * rules and base.css, its listing failed and an option's change asking its scope.
+ * The files panel as a browser lays it out: its question on an opaque ground in every bundled theme
+ * (#836, #936), its columns, its rows, what stays in view in every width and language, and where
+ * its menus open (#1378). Its other texts are read in FilesList.contrast.browser.spec.ts.
  */
 import { BUNDLED_THEMES, DEFAULT_LAYOUT_CONFIG } from "@lasterm/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cdp, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { h } from "vue";
 
 const mocks = vi.hoisted(() => ({ listHostFiles: vi.fn(), hubFetch: vi.fn() }));
@@ -20,14 +19,19 @@ vi.mock("../../utils/host-files.js", () => ({
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import "../../styles/base.css";
+import type { PaneBox } from "../../composables/usePaneBox.js";
+import { useAuthStore } from "../../stores/auth.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { contrastRatio, TEXT_CONTRAST_AA } from "../../stores/theme.js";
+import { useWriteLockStore } from "../../stores/writelock.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
 import FilesBrowser from "./FilesBrowser.vue";
+import FilesPanel from "./FilesPanel.vue";
 import {
 	answerCascade,
 	frames,
@@ -44,7 +48,7 @@ import TransfersPart from "./TransfersPart.vue";
 beforeEach(() => {
 	openPanelStores();
 	useFilesPanelStore().setOptionsExpanded(true);
-	// The listing fails: the host is not connected, so the card offers Connect and Retry.
+	// The listing fails: the host is not connected.
 	mocks.listHostFiles.mockResolvedValue({ ok: false, code: "HOST_NOT_CONNECTED", message: "x" });
 	mocks.hubFetch.mockImplementation(answerCascade);
 });
@@ -79,7 +83,7 @@ async function mountBrowserIn(width: number, entries: FileEntryView[]): Promise<
 	return root;
 }
 
-/** The panel, drawn under `theme` at 80 % opacity, with both its cards up. */
+/** The panel, drawn under `theme` at 80 % opacity, with an option asking its scope. */
 async function mountWithCards(theme: (typeof BUNDLED_THEMES)[string]): Promise<HTMLElement> {
 	const root = await mountPanel(theme, { opacity: 80 });
 	const follow = [...root.querySelectorAll<HTMLElement>(".files-option")]
@@ -123,28 +127,22 @@ function pair(
 	throw new Error(`${what} has no ground`);
 }
 
-describe("the panel's cards (#836)", () => {
+describe("the panel's question (#836)", () => {
 	for (const [name, theme] of Object.entries(BUNDLED_THEMES)) {
 		it(`read at 4.5:1 or better in ${name}`, async () => {
 			const root = await mountWithCards(theme);
-			const error = root.querySelector('.files-card[role="alert"]') as HTMLElement;
-			const scope = root.querySelector('.files-card[role="group"]') as HTMLElement;
-			const button = (card: HTMLElement, label: string): HTMLElement => {
-				const found = [...card.querySelectorAll<HTMLElement>(".files-btn")].find(
+			const scope = root.querySelector(".files-scope") as HTMLElement;
+			const button = (label: string): HTMLElement => {
+				const found = [...scope.querySelectorAll<HTMLElement>("button")].find(
 					(b) => b.textContent?.trim() === label,
 				);
 				if (found === undefined) throw new Error(`no ${label} button`);
 				return found;
 			};
 			const texts: [string, Element][] = [
-				["error card", error],
-				["error card's text", error.querySelector(".files-card__text") as Element],
-				["error card's Retry", button(error, "Retry")],
-				["error card's Connect", button(error, "Connect")],
 				["scope question", scope.querySelector(".files-scope__ask") as Element],
 				["scope question's drops", scope.querySelector(".files-scope__drops") as Element],
-				["scope choice", button(scope, "Everywhere")],
-				["scope choice, the host", button(scope, "nas")],
+				["scope choice, the host", button("nas")],
 			];
 			for (const [what, el] of texts) {
 				const { text, ground } = pair(el, what);
@@ -481,6 +479,241 @@ describe("the columns' widths and choice, in the real layout (#1209)", () => {
 		pointer(edge, "pointerup", 100);
 		await frames();
 		expect(edge.getAttribute("aria-valuenow")).toBe("124");
+	});
+});
+
+describe("the rows, 28 px each in their box and in their place (#1378)", () => {
+	const COUNT = 5_000;
+	const name = (index: number): string => `f${String(index).padStart(4, "0")}`;
+	const many = (): FileEntryView[] =>
+		Array.from({ length: COUNT }, (_, index) => ({
+			name: name(index),
+			kind: "file",
+			size: 10,
+			mtime: null,
+			mode: null,
+			attributes: null,
+			owner: null,
+			group: null,
+		}));
+	const nameOf = (el: Element | null): string | null | undefined =>
+		el?.closest(".files-row")?.querySelector(".files-row__name")?.textContent;
+
+	it("shows whole the row the keyboard goes to", async () => {
+		const root = await mountBrowserIn(480, many());
+		const list = root.querySelector(".files-list") as HTMLElement;
+		root.querySelector<HTMLElement>('.files-row[tabindex="0"]')?.focus();
+		const seen: (string | null | undefined)[] = [];
+		for (const key of ["{End}", "{Home}", "{PageDown}", "{PageDown}"]) {
+			await userEvent.keyboard(key);
+			await frames();
+			const row = document.activeElement as HTMLElement;
+			seen.push(nameOf(row));
+			const box = row.getBoundingClientRect();
+			const view = list.getBoundingClientRect();
+			expect(box.height, key).toBe(28);
+			expect(box.top, key).toBeGreaterThanOrEqual(view.top - 0.5);
+			expect(box.bottom, key).toBeLessThanOrEqual(view.bottom + 0.5);
+		}
+		const step = Math.floor(list.clientHeight / 28) - 1;
+		expect(seen).toEqual([name(COUNT - 1), name(0), name(step), name(2 * step)]);
+	});
+
+	it("draws the rows in view after a free scroll, each where a click takes it", async () => {
+		const root = await mountBrowserIn(480, many());
+		const list = root.querySelector(".files-list") as HTMLElement;
+		for (const scrolled of [28 * 1_000 + 9, 28 * 3_333]) {
+			list.scrollTop = scrolled;
+			await frames();
+			const view = list.getBoundingClientRect();
+			const x = view.left + 60;
+			for (let y = view.top + 1; y < view.top + list.clientHeight - 1; y += 7) {
+				const index = Math.floor((y - view.top + scrolled) / 28);
+				expect(nameOf(document.elementFromPoint(x, y)), `at ${y - view.top}`).toBe(name(index));
+			}
+			// 2 px above the bottom edge of a row in the middle of the view.
+			const wanted = Math.ceil(scrolled / 28) + 4;
+			const edge = view.top + (wanted + 1) * 28 - scrolled - 2;
+			(document.elementFromPoint(x, edge) as HTMLElement).click();
+			await settle();
+			expect([...root.querySelectorAll('.files-row[aria-selected="true"]')].map(nameOf)).toEqual([
+				name(wanted),
+			]);
+		}
+	});
+});
+
+describe("what stays in view, by the panel's width and language (#1378)", () => {
+	const LANGUAGES = ["en", "fr", "es", "de", "pt", "zh", "ja"] as const;
+	const DEEP = `/${Array.from({ length: 12 }, (_, i) => `a-long-folder-${i + 1}`).join("/")}`;
+	const files: FileEntryView[] = Array.from({ length: 12 }, (_, index) => ({
+		name: `a-file-with-a-long-name-${index}.tar.gz`,
+		kind: "file",
+		size: 10,
+		mtime: null,
+		mode: null,
+		attributes: null,
+		owner: null,
+		group: null,
+	}));
+
+	async function mountDeep(
+		width: number,
+		maximized: boolean,
+		over: PaneBox | null = null,
+	): Promise<HTMLElement> {
+		useAuthStore().clientId = "ME";
+		useWriteLockStore().handleWriteLock(ON_NAS, "ME");
+		mocks.listHostFiles.mockResolvedValue({
+			ok: true,
+			value: { path: DEEP, entries: files, truncated: 0 },
+		});
+		useFilesPanelStore().browse(ON_NAS, DEEP);
+		useFilesPanelStore().togglePin();
+		const root = document.createElement("div");
+		root.style.cssText = `position: relative; display: flex; width: ${width}px; height: 640px`;
+		mountIn(root, () =>
+			h(FilesPanel, {
+				form: maximized ? "sheet" : over === null ? "docked" : "overlay",
+				side: "right",
+				width,
+				// Pinned to a terminal of another tab: its header has all it can.
+				attachedOnScreen: false,
+				over,
+				maximized,
+			}),
+		);
+		await frames();
+		root.querySelector<HTMLElement>(".files-row")?.click();
+		root
+			.querySelectorAll<HTMLElement>(".files-row")[11]
+			?.dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
+		await frames();
+		return root;
+	}
+
+	for (const language of LANGUAGES) {
+		it.each([
+			[300, false],
+			[420, false],
+			[1_100, true],
+		])(`keeps every control inside, words whole, at %i px: ${language}`, async (width, full) => {
+			await page.viewport(1_200, 700);
+			await useDisplayLanguageStore().choose(language);
+			const root = await mountDeep(width, full);
+			const panel = (root.querySelector(".files-panel") as Element).getBoundingClientRect();
+			expect(panel.width).toBe(width);
+			const controls = [
+				...root.querySelectorAll(
+					".files-header button, .files-pathbar > *:not([hidden]), .files-actions button",
+				),
+			];
+			// Show terminal, pin, maximize, close; Up, the path, Refresh, Follow; Upload, Download,
+			// New folder, Clear selection.
+			expect(controls).toHaveLength(12);
+			for (const control of controls) {
+				const box = control.getBoundingClientRect();
+				const what = control.getAttribute("aria-label") ?? control.textContent;
+				expect(box.width, `${what}`).toBeGreaterThanOrEqual(20);
+				expect(box.left, `${what}`).toBeGreaterThanOrEqual(panel.left);
+				expect(box.right, `${what}`).toBeLessThanOrEqual(panel.right);
+				if (control.matches("button")) {
+					expect(control.scrollWidth, `${what} is cut`).toBeLessThanOrEqual(control.clientWidth);
+				}
+			}
+			// Upload, Download, New folder, as they are read: by line, then from the left.
+			const places = [...root.querySelectorAll(".files-actions > button")].map((el) =>
+				el.getBoundingClientRect(),
+			);
+			expect(places).toHaveLength(3);
+			for (const [i, box] of places.entries()) {
+				const before = places[i - 1];
+				if (before === undefined) continue;
+				expect(box.top > before.top || box.left >= before.right).toBe(true);
+			}
+		});
+	}
+
+	it("shows the last of twelve folders, the first by scrolling the path", async () => {
+		const root = await mountDeep(300, false);
+		const path = root.querySelector(".files-crumbs ol") as HTMLElement;
+		const crumbs = [...root.querySelectorAll(".files-crumb")].map((el) => el as HTMLElement);
+		const inView = (el: HTMLElement | undefined): boolean => {
+			const box = (el as HTMLElement).getBoundingClientRect();
+			const view = path.getBoundingClientRect();
+			return box.right <= view.right + 1 && box.right > view.left;
+		};
+		expect(crumbs.at(-1)?.textContent?.trim()).toBe("a-long-folder-12");
+		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, false]);
+		path.scrollLeft = 0;
+		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([false, true]);
+	});
+
+	it.each([
+		["at the window's left", "left: 0; top: 0; bottom: 0; width: 300px", null],
+		["at the window's right", "right: 0; top: 0; bottom: 0; width: 300px", null],
+		[
+			"floating at its bottom",
+			"inset: 0",
+			{ left: 600, right: 0, top: 400, bottom: 0, width: 300 },
+		],
+	])("opens its menus whole inside the window, the panel %s", async (_, place, over) => {
+		await page.viewport(900, 640);
+		// Only the lines of Options and Transfers under the actions: the least room there is.
+		useFilesPanelStore().setTransfersCollapsed(true);
+		useFilesPanelStore().setOptionsExpanded(false);
+		const root = await mountDeep(300, false, over);
+		root.style.cssText = `position: fixed; display: flex; ${place}`;
+		await frames();
+		const floats = root.querySelector(".files-panel")?.matches(".files-panel--overlay");
+		expect(floats).toBe(over !== null);
+		const menu = () => document.querySelector('[role="menu"]') as HTMLElement;
+		const inside = (el: HTMLElement): void => {
+			const box = el.getBoundingClientRect();
+			expect(box.width).toBeGreaterThan(100);
+			expect(box.left).toBeGreaterThanOrEqual(0);
+			expect(box.top).toBeGreaterThanOrEqual(0);
+			expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+			expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+		};
+		const headers = [...root.querySelectorAll<HTMLElement>(".files-sort")].filter((el) =>
+			el.checkVisibility(),
+		);
+		expect(headers.length).toBeGreaterThan(1);
+		for (const header of [headers[0], headers.at(-1)]) {
+			const box = (header as HTMLElement).getBoundingClientRect();
+			const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+			// The header is really what is there.
+			expect(header?.contains(document.elementFromPoint(at.clientX, at.clientY))).toBe(true);
+			header?.focus();
+			header?.dispatchEvent(
+				new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...at }),
+			);
+			await frames();
+			inside(menu());
+			const [first] = menu().querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]');
+			first?.click();
+			await frames();
+			first?.click();
+			await frames();
+			inside(menu());
+			expect(document.activeElement).toBe(first);
+			await userEvent.keyboard("{Escape}");
+			await frames();
+			expect(menu()).toBeNull();
+			expect(document.activeElement).toBe(header);
+		}
+		// Nothing selected, so that no line stands under the actions.
+		root.querySelector<HTMLElement>(".files-actions__note button")?.click();
+		await frames();
+		const upload = root.querySelector("[data-files-upload]") as HTMLElement;
+		upload.click();
+		await frames();
+		inside(menu());
+		// Beside its button, not over it.
+		const [own, button] = [menu().getBoundingClientRect(), upload.getBoundingClientRect()];
+		expect(own.bottom <= button.top || own.top >= button.bottom).toBe(true);
+		await userEvent.keyboard("{Escape}");
 	});
 });
 

@@ -125,6 +125,9 @@ const switchOf = (label: string): HTMLInputElement =>
 const question = (): HTMLElement | null => root.querySelector('.files-scope[role="group"]');
 const choiceButtons = (): string[] =>
 	[...(question()?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim() ?? "");
+/** The host's button, the last one and the main one. */
+const hostChoice = (): HTMLButtonElement | null =>
+	question()?.querySelector<HTMLButtonElement>("button.app-button--main") ?? null;
 
 function flip(input: HTMLInputElement): void {
 	input.checked = !input.checked;
@@ -147,12 +150,12 @@ describe("Options collapsed and expanded", () => {
 		expect(question()?.getAttribute("aria-label")).toBe(
 			"Conserver Suivre le dossier du terminal : Désactivé, pour",
 		);
-		expect(choiceButtons()).toEqual(["nas{host}", "Partout", "Annuler"]);
+		expect(choiceButtons()).toEqual(["Annuler", "Partout", "nas{host}"]);
 		expect(question()?.textContent).toContain(
 			"Le choix « Partout » supprime aussi le réglage de nas{host} (Activé) et le réglage de ce terminal (Activé).",
 		);
 		expect(writes).toEqual([]);
-		question()?.querySelector<HTMLButtonElement>("button")?.click();
+		hostChoice()?.click();
 		await settle();
 		expect(writes).toEqual([
 			{
@@ -203,12 +206,22 @@ describe("Options collapsed and expanded", () => {
 		expect(sourceOf("Show hidden files")).toBe("everywhere only");
 	});
 
-	it("dims Verify with its reason on a host with SFTP", async () => {
+	it("says why Verify does nothing on a host with SFTP, and still changes it", async () => {
 		await mountOptions({ verifyApplies: false });
-		expect(row("Verify uploads by SHA-256").classList).toContain("files-option--dim");
 		expect(sourceOf("Verify uploads by SHA-256")).toContain(
 			"only over SSH commands: this host has SFTP",
 		);
+		const verify = switchOf("Verify uploads by SHA-256");
+		expect(verify.disabled).toBe(false);
+		flip(verify);
+		await settle();
+		hostChoice()?.click();
+		await settle();
+		expect(writes[0]).toEqual({
+			method: "PATCH",
+			path: `/api/hosts/${HOST}/profile`,
+			body: { profile: { transferVerify: false } },
+		});
 	});
 });
 
@@ -222,14 +235,15 @@ describe("a change asks its scope", () => {
 		expect(question()?.getAttribute("aria-label")).toBe(
 			"Keep Follow the terminal's directory: Off for",
 		);
-		expect(choiceButtons()).toEqual(["nas", "Everywhere", "Cancel"]);
-		// The keyboard moves into the question.
-		expect(document.activeElement?.textContent?.trim()).toBe("nas");
+		expect(choiceButtons()).toEqual(["Cancel", "Everywhere", "nas"]);
+		// The keyboard moves into the question, on the host's button.
+		expect(document.activeElement).toBe(hostChoice());
+		expect(hostChoice()?.textContent?.trim()).toBe("nas");
 		expect(sourceOf("Follow the terminal's directory")).toBe("changed, not saved");
 		// It says first what each scope would drop.
 		expect(question()?.textContent).toContain("nas also drops this terminal's own value (On).");
 
-		question()?.querySelector<HTMLButtonElement>("button")?.click();
+		hostChoice()?.click();
 		await settle();
 		expect(writes).toEqual([
 			{

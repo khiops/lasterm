@@ -4,7 +4,7 @@
 	<section class="files-options">
 		<button
 			type="button"
-			class="files-options__toggle"
+			class="files-options__toggle surface-row"
 			:aria-expanded="expanded"
 			:aria-controls="bodyId"
 			@click="filesPanel.setOptionsExpanded(!expanded)"
@@ -22,7 +22,7 @@
 				v-for="row in scopedRows"
 				:key="row.key"
 				class="files-option"
-				:class="{ 'files-option--dim': row.dim !== null, 'files-option--changing': pending?.key === row.key }"
+				:class="{ 'files-option--dim': row.dim !== null }"
 			>
 				<div class="files-option__line">
 					<div class="files-option__text">
@@ -38,73 +38,78 @@
 						v-if="row.key === 'transferOnConflict'"
 						:id="`${bodyId}-${row.key}-control`"
 						:ref="(el) => setControl(row.key, el)"
-						class="files-option__select"
+						class="files-option__select app-field"
 						:value="shownValue(row.key)"
 						@change="ask(row.key, ($event.target as HTMLSelectElement).value)"
 					>
 						<option v-for="(label, value) in transferConflictLabels" :key="value" :value="value">{{ message(language.locale, label) }}</option>
 					</select>
-					<input
-						v-else
-						:id="`${bodyId}-${row.key}-control`"
-						:ref="(el) => setControl(row.key, el)"
-						class="files-option__switch"
-						type="checkbox"
-						role="switch"
-						:checked="shownValue(row.key) === true"
-						@change="ask(row.key, ($event.target as HTMLInputElement).checked)"
-					/>
+					<label v-else class="app-switch">
+						<input
+							:id="`${bodyId}-${row.key}-control`"
+							:ref="(el) => setControl(row.key, el)"
+							type="checkbox"
+							role="switch"
+							:aria-labelledby="`${bodyId}-${row.key}`"
+							:checked="shownValue(row.key) === true"
+							@change="ask(row.key, ($event.target as HTMLInputElement).checked)"
+						/>
+						<span class="app-switch__track" />
+					</label>
 				</div>
 				<!-- "Keep this for": nothing is written before a scope is chosen. Esc puts the control
 				     back; the window leaves this Esc to it. -->
 				<div
 					v-if="pending?.key === row.key"
 					ref="question"
-					class="files-card files-scope"
+					class="files-scope app-float surface-float"
 					role="group"
 					:aria-label="t('keepNamed', { option: row.label, value: optionValueText(pending.value, language.locale) })"
 					data-own-escape
 					@keydown.esc.prevent.stop="cancel"
 				>
 					<p class="files-scope__ask">{{ t('keep', { value: optionValueText(pending.value, language.locale) }) }}</p>
-					<div class="files-scope__choices">
-						<button
-							v-for="choice in choices"
-							:key="choice.scope"
-							type="button"
-							class="files-btn"
-							:class="{ 'files-btn--primary': choice.scope === 'host' }"
-							:disabled="saving"
-							@click="choose(choice.scope)"
-						>
-							{{ choice.label }}
-						</button>
-						<button type="button" class="files-btn" :disabled="saving" @click="cancel">{{ message(language.locale, dialogActions.cancel) }}</button>
-					</div>
 					<p v-for="choice in choicesThatDrop" :key="choice.scope" class="files-scope__drops">
 						{{ choice.drops }}
 					</p>
+					<div class="files-scope__choices">
+						<AppButton size="small" :disabled="saving" @click="cancel">{{ message(language.locale, dialogActions.cancel) }}</AppButton>
+						<AppButton
+							v-for="choice in choices"
+							:key="choice.scope"
+							size="small"
+							:kind="choice.scope === 'host' ? 'main' : 'ordinary'"
+							class="files-scope__choice"
+							:disabled="saving"
+							@click="choose(choice.scope)"
+						>
+							<span class="files-scope__name">{{ choice.label }}</span>
+						</AppButton>
+					</div>
 				</div>
 			</div>
 			<div v-for="row in windowRows" :key="row.key" class="files-option">
 				<div class="files-option__line">
 					<div class="files-option__text">
-						<label :for="`${bodyId}-${row.key}-control`" class="files-option__label">{{ row.label }}</label>
+						<label :id="`${bodyId}-${row.key}`" :for="`${bodyId}-${row.key}-control`" class="files-option__label">{{ row.label }}</label>
 						<span class="files-option__source">{{ t('everywhereOnly') }}</span>
 					</div>
-					<input
-						:id="`${bodyId}-${row.key}-control`"
-						class="files-option__switch"
-						type="checkbox"
-						role="switch"
-						:checked="row.value"
-						@change="saveWindowOption(row.key, ($event.target as HTMLInputElement).checked)"
-					/>
+					<label class="app-switch">
+						<input
+							:id="`${bodyId}-${row.key}-control`"
+							type="checkbox"
+							role="switch"
+							:aria-labelledby="`${bodyId}-${row.key}`"
+							:checked="row.value"
+							@change="saveWindowOption(row.key, ($event.target as HTMLInputElement).checked)"
+						/>
+						<span class="app-switch__track" />
+					</label>
 				</div>
 			</div>
-			<button type="button" class="files-link files-options__all" @click="openSettings">
+			<AppButton kind="quiet" size="small" class="files-options__all" @click="openSettings">
 				{{ t('all') }}
-			</button>
+			</AppButton>
 		</div>
 	</section>
 </template>
@@ -136,6 +141,7 @@ import {
 	type ScopedOptionKey,
 	scopeChoices,
 } from "../../utils/files-panel.js";
+import AppButton from "../AppButton.vue";
 import InlineMessage from "../InlineMessage.vue";
 import FilesIcon from "./FilesIcon.vue";
 
@@ -261,21 +267,29 @@ const layers = computed(() => ({
 	channel: cascade.value?.terminal.channel,
 }));
 
+/** Everywhere, then the host: the usual answer comes last. */
 const choices = computed(() =>
 	pending.value === null
 		? []
-		: scopeChoices(pending.value.key, pending.value.value, target.value, layers.value, props.hostLabel, language.locale),
+		: scopeChoices(
+				pending.value.key,
+				pending.value.value,
+				target.value,
+				layers.value,
+				props.hostLabel,
+				language.locale,
+			).reverse(),
 );
 const choicesThatDrop = computed(() => choices.value.filter((choice) => choice.drops !== null));
 
-/** A control changed: the question comes right under its row, with the keyboard in it. */
+/** A control changed: the question comes right under its row, with the keyboard on its last button. */
 function ask(key: ScopedOptionKey, value: unknown): void {
 	if (value === effective(key) && pending.value?.key !== key) return;
 	pending.value = value === effective(key) ? null : { key, value };
 	if (pending.value === null) return;
 	void nextTick(() => {
 		const group = Array.isArray(question.value) ? question.value[0] : question.value;
-		group?.querySelector<HTMLElement>("button")?.focus();
+		[...(group?.querySelectorAll<HTMLElement>("button") ?? [])].at(-1)?.focus();
 	});
 }
 
@@ -319,7 +333,7 @@ function openSettings(): void {
 
 <style scoped>
 .files-options {
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 	flex-shrink: 0;
 	max-height: 45%;
 	overflow-y: auto;
@@ -330,50 +344,39 @@ function openSettings(): void {
 	align-items: center;
 	gap: 6px;
 	width: 100%;
-	padding: 6px 10px;
+	height: 30px;
+	padding: 0 12px;
 	border: none;
-	background: transparent;
-	color: var(--nt-sidebar-text, var(--nt-fg));
 	font: inherit;
-	font-size: 11px;
+	font-size: 12px;
 	text-align: left;
 	cursor: pointer;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
 }
 
-.files-options__toggle:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: -2px;
+.files-options__toggle > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .files-options__for {
-	color: var(--nt-text-secondary);
+	color: var(--s-text);
+	font-weight: 600;
 }
 
 .files-options__body {
-	padding: 0 10px 8px;
+	padding: 0 12px 10px;
 }
 
 .files-option {
-	padding: 5px 0;
-	border-top: 1px solid var(--nt-border);
-}
-
-.files-option--dim .files-option__line {
-	opacity: 0.6;
-}
-
-.files-option--changing .files-option__line {
-	border-left: 2px solid var(--nt-accent);
-	padding-left: 6px;
+	padding: 6px 0;
 }
 
 .files-option__line {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 12px;
 }
 
 .files-option__text {
@@ -381,110 +384,72 @@ function openSettings(): void {
 	min-width: 0;
 	display: flex;
 	flex-direction: column;
+	gap: 1px;
+	overflow-wrap: anywhere;
 }
 
 .files-option__label {
 	font-size: 12px;
-	color: var(--nt-sidebar-text, var(--nt-fg));
+	color: var(--s-text);
+}
+
+/* Without effect on this host: still changeable, its reason beside where its value comes from. */
+.files-option--dim .files-option__label {
+	color: var(--s-soft);
 }
 
 .files-option__source {
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .files-option__select {
 	flex-shrink: 0;
-	max-width: 110px;
-	padding: 2px 4px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	font: inherit;
-	font-size: 12px;
+	max-width: 130px;
 }
 
-.files-option__switch {
-	flex-shrink: 0;
-	margin: 0;
-	accent-color: var(--nt-accent);
-	cursor: pointer;
-}
-
-.files-option__select:focus-visible,
-.files-option__switch:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
-}
-
-/* What asks sits on the exit card's opaque ground, whatever the panel's opacity. */
-.files-card {
+.files-scope {
+	display: grid;
+	gap: 8px;
 	margin: 6px 0 2px;
-	padding: 8px 10px;
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
+	padding: 12px;
+	border-radius: 10px;
 }
 
 .files-scope__ask {
-	margin: 0 0 6px;
+	margin: 0;
 	font-size: 12px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
 }
 
 .files-scope__choices {
 	display: flex;
 	flex-wrap: wrap;
+	justify-content: flex-end;
 	gap: 6px;
 }
 
+.files-scope .files-scope__choice {
+	max-width: 100%;
+}
+
+/* A host's name can be long. */
+.files-scope__name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	line-height: 1.35;
+}
+
 .files-scope__drops {
-	margin: 6px 0 0;
+	margin: 0;
 	font-size: 11px;
-}
-
-.files-btn {
-	padding: 3px 10px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: var(--nt-text-strong);
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.files-btn--primary {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.files-btn:focus-visible,
-.files-link:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
-}
-
-.files-btn:disabled {
-	opacity: 0.6;
-	cursor: default;
-}
-
-.files-link {
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
+	color: var(--s-soft);
+	overflow-wrap: anywhere;
 }
 
 .files-options__all {
-	margin-top: 8px;
+	margin: 6px 0 0 -8px;
 }
 </style>

@@ -97,6 +97,13 @@ const named = (within: string, text: string): HTMLElement => {
 	return found;
 };
 
+/** Neither `el` nor what it is in is faded. */
+function isWhole(el: Element, what: string): void {
+	for (let at: Element | null = el; at !== null; at = at.parentElement) {
+		expect(getComputedStyle(at).opacity, `${what} is faded`).toBe("1");
+	}
+}
+
 /** Every text of `within` reads, and none is faded, whatever its contrast then is. */
 function reads(within: Element, state: string): void {
 	const texts = textsIn(within);
@@ -107,9 +114,7 @@ function reads(within: Element, state: string): void {
 		const what = `${state}: “${el.textContent?.trim().slice(0, 40)}”`;
 		const least = el.closest(":disabled") === null ? TEXT : MARK;
 		expect(textContrast(el), what).toBeGreaterThanOrEqual(least);
-		for (let at: Element | null = el; at !== null; at = at.parentElement) {
-			expect(getComputedStyle(at).opacity, `${what} is faded`).toBe("1");
-		}
+		isWhole(el, what);
 	}
 	for (const field of within.querySelectorAll<HTMLInputElement>("input.app-field")) {
 		expect(getComputedStyle(field).opacity, `${state}: a field is faded`).toBe("1");
@@ -275,7 +280,7 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			await inEachState(el, (state) => {
 				if (el !== field) return reads(el, `the field's button, ${state}`);
 				expect(textContrast(el, "::placeholder"), state).toBeGreaterThanOrEqual(TEXT);
-				expect(getComputedStyle(el).opacity, `the empty field, ${state}`).toBe("1");
+				isWhole(el, `the empty field, ${state}`);
 				expect(getComputedStyle(el, "::placeholder").opacity, state).toBe("1");
 			});
 		}
@@ -340,7 +345,9 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 		const reason = [...one(".files-option--dim").querySelectorAll("*")].filter(
 			(el) => el.children.length === 0 && el.textContent?.includes("this host has SFTP"),
 		);
-		expect(reason.map((el) => el.checkVisibility())).toEqual([true]);
+		expect(
+			reason.map((el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true })),
+		).toEqual([true]);
 		one('.files-option--dim input[role="switch"]').click();
 		await settle();
 		reads(part(), "an option waits for its scope");
@@ -370,7 +377,9 @@ describe.each(Object.entries(EVERY_THEME))("in %s", (_, theme) => {
 			const entry = one(`[role="menuitemcheckbox"][aria-checked="${on}"]`);
 			await inEachState(entry, (state) => reads(entry, `a column, ticked ${on}, ${state}`));
 			expect(
-				[...entry.querySelectorAll("svg")].map((el) => el.checkVisibility()),
+				[...entry.querySelectorAll("svg")].map((el) =>
+					el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+				),
 				`the tick, ${on}`,
 			).toEqual(on === "true" ? [true] : []);
 		}

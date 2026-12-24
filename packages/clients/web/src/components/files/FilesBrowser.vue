@@ -1674,10 +1674,12 @@ defineExpose({ reload });
 		outline: 2px solid Highlight;
 	}
 
-	.files-follow[aria-pressed="true"] {
+	.files-pathbar .files-follow.app-button[aria-pressed="true"] {
 		forced-color-adjust: none;
 		background: Highlight;
+		border-color: Highlight;
 		color: HighlightText;
+		outline-color: CanvasText;
 	}
 }
 

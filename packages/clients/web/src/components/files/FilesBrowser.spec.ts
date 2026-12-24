@@ -2234,7 +2234,7 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 			mocks.listHostFiles.mockResolvedValue(at("/srv", [folder("a"), folder("new")]));
 			return { ok: true, value: { path: "/srv/new" } };
 		});
-		useFilesPanelStore().browse(A, "/srv/a/..");
+		useFilesPanelStore().browse(A, "/srv/");
 		await settle();
 		await typeName("new");
 		createButton().click();

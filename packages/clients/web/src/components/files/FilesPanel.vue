@@ -416,10 +416,12 @@ function onSplitDown(event: PointerEvent): void {
 
 /* The system's colours leave a pressed button its shape alone, which is that of any other. */
 @media (forced-colors: active) {
-	.files-header :deep([aria-pressed="true"]) {
+	.files-header .files-header__actions :deep(.app-button[aria-pressed="true"]) {
 		forced-color-adjust: none;
 		background: Highlight;
+		border-color: Highlight;
 		color: HighlightText;
+		outline-color: CanvasText;
 	}
 }
 

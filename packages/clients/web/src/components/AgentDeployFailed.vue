@@ -1,81 +1,62 @@
 <template>
 	<Teleport to="body">
-		<div
+		<DialogFrame
 			v-if="error"
-			class="adf-backdrop"
+			ref="frame"
+			class="adf-card"
+			role="dialog"
+			aria-modal="true"
+			:title="text(copy.title)"
+			:layer="10200"
+			:width="500"
+			@keydown.stop="onKeydown"
 		>
-			<div
-				ref="root"
-				class="adf-card"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="adf-title"
-				@keydown.stop="onKeydown"
-			>
-				<div class="adf-header">
-					<span class="adf-icon" aria-hidden="true">
-						<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-							<path d="M12 2L4 6V12C4 16.418 7.582 20.582 12 22C16.418 20.582 20 16.418 20 12V6L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
-							<path d="M12 8V12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-							<circle cx="12" cy="15.5" r="0.75" fill="currentColor" stroke="currentColor" stroke-width="1"/>
-						</svg>
-					</span>
-					<h3 id="adf-title" class="adf-title">{{ text(copy.title) }}</h3>
-				</div>
+			<template #icon><AppIcon name="warning" class="adf-icon text-warning" /></template>
 
-				<p class="adf-body">
-					{{ description[0] }}<strong>{{ hostname }}</strong>{{ description[1] }}
-				</p>
+			<p class="adf-body">
+				{{ description[0] }}<strong>{{ hostname }}</strong>{{ description[1] }}
+			</p>
 
-				<div class="adf-info-box">
-					<table
-						v-if="details"
-						class="adf-detail-table"
-					>
-						<tbody>
-							<tr>
-								<td class="adf-detail-label">{{ text(copy.expectedFile) }}</td>
-								<td><code class="adf-code">{{ expectedBinary }}</code></td>
-							</tr>
-							<tr>
-								<td class="adf-detail-label">{{ text(copy.cacheDirectory) }}</td>
-								<td><code class="adf-code">{{ cacheDir }}</code></td>
-							</tr>
-						</tbody>
-					</table>
-					<p
-						v-else
-						class="adf-diagnostic"
-					>
-						<code class="adf-code">{{ error?.message }}</code>
-					</p>
-				</div>
+			<table v-if="details" class="adf-detail-table">
+				<tbody>
+					<tr>
+						<td class="adf-detail-label">{{ text(copy.expectedFile) }}</td>
+						<td><code class="adf-code">{{ expectedBinary }}</code></td>
+					</tr>
+					<tr>
+						<td class="adf-detail-label">{{ text(copy.cacheDirectory) }}</td>
+						<td><code class="adf-code">{{ cacheDir }}</code></td>
+					</tr>
+				</tbody>
+			</table>
+			<p v-else class="adf-diagnostic">
+				<code class="adf-code">{{ error?.message }}</code>
+			</p>
 
-				<div class="adf-info-box">
-					<p class="adf-info-heading">{{ text(copy.instructions) }}</p>
-					<ol class="adf-instructions">
-						<li>
-							{{ download[0] }}<a
-								:href="EXTERNAL_LINKS.latestRelease"
-								target="_blank"
-								rel="noopener noreferrer"
-								class="adf-link"
-							>{{ text(copy.releasePage) }}</a>{{ download[1] }}
-						</li>
-						<li>{{ rename[0] }}<code class="adf-code">{{ expectedBinary }}</code>{{ rename[1] }}</li>
-						<li>{{ text(copy.save) }}</li>
-						<li>{{ text(copy.clickRetry, { action: text(copy.retry) }) }}</li>
-					</ol>
-				</div>
-
-				<div class="adf-actions dialog-button-row">
-					<button class="adf-btn adf-close btn btn-secondary" @click="handleClose">{{ text(copy.close) }}</button>
-					<button class="adf-btn adf-retry btn btn-primary" @click="handleRetry" :disabled="retrying">
-						{{ text(retrying ? copy.retrying : copy.retry) }}
-					</button>
-				</div>
+			<div class="adf-steps">
+				<p class="adf-info-heading">{{ text(copy.instructions) }}</p>
+				<ol class="adf-instructions">
+					<li>
+						{{ download[0] }}<a
+							:href="EXTERNAL_LINKS.latestRelease"
+							target="_blank"
+							rel="noopener noreferrer"
+							class="adf-link"
+						>{{ text(copy.releasePage) }}</a>{{ download[1] }}
+					</li>
+					<li>{{ rename[0] }}<code class="adf-code">{{ expectedBinary }}</code>{{ rename[1] }}</li>
+					<li>{{ text(copy.save) }}</li>
+					<li>{{ text(copy.clickRetry, { action: text(copy.retry) }) }}</li>
+				</ol>
 			</div>
-		</div>
+
+			<template #buttons>
+				<AppButton size="large" class="adf-close" @click="handleClose">{{ text(copy.close) }}</AppButton>
+				<AppButton size="large" kind="main" class="adf-retry" :disabled="retrying" @click="handleRetry">
+					{{ text(retrying ? copy.retrying : copy.retry) }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
@@ -89,6 +70,9 @@ import { useChannelsStore } from '../stores/channels.js';
 import { useDisplayLanguageStore } from '../stores/display-language.js';
 import { EXTERNAL_LINKS } from '../utils/external-links.js';
 import { parseAgentDeployDetails } from '../utils/agent-deploy-details.js';
+import AppButton from './AppButton.vue';
+import AppIcon from './AppIcon.vue';
+import DialogFrame from './DialogFrame.vue';
 
 const store = useAgentVerifyStore();
 const channelsStore = useChannelsStore();
@@ -104,7 +88,8 @@ const rename = computed(() => text(copy.rename).split("{file}"));
 
 const error = computed(() => store.deployError);
 const retrying = ref(false);
-const root = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const root = computed(() => frame.value?.card ?? null);
 const { onKeydown } = useModalFocus({
 	open: () => error.value !== null,
 	root,
@@ -150,111 +135,48 @@ async function handleRetry(): Promise<void> {
 </script>
 
 <style scoped>
-.adf-backdrop {
-	position: fixed;
-	inset: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	background: rgba(0, 0, 0, 0.55);
-	z-index: 10200;
-}
-
-.adf-card {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 10px;
-	padding: 24px 28px;
-	width: 480px;
-	max-width: calc(100vw - 48px);
-	box-shadow: var(--nt-shadow);
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-	animation: adf-slide-in 0.2s ease-out;
-}
-
-@keyframes adf-slide-in {
-	from {
-		transform: translateY(-12px);
-		opacity: 0;
-	}
-	to {
-		transform: translateY(0);
-		opacity: 1;
-	}
-}
-
-.adf-header {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-}
-
 .adf-icon {
-	display: flex;
-	align-items: center;
-	flex-shrink: 0;
-	color: #e0a030;
-}
-
-.adf-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: #e0a030;
+	width: 20px;
+	height: 20px;
 }
 
 .adf-body {
 	margin: 0;
-	font-size: 12px;
-	color: var(--nt-text-muted);
-	line-height: 1.5;
+	color: var(--s-soft);
 }
 
-.adf-info-box {
-	background: var(--nt-tab-bar);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	padding: 12px 14px;
+.adf-body strong {
+	color: var(--s-text);
+	font-weight: 600;
+}
+
+.adf-steps {
+	margin-top: 16px;
+	padding-top: 14px;
+	border-top: 1px solid var(--s-line);
 }
 
 .adf-info-heading {
 	margin: 0 0 8px;
-	font-size: 11px;
 	font-weight: 600;
-	color: var(--nt-text-muted);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
 .adf-instructions {
-	margin: 0;
-	padding-left: 18px;
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-}
-
-.adf-instructions li {
-	font-size: 12px;
-	color: var(--nt-fg);
-	line-height: 1.5;
+	margin: 0;
+	padding-left: 20px;
 }
 
 .adf-code {
 	font-family: monospace;
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 3px;
-	padding: 1px 4px;
-	font-size: 11px;
-	color: var(--nt-fg);
+	font-size: 12px;
 	word-break: break-all;
 }
 
 .adf-diagnostic {
-	margin: 0;
+	margin: 12px 0 0;
 }
 
 .adf-diagnostic .adf-code {
@@ -263,32 +185,28 @@ async function handleRetry(): Promise<void> {
 
 .adf-detail-table {
 	width: 100%;
+	margin-top: 12px;
 	border-collapse: collapse;
 }
 
 .adf-detail-table td {
-	font-size: 12px;
-	padding: 3px 0;
+	padding: 3px 12px 3px 0;
 	vertical-align: top;
 }
 
 .adf-detail-label {
-	color: var(--nt-text-muted);
-	white-space: nowrap;
-	padding-right: 12px;
-	width: 1%;
+	width: 36%;
+	color: var(--s-soft);
 }
 
 .adf-link {
-	color: var(--nt-accent);
-	text-decoration: none;
+	border-radius: 2px;
+	color: var(--s-text);
+	text-underline-offset: 2px;
 }
 
-.adf-link:hover {
-	text-decoration: underline;
-}
-
-.adf-actions {
-	margin-top: 4px;
+.adf-link:focus-visible {
+	outline: 2px solid var(--s-mark);
+	outline-offset: 2px;
 }
 </style>

@@ -1,59 +1,65 @@
 <template>
 	<Teleport to="body">
-		<div v-if="visible" class="dialog-overlay" @click.self="$emit('close')">
-			<div
-				ref="dialogEl"
-				class="dialog-content group-action-dialog"
-				:role="confirmDanger ? 'alertdialog' : 'dialog'"
-				aria-modal="true"
-				:aria-label="title"
-				@keydown="onKeydown"
-			>
-				<div class="dialog-header">
-					<h3 class="dialog-title">{{ title }}</h3>
-					<button class="dialog-close" @click="$emit('close')">
-						&times;
-					</button>
-				</div>
-				<div class="dialog-body">
-					<p class="confirm-message">{{ message }}</p>
-					<div v-if="inputLabel" class="field">
-						<label class="field-label">{{ inputLabel }}</label>
-						<input
-							ref="inputRef"
-							v-model="inputVal"
-							type="text"
-							class="field-input"
-							:placeholder="inputPlaceholder"
-							maxlength="32"
-							@keydown.enter="onConfirm"
-						/>
-					</div>
-				</div>
-				<div class="dialog-actions dialog-button-row">
-					<span v-if="error" class="action-error" role="alert">{{ error }}</span>
-					<button ref="cancelEl" class="btn btn-secondary" @click="$emit('close')">
-						{{ localized(language.locale, dialogActions.cancel) }}
-					</button>
-					<button
-						:class="['btn', confirmDanger ? 'btn-danger' : 'btn-primary']"
-						:disabled="inputLabel ? !inputVal.trim() : false"
-						@click="onConfirm"
-					>
-						{{ confirmLabel }}
-					</button>
-				</div>
-			</div>
-		</div>
+		<DialogFrame
+			v-if="visible"
+			ref="frame"
+			class="group-action-dialog"
+			:role="confirmDanger ? 'alertdialog' : 'dialog'"
+			aria-modal="true"
+			:aria-describedby="messageId"
+			:title="title"
+			:layer="10000"
+			:width="400"
+			@backdrop="$emit('close')"
+			@keydown="onKeydown"
+		>
+			<p :id="messageId" class="confirm-message">{{ message }}</p>
+			<label v-if="inputLabel" class="field">
+				<span class="field-label">{{ inputLabel }}</span>
+				<input
+					ref="inputRef"
+					v-model="inputVal"
+					type="text"
+					class="field-input app-field"
+					:placeholder="inputPlaceholder"
+					maxlength="32"
+					@keydown.enter="onConfirm"
+				/>
+			</label>
+			<p
+				v-if="error"
+				:key="error"
+				class="action-error text-error"
+				role="alert"
+				@vue:mounted="showError"
+			>{{ error }}</p>
+
+			<template #buttons>
+				<AppButton size="large" class="group-cancel" @click="$emit('close')">
+					{{ localized(language.locale, dialogActions.cancel) }}
+				</AppButton>
+				<AppButton
+					size="large"
+					:kind="confirmDanger ? 'danger' : 'main'"
+					:class="confirmDanger ? 'btn-danger' : 'btn-primary'"
+					:disabled="inputLabel ? !inputVal.trim() : false"
+					@click="onConfirm"
+				>
+					{{ confirmLabel }}
+				</AppButton>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, type VNode, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { message as localized } from "../i18n/messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
+import AppButton from "./AppButton.vue";
+import DialogFrame from "./DialogFrame.vue";
 
 const language = useDisplayLanguageStore();
 
@@ -86,13 +92,14 @@ const emit = defineEmits<{
 
 const inputVal = ref(props.inputValue ?? "");
 const inputRef = ref<HTMLInputElement | null>(null);
-const dialogEl = ref<HTMLElement | null>(null);
-const cancelEl = ref<HTMLElement | null>(null);
+const messageId = useId();
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const dialogEl = computed(() => frame.value?.card ?? null);
 const { onKeydown } = useModalFocus({
 	open: () => props.visible,
 	root: dialogEl,
 	close: () => emit("close"),
-	initial: () => inputRef.value ?? cancelEl.value,
+	initial: () => inputRef.value ?? dialogEl.value?.querySelector<HTMLElement>(".group-cancel") ?? null,
 	raiseOnOpen: true,
 });
 
@@ -116,6 +123,11 @@ watch(
 	{ immediate: true },
 );
 
+/** A refusal comes under what scrolls: bring it into view. */
+function showError({ el }: VNode): void {
+	(el as HTMLElement).scrollIntoView({ block: "nearest" });
+}
+
 function onConfirm(): void {
 	if (props.inputLabel && !inputVal.value.trim()) return;
 	emit("confirm", props.inputLabel ? inputVal.value.trim() : undefined);
@@ -123,107 +135,30 @@ function onConfirm(): void {
 </script>
 
 <style scoped>
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.dialog-content.group-action-dialog {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 0;
-	min-width: 340px;
-	max-width: 380px;
-	width: 100%;
-	box-shadow: var(--nt-shadow);
-}
-
-.dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px 0;
-}
-
-.dialog-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.dialog-close {
-	background: none;
-	border: none;
-	color: var(--nt-text-secondary);
-	font-size: 18px;
-	cursor: pointer;
-	padding: 0 4px;
-	line-height: 1;
-}
-
-.dialog-close:hover {
-	color: var(--nt-fg);
-}
-
-.dialog-body {
-	padding: 16px 20px;
-}
-
 .confirm-message {
-	font-size: 13px;
-	color: var(--nt-fg);
-	margin: 0 0 8px;
+	margin: 0;
+	color: var(--s-soft);
 }
 
 .field {
-	margin-bottom: 0;
+	display: block;
+	margin-top: 14px;
 }
 
 .field-label {
 	display: block;
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	margin-bottom: 4px;
+	margin-bottom: 5px;
+	color: var(--s-soft);
+	font-size: 12px;
 }
 
 .field-input {
 	width: 100%;
-	padding: 6px 8px;
-	font-size: 12px;
-	font-family: inherit;
-	background: var(--nt-tab-bar);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	outline: none;
-	transition: border-color 0.15s;
+	height: 36px;
+	font-size: 13px;
 }
 
-.field-input:focus {
-	border-color: var(--nt-accent);
-}
-
-.dialog-actions {
-	padding: 12px 20px 16px;
-	border-top: 1px solid var(--nt-border);
-}
-
-/* Why the hub refused the last confirm (#734), beside the buttons that retry it. */
 .action-error {
-	flex: 1;
-	min-width: 0;
-	font-size: 12px;
-	color: var(--nt-red, #e06c75);
-	overflow-wrap: anywhere;
+	margin: 12px 0 0;
 }
 </style>

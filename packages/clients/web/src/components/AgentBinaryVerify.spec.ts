@@ -52,15 +52,13 @@ describe("agent binary verification", () => {
 		const remotePath = "<b>{host}</b>";
 		const { sent, language } = await mountPrompt({ hostname, remotePath });
 		const dialog = document.querySelector(".abv-card");
-		expect(dialog?.querySelector(".abv-title")?.textContent?.trim()).toBe("Verify Remote Agent");
+		expect(dialog?.querySelector("h2")?.textContent?.trim()).toBe("Verify Remote Agent");
 
 		await language.choose("ja");
 		await nextTick();
 
 		expect(document.querySelector(".abv-card")).toBe(dialog);
-		expect(dialog?.querySelector(".abv-title")?.textContent?.trim()).toBe(
-			"リモートエージェントを確認",
-		);
+		expect(dialog?.querySelector("h2")?.textContent?.trim()).toBe("リモートエージェントを確認");
 		expect(dialog?.querySelector(".abv-body")?.textContent?.trim()).toBe(
 			"build.example の <b>{host}</b> にエージェントのバイナリが見つかりましたが、その正当性を確認できません。",
 		);
@@ -89,13 +87,39 @@ describe("agent binary verification", () => {
 		expect(document.querySelector(".abv-hash-new")?.textContent).toBe(remoteSha256);
 	});
 
+	it("marks a value as copied for its own question only", async () => {
+		const writeText = vi.fn(async () => {});
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
+		try {
+			await mountPrompt();
+			const value = () => document.querySelector<HTMLButtonElement>(".abv-hash-value");
+			value()?.click();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(writeText.mock.calls).toEqual([["b".repeat(64)]]);
+			expect(value()?.title).toBe("Copied!");
+			const store = useAgentVerifyStore();
+			const shown = store.currentPrompt;
+			if (!shown) throw new Error("no question");
+			store.reject("prompt-1");
+			store.handleAgentVerify({
+				...shown,
+				promptId: "prompt-2",
+				remoteSha256: "c".repeat(64),
+			});
+			await nextTick();
+			expect(value()?.title).toBe("Click to copy");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("keeps the question open past 30 seconds and accepts a manual answer", async () => {
 		vi.useFakeTimers();
 		const { sent } = await mountPrompt();
 
 		await vi.advanceTimersByTimeAsync(31_000);
 
-		expect(document.querySelector(".abv-backdrop")).not.toBeNull();
+		expect(document.querySelector(".abv-card")).not.toBeNull();
 		expect(sent).toEqual([]);
 		document.querySelector<HTMLButtonElement>(".abv-trust-once")?.click();
 		await nextTick();

@@ -263,4 +263,14 @@ describe("readHostTree", () => {
 		done.abort();
 		expect(mocks.invoke).toHaveBeenCalledTimes(1);
 	});
+
+	it("asks the shell for nothing when it is left before the shell is reached", async () => {
+		mocks.tauri = true;
+		mocks.invoke.mockReset().mockResolvedValue(shellAnswer(200, TREE));
+		const left = new AbortController();
+		const reading = read(left.signal);
+		left.abort();
+		expect(await reading).toMatchObject({ ok: false });
+		expect(mocks.invoke).not.toHaveBeenCalled();
+	});
 });

@@ -188,8 +188,8 @@ const TREE_KINDS: ReadonlySet<unknown> = new Set([
  * command of its own for this one, which ends with the hub's answer or with `signal`.
  */
 async function treeByShell(hostId: string, path: string, signal: AbortSignal): Promise<Response> {
-	signal.throwIfAborted();
 	const { invoke } = await tauriBridge();
+	signal.throwIfAborted();
 	const readId = crypto.randomUUID();
 	const leave = () => void invoke("cancel_host_tree", { readId }).catch(() => undefined);
 	signal.addEventListener("abort", leave, { once: true });

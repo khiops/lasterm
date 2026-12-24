@@ -23,15 +23,20 @@
 			{{ t(copy.tooMany, { files: number(TRANSFER_MAX_FILES), entries: number(DOWNLOAD_MAX_ENTRIES) }) }}
 		</p>
 		<template v-else-if="plan">
-			<p class="files-card__text download-card__to">
+			<p v-if="store.archive === null" class="files-card__text download-card__to">
 				<span>{{ t(copy.to) }}</span>
 				<code>{{ store.folder?.path ?? "…" }}</code>
 				<button type="button" class="files-btn" :disabled="starting" @click="store.changeFolder()">{{ t(copy.change) }}</button>
 			</p>
 			<p v-if="store.problem !== null" class="files-card__text files-card__text--warn" role="alert">
-				{{ t(store.problem === "folder" ? copy.folderProblem : copy.startProblem) }} {{ store.problemReason }}
+				{{ store.refusal?.message ?? t(store.problem === "folder" ? copy.folderProblem : copy.startProblem) }}
+				{{ store.problemReason }}
 			</p>
 			<p class="files-card__text">{{ summary }}</p>
+			<p v-if="store.archive !== null" class="files-card__text">
+				{{ t(copy.archiveFile, { name: store.archive }) }}<br />
+				{{ t(copy.archiveHow) }}
+			</p>
 			<p v-if="store.large" class="files-card__text files-card__text--warn">
 				{{ t(copy.large, { files: files(store.written.files), size: size(store.written.bytes) }) }}
 			</p>
@@ -57,7 +62,7 @@
 			</fieldset>
 
 			<fieldset v-if="plan.renamed.length > 0" class="download-card__question" :disabled="starting">
-				<legend class="download-card__legend">{{ counted(plan.renamed.length, copy.namesOne, copy.namesMany) }}</legend>
+				<legend class="download-card__legend">{{ namesText }}</legend>
 				<DownloadCardNames :names="plan.renamed.map((name) => `${name.path} → ${name.name}`)" />
 				<div class="download-card__answers">
 					<label v-for="[answer, text] in NAME_ANSWERS" :key="answer" class="download-card__answer">
@@ -97,7 +102,7 @@
 				:aria-describedby="reason !== null ? reasonId : undefined"
 				@click="start"
 			>
-				{{ t(copy.download, { what: written }) }}
+				{{ t(store.archive === null ? copy.download : copy.downloadArchive, { what: written }) }}
 			</button>
 			<button type="button" class="files-btn" :disabled="starting" @click="cancel">
 				{{ t(plan?.tooMany ? appMessages.close : dialogActions.cancel) }}
@@ -180,6 +185,13 @@ const summary = computed(() => {
 		size(counts.bytes),
 	].join(", ");
 	return counts.hidden > 0 ? t(copy.hidden, { summary: held, count: number(counts.hidden) }) : held;
+});
+/** Whose rules the names break: the archive's own on a system that would hold them. */
+const namesText = computed(() => {
+	const count = plan.value?.renamed.length ?? 0;
+	return request.value?.windows === true
+		? counted(count, copy.namesOne, copy.namesMany)
+		: counted(count, copy.archiveNamesOne, copy.archiveNamesMany);
 });
 /** What the button starts: the files, or the folders when there is no file. */
 const written = computed(() =>

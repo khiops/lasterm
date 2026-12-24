@@ -1,44 +1,28 @@
-
 <template>
 	<Teleport to="body">
-		<!-- biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions lint/a11y/noNoninteractiveElementInteractions: the backdrop, not a control; Esc closes the dialog (#637) -->
-		<div v-if="show" class="dialog-overlay" @click.self="emit('close')">
-			<!-- biome-ignore lint/a11y/noNoninteractiveElementInteractions: the dialog's own keys, Esc and Tab kept inside it (#637) -->
-			<div
-				ref="dialogEl"
-				class="font-picker-dialog"
-				role="dialog"
-				aria-modal="true"
-				:aria-label="text(copy.dialog)"
-				@keydown="onDialogKeydown"
-				@dragenter="onDragEnter"
-				@dragover="onDragOver"
-				@dragleave="onDragLeave"
-				@drop="onDrop"
-			>
+		<DialogFrame
+			v-if="show"
+			ref="frame"
+			class="font-picker-dialog"
+			role="dialog"
+			aria-modal="true"
+			:title="text(copy.title)"
+			:close-label="text(copy.closePicker)"
+			:layer="10000"
+			:width="480"
+			@close="emit('close')"
+			@backdrop="emit('close')"
+			@keydown="onDialogKeydown"
+			@dragenter="onDragEnter"
+			@dragover="onDragOver"
+			@dragleave="onDragLeave"
+			@drop="onDrop"
+		>
+			<template #top>
 				<!-- Drag overlay -->
-				<div v-if="isDragging" class="font-picker-drop-overlay">
-					<div class="font-picker-drop-hint">{{ text(copy.drop) }}</div>
-				</div>
+				<div v-if="isDragging" class="font-picker-drop-overlay">{{ text(copy.drop) }}</div>
 
-				<!-- Header -->
-				<div class="dialog-header">
-					<span class="dialog-title">{{ text(copy.title) }}</span>
-					<button
-						type="button"
-						class="dialog-close"
-						:title="text(copy.close)"
-						:aria-label="text(copy.closePicker)"
-						@click="emit('close')"
-					>
-						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-							<path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-						</svg>
-					</button>
-				</div>
-
-				<!-- Error banner -->
-				<div v-if="error" class="font-picker-error">
+				<div v-if="error" class="font-picker-error text-error">
 					{{ text(copy[error.key], { name: error.name, detail: error.detail }) }}
 				</div>
 
@@ -52,9 +36,9 @@
 					<button
 						type="button"
 						role="tab"
-						class="font-picker-tab"
+						class="font-picker-tab surface-row"
 						data-tab="system"
-						:class="{ active: tab === 'system' }"
+						:class="{ 'surface-row--selected': tab === 'system' }"
 						:aria-selected="tab === 'system'"
 						:tabindex="tab === 'system' ? 0 : -1"
 						@click="tab = 'system'"
@@ -64,9 +48,9 @@
 					<button
 						type="button"
 						role="tab"
-						class="font-picker-tab"
+						class="font-picker-tab surface-row"
 						data-tab="imported"
-						:class="{ active: tab === 'imported' }"
+						:class="{ 'surface-row--selected': tab === 'imported' }"
 						:aria-selected="tab === 'imported'"
 						:tabindex="tab === 'imported' ? 0 : -1"
 						@click="tab = 'imported'"
@@ -74,82 +58,90 @@
 						{{ text(copy.imported) }}
 					</button>
 				</div>
+			</template>
 
-				<!-- Fonts installed where the hub runs (#100) -->
-				<div v-if="tab === 'system'" class="font-picker-body">
-					<div class="system-font-controls">
-						<input
-							v-model="query"
-							type="search"
-							class="system-font-search"
-							:placeholder="text(copy.search)"
-							:aria-label="text(copy.search)"
-							@keydown.down.prevent="onSearchArrowDown"
-						/>
-						<label class="system-font-mono">
-							<input v-model="monospaceOnly" type="checkbox" />
-							{{ text(copy.monospace) }}
-						</label>
-					</div>
-					<div v-if="systemError" class="font-picker-empty">{{ text(copy.listFailed, systemError) }}</div>
-					<div v-else-if="systemFonts === null" class="font-picker-empty">{{ text(copy.searching) }}</div>
-					<div v-else-if="shownSystemFonts.length === 0" class="font-picker-empty">
-						{{ text(copy.noMatch) }}
-					</div>
-					<ul
-						v-else
-						class="system-font-list"
-						role="listbox"
-						:aria-label="text(copy.installed)"
-						@keydown="onFontListKeydown"
-					>
-						<li v-for="font in shownSystemFonts" :key="font.family" role="none">
-							<button
-								type="button"
-								role="option"
-								class="system-font-item"
-								:data-family="font.family"
-								:class="{ selected: modelValue === font.family }"
-								:aria-selected="modelValue === font.family"
-								:tabindex="font.family === rovingFamily ? 0 : -1"
-								@click="onSelect(font.family)"
-								@focus="keyboardFamily = font.family"
+			<!-- Fonts installed where the hub runs (#100) -->
+			<div v-if="tab === 'system'" class="font-picker-body">
+				<div class="system-font-controls">
+					<input
+						v-model="query"
+						type="search"
+						class="system-font-search app-field"
+						:placeholder="text(copy.search)"
+						:aria-label="text(copy.search)"
+						@keydown.down.prevent="onSearchArrowDown"
+					/>
+					<label class="system-font-mono app-check">
+						<input v-model="monospaceOnly" type="checkbox" />
+						{{ text(copy.monospace) }}
+					</label>
+				</div>
+				<div v-if="systemError" class="font-picker-empty text-error">{{ text(copy.listFailed, systemError) }}</div>
+				<div v-else-if="systemFonts === null" class="font-picker-empty">{{ text(copy.searching) }}</div>
+				<div v-else-if="shownSystemFonts.length === 0" class="font-picker-empty">
+					{{ text(copy.noMatch) }}
+				</div>
+				<ul
+					v-else
+					class="system-font-list"
+					role="listbox"
+					:aria-label="text(copy.installed)"
+					@keydown="onFontListKeydown"
+				>
+					<li v-for="font in shownSystemFonts" :key="font.family" role="none">
+						<button
+							type="button"
+							role="option"
+							class="system-font-item surface-row"
+							:data-family="font.family"
+							:class="{ 'surface-row--selected': modelValue === font.family }"
+							:aria-selected="modelValue === font.family"
+							:tabindex="font.family === rovingFamily ? 0 : -1"
+							@click="onSelect(font.family)"
+							@focus="keyboardFamily = font.family"
+						>
+							<span class="system-font-name">{{ font.family }}</span>
+							<span
+								v-if="showSamples"
+								class="system-font-sample"
+								:style="{ fontFamily: cssString(font.family) }"
+								>0Oo 1lI {}</span
 							>
-								<span class="system-font-name">{{ font.family }}</span>
-								<span
-									v-if="showSamples"
-									class="system-font-sample"
-									:style="{ fontFamily: cssString(font.family) }"
-									>0Oo 1lI {}</span
-								>
-							</button>
-						</li>
-					</ul>
-					<p class="system-font-note">{{ text(copy.systemNote) }}</p>
-				</div>
+						</button>
+					</li>
+				</ul>
+				<p class="system-font-note">{{ text(copy.systemNote) }}</p>
+			</div>
 
-				<!-- Font list -->
-				<div v-else class="font-picker-body">
-					<div v-if="fonts.length === 0" class="font-picker-empty">
-						{{ text(copy.noImports, { add: text(copy.add) }) }}
-					</div>
-					<div v-else class="font-picker-list">
-						<FontCard
-							v-for="font in fonts"
-							:key="font.family"
-							:family="font"
-							:selected="modelValue === font.family"
-							@select="onSelect(font.family)"
-							@delete="onDelete(font.family)"
-						/>
-					</div>
+			<!-- Font list -->
+			<div v-else class="font-picker-body">
+				<div v-if="fonts.length === 0" class="font-picker-empty">
+					{{ text(copy.noImports, { add: text(copy.add) }) }}
 				</div>
+				<div v-else class="font-picker-list">
+					<FontCard
+						v-for="font in fonts"
+						:key="font.family"
+						:family="font"
+						:selected="modelValue === font.family"
+						@select="onSelect(font.family)"
+						@delete="onDelete(font.family)"
+					/>
+				</div>
+			</div>
 
-				<!-- Footer -->
-				<div v-if="tab === 'imported'" class="font-picker-footer">
-					<button class="font-picker-add-btn" :disabled="uploading" @click="fileInput?.click()">
+			<template #buttons>
+				<AppButton size="large" @click="emit('close')">{{ text(copy.cancel) }}</AppButton>
+				<template v-if="tab === 'imported'">
+					<AppButton
+						size="large"
+						kind="main"
+						class="font-picker-add-btn"
+						:disabled="uploading"
+						@click="fileInput?.click()"
+					>
 						{{ text(uploading ? copy.uploading : copy.add) }}
-					</button>
+					</AppButton>
 					<input
 						ref="fileInput"
 						type="file"
@@ -158,15 +150,17 @@
 						style="display: none"
 						@change="onFileInputChange"
 					/>
-				</div>
-			</div>
-		</div>
+				</template>
+			</template>
+		</DialogFrame>
 	</Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
+import AppButton from "../AppButton.vue";
+import DialogFrame from "../DialogFrame.vue";
 import FontCard from "./FontCard.vue";
 import { useFileDrop } from "../../composables/useFileDrop.js";
 import { useModalFocus } from "../../composables/useModalFocus.js";
@@ -208,6 +202,8 @@ const error = ref<{ key: "uploadFailed" | "deleteFailed"; name: string; detail: 
 const fileInput = ref<HTMLInputElement | null>(null);
 
 const tab = ref<"system" | "imported">("system");
+// Each tab from its top, not from where the other was scrolled to.
+watch(tab, () => frame.value?.content?.scrollTo(0, 0), { flush: "post" });
 const query = ref("");
 const monospaceOnly = ref(true);
 const systemError = ref<{ detail: string } | null>(null);
@@ -237,7 +233,8 @@ watch(
 // back to the font button on close; Esc closes it and Tab stays inside. The two tabs are a
 // tablist (← and →), and the installed fonts a listbox that ↑ and ↓ walk.
 
-const dialogEl = ref<HTMLElement | null>(null);
+const frame = ref<InstanceType<typeof DialogFrame> | null>(null);
+const dialogEl = computed(() => frame.value?.card ?? null);
 const tablistEl = ref<HTMLElement | null>(null);
 
 const { onKeydown: onDialogKeydown } = useModalFocus({
@@ -392,170 +389,78 @@ async function onFileInputChange(event: Event): Promise<void> {
 </script>
 
 <style scoped>
-/* The keyboard's place on every control of the dialog, its cards included (#637): the theme's
-   accent. Teleported out of Settings, it does not have the panel's. */
-.font-picker-dialog :deep(:focus-visible) {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 2px;
-}
-
-.dialog-overlay {
-	position: fixed;
-	inset: 0;
-	background: var(--nt-overlay-heavy);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10000;
-}
-
-.font-picker-dialog {
+/* One height whatever the tab and the search, so that nothing moves under the pointer. */
+:deep(.font-picker-dialog) {
 	position: relative;
-	background: var(--nt-bg);
-	color: var(--nt-fg);
-	border: 1px solid var(--nt-border);
-	border-radius: 8px;
-	padding: 0;
-	width: 100%;
-	max-width: 480px;
-	box-shadow: var(--nt-shadow);
-	display: flex;
-	flex-direction: column;
+	height: min(100%, 540px);
 }
 
 .font-picker-drop-overlay {
 	position: absolute;
-	inset: 0;
-	background: rgba(var(--nt-accent-rgb, 99, 102, 241), 0.12);
-	border: 2px dashed var(--nt-accent);
-	border-radius: 8px;
+	inset: 6px;
+	z-index: 10;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	z-index: 10;
+	padding: 20px;
+	border: 2px dashed var(--s-mark);
+	border-radius: 8px;
+	background: var(--s-ground);
+	font-size: 14px;
+	font-weight: 600;
+	text-align: center;
 	pointer-events: none;
 }
 
-.font-picker-drop-hint {
-	font-size: 14px;
-	font-weight: 600;
-	color: var(--nt-accent);
-}
-
-.dialog-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 16px 20px;
-	border-bottom: 1px solid var(--nt-border);
-	flex-shrink: 0;
-}
-
-.dialog-title {
-	font-size: 15px;
-	font-weight: 600;
-	color: var(--nt-fg);
-}
-
-.dialog-close {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 4px;
-	color: var(--nt-fg-muted);
-	cursor: pointer;
-	transition: color 0.15s ease, border-color 0.15s ease;
-}
-
-.dialog-close:hover {
-	color: var(--nt-fg);
-	border-color: var(--nt-border);
-	background: var(--nt-hover);
-}
-
 .font-picker-error {
-	padding: 8px 16px;
+	flex-shrink: 0;
+	max-height: 30%;
+	padding: 8px 20px 0;
+	overflow: auto;
 	font-size: 12px;
-	color: var(--nt-danger);
-	background: rgba(var(--nt-danger-rgb, 220, 50, 50), 0.08);
-	border-bottom: 1px solid var(--nt-border);
-}
-
-.font-picker-body {
-	padding: 12px 16px;
-	overflow-y: auto;
-	max-height: 360px;
+	overflow-wrap: anywhere;
 }
 
 .font-picker-tabs {
 	display: flex;
+	flex-shrink: 0;
+	flex-wrap: wrap;
 	gap: 4px;
-	padding: 8px 16px 0;
-	border-bottom: 1px solid var(--nt-border);
+	padding: 10px 16px;
+	border-bottom: 1px solid var(--s-line);
 }
 
 .font-picker-tab {
-	padding: 6px 12px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	background: transparent;
+	height: 30px;
+	padding: 0 12px;
 	border: none;
-	border-bottom: 2px solid transparent;
-	color: var(--nt-fg-muted);
+	border-radius: 8px;
+	font: inherit;
+	font-size: 12px;
 	cursor: pointer;
 }
 
-.font-picker-tab:hover {
-	color: var(--nt-fg);
+.font-picker-tab.surface-row--selected {
+	font-weight: 500;
+	box-shadow: inset 0 -2px 0 var(--s-mark);
 }
 
-.font-picker-tab.active {
-	color: var(--nt-fg);
-	border-bottom-color: var(--nt-accent);
-}
-
+/* Above the list while it scrolls. */
 .system-font-controls {
 	position: sticky;
 	top: -12px;
+	z-index: 1;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 12px;
-	margin: -12px -16px 8px;
-	padding: 12px 16px 8px;
-	background: var(--nt-bg);
+	gap: 8px 12px;
+	margin: -12px -20px 4px;
+	padding: 12px 20px 8px;
+	background: var(--s-ground);
 }
 
 .system-font-search {
-	flex: 1;
-	min-width: 0;
-	padding: 5px 8px;
-	font-size: 12px;
-	font-family: inherit;
-	color: var(--nt-fg);
-	background: var(--nt-bg-surface);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-}
-
-.system-font-search:focus {
-	outline: none;
-	border-color: var(--nt-accent);
-}
-
-.system-font-mono {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12px;
-	color: var(--nt-fg-muted);
-	white-space: nowrap;
-	cursor: pointer;
+	flex: 1 1 160px;
 }
 
 .system-font-list {
@@ -572,24 +477,16 @@ async function onFileInputChange(event: Event): Promise<void> {
 	align-items: baseline;
 	justify-content: space-between;
 	gap: 12px;
+	box-sizing: border-box;
 	width: 100%;
-	padding: 6px 8px;
-	font-family: inherit;
-	font-size: 13px;
+	padding: 6px 10px;
+	border: none;
+	border-radius: 8px;
+	font: inherit;
 	text-align: left;
-	color: var(--nt-fg);
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 4px;
 	cursor: pointer;
-}
-
-.system-font-item:hover {
-	background: var(--nt-hover);
-}
-
-.system-font-item.selected {
-	border-color: var(--nt-accent);
+	/* The controls stay over the list's top, on two lines in a narrow window. */
+	scroll-margin-top: 88px;
 }
 
 .system-font-name {
@@ -601,55 +498,26 @@ async function onFileInputChange(event: Event): Promise<void> {
 .system-font-sample {
 	flex-shrink: 0;
 	font-size: 14px;
-	color: var(--nt-fg-muted);
 }
 
 .system-font-note {
 	margin: 10px 0 0;
-	font-size: 11px;
-	color: var(--nt-fg-muted);
+	color: var(--s-soft);
+	font-size: 12px;
 }
 
 .font-picker-empty {
 	padding: 24px 0;
 	text-align: center;
-	color: var(--nt-fg-muted);
-	font-size: 13px;
-	font-style: italic;
+}
+
+.font-picker-empty:not(.text-error) {
+	color: var(--s-soft);
 }
 
 .font-picker-list {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-}
-
-.font-picker-footer {
-	padding: 12px 16px;
-	border-top: 1px solid var(--nt-border);
-	flex-shrink: 0;
-}
-
-.font-picker-add-btn {
-	padding: 6px 14px;
-	font-size: 12px;
-	font-family: inherit;
-	font-weight: 600;
-	background: var(--nt-bg-surface);
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
-	color: var(--nt-fg);
-	cursor: pointer;
-	transition: background 0.15s ease;
-}
-
-.font-picker-add-btn:hover:not(:disabled) {
-	background: var(--nt-hover);
-	border-color: var(--nt-accent);
-}
-
-.font-picker-add-btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
 }
 </style>

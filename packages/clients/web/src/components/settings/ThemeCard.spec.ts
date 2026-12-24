@@ -4,7 +4,7 @@
  * says whether it is the theme in use, previews on focus as it does on hover, and its edit button
  * shows whenever the keyboard is on either.
  */
-import { BUNDLED_THEMES } from "@lasterm/shared";
+import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
 import { createPinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
@@ -22,7 +22,7 @@ afterEach(() => {
 	root?.remove();
 });
 
-function mountCard(props: { isActive: boolean; isCustom?: boolean }) {
+function mountCard(props: { isActive: boolean; isCustom?: boolean; theme?: LastermTheme }) {
 	const handlers = {
 		onPreview: vi.fn(),
 		"onPreview-clear": vi.fn(),
@@ -41,6 +41,7 @@ function mountCard(props: { isActive: boolean; isCustom?: boolean }) {
 const card = (): HTMLButtonElement => root.querySelector(".theme-card") as HTMLButtonElement;
 const edit = (): HTMLButtonElement | null => root.querySelector(".theme-card-edit");
 
+// When its edit button shows, its colours and its ring: ThemeCard.browser.spec.ts.
 describe("ThemeCard", () => {
 	it("keeps its edit button beside the card, not inside it", () => {
 		mountCard({ isActive: false, isCustom: true });
@@ -66,6 +67,12 @@ describe("ThemeCard", () => {
 		}
 	});
 
+	it("shows a name with tags as it is written", () => {
+		mountCard({ isActive: false, theme: { ...THEME, name: "<b>mine</b>" } });
+		expect(root.querySelector(".theme-card-name")?.textContent).toBe("<b>mine</b>");
+		expect(root.querySelector("b")).toBeNull();
+	});
+
 	it("says whether it is the theme in use", () => {
 		mountCard({ isActive: true });
 		expect(card().getAttribute("aria-pressed")).toBe("true");
@@ -86,19 +93,6 @@ describe("ThemeCard", () => {
 		edit()?.click();
 		expect(handlers.onEdit).toHaveBeenCalledWith(THEME);
 		expect(handlers.onSelect).toHaveBeenCalledTimes(1);
-	});
-
-	// With the mouse or the keyboard on the card, it shows at 0.7: ThemeCard.browser.spec.ts.
-	it("shows its edit button at full strength with the keyboard on it", () => {
-		mountCard({ isActive: false, isCustom: true });
-		const button = edit() as HTMLButtonElement;
-		expect(getComputedStyle(button).opacity).toBe("0");
-		button.focus();
-		// happy-dom keeps computed styles until the DOM changes, and a focus change is not one.
-		const mark = document.createComment("");
-		document.body.append(mark);
-		mark.remove();
-		expect(getComputedStyle(button).opacity).toBe("1");
 	});
 
 	// Removed under the pointer (Settings closed, the search narrowed), it gets no mouseleave: its

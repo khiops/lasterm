@@ -7,17 +7,16 @@
 		<p v-if="transfers.interruptedFolded" class="interrupted__folded">
 			<button
 				type="button"
-				class="interrupted__link interrupted__show"
+				class="surface-row interrupted__show"
 				aria-expanded="false"
 				data-interrupted-show
 				@click="transfers.showInterrupted()"
 			>
 				{{ foldedLine }}
 			</button>
-			<template v-if="resumeCount > 0">
-				<span aria-hidden="true">·</span>
-				<button type="button" class="interrupted__link" data-interrupted-resume-all @click="resumeAll">{{ t(copy.resume) }}</button>
-			</template>
+			<AppButton v-if="resumeCount > 0" kind="quiet" size="small" data-interrupted-resume-all @click="resumeAll">
+				{{ t(copy.resume) }}
+			</AppButton>
 		</p>
 		<template v-else>
 			<div class="interrupted__head">
@@ -25,29 +24,30 @@
 				<span v-if="until !== null && rows.length === 0" class="interrupted__until">{{ t(copy.until, { date: until }) }}</span>
 			</div>
 			<div v-if="controllable.length + rows.length > 0" class="interrupted__all">
-				<button
+				<AppButton
 					v-if="resumeCount > 0"
-					type="button"
-					class="files-btn files-btn--primary"
+					kind="main"
+					size="small"
 					data-interrupted-resume-all
 					@click="resumeAll"
 				>
 					{{ t(copy.resumeAll) }}
-				</button>
-				<button type="button" class="files-btn" data-interrupted-not-now @click="transfers.notNow()">{{ t(copy.notNow) }}</button>
-				<button
+				</AppButton>
+				<AppButton size="small" data-interrupted-not-now @click="transfers.notNow()">{{ t(copy.notNow) }}</AppButton>
+				<AppButton
 					v-if="discardable.length + rows.length > 0"
-					type="button"
-					class="files-btn"
+					kind="danger"
+					size="small"
 					data-interrupted-discard-all
 					@click="discardAll"
 				>
 					{{ t(copy.discardAll) }}
-				</button>
+				</AppButton>
 			</div>
 			<ul class="interrupted__list">
 				<li v-for="upload in uploads" :key="upload.id" class="interrupted__row" data-interrupted-row>
 					<div class="interrupted__line">
+						<span class="interrupted__direction" role="img" :aria-label="t(listCopy.upload)"><FilesIcon name="upload" /></span>
 						<HostBadge v-if="hostOf(upload.hostId)" :host="hostOf(upload.hostId)!" :size="14" />
 						<span class="interrupted__name" :title="`${upload.label} → ${hostLabel(upload.hostId)} › ${upload.dir}`">
 							{{ upload.label }}
@@ -70,67 +70,67 @@
 					</p>
 					<div
 						v-if="upload.resume?.phase === 'changed' && mayControl(upload)"
-						class="files-card interrupted__changed"
+						class="app-float surface-float interrupted__changed"
 						role="group"
 						:aria-label="t(copy.changedLabel, { upload: upload.label })"
 						data-interrupted-changed
 					>
-						<p class="files-card__text">
+						<p class="interrupted__changed-text">
 							{{ upload.resume.files.length === 1 ? t(copy.changedOne) : t(copy.changedOther, { count: formatCount(language.formatLocale, upload.resume.files.length) }) }}
 						</p>
 						<ul class="interrupted__files">
 							<li v-for="file in upload.resume.files.slice(0, ROWS_SHOWN)" :key="file.itemId" class="interrupted__file">
 								<span class="interrupted__file-name">{{ changedText(file, language.formatLocale) }}</span>
 								<span v-if="file.answer === null" class="interrupted__file-actions">
-									<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, file.itemId, 'restart')">
+									<AppButton size="small" @click="transfers.answerChanged(upload.id, file.itemId, 'restart')">
 										{{ t(copy.resend) }}
-									</button>
-									<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, file.itemId, 'skip')">
+									</AppButton>
+									<AppButton size="small" @click="transfers.answerChanged(upload.id, file.itemId, 'skip')">
 										{{ t(copy.skip) }}
-									</button>
+									</AppButton>
 								</span>
 								<span v-else class="interrupted__file-answer">
 									{{ t(file.answer === "restart" ? copy.resent : copy.skipped) }}
 								</span>
 							</li>
 						</ul>
-						<div class="files-card__actions interrupted__changed-all">
+						<div class="interrupted__changed-all">
+							<AppButton size="small" @click="transfers.cancelResume(upload.id)">{{ t(dialogActions.cancel) }}</AppButton>
 							<template v-if="upload.resume.files.filter((file) => file.answer === null).length > 1">
-								<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, 'all', 'restart')">
+								<AppButton size="small" @click="transfers.answerChanged(upload.id, 'all', 'restart')">
 									{{ t(copy.resendAll) }}
-								</button>
-								<button type="button" class="files-btn" @click="transfers.answerChanged(upload.id, 'all', 'skip')">
+								</AppButton>
+								<AppButton size="small" @click="transfers.answerChanged(upload.id, 'all', 'skip')">
 									{{ t(copy.skipAll) }}
-								</button>
+								</AppButton>
 							</template>
-							<button type="button" class="files-link" @click="transfers.cancelResume(upload.id)">{{ t(dialogActions.cancel) }}</button>
 						</div>
 					</div>
 					<div v-if="mayControl(upload) && (canResume(upload) || canDiscard(upload))" class="interrupted__actions">
-						<button
+						<AppButton
 							v-if="canResume(upload)"
-							type="button"
-							class="files-btn"
+							kind="quiet"
+							size="small"
 							:disabled="upload.kept === 'reading'"
 							data-interrupted-resume
 							@click="transfers.resumeUploads([upload.id])"
 						>
 							{{ t(copy.resume) }}
-						</button>
-						<button
+						</AppButton>
+						<AppButton
 							v-if="canDiscard(upload)"
-							type="button"
-							class="files-btn"
+							kind="quiet"
+							size="small"
 							data-interrupted-discard
 							@click="transfers.discardUploads([upload.id])"
 						>
 							{{ t(copy.discard) }}
-						</button>
+						</AppButton>
 					</div>
 				</li>
 				<li v-for="row in rows" :key="row.id" class="interrupted__row" data-interrupted-row data-interrupted-download :data-transfer-id="row.id" :data-transfer-channel="row.channelId">
 					<div class="interrupted__line">
-						<FilesIcon name="download" />
+						<span class="interrupted__direction" role="img" :aria-label="t(listCopy.download)"><FilesIcon name="download" /></span>
 						<span class="interrupted__name" :title="row.label">{{ row.label }}</span>
 						<span class="interrupted__dest" :title="row.download.folder">
 							→ {{ t(list.thisComputer) }} › {{ folderName(row.download.folder) }}
@@ -144,17 +144,17 @@
 						{{ interruptionText(row.download, language) }}
 					</p>
 					<div class="interrupted__actions">
-						<button type="button" class="files-btn" data-interrupted-resume @click="downloads.resume(row.id)">
+						<AppButton kind="quiet" size="small" data-interrupted-resume @click="downloads.resume(row.id)">
 							{{ t(resumeLabel(row)) }}
-						</button>
-						<button
-							type="button"
-							class="files-btn"
+						</AppButton>
+						<AppButton
+							kind="quiet"
+							size="small"
 							data-interrupted-discard
 							@click="downloads.order(row.id, { order: 'discard' })"
 						>
 							{{ t(copy.discard) }}
-						</button>
+						</AppButton>
 					</div>
 				</li>
 			</ul>
@@ -169,6 +169,7 @@ import { dialogActions } from "../../i18n/dialog-messages.js";
 import { downloadListMessages as list } from "../../i18n/download-list-messages.js";
 import { interruptedUploadMessages as copy } from "../../i18n/interrupted-upload-messages.js";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { transferListMessages as listCopy } from "../../i18n/transfer-list-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import { useHostsStore } from "../../stores/hosts.js";
@@ -192,6 +193,7 @@ import {
 	resumeText,
 	type UploadView,
 } from "../../utils/transfers-view.js";
+import AppButton from "../AppButton.vue";
 import HostBadge from "../HostBadge.vue";
 import FilesIcon from "./FilesIcon.vue";
 
@@ -316,26 +318,35 @@ function discardAll(): void {
 
 <style scoped>
 .interrupted {
-	margin: 0 0 8px;
-	padding: 6px 8px;
-	border: 1px solid var(--nt-border);
-	border-radius: 6px;
+	margin: 0 0 10px;
 	font-size: 12px;
-	color: var(--nt-sidebar-text, var(--nt-fg));
+	color: var(--s-text);
 }
 
 .interrupted__folded {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
+	align-items: center;
 	gap: 4px;
 	margin: 0;
 }
 
+.interrupted__show {
+	flex: 1;
+	min-width: 0;
+	min-height: 24px;
+	padding: 4px 6px;
+	border: none;
+	border-radius: 6px;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
 .interrupted__head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: baseline;
-	gap: 8px;
+	gap: 0 8px;
 }
 
 .interrupted__title {
@@ -346,19 +357,22 @@ function discardAll(): void {
 
 .interrupted__until {
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
-.interrupted__all,
-.interrupted__actions {
+.interrupted__all {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
 	margin: 6px 0 2px;
 }
 
+/* The first button's word starts where the lines above do. */
 .interrupted__actions {
-	margin: 4px 0 0 20px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin: 4px 0 0 11px;
 }
 
 .interrupted__list {
@@ -371,15 +385,17 @@ function discardAll(): void {
 	padding: 6px 0;
 }
 
-.interrupted__row + .interrupted__row {
-	border-top: 1px dashed var(--nt-border);
-}
-
 .interrupted__line {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
+}
+
+.interrupted__direction {
+	display: inline-flex;
+	flex-shrink: 0;
+	color: var(--s-soft);
 }
 
 .interrupted__name {
@@ -397,93 +413,43 @@ function discardAll(): void {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .interrupted__placed,
 .interrupted__note {
 	margin: 2px 0 0 20px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .interrupted__note--warn {
-	color: var(--nt-badge-warning, var(--nt-badge));
+	color: var(--s-warning);
 	font-weight: 600;
 }
 
-.interrupted__link,
-.files-link {
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--nt-accent);
-	font: inherit;
-	font-size: 11px;
-	font-weight: 600;
-	cursor: pointer;
+.interrupted__changed {
+	margin: 6px 0 2px;
+	padding: 10px 12px;
 }
 
-.interrupted__show {
-	color: inherit;
-	font-size: 12px;
-}
-
-.files-card {
-	margin: 6px 0 2px 20px;
-	padding: 8px 10px;
-	border-radius: 6px;
-	background: rgb(var(--nt-bg-rgb));
-	color: var(--nt-text-strong);
-	border: 1px solid var(--nt-border);
-	box-shadow: var(--nt-shadow);
-}
-
-.files-card__text {
-	margin: 0 0 6px;
+.interrupted__changed-text {
+	margin: 0 0 8px;
 	font-size: 12px;
 	line-height: 1.4;
 	overflow-wrap: anywhere;
 }
 
-.files-card__actions {
+.interrupted__changed-all,
+.interrupted__file-actions {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
+	justify-content: flex-end;
 	gap: 6px;
-	margin-top: 6px;
 }
 
-.files-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 2px 8px;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-size: 11px;
-	cursor: pointer;
-}
-
-.files-btn--primary {
-	background: var(--nt-accent);
-	border-color: var(--nt-accent);
-	color: var(--nt-accent-fg);
-}
-
-.files-btn:disabled {
-	opacity: 0.5;
-	cursor: default;
-}
-
-.files-btn:focus-visible,
-.files-link:focus-visible,
-.interrupted__link:focus-visible {
-	outline: 2px solid var(--nt-accent);
-	outline-offset: 1px;
+.interrupted__changed-all {
+	margin-top: 10px;
 }
 
 .interrupted__files {
@@ -499,7 +465,8 @@ function discardAll(): void {
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 2px 8px;
-	padding: 2px 0;
+	/* The focus ring of its buttons, which the list would cut. */
+	padding: 4px 2px;
 	font-size: 11px;
 }
 
@@ -509,13 +476,19 @@ function discardAll(): void {
 }
 
 .interrupted__file-actions {
-	display: inline-flex;
-	gap: 4px;
 	margin-left: auto;
 }
 
 .interrupted__file-answer {
 	margin-left: auto;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
+}
+
+/* Forced colours drop the ground a hovered line has: it keeps an outline. */
+@media (forced-colors: active) {
+	.interrupted__show:not(:focus-visible) {
+		outline: 1px solid ButtonBorder;
+		outline-offset: -1px;
+	}
 }
 </style>

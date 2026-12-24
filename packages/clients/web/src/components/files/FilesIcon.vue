@@ -11,6 +11,7 @@ type FilesIconName =
 	| "file"
 	| "link"
 	| "up"
+	| "down"
 	| "refresh"
 	| "follow"
 	| "folder-plus"
@@ -37,6 +38,7 @@ const PATHS: Readonly<Record<FilesIconName, readonly string[]>> = {
 		"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
 	],
 	up: ["m5 12 7-7 7 7", "M12 19V5"],
+	down: ["m19 12-7 7-7-7", "M12 5v14"],
 	refresh: [
 		"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
 		"M21 3v5h-5",

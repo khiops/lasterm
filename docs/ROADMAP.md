@@ -7,10 +7,7 @@ what has shipped is in [CHANGELOG.md](../CHANGELOG.md).
 ## Next
 
 1. **Files between machines**
-   - Download several files and folders from a browser too, as one archive
-     ([#840](https://github.com/khiops/lasterm/issues/840); the desktop app has it, with pause and
-     resume).
-   - Then copy or move files from one host to another
+   - Copy or move files from one host to another
      ([#1229](https://github.com/khiops/lasterm/issues/1229)).
    - Pause a running upload, as folder downloads allow
      ([#1342](https://github.com/khiops/lasterm/issues/1342)).

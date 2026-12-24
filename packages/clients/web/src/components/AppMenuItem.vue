@@ -3,7 +3,7 @@
 		type="button"
 		class="app-menu-item"
 		:class="{ 'app-menu-item--danger': danger }"
-		:role="checked === undefined ? 'menuitem' : 'menuitemradio'"
+		:role="checked === undefined ? 'menuitem' : keepOpen ? 'menuitemcheckbox' : 'menuitemradio'"
 		:aria-checked="checked"
 		tabindex="-1"
 		:disabled="disabled"
@@ -26,9 +26,11 @@ import AppIcon from "./AppIcon.vue";
  * An entry of an `AppMenu` (#1378), which it closes before it says `choose`.
  *
  * - `danger`: ends or deletes something.
- * - `checked`: one choice of several, ticked when it is the present one.
+ * - `checked`: one choice of several, ticked when it is the present one; with `keepOpen`, a choice
+ *   of its own, ticked or not beside the others.
  * - `keys`: the shortcut that does the same, written after the text.
- * - `keepOpen`: leaves the menu open, the entry turning into something else in it.
+ * - `keepOpen`: leaves the menu open, for an entry that turns into something else in it, or that is
+ *   ticked with others.
  */
 const props = withDefaults(
 	defineProps<{

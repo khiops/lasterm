@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getVisibleSettingsCategories } from "./settingsCategories.js";
+import { getVisibleSettingsCategories, groupedSettingsCategories } from "./settingsCategories.js";
 import { settingsSchema } from "./settingsSchema.js";
 
 describe("settings reachable where they apply", () => {
@@ -16,19 +16,27 @@ describe("settings reachable where they apply", () => {
 });
 
 describe("settings category visibility", () => {
-	it("shows File transfer after Environment, at every scope (#835)", () => {
-		for (const scope of ["global", "host", "channel"] as const) {
-			const ids = getVisibleSettingsCategories(scope, false).map((cat) => cat.id);
-			expect(ids.indexOf("transfer"), scope).toBe(ids.indexOf("environment") + 1);
-		}
+	const groups = (scope: "global" | "host" | "channel", desktop: boolean) =>
+		groupedSettingsCategories(getVisibleSettingsCategories(scope, desktop)).map((group) => [
+			group.id,
+			group.categories.map((cat) => cat.id),
+		]);
+
+	it("puts the seventeen pages under four groups, in this order (#1378)", () => {
+		expect(groups("global", true)).toEqual([
+			["display", ["appearance", "wallpaper", "tabs", "panes"]],
+			["terminal", ["terminal", "profiles", "environment", "channels", "search", "keybindings"]],
+			["hosts", ["transfer", "agents", "elevation"]],
+			["application", ["startup", "desktop", "confirmations", "logs"]],
+		]);
 	});
 
-	it("shows Logs right after Agents, for the whole app only (#1339)", () => {
-		const ids = getVisibleSettingsCategories("global", false).map((cat) => cat.id);
-		expect(ids[ids.indexOf("agents") + 1]).toBe("logs");
-		for (const scope of ["host", "channel"] as const) {
-			expect(getVisibleSettingsCategories(scope, true).map((cat) => cat.id)).not.toContain("logs");
-		}
+	it.each(["host", "channel"] as const)("has no group without a page at %s scope", (scope) => {
+		expect(groups(scope, true)).toEqual([
+			["display", ["appearance", "wallpaper"]],
+			["terminal", ["terminal", "environment", "search"]],
+			["hosts", ["transfer"]],
+		]);
 	});
 
 	it("hides the desktop category outside Tauri", () => {

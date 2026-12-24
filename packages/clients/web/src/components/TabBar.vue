@@ -44,7 +44,7 @@
 				:title="tabTooltip(tab.id)"
 				:tabindex="tab.id === rovingTabId ? 0 : -1"
 				:data-tab-id="tab.id"
-				:data-keeps-keyboard="tab.id === keptTabId ? '' : undefined"
+				:data-keeps-keyboard="tab.id === keptTabId && idx === activeTabIndex ? '' : undefined"
 				data-zone-item
 				@click="emit('select-tab', idx)"
 				@focus="keyboardTabId = tab.id"
@@ -439,7 +439,8 @@ function focusTab(tabId: string | null): void {
 
 /**
  * The tab in front once the one before it closed from the bar: it keeps the keyboard, which its
- * terminal, coming on screen, would take (TerminalPane.vue). Until the keyboard leaves it.
+ * terminal, coming on screen, would take (TerminalPane.vue). Until the keyboard leaves it, or
+ * another tab comes to the front.
  */
 const keptTabId = ref<string | null>(null);
 
@@ -468,7 +469,8 @@ function onTabKeydown(event: KeyboardEvent, tabId: string, idx: number): void {
 	}
 	if (event.key === "Delete") {
 		event.preventDefault();
-		closeTabFromKeyboard(idx);
+		// Held down, it closes one tab: the keyboard is on the next one by then.
+		if (!event.repeat) closeTabFromKeyboard(idx);
 		return;
 	}
 	const next = listMove(ids.length, at, event.key, "horizontal");

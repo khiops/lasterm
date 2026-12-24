@@ -15,8 +15,8 @@ import { TEXT_CONTRAST_AA, useThemeStore } from "../stores/theme.js";
 import ChannelGroupHeader from "./ChannelGroupHeader.vue";
 import ChannelItem from "./ChannelItem.vue";
 import {
-	drawnGround,
 	EVERY_THEME,
+	everyEntryReads,
 	inEachState,
 	textContrast,
 	textsIn,
@@ -372,6 +372,19 @@ describe.each([
 		if (width === 360) expect(places).toEqual(["in it", "in it"]);
 	});
 
+	it("the host's few groups end inside it, from each corner", async () => {
+		await page.viewport(width, height);
+		groups(3);
+		for (const [x, y] of CORNERS) {
+			openHost(x, y);
+			await drawn();
+			await enterGroups();
+			insideWindow(menu());
+			insideWindow(submenu());
+			apps.pop()?.unmount();
+		}
+	});
+
 	it("the host's 40 groups end inside it, End reaching the last entry, in view", async () => {
 		await page.viewport(width, height);
 		groups(40);
@@ -397,57 +410,13 @@ describe.each([
 	});
 });
 
-/** WCAG's 3:1, which a disabled entry has here. */
-const DISABLED_CONTRAST = 3;
-
-/** Every text of a menu's own entries reads in each state, with and without the keyboard. */
-async function everyEntryReads(of = menu() as HTMLElement): Promise<void> {
-	const entries = [...of.querySelectorAll<HTMLElement>(".app-menu-item")];
-	expect(entries.length).toBeGreaterThan(1);
-	for (const entry of entries) {
-		const off = entry.matches(":disabled");
-		const other = entries.find((el) => el !== entry && !el.matches(":disabled")) as HTMLElement;
-		const written = textsIn(entry);
-		expect(written.length).toBeGreaterThan(0);
-		const wash = (name: string) => {
-			const probe = document.createElement("i");
-			probe.style.background = name;
-			of.appendChild(probe);
-			const ground = drawnGround(probe);
-			probe.remove();
-			return ground;
-		};
-		for (const keyboard of off ? [false] : [false, true]) {
-			// A key, for the focus to be the keyboard's.
-			await userEvent.keyboard("{Home}");
-			(keyboard ? entry : other).focus();
-			expect(entry.matches(":focus-visible")).toBe(keyboard);
-			await inEachState(entry, (state) => {
-				// One wash at a time: two states at once are the pressed one.
-				const [rest, hovered] = keyboard
-					? ["var(--s-selected)", "var(--s-pressed)"]
-					: ["none", "var(--s-hover)"];
-				const drawn = { "at rest": rest, hovered, pressed: "var(--s-pressed)" }[state];
-				if (!off) expect(drawnGround(entry), state).toEqual(wash(drawn));
-				expect(textsIn(entry), state).toEqual(written);
-				for (const text of written) {
-					const what = `${text.textContent?.trim()} ${state}, keyboard ${keyboard}`;
-					expect(textContrast(text), what).toBeGreaterThanOrEqual(
-						off ? DISABLED_CONTRAST : TEXT_CONTRAST_AA,
-					);
-				}
-			});
-		}
-	}
-}
-
 describe.each(Object.keys(EVERY_THEME))("in %s", (name) => {
 	it.each(MENUS)("every text of the %s menu reads, in each state", async (which, open) => {
 		await page.viewport(800, 600);
 		useThemeStore().applyTheme(EVERY_THEME[name] as (typeof EVERY_THEME)[string]);
 		open(100, 100);
 		await drawn();
-		await everyEntryReads();
+		await everyEntryReads(menu() as HTMLElement);
 		if (which !== "host") return;
 		open(100, 100);
 		await drawn();

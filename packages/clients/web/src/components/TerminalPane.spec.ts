@@ -5733,6 +5733,12 @@ describe("TerminalPane asking before a paste of several lines (#1015)", () => {
 		expect(document.activeElement).toBe(terminal().textarea);
 		expect(inputs()).toEqual(["one\rtwo"]);
 
+		// Copy is for what is selected now, not at an earlier opening.
+		xterm.selection = false;
+		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
+		await settle();
+		expect(entry("Copy")?.disabled).toBe(true);
+
 		useSessionStore().connected = false;
 		expect(press({ key: "ContextMenu" }, "shell-key")).toBe(false);
 		await settle();

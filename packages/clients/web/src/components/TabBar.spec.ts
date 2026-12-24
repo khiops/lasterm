@@ -507,7 +507,6 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 		await nextTick();
 		const outside = document.createElement("button");
 		root.append(outside);
-		outside.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
 		outside.focus();
 		await nextTick();
 		await nextTick();
@@ -516,17 +515,23 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 	});
 
 	it.each([
-		["t1", "t2"],
-		["t2", "t1"],
-	])("closing %s from its menu puts the keyboard on %s", async (closed, neighbour) => {
+		["t1", "from its menu", "t2"],
+		["t2", "from its menu", "t1"],
+		["t1", "with Delete", "t2"],
+	])("closing %s %s puts the keyboard on %s", async (closed, how, neighbour) => {
 		const { closeTab } = mountBar(["t0", "t1", "t2"], 0);
 		closeTab.mockImplementation((index: number) => {
 			tabList.value = tabList.value.filter((_, i) => i !== index);
 		});
-		tab("t0").focus();
-		await openMenu(closed);
-		await nextTick();
-		menuItem("Close").click();
+		if (how === "with Delete") {
+			tab(closed).focus();
+			await press("Delete");
+		} else {
+			tab("t0").focus();
+			await openMenu(closed);
+			await nextTick();
+			menuItem("Close").click();
+		}
 		await nextTick();
 		await nextTick();
 		expect(tabList.value).not.toContain(closed);

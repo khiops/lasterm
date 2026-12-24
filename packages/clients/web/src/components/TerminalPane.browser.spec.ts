@@ -29,13 +29,13 @@ import AppMenuItem from "./AppMenuItem.vue";
 import {
 	drawnGround,
 	EVERY_THEME,
+	everyEntryReads,
 	inEachState,
 	layersAt,
 	pixels,
 	type Rgb,
 	sameColour,
 	textContrast,
-	textsIn,
 	themeColour,
 	withoutTransitions,
 } from "./calm-look.fixture.js";
@@ -60,6 +60,7 @@ import {
 	spawnRefused,
 	spawns,
 	T,
+	xterm,
 } from "./TerminalPane.fixture.js";
 
 // The theme sets its tokens on the document, whichever window's stores do it.
@@ -897,25 +898,18 @@ describe("the terminal's menu (#1378)", () => {
 		await page.viewport(800, 600);
 		await openPane();
 		useThemeStore().applyTheme(EVERY_THEME[name] as (typeof EVERY_THEME)[string]);
-		await openMenuAt(100, 60);
-		const entries = [...document.querySelectorAll<HTMLElement>(".context-menu .app-menu-item")];
-		expect(entries.length).toBeGreaterThan(5);
-		// No connection here: "Paste" is among them, and cannot be used.
-		expect(
-			entries.filter((el) => el.matches(":disabled")).map((el) => el.textContent?.trim()),
-		).toEqual(["Copy", "Paste"]);
-		for (const entry of entries) {
-			const least = entry.matches(":disabled") ? 3 : TEXT_CONTRAST_AA;
-			entry.focus();
-			const written = textsIn(entry);
-			expect(written.length).toBeGreaterThan(0);
-			await inEachState(entry, (state) => {
-				expect(textsIn(entry), state).toEqual(written);
-				for (const text of written)
-					expect(textContrast(text), `${text.textContent?.trim()} ${state}`).toBeGreaterThanOrEqual(
-						least,
-					);
-			});
+		// First with nothing selected, in a window that may not type; then with both.
+		for (const off of [["Copy", "Paste"], []]) {
+			if (off.length === 0) {
+				xterm.selection = true;
+				useWriteLockStore().handleWriteLock(T, CLIENT);
+			}
+			await openMenuAt(100, 60);
+			const disabled = [...(menu()?.querySelectorAll(".app-menu-item:disabled") ?? [])];
+			expect(disabled.map((el) => el.textContent?.trim())).toEqual(off);
+			await everyEntryReads(menu() as HTMLElement);
+			await userEvent.keyboard("{Escape}");
+			await settle();
 		}
 	});
 });

@@ -1694,6 +1694,8 @@ describe("a menu over the window", () => {
 				layout: { tabs: ["T1", "T2"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })) },
 			});
 			const tab = document.querySelector('[data-tab-id="TAB-T2"]') as HTMLElement;
+			await userEvent.click(tab);
+			await settle();
 			tab.focus();
 			tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 			await settle();
@@ -1705,6 +1707,20 @@ describe("a menu over the window", () => {
 			await userEvent.keyboard("{Escape}");
 			await settle();
 			expect(document.querySelector(".confirm-dialog")).toBeNull();
+			expect(document.activeElement).toBe(tab);
+			if (entry === "Close All") return;
+			// Confirmed, the tab is still there to take it.
+			tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			(button(entry, menu() as Element) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			(
+				button("Close", document.querySelector(".confirm-dialog") as Element) as HTMLElement
+			).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(1);
 			expect(document.activeElement).toBe(tab);
 		},
 	);
@@ -1781,6 +1797,33 @@ describe("a menu over the window", () => {
 			}
 		},
 	);
+
+	it("Delete held down closes one tab, and a tab opened next takes the keyboard", async () => {
+		const { hub } = await mountWindow({
+			ui: { tabs: { scope: "perHost" } },
+			channels: [live("T1"), live("T2"), live("T3")],
+			layout: {
+				tabs: ["T1", "T2", "T3"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })),
+			},
+		});
+		const tab = (t: string) => document.querySelector(`[data-tab-id="TAB-${t}"]`) as HTMLElement;
+		tab("T1").focus();
+		await userEvent.keyboard("{Delete>}");
+		await settle();
+		expect(document.activeElement).toBe(tab("T2"));
+		const repeated = { key: "Delete", repeat: true, bubbles: true, cancelable: true };
+		tab("T2").dispatchEvent(new KeyboardEvent("keydown", repeated));
+		await settle();
+		await userEvent.keyboard("{/Delete}");
+		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(2);
+		expect(document.activeElement).toBe(tab("T2"));
+		await userEvent.keyboard("{Control>}{Shift>}T{/Shift}{/Control}");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await settle();
+		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(3);
+		expect(document.activeElement?.closest("[data-tab-id]")).toBeNull();
+		expect(document.activeElement).not.toBe(document.body);
+	});
 
 	it("of a pane that is not the active one gives the keyboard to its terminal", async () => {
 		await sideBySide();

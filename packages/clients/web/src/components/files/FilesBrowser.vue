@@ -1300,7 +1300,7 @@ const downloadBlocked = computed<string | null>(() => {
 	if (downloadable.value.length === 0) {
 		return chosen.every((entry) => entry.kind === "symlink") ? t("downloadLink") : c("notFiles");
 	}
-	return singleFile.value === null && !isTauriRuntime() ? c("appOnly") : null;
+	return null;
 });
 
 /** "3 selected, 1 link will be left out", once several rows are. */
@@ -1347,6 +1347,7 @@ async function download(): Promise<void> {
 			entries: selectedEntries.value,
 			cutShort: selection.tookAll.value && shown.truncated > 0,
 			windows: onWindows(),
+			archive: !isTauriRuntime(),
 		});
 		return;
 	}

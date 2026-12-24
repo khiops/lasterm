@@ -270,7 +270,8 @@ Local daemon, single process, binds to 127.0.0.1.
 - Gives a browser several files and folders as one ZIP (`api/file-archive.ts`,
   `transfers/archive.ts`), through a ticket that holds the exact plan. It is read as it is sent and
   never kept on the hub; a file that fails is left out and listed in it, and a lost host cuts the
-  connection rather than end a short archive. No client asks for one yet
+  connection rather than end a short archive. The files panel asks for one in a browser, whose own
+  download manager receives it
 - Lists everything a folder holds (`files/tree.ts`), for a client that downloads it file by file: read
   as the files are, never through the agent; what cannot be read is said, never left out
 - A download with an open response holds its host's connection, as an upload does; its responses
@@ -362,8 +363,10 @@ the file is being placed, it can no longer be cancelled. It is not recorded: a q
 its partial beside the target.
 
 **Downloads from the files panel (#840).** A browser hands one file to its own download manager, by the
-content route's ticketed URL. In the desktop app, files and folders go through the shell's engine
-(below), and the panel shows them in Transfers with the uploads (`stores/downloads.ts`):
+content route's ticketed URL; several files, or folders, come to it as one ZIP, whose name and content
+the card below shows first (`utils/host-archive.ts`). In the desktop app, files and folders go through
+the shell's engine (below), and the panel shows them in Transfers with the uploads
+(`stores/downloads.ts`):
 - **One file** asks where with the system's save dialog, and starts.
 - **Anything else** shows a card first (`DownloadCard.vue`). The page reads each folder chosen with the
   tree route, through the shell's `read_host_tree`: unlike the page's other requests, which end

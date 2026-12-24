@@ -1162,29 +1162,36 @@ describe("Download… (#840)", () => {
 		expect(downloadButton().disabled).toBe(false);
 	});
 
-	it("downloads a selection: in a browser, a folder says where it works", async () => {
+	it("downloads a selection: in a browser, a folder gets the archive's card, a file none", async () => {
 		showEntries([folder("www"), file("notes.md")]);
 		mountBrowser();
 		await settle();
-		rowEl("www").click();
-		await nextTick();
-		expect(downloadButton().disabled).toBe(true);
-		expect(reason()).toBe("Downloading folders works in the Lasterm app for now");
 		rowEl("notes.md").click();
 		await nextTick();
 		expect(downloadButton().disabled).toBe(false);
+		downloadButton().click();
+		await settle();
+		expect(card()).toBeNull();
+		mocks.readHostTree.mockResolvedValue({ ok: true, value: { entries: [] } });
+		rowEl("www").click();
+		await nextTick();
+		downloadButton().click();
+		await vi.waitFor(() => expect(card()?.textContent).toContain("One file: www.zip"));
 	});
 
-	it("downloads a selection: in a browser, several files do not either", async () => {
-		showEntries([file("a.md"), file("b.md")]);
-		mountBrowser();
+	it("downloads a selection: in a browser, several entries, by a reader", async () => {
+		vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+		showEntries([file("Notes.md"), file("notes.md")]);
+		mountBrowser({ writer: false });
 		await settle();
-		rowEl("a.md").click();
-		key(rowEl("a.md"), "a", { ctrlKey: true });
+		rowEl("notes.md").click();
+		key(rowEl("notes.md"), "a", { ctrlKey: true });
 		await nextTick();
-		expect(downloadButton().textContent?.trim()).toBe("Download 2 items…");
-		expect(downloadButton().disabled).toBe(true);
-		expect(reason()).toBe("Downloading folders works in the Lasterm app for now");
+		expect(downloadButton().disabled).toBe(false);
+		downloadButton().click();
+		await vi.waitFor(() => expect(card()?.textContent).toContain("One file: drop.zip"));
+		// This browser runs on Windows, which takes the two names for one.
+		expect(card()?.textContent).toContain("notes (2).md");
 	});
 });
 

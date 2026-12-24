@@ -115,6 +115,67 @@ describe("AgentImportModal", () => {
 		}
 	});
 
+	it("asks again for the confirmation when a file to import changes", async () => {
+		const { agents } = mountDialog();
+		agents.targets = [
+			{
+				os: "linux",
+				arch: "arm64",
+				triple: "aarch64-unknown-linux-musl",
+				status: "missing",
+				expectedVersion: "0.27.3",
+			},
+		];
+		show.value = true;
+		await settle();
+		const dialog = document.querySelector(".agent-import-dialog") as HTMLElement;
+		const [binary, manifest] = [
+			...dialog.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+		] as [HTMLInputElement, HTMLInputElement];
+		const box = dialog.querySelector(".attestation input") as HTMLInputElement;
+		const submit = [...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1);
+		const choose = async (input: HTMLInputElement, files: File[]): Promise<void> => {
+			Object.defineProperty(input, "files", { configurable: true, value: files });
+			input.dispatchEvent(new Event("change"));
+			await settle();
+		};
+		const tick = async (): Promise<void> => {
+			box.click();
+			await settle();
+		};
+		const drop = async (zone: number, file: File): Promise<void> => {
+			const event = new Event("drop", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
+			dialog.querySelectorAll(".drop-zone")[zone]?.dispatchEvent(event);
+			await settle();
+		};
+		const agent = (content: string) => new File([content], "lasterm-agent-linux-arm64");
+		const sums = (content: string) => new File([content], "SHA256SUMS-0.27.3.txt");
+		await choose(binary, [agent("one")]);
+		await choose(manifest, [sums("one")]);
+		// The same name again is another file all the same.
+		for (const [what, change, complete] of [
+			["binary replaced", () => choose(binary, [agent("two")])],
+			["manifest replaced", () => choose(manifest, [sums("two")])],
+			["binary dropped", () => drop(0, agent("three"))],
+			["manifest dropped", () => drop(1, sums("three"))],
+			["binary removed", () => choose(binary, []), () => choose(binary, [agent("four")])],
+			["manifest removed", () => choose(manifest, []), () => choose(manifest, [sums("four")])],
+		] as [string, () => Promise<void>, (() => Promise<void>)?][]) {
+			await tick();
+			expect([box.checked, submit?.disabled], `before: ${what}`).toEqual([true, false]);
+			await change();
+			expect([box.checked, submit?.disabled], what).toEqual([false, true]);
+			if (complete === undefined) continue;
+			await tick();
+			expect([box.checked, submit?.disabled], `ticked, ${what}`).toEqual([true, true]);
+			await complete();
+			expect([box.checked, submit?.disabled], `added after: ${what}`).toEqual([false, true]);
+		}
+		await tick();
+		expect([box.checked, submit?.disabled]).toEqual([true, false]);
+	});
+
 	it("localizes consent and rejection without changing the selected agent, files, or diagnostic", async () => {
 		const { agents, language } = mountDialog();
 		agents.targets = [

@@ -1,5 +1,5 @@
 <template>
-	<!-- The conflict step (#837): a card in the upload's group, not a modal dialog, so that it
+	<!-- The conflict step (#837), of an upload or a download (#840): a card in the upload's group, not a modal dialog, so that it
 	     never takes the keyboard from the terminal when it arrives later. A folder that exists is
 	     summed up first; a folder is never replaced as a whole. -->
 	<div v-if="folders.length > 0 || files.length > 0" class="files-card transfer-conflicts" role="group" :aria-label="t(copy.conflicts, { upload: upload.label })">
@@ -21,20 +21,27 @@
 				</button>
 			</div>
 			<ul v-if="shownFolder === folder.item.itemId" class="transfer-conflicts__files">
-				<li v-for="item in folder.waiting.slice(0, ROWS_SHOWN)" :key="item.itemId" class="transfer-conflicts__file">
-					<span class="transfer-conflicts__name">{{ item.relPath }}</span>
+				<li v-for="item in folder.waiting.slice(0, shownInFolder)" :key="item.itemId" class="transfer-conflicts__file">
+					<span :id="`${uid}-${item.itemId}`" class="transfer-conflicts__name">{{ item.relPath }}</span>
 					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
 					<span v-if="mayControl" class="transfer-conflicts__file-actions">
 						<button
 							v-for="action in actionsFor([item])"
+							:id="`${uid}-${item.itemId}-${action}`"
 							:key="action"
 							type="button"
+							:aria-labelledby="`${uid}-${item.itemId}-${action} ${uid}-${item.itemId}`"
 							class="files-btn"
 							@click="answer(item.itemId, action)"
 						>
 							{{ t(ACTION_LABELS[action]) }}
 						</button>
 					</span>
+				</li>
+				<li v-if="folder.waiting.length > shownInFolder" class="transfer-conflicts__more">
+					<button type="button" class="files-link" @click="shownInFolder += ROWS_SHOWN">
+						{{ t(uploadPreflightMessages.more, { count: number(folder.waiting.length - shownInFolder) }) }}
+					</button>
 				</li>
 			</ul>
 		</div>
@@ -43,14 +50,16 @@
 				{{ files.length === 1 ? t(copy.existsOne) : t(copy.existsMany, { count: number(files.length) }) }}
 			</p>
 			<ul class="transfer-conflicts__files">
-				<li v-for="item in files.slice(0, ROWS_SHOWN)" :key="item.itemId" class="transfer-conflicts__file">
-					<span class="transfer-conflicts__name">{{ item.relPath }}</span>
+				<li v-for="item in files.slice(0, shownFiles)" :key="item.itemId" class="transfer-conflicts__file">
+					<span :id="`${uid}-${item.itemId}`" class="transfer-conflicts__name">{{ item.relPath }}</span>
 					<span class="transfer-conflicts__detail">{{ conflictDetail(item, now, language) }}</span>
 					<span v-if="mayControl" class="transfer-conflicts__file-actions">
 						<button
 							v-for="action in actionsFor([item])"
+							:id="`${uid}-${item.itemId}-${action}`"
 							:key="action"
 							type="button"
+							:aria-labelledby="`${uid}-${item.itemId}-${action} ${uid}-${item.itemId}`"
 							class="files-btn"
 							:class="{ 'files-btn--primary': action === 'skip' }"
 							@click="answer(applyToAll ? 'upload' : item.itemId, action)"
@@ -59,18 +68,24 @@
 						</button>
 					</span>
 				</li>
+				<li v-if="files.length > shownFiles" class="transfer-conflicts__more">
+					<button type="button" class="files-link" @click="shownFiles += ROWS_SHOWN">
+						{{ t(uploadPreflightMessages.more, { count: number(files.length - shownFiles) }) }}
+					</button>
+				</li>
 			</ul>
 		</div>
-		<div v-if="mayControl" class="transfer-conflicts__options">
+		<div v-if="mayControl && (!give || waitingTotal > 1)" class="transfer-conflicts__options">
 			<label class="transfer-conflicts__option">
 				<input v-model="applyToAll" type="checkbox" />
-				{{ waitingTotal > 1 ? t(copy.applyCount, { count: number(waitingTotal) }) : t(copy.applyAll) }}
+				{{ applyLabel }}
 			</label>
-			<label class="transfer-conflicts__option">
+			<label v-if="!give" class="transfer-conflicts__option">
 				<input v-model="always" type="checkbox" />
 				{{ t(copy.always) }}
 			</label>
 			<div
+				v-if="!give"
 				class="transfer-conflicts__scope"
 				:class="{ 'transfer-conflicts__scope--off': !always }"
 				role="radiogroup"
@@ -93,10 +108,12 @@
 import type { TransferConflictAction, TransferScope } from "@lasterm/shared";
 import { computed, ref, useId } from "vue";
 import { appMessages } from "../../i18n/app-messages.js";
+import { downloadListMessages } from "../../i18n/download-list-messages.js";
 import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { pasteConfirmMessages } from "../../i18n/terminal-dialog-messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
+import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
@@ -110,10 +127,12 @@ import {
 } from "../../utils/transfers-view.js";
 
 const props = defineProps<{
-	upload: UploadView;
+	upload: Pick<UploadView, "id" | "label" | "dir" | "items" | "folderConflicts">;
 	/** The upload's own host, which the scope names: the panel may show another by now. */
 	hostLabel: string;
 	mayControl: boolean;
+	/** Takes the answer for a download, which saves none for later: for the items it was shown. */
+	give?: (items: readonly UploadItemView[], action: TransferConflictAction) => void;
 }>();
 
 const ACTION_LABELS: Readonly<Record<TransferConflictAction, LocalizedMessage>> = {
@@ -122,6 +141,7 @@ const ACTION_LABELS: Readonly<Record<TransferConflictAction, LocalizedMessage>> 
 	replace: appMessages.replace,
 };
 
+/** The names a list draws first, and as many more each time they are asked for. */
 const ROWS_SHOWN = 200;
 
 const transfers = useTransfersStore();
@@ -130,16 +150,25 @@ const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 const number = (count: number) => formatCount(language.formatLocale, count);
 const scopeName = useId();
+const uid = useId();
 const now = new Date();
 
 const folders = computed(() => folderConflicts(props.upload));
 const files = computed(() => fileConflicts(props.upload));
-const waitingTotal = computed(() => props.upload.items.filter((item) => item.state === "conflict").length);
+const waiting = computed(() => props.upload.items.filter((item) => item.state === "conflict"));
+const waitingTotal = computed(() => waiting.value.length);
+const applyLabel = computed(() =>
+	waitingTotal.value > 1
+		? t(props.give ? downloadListMessages.applyCount : copy.applyCount, { count: number(waitingTotal.value) })
+		: t(copy.applyAll),
+);
 
 const applyToAll = ref(false);
 const always = ref(false);
 const where = ref<"host" | "global">("host");
 const shownFolder = ref<number | null>(null);
+const shownInFolder = ref(ROWS_SHOWN);
+const shownFiles = ref(ROWS_SHOWN);
 
 function actionsFor(items: readonly UploadItemView[]): TransferConflictAction[] {
 	return conflictActions(items);
@@ -147,9 +176,19 @@ function actionsFor(items: readonly UploadItemView[]): TransferConflictAction[] 
 
 function toggleShow(itemId: number): void {
 	shownFolder.value = shownFolder.value === itemId ? null : itemId;
+	shownInFolder.value = ROWS_SHOWN;
 }
 
 function answer(scope: TransferScope, action: TransferConflictAction): void {
+	if (props.give) {
+		props.give(
+			waiting.value.filter((item) => scope === "upload" || item.itemId === scope),
+			action,
+		);
+		// For those files only: a question that comes next is not answered by this tick.
+		applyToAll.value = false;
+		return;
+	}
 	void transfers.resolve(props.upload.id, scope, action, always.value ? where.value : "once");
 }
 </script>
@@ -233,6 +272,11 @@ function answer(scope: TransferScope, action: TransferConflictAction): void {
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 2px 8px;
+	padding: 2px 0;
+	font-size: 11px;
+}
+
+.transfer-conflicts__more {
 	padding: 2px 0;
 	font-size: 11px;
 }

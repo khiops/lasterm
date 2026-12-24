@@ -54,17 +54,29 @@ fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
 /// Show `folder` in File Explorer, or in the desktop's file manager.
 pub(crate) fn show(folder: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // In quotes always: File Explorer reads a comma as the end of a path.
-        let mut quoted = std::ffi::OsString::from("\"");
-        quoted.push(folder);
-        quoted.push("\"");
-        std::process::Command::new("explorer")
-            .raw_arg(quoted)
-            .spawn()?;
-    }
+    explorer("", folder)?;
     #[cfg(not(windows))]
     std::process::Command::new("xdg-open").arg(folder).spawn()?;
+    Ok(())
+}
+
+/// Show `file` in its folder, selected where the file manager can.
+pub(crate) fn select(file: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return explorer("/select,", file);
+    #[cfg(not(windows))]
+    show(file.parent().unwrap_or(file))
+}
+
+#[cfg(windows)]
+fn explorer(switch: &str, path: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // In quotes always: File Explorer reads a comma as the end of a path.
+    let mut argument = std::ffi::OsString::from(format!("{switch}\""));
+    argument.push(path);
+    argument.push("\"");
+    std::process::Command::new("explorer")
+        .raw_arg(argument)
+        .spawn()?;
     Ok(())
 }

@@ -882,7 +882,7 @@ describe("the active terminal's line", () => {
 			?.querySelector(".terminal-area")
 			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 		await settle();
-		const detach = [...document.querySelectorAll<HTMLElement>(".context-menu__item")].find(
+		const detach = [...document.querySelectorAll<HTMLElement>(".context-menu .app-menu-item")].find(
 			(item) => item.textContent?.trim() === "Detach",
 		);
 		detach?.click();
@@ -1642,6 +1642,205 @@ describe("a menu over the window", () => {
 	});
 
 	it.each([
+		["Edit Host", `.badge-wrapper[data-host-id="${HOST_B}"]`],
+		["Delete", `.badge-wrapper[data-host-id="${HOST_B}"]`],
+		["Kill Terminal", ".channel-item"],
+	])("%s of the menu on %s opens a dialog that gives the keyboard back", async (entry, on) => {
+		await oneTerminal(GROUPED);
+		// The press gives it the keyboard before its menu opens.
+		const target = document.querySelector(on);
+		if (target === null) throw new Error(`nothing at ${on}`);
+		await userEvent.click(target, { button: "right" });
+		await settle();
+		(button(entry, menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(menu()).toBeNull();
+		const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(target);
+	});
+
+	it("asks for the name of a new group from a host's menu, with the keyboard, then gives it back", async () => {
+		await oneTerminal(GROUPED);
+		const badge = document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`) as Element;
+		await userEvent.click(badge, { button: "right" });
+		await settle();
+		(button("Move to Group", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{ArrowRight}{End}");
+		expect(document.activeElement?.textContent?.trim()).toBe("+ New group");
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(menu()).toBeNull();
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		const values = [...(dialog?.querySelectorAll("input") ?? [])].map((field) => field.value);
+		expect(values).toContain("beta");
+		expect(values).not.toContain("alpha");
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(dialogs()).toEqual([]);
+		expect(document.activeElement).toBe(badge);
+	});
+
+	it.each(["Close Others", "Close All"])(
+		"%s of a tab asks with the keyboard, then gives it back to the tab",
+		async (entry) => {
+			await mountWindow({
+				channels: [live("T1"), live("T2")],
+				layout: { tabs: ["T1", "T2"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })) },
+			});
+			const tab = document.querySelector('[data-tab-id="TAB-T2"]') as HTMLElement;
+			await userEvent.click(tab);
+			await settle();
+			tab.focus();
+			tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			(button(entry, menu() as Element) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			const question = document.querySelector(".confirm-dialog");
+			expect(question?.contains(document.activeElement)).toBe(true);
+			await userEvent.keyboard("{Escape}");
+			await settle();
+			expect(document.querySelector(".confirm-dialog")).toBeNull();
+			expect(document.activeElement).toBe(tab);
+			if (entry === "Close All") return;
+			// Confirmed, the tab is still there to take it.
+			tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+			await settle();
+			(button(entry, menu() as Element) as HTMLElement).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			(
+				button("Close", document.querySelector(".confirm-dialog") as Element) as HTMLElement
+			).focus();
+			await userEvent.keyboard("{Enter}");
+			await settle();
+			expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(1);
+			expect(document.activeElement).toBe(tab);
+		},
+	);
+
+	it("of the profiles opens under its button with the keyboard, which pressed again closes it", async () => {
+		await oneTerminal(GROUPED);
+		const chevron = document.querySelector(".tab-bar__add--chevron") as HTMLElement;
+		await userEvent.click(chevron);
+		await settle();
+		expect(menu()?.classList.contains("profile-dropdown")).toBe(true);
+		expect(document.activeElement).toBe(menu()?.querySelector('[role="menuitem"]'));
+		await userEvent.click(chevron);
+		await settle();
+		expect(menu()).toBeNull();
+	});
+
+	it("gives the keyboard to the host's button once its SSH ports are closed", async () => {
+		await oneTerminal({
+			...GROUPED,
+			answers: { [`GET /api/hosts/${HOST_B}/ssh-ports`]: () => json([]) },
+		});
+		focusPane("P1");
+		const badge = document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`) as Element;
+		// No press, which would give the badge the keyboard first: the terminal is what had the keyboard before the menu.
+		badge.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		(button("SSH Ports…", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.querySelector(".ports-dialog")?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(document.querySelector(".ports-dialog")).toBeNull();
+		expect(document.activeElement).toBe(badge);
+	});
+
+	it.each([
+		["from its menu", "the tab in front", "T2", "T3"],
+		["from its menu", "the last tab, in front", "T3", "T2"],
+		["with Delete", "the tab in front", "T2", "T3"],
+	])(
+		"closing %s %s leaves the keyboard on the tab that takes its place",
+		async (how, _, closed, next) => {
+			await mountWindow({
+				channels: [live("T1"), live("T2"), live("T3")],
+				layout: {
+					tabs: ["T1", "T2", "T3"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })),
+				},
+			});
+			const tab = (t: string) => document.querySelector(`[data-tab-id="TAB-${t}"]`) as HTMLElement;
+			await userEvent.click(tab(closed));
+			await settle();
+			// A tab brought to the front by a press gives the keyboard to its terminal.
+			expect(paneWithKeyboard()).toBe(`P-${closed}`);
+			tab(closed).focus();
+			if (how === "with Delete") await userEvent.keyboard("{Delete}");
+			else {
+				tab(closed).dispatchEvent(
+					new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+				);
+				await settle();
+				(button("Close", menu() as Element) as HTMLElement).focus();
+				await userEvent.keyboard("{Enter}");
+			}
+			await settle();
+			expect(tab(closed)).toBeNull();
+			expect(tab(next).getAttribute("aria-selected")).toBe("true");
+			expect(document.activeElement).toBe(tab(next));
+			// Once the keyboard has left it, a press on it gives its terminal the keyboard again.
+			for (const t of ["T1", next]) {
+				await userEvent.click(tab(t));
+				await settle();
+				expect(paneWithKeyboard()).toBe(`P-${t}`);
+			}
+		},
+	);
+
+	it("Delete held down closes one tab, and a tab opened next takes the keyboard", async () => {
+		const { hub } = await mountWindow({
+			ui: { tabs: { scope: "perHost" } },
+			channels: [live("T1"), live("T2"), live("T3")],
+			layout: {
+				tabs: ["T1", "T2", "T3"].map((t) => ({ id: `TAB-${t}`, root: term(t, `P-${t}`) })),
+			},
+		});
+		const tab = (t: string) => document.querySelector(`[data-tab-id="TAB-${t}"]`) as HTMLElement;
+		tab("T1").focus();
+		await userEvent.keyboard("{Delete>}");
+		await settle();
+		expect(document.activeElement).toBe(tab("T2"));
+		const repeated = { key: "Delete", repeat: true, bubbles: true, cancelable: true };
+		tab("T2").dispatchEvent(new KeyboardEvent("keydown", repeated));
+		await settle();
+		await userEvent.keyboard("{/Delete}");
+		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(2);
+		expect(document.activeElement).toBe(tab("T2"));
+		await userEvent.keyboard("{Control>}{Shift>}T{/Shift}{/Control}");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await settle();
+		expect(document.querySelectorAll("[data-tab-id]")).toHaveLength(3);
+		expect(document.activeElement?.closest("[data-tab-id]")).toBeNull();
+		expect(document.activeElement).not.toBe(document.body);
+	});
+
+	it("of a pane that is not the active one gives the keyboard to its terminal", async () => {
+		await sideBySide();
+		focusPane("P1");
+		await settle();
+		pane("P2")
+			?.querySelector(".terminal-pane")
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(menu()).toBeNull();
+		expect(document.activeElement).toBe(pane("P2")?.querySelector(".xterm-helper-textarea"));
+	});
+
+	it.each([
 		["the host rail", ".rail-hosts", "Add new host", ["Edit Host", "Add Host"]],
 		["the terminal list", ".sidebar-list", "Add new group", ["Create Group"]],
 		["a host group", ".group-header", "Rename Group", ["Rename Group"]],
@@ -1692,11 +1891,18 @@ describe("a menu over the window", () => {
 		expect(made[0]?.body).toMatchObject({ name: "web" });
 	});
 
-	it("keeps Escape from the terminal behind until it is released", async () => {
+	it.each([
+		["a host group", ".group-header"],
+		["the terminal", ".terminal-pane"],
+	])("of %s keeps Escape from the terminal behind until it is released", async (_, on) => {
 		await oneTerminal(GROUPED);
 		focusPane("P1");
 		const keys = keysOf("P1");
-		await openGroupMenu();
+		document
+			.querySelector(on)
+			?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		await settle();
+		expect(menu()?.contains(document.activeElement)).toBe(true);
 		await userEvent.keyboard("{Escape>3}");
 		await settle();
 		expect(menu()).toBeNull();

@@ -122,6 +122,7 @@ import {
 	type WindowSetup,
 } from "./App.fixture.js";
 import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
+import { useDownloadsStore } from "./stores/downloads.js";
 import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
 import { useProfilesStore } from "./stores/profiles.js";
@@ -131,6 +132,7 @@ import { useToastStore } from "./stores/toast.js";
 import { useTransfersStore } from "./stores/transfers.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
 import { CONFIRMATIONS } from "./utils/confirmations.js";
+import { listedDownload, ShellDownloads } from "./utils/desktop-downloads.fixture.js";
 import { OPEN_FOLDER_TOKEN_KEY } from "./utils/desktop-open-folder.js";
 
 const live = (id: string, hostId = HOST_A): ChannelRow => ({
@@ -265,7 +267,7 @@ describe("closing an ended terminal asks nothing", () => {
 		});
 
 		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
-		await click("Close Pane", pane("P1") ?? document);
+		await click("Close Pane");
 
 		expect(panesShown()).toEqual(["P2"]);
 		await settle();
@@ -325,6 +327,36 @@ describe("closing an ended terminal asks nothing", () => {
 		expect(asking()).toBe(false);
 		expect(tabs().map((tab) => tab.label)).toEqual(["T3"]);
 		await vi.waitFor(() => expect(deleted(hub)).toEqual(["T1"]));
+	});
+
+	// Wrong implementation: tell the uploads alone what left the tabs.
+	it.each(["pane", "tab"])("says that a download goes on when its %s closes", async (closed) => {
+		await mountWindow({
+			channels: [live("T1"), live("T2"), live("T3")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: split("vertical", term("T1", "P1"), term("T2", "P2")) },
+					{ id: "TAB2", root: term("T3", "P3") },
+				],
+			},
+		});
+		const shell = new ShellDownloads();
+		const stop = useDownloadsStore().follow(shell);
+		onTestFinished(stop);
+		await settle();
+		shell.say([listedDownload("logs", ["under_way"], { terminal: "T1" })]);
+
+		if (closed === "tab") await click("Close T1");
+		else {
+			await focusPane("P1");
+			await press("W", { ctrl: true, shift: true });
+		}
+		await settle();
+
+		expect(useToastStore().messages.map((toast) => toast.text)).toEqual([
+			"1 download continues in Transfers",
+		]);
+		expect(shell.orders).toEqual([]);
 	});
 
 	it("closes a tab over an ended terminal and keeps it listed when the setting keeps them", async () => {
@@ -2165,13 +2197,16 @@ describe("each action of the shortcut table, on its chord", () => {
 		await threeTabs();
 		await rightClick(pane("P2")?.querySelector(".terminal-pane"));
 
-		await click("Split Right", pane("P2") ?? document);
+		await click("Split Right");
 
 		expect(splitAround("P2")).toEqual({ direction: "vertical", halves: [["P2"], ["empty"]] });
 	});
 
-	it("keeps a held Escape out of the terminal after its menu closes", async () => {
-		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+	it.each([
+		["in the Windows desktop", true],
+		["elsewhere", false],
+	])("keeps a held Escape out of the terminal after its menu closes, %s", async (_, windows) => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(windows);
 		onTestFinished(() => desktop.mockRestore());
 		await oneTerminal();
 		const input = focusPane("P1");
@@ -2186,6 +2221,105 @@ describe("each action of the shortcut table, on its chord", () => {
 
 		input.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
 		expect((await press("Escape")).defaultPrevented).toBe(false);
+	});
+
+	it("leaves the question unanswered while the Enter that chose Paste is held", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const read = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("one\ntwo");
+		onTestFinished(() => {
+			desktop.mockRestore();
+			read.mockRestore();
+		});
+		const { hub } = await oneTerminal();
+		focusPane("P1");
+		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
+		expect(document.activeElement?.textContent?.trim()).toBe("Paste");
+		await press("Enter");
+		const card = await vi.waitFor(() => {
+			const shown = document.querySelector<HTMLElement>(".paste-confirm");
+			if (shown === null) throw new Error("no question");
+			return shown;
+		});
+		const paste = button("Paste", card) as HTMLElement;
+		paste.focus();
+		// Happy DOM does not click a native button as the default action of Enter.
+		const held = await press("Enter", { repeat: true });
+		if (!held.defaultPrevented) paste.click();
+		await settle();
+		expect(card.isConnected).toBe(true);
+		expect(hub.frames("INPUT")).toEqual([]);
+
+		paste.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+		expect((await press("Enter")).defaultPrevented).toBe(false);
+		paste.click();
+		await settle();
+		expect(document.querySelector(".paste-confirm")).toBeNull();
+		expect(hub.frames("INPUT")).toHaveLength(1);
+	});
+
+	it("keeps the Enter that chose Paste from the terminal once the question has gone", async () => {
+		const desktop = vi.spyOn(tauriRuntime, "isWindowsDesktop").mockReturnValue(true);
+		const read = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("one\ntwo");
+		onTestFinished(() => {
+			desktop.mockRestore();
+			read.mockRestore();
+		});
+		await oneTerminal();
+		focusPane("P1");
+		await rightClick(pane("P1")?.querySelector(".terminal-pane"));
+		await press("Enter");
+		await vi.waitFor(() => expect(document.querySelector(".paste-confirm")).not.toBeNull());
+		button("Cancel", document.querySelector(".paste-confirm") as Element)?.click();
+		await settle();
+		expect(document.querySelector(".paste-confirm")).toBeNull();
+		focusPane("P1");
+		expect((await press("Enter", { repeat: true })).defaultPrevented).toBe(true);
+	});
+
+	it("leaves the question unanswered while the Enter that chose Delete Host is held", async () => {
+		const { hub } = await mountWindow({
+			hosts: [
+				{ id: HOST_A, label: "alpha", type: "local" },
+				{ id: HOST_B, label: "beta", type: "ssh" },
+			],
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`));
+		await press("End");
+		expect(document.activeElement?.textContent?.trim()).toBe("Delete");
+		await press("Enter");
+		const dialog = await vi.waitFor(() => {
+			const shown = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+			if (shown === null) throw new Error("no question");
+			return shown;
+		});
+		const remove = [...dialog.querySelectorAll("button")].find((el) =>
+			/delete/i.test(el.textContent ?? ""),
+		) as HTMLElement;
+		remove.focus();
+		const held = await press("Enter", { repeat: true });
+		if (!held.defaultPrevented) remove.click();
+		await settle();
+		expect(hub.calls("DELETE", `/api/hosts/${HOST_B}`)).toHaveLength(0);
+
+		remove.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+		expect((await press("Enter")).defaultPrevented).toBe(false);
+		remove.click();
+		await vi.waitFor(() => expect(hub.calls("DELETE", `/api/hosts/${HOST_B}`)).toHaveLength(1));
+	});
+
+	it("closes a host's menu when the host goes", async () => {
+		await mountWindow({
+			hosts: [
+				{ id: HOST_A, label: "alpha", type: "local" },
+				{ id: HOST_B, label: "beta", type: "ssh" },
+			],
+		});
+		await rightClick(document.querySelector(`.badge-wrapper[data-host-id="${HOST_B}"]`));
+		expect(document.querySelector(".ctx-menu")).not.toBeNull();
+		const hosts = useHostsStore();
+		hosts.hosts = hosts.hosts.filter(({ id }) => id !== HOST_B);
+		await settle();
+		expect(document.querySelector(".ctx-menu")).toBeNull();
 	});
 
 	it("splits the tab's terminal from the tab's menu", async () => {
@@ -4063,10 +4197,9 @@ it("gives the keyboard to the button that adds a host when SSH Ports closes with
 	expect(document.activeElement?.getAttribute("aria-label")).toBe("Add new host");
 });
 
-it("keeps SSH Ports behind a password prompt when the menu action arrives late", async () => {
+it("closes a host's menu when a password prompt takes the keyboard", async () => {
 	const { hub } = await mountWindow({
 		hosts: [ALPHA, BRAVO],
-		answers: { [`GET /api/hosts/${BRAVO.id}/ssh-ports`]: () => json([]) },
 	});
 	const badge = document.querySelector<HTMLElement>(`.badge-wrapper[data-host-id="${BRAVO.id}"]`);
 	await rightClick(badge);
@@ -4083,15 +4216,9 @@ it("keeps SSH Ports behind a password prompt when the menu action arrives late",
 	expect(password).not.toBeNull();
 	expect(document.activeElement).toBe(password);
 
-	await click("SSH Ports…");
-	expect(dialogs()).toContain("SSH Ports · bravo");
-	expect(document.querySelector(".ports-dialog")?.parentElement?.inert).toBe(true);
-	expect(document.activeElement).toBe(password);
+	expect(document.querySelector(".ctx-menu")).toBeNull();
 	await press("Tab", {}, document.body);
 	expect(document.activeElement).toBe(password);
-
-	await press("Escape");
-	expect(document.activeElement).toBe(button("Add port"));
 });
 
 it("keeps the host-key decision above a standalone password prompt and restores its keyboard", async () => {
@@ -4917,17 +5044,19 @@ describe("the settings the window reads", () => {
 	describe("tabs.confirmCloseOthers", () => {
 		it("closes the other tabs at once, asking nothing, when set to false", async () => {
 			await tabsT1T2T3({ tabs: { confirmCloseOthers: false } });
-			await rightClick(document.querySelector('.tab-bar [role="tab"]'));
+			// Neither the first nor the one in front.
+			await rightClick(document.querySelector('[data-tab-id="TAB2"]'));
 
 			await click("Close Others");
 
 			expect(confirmationAsked()).toBe(false);
-			expect(tabs()).toHaveLength(1);
+			expect(tabs().map(({ label }) => label)).toEqual(["T2"]);
 		});
 
 		it("asks first, and keeps the tabs until confirmed, by default", async () => {
 			await tabsT1T2T3();
-			await rightClick(document.querySelector('.tab-bar [role="tab"]'));
+			// Neither the first nor the one in front.
+			await rightClick(document.querySelector('[data-tab-id="TAB2"]'));
 
 			await click("Close Others");
 
@@ -4937,7 +5066,7 @@ describe("the settings the window reads", () => {
 			);
 			expect(tabs()).toHaveLength(3);
 			await click("Close", document.querySelector(".confirm-dialog") ?? document);
-			expect(tabs()).toHaveLength(1);
+			expect(tabs().map(({ label }) => label)).toEqual(["T2"]);
 		});
 	});
 

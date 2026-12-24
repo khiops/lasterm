@@ -2,12 +2,13 @@ import { downloadRename } from "@lasterm/shared";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { downloadErrorMessages as copy } from "../i18n/download-error-messages.js";
 import { logsMessages } from "../i18n/logs-messages.js";
-import { formatCount, message } from "../i18n/messages.js";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useToastStore } from "../stores/toast.js";
-import type { DesktopBridge } from "./desktop-uploads.js";
+import { downloadsEngine, shellRefusal } from "./desktop-downloads.js";
+import { type DesktopBridge, tauriBridge } from "./desktop-uploads.js";
 import { formatSize } from "./files-panel.js";
 import { hubRefusal, hubUnreachable } from "./hub-answer.js";
 import { hubFetch } from "./hub-fetch.js";
@@ -16,9 +17,9 @@ import { isTauriRuntime } from "./tauri-runtime.js";
 
 /**
  * Downloading one file of a terminal's host (#840, phase A), or the logs of a
- * machine as one ZIP (#1339). The desktop asks
- * where with its native dialog and writes the bytes itself; the page hears how
- * far it got and how it ended, in a toast. A browser hands an ordinary download
+ * machine as one ZIP (#1339). The desktop asks where with its native dialog and
+ * writes the bytes itself: a file as one of its downloads, with a row in
+ * Transfers; logs followed in a toast. A browser hands an ordinary download
  * of a ticketed URL to its own download manager: the URL carries the ticket,
  * never the bearer.
  */
@@ -35,8 +36,12 @@ export interface DownloadFile {
 	readonly channelId: string;
 	/** The terminal's host: the desktop fetches by host, so closing the terminal breaks nothing. */
 	readonly hostId: string | null;
+	/** What the host is called, for when it is no longer in Lasterm. */
+	readonly hostLabel: string;
 	readonly path: string;
 	readonly name: string;
+	/** Bytes; null when the host did not say. */
+	readonly size: number | null;
 	/** The browser's or desktop's system, for the default name the dialog shows. */
 	readonly windows: boolean;
 }
@@ -53,17 +58,6 @@ function failure(text: () => string): Extract<DownloadStart, { kind: "failed" }>
 		get message() {
 			return text();
 		},
-	};
-}
-
-async function tauriBridge(): Promise<DesktopBridge> {
-	const [{ invoke }, { listen }] = await Promise.all([
-		import("@tauri-apps/api/core"),
-		import("@tauri-apps/api/event"),
-	]);
-	return {
-		invoke: (command, args) => invoke(command, args),
-		listen: (event, handler) => listen(event, (e) => handler(e.payload)),
 	};
 }
 
@@ -150,14 +144,9 @@ export async function downloadMachineLogs(machineId: string): Promise<DownloadSt
 	return { kind: "started" };
 }
 
-/** Start downloading `file`: the desktop's dialog and writer, or the browser's download manager. */
-export async function downloadHostFile(
-	file: DownloadFile,
-	bridge?: () => Promise<DesktopBridge>,
-): Promise<DownloadStart> {
-	if (bridge !== undefined || isTauriRuntime())
-		return downloadOnDesktop(file, bridge ?? tauriBridge);
-	return downloadInBrowser(file);
+/** Start downloading `file`: the desktop's dialog and engine, or the browser's download manager. */
+export async function downloadHostFile(file: DownloadFile): Promise<DownloadStart> {
+	return isTauriRuntime() ? downloadOnDesktop(file) : downloadInBrowser(file);
 }
 
 async function downloadInBrowser(file: DownloadFile): Promise<DownloadStart> {
@@ -206,23 +195,41 @@ function openInBrowser(url: string, name: string): void {
 	anchor.remove();
 }
 
-let nextDownload = 1;
-
-async function downloadOnDesktop(
-	file: DownloadFile,
-	bridgeOf: () => Promise<DesktopBridge>,
-): Promise<DownloadStart> {
+/** The save dialog asks where, and about a name that is taken; the shell's engine does the rest. */
+async function downloadOnDesktop(file: DownloadFile): Promise<DownloadStart> {
 	const language = useDisplayLanguageStore();
-	if (file.hostId === null) {
+	const { hostId } = file;
+	if (hostId === null) {
 		return failure(() => refusalText("HOST_NOT_CONNECTED", file.name, null, language.locale));
 	}
-	return saveOnDesktop(
-		file.windows ? downloadRename(file.name) : file.name,
-		{ host_id: file.hostId, path: file.path },
-		(code, name, said) => refusalText(code, name, said, language.locale),
-		bridgeOf,
-	);
+	const refused = (key: LocalizedMessage, error: unknown) =>
+		failure(() => message(language.locale, key, { detail: shellRefusal(error).text }));
+	const engine = downloadsEngine();
+	let chosen: Awaited<ReturnType<typeof engine.chooseFile>>;
+	try {
+		chosen = await engine.chooseFile(file.windows ? downloadRename(file.name) : file.name);
+	} catch (error) {
+		return refused(copy.saveDialog, error);
+	}
+	if (chosen === null) return { kind: "cancelled" };
+	try {
+		await engine.start({
+			folderId: chosen.folder.id,
+			countId: null,
+			hostId,
+			hostLabel: file.hostLabel,
+			channelId: file.channelId,
+			label: chosen.name,
+			items: [{ source: file.path, path: chosen.name, kind: "file", size: file.size }],
+			existing: null,
+		});
+	} catch (error) {
+		return refused(copy.start, error);
+	}
+	return { kind: "started" };
 }
+
+let nextDownload = 1;
 
 /**
  * Ask where to save `name`, have the shell fetch `wanted` there, and follow it in
@@ -230,8 +237,8 @@ async function downloadOnDesktop(
  */
 async function saveOnDesktop(
 	name: string,
-	wanted: { host_id: string; path: string } | { machine_id: string },
-	refusal: (code: string, name: string, said: string | null) => string,
+	wanted: { machine_id: string },
+	refusal: (code: string) => string,
 	bridgeOf: () => Promise<DesktopBridge>,
 ): Promise<DownloadStart> {
 	const language = useDisplayLanguageStore();
@@ -305,7 +312,7 @@ async function saveOnDesktop(
 					const code = typeof payload.code === "string" ? payload.code : null;
 					const text =
 						code !== null
-							? refusal(code, target.name, typeof payload.error === "string" ? payload.error : null)
+							? refusal(code)
 							: typeof payload.error === "string"
 								? payload.error
 								: refusalText(null, target.name, null, language.locale);

@@ -362,9 +362,6 @@ pub(crate) struct FileJob {
     pub partial: Option<String>,
     /// What the target was when the dialog returned, if anything was there.
     pub existing_at_dialog: Option<Identity>,
-    /// Whether an answer that does not say its length is taken: a machine's logs
-    /// (#1339), made as they are sent. It is whole once it ended normally.
-    pub unknown_length: bool,
 }
 
 /// Write `source` to `job`'s target through its partial, telling `progress`
@@ -401,12 +398,6 @@ pub(crate) fn write_file(
         return Outcome::Failed { error, code };
     }
     let total = source.content_length();
-    if total.is_none() && !job.unknown_length {
-        return Outcome::Failed {
-            error: messages::DOWNLOAD_MISSING_LENGTH.text(locale()).to_owned(),
-            code: None,
-        };
-    }
     started(source.etag(), total);
     let partial_name = job
         .partial
@@ -867,7 +858,6 @@ mod tests {
             name: name.to_string(),
             partial: None,
             existing_at_dialog: identity_of(&dir.join(name)),
-            unknown_length: false,
         }
     }
 
@@ -1483,12 +1473,9 @@ Connection: close
         // Every byte of the archive, and the connection closed before the last chunk.
         let cut = format!("{CHUNKED}4\r\n{}\r\n12\r\n{}\r\n", &zip[..4], &zip[4..]);
         let whole = format!("{cut}0\r\n\r\n");
-        let run = |answer: &str, unknown_length: bool, stays: bool| {
+        let run = |answer: &str, stays: bool| {
             let dir = temp_dir("chunked");
-            let job = FileJob {
-                unknown_length,
-                ..job(&dir, "logs.zip")
-            };
+            let job = job(&dir, "logs.zip");
             let events = stays.then(|| std::sync::mpsc::channel().0);
             let url = answering_server(answer.as_bytes().to_vec(), events);
             let never = AtomicBool::new(false);
@@ -1496,26 +1483,15 @@ Connection: close
             (outcome, dir)
         };
 
-        let (outcome, dir) = run(&whole, true, true);
+        let (outcome, dir) = run(&whole, true);
         assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
         assert_eq!(read(&dir.join("logs.zip")), zip.as_bytes());
         assert_eq!(entries(&dir), vec!["logs.zip"]);
 
-        let (outcome, dir) = run(&cut, true, false);
+        let (outcome, dir) = run(&cut, false);
         assert!(
             matches!(&outcome, Outcome::Failed { error, code: None } if error.starts_with("The download stopped: ")),
             "{outcome:?}"
-        );
-        assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
-
-        // A file's answer says its length, or is refused.
-        let (outcome, dir) = run(&whole, false, true);
-        assert_eq!(
-            outcome,
-            Outcome::Failed {
-                error: "The hub did not say how long the file is".into(),
-                code: None,
-            }
         );
         assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
     }
@@ -1528,10 +1504,7 @@ Connection: close
             let (tell, events) = std::sync::mpsc::channel();
             let url = answering_server(answer.as_bytes().to_vec(), Some(tell));
             let cancel = AtomicBool::new(false);
-            let job = FileJob {
-                unknown_length: true,
-                ..job(&dir, "logs.zip")
-            };
+            let job = job(&dir, "logs.zip");
             let (wrote, written) = std::sync::mpsc::channel();
             let outcome = std::thread::scope(|scope| {
                 let (job, url, cancel) = (&job, &url, &cancel);

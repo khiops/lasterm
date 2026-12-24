@@ -279,6 +279,11 @@ watch(
 	},
 );
 
+// The confirmation is about the files chosen when it was ticked.
+watch([binary, manifest], () => {
+	attested.value = false;
+});
+
 watch(importableTargets, () => {
 	if (props.show) selectFirstAvailableTarget();
 });

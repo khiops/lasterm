@@ -77,6 +77,7 @@ describe("settingsSchema", () => {
 				"openOnDrag",
 				"maxConcurrent",
 				"showHidden",
+				"keepUnfinishedDownloadsDays",
 			]);
 		});
 
@@ -314,6 +315,7 @@ const STORED_AT: Record<string, string> = {
 	"transfer.openOnDrag": "ui:transfer.openOnDrag",
 	"transfer.maxConcurrent": "ui:transfer.maxConcurrent",
 	"transfer.showHidden": "ui:transfer.showHidden",
+	"transfer.keepUnfinishedDownloadsDays": "ui:transfer.keepUnfinishedDownloadsDays",
 };
 
 describe("settingsSchema — where each setting is stored (#937)", () => {

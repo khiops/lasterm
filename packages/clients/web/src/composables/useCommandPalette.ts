@@ -222,6 +222,16 @@ export function useCommandPalette() {
 	const hostRows = useHostRows();
 	const { recentIds, pushRecent } = useRecentPaletteItems();
 
+	/**
+	 * The terminal the write-access command acts on: the active pane's, once it
+	 * has started and while it has not ended. An empty pane has none.
+	 */
+	function writeTarget(): string | null {
+		const channelId = filesPanelStore.focusedChannelId;
+		if (channelId === null || channelsStore.pendingHostOf(channelId) !== undefined) return null;
+		return channelsStore.statusOf(channelId) === "dead" ? null : channelId;
+	}
+
 	// ── Result computation ────────────────────────────────────────────────────
 
 	const results = computed<PaletteItem[]>(() => {
@@ -229,8 +239,7 @@ export function useCommandPalette() {
 		const { prefix, searchQuery } = parsePrefix(raw);
 		const q = searchQuery.toLowerCase();
 
-		// The write-lock state of the active pane's terminal; an empty pane has none.
-		const activeChannelId = filesPanelStore.focusedChannelId;
+		const activeChannelId = writeTarget();
 		const holdsLock = activeChannelId !== null && writeLockStore.isWriter(activeChannelId);
 
 		const scored: ScoredItem[] = [];
@@ -571,7 +580,7 @@ export function useCommandPalette() {
 	// ── Internal action dispatch ──────────────────────────────────────────────
 
 	function _executeAction(actionId: string): void {
-		const activeChannelId = filesPanelStore.focusedChannelId;
+		const activeChannelId = writeTarget();
 
 		switch (actionId) {
 			case "action:toggle-writelock": {

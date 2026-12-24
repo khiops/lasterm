@@ -1113,7 +1113,7 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 // Enter on a host in the palette: a new tab with a terminal on it (#625). With
 // the bar showing one host's tabs, that host comes into view with it.
 // A terminal chosen in the palette is shown as one chosen in the sidebar is.
-commandPalette.onShowChannel.value = (channelId: string) => onSelectChannel(channelId);
+commandPalette.onShowChannel.value = (channelId: string) => onOpenChannelFromList(channelId);
 commandPalette.onOpenHost.value = (hostId: string) => {
 	const tabId = openPendingTab(hostId);
 	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId, tabId);
@@ -3006,7 +3006,7 @@ function onDetachPane(channelId: string): void {
  * Fill a vacant slot with an existing channel.
  */
 function onFillVacant(vacantId: string, channelId: string): void {
-	const tabId = layout.fillVacant(vacantId, channelId);
+	const tabId = fillEmptyPane(vacantId, channelId);
 	followFilledPane(tabId, channelId, channelsStore.channelHostMap.get(channelId));
 }
 
@@ -3016,7 +3016,24 @@ function onFillVacant(vacantId: string, channelId: string): void {
 function onNewTerminalVacant(vacantId: string, hostId: string): void {
 	const tempId = generateId();
 	channelsStore.registerPendingSpawn(tempId, hostId);
-	followFilledPane(layout.fillVacant(vacantId, tempId), tempId, hostId);
+	followFilledPane(fillEmptyPane(vacantId, tempId), tempId, hostId);
+}
+
+/**
+ * Fill an empty pane, which becomes the active one — unless the keyboard is in
+ * the active pane, elsewhere: a host that took time to connect fills the pane
+ * it was chosen in without taking the one in use (#1379).
+ */
+function fillEmptyPane(vacantId: string, channelId: string): string | null {
+	const inFront = layout.activeTab.value?.id;
+	const holder = document.activeElement?.closest('[data-pane-id]')?.getAttribute('data-pane-id');
+	const inUse =
+		inFront !== undefined && holder !== vacantId && holder === layout.activePaneIds.value[inFront]
+			? holder
+			: null;
+	const tabId = layout.fillVacant(vacantId, channelId);
+	if (inUse && tabId !== null && tabId === inFront) layout.setActivePaneId(tabId, inUse);
+	return tabId;
 }
 
 /**

@@ -626,6 +626,29 @@ describe("an empty pane's host, and a new tab", () => {
 		expect(hostInView()).toBe("alpha");
 	});
 
+	// The user went back to work while the host connected (#1379).
+	it("fills the empty pane without taking the pane in use when its host connects", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO_AWAY],
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: split("vertical", term("T1", "P1"), vacant("V1")) }] },
+		});
+		hub.answersSpawns = false;
+		await pickHost("bravo");
+		await vi.waitFor(() => expect(hub.frames("SPAWN")).toHaveLength(1));
+		await mouseDown(pane("P1"));
+		focusPane("P1");
+
+		accept(hub, hub.frames("SPAWN")[0], "B1");
+		await vi.waitFor(() => expect(emptyPaneShown()).toBeNull());
+		await settle();
+
+		expect(paneWithKeyboard()).toBe("P1");
+		expect(document.querySelector(".channel-item--selected")?.getAttribute("data-channel-id")).toBe(
+			"T1",
+		);
+	});
+
 	it("leaves the host in view when a mixed-host tab's other terminal is still starting there", async () => {
 		const { hub } = await mountWindow({
 			hosts: [ALPHA, BRAVO],
@@ -840,12 +863,21 @@ describe("an empty pane's host, and a new tab", () => {
 		);
 		await showTab(0);
 		await mouseDown(pane("LP"));
+		// Still starting, so nothing to take write access on.
+		await press("P", { ctrl: true, shift: true });
+		expect(document.querySelector(".palette-item")).not.toBeNull();
+		expect(document.querySelector(".palette-overlay, .command-palette")?.textContent).not.toContain(
+			"Write Lock",
+		);
+		await press("Escape");
 		await mouseDown(pane("P1"));
 
 		accept(hub, hub.frames("SPAWN")[0], "A1");
 		await settle();
 
 		expect(selectedInSidebar()).toBe("T1");
+		await mouseDown(pane("LP"));
+		await vi.waitFor(() => expect(selectedInSidebar()).toBe("A1"));
 	});
 
 	it("uses the first-leaf fallback when the remembered split pane is empty", async () => {
@@ -2390,14 +2422,56 @@ describe("the terminal the window's commands act on", () => {
 		expect(writeRows()).toEqual([]);
 	});
 
+	// The sidebar keeps the terminal last used, not the tab's first one.
+	it("keeps the selection while the active pane is empty", async () => {
+		await twoPanes(split("horizontal", term("T2", "P2"), vacant("V1")));
+		await mouseDown(pane("P2"));
+
+		await mouseDown(pane("V1"));
+
+		expect(row("T2")?.classList).toContain("channel-item--selected");
+	});
+
+	it("offers no write-access command on an ended terminal", async () => {
+		await twoPanes(term("T2", "P2"), [live("T1"), ended("T2")]);
+		await mouseDown(pane("P2"));
+
+		await press("P", { ctrl: true, shift: true });
+
+		expect(document.querySelector(".palette-item")).not.toBeNull();
+		expect(writeRows()).toEqual([]);
+	});
+
+	it("makes a terminal's pane the active one when another tab holds it", async () => {
+		const { hub } = await mountWindow({
+			channels: [live("T1"), live("T2"), live("T3")],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: term("T3", "P3") },
+					{
+						id: "TAB2",
+						root: split("vertical", term("T1", "P1"), term("T2", "P2")),
+						activePane: "P1",
+					},
+				],
+			},
+		});
+
+		await runPaletteRow("T2");
+		await runPaletteRow("Release Write Lock");
+
+		expect(released(hub)).toEqual(["T2"]);
+	});
+
 	// The first terminal already stands for its tab while an empty pane is active.
 	it("makes the pane of a terminal chosen in the palette the active one", async () => {
 		const { hub } = await twoPanes(vacant("V1"));
 		await mouseDown(pane("V1"));
 
 		await runPaletteRow("T1");
-		await runPaletteRow("Release Write Lock");
 
+		await vi.waitFor(() => expect(paneWithKeyboard()).toBe("P1"));
+		await runPaletteRow("Release Write Lock");
 		expect(released(hub)).toEqual(["T1"]);
 	});
 

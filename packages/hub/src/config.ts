@@ -562,6 +562,7 @@ function keepLineEnds(before: string, edited: string): string {
 export function extractAppearanceConfig(parsed: TOML.JsonMap): AppearanceConfig {
 	const config: AppearanceConfig = {
 		theme: DEFAULT_APPEARANCE.theme,
+		settingsPlacement: DEFAULT_APPEARANCE.settingsPlacement,
 		autoSwitch: { ...DEFAULT_APPEARANCE.autoSwitch },
 		opacity: { ...DEFAULT_APPEARANCE.opacity },
 		scrollbar: { ...DEFAULT_APPEARANCE.scrollbar },
@@ -573,6 +574,9 @@ export function extractAppearanceConfig(parsed: TOML.JsonMap): AppearanceConfig 
 
 	if (typeof raw.theme === "string") {
 		config.theme = raw.theme;
+	}
+	if (raw.settings_placement === "right" || raw.settings_placement === "centre") {
+		config.settingsPlacement = raw.settings_placement;
 	}
 
 	// [appearance.auto_switch]

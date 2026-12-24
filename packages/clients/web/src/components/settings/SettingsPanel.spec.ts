@@ -596,3 +596,59 @@ describe("Settings: the key hints", () => {
 		expect(shownHints()).toBe("↑↓ categories · → or Enter open · Esc close");
 	});
 });
+
+// Settings open on the right or in the centre (#1390): a place only, so nothing is remounted and
+// the keyboard behaves as on the right. The geometry is settingsPlacement.browser.spec.ts.
+describe("Settings: in the centre", () => {
+	function place(settingsPlacement: "right" | "centre"): void {
+		const themes = useThemeStore();
+		themes.appearance = { ...themes.appearance, settingsPlacement };
+	}
+	const centred = () => el(".settings-overlay").classList.contains("settings-overlay--centre");
+
+	it("opens on the right without a stored choice", async () => {
+		mountPanel();
+		await open();
+		expect(centred()).toBe(false);
+	});
+
+	it("moves the open settings at once, keeping the page, the focus and a typed value", async () => {
+		const { settingsStore } = mountPanel({ category: "terminal" });
+		await open();
+		const panel = el(".settings-panel");
+		const input = el(".stub-input") as HTMLInputElement;
+		input.value = "half typed";
+		input.focus();
+		place("centre");
+		await settle();
+		expect(centred()).toBe(true);
+		expect([...document.querySelectorAll(".settings-panel")]).toEqual([panel]);
+		expect(document.activeElement).toBe(input);
+		expect(input.value).toBe("half typed");
+		expect(settingsStore.activeCategory).toBe("terminal");
+	});
+
+	it("closes with Escape and with a click outside, and gives the keyboard back", async () => {
+		place("centre");
+		const { close } = mountPanel();
+		await open();
+		await press("Escape");
+		expect(close).toHaveBeenCalledOnce();
+		expect(document.activeElement).toBe(opener);
+		await open();
+		el(".settings-overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+		await settle();
+		expect(close).toHaveBeenCalledTimes(2);
+		expect(document.activeElement).toBe(opener);
+	});
+
+	it("keeps Tab inside", async () => {
+		place("centre");
+		mountPanel();
+		await open();
+		el(".settings-about-btn").focus();
+		await press("Tab");
+		expect(el(".settings-panel").contains(document.activeElement)).toBe(true);
+		expect(document.activeElement).not.toBe(el(".settings-about-btn"));
+	});
+});

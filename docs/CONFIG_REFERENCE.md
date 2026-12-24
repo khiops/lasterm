@@ -219,6 +219,7 @@ Manual edits take effect when the hub restarts or after the next successful shor
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | theme | string | `"catppuccin-mocha"` | UI theme name |
+| settings_placement | `"right"` \| `"centre"` | `"right"` | Where Settings opens: as a panel against the right edge, or as a dialog in the middle of the window. In a window narrower than 744px, on the right. Settings › Appearance › Settings open |
 
 #### [appearance.auto_switch] — Auto Theme Switching
 

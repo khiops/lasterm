@@ -1047,6 +1047,21 @@ describe("config writes — CONFIG_CHANGED to every client", () => {
 		expect(announced).toEqual([{ type: "CONFIG_CHANGED", scope: "appearance" }]);
 	});
 
+	it("keeps where Settings opens for the next start, with the appearance (#1390)", async () => {
+		const res = await miniServer.inject({
+			method: "PUT",
+			url: "/api/config/appearance",
+			payload: { settingsPlacement: "centre" },
+		});
+		expect(res.statusCode).toBe(200);
+		expect(readFileSync(join(tempDir, "config.toml"), "utf8")).toContain(
+			'settings_placement = "centre"',
+		);
+		const restarted = new ConfigResolver(metaDal);
+		restarted.loadFromFile(tempDir);
+		expect(restarted.appearance.settingsPlacement).toBe("centre");
+	});
+
 	it("announces the global terminal profile", async () => {
 		const res = await miniServer.inject({
 			method: "PUT",

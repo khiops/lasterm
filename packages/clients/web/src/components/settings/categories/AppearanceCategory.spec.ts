@@ -2,18 +2,21 @@
  * Appearance › Host rail › Badge size (#623): one rail for every host, so the
  * setting is global and offered nowhere else.
  */
+import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
 import { useConfigStore } from "../../../stores/config.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import type { Scope } from "../../../stores/settings.js";
+import { useThemeStore } from "../../../stores/theme.js";
 import AppearanceCategory from "./AppearanceCategory.vue";
 
 // No hub: the theme picker's requests get nothing.
-vi.mock("../../../utils/hub-fetch.js", () => ({
-	hubFetch: vi.fn(async () => new Response("[]", { status: 404 })),
+const mocks = vi.hoisted(() => ({
+	hubFetch: vi.fn(async (_url: string, _init?: RequestInit) => new Response("[]", { status: 404 })),
 }));
+vi.mock("../../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 let app: App | null = null;
 let root: HTMLElement;
@@ -49,6 +52,7 @@ afterEach(() => {
 	app = null;
 	root?.remove();
 	vi.restoreAllMocks();
+	mocks.hubFetch.mockClear();
 });
 
 describe("Appearance › Host rail › Badge size", () => {
@@ -92,7 +96,7 @@ describe("Appearance › Host rail › Badge size", () => {
 		};
 		await nextTick();
 		expect(radio("Small").checked).toBe(true);
-		expect(radio("Small").closest("label")?.classList.contains("badge-size-option--on")).toBe(true);
+		expect(radio("Small").closest("label")?.classList.contains("segmented-option--on")).toBe(true);
 	});
 
 	it("updates the radio group's accessible label and option names without changing stored values", async () => {
@@ -150,5 +154,63 @@ describe("Appearance › Keyboard › Show key hints", () => {
 		configStore.uiConfig = { onChannelDead: "readonly", keyboard: { keyHints: false } };
 		await nextTick();
 		expect(keyHintsSwitch()?.checked).toBe(false);
+	});
+});
+
+// Appearance › Settings › Settings open (#1390): one window's dialog, so global only.
+describe("Appearance › Settings open", () => {
+	function placement(label: string): HTMLInputElement | null {
+		const group = root.querySelector('[role="radiogroup"][aria-label="Settings open"]');
+		const option = [...(group?.querySelectorAll("label") ?? [])].find(
+			(l) => l.textContent?.trim() === label,
+		);
+		return option?.querySelector("input") ?? null;
+	}
+
+	it("is offered at global scope, on the right by default", () => {
+		mount("global");
+		expect(placement("On the right")?.checked).toBe(true);
+		expect(placement("In the centre")?.checked).toBe(false);
+	});
+
+	it("is not offered for a host or a terminal", () => {
+		mount("host");
+		expect(placement("In the centre")).toBeNull();
+	});
+
+	it("applies the choice at once and saves it with the appearance", async () => {
+		mount("global");
+		placement("In the centre")?.click();
+		expect(useThemeStore().appearance.settingsPlacement).toBe("centre");
+		await nextTick();
+		expect(placement("In the centre")?.checked).toBe(true);
+		const writes = mocks.hubFetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+		expect(writes.map(([url, init]) => [new URL(url, "http://x").pathname, init?.body])).toEqual([
+			["/api/config/appearance", '{"settingsPlacement":"centre"}'],
+		]);
+	});
+
+	it("previews a hovered theme in the centre too, and restores the one in force", async () => {
+		vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+			run(0);
+			return 1;
+		});
+		mount("global");
+		const themes = useThemeStore();
+		themes.availableThemes = [BUNDLED_THEMES["one-half-dark"]!, BUNDLED_THEMES["solarized-light"]!];
+		themes.initialize();
+		themes.appearance = { ...themes.appearance, settingsPlacement: "centre" };
+		await nextTick();
+		const background = () => document.documentElement.style.getPropertyValue("--nt-bg");
+		const before = background();
+		const card = [...root.querySelectorAll<HTMLElement>(".theme-card")].find((c) =>
+			c.textContent?.includes("solarized-light"),
+		);
+		card?.dispatchEvent(new MouseEvent("mouseenter"));
+		expect(background()).toBe("#fdf6e3");
+		card?.dispatchEvent(new MouseEvent("mouseleave"));
+		expect(background()).toBe(before);
+		vi.unstubAllGlobals();
+		document.documentElement.removeAttribute("style");
 	});
 });

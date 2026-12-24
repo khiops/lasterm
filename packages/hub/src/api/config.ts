@@ -32,7 +32,13 @@ interface ProfilePatchBody {
 	profile: Partial<TerminalProfile>;
 }
 
-const APPEARANCE_KEYS = ["theme", "autoSwitch", "opacity", "scrollbar"] as const;
+const APPEARANCE_KEYS = [
+	"theme",
+	"settingsPlacement",
+	"autoSwitch",
+	"opacity",
+	"scrollbar",
+] as const;
 
 /**
  * The values `PUT /api/config/ui` accepts, by section and key; a key without an
@@ -403,7 +409,7 @@ export function registerConfigRoutes(
 					await configResolver.saveGlobalKey(`appearance.${key}`, subKey, subValue);
 				}
 			} else {
-				// Flat key (theme)
+				// Flat key (theme, settingsPlacement)
 				await configResolver.saveGlobalKey("appearance", key, value);
 			}
 		}

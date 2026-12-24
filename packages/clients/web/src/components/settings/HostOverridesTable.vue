@@ -26,7 +26,7 @@
 						<span class="host-addr">{{ host.type === 'ssh' ? host.sshHost : t('local') }}</span>
 					</td>
 					<td class="col-status">
-						<span v-if="getOverride(host.id)" class="override-badge" :class="`badge-${getOverride(host.id)}`">
+						<span v-if="getOverride(host.id)" class="override-badge">
 							{{ formatOverrideType(getOverride(host.id)!) }}
 						</span>
 						<span
@@ -40,7 +40,7 @@
 					</td>
 					<td class="col-action">
 						<select
-							class="override-select"
+							class="override-select app-field"
 							:aria-label="t('forHost', { host: host.label })"
 							:value="getOverride(host.id) ?? ''"
 							:disabled="saving.has(host.id)"
@@ -233,27 +233,24 @@ onMounted(async () => {
 .host-overrides-table {
 	margin-top: 24px;
 	padding-top: 16px;
-	border-top: 1px solid var(--nt-border);
+	border-top: 1px solid var(--s-line);
 }
 
 .section-title {
 	margin: 0 0 4px 0;
 	font-size: 13px;
 	font-weight: 600;
-	color: var(--nt-fg);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
 }
 
 .section-desc {
 	margin: 0 0 12px 0;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .empty-hosts {
 	font-size: 13px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	padding: 8px 0;
 }
 
@@ -266,17 +263,15 @@ onMounted(async () => {
 .overrides-table th {
 	text-align: left;
 	padding: 6px 8px;
-	font-size: 11px;
-	font-weight: 600;
-	color: var(--nt-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	border-bottom: 1px solid var(--nt-border);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--s-soft);
+	border-bottom: 1px solid var(--s-line);
 }
 
 .override-row td {
 	padding: 8px;
-	border-bottom: 1px solid var(--nt-border);
+	border-bottom: 1px solid var(--s-line);
 	vertical-align: middle;
 }
 
@@ -299,68 +294,37 @@ onMounted(async () => {
 .host-name {
 	display: block;
 	font-weight: 500;
-	color: var(--nt-fg);
+	overflow-wrap: anywhere;
 }
 
 .host-addr {
 	display: block;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
+	overflow-wrap: anywhere;
 }
 
 .override-badge {
 	display: inline-block;
-	padding: 2px 8px;
+	padding: 1px 8px;
+	border: 1px solid var(--s-line);
 	border-radius: 10px;
 	font-size: 11px;
-	font-weight: 600;
-}
-
-.badge-pin {
-	background: rgba(var(--nt-accent-rgb), 0.15);
-	color: var(--nt-accent);
-}
-
-.badge-hide {
-	background: rgba(var(--nt-danger-rgb, 239, 68, 68), 0.15);
-	color: var(--nt-danger);
-}
-
-.badge-default {
-	background: rgba(var(--nt-green-rgb), 0.15);
-	color: var(--nt-green);
 }
 
 .no-override {
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 /* A mark the hub made, not the user (#802). */
 .override-automatic {
 	margin-left: 6px;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .override-select {
 	width: 100%;
-	padding: 4px 8px;
-	background: var(--nt-input-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-size: 12px;
-	font-family: inherit;
-	cursor: pointer;
-}
-
-.override-select:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
-.override-select:focus {
-	outline: none;
-	border-color: var(--nt-accent);
+	min-width: 110px;
 }
 </style>

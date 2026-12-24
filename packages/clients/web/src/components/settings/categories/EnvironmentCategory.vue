@@ -1,6 +1,6 @@
 <template>
-	<div class="environment-category">
-		<section class="settings-section settings-section--first">
+	<div class="environment-category surface-card">
+		<section>
 			<h3 class="section-title">{{ t(copy.title) }}</h3>
 
 			<SettingRow
@@ -28,18 +28,18 @@
 					{{ t(copy.scopeSummary, { changes: describeCounts(editor.counts.value, language.locale, language.formatLocale) }) }}
 				</p>
 
-				<p v-if="editor.agent.value.status === 'loading'" class="env-notice">
+				<p v-if="editor.agent.value.status === 'loading'" class="env-notice text-soft">
 					{{ t(copy.asking) }}
 				</p>
 				<p
 					v-else-if="editor.agent.value.status === 'unavailable'"
-					class="env-notice env-notice--warning"
+					class="env-notice text-warning"
 					role="status"
 				>
 					{{ editor.agent.value.message }}
-					<button class="env-link" type="button" @click="editor.reload()">{{ t(copy.retry) }}</button>
+					<AppButton size="small" @click="editor.reload()">{{ t(copy.retry) }}</AppButton>
 				</p>
-				<p v-else-if="editor.agent.value.status === 'ready'" class="env-notice">
+				<p v-else-if="editor.agent.value.status === 'ready'" class="env-notice text-soft">
 					{{ t(copy.ready, { mode: t(editor.mode.value === 'minimal' ? copy.minimalMode : copy.inheritedMode) }) }}
 				</p>
 
@@ -52,7 +52,7 @@
 					>
 						<input
 							v-if="row.state === 'added'"
-							class="env-input env-input--name"
+							class="app-field env-input env-input--name"
 							type="text"
 							:value="row.name"
 							:aria-label="t(copy.nameOf, { name: row.name })"
@@ -74,7 +74,7 @@
 						</span>
 						<input
 							v-else
-							class="env-input env-input--value"
+							class="app-field env-input env-input--value"
 							type="text"
 							:value="row.value"
 							:aria-label="t(copy.valueOf, { name: row.name })"
@@ -87,33 +87,35 @@
 
 						<span class="env-tag">{{ tag(row) }}</span>
 
-						<button
+						<AppButton
 							v-if="row.state === 'inherited'"
 							class="env-action"
-							type="button"
-							:aria-label="t(copy.remove, { name: row.name })"
+							kind="quiet"
+							icon
+							:label="t(copy.remove, { name: row.name })"
 							:title="t(copy.removeTitle)"
 							@click="editor.remove(row.name)"
 						>
-							✕
-						</button>
-						<button
+							<AppIcon name="close" />
+						</AppButton>
+						<AppButton
 							v-else-if="row.state !== 'removed-above'"
 							class="env-action"
-							type="button"
-							:aria-label="t(copy.restore, { name: row.name })"
+							kind="quiet"
+							icon
+							:label="t(copy.restore, { name: row.name })"
 							:title="t(row.state === 'added' ? copy.undoAddition : copy.undo)"
 							@click="editor.restore(row.name)"
 						>
-							↺
-						</button>
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a8 8 0 1 1 1 7M5 4v6h6" /></svg>
+						</AppButton>
 					</li>
 				</ul>
 
 				<form class="env-add" @submit.prevent="onAdd">
 					<input
 						v-model="newName"
-						class="env-input env-input--name"
+						class="app-field env-input env-input--name"
 						type="text"
 						placeholder="NAME"
 						:aria-label="t(copy.nameToAdd)"
@@ -124,7 +126,7 @@
 					<span class="env-equals">=</span>
 					<input
 						v-model="newValue"
-						class="env-input env-input--value"
+						class="app-field env-input env-input--value"
 						type="text"
 						placeholder="value"
 						:aria-label="t(copy.valueToAdd)"
@@ -132,9 +134,7 @@
 						autocapitalize="off"
 						autocomplete="off"
 					/>
-					<button class="env-button" type="submit" :disabled="newName.trim() === ''">
-						{{ t(copy.add) }}
-					</button>
+					<AppButton type="submit" :disabled="newName.trim() === ''">{{ t(copy.add) }}</AppButton>
 				</form>
 
 				<form
@@ -144,7 +144,7 @@
 				>
 					<input
 						v-model="removedName"
-						class="env-input env-input--name"
+						class="app-field env-input env-input--name"
 						type="text"
 						placeholder="NAME"
 						:aria-label="t(copy.nameToRemove)"
@@ -152,9 +152,7 @@
 						autocapitalize="off"
 						autocomplete="off"
 					/>
-					<button class="env-button" type="submit" :disabled="removedName.trim() === ''">
-						{{ t(copy.removeByName) }}
-					</button>
+					<AppButton type="submit" :disabled="removedName.trim() === ''">{{ t(copy.removeByName) }}</AppButton>
 				</form>
 			</div>
 		</section>
@@ -167,6 +165,8 @@ import { environmentMessages as copy } from "../../../i18n/environment-messages.
 import { type LocalizedMessage, message } from "../../../i18n/messages.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
+import AppButton from "../../AppButton.vue";
+import AppIcon from "../../AppIcon.vue";
 import SettingControl from "../SettingControl.vue";
 import SettingRow from "../SettingRow.vue";
 import { useEnvironmentEditor } from "./environmentEditor.js";
@@ -237,81 +237,78 @@ async function onEnvModeChange(value: unknown): Promise<void> {
 </script>
 
 <style scoped>
+.environment-category {
+	color: var(--s-text);
+}
+
+.section-title {
+	margin: 0 0 12px;
+	font-size: 13px;
+	font-weight: 600;
+}
+
 .env-editor {
+	container-type: inline-size;
 	padding: 12px 0 4px;
 }
 
 .env-help {
 	margin: 0 0 12px;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	max-width: 62ch;
 }
 
 .env-summary {
 	margin: 0 0 10px;
 	font-size: 12px;
-	color: var(--nt-fg);
 }
 
 .env-notice {
 	margin: 0 0 10px;
 	font-size: 12px;
-	color: var(--nt-text-secondary);
 	max-width: 62ch;
 }
 
-.env-notice--warning {
-	color: var(--nt-yellow, var(--nt-fg));
+.env-notice .app-button {
+	margin-left: 6px;
 }
 
-.env-link {
-	background: none;
-	border: none;
-	color: var(--nt-accent);
-	cursor: pointer;
-	font-size: 12px;
-	padding: 0 0 0 4px;
-	text-decoration: underline;
-}
-
+/* One grid for every row, so that the values line up whatever stands after them. */
 .env-rows {
+	display: grid;
+	grid-template-columns: 28% auto minmax(0, 1fr) auto auto;
+	gap: 6px;
 	list-style: none;
 	margin: 0 0 8px;
 	padding: 0;
 }
 
-.env-row,
+.env-row {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
+	align-items: center;
+	min-height: 30px;
+}
+
 .env-add {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	margin-bottom: 6px;
-	min-width: 0;
 }
 
 .env-name {
-	flex: 0 0 28%;
 	font-size: 12px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.env-input {
-	background: var(--nt-bg);
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-fg);
-	font-family: inherit;
-	font-size: 12px;
-	padding: 5px 8px;
-}
-
-.env-input--name {
+.env-add .env-input--name {
 	flex: 0 0 28%;
-	min-width: 0;
-	text-transform: none;
 }
 
 .env-input--value,
@@ -330,44 +327,53 @@ async function onEnvModeChange(value: unknown): Promise<void> {
 .env-row--removed .env-name,
 .env-row--removed-above .env-name,
 .env-value--struck {
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	text-decoration: line-through;
 }
 
 .env-row--changed .env-input--value,
 .env-row--added .env-input {
-	border-color: var(--nt-accent);
+	border-color: var(--s-mark);
 }
 
 .env-equals {
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 }
 
 .env-tag {
 	flex: 0 0 auto;
 	font-size: 11px;
-	color: var(--nt-text-secondary);
+	color: var(--s-soft);
 	white-space: nowrap;
 }
 
-.env-action,
-.env-button {
-	background: none;
-	border: 1px solid var(--nt-border);
-	border-radius: 4px;
-	color: var(--nt-text-secondary);
-	cursor: pointer;
-	font-size: 12px;
-	padding: 4px 8px;
+/* What a row says of itself goes under its value, which would have no room left beside it. */
+@container (max-width: 380px) {
+	.env-rows {
+		grid-template-columns: 28% auto minmax(0, 1fr) auto;
+	}
+	.env-row {
+		row-gap: 2px;
+	}
+	.env-tag {
+		grid-row: 2;
+		grid-column: 3;
+	}
+	.env-tag:empty {
+		display: none;
+	}
+	.env-action {
+		grid-column: 4;
+	}
 }
 
-.env-action:hover,
-.env-button:hover:not(:disabled) {
-	color: var(--nt-fg);
-}
-
-.env-button:disabled {
-	cursor: default;
-	opacity: 0.5;
+.env-action svg {
+	width: 14px;
+	height: 14px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
 </style>

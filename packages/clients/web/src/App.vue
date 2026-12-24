@@ -1190,16 +1190,16 @@ const createChannelGroupDialogVisible = ref(false);
 
 // ─── Per-channel theme cascade ───────────────────────────────────────────────
 
+/** The latest reading of the selected terminal's own theme: an older answer is dropped. */
+let cascadeThemeRequest = 0;
+
 /**
- * When the active channel changes, fetch the resolved cascade for that
- * host+channel and apply the correct theme. Falls back to global theme
- * when no channel is selected.
- */
-/**
- * Resolve and apply the cascade theme for a given channel.
- * Extracted so it can be called from both the watcher and onMounted.
+ * Read the own theme of a terminal, its host's or its own, and give it to the theme store: null
+ * when it has none, or names one the hub does not have. The answer counts only while no other
+ * terminal was selected since.
  */
 async function applyCascadeTheme(channelId: string): Promise<void> {
+	const request = ++cascadeThemeRequest;
 	if (themeStore.availableThemes.length === 0) return;
 	const hostId = channelsStore.channelHostMap.get(channelId) ?? null;
 	if (authStore.token === null) return;
@@ -1218,43 +1218,48 @@ async function applyCascadeTheme(channelId: string): Promise<void> {
 				channel?: { theme?: string } | null;
 			};
 		};
+		if (request !== cascadeThemeRequest) return;
 		// Only apply scope override if there's an explicit host or channel theme
 		const hasChannelOverride = data.terminal.channel?.theme != null;
 		const hasHostOverride = data.terminal.host?.theme != null;
 		if (!hasChannelOverride && !hasHostOverride) {
 			// No explicit scope override — use global appearance theme
 			themeStore.setScopeOverride(null);
-			if (themeStore.currentTheme !== null) {
-				themeStore.applyTheme(themeStore.currentTheme);
-			}
 			return;
 		}
 		const themeName = data.terminal.resolved.theme;
-		if (!themeName) return;
-		const theme = themeStore.availableThemes.find((t) => t.name === themeName);
-		if (theme) {
-			themeStore.setScopeOverride(theme);
-			themeStore.applyTheme(theme);
-		}
+		themeStore.setScopeOverride(
+			themeStore.availableThemes.find((t) => t.name === themeName) ?? null,
+		);
 	} catch {
 		// Non-critical — leave current theme applied
 	}
 }
 
+// Its host counts too, known only once the terminals are listed, and the list of themes: read
+// again, it may hold new colours for the theme shown.
 watch(
-	() => channelsStore.selectedChannelId,
-	async (channelId) => {
+	[
+		() => channelsStore.selectedChannelId,
+		() => channelsStore.channelHostMap.get(channelsStore.selectedChannelId ?? ''),
+		() => themeStore.availableThemes,
+	],
+	async ([channelId]) => {
 		if (channelId === null) {
-			// No channel selected — reapply global theme
+			cascadeThemeRequest++;
 			themeStore.setScopeOverride(null);
-			if (themeStore.currentTheme !== null) {
-				themeStore.applyTheme(themeStore.currentTheme);
-			}
 			return;
 		}
 		await applyCascadeTheme(channelId);
 	},
 );
+
+// A host's or a terminal's settings changed, here or in another window.
+const stopCascadeTheme = configStore.onProfileChange((event) => {
+	const channelId = channelsStore.selectedChannelId;
+	if (channelId !== null && event.scope !== 'global') void applyCascadeTheme(channelId);
+});
+onUnmounted(stopCascadeTheme);
 
 // ─── Window title ────────────────────────────────────────────────────────────
 

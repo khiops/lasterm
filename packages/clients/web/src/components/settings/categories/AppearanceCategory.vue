@@ -251,16 +251,12 @@ async function resetThemeOverride(): Promise<void> {
 			const hostTheme = themeStore.availableThemes.find((t) => t.name === hostThemeName);
 			if (hostTheme) {
 				themeStore.setScopeOverride(hostTheme);
-				themeStore.applyTheme(hostTheme);
 				return;
 			}
 		}
 	}
 	// Host scope reset, or no host override — fall back to global
 	themeStore.setScopeOverride(null);
-	if (themeStore.currentTheme !== null) {
-		themeStore.applyTheme(themeStore.currentTheme);
-	}
 }
 
 // ── Active theme for current scope ────────────────────────────────────
@@ -283,11 +279,7 @@ const activeThemeForScope = computed(() => {
 // ── Theme selection (scope-aware) ──────────────────────────────────────
 
 async function onThemeSelect(theme: LastermTheme): Promise<void> {
-	// Always apply immediately for visual feedback
-	themeStore.applyTheme(theme);
-
 	if (props.scope === "global") {
-		themeStore.setScopeOverride(null);
 		await themeStore.setTheme(theme);
 	} else if (props.scope === "host" || props.scope === "channel") {
 		themeStore.setScopeOverride(theme);

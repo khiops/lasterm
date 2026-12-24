@@ -1,7 +1,7 @@
 import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { effectScope } from "vue";
+import { effectScope, watch } from "vue";
 import { useThemeStore } from "../stores/theme.js";
 import { useAutoSwitch } from "./useAutoSwitch.js";
 
@@ -56,20 +56,17 @@ afterEach(() => {
 	document.documentElement.style.setProperty = originalSetProperty;
 });
 
-/**
- * Track applyTheme action calls via Pinia's $onAction.
- * useAutoSwitch bypasses setTheme (which has SC-14 autoSwitch-disabling logic)
- * and calls applyTheme directly, so we track that action instead.
- */
-function trackSetTheme(store: ReturnType<typeof useThemeStore>): string[] {
-	const calls: string[] = [];
-	store.$onAction(({ name, args }) => {
-		if (name === "applyTheme") {
-			const theme = args[0] as { name: string };
-			calls.push(theme.name);
-		}
-	});
-	return calls;
+/** The names of the global themes the store takes, in order. */
+function trackGlobalTheme(store: ReturnType<typeof useThemeStore>): string[] {
+	const names: string[] = [];
+	watch(
+		() => store.currentTheme,
+		(theme) => {
+			if (theme !== null) names.push(theme.name);
+		},
+		{ flush: "sync" },
+	);
+	return names;
 }
 
 describe("useAutoSwitch", () => {
@@ -78,7 +75,7 @@ describe("useAutoSwitch", () => {
 		const scope = effectScope();
 		scope.run(() => {
 			const store = useThemeStore();
-			const calls = trackSetTheme(store);
+			const calls = trackGlobalTheme(store);
 			const auto = useAutoSwitch();
 			auto.darkThemeName.value = "catppuccin-mocha";
 			auto.lightThemeName.value = "one-half-light";
@@ -94,7 +91,7 @@ describe("useAutoSwitch", () => {
 		const scope = effectScope();
 		scope.run(() => {
 			const store = useThemeStore();
-			const calls = trackSetTheme(store);
+			const calls = trackGlobalTheme(store);
 			const auto = useAutoSwitch();
 			auto.darkThemeName.value = "catppuccin-mocha";
 			auto.lightThemeName.value = "one-half-light";
@@ -109,7 +106,7 @@ describe("useAutoSwitch", () => {
 		const scope = effectScope();
 		scope.run(() => {
 			const store = useThemeStore();
-			const calls = trackSetTheme(store);
+			const calls = trackGlobalTheme(store);
 			const _auto = useAutoSwitch();
 			// enabled stays false
 
@@ -126,7 +123,7 @@ describe("useAutoSwitch", () => {
 		const scope = effectScope();
 		scope.run(() => {
 			const store = useThemeStore();
-			const calls = trackSetTheme(store);
+			const calls = trackGlobalTheme(store);
 			const auto = useAutoSwitch();
 			auto.darkThemeName.value = "catppuccin-mocha";
 			auto.lightThemeName.value = "one-half-light";

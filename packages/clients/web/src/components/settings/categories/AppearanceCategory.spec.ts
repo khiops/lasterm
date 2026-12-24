@@ -2,12 +2,14 @@
  * Appearance › Host rail › Badge size (#623): one rail for every host, so the
  * setting is global and offered nowhere else.
  */
+import { BUNDLED_THEMES } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, nextTick } from "vue";
 import { useConfigStore } from "../../../stores/config.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import type { Scope } from "../../../stores/settings.js";
+import { useThemeStore } from "../../../stores/theme.js";
 import AppearanceCategory from "./AppearanceCategory.vue";
 
 // No hub: the theme picker's requests get nothing.
@@ -150,5 +152,44 @@ describe("Appearance › Keyboard › Show key hints", () => {
 		configStore.uiConfig = { onChannelDead: "readonly", keyboard: { keyHints: false } };
 		await nextTick();
 		expect(keyHintsSwitch()?.checked).toBe(false);
+	});
+});
+
+// The draft of the theme editor is a preview: leaving the editor brings back the theme in force,
+// the own theme of the terminal in front included (#1382).
+describe("Appearance › Theme editor", () => {
+	const ground = () => document.documentElement.style.getPropertyValue("--nt-bg");
+
+	/** The editor open on a new theme, over a terminal in Nord and the global Mocha. */
+	async function openEditor() {
+		mount("global");
+		const theme = useThemeStore();
+		theme.availableThemes = Object.values(BUNDLED_THEMES);
+		theme.initialize();
+		theme.setScopeOverride(BUNDLED_THEMES.nord!);
+		await nextTick();
+		root.querySelector<HTMLElement>(".theme-picker-btn")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".theme-editor")).not.toBeNull());
+		const base = root.querySelector<HTMLSelectElement>("#te-based-on")!;
+		base.value = "dracula";
+		base.dispatchEvent(new Event("change"));
+		await vi.waitFor(() => expect(ground()).toBe("#282a36"));
+		return theme;
+	}
+
+	it("shows its draft, and the terminal's own theme again once closed", async () => {
+		await openEditor();
+
+		root.querySelector<HTMLElement>(".theme-editor-close")?.click();
+
+		await vi.waitFor(() => expect(ground()).toBe("#2e3440"));
+	});
+
+	it("keeps its draft on screen when the global theme changes meanwhile", async () => {
+		const theme = await openEditor();
+
+		theme.setGlobalTheme(BUNDLED_THEMES["one-half-light"]!);
+
+		expect(ground()).toBe("#282a36");
 	});
 });

@@ -124,6 +124,7 @@ import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
 import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
 import { useProfilesStore } from "./stores/profiles.js";
+import { useThemeStore } from "./stores/theme.js";
 import { useToastStore } from "./stores/toast.js";
 import { useTransfersStore } from "./stores/transfers.js";
 import { APP_SHORTCUTS, type AppActionId } from "./utils/app-shortcuts.js";
@@ -5993,5 +5994,178 @@ describe("the offer to restart for a window background, in the display language 
 		expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
 			`Redémarrer pour afficher ${name} ?`,
 		);
+	});
+});
+
+// The theme in force is the own theme of the terminal in front, its host's or its own, else the
+// global one: a change of the global theme happens behind it (#1382).
+describe("a terminal whose host has its own theme", () => {
+	const NORD = "#2e3440";
+	const MOCHA = "#1e1e2e";
+	const DRACULA = "#282a36";
+	const ONE_HALF_LIGHT = "#fafafa";
+	const OF_T1 = `GET /api/config/cascade?host_id=${HOST_A}&channel_id=T1`;
+
+	/** A cascade answer: the global appearance, and the theme the terminal's host names, if any. */
+	const cascade = (theme: string, following: boolean, host?: string) =>
+		json({
+			appearance: {
+				...DEFAULT_APPEARANCE,
+				theme,
+				autoSwitch: {
+					enabled: following,
+					darkTheme: "catppuccin-mocha",
+					lightTheme: "one-half-light",
+				},
+			},
+			terminal: {
+				resolved: { ...DEFAULT_PROFILE, ...(host === undefined ? {} : { theme: host }) },
+				host: host === undefined ? null : { theme: host },
+				channel: null,
+			},
+		});
+
+	/** The window with T1, whose host uses Nord, in front, and T2 on a host with no theme. */
+	async function t1InFront(global: string, following = false) {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2", HOST_B)],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: term("T1", "P1") },
+					{ id: "TAB2", root: term("T2", "P2") },
+				],
+			},
+			answers: {
+				"GET /api/config/cascade": () => cascade(global, following),
+				[OF_T1]: () => cascade(global, following, "nord"),
+			},
+		});
+		const sent: Array<string | undefined> = [];
+		onTestFinished(useThemeStore().onTerminalThemeChange((theme) => sent.push(theme.background)));
+		return { hub, sent };
+	}
+
+	/** The background of the window. */
+	const windowGround = () => document.documentElement.style.getPropertyValue("--nt-bg");
+
+	async function showTab(index: number): Promise<void> {
+		document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[index]?.click();
+		await settle();
+	}
+
+	/** A system in dark mode; the function returned changes it. */
+	function systemInDarkMode(): (dark: boolean) => void {
+		const listeners = new Set<(event: MediaQueryListEvent) => void>();
+		let dark = true;
+		const actual = window.matchMedia.bind(window);
+		vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+			if (!query.includes("prefers-color-scheme")) return actual(query);
+			return {
+				get matches() {
+					return dark;
+				},
+				media: query,
+				addEventListener: (_: string, listener: (event: MediaQueryListEvent) => void) =>
+					listeners.add(listener),
+				removeEventListener: (_: string, listener: (event: MediaQueryListEvent) => void) =>
+					listeners.delete(listener),
+			} as unknown as MediaQueryList;
+		});
+		return (value) => {
+			dark = value;
+			for (const listener of listeners) listener({ matches: value } as MediaQueryListEvent);
+		};
+	}
+
+	it("keeps its theme when the system changes mode, and the global one changes behind it", async () => {
+		const setDark = systemInDarkMode();
+		const { sent } = await t1InFront("catppuccin-mocha", true);
+		expect(windowGround()).toBe(NORD);
+
+		setDark(false);
+		await settle();
+
+		expect(windowGround()).toBe(NORD);
+		expect(new Set(sent)).toEqual(new Set([NORD]));
+		await showTab(1);
+		expect(windowGround()).toBe(ONE_HALF_LIGHT);
+		expect(sent.at(-1)).toBe(ONE_HALF_LIGHT);
+	});
+
+	it("keeps its theme when the settings are read again after a change made elsewhere", async () => {
+		const { hub, sent } = await t1InFront("catppuccin-mocha");
+		hub.answers.set("GET /api/config/cascade", () => cascade("dracula", false));
+		hub.answers.set(OF_T1, () => cascade("dracula", false, "nord"));
+
+		hub.hear({ type: "CONFIG_CHANGED", scope: "appearance" });
+		await settle();
+
+		expect(windowGround()).toBe(NORD);
+		expect(new Set(sent)).toEqual(new Set([NORD]));
+		await showTab(1);
+		expect(windowGround()).toBe(DRACULA);
+		expect(sent.at(-1)).toBe(DRACULA);
+	});
+
+	it("does not give its theme to the terminal selected before its answer came", async () => {
+		const { hub, sent } = await t1InFront("catppuccin-mocha");
+		await showTab(1);
+		expect(windowGround()).toBe(MOCHA);
+		const late = held();
+		hub.answers.set(OF_T1, async () => {
+			await late.promise;
+			return cascade("catppuccin-mocha", false, "nord");
+		});
+
+		await showTab(0);
+		await showTab(1);
+		sent.length = 0;
+		late.release();
+		await settle();
+
+		expect(windowGround()).toBe(MOCHA);
+		expect(sent).not.toContain(NORD);
+	});
+
+	it("takes the theme its host is given in another window", async () => {
+		const { hub } = await t1InFront("catppuccin-mocha");
+		hub.answers.set(OF_T1, () => cascade("catppuccin-mocha", false, "dracula"));
+
+		hub.hear({ type: "CONFIG_CHANGED", scope: "host", hostId: HOST_A });
+		await settle();
+
+		expect(windowGround()).toBe(DRACULA);
+	});
+
+	it("shows the global theme, not the previous terminal's, when its host names one the hub lacks", async () => {
+		const { hub } = await t1InFront("catppuccin-mocha");
+		hub.answers.set(`GET /api/config/cascade?host_id=${HOST_B}&channel_id=T2`, () =>
+			cascade("catppuccin-mocha", false, "gone"),
+		);
+
+		await showTab(1);
+
+		expect(windowGround()).toBe(MOCHA);
+	});
+
+	it("comes back in its theme when Settings close on a global theme chosen there", async () => {
+		await t1InFront("catppuccin-mocha");
+		focusPane("P1");
+		await press(",", { ctrl: true });
+		await click("Appearance");
+		const card = await vi.waitFor(() => {
+			const found = document.querySelector<HTMLElement>('.theme-card[title="dracula"]');
+			if (found === null) throw new Error("no Dracula card");
+			return found;
+		});
+
+		card.dispatchEvent(new MouseEvent("mouseenter"));
+		card.click();
+		await vi.waitFor(() => expect(windowGround()).toBe(DRACULA));
+		document.querySelector<HTMLElement>(".settings-close")?.click();
+
+		await vi.waitFor(() => expect(windowGround()).toBe(NORD));
+		expect(useThemeStore().currentTheme?.name).toBe("dracula");
 	});
 });

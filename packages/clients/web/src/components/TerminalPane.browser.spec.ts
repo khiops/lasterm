@@ -288,22 +288,25 @@ function drawnOver(at: (x: number, y: number) => Rgb, el: Element): string[] {
 
 describe("TerminalPane's header under what covers its terminal", () => {
 	it("is drawn as without the host's tint, which the terminal takes", async () => {
-		const drawn: Array<{ header: string[]; terminal: string[] }> = [];
+		const drawn: Array<{ header: string[]; ground: string }> = [];
 		for (const tint of [
 			{ enabled: false, color: "#000000", opacity: 15 },
 			{ enabled: true, color: "#000000", opacity: 15 },
 		]) {
 			await openLook({ tint });
 			const at = await pixels();
+			const terminal = one(".terminal-container").getBoundingClientRect();
 			drawn.push({
 				header: drawnOver(at, one(".pane-header")),
-				terminal: drawnOver(at, one(".terminal-container")),
+				// Beside the text, where the terminal is drawn whatever its size.
+				ground: at(terminal.left + 3, terminal.top + 10).join(),
 			});
 			closePane();
 			root.remove();
 		}
 		expect(drawn[1]?.header).toEqual(drawn[0]?.header);
-		expect(drawn[1]?.terminal).not.toEqual(drawn[0]?.terminal);
+		// Black at 15 % over the theme's #282c34.
+		expect(drawn.map(({ ground }) => ground)).toEqual(["40,44,52", "34,37,44"]);
 	});
 
 	it("is drawn as before when the connection is lost, which veils the terminal", async () => {

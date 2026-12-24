@@ -3364,6 +3364,13 @@ body,
 	border-width: 0 4px 4px 0;
 }
 
+/* Forced colours give every border the text's colour; this one is ground. */
+@media (forced-colors: active) {
+	.terminal-body {
+		border-color: Canvas;
+	}
+}
+
 .terminal-body--files-left {
 	flex-direction: row-reverse;
 }

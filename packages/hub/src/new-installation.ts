@@ -16,8 +16,8 @@ light_theme = "lasterm-light"
 
 /**
  * Give a new installation the neutral themes, by creating its `config.toml`
- * (#1378). An existing one is left as it is, the theme it shows included:
- * nothing on disk tells "never chose a theme" from "chose the default".
+ * (#1378). Nothing is created or changed for an existing one: nothing on disk
+ * tells "never chose a theme" from "chose the default".
  *
  * New means that none of `meta.db`, `config.toml` and `themes/` exists. A path
  * that cannot be examined counts as present. A development build is never new:

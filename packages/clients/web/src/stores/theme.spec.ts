@@ -740,7 +740,7 @@ describe("useThemeStore — a hub that lists only some of the bundled themes", (
 	it.each([
 		["lasterm-light", false],
 		["lasterm-dark", true],
-	])("keeps the hub's colours of a listed %s", async (name, dark) => {
+	])("keeps the hub's colours of a listed %s, at start and after a change", async (name, dark) => {
 		systemDark = dark;
 		const bundled = BUNDLED_THEMES[name] as LastermTheme;
 		const edited = { ...bundled, colors: { ...bundled.colors, background: "#345678" } };
@@ -749,7 +749,24 @@ describe("useThemeStore — a hub that lists only some of the bundled themes", (
 		const store = await startFollowing();
 
 		expect(shownBackground()).toBe("#345678");
+		systemTurns(!dark);
+		expect(shownBackground()).toBe(dark ? "#ffffff" : "#1e1e1e");
+		systemTurns(dark);
+		expect(shownBackground()).toBe("#345678");
 		expect(store.availableThemes.filter((theme) => theme.name === name)).toEqual([edited]);
+	});
+
+	it("offers any other missing theme too, and keeps the hub's own ones", async () => {
+		const own = { ...nordTheme, name: "my-own" };
+		hubListing([...allBut("nord"), own]);
+		const store = useThemeStore();
+
+		await store.loadThemes();
+
+		const names = store.availableThemes.map((theme) => theme.name);
+		expect(names).toContain("nord");
+		expect(names).toContain("my-own");
+		expect(names).toHaveLength(12);
 	});
 
 	it("keeps the very same list when a reading fails and nothing is missing", async () => {

@@ -1164,7 +1164,7 @@ describe("startHub and what its launch set in the environment (#540)", () => {
 	});
 });
 
-// A new installation starts on the neutral themes; every other one keeps what it shows (#1378).
+// A new installation starts on the neutral themes; the settings of every other one stay as they are (#1378).
 describe("startHub and the theme of a new installation", () => {
 	const TOKEN = "b".repeat(64);
 	const NEUTRAL_CONFIG = {
@@ -1234,6 +1234,8 @@ describe("startHub and the theme of a new installation", () => {
 						return databases;
 					},
 					createServer: async (given) => {
+						given.hubLogger?.log("warn", "a warning line");
+						given.hubLogger?.log("error", "an error line");
 						server = await createServer({
 							...given,
 							tls: getTestTls(),
@@ -1347,7 +1349,8 @@ describe("startHub and the theme of a new installation", () => {
 		expect(warnings).toEqual([]);
 		// The early reading of the file decides where the start's own lines go, and at what level.
 		expect(printed).toContain("security: hub start");
-		expect(printed).not.toContain("hub started");
+		expect(printed).toContain("an error line");
+		expect(printed).not.toContain("a warning line");
 		expect(existsSync(join(stateDir, "logs", "hub.jsonl"))).toBe(false);
 	});
 

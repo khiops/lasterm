@@ -203,7 +203,7 @@ Precondition: 2+ live channels with output, agent running as daemon.
 - Set light theme for "light" and dark theme for "dark"
 - Toggle OS dark mode → theme switches automatically
 - Manually select a theme → auto-switch disables (SC-14)
-- New installation of a release build (no `meta.db`, `config.toml` nor `themes/`) → "lasterm-dark" or "lasterm-light" by the OS mode, and it follows a change of mode; an existing one keeps its theme
+- New installation of a release build (no `meta.db`, `config.toml` nor `themes/`) → "lasterm-dark" or "lasterm-light" by the OS mode, and it follows a change of mode; an existing one keeps its `config.toml` as it is, and shows "catppuccin-mocha" when no theme is set there
 
 ### 24. Background opacity
 

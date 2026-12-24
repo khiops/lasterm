@@ -23,6 +23,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 			fsHooks.readFile?.(String(path));
 			return actual.readFile(path, ...rest);
 		}) as typeof actual.readFile,
+		// A file that cannot be read says so to a look at its permissions too.
+		access: (async (path: string, ...rest: []) => {
+			fsHooks.readFile?.(String(path));
+			return actual.access(path, ...rest);
+		}) as typeof actual.access,
 	};
 });
 vi.mock("node:fs", async (importOriginal) => {
@@ -226,7 +231,7 @@ describe("ThemeManager", () => {
 			});
 		});
 
-		it("lets the hub start when the folder cannot be made", async () => {
+		it("warns once and goes on when the folder cannot be made", async () => {
 			await writeFile(join(tempDir, "themes"), "");
 			const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 			try {

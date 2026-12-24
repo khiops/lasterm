@@ -91,8 +91,8 @@ export const useThemeStore = defineStore("theme", () => {
 		const listed = answer ?? availableThemes.value;
 		const names = new Set(listed.map((theme) => theme.name));
 		const missing = Object.values(BUNDLED_THEMES).filter((theme) => !names.has(theme.name));
-		// A list that did not change keeps its identity: a new one makes the window read the
-		// theme of the terminal in front again.
+		// After a failed reading, a complete list stays the same array: a new one makes the
+		// window read the theme of the terminal in front again.
 		if (answer !== null || missing.length > 0) availableThemes.value = [...listed, ...missing];
 	}
 

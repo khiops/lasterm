@@ -1029,13 +1029,13 @@ function onTabDragEnd(): void {
 }
 
 /* The ground under the counter whatever its state, so its own washes stay off it. */
-.tab-bar__edge .tab-bar__more--left {
+.tab-bar .tab-bar__edge .tab-bar__more--left {
 	left: 0;
 	padding-right: 18px;
 	background: linear-gradient(to right, var(--s-ground) 60%, transparent);
 }
 
-.tab-bar__edge .tab-bar__more--right {
+.tab-bar .tab-bar__edge .tab-bar__more--right {
 	right: 0;
 	padding-left: 18px;
 	background: linear-gradient(to left, var(--s-ground) 60%, transparent);

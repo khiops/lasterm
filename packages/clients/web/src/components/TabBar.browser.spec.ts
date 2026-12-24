@@ -52,7 +52,10 @@ async function mountBar(count: number, widthPx: number): Promise<HTMLElement> {
 	return bar;
 }
 
-const tabs = (bar: HTMLElement) => [...bar.querySelectorAll<HTMLElement>('[role="tab"]')];
+/** The tabs, each with its close button. */
+const tabs = (bar: HTMLElement) => [...bar.querySelectorAll<HTMLElement>(".tab")];
+/** The button that selects a tab: the one the keyboard reaches. */
+const nameOf = (tab: HTMLElement | undefined) => tab?.querySelector('[role="tab"]');
 
 describe("TabBar fit (#1194)", () => {
 	it("shrinks the tabs, without overflow, when they exceed the width at full size", async () => {
@@ -166,7 +169,7 @@ describe("TabBar hidden-tab counters (#1200)", () => {
 		await settle();
 		expect(bar.scrollLeft).toBe(0);
 		expect(counter(bar, "left")).toBeNull();
-		expect(document.activeElement).toBe(tabs(bar)[0]);
+		expect(document.activeElement).toBe(nameOf(tabs(bar)[0]));
 	});
 
 	it("hands the keyboard to the tab when the right counter was the last one, and only then", async () => {
@@ -174,7 +177,7 @@ describe("TabBar hidden-tab counters (#1200)", () => {
 		await settle();
 		counter(bar, "right")?.click(); // many hidden: more remain
 		await settle();
-		expect(tabs(bar)).not.toContain(document.activeElement as HTMLElement);
+		expect(tabs(bar).map(nameOf)).not.toContain(document.activeElement);
 		const addGroup = bar.querySelector<HTMLElement>(".tab-bar__add-group") as HTMLElement;
 		// Leave the last tab 20 px out on the right: one tab hidden.
 		bar.scrollLeft =
@@ -184,7 +187,7 @@ describe("TabBar hidden-tab counters (#1200)", () => {
 		counter(bar, "right")?.click();
 		await settle();
 		expect(counter(bar, "right")).toBeNull();
-		expect(document.activeElement).toBe(tabs(bar)[19]);
+		expect(document.activeElement).toBe(nameOf(tabs(bar)[19]));
 	});
 
 	it("brings the active tab fully into view while the left counter shows", async () => {

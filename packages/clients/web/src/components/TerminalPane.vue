@@ -2733,6 +2733,10 @@ function onDragEnd(): void {
 	background: linear-gradient(var(--s-selected), var(--s-selected)) var(--s-ground);
 }
 
+.exit-status .exit-status__cancel:active {
+	background: linear-gradient(var(--s-pressed), var(--s-pressed)) var(--s-ground);
+}
+
 .exit-status__text {
 	padding: 6px 12px;
 	border-radius: 8px;

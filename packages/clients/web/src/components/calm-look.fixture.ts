@@ -1,0 +1,181 @@
+/**
+ * Test-only: the window's colours as a browser draws them (#1378), and the themes they are
+ * checked in: the bundled ones, and three a user could write that no fixed mix of colours survives.
+ */
+import { BUNDLED_THEMES, type LastermTheme } from "@lasterm/shared";
+import { cdp } from "vitest/browser";
+import { contrastRatio } from "../stores/theme.js";
+
+export type Rgb = [number, number, number];
+
+const MOCHA = BUNDLED_THEMES["catppuccin-mocha"]!;
+const {
+	badgeInfo: _info,
+	badgeWarning: _warning,
+	badgeSuccess: _success,
+	badgeDanger: _danger,
+	...MOCHA_UI
+} = MOCHA.ui;
+
+const awkward = (
+	name: string,
+	type: LastermTheme["type"],
+	colors: Partial<LastermTheme["colors"]>,
+	ui: Partial<LastermTheme["ui"]>,
+): LastermTheme => ({
+	...MOCHA,
+	name,
+	type,
+	colors: { ...MOCHA.colors, ...colors },
+	ui: { ...MOCHA_UI, ...ui },
+});
+
+/** Text and grounds all alike; text, ground and card in clashing colours; colours with an alpha. */
+export const AWKWARD_THEMES: Record<string, LastermTheme> = {
+	"user-midgrey": awkward(
+		"user-midgrey",
+		"dark",
+		{ foreground: "#8f8f8f", background: "#757575", green: "#6f7f6f", yellow: "#8a8a60" },
+		{
+			sidebar: "#707070",
+			hostRail: "#ff0000",
+			tabBar: "#00ff00",
+			border: "#757575",
+			accent: "#7a7a90",
+			badge: "#8a6f6f",
+		},
+	),
+	"user-split": awkward(
+		"user-split",
+		"light",
+		{ foreground: "#444400", background: "#ffff66" },
+		{
+			sidebar: "#220044",
+			sidebarText: "#442266",
+			hostRail: "#ffffff",
+			tabBar: "#ff00ff",
+			accent: "#ffee00",
+			badge: "#ff8800",
+		},
+	),
+	"user-alpha": awkward(
+		"user-alpha",
+		"dark",
+		{ foreground: "#dddddd00", background: "#10101080" },
+		{ sidebar: "#20202040", accent: "#66aaff80" },
+	),
+};
+
+export const EVERY_THEME: Record<string, LastermTheme> = { ...BUNDLED_THEMES, ...AWKWARD_THEMES };
+
+/** Every colour written in a computed value, with its alpha. */
+export function coloursIn(css: string): Array<[...Rgb, number]> {
+	const found: Array<[...Rgb, number]> = [];
+	for (const m of css.matchAll(
+		/rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)|color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/g,
+	)) {
+		found.push(
+			m[1] !== undefined
+				? [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4] ?? 1)]
+				: [Number(m[5]) * 255, Number(m[6]) * 255, Number(m[7]) * 255, Number(m[8] ?? 1)],
+		);
+	}
+	return found;
+}
+
+export function over(top: readonly number[], under: Rgb): Rgb {
+	const alpha = top[3] ?? 1;
+	return [0, 1, 2].map((i) => (top[i] ?? 0) * alpha + (under[i] ?? 0) * (1 - alpha)) as Rgb;
+}
+
+/**
+ * What `el` is drawn on: its own background over each ancestor's, down to the first opaque one. A
+ * background image counts when it is a wash, one colour from end to end.
+ */
+export function drawnGround(el: Element | null): Rgb {
+	const layers: Array<[...Rgb, number]> = [];
+	for (let at = el; at !== null; at = at.parentElement) {
+		const style = getComputedStyle(at);
+		if (style.backgroundImage.startsWith("linear-gradient")) {
+			const wash = coloursIn(style.backgroundImage);
+			if (new Set(wash.map(String)).size !== 1) throw new Error("a gradient, not a wash");
+			layers.push(wash[0]!);
+		}
+		const own = coloursIn(style.backgroundColor)[0];
+		if (own === undefined) throw new Error(`cannot read the background ${style.backgroundColor}`);
+		if (own[3] > 0) layers.push(own);
+		if (own[3] === 1) break;
+	}
+	const base = layers.pop();
+	if (base === undefined || base[3] !== 1) throw new Error("no opaque ground under the element");
+	return layers
+		.reverse()
+		.reduce<Rgb>((ground, layer) => over(layer, ground), [base[0], base[1], base[2]]);
+}
+
+/** The contrast of a text on what it is drawn on, with every opacity over it. */
+export function textContrast(el: Element, pseudo?: string): number {
+	const [r, g, b, alpha] = coloursIn(getComputedStyle(el, pseudo).color)[0]!;
+	let opacity = alpha * (pseudo === undefined ? 1 : Number(getComputedStyle(el, pseudo).opacity));
+	for (let at: Element | null = el; at !== null; at = at.parentElement)
+		opacity *= Number(getComputedStyle(at).opacity);
+	const ground = drawnGround(el);
+	return contrastRatio(over([r, g, b, opacity], ground), ground);
+}
+
+/** The elements within `el`, itself included, that write a text of their own on screen. */
+export function textsIn(el: Element): Element[] {
+	return [el, ...el.querySelectorAll("*")].filter(
+		(at) =>
+			[...at.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim() !== "") &&
+			at.getClientRects().length > 0 &&
+			!at.classList.contains("visually-hidden"),
+	);
+}
+
+async function mouse(type: "mousePressed" | "mouseReleased" | "mouseMoved", el: Element | null) {
+	// The page under test is a frame of the runner's, which may scale it to fit.
+	const frame = window.frameElement?.getBoundingClientRect();
+	const scale = frame === undefined ? 1 : frame.width / window.innerWidth;
+	const box = el?.getBoundingClientRect();
+	const at = {
+		x: box === undefined ? 0 : (frame?.left ?? 0) + (box.left + box.width / 2) * scale,
+		y: box === undefined ? 0 : (frame?.top ?? 0) + (box.top + box.height / 2) * scale,
+	};
+	await cdp().send("Input.dispatchMouseEvent", {
+		type,
+		...at,
+		button: type === "mouseMoved" ? "none" : "left",
+		clickCount: type === "mouseMoved" ? 0 : 1,
+	});
+}
+
+/**
+ * Run `read` with `el` at rest, under the pointer, then pressed; the press ends away from it, so
+ * that it clicks nothing.
+ */
+export async function inEachState(
+	el: Element,
+	read: (state: "at rest" | "hovered" | "pressed") => void,
+): Promise<void> {
+	el.scrollIntoView({ block: "nearest", inline: "nearest" });
+	await mouse("mouseMoved", null);
+	read("at rest");
+	await mouse("mouseMoved", el);
+	if (!el.matches(":hover")) throw new Error("the pointer is not over the element");
+	read("hovered");
+	await mouse("mousePressed", el);
+	if (!el.matches(":active")) throw new Error("the element is not pressed");
+	read("pressed");
+	await mouse("mouseMoved", null);
+	await mouse("mouseReleased", null);
+}
+
+/** No transition, so that a state reads as it settles. */
+export function withoutTransitions(): HTMLStyleElement {
+	const style = document.createElement("style");
+	style.textContent =
+		"*, *::before, *::after { transition: none !important; animation: none !important; }";
+	document.head.appendChild(style);
+	return style;
+}

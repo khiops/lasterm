@@ -14,6 +14,7 @@ import { useHostsStore } from "../stores/hosts.js";
 import { useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
 import { shortcutLabel } from "../utils/app-shortcuts.js";
+import "../styles/base.css";
 import HostRail from "./HostRail.vue";
 
 const STAMP = "2026-09-28T00:00:00.000Z";
@@ -238,11 +239,11 @@ describe("HostRail selection", () => {
 		expect(root.querySelector(".selection-pill")).toBeNull();
 	});
 
-	// A gap in the rail's colour, then the foreground: each theme's own.
+	// A gap in the ground's colour, then its text's: each theme's own.
 	it.each([
-		[DARK, "0 0 0 2px #1e2127, 0 0 0 4px #dcdfe4"],
-		[LIGHT, "0 0 0 2px #e6dfcb, 0 0 0 4px #657b83"],
-	])("draws the ring from the rail's colour and the foreground: %s", async (theme, ring) => {
+		[DARK, "0 0 0 2px #21252b, 0 0 0 4px #dcdfe4"],
+		[LIGHT, "0 0 0 2px #eee8d5, 0 0 0 4px #4c5c62"],
+	])("draws the ring from the ground's colour and its text's: %s", async (theme, ring) => {
 		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
 		const { hostsStore } = mountRail({ columns: 3 });
 		hostsStore.selectHost("b");
@@ -256,7 +257,7 @@ describe("HostRail selection", () => {
 });
 
 describe("HostRail local badge (#656)", () => {
-	it("draws the colour and emoji saved for the local host", async () => {
+	it("draws a tint of the colour, and the emoji, saved for the local host", async () => {
 		const { hostsStore } = mountRail();
 		const disc = (): HTMLElement => badge("local").querySelector(".badge") as HTMLElement;
 		const before = disc().style.backgroundColor;
@@ -286,8 +287,9 @@ describe("HostRail local badge (#656)", () => {
 			icon_value: "🚀",
 		});
 		await nextTick();
-		expect(before).not.toBe("#ff8800");
-		expect(disc().style.backgroundColor).toBe("#ff8800");
+		expect(before).not.toBe("#462e1e");
+		// One part of #ff8800 in the ground of the default theme.
+		expect(disc().style.backgroundColor).toBe("#462e1e");
 		expect(disc().querySelector(".badge-initials")?.textContent).toBe("🚀");
 	});
 });
@@ -762,7 +764,7 @@ describe("HostRail keyboard", () => {
 
 	it.each([
 		[DARK, "2px solid #61afef"],
-		[LIGHT, "2px solid #268bd2"],
+		[LIGHT, "2px solid #2279b6"],
 	])("draws the keyboard's ring from the theme: %s", (theme, ring) => {
 		useThemeStore().applyTheme(BUNDLED_THEMES[theme]!);
 		mountRail({ columns: 3 });

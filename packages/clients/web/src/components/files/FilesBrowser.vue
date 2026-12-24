@@ -627,11 +627,20 @@ function toggleFollowing(): void {
 
 // A path longer than the bar shows its end: the folder listed, and the ones just above it.
 const crumbsList = ref<HTMLElement | null>(null);
+function showPathEnd(): void {
+	const list = crumbsList.value;
+	if (list !== null) list.scrollLeft = list.scrollWidth;
+}
+watch([crumbs, crumbsList], showPathEnd, { flush: "post" });
+// A bar wide enough for the whole path scrolls back to its start: made narrow again, it would
+// hide the folder listed.
 watch(
-	[crumbs, crumbsList],
-	() => {
-		const list = crumbsList.value;
-		if (list !== null) list.scrollLeft = list.scrollWidth;
+	crumbsList,
+	(list, _was, onCleanup) => {
+		if (list === null || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(showPathEnd);
+		observer.observe(list);
+		onCleanup(() => observer.disconnect());
 	},
 	{ flush: "post" },
 );

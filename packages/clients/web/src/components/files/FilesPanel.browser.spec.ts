@@ -739,6 +739,15 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, false]);
 		path.scrollLeft = 0;
 		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([false, true]);
+
+		// Wide enough for the whole path, then narrow again: as the panel maximized, then put back.
+		const panel = root.querySelector(".files-panel") as HTMLElement;
+		panel.style.width = "3000px";
+		await frames();
+		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, true]);
+		panel.style.width = "300px";
+		await frames();
+		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, false]);
 	});
 
 	it.each([

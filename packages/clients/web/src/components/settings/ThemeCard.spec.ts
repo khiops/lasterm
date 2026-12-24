@@ -100,4 +100,16 @@ describe("ThemeCard", () => {
 		mark.remove();
 		expect(getComputedStyle(button).opacity).toBe("1");
 	});
+
+	// Removed under the pointer (Settings closed, the search narrowed), it gets no mouseleave: its
+	// preview would stay over every later theme (#1382).
+	it("ends its preview when it goes", () => {
+		const handlers = mountCard({ isActive: false });
+		card().dispatchEvent(new MouseEvent("mouseenter"));
+
+		app?.unmount();
+		app = null;
+
+		expect(handlers["onPreview-clear"]).toHaveBeenCalledTimes(1);
+	});
 });

@@ -14,7 +14,7 @@ import { terminalNoticeMessages as notice } from "../i18n/terminal-notice-messag
 import type { IWsClient } from "../services/ws-client.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
-import { useThemeStore } from "../stores/theme.js";
+import { hexToRgb, useThemeStore } from "../stores/theme.js";
 import { useToastStore } from "../stores/toast.js";
 import { formatSize } from "../utils/files-panel.js";
 import { pasteFirstLines, pasteLineCount, pasteWarningAsks } from "../utils/paste-confirm.js";
@@ -172,10 +172,10 @@ export function useTerminal(
 	wsClient: IWsClient,
 	profile?: TerminalProfile,
 	/**
-	 * The theme the pane's host names in its own profile (SC-03), read again
-	 * whenever it changes: the pane's host, or that host's profile (#997).
+	 * The theme named by the pane's terminal, else by its host (SC-03), read again
+	 * whenever it changes: the terminal, its host, or one's profile (#997).
 	 */
-	hostThemeName?: MaybeRefOrGetter<string | undefined>,
+	ownThemeName?: MaybeRefOrGetter<string | undefined>,
 	options?: {
 		/**
 		 * The resolved `pasteWarning` of the pane's terminal, read at each paste
@@ -235,10 +235,8 @@ export function useTerminal(
 	}
 	/** The profile applied last, which a new xterm is made with. */
 	let currentProfile = profile;
-	/** Stops following the host's theme, once the pane is closed. */
-	let stopHostTheme: (() => void) | null = null;
-	/** The terminal colours the theme subscription gave last: a new xterm takes them. */
-	let lastTheme: Record<string, string> | null = null;
+	/** Stops following the pane's own theme, once the pane is closed. */
+	let stopOwnTheme: (() => void) | null = null;
 	/** What `TerminalPane` wants told of every xterm's bells and scrolls. */
 	const bellListeners: Array<(heldId: string) => void> = [];
 	const scrollListeners: Array<(term: Terminal) => void> = [];
@@ -668,23 +666,31 @@ export function useTerminal(
 		};
 	}
 
-	/** The theme the pane's host names, when the themes include it (SC-03). */
-	function hostTheme(): ReturnType<typeof useThemeStore>["availableThemes"][number] | undefined {
-		const name = toValue(hostThemeName);
+	/** The theme the pane's terminal or host names, when the themes include it (SC-03). */
+	function ownTheme(): ReturnType<typeof useThemeStore>["availableThemes"][number] | undefined {
+		const name = toValue(ownThemeName);
 		return name ? useThemeStore().availableThemes.find((t) => t.name === name) : undefined;
 	}
 
 	/**
-	 * The terminal colours to draw with: the host's own theme if it has one,
-	 * else those the theme subscription gave last, else the active theme's.
+	 * The terminal colours to draw with: those of a theme being previewed, else
+	 * of the pane's own theme, else of the global one. Never those of the
+	 * window, which takes the own theme of the terminal in front (#1382).
+	 * The pane paints the ground under the text, so it is told its colour.
 	 */
-	function themeInForce(): Record<string, string> {
+	function themeInForce(container: HTMLElement): Record<string, string> {
 		const themeStore = useThemeStore();
-		const own = hostTheme();
-		if (own) return themeStore.toXtermTheme(own.colors);
-		if (lastTheme !== null) return lastTheme;
-		const colors = themeStore.activeTheme?.colors;
-		return colors ? themeStore.toXtermTheme(colors) : {};
+		const theme = themeStore.previewTheme ?? ownTheme() ?? themeStore.currentTheme;
+		if (!theme) return {};
+		container.style.setProperty("--terminal-ground-rgb", hexToRgb(theme.colors.background));
+		return themeStore.toXtermTheme(theme.colors);
+	}
+
+	/** The colours to draw with changed. */
+	function applyColours(): void {
+		if (terminal.value && containerRef.value) {
+			terminal.value.options.theme = themeInForce(containerRef.value);
+		}
 	}
 
 	/**
@@ -706,7 +712,7 @@ export function useTerminal(
 			overviewRuler: {
 				width: terminalScrollbarWidth(themeStore.appearance.scrollbar, scrollbarMarkers),
 			},
-			theme: themeInForce(),
+			theme: themeInForce(container),
 			...size,
 		});
 
@@ -916,17 +922,11 @@ export function useTerminal(
 		};
 		window.addEventListener("nt:scrollbar-changed", onScrollbarChanged);
 
-		// Subscribe to global theme changes so all terminals update live.
-		// Per-host override (SC-03): if a host-specific theme is set, keep it.
-		themeUnsubscribe = themeStore.onTerminalThemeChange((xtermTheme) => {
-			lastTheme = xtermTheme;
-			if (terminal.value) terminal.value.options.theme = themeInForce();
-		});
-		// The host's own theme follows the pane's host, that host's profile, and
+		// The window's colours or the opacity changed: each terminal works its own out again.
+		themeUnsubscribe = themeStore.onTerminalThemeChange(applyColours);
+		// The own theme follows the pane's terminal, its host, their profiles, and
 		// the themes fetched from the hub, which may come after the pane (#997).
-		stopHostTheme = watch(hostTheme, () => {
-			if (terminal.value) terminal.value.options.theme = themeInForce();
-		});
+		stopOwnTheme = watch(ownTheme, applyColours);
 
 		return { cols: term.cols, rows: term.rows };
 	}
@@ -1534,8 +1534,8 @@ export function useTerminal(
 		resizeTimer = null;
 		themeUnsubscribe?.();
 		themeUnsubscribe = null;
-		stopHostTheme?.();
-		stopHostTheme = null;
+		stopOwnTheme?.();
+		stopOwnTheme = null;
 		stopListening();
 		inputDroppedUnsubscribe?.();
 		inputDroppedUnsubscribe = null;

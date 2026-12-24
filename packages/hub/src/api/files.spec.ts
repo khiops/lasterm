@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createToken, revokeToken } from "../auth.js";
 import { type Answer, answering, FakeFilesAgent, sent } from "../files/agent-files.fixture.js";
 import { denyListing } from "../files/denied-folder.fixture.js";
@@ -970,6 +970,8 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			expect(await answer(route)).toEqual(invalid);
 			expect(await answer(route, bearer())).toEqual(invalid);
 			expect(await answer(url, bearer())).toEqual(invalid);
+			const head = await server.inject({ method: "HEAD", url, headers: bearer() });
+			expect(head.statusCode).toBe(404);
 			expect(await status(url)).toBe(200);
 		});
 
@@ -1013,7 +1015,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			["a NUL", ["a\0b"]],
 			["an empty segment", ["d/", "d//b"]],
 			["empty", [""]],
-			["absolute", ["/b", "C:/b"]],
+			["absolute", ["/b", "C:/b", "z:/b"]],
 			["a backslash", ["a\\b"]],
 			["a line break", ["a\nb"]],
 			["half a surrogate pair", ["a\ud800"]],
@@ -1023,7 +1025,7 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			["under a folder the plan does not have", ["e/b"]],
 		])("a dest: %s", async (_what, dests) => {
 			await start();
-			const around = [item("d", "directory"), item("f")];
+			const around = [...["d", "C:", "z:"].map((dest) => item(dest, "directory")), item("f")];
 			expect((await askArchive({ entries: [...around, item("d/b")] })).statusCode).toBe(200);
 			for (const dest of dests) {
 				expect(await refusal(askArchive({ entries: [...around, item(dest)] })), dest).toEqual([
@@ -1036,10 +1038,13 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 		it("an archive's name", async () => {
 			await start();
 			const longest = `${"n".repeat(251)}.zip`;
-			for (const name of [longest, "été (1).zip", "..."]) {
-				const url = await archiveUrl({ name });
-				expect((await plain(url)).headers["content-disposition"]).toContain(
-					`filename*=UTF-8''${encodeURIComponent(name).replace("(", "%28").replace(")", "%29")}`,
+			for (const [name, plainName, encoded] of [
+				[longest, longest, longest],
+				["été (1).zip", "_t_ (1).zip", "%C3%A9t%C3%A9%20%281%29.zip"],
+				["...", "...", "..."],
+			]) {
+				expect((await plain(await archiveUrl({ name }))).headers["content-disposition"]).toBe(
+					`attachment; filename="${plainName}"; filename*=UTF-8''${encoded}`,
 				);
 			}
 			for (const name of [
@@ -1159,13 +1164,19 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 				open = resolve;
 			});
 			const reader = vi.spyOn(HostFilesService.prototype, "archiveReader");
+			onTestFinished(() => {
+				open();
+				reader.mockRestore();
+				request.destroy();
+			});
 			reader.mockImplementationOnce(async () => {
 				await gate;
 				throw new Error("not opened");
 			});
 			const opening = plain(toOpen);
 			await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(1));
-			const waiting = [await archiveUrl(), await archiveUrl()];
+			const small = { entries: [{ ...item("p"), source: at("p.txt") }] };
+			const waiting = [await archiveUrl(small), await archiveUrl(small)];
 			expect(await fifth()).toEqual([429, "TOO_MANY_ARCHIVES"]);
 			// Another token has places of its own.
 			const other = createToken(dbs.meta, { label: "phone", expiresAt: null }).token;
@@ -1182,8 +1193,11 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			await vi.waitFor(async () => expect((await askArchive()).statusCode).toBe(200));
 			expect((await fifth())[0]).toBe(429);
 			// None was taken from another, and one that ended frees its place.
-			for (const url of waiting) expect(await status(url)).toBe(200);
-			expect((await askArchive()).statusCode).toBe(200);
+			for (const url of waiting) {
+				expect(await status(url)).toBe(200);
+				expect((await askArchive()).statusCode).toBe(200);
+				expect((await fifth())[0]).toBe(429);
+			}
 			expect(await status(`/api/hosts/${localHostId}/files/content?ticket=${fileTicket}`)).toBe(
 				200,
 			);
@@ -1200,6 +1214,25 @@ describe("downloads from a terminal's host, over REST (#840)", () => {
 			} finally {
 				vi.useRealTimers();
 			}
+		});
+
+		it("a ticket whose token cannot be checked frees its place", async () => {
+			await start();
+			const { token } = createToken(dbs.meta, { label: "phone", expiresAt: null });
+			const [url = ""] = await Promise.all([1, 2, 3, 4].map(() => archiveUrl({}, bearer(token))));
+			expect((await askArchive({}, bearer(token))).statusCode).toBe(429);
+			const prepare = dbs.meta.prepare.bind(dbs.meta);
+			const outage = vi.spyOn(dbs.meta, "prepare").mockImplementation(((sql: string) => {
+				if (sql.includes("FROM auth_tokens")) throw new Error("database is locked");
+				return prepare(sql);
+			}) as typeof dbs.meta.prepare);
+			onTestFinished(() => {
+				outage.mockRestore();
+			});
+			expect(await answer(url)).toEqual({ statusCode: 503, error: "AUTH_UNAVAILABLE" });
+			outage.mockRestore();
+			expect((await askArchive({}, bearer(token))).statusCode).toBe(200);
+			expect((await askArchive({}, bearer(token))).statusCode).toBe(429);
 		});
 
 		it("tickets of files and of archives never take each other's place", async () => {

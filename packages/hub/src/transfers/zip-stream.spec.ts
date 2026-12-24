@@ -1,7 +1,15 @@
-import { appendFileSync, mkdirSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	mkdirSync,
+	symlinkSync,
+	truncateSync,
+	unlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
 	execKind,
 	HOST,
@@ -12,7 +20,7 @@ import {
 	sftpKind,
 } from "../files/read-host.fixture.js";
 import { machineStyle } from "../files/upload-backends.fixture.js";
-import { ZipWriter } from "./zip-stream.js";
+import { ZipWriter, zipStream } from "./zip-stream.js";
 
 /** An entry as the archive's directory has it, and the bytes it points to. */
 interface Entry {
@@ -169,6 +177,15 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 			]);
 		});
 
+		it("a file's bytes as they are, read in several parts", async () => {
+			await start(LOCAL);
+			const bytes = Buffer.from(Array.from({ length: 200_000 }, (_, index) => index % 251));
+			writeFileSync(harness.local("data.bin"), bytes);
+			const zip = await archive([file("data.bin")]);
+			expect(zip.subarray(38, 38 + bytes.length).equals(bytes)).toBe(true);
+			expect(read(zip)[0]?.crc).toBe(0xa745_c145);
+		});
+
 		it("a folder is written without being read, and the answer is an attachment under its name", async () => {
 			await start(LOCAL);
 			const issued = await harness.server.inject({
@@ -258,17 +275,37 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 			expect(hex(end, 76)).toBe("504b05060000000002000200" + "7e000000" + "ffffffff" + "0000");
 		});
 
+		it("a file past 4 GiB", async () => {
+			const [local, descriptor, , , first] = await partsOf([4_294_967_301, 0]);
+			expect(hex(local, 18, 30)).toBe("ffffffffffffffff01001400");
+			expect(hex(descriptor, 8)).toBe("05000000010000000500000001000000");
+			expect(hex(first, 20, 28)).toBe("ffffffffffffffff");
+			expect(hex(first, 47)).toBe("0100100005000000010000000500000001000000");
+		});
+
+		it("the archive of a machine's logs has no ZIP64 at 65,535 files", async () => {
+			async function* files() {
+				for (let index = 0; index < 65_535; index++) yield { name: `${index}`, bytes: none() };
+			}
+			async function* none(): AsyncGenerator<Buffer> {}
+			let end: Buffer | undefined;
+			for await (const part of zipStream(files())) end = part;
+			expect(end).toHaveLength(22);
+			expect(hex(end, 0, 12)).toBe("504b050600000000ffffffff");
+		});
+
 		it.each([
-			[65_534, 22, "feff"],
-			[65_535, 98, "ffff"],
-		])("%d entries", (count, length, said) => {
+			[65_534, 22, "feff", ""],
+			[65_535, 98, "ffff", "ffff000000000000ffff000000000000"],
+			[65_536, 98, "ffff", "00000100000000000000010000000000"],
+		])("%d entries", (count, length, said, large) => {
 			const zip = new ZipWriter();
 			for (let index = 0; index < count; index++) for (const _ of zip.folder(`${index}`));
 			for (const _ of zip.directory());
 			const end = zip.end();
 			expect(end).toHaveLength(length);
 			expect(hex(end, length - 14, length - 10)).toBe(`${said}${said}`);
-			if (length > 22) expect(hex(end, 24, 40)).toBe("ffff000000000000ffff000000000000");
+			if (large !== "") expect(hex(end, 24, 40)).toBe(large);
 		});
 	});
 
@@ -332,6 +369,27 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 			expect(namesOf(await archive([file("empty")]))).toEqual(["LASTERM-SKIPPED.txt"]);
 		});
 
+		it("a file written again at the same size", async () => {
+			await start(LOCAL);
+			writeFileSync(harness.local("same"), "old");
+			harness.beforeRecheck(async (path) => {
+				writeFileSync(path, "new");
+				utimesSync(path, 1_000, 1_000);
+			});
+			expect(namesOf(await archive([file("same")]))).toEqual(["LASTERM-SKIPPED.txt"]);
+		});
+
+		it("a link and a folder planned as files", async () => {
+			await start(LOCAL);
+			mkdirSync(harness.local("folder"));
+			symlinkSync(harness.local("folder"), harness.local("link"), "junction");
+			const zip = await archive([file("link"), file("folder")]);
+			expect(namesOf(zip)).toEqual(["LASTERM-SKIPPED.txt"]);
+			expect(textOf(zip, "LASTERM-SKIPPED.txt")).toBe(
+				`${harness.at("link")}\tit is a link, and links are not followed\n${harness.at("folder")}\tit is not a file\n`,
+			);
+		});
+
 		it("a local file cut short, the last of the plan", async () => {
 			await start(LOCAL);
 			writeFileSync(harness.local("large.bin"), Buffer.alloc(LARGE));
@@ -388,6 +446,7 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 			const gate = new Promise<void>((resolve) => {
 				open = resolve;
 			});
+			onTestFinished(open);
 			harness.between(async (path) => {
 				opened.push(path);
 				await gate;
@@ -397,6 +456,9 @@ describe("the archive of a host's files (#840)", { timeout: 60_000 }, () => {
 			const { port } = harness.server.server.address() as AddressInfo;
 			const request = http.get({ host: "127.0.0.1", port, path: url });
 			request.on("error", () => {});
+			onTestFinished(() => {
+				request.destroy();
+			});
 			await vi.waitFor(() => expect(opened).toHaveLength(1));
 			request.destroy();
 			await vi.waitFor(() => expect(harness.holding()).toBe(0));

@@ -8537,7 +8537,7 @@ describe("downloads from a host hold its connection (#840)", { timeout: 20_000 }
 			tickets,
 			files: {
 				hostOf: () => ({ hostId: h.host.id, hostType: "ssh" }),
-				archiveReader: async () => ({ open, answers: async () => true, close: () => {} }),
+				archiveReader: async () => ({ open, answers: async () => true }),
 			},
 			responseOpen: (hostId) => h.sm.downloadOpened(hostId),
 			responseOpening: (hostId) => h.sm.downloadOpening(hostId),
@@ -8564,6 +8564,7 @@ describe("downloads from a host hold its connection (#840)", { timeout: 20_000 }
 			expect((await archive).statusCode).toBe(200);
 			expect(h.sm.disconnectHost(h.host.id)).toEqual({ kind: "disconnected", ended: 0 });
 		} finally {
+			bytes.end();
 			await server.close();
 		}
 	});

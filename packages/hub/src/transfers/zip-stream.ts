@@ -4,10 +4,9 @@ import { crc32, createDeflateRaw } from "node:zlib";
 /**
  * A ZIP written as a stream, each file's sizes and checksum after its bytes (a
  * data descriptor), names in UTF-8. Two forms of it:
- * - the logs of a machine (#1339, `zipStream`): deflated, within what a ZIP
- *   without ZIP64 can hold. Nothing is known of a file before it is read. When a
- *   file cannot be read to its end, or a limit is passed, the stream fails before
- *   the record that ends an archive.
+ * - the logs of a machine (#1339, `zipStream`): deflated, no ZIP64. Nothing is
+ *   known of a file before it is read. When a file cannot be read to its end, or
+ *   a limit is passed, the stream fails before the record that ends an archive.
  * - a host's files (#840, `ZipWriter.stored`): as they are, with ZIP64 where a
  *   size, an offset or the count needs it. A file that fails is left out of the
  *   archive's directory, and the archive goes on.
@@ -144,14 +143,14 @@ function directoryEntry(file: Written, time: number): Buffer {
 	return Buffer.concat([entry, file.name, extra]);
 }
 
-function endOfDirectory(files: number, bytes: number, offset: number): Buffer {
+function endOfDirectory(files: number, bytes: number, offset: number, zip64: boolean): Buffer {
 	const end = Buffer.alloc(22);
 	end.writeUInt32LE(0x06054b50, 0);
 	end.writeUInt16LE(Math.min(files, COUNT_SEE_ZIP64), 8);
 	end.writeUInt16LE(Math.min(files, COUNT_SEE_ZIP64), 10);
 	end.writeUInt32LE(Math.min(bytes, SEE_ZIP64), 12);
 	end.writeUInt32LE(Math.min(offset, SEE_ZIP64), 16);
-	if (files < COUNT_SEE_ZIP64 && bytes < SEE_ZIP64 && offset < SEE_ZIP64) return end;
+	if (!zip64 || (files < COUNT_SEE_ZIP64 && bytes < SEE_ZIP64 && offset < SEE_ZIP64)) return end;
 	const large = Buffer.alloc(56);
 	large.writeUInt32LE(0x06064b50, 0);
 	// What follows this field.
@@ -275,9 +274,9 @@ export class ZipWriter {
 		for (const file of this.written) yield this.sent(directoryEntry(file, this.time));
 	}
 
-	/** What makes the archive whole. */
-	end(): Buffer {
-		return endOfDirectory(this.count, this.at - this.directoryAt, this.directoryAt);
+	/** What makes the archive whole; `zip64` as false for one kept within `ZIP_LIMITS`. */
+	end(zip64 = true): Buffer {
+		return endOfDirectory(this.count, this.at - this.directoryAt, this.directoryAt, zip64);
 	}
 
 	private sent(bytes: Buffer): Buffer {
@@ -299,7 +298,7 @@ export async function* zipStream(
 	}
 	within(zip.length, "an archive's size");
 	yield* zip.directory();
-	const end = zip.end();
+	const end = zip.end(false);
 	within(zip.length + end.length, "an archive's size");
 	yield end;
 }

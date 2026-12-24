@@ -2972,11 +2972,12 @@ its tickets, with the same value count as one download. A response without it co
 so does an archive.
 
 **An archive** gives a browser several files and folders of a host as one ZIP. Its plan is exact:
-- `name`, the archive's own: one file name of at most 255 characters;
+- `name`, the archive's own: one file name of at most 255 characters, in UTF-16 units, as are the
+  lengths below;
 - `entries`, each `{ source, dest, kind }`: the path on the host, the path in the archive with `/`
-  between names, and `file` or `directory`. A `dest` is relative, at most 4096 characters, without
-  an empty, `.` or `..` name, a backslash, a control character or half a surrogate pair; none comes twice, and the folder
-  each is in is an entry of the plan;
+  between names, and `file` or `directory`. A `dest` is relative (`C:/` starts none), at most 4096
+  characters, without an empty, `.` or `..` name, a backslash, a control character or half a
+  surrogate pair; none comes twice, and the folder each is in is an entry of the plan;
 - `skipped`, each `{ source, reason }`: what the client already left out, and why, in words.
 
 Another shape answers 400 `INVALID_PLAN`; a body over 64 MiB 413 `PLAN_TOO_LARGE`; over 100,000
@@ -3000,7 +3001,7 @@ entry when nothing was left out.
 
 After a file that failed, the hub goes on only once the host has answered it again. **A host that is
 lost ends the connection before the last chunk**, so that the browser shows a failed download. A
-client that leaves stops the reading.
+client that leaves stops the reading: what the hub had already asked of the host may run to its end.
 
 **Tickets** let a browser's ordinary download, which carries no header, reach the content route. A
 ticket is made through the bearer for one host and one path, is used once, within 60 s, on the
@@ -3044,8 +3045,8 @@ does: a gesture that would close it is refused, naming "1 download", until it is
 out. To Disconnect, Reconnect, Stop keeping an agent, Replace or `DELETE /api/sessions/:id`, it means
 that the SSH connection closes under the open responses. A file's ends short of its
 `Content-Length`, and what the client saved can go on once the host is connected again, by a range
-with `If-Range`. An archive ends as a failed download, and has to be asked for again. The local
-host's files are read by the hub itself: closing its session ends no download.
+with `If-Range`. An archive with files still to read ends as a failed download, and has to be asked
+for again. The local host's files are read by the hub itself: closing its session ends no download.
 By itself the hub also keeps the host, rather than retire its outdated daemon (§ 3.17), while a
 response is being opened and for 20 s after the last one closed, so that a folder's download finds
 its host between two files. Those 20 s are in no question and delay no gesture.

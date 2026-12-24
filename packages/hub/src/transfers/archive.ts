@@ -99,6 +99,8 @@ export function readPlan(
 		if (
 			typeof dest !== "string" ||
 			dest.length > MAX_PATH_LENGTH ||
+			// Absolute on Windows, even when its plan has a folder of that name.
+			/^[a-z]:\//i.test(dest) ||
 			!dest.split("/").every(isName)
 		) {
 			throw invalid("An entry's dest must be a relative path of plain names");
@@ -235,6 +237,8 @@ export async function* archiveStream(
 			yield* zip.stored(dest, file.look.size, unchangedBytes(file, signal));
 		} catch (error) {
 			if (!(error instanceof Unread)) throw error;
+			// Before anything more is asked of the host.
+			close();
 			await failed(source, error.cause);
 		} finally {
 			signal.removeEventListener("abort", close);

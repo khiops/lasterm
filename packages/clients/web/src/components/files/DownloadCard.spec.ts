@@ -511,6 +511,9 @@ describe("says what will be missing", () => {
 		}));
 		await open([folder("big")]);
 		expect(startButton().textContent?.trim()).toBe("Download 100,000 files");
+		expect(startButton().disabled).toBe(false);
+		await open([folder("big"), file("a.txt")]);
+		expect(startButton()).toBeNull();
 		// The selected folder counts among the entries, and so does the file.
 		trees["/srv/app/big"] = many(199_998, (index) => ({
 			relPath: `l${index}`,
@@ -519,6 +522,9 @@ describe("says what will be missing", () => {
 		}));
 		await open([folder("big"), file("a.txt")]);
 		expect(startButton().textContent?.trim()).toBe("Download 1 file");
+		expect(startButton().disabled).toBe(false);
+		await open([folder("big"), file("a.txt"), file("b.txt")]);
+		expect(startButton()).toBeNull();
 	});
 
 	it("puts each folder's content under it, whichever is read first", async () => {
@@ -589,7 +595,7 @@ describe("says what will be missing", () => {
 	it("asks again for the folder to offer with Read again, and says when there is none", async () => {
 		const problem = "This folder cannot be used. Choose another one.";
 		trees["/srv/app/one"] = "HOST_NOT_CONNECTED";
-		shell.offerFolder = () => Promise.reject("gone");
+		shell.offerFolder = async () => null;
 		await open([folder("one")]);
 		trees["/srv/app/one"] = [{ relPath: "a", kind: "file", size: 1 }];
 		button("Read again")?.click();

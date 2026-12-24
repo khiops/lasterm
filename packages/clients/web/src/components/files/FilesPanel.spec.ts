@@ -216,6 +216,7 @@ describe("the panel's two parts", () => {
 				rev: 1,
 				downloads: [
 					listedDownload("near", ["waiting"], { hostId: RPI, terminal: ON_RPI }),
+					listedDownload("other", ["waiting"], { hostId: AD, terminal: ON_AD }),
 					listedDownload("logs", ["waiting"], { hostId: AD, terminal: ON_AD }),
 				],
 			};
@@ -237,12 +238,13 @@ describe("the panel's two parts", () => {
 				expect(names()).toEqual(["near"]);
 			} else await settle();
 			useFilesPanelStore().setChannelsInTabs(new Set([ON_RPI]));
-			transfers.showTransfers(ON_AD);
+			transfers.showTransfers(ON_AD, "logs");
 			if (!open) await mountPanel();
 			await settle();
 			const row = transfersPart().querySelector('[data-transfer-id="logs"]');
 			expect(row?.textContent).toContain("logs/");
 			expect(inSight.mock.contexts).toEqual([row]);
+			expect(document.activeElement).toBe(row);
 		},
 	);
 

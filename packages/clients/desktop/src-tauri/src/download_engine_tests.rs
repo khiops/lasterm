@@ -3525,17 +3525,20 @@ mod unfinished_downloads_expire {
 
     /// Wrong implementation: discard by the days read before the folder was looked at.
     #[test]
-    fn kept_for_ever_as_its_days_are_looked_at_it_stays() {
-        let (mut bench, id) = paused();
-        bench.set(2, 7);
-        let look = Stopped::at(&bench.disk, When::Before, |op| *op == Op::IsFolder);
-        std::thread::scope(|scope| {
-            scope.spawn(|| bench.advance(days(8)));
-            look.arrived();
-            bench.engine.set_settings(2, 0);
-            look.go();
-        });
-        there(&bench, &id);
+    fn kept_longer_as_its_days_are_looked_at_it_stays() {
+        for longer in [0, 30] {
+            for (mut bench, id) in [paused(), interrupted()] {
+                bench.set(2, 7);
+                let look = Stopped::at(&bench.disk, When::Before, |op| *op == Op::IsFolder);
+                std::thread::scope(|scope| {
+                    scope.spawn(|| bench.advance(days(8)));
+                    look.arrived();
+                    bench.engine.set_settings(2, longer);
+                    look.go();
+                });
+                there(&bench, &id);
+            }
+        }
     }
 
     #[test]

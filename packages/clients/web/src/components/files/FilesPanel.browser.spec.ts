@@ -667,6 +667,19 @@ describe("the pause buttons' text", () => {
 		});
 	});
 
+	it("a Space held then released on Pause gives one order", async () => {
+		main().focus();
+		const key = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+		const down = { ...key, type: "keyDown", text: " " } as const;
+		await cdp().send("Input.dispatchKeyEvent", down);
+		await cdp().send("Input.dispatchKeyEvent", { ...down, autoRepeat: true });
+		await cdp().send("Input.dispatchKeyEvent", { ...down, autoRepeat: true });
+		await cdp().send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+		await settle();
+		expect(shell.orders).toEqual([["logs", { order: "pause" }]]);
+		expect(document.activeElement).toBe(main());
+	});
+
 	it("pause text without hover: under each button, always", async () => {
 		// A touch screen, the emulation of which leaves nothing to hover with.
 		await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });

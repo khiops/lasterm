@@ -241,14 +241,16 @@ describe("Settings from the keyboard", () => {
 		/** What the editor no longer shows, and a theme still has to carry. */
 		const HIDDEN = ["tabBar", "tabActive", "tabInactive", "tabHover", "sidebarActive", "hostRail"];
 
-		/** A theme with a colour of its own for each hidden field, and no optional one. */
+		/**
+		 * A theme with a colour of its own for each hidden field, and of the four optional ones a
+		 * success colour alone.
+		 */
 		function themeWith(name: string, digit: string): LastermTheme {
 			const theme = structuredClone(BUNDLED_THEMES["one-half-dark"] as LastermTheme);
 			const ui = theme.ui as unknown as Record<string, string>;
 			for (const [i, field] of HIDDEN.entries()) ui[field] = `#${digit.repeat(5)}${i}`;
-			for (const field of ["badgeInfo", "badgeWarning", "badgeSuccess", "badgeDanger"]) {
-				delete ui[field];
-			}
+			for (const field of ["badgeInfo", "badgeWarning", "badgeDanger"]) delete ui[field];
+			ui.badgeSuccess = `#${digit.repeat(6)}`;
 			return { ...theme, name };
 		}
 		const hiddenOf = (theme: LastermTheme) =>
@@ -280,21 +282,27 @@ describe("Settings from the keyboard", () => {
 		async function exported(): Promise<LastermTheme> {
 			const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:theme");
 			vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
-			vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
+			const pressed = vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
 			button("Export JSON").click();
+			expect(pressed.mock.contexts.map((link) => (link as HTMLAnchorElement).href)).toEqual([
+				"blob:theme",
+			]);
 			const file = made.mock.calls[0]?.[0];
 			if (!(file instanceof Blob)) throw new Error("no file exported");
 			return JSON.parse(await file.text());
 		}
 
 		beforeEach(() => {
-			useThemeStore().availableThemes = [themeWith("mine", "a"), themeWith("model", "b")];
+			useThemeStore().availableThemes = ["first:c", "mine:a", "model:b"].map((each) => {
+				const [name, digit] = each.split(":") as [string, string];
+				return themeWith(name, digit);
+			});
 		});
 		afterEach(() => {
 			vi.restoreAllMocks();
 		});
 
-		it("asks for the thirteen that something draws with", async () => {
+		it("shows thirteen of the nineteen", async () => {
 			await mount(ThemeEditor, { theme: themeWith("mine", "a") });
 			expect([...root.querySelectorAll("[id^=te-ui-]")].map((el) => el.id.slice(6))).toEqual([
 				"sidebar",
@@ -313,41 +321,38 @@ describe("Settings from the keyboard", () => {
 			]);
 		});
 
+		const A = ["#aaaaa0", "#aaaaa1", "#aaaaa2", "#aaaaa3", "#aaaaa4", "#aaaaa5"];
+		const B = ["#bbbbb0", "#bbbbb1", "#bbbbb2", "#bbbbb3", "#bbbbb4", "#bbbbb5"];
+		const mine = themeWith("mine", "a");
 		it.each([
-			["a theme made from another", { baseTheme: themeWith("mine", "a") }, "POST"],
-			["a theme edited", { theme: themeWith("mine", "a") }, "PUT"],
-		])("keeps the others in %s, saved and exported", async (_, props, method) => {
-			await mount(ThemeEditor, props);
-			write("#te-ui-badgeInfo", "#123456", "input");
-			const hidden = ["#aaaaa0", "#aaaaa1", "#aaaaa2", "#aaaaa3", "#aaaaa4", "#aaaaa5"];
+			["a theme made from another", { baseTheme: mine }, null, "POST", A, "#aaaaaa"],
+			["a theme edited", { theme: mine }, null, "PUT", A, "#aaaaaa"],
+			["a theme made from a model chosen", { baseTheme: mine }, "model", "POST", B, "#bbbbbb"],
+			["a theme edited, a model chosen", { theme: mine }, "model", "PUT", B, "#bbbbbb"],
+		])(
+			"keeps the others in %s, saved and exported",
+			async (_, props, model, method, hidden, success) => {
+				await mount(ThemeEditor, props);
+				if (model !== null) write("#te-based-on", model, "change");
+				await nextTick();
+				write("#te-ui-badgeInfo", "#123456", "input");
 
-			const file = await exported();
-			const sent = await saved();
-			expect(sent.method).toBe(method);
-			for (const theme of [file, sent.theme]) {
-				expect(hiddenOf(theme)).toEqual(hidden);
-				expect(validateTheme(theme)).toEqual({ valid: true, errors: [] });
-				expect(theme.ui.badgeInfo).toBe("#123456");
-				expect(Object.keys(theme.ui)).toHaveLength(16);
-			}
-		});
-
-		it("takes them from the model once another is chosen", async () => {
-			await mount(ThemeEditor, { theme: themeWith("mine", "a") });
-			write("#te-based-on", "model", "change");
-			await nextTick();
-
-			const { theme } = await saved();
-			expect(theme.name).toBe("mine");
-			expect(hiddenOf(theme)).toEqual([
-				"#bbbbb0",
-				"#bbbbb1",
-				"#bbbbb2",
-				"#bbbbb3",
-				"#bbbbb4",
-				"#bbbbb5",
-			]);
-		});
+				const file = await exported();
+				const sent = await saved();
+				expect(sent.method).toBe(method);
+				for (const theme of [file, sent.theme]) {
+					expect(hiddenOf(theme)).toEqual(hidden);
+					expect(validateTheme(theme)).toEqual({ valid: true, errors: [] });
+					const { badgeInfo, badgeWarning, badgeSuccess, badgeDanger } = theme.ui;
+					expect([badgeInfo, badgeWarning, badgeSuccess, badgeDanger]).toEqual([
+						"#123456",
+						undefined,
+						success,
+						undefined,
+					]);
+				}
+			},
+		);
 	});
 
 	it("names each host's override", async () => {

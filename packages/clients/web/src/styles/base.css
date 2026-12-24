@@ -52,9 +52,8 @@
 	/* --nt-fg where it reads at 4.5:1 on --nt-bg, and the least change of it
 	   that does where it does not (set by applyTheme at runtime) */
 	--nt-text-strong: var(--nt-fg);
-	/* The softer text derives from the active theme's fg/bg (both theme-driven)
-	   so it stays legible in BOTH light and dark mode — blending fg toward bg
-	   keeps contrast against the current background regardless of theme. */
+	/* The softer text: the active theme's text blended toward its background,
+	   so it follows light and dark themes alike. */
 	--nt-text-secondary: color-mix(in srgb, var(--nt-fg) 80%, var(--nt-bg));
 
 	/* RGB components for transparent variants via rgba(var(--nt-*-rgb), alpha) */

@@ -188,8 +188,7 @@ export const useThemeStore = defineStore("theme", () => {
 		root.setProperty("--nt-danger", badgeDanger);
 
 		// Tier 3: computed
-		// --nt-text-secondary is not set here: base.css derives it from --nt-fg and --nt-bg,
-		// so it stays legible in light and dark themes alike.
+		// --nt-text-secondary is not set here: base.css derives it from --nt-fg and --nt-bg.
 		root.setProperty("--nt-accent-fg", readableForeground(theme.ui.accent));
 		root.setProperty("--nt-badge-fg", readableForeground(theme.ui.badge));
 		root.setProperty("--nt-danger-fg", readableForeground(badgeDanger));

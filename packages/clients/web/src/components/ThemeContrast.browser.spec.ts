@@ -1227,7 +1227,8 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		);
 		await showTheme();
 		for (const name of [".status-dot--offline", ".host-badge__dot--offline"]) {
-			const { backgroundColor, borderTopColor } = getComputedStyle(one(name));
+			const { backgroundColor, borderTopColor, opacity } = getComputedStyle(one(name));
+			expect([one(name).checkVisibility(), opacity], name).toEqual([true, "1"]);
 			expectMark(backgroundColor, solid(borderTopColor, name), name);
 		}
 	});

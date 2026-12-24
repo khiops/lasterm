@@ -71,8 +71,8 @@ describe("useThemeStore", () => {
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-badge", catppuccinMocha.ui.badge);
 
 			// Tier 3: computed
-			// --nt-text-secondary is NOT set by applyTheme — it derives from --nt-fg/--nt-bg
-			// via color-mix in base.css so it stays legible in light AND dark themes.
+			// --nt-text-secondary is NOT set by applyTheme: base.css derives it from
+			// --nt-fg and --nt-bg.
 			expect(setPropertyMock).not.toHaveBeenCalledWith("--nt-text-secondary", expect.anything());
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-accent-fg", "#000000");
 			expect(setPropertyMock).toHaveBeenCalledWith("--nt-danger-fg", "#000000");

@@ -7,6 +7,7 @@
 import { BUNDLED_THEMES, DEFAULT_LAYOUT_CONFIG, DEFAULT_PROFILE, type Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cdp, userEvent } from "vitest/browser";
 import { type App, createApp, h, nextTick } from "vue";
 
 const mocks = vi.hoisted(() => ({ listHostFiles: vi.fn(), hubFetch: vi.fn() }));
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({ listHostFiles: vi.fn(), hubFetch: vi.fn() }));
 vi.mock("../../utils/host-files.js", () => ({
 	listHostFiles: mocks.listHostFiles,
 	createHostFolder: vi.fn(),
+	readHostTree: vi.fn(),
 	HUB_UNREACHABLE: "HUB_UNREACHABLE",
 }));
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
@@ -21,12 +23,15 @@ vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 import "../../styles/base.css";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { contrastRatio, TEXT_CONTRAST_AA, useThemeStore } from "../../stores/theme.js";
+import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
 import FilesBrowser from "./FilesBrowser.vue";
 import FilesPanel from "./FilesPanel.vue";
+import TransfersPart from "./TransfersPart.vue";
 
 const NAS = "01ARZ3NDEKTSV4RRFFQ69G5FN1";
 const ON_NAS = "01ARZ3NDEKTSV4RRFFQ69G5FC1";
@@ -543,5 +548,121 @@ describe("the columns' widths and choice, in the real layout (#1209)", () => {
 		pointer(edge, "pointerup", 100);
 		await frames();
 		expect(edge.getAttribute("aria-valuenow")).toBe("124");
+	});
+});
+
+describe("the pause buttons' text", () => {
+	const PAUSE =
+		"Finish the files being transferred now, then pause. No other file starts until you resume.";
+	const PAUSE_NOW =
+		"Stop right away. The unfinished files continue from where they stopped when you resume.";
+	let shell: ShellDownloads;
+	let stop: () => void;
+	let root: HTMLElement;
+
+	const main = () => root.querySelector("[data-download-main]") as HTMLButtonElement;
+	/** The element the button names as its description. */
+	const hint = () => document.getElementById(main().getAttribute("aria-describedby") ?? "");
+	const seen = () => {
+		const box = hint();
+		return box?.checkVisibility() ? box.textContent : null;
+	};
+	const progress = async (written: number, status: "running" | "pausing" = "running") => {
+		shell.say([
+			listedDownload("logs", ["under_way", "waiting"], {
+				hostId: NAS,
+				terminal: ON_NAS,
+				written,
+				status,
+			}),
+		]);
+		await settle();
+	};
+
+	beforeEach(async () => {
+		shell = new ShellDownloads();
+		stop = useDownloadsStore().follow(shell);
+		root = document.createElement("div");
+		root.style.cssText = "width: 320px; height: 300px; margin: 60px";
+		document.body.append(root);
+		app = createApp({ render: () => h(TransfersPart, { focusedChannelId: ON_NAS }) });
+		app.mount(root);
+		await settle();
+		await progress(1);
+		await userEvent.unhover(main());
+	});
+	afterEach(async () => {
+		stop();
+		await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+	});
+
+	describe("pause tooltips", () => {
+		it("show on hover, stay with the pointer on the text, and go when it leaves both", async () => {
+			expect(seen()).toBeNull();
+			expect(main().title).toBe("");
+			await userEvent.hover(main());
+			expect(seen()).toBe(PAUSE);
+			await userEvent.hover(hint() as HTMLElement);
+			expect(seen()).toBe(PAUSE);
+			await userEvent.hover(root.querySelector(".transfers__toggle") as HTMLElement);
+			expect(seen()).toBeNull();
+		});
+
+		it("show on focus, and stay when the pointer leaves", async () => {
+			main().focus();
+			await settle();
+			expect(seen()).toBe(PAUSE);
+			await userEvent.hover(main());
+			await userEvent.hover(root.querySelector(".transfers__toggle") as HTMLElement);
+			expect(seen()).toBe(PAUSE);
+			main().blur();
+			await settle();
+			expect(seen()).toBeNull();
+		});
+
+		it("are the same element after ten updates, each button with its own text", async () => {
+			main().focus();
+			await settle();
+			const button = main();
+			const box = hint();
+			for (let written = 2; written < 12; written++) await progress(written);
+			expect(seen()).toBe(PAUSE);
+			expect(main()).toBe(button);
+			expect(hint()).toBe(box);
+			await progress(12, "pausing");
+			expect(main().textContent?.trim()).toBe("Pause now");
+			expect(seen()).toBe(PAUSE_NOW);
+			expect(document.activeElement).toBe(button);
+		});
+
+		it("hide on Esc without moving the focus, until the pointer or the focus comes back", async () => {
+			main().focus();
+			await settle();
+			await userEvent.keyboard("{Escape}");
+			expect(seen()).toBeNull();
+			expect(document.activeElement).toBe(main());
+			await progress(50);
+			expect(seen()).toBeNull();
+			await userEvent.hover(main());
+			expect(seen()).toBe(PAUSE);
+			await userEvent.keyboard("{Escape}");
+			await userEvent.hover(root.querySelector(".transfers__toggle") as HTMLElement);
+			main().blur();
+			main().focus();
+			await settle();
+			expect(seen()).toBe(PAUSE);
+		});
+	});
+
+	it("pause text without hover: under each button, always", async () => {
+		// A touch screen, the emulation of which leaves nothing to hover with.
+		await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });
+		await frames();
+		expect(window.matchMedia("(hover: none)").matches).toBe(true);
+		const under = () =>
+			(hint() as HTMLElement).getBoundingClientRect().top >= main().getBoundingClientRect().bottom;
+		expect([seen(), under()]).toEqual([PAUSE, true]);
+		await progress(20, "pausing");
+		expect([seen(), under()]).toEqual([PAUSE_NOW, true]);
 	});
 });

@@ -1,5 +1,5 @@
 <template>
-	<!-- The conflict step (#837): a card in the upload's group, not a modal dialog, so that it
+	<!-- The conflict step (#837), of an upload or a download (#840): a card in the upload's group, not a modal dialog, so that it
 	     never takes the keyboard from the terminal when it arrives later. A folder that exists is
 	     summed up first; a folder is never replaced as a whole. -->
 	<div v-if="folders.length > 0 || files.length > 0" class="files-card transfer-conflicts" role="group" :aria-label="t(copy.conflicts, { upload: upload.label })">
@@ -61,16 +61,17 @@
 				</li>
 			</ul>
 		</div>
-		<div v-if="mayControl" class="transfer-conflicts__options">
+		<div v-if="mayControl && (!give || waitingTotal > 1)" class="transfer-conflicts__options">
 			<label class="transfer-conflicts__option">
 				<input v-model="applyToAll" type="checkbox" />
-				{{ waitingTotal > 1 ? t(copy.applyCount, { count: number(waitingTotal) }) : t(copy.applyAll) }}
+				{{ applyLabel }}
 			</label>
-			<label class="transfer-conflicts__option">
+			<label v-if="!give" class="transfer-conflicts__option">
 				<input v-model="always" type="checkbox" />
 				{{ t(copy.always) }}
 			</label>
 			<div
+				v-if="!give"
 				class="transfer-conflicts__scope"
 				:class="{ 'transfer-conflicts__scope--off': !always }"
 				role="radiogroup"
@@ -93,6 +94,7 @@
 import type { TransferConflictAction, TransferScope } from "@lasterm/shared";
 import { computed, ref, useId } from "vue";
 import { appMessages } from "../../i18n/app-messages.js";
+import { downloadListMessages } from "../../i18n/download-list-messages.js";
 import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { pasteConfirmMessages } from "../../i18n/terminal-dialog-messages.js";
@@ -110,10 +112,12 @@ import {
 } from "../../utils/transfers-view.js";
 
 const props = defineProps<{
-	upload: UploadView;
+	upload: Pick<UploadView, "id" | "label" | "dir" | "items" | "folderConflicts">;
 	/** The upload's own host, which the scope names: the panel may show another by now. */
 	hostLabel: string;
 	mayControl: boolean;
+	/** Takes the answer for a download, which saves none for later: for the items it was shown. */
+	give?: (items: readonly UploadItemView[], action: TransferConflictAction) => void;
 }>();
 
 const ACTION_LABELS: Readonly<Record<TransferConflictAction, LocalizedMessage>> = {
@@ -134,7 +138,13 @@ const now = new Date();
 
 const folders = computed(() => folderConflicts(props.upload));
 const files = computed(() => fileConflicts(props.upload));
-const waitingTotal = computed(() => props.upload.items.filter((item) => item.state === "conflict").length);
+const waiting = computed(() => props.upload.items.filter((item) => item.state === "conflict"));
+const waitingTotal = computed(() => waiting.value.length);
+const applyLabel = computed(() =>
+	waitingTotal.value > 1
+		? t(props.give ? downloadListMessages.applyCount : copy.applyCount, { count: number(waitingTotal.value) })
+		: t(copy.applyAll),
+);
 
 const applyToAll = ref(false);
 const always = ref(false);
@@ -150,6 +160,13 @@ function toggleShow(itemId: number): void {
 }
 
 function answer(scope: TransferScope, action: TransferConflictAction): void {
+	if (props.give) {
+		props.give(
+			waiting.value.filter((item) => scope === "upload" || item.itemId === scope),
+			action,
+		);
+		return;
+	}
 	void transfers.resolve(props.upload.id, scope, action, always.value ? where.value : "once");
 }
 </script>

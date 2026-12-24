@@ -370,6 +370,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 	/** What a resume found of an upload's files, while a changed file waits for its answer. */
 	const resumeWork = new Map<string, ResumeWork>();
 	let seq = 0;
+	/** Shared with the downloads (#840), so that a terminal's transfers keep the order they started in. */
+	const nextSeq = (): number => ++seq;
 
 	const uploads = computed<readonly UploadView[]>(() => records.value);
 
@@ -412,7 +414,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			get label() {
 				return label();
 			},
-			seq: keepSeq ?? ++seq,
+			seq: keepSeq ?? nextSeq(),
 			rate: 0,
 			index: new Map(record.items.map((item, i) => [item.itemId, i])),
 			samples: [],
@@ -1917,6 +1919,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		quitPending,
 		cancelQuitWhenFinished,
 		expandRequest,
+		nextSeq,
 		setWsClient,
 		registerHandlers,
 		setSeamsForTests,

@@ -56,14 +56,10 @@ vi.mock("../../utils/host-files.js", () => ({
 	HUB_UNREACHABLE: "HUB_UNREACHABLE",
 }));
 
-vi.mock("../../utils/desktop-downloads.js", () => ({
-	downloadsEngine: (): DownloadsEngine => ({
-		offerFolder: async () => ({ id: "D", path: "C:\\Users\\pi\\Downloads" }),
-		chooseFolder: async () => null,
-		count: async () => ({ id: "N1", taken: [] }),
-		start: mocks.start,
-	}),
-}));
+vi.mock("../../utils/desktop-downloads.js", async () => {
+	const { ShellDownloads } = await import("../../utils/desktop-downloads.fixture.js");
+	return { downloadsEngine: () => Object.assign(new ShellDownloads(), { start: mocks.start }) };
+});
 
 const A = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
 

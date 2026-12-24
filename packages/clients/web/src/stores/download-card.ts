@@ -168,7 +168,8 @@ export const useDownloadCardStore = defineStore("downloadCard", () => {
 			const offered = await engine?.offerFolder();
 			if (request.value !== asked || folder.value !== null || offered === undefined) return;
 			folder.value = offered;
-			void recount();
+			if (offered === null) problem.value = "folder";
+			else void recount();
 		} catch {
 			if (request.value === asked && folder.value === null) problem.value = "folder";
 		}

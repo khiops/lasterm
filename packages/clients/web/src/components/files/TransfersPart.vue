@@ -1,6 +1,6 @@
 <template>
-	<!-- Transfers (#836, #837): the window's, every upload of every terminal it shows, whatever
-	     host the Files part above is on. Neutral: no banner, no border, no tint, a host on each
+	<!-- Transfers (#836, #837, #840): every upload of the window and every download of this
+	     computer, whatever host the Files part above is on. Neutral: no banner, no border, no tint, a host on each
 	     group and each row. -->
 	<div class="transfers">
 		<h3 class="transfers__heading">
@@ -29,6 +29,7 @@
 		<div
 			v-if="!collapsed"
 			:id="bodyId"
+			ref="body"
 			class="transfers__body"
 			data-transfers-list
 			@pointerenter="pointerInside = true"
@@ -37,7 +38,7 @@
 			@focusout="onFocusOut"
 		>
 			<InterruptedUploads :may-control="mayControl" />
-			<div v-if="uploads.length > 0" class="transfers__tools">
+			<div v-if="rows.length > 0" class="transfers__tools">
 				<div class="transfers__filter" role="radiogroup" :aria-label="t(copy.filter)">
 					<button
 						v-for="option in FILTERS"
@@ -52,12 +53,12 @@
 						{{ t(copy[option.value]) }}
 					</button>
 				</div>
-				<button v-if="finished > 0" type="button" class="transfers__link" @click="transfers.dismissFinished()">
+				<button v-if="finished > 0" type="button" class="transfers__link" @click="clearFinished">
 					{{ t(copy.clear) }}
 				</button>
 			</div>
-			<p v-if="groups.length === 0 && (uploads.length > 0 || transfers.interrupted.length === 0)" class="transfers__empty">
-				{{ t(uploads.length === 0 ? copy.empty : copy.emptyTerminal) }}
+			<p v-if="groups.length === 0 && (rows.length > 0 || !someInterrupted)" class="transfers__empty">
+				{{ t(rows.length === 0 ? copy.empty : copy.emptyTerminal) }}
 			</p>
 			<ul v-else class="transfers__groups">
 				<li v-for="group in groups" :key="group.hostId" class="transfers__group">
@@ -71,9 +72,12 @@
 						<FilesIcon :name="expanded(group) ? 'chevron-down' : 'chevron-right'" />
 						<HostBadge v-if="hostOf(group.hostId)" :host="hostOf(group.hostId)!" :size="16" />
 						<span class="transfers__host-name">
-							{{ expanded(group) ? hostLabel(group.hostId) : summaryOf(group).text }}
+							{{ expanded(group) ? labelOf(group) : summaryOf(group).text }}
 						</span>
-						<span v-if="expanded(group) && group.terminals.length === 1" class="transfers__host-terminal">
+						<span
+							v-if="expanded(group) && group.terminals.length === 1 && !terminalGone(group.terminals[0]!)"
+							class="transfers__host-terminal"
+						>
 							{{ titleOf(group.terminals[0]!.channelId) }}
 						</span>
 						<span v-if="group.focused" class="transfers__this">{{ t(copy.focused) }}</span>
@@ -81,7 +85,7 @@
 					<div v-if="expanded(group)" class="transfers__terminals">
 						<div v-for="terminal in group.terminals" :key="terminal.channelId" class="transfers__terminal">
 							<p
-								v-if="group.terminals.length > 1 || transfers.originOf(terminal) !== 'shown'"
+								v-if="!terminalGone(terminal) && (group.terminals.length > 1 || transfers.originOf(terminal) !== 'shown')"
 								class="transfers__terminal-name"
 							>
 								<span v-if="group.terminals.length > 1">{{ titleOf(terminal.channelId) }}</span>
@@ -89,14 +93,22 @@
 									{{ t(transfers.originOf(terminal) === 'pane closed' ? copy.paneClosed : copy.terminalEnded) }}
 								</span>
 							</p>
-							<TransferUpload
-								v-for="upload in terminal.uploads"
-								:key="upload.id"
-								:upload="upload"
-								:host="hostOf(upload.hostId)"
-								:host-label="hostLabel(upload.hostId)"
-								:may-control="mayControl(upload)"
-							/>
+							<template v-for="row in terminal.uploads" :key="row.id">
+								<TransferDownload
+									v-if="isDownload(row)"
+									:row="row"
+									:host-label="downloads.hostLabelOf(row)"
+									:data-transfer-channel="row.channelId"
+								/>
+								<TransferUpload
+									v-else
+									:upload="row"
+									:host="hostOf(row.hostId)"
+									:host-label="hostLabel(row.hostId)"
+									:may-control="mayControl(row)"
+									:data-transfer-channel="row.channelId"
+								/>
+							</template>
 						</div>
 					</div>
 				</li>
@@ -108,7 +120,7 @@
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
 import { DEFAULT_CHANNEL_NAME } from "@lasterm/shared";
-import { computed, ref, shallowRef, useId, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
 import { type LocalizedMessage, message } from "../../i18n/messages.js";
@@ -116,10 +128,12 @@ import { transferListMessages as copy } from "../../i18n/transfer-list-messages.
 import { useAuthStore } from "../../stores/auth.js";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
+import { isDownloadOver } from "../../utils/downloads-view.js";
 import {
 	afterFocusMove,
 	filterGroups,
@@ -127,10 +141,13 @@ import {
 	groupUploads,
 	type HostGroup,
 	inOrder,
+	isDownload,
 	isExpanded,
 	isOver,
 	quitPendingText,
 	stableOrder,
+	type TerminalGroup,
+	type TransferRow,
 	type TransfersFilter,
 	transfersCount,
 	type UploadView,
@@ -139,6 +156,7 @@ import { dropRole } from "../../utils/upload-drop.js";
 import HostBadge from "../HostBadge.vue";
 import FilesIcon from "./FilesIcon.vue";
 import InterruptedUploads from "./InterruptedUploads.vue";
+import TransferDownload from "./TransferDownload.vue";
 import TransferUpload from "./TransferUpload.vue";
 
 const props = defineProps<{
@@ -150,6 +168,7 @@ const FILTERS: readonly { value: TransfersFilter }[] = [{ value: "all" }, { valu
 
 const filesPanel = useFilesPanelStore();
 const transfers = useTransfersStore();
+const downloads = useDownloadsStore();
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage) => message(language.locale, key);
 const hostsStore = useHostsStore();
@@ -160,12 +179,27 @@ const bodyId = useId();
 
 const collapsed = computed(() => filesPanel.transfersCollapsed);
 // The interrupted ones have their own block above the groups (#837).
-const uploads = computed(() => transfers.uploads.filter((upload) => upload.state !== "interrupted"));
+const everything = computed<TransferRow[]>(() => [...transfers.uploads, ...downloads.rows]);
+const rows = computed(() =>
+	everything.value.filter((row) =>
+		isDownload(row) ? row.download.status !== "interrupted" : row.state !== "interrupted",
+	),
+);
+const someInterrupted = computed(
+	() => transfers.interrupted.length > 0 || downloads.interrupted.length > 0,
+);
 // Collapsed, the header still counts what runs, fails and waits for a resume; a failure turns it
 // to the warning style and does not expand it.
-const count = computed(() => transfersCount(transfers.uploads, language));
+const count = computed(() => transfersCount(everything.value, language));
 const quitLine = computed(() => quitPendingText(transfers.quitPending, language.locale));
-const finished = computed(() => uploads.value.filter((upload) => isOver(upload)).length);
+const finished = computed(
+	() => rows.value.filter((row) => (isDownload(row) ? isDownloadOver(row) : isOver(row))).length,
+);
+
+function clearFinished(): void {
+	transfers.dismissFinished();
+	downloads.dismissFinished();
+}
 
 // ─── The focus, and rows that never move under the pointer or the keyboard ──
 
@@ -196,7 +230,7 @@ watch(
 const frozen = shallowRef<{ groups: string[]; uploads: Map<string, string[]> } | null>(null);
 
 const natural = computed(() =>
-	filterGroups(groupUploads(uploads.value, shownFocus.value), transfers.filter, shownFocus.value),
+	filterGroups(groupUploads(rows.value, shownFocus.value), transfers.filter, shownFocus.value),
 );
 
 const groups = computed<HostGroup[]>(() => {
@@ -250,17 +284,30 @@ function toggleGroup(group: HostGroup): void {
 	byHand.value = next;
 }
 
-// The chip of a pane, or a toast's Show: that upload's group expanded.
+const body = useTemplateRef<HTMLElement>("body");
+
+// The chip of a pane, or a toast's Show: that terminal's transfers in sight, whatever the filter,
+// in a list the request may have just opened.
 watch(
 	() => transfers.expandRequest,
-	(request) => {
+	async (request) => {
 		if (request === null) return;
-		const hostId = uploads.value.find((upload) => upload.channelId === request.channelId)?.hostId;
-		if (hostId === undefined) return;
-		const next = new Map(byHand.value);
-		next.set(hostId, true);
-		byHand.value = next;
+		const { channelId } = request;
+		transfers.expandRequest = null;
+		const hostId = rows.value.find((row) => row.channelId === channelId)?.hostId;
+		if (hostId !== undefined) {
+			if (transfers.filter === "terminal" && channelId !== shownFocus.value)
+				transfers.setFilter("all");
+			const next = new Map(byHand.value);
+			next.set(hostId, true);
+			byHand.value = next;
+		}
+		await nextTick();
+		body.value
+			?.querySelector(`[data-transfer-channel="${CSS.escape(channelId)}"]`)
+			?.scrollIntoView({ block: "nearest" });
 	},
+	{ immediate: true },
 );
 
 // ─── Names ───────────────────────────────────────────────────────────────────
@@ -273,9 +320,24 @@ function hostLabel(hostId: string): string {
 	return hostOf(hostId)?.label ?? t(interruptedUploadMessages.unknownHost);
 }
 
+/** A host removed from Lasterm keeps the name its downloads knew it by. */
+function labelOf(group: HostGroup): string {
+	const known = group.terminals.flatMap((terminal) => terminal.uploads).find(isDownload);
+	return known === undefined ? hostLabel(group.hostId) : downloads.hostLabelOf(known);
+}
+
+/** A download outlives its terminal, across a restart too: it is then listed under its host. */
+function terminalGone(terminal: TerminalGroup): boolean {
+	return (
+		terminal.uploads.every(isDownload) &&
+		channelsStore.statusOf(terminal.channelId) === undefined &&
+		!channelsStore.channelIndex.has(terminal.channelId)
+	);
+}
+
 function summaryOf(group: HostGroup): { text: string; warn: boolean } {
 	return groupSummary(
-		hostLabel(group.hostId),
+		labelOf(group),
 		group.terminals.flatMap((terminal) => terminal.uploads),
 		language,
 	);

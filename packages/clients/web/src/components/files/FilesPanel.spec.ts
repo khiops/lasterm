@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../utils/host-files.js", () => ({
 	listHostFiles: mocks.listHostFiles,
 	createHostFolder: vi.fn(),
+	readHostTree: vi.fn(),
 	HUB_UNREACHABLE: "HUB_UNREACHABLE",
 }));
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
@@ -27,9 +28,12 @@ import type { PaneBox } from "../../composables/usePaneBox.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useConfigStore } from "../../stores/config.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useThemeStore } from "../../stores/theme.js";
+import { useTransfersStore } from "../../stores/transfers.js";
+import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { FilesPanelForm } from "../../utils/files-panel.js";
 import { initHubPort } from "../../utils/hub-url.js";
 import FilesPanel from "./FilesPanel.vue";
@@ -196,8 +200,38 @@ describe("the panel's two parts", () => {
 		expect(
 			transfersPart().querySelector(".transfers__toggle")?.textContent?.replace(/\s+/g, " ").trim(),
 		).toBe("Transfers · all hosts · none");
-		expect(transfersPart().textContent).toContain("No uploads.");
+		expect(transfersPart().textContent).toContain("No transfers.");
 	});
+
+	it.each([
+		["open", true],
+		["opened by it", false],
+	])(
+		"shows a download of a closed terminal, whatever the filter, the panel %s",
+		async (_, open) => {
+			HTMLElement.prototype.togglePopover ??= () => false;
+			const inSight = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+			const shell = new ShellDownloads();
+			shell.whole = {
+				rev: 1,
+				downloads: [listedDownload("logs", ["waiting"], { hostId: AD, terminal: ON_AD })],
+			};
+			const stop = useDownloadsStore().follow(shell);
+			const transfers = useTransfersStore();
+			transfers.setFilter("terminal");
+			if (open) await mountPanel();
+			else await settle();
+			useFilesPanelStore().setChannelsInTabs(new Set([ON_RPI]));
+			transfers.showTransfers(ON_AD);
+			if (!open) await mountPanel();
+			await settle();
+			const row = transfersPart().querySelector("[data-download-row]");
+			expect(row?.textContent).toContain("logs/");
+			expect(inSight.mock.contexts).toEqual([row]);
+			stop();
+			inSight.mockRestore();
+		},
+	);
 
 	it("says there is no terminal when the focused pane is empty", async () => {
 		useFilesPanelStore().setFocused(null);

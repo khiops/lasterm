@@ -7,11 +7,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { type DownloadRequest, useDownloadCardStore } from "../../stores/download-card.js";
-import type {
-	DownloadFolder,
-	DownloadStartRequest,
-	DownloadsEngine,
-} from "../../utils/desktop-downloads.js";
+import { ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
+import type { DownloadFolder } from "../../utils/desktop-downloads.js";
 import type { PlanItem, TakenName } from "../../utils/download-plan.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
 import type { FilesAnswer, FolderTree, TreeEntry } from "../../utils/host-files.js";
@@ -30,9 +27,8 @@ const OTHER: DownloadFolder = { id: "D2", path: "D:\\Backup" };
 
 type Counted = { id: string; taken: readonly TakenName[] };
 
-class Shell implements DownloadsEngine {
-	offered = DOWNLOADS;
-	readonly started: DownloadStartRequest[] = [];
+class Shell extends ShellDownloads {
+	override offered = DOWNLOADS;
 	readonly counts: {
 		folder: string;
 		paths: string[];
@@ -40,18 +36,14 @@ class Shell implements DownloadsEngine {
 	}[] = [];
 	/** What each count answers at once; null leaves it to the test. */
 	taken: readonly TakenName[] | null = [];
-	offerFolder = async () => this.offered;
-	chooseFolder = async (): Promise<DownloadFolder | null> => OTHER;
-	count = (folder: string, items: readonly PlanItem[]): Promise<Counted> =>
+	override chooseFolder = async (): Promise<DownloadFolder | null> => OTHER;
+	override count = (folder: string, items: readonly PlanItem[]): Promise<Counted> =>
 		new Promise((resolve) => {
 			const id = `count-${this.counts.length + 1}`;
 			const answer = (taken: readonly TakenName[]) => resolve({ id, taken });
 			this.counts.push({ folder, paths: items.map((item) => item.path), answer });
 			if (this.taken !== null) answer(this.taken);
 		});
-	start = async (request: DownloadStartRequest) => {
-		this.started.push(request);
-	};
 }
 
 const entry = (name: string, kind: FileEntryView["kind"], size: number | null = null) =>

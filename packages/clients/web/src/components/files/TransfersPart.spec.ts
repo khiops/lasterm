@@ -2,7 +2,7 @@
  * The Transfers part (#837): the focused terminal's group first and expanded, the others summed
  * up; nothing moves while the pointer is in the list, and moves once it leaves; a group expanded
  * by hand stays so; the filter; and the line that says the desktop waits for these uploads before
- * it quits, with its Cancel (#863).
+ * it quits, with its Cancel (#863); and the downloads of this computer in the same list (#840).
  */
 import type { Host } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
@@ -13,9 +13,14 @@ const mocks = vi.hoisted(() => ({ hubFetch: vi.fn() }));
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import type { IWsClient } from "../../services/ws-client.js";
+import { useChannelsStore } from "../../stores/channels.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import { useDownloadsStore } from "../../stores/downloads.js";
 import { useHostsStore } from "../../stores/hosts.js";
+import { useToastStore } from "../../stores/toast.js";
 import { useTransfersStore } from "../../stores/transfers.js";
+import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
+import type { ListedDownload } from "../../utils/desktop-downloads.js";
 import TransferChip from "./TransferChip.vue";
 import TransfersPart from "./TransfersPart.vue";
 
@@ -201,14 +206,385 @@ describe("a quit that waits for these uploads", () => {
 		transfers.quitPending = "quit";
 		await settle();
 		const line = root.querySelector(".transfers__quit") as HTMLElement;
-		expect(line.textContent).toContain("Lasterm will quit when these uploads end");
+		expect(line.textContent).toContain("Lasterm will quit when these transfers end");
 		const cancel = vi.spyOn(transfers, "cancelQuitWhenFinished").mockResolvedValue(true);
 		(line.querySelector("button") as HTMLButtonElement).click();
 		expect(cancel).toHaveBeenCalledTimes(1);
 		transfers.quitPending = "restart";
 		await settle();
 		expect(root.querySelector(".transfers__quit")?.textContent).toContain(
-			"Lasterm will restart when these uploads end",
+			"Lasterm will restart when these transfers end",
 		);
+	});
+});
+
+describe("downloads", () => {
+	let shell: ShellDownloads;
+	let stop: () => void;
+
+	beforeEach(async () => {
+		// happy-dom has no popover: the hint is tested in a browser (FilesPanel.browser.spec.ts).
+		HTMLElement.prototype.togglePopover ??= () => false;
+		shell = new ShellDownloads();
+		stop = useDownloadsStore().follow(shell);
+		await settle();
+	});
+	afterEach(() => stop());
+
+	const onAd = (
+		states: Parameters<typeof listedDownload>[1],
+		over: Partial<ListedDownload> = {},
+	): ListedDownload =>
+		listedDownload("logs", states, { hostId: AD, hostName: "AD", terminal: ON_AD, ...over });
+	const say = async (...downloads: ListedDownload[]) => {
+		shell.say(downloads);
+		await settle();
+	};
+	const row = (): HTMLElement => root.querySelector("[data-download-row]") as HTMLElement;
+	const main = () => row().querySelector<HTMLButtonElement>("[data-download-main]");
+	const textOf = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, " ").trim();
+	const labels = () =>
+		[...row().querySelectorAll(".transfer-row__actions button")].map((button) => textOf(button));
+	const state = () => textOf(row().querySelector(".transfer-row__state"));
+	const press = async (selector: string) => {
+		(row().querySelector(selector) as HTMLButtonElement).click();
+		await settle();
+	};
+
+	describe("pause buttons", () => {
+		it("pauses while files are left to start, and pauses now once the last ones are under way", async () => {
+			await say(onAd(["saved", "under_way", "waiting"]));
+			expect(labels()).toEqual(["Pause", "Cancel the rest"]);
+			expect(state()).toBe("1 of 3 saved, 1 under way, 1 waiting");
+			await press("[data-download-main]");
+			await say(onAd(["saved", "saved", "under_way"]));
+			expect(labels()).toEqual(["Pause now", "Cancel the rest"]);
+			await press("[data-download-main]");
+			await press("[data-download-cancel]");
+			expect(shell.orders).toEqual([
+				["logs", { order: "pause" }],
+				["logs", { order: "pause_now" }],
+				["logs", { order: "cancel", items: null }],
+			]);
+		});
+
+		it("pauses when only an answer is awaited", async () => {
+			await say(
+				onAd(
+					[
+						"saved",
+						{ state: "asking", question: { number: 1, size: 4, modified: 0, canReplace: true } },
+					],
+					{ status: "asking" },
+				),
+			);
+			expect(labels()).toEqual(["Pause", "Cancel the rest"]);
+		});
+
+		it("says what a pause waits for, then what is saved, and resumes", async () => {
+			await say(onAd(["saved", "under_way", "under_way", "waiting"], { status: "pausing" }));
+			expect(labels()).toEqual(["Pause now", "Cancel the rest"]);
+			expect(state()).toBe("Pausing: finishing 2 files");
+			useHostsStore().updateSessionStatus(AD, "active");
+			await say(onAd(["saved", "saved", "saved", "waiting"], { status: "paused" }));
+			expect(labels()).toEqual(["Resume", "Cancel the rest"]);
+			expect(state()).toBe("Paused · 3 of 4 saved");
+			expect(row().textContent).not.toContain("/s");
+			await press("[data-download-main]");
+			expect(shell.orders).toEqual([["logs", { order: "resume" }]]);
+		});
+
+		it("connects a host that is not connected: beside Pause, or with Resume", async () => {
+			const connect = vi
+				.spyOn(useHostsStore(), "connectHost")
+				.mockResolvedValue({ ok: true, status: 200, body: {} });
+			useHostsStore().updateSessionStatus(AD, "disconnected");
+			await say(onAd(["waiting"], { status: "waiting", waitsFor: "host" }));
+			expect(labels()).toEqual(["Pause", "Connect", "Cancel the rest"]);
+			expect(state()).toBe("Waiting for AD · 0 of 1 saved");
+			await press("[data-download-connect]");
+			expect(connect.mock.calls).toEqual([[AD]]);
+			await say(onAd(["waiting"], { status: "paused" }));
+			expect(labels()).toEqual(["Connect and resume", "Cancel the rest"]);
+			await press("[data-download-main]");
+			expect(shell.orders).toEqual([["logs", { order: "resume" }]]);
+			expect(connect).toHaveBeenCalledTimes(2);
+			// Connected again by any other way: nothing is left to connect.
+			useHostsStore().updateSessionStatus(AD, "active");
+			await say(onAd(["waiting"], { status: "waiting", waitsFor: "host" }));
+			expect(labels()).toEqual(["Pause", "Cancel the rest"]);
+		});
+
+		it("retries what failed, and not what was cancelled", async () => {
+			await say(onAd(["saved", "failed", "cancelled", "failed"], { status: "ended" }));
+			expect(labels()).toEqual(["Retry 2 failed", "Show in folder"]);
+			await press("[data-download-retry]");
+			expect(shell.orders).toEqual([["logs", { order: "retry", items: [1, 3] }]]);
+		});
+	});
+
+	describe("a double click does not pause now", () => {
+		/** What a browser does of a click: its count within a double click. */
+		const click = (detail: number) =>
+			main()?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+		/** What a browser does of Enter held on a button: a click for each press not prevented. */
+		const enter = (repeat: boolean) => {
+			const button = main();
+			const event = new KeyboardEvent("keydown", {
+				key: "Enter",
+				repeat,
+				bubbles: true,
+				cancelable: true,
+			});
+			if (button?.dispatchEvent(event)) button.click();
+		};
+
+		it.each([
+			["a double click", () => click(1), () => click(2)],
+			["Enter held", () => enter(false), () => enter(true)],
+		])("%s leaves it pausing, the focus on Pause now", async (_, first, second) => {
+			await say(onAd(["under_way", "waiting"]));
+			main()?.focus();
+			first();
+			await say(onAd(["under_way", "waiting"], { status: "pausing" }));
+			second();
+			await settle();
+			expect(shell.orders).toEqual([["logs", { order: "pause" }]]);
+			expect(textOf(main())).toBe("Pause now");
+			expect(document.activeElement).toBe(main());
+			// Pressed on its own, Pause now does.
+			click(1);
+			await settle();
+			expect(shell.orders.at(-1)).toEqual(["logs", { order: "pause_now" }]);
+		});
+	});
+
+	describe("uploads and downloads together", () => {
+		const heading = () => textOf(root.querySelector(".transfers__toggle"));
+
+		it("lists both under their terminal, and counts both", async () => {
+			await say(onAd(["under_way", "waiting"]));
+			expect(heading()).toBe("Transfers · all hosts · 2 running, 1 failed");
+			const terminal = row().closest(".transfers__terminal");
+			expect(terminal?.querySelectorAll("[data-upload-row]")).toHaveLength(1);
+			expect(textOf(row().querySelector(".transfer-row__dest"))).toBe(
+				"→ This computer › Downloads",
+			);
+			await say(onAd(["under_way", "waiting"], { status: "paused" }));
+			expect(heading()).toBe("Transfers · all hosts · 1 running, 1 paused, 1 failed");
+		});
+
+		it("clears both once over, and leaves a download that holds a partial file", async () => {
+			await upload("01ARZ3NDEKTSV4RRFFQ69G5FT3", AD, ON_AD, "placed");
+			await say(
+				onAd(["saved"], { status: "ended" }),
+				onAd(["failed"], { id: "kept", status: "ended", holdsPartial: true }),
+			);
+			expect(root.querySelectorAll("[data-upload-row]")).toHaveLength(2);
+			(
+				[...root.querySelectorAll("button")].find(
+					(button) => textOf(button) === "Clear finished",
+				) as HTMLButtonElement
+			).click();
+			await settle();
+			expect(root.querySelectorAll("[data-upload-row]")).toHaveLength(1);
+			expect(shell.orders).toEqual([["logs", { order: "dismiss" }]]);
+		});
+
+		it("discards, and says so, instead of dismissing one that holds a partial file", async () => {
+			await say(onAd(["failed"], { status: "ended", holdsPartial: true }));
+			expect(row().querySelector(".transfer-row__dismiss")).toBeNull();
+			expect(labels()).toEqual(["Retry 1 failed", "Discard"]);
+			await press("[data-download-discard]");
+			expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
+		});
+
+		it("follows a file downloaded alone in a row, and says its end with its folder a click away", async () => {
+			const toasts = useToastStore();
+			const alone = (over: Partial<ListedDownload>) =>
+				onAd([{ name: "trace.log", state: over.status === "ended" ? "saved" : "under_way" }], {
+					label: "trace.log",
+					...over,
+				});
+			await say(alone({}));
+			expect(textOf(row().querySelector(".transfer-row__name"))).toBe("trace.log");
+			expect(toasts.messages).toEqual([]);
+			await say(alone({ status: "ended" }));
+			expect(toasts.messages.map((toast) => toast.text)).toEqual(["Saved trace.log"]);
+			expect(toasts.messages[0]?.action?.label).toBe("Show in folder");
+			toasts.messages[0]?.action?.run();
+			await press("[data-download-reveal]");
+			expect(shell.revealed).toEqual(["logs", "logs"]);
+		});
+
+		it("offers the folder for an empty folder saved alone, and not when nothing was", async () => {
+			await say(onAd([{ kind: "directory", state: "saved" }], { status: "ended" }));
+			expect(state()).toBe("1 of 1 saved");
+			expect(labels()).toEqual(["Show in folder"]);
+			await say(onAd(["cancelled"], { status: "ended" }));
+			expect(row().querySelector("[data-download-reveal]")).toBeNull();
+		});
+
+		it("shows each item's state in the tree, under the name its folder has here", async () => {
+			await say(
+				onAd(
+					[
+						{ kind: "directory", name: "logs (2)", state: "saved" },
+						{ name: "a.log", parent: 0, state: "under_way", written: 40 },
+						{ name: "b.log", parent: 0, state: "failed", reason: "no space left" },
+					],
+					{},
+				),
+			);
+			(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+			await settle();
+			(row().querySelector(".node__expand") as HTMLButtonElement).click();
+			await settle();
+			const nodes = [...row().querySelectorAll(".node__children .node__row")];
+			expect(nodes.map((node) => textOf(node))).toEqual([
+				"b.logfailed: no space leftRetry",
+				"a.log40 %Cancel",
+			]);
+			expect(nodes[1]?.querySelector(".node__name")?.getAttribute("title")).toBe("logs (2)/a.log");
+			for (const node of nodes) node.querySelector("button")?.click();
+			expect(shell.orders).toEqual([
+				["logs", { order: "retry", items: [2] }],
+				["logs", { order: "cancel", items: [1] }],
+			]);
+		});
+	});
+
+	describe("their terminal, their host, or neither there any more", () => {
+		const names = () =>
+			[...root.querySelectorAll(".transfers__host-terminal, .transfers__terminal-name")].map(
+				(name) => textOf(name),
+			);
+		const inTabs = (id: string, title: string) => {
+			useChannelsStore().channelIndex.set(id, { displayTitle: title } as never);
+			useTransfersStore().noteChannelsInTabs(new Set([ON_AD, ON_RPI, id]));
+		};
+
+		it("lists each under its own terminal of the host", async () => {
+			const OTHER = "01ARZ3NDEKTSV4RRFFQ69G5FC3";
+			inTabs(ON_AD, "build");
+			inTabs(OTHER, "logs");
+			await say(onAd(["waiting"]), onAd(["waiting"], { id: "second", terminal: OTHER }));
+			expect(names()).toEqual(["build", "logs"]);
+		});
+
+		it("lists one whose terminal is gone under its host, naming no terminal", async () => {
+			await say(onAd(["waiting"], { hostId: RPI, terminal: "01ARZ3NDEKTSV4RRFFQ69G5FC9" }));
+			const rpi = [...root.querySelectorAll<HTMLButtonElement>(".transfers__host")].at(-1);
+			rpi?.click();
+			await settle();
+			expect(row().closest(".transfers__group")?.textContent).toContain("raspberrypi");
+			expect(
+				row().closest(".transfers__terminal")?.querySelector(".transfers__terminal-name"),
+			).toBeNull();
+		});
+
+		it("lists one whose host was removed under that host's last name", async () => {
+			await say(onAd(["waiting"], { hostId: "GONE", hostName: "old-nas", terminal: "ALSO-GONE" }));
+			expect(hostLines()).toContain("old-nas · 1 running, 40 %");
+		});
+	});
+
+	describe("a pane's chip", () => {
+		const chip = async (): Promise<[string, string]> => {
+			const pane = document.createElement("div");
+			const chips = createApp({ render: () => h(TransferChip, { channelId: ON_RPI }) });
+			chips.mount(pane);
+			await settle();
+			const button = pane.querySelector("button");
+			chips.unmount();
+			return [button?.textContent?.trim() ?? "", button?.title ?? ""];
+		};
+		const onRpi = (...args: Parameters<typeof onAd>) =>
+			onAd(args[0], { hostId: RPI, terminal: ON_RPI, ...args[1] });
+
+		it("shows its terminal's downloads beside its uploads, running, paused and failed", async () => {
+			await say(onRpi(["under_way"]), onAd(["failed"], { id: "elsewhere" }));
+			expect(await chip()).toEqual([
+				"↑ 1 · 50 %  ↓ 1 · 40 %",
+				"1 upload running, 50 %: show in Transfers · 1 download running, 40 %: show in Transfers",
+			]);
+			await say(onRpi(["waiting"], { status: "paused" }));
+			expect((await chip())[0]).toBe("↑ 1 · 50 %  ↓ paused · 40 %");
+			await say(
+				onRpi(["failed"], { status: "ended" }),
+				onRpi(["failed", "saved"], { id: "second", status: "ended" }),
+			);
+			expect(await chip()).toEqual(["⚠ 2 failed", "2 downloads failed: show in Transfers"]);
+		});
+	});
+
+	describe("names already taken", () => {
+		const question = (number: number, canReplace: boolean) =>
+			({
+				state: "asking",
+				question: { number, size: canReplace ? 4096 : null, modified: null, canReplace },
+			}) as const;
+		const answers = () =>
+			[...row().querySelectorAll<HTMLButtonElement>(".transfer-conflicts__file button")].map(
+				(button) => textOf(button),
+			);
+
+		it("asks for each, without Replace for one that cannot be", async () => {
+			await say(onAd([question(7, true), question(8, false)], { status: "asking" }));
+			expect(answers()).toEqual(["Skip", "Keep both", "Replace", "Keep both", "Skip"]);
+			(row().querySelectorAll(".transfer-conflicts__file button")[1] as HTMLButtonElement).click();
+			await settle();
+			expect(shell.orders).toEqual([
+				["logs", { order: "answer", questions: [{ item: 0, question: 7 }], answer: "keep_both" }],
+			]);
+		});
+
+		it("answers all those shown, Replace leaving out the ones it cannot cover", async () => {
+			await say(
+				onAd(["saved", question(7, true), question(8, false), question(9, true)], {
+					status: "asking",
+				}),
+			);
+			const all = row().querySelector(
+				".transfer-conflicts__options input[type=checkbox]",
+			) as HTMLInputElement;
+			expect(textOf(all.parentElement)).toBe("Apply to all 3 in this download");
+			all.click();
+			await settle();
+			const press = (label: string) =>
+				(
+					[...row().querySelectorAll(".transfer-conflicts__file button")].find(
+						(button) => textOf(button) === label,
+					) as HTMLButtonElement
+				).click();
+			press("Replace");
+			press("Skip");
+			await settle();
+			expect(shell.orders).toEqual([
+				[
+					"logs",
+					{
+						order: "answer",
+						questions: [
+							{ item: 1, question: 7 },
+							{ item: 3, question: 9 },
+						],
+						answer: "replace",
+					},
+				],
+				[
+					"logs",
+					{
+						order: "answer",
+						questions: [
+							{ item: 1, question: 7 },
+							{ item: 2, question: 8 },
+							{ item: 3, question: 9 },
+						],
+						answer: "skip",
+					},
+				],
+			]);
+		});
 	});
 });

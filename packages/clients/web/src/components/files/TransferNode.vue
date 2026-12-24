@@ -1,6 +1,6 @@
 <template>
-	<!-- A file or a folder of an upload (#837): its state in words; a folder sums what it holds,
-	     expands into it, and collapses to one line once everything in it is placed. -->
+	<!-- A file or a folder of an upload (#837) or a download (#840): its state in words; a folder sums what it holds,
+	     expands into it, and collapses to one line once everything in it is there. -->
 	<li
 		class="node"
 		role="treeitem"
@@ -21,14 +21,12 @@
 			<FilesIcon :name="isFolder ? 'folder' : 'file'" />
 			<span class="node__name" :title="node.item.relPath">{{ node.name }}</span>
 			<span class="node__state">{{ text }}</span>
-			<template v-if="mayControl">
-				<button v-if="retryCount > 0" type="button" class="node__btn" @click="transfers.retry(transferId, node.item.itemId)">
-					{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
-				</button>
-				<button v-if="cancelCount > 0" type="button" class="node__btn" @click="transfers.cancel(transferId, node.item.itemId)">
-					{{ t(dialogActions.cancel) }}
-				</button>
-			</template>
+			<button v-if="retry && retryCount > 0" type="button" class="node__btn" @click="retry(node.item.itemId)">
+				{{ isFolder ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
+			</button>
+			<button v-if="cancel && cancelCount > 0" type="button" class="node__btn" @click="cancel(node.item.itemId)">
+				{{ t(dialogActions.cancel) }}
+			</button>
 		</div>
 		<div v-if="!isFolder && node.item.state === 'sending'" class="node__bar" aria-hidden="true">
 			<div class="node__fill" :style="{ width: `${percent}%` }" />
@@ -38,8 +36,9 @@
 				v-for="child in shownChildren"
 				:key="child.item.itemId"
 				:node="child"
-				:transfer-id="transferId"
-				:may-control="mayControl"
+				:direction="direction"
+				:retry="retry"
+				:cancel="cancel"
 				:depth="depth + 1"
 			/>
 			<li v-if="node.children.length > shownChildren.length" class="node__more">
@@ -57,7 +56,6 @@ import { formatCount, type LocalizedMessage, message } from "../../i18n/messages
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
-import { useTransfersStore } from "../../stores/transfers.js";
 import {
 	cancellable,
 	folderText,
@@ -71,15 +69,16 @@ import FilesIcon from "./FilesIcon.vue";
 
 const props = defineProps<{
 	node: TreeNode;
-	transferId: string;
-	mayControl: boolean;
 	depth: number;
+	direction: "upload" | "download";
+	/** Send, or fetch, an item again, and stop one: absent for a reader. */
+	retry?: ((itemId: number) => void) | undefined;
+	cancel?: ((itemId: number) => void) | undefined;
 }>();
 
 /** The most rows a folder draws; the rest are counted. */
 const ROWS_SHOWN = 200;
 
-const transfers = useTransfersStore();
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
@@ -91,9 +90,9 @@ const placedFolder = computed(() => isFolder.value && isFullyPlaced(props.node.c
 const text = computed(() =>
 	isFolder.value
 		? props.node.counts.files === 0
-			? itemText(props.node.item, language)
+			? itemText(props.node.item, language, props.direction)
 			: folderText(props.node.counts, language)
-		: itemText(props.node.item, language),
+		: itemText(props.node.item, language, props.direction),
 );
 const warn = computed(() => {
 	const states = props.node.counts.states;

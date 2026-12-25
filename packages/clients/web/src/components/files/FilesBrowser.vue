@@ -743,6 +743,11 @@ function fitPath(): void {
 		total -= widths[hidden++] ?? 0;
 	}
 	if (hidden !== folded.value) moreAt.value = null;
+	// "…" goes with the last folder it hid: the keyboard it had goes to the current folder.
+	const more = moreButtonEl();
+	if (hidden === 0 && more !== null && more === document.activeElement) {
+		void nextTick(() => list.querySelector<HTMLElement>('[aria-current="location"]')?.focus());
+	}
 	folded.value = hidden;
 }
 

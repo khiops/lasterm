@@ -942,6 +942,21 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		expect(document.querySelector('[role="menu"]')).toBeNull();
 	});
 
+	it("gives the keyboard to the folder chosen in the menu when … goes with the shorter path", async () => {
+		const root = await mountDeep(300, false);
+		(root.querySelector(".files-crumbs__more button") as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await frames();
+		mocks.listHostFiles.mockResolvedValue({
+			ok: true,
+			value: { path: "/a-long-folder-1", entries: files, truncated: 0 },
+		});
+		await userEvent.keyboard("{ArrowDown}{Enter}");
+		await frames();
+		expect(pathShown(root).text).toEqual(["/", "a-long-folder-1"]);
+		expect(document.activeElement?.textContent?.trim()).toBe("a-long-folder-1");
+	});
+
 	it("keeps the scroll and the keyboard where they are when an upload lists the folder again", async () => {
 		const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T10:00:00.000Z`;
 		const listed = (touched: number | null): FileEntryView[] =>

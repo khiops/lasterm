@@ -330,14 +330,14 @@ export const appMessages = {
 		"关闭另外 {count} 个标签页？",
 		"ほかのタブを {count} 個閉じますか？",
 	],
-	detachedTerminals: [
-		"Terminals still running will be detached and keep running.",
-		"Les terminaux encore actifs seront détachés et continueront de fonctionner.",
-		"Las terminales que sigan activas se desconectarán de la vista, pero seguirán funcionando.",
-		"Noch laufende Terminals werden getrennt und laufen weiter.",
-		"Os terminais ainda ativos serão desanexados e continuarão em execução.",
-		"仍在运行的终端将与窗口分离，并继续运行。",
-		"実行中の端末は切り離されますが、動作を続けます。",
+	runningTerminalsContinue: [
+		"Terminals still running will keep running.",
+		"Les terminaux encore actifs continueront de fonctionner.",
+		"Las terminales que sigan activas seguirán funcionando.",
+		"Noch laufende Terminals laufen weiter.",
+		"Os terminais ainda ativos continuarão em execução.",
+		"仍在运行的终端会继续运行。",
+		"実行中の端末は動作を続けます。",
 	],
 	paneLimit: [
 		"A tab holds at most {count} panes. Close one, or raise Max Panes in Settings › Panes.",

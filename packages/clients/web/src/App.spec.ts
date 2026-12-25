@@ -7300,42 +7300,37 @@ describe("a tab's menu", () => {
 			expect(question()).toContain("Close 2 other tabs?");
 		});
 
-		// A tab of two terminals, one of them ended: the number is of tabs, and only what runs goes on.
+		// A tab of three terminals, one of them ended: neither all the terminals nor those running
+		// are as many as the tabs.
 		it.each([
-			[
-				"en",
-				"Close Others",
-				"Close 1 other tab?",
-				"Terminals still running will be detached and keep running.",
-			],
-			[
-				"en",
-				"Close All",
-				"Close 2 tabs?",
-				"Terminals still running will be detached and keep running.",
-			],
+			["en", "Close Others", "Close 1 other tab?", "Terminals still running will keep running."],
+			["en", "Close All", "Close 2 tabs?", "Terminals still running will keep running."],
 			[
 				"fr",
 				"Fermer les autres onglets",
 				"Fermer 1 autre onglet ?",
-				"Les terminaux encore actifs seront détachés et continueront de fonctionner.",
+				"Les terminaux encore actifs continueront de fonctionner.",
 			],
 			[
 				"fr",
 				"Fermer tous les onglets",
 				"Fermer 2 onglets ?",
-				"Les terminaux encore actifs seront détachés et continueront de fonctionner.",
+				"Les terminaux encore actifs continueront de fonctionner.",
 			],
 		])(
 			"names the tabs it counts, one of them split (%s, %s)",
 			async (language, text, title, line) => {
 				await twoHosts({
-					channels: [live("A1"), { ...live("A2"), status: "dead" }, live("B1", HOST_B)],
+					channels: [live("A1"), live("A2"), ended("A3"), live("B1", HOST_B)],
 					layout: {
 						tabs: [
 							{
 								id: "TAB-1",
-								root: split("vertical", term("A1", "P-1"), term("A2", "P-2")),
+								root: split(
+									"vertical",
+									term("A1", "P-1"),
+									split("horizontal", term("A2", "P-2"), term("A3", "P-3")),
+								),
 								activePane: "P-1",
 							},
 							...tabsOf("B1"),

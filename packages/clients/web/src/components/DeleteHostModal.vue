@@ -54,8 +54,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, type VNode, watch } from "vue";
-import { useModalFocus } from "../composables/useModalFocus.js";
+import { computed, nextTick, ref, type VNode, watch } from "vue";
+import { giveLostKeyboardBack, useModalFocus } from "../composables/useModalFocus.js";
 import { confirmationMessages as copy } from "../i18n/confirmation-messages.js";
 import { dialogActions } from "../i18n/dialog-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
@@ -146,6 +146,8 @@ async function onDelete(): Promise<void> {
 	const hostId = props.hostId;
 	const sentFrom = opening;
 	const force = consent.value !== null;
+	// Disabled meanwhile, it loses the keyboard.
+	const had = document.activeElement;
 	deleteError.value = null;
 	submitting.value = true;
 	let answer: HostDeleteAnswer | undefined;
@@ -164,10 +166,15 @@ async function onDelete(): Promise<void> {
 	) {
 		consent.value = { terminals: answer.terminals, unreachable: answer.unreachable ?? 0 };
 		deleteError.value = null;
+		// "Delete" waits for the name, which is what to type now.
+		void nextTick(() => giveLostKeyboardBack(dialogEl.value?.querySelector("input") ?? null));
 		return;
 	}
 	deleteError.value = reason;
-	if (reason !== null) return;
+	if (reason !== null) {
+		void nextTick(() => giveLostKeyboardBack(had));
+		return;
+	}
 	emit("deleted");
 	emit("close");
 }

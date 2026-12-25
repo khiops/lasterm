@@ -642,8 +642,8 @@ closing a pane or a tab, or the terminal ending, stops none of them.
 - **Resuming after a crash or a restart** (`utils/upload-resume.ts`, `InterruptedUploads.vue`). The
   interrupted uploads STATE_SYNC lists are offered above the groups, under "Interrupted uploads",
   with **Resume all**, **Not now** (the block folded into "4 interrupted uploads · kept until 12 Nov
-  · Resume" until the next start) and **Discard all**, and per upload its host, destination, what
-  was placed, Resume and Discard. Nothing resumes by itself. Resume is the click: it calls
+  · Resume" until the next start) and **Discard all**, which asks first, and per upload its host,
+  destination, what was placed, Resume and Discard. Nothing resumes by itself. Resume is the click: it calls
   `requestPermission({ mode: "read" })` on every kept root before anything is awaited, never deciding
   from `queryPermission`, and waits for the answer at most 15 s; refused or unanswered, the row says
   "Drop the files again to finish" (a re-drop joins the upload). Granted, every file not placed is

@@ -42,7 +42,7 @@
 		<AppMenuItem @choose="startEdit">
 			{{ message(language.locale, terminalNavigationMessages.rename) }}
 		</AppMenuItem>
-		<AppMenuItem v-if="hasDeadChannels" @choose="emit('purgeDead', group.id)">
+		<AppMenuItem v-if="hasDeadChannels" danger @choose="emit('purgeDead', group.id)">
 			{{ message(language.locale, terminalNavigationMessages.purgeGroup) }}
 		</AppMenuItem>
 		<hr />

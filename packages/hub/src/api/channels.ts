@@ -39,28 +39,42 @@ export function registerChannelRoutes(
 		},
 	);
 
-	// DELETE /api/channels/dead — bulk delete all dead channels (optionally scoped to a host).
+	// DELETE /api/channels/dead — bulk delete dead channels: those of `channel_ids`, or all of
+	// them (optionally scoped to a host). It ends none: a named one that runs again stays (#1394).
 	// The answer names the ids it deleted: a client removes exactly those (#1108).
 	// A dead terminal being started again is not one of them: its row is the
 	// one its SPAWN_OK brings back (#1118).
 	// MUST be registered before /:id routes to avoid matching as a channel ID param.
-	server.delete<{ Body: { host_id?: string } }>("/api/channels/dead", async (request, reply) => {
-		const { host_id } = request.body ?? {};
+	server.delete<{ Body: { host_id?: string; channel_ids?: unknown } }>(
+		"/api/channels/dead",
+		async (request, reply) => {
+			const { host_id, channel_ids: named } = request.body ?? {};
+			if (
+				named !== undefined &&
+				!(Array.isArray(named) && named.every((id): id is string => typeof id === "string"))
+			) {
+				return reply.code(400).send({
+					error: { code: "VALIDATION_ERROR", message: "channel_ids must be a list of channel IDs" },
+				});
+			}
 
-		const deadChannelIds = metaDal
-			.listDeadChannelIds(host_id || undefined)
-			.filter((id) => !sessionManager.isChannelStarting(id));
+			const dead =
+				named === undefined
+					? metaDal.listDeadChannelIds(host_id || undefined)
+					: [...new Set(named)].filter((id) => metaDal.getChannel(id)?.status === "dead");
+			const deadChannelIds = dead.filter((id) => !sessionManager.isChannelStarting(id));
 
-		for (const id of deadChannelIds) metaDal.deleteChannel(id);
-		// Their output follows in bounded batches, after the answer (#786).
-		if (deadChannelIds.length > 0) void sessionManager.purgeChannelOutput(deadChannelIds);
+			for (const id of deadChannelIds) metaDal.deleteChannel(id);
+			// Their output follows in bounded batches, after the answer (#786).
+			if (deadChannelIds.length > 0) void sessionManager.purgeChannelOutput(deadChannelIds);
 
-		return reply.code(200).send({
-			ok: true,
-			purged: deadChannelIds.length,
-			purged_ids: deadChannelIds,
-		});
-	});
+			return reply.code(200).send({
+				ok: true,
+				purged: deadChannelIds.length,
+				purged_ids: deadChannelIds,
+			});
+		},
+	);
 
 	// GET /api/channels/:id
 	server.get<{ Params: { id: string } }>("/api/channels/:id", async (request, reply) => {

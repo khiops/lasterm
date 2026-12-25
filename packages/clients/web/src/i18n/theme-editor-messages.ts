@@ -287,7 +287,7 @@ export const terminalColorMessages = {
 } satisfies Record<keyof LastermThemeColors, LocalizedMessage>;
 
 /**
- * The interface colours a theme still has to carry, and no style draws with: the editor does not
+ * The interface colours a theme carries, and no style draws with: the editor does not
  * ask for them. They stay those of the theme it opened, or of the model chosen since.
  */
 type UnreadUiColour =
@@ -297,7 +297,8 @@ type UnreadUiColour =
 	| "tabHover"
 	| "sidebarActive"
 	| "sidebarText"
-	| "hostRail";
+	| "hostRail"
+	| "badgeInfo";
 
 export const themeUiColorMessages = {
 	sidebar: [
@@ -355,15 +356,6 @@ export const themeUiColorMessages = {
 		"Resultado ativo da pesquisa",
 		"当前搜索结果",
 		"現在の検索結果",
-	],
-	badgeInfo: [
-		"Badge Info",
-		"Badge d’information",
-		"Distintivo de información",
-		"Info-Abzeichen",
-		"Indicador de informação",
-		"信息徽标",
-		"情報バッジ",
 	],
 	badgeWarning: [
 		"Badge Warning",

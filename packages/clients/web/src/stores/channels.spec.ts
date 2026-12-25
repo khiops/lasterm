@@ -959,7 +959,12 @@ describe("useChannelsStore — fetchChannelIndex", () => {
 			const store = useChannelsStore();
 			let answerIndex!: (rows: unknown[]) => void;
 			mockFetch.mockImplementation((url: string, init?: { method?: string }) => {
-				if (init?.method === "DELETE") return Promise.resolve({ ok: true });
+				if (init?.method === "DELETE") {
+					return Promise.resolve({
+						ok: true,
+						json: () => Promise.resolve({ purged_ids: ["ch-gone"] }),
+					});
+				}
 				if (url.includes("/api/groups")) {
 					return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
 				}
@@ -3658,7 +3663,7 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 			row("ch-b", "live"),
 		]);
 
-		expect(await store.purgeDeadChannels()).toEqual(["ch-a"]);
+		expect(await store.purgeDeadChannels(["ch-a"])).toEqual(["ch-a"]);
 		release();
 		await fetching;
 
@@ -3686,7 +3691,7 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 				: held(url, init),
 		);
 
-		const purging = store.purgeDeadChannels();
+		const purging = store.purgeDeadChannels(["ch-a"]);
 		store.updateChannelStatus("ch-a", "live");
 		answer();
 		expect(await purging).toEqual([]);
@@ -3720,7 +3725,7 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 				: held(url, init),
 		);
 
-		const purging = store.purgeDeadChannels();
+		const purging = store.purgeDeadChannels(["ch-a"]);
 		store.updateChannelStatus("ch-b", "dead", 0);
 		answer();
 		expect(await purging).toEqual(["ch-a", "ch-b"]);
@@ -3746,7 +3751,7 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 			init?.method === "DELETE" ? Promise.resolve({ ok: true, json: body }) : held(url, init),
 		);
 
-		expect(await store.purgeDeadChannels()).toEqual([]);
+		expect(await store.purgeDeadChannels(["ch-a"])).toEqual([]);
 		release();
 		await fetching;
 
@@ -3904,7 +3909,7 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 				: ok(rowsOf[hostId]);
 		});
 		let holdHost2 = false;
-		const purging = store.purgeDeadChannels();
+		const purging = store.purgeDeadChannels(["ch-a"]);
 		// Host 2 is in view, with a refresh of its list in flight, when host 1's purge is answered.
 		await store.fetchChannels("host-2");
 		holdHost2 = true;

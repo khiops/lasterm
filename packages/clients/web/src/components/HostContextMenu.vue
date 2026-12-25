@@ -12,7 +12,7 @@
 		</AppMenuItem>
 
 		<template v-else-if="host">
-			<AppMenuItem v-if="canStopAgent" data-action="stop-agent" @choose="emit('stop-agent', host.id)">
+			<AppMenuItem v-if="canStopAgent" danger data-action="stop-agent" @choose="emit('stop-agent', host.id)">
 				{{ copyLanguage(hostContextMessages.stopDaemon) }}
 			</AppMenuItem>
 			<!-- What can be done with its connection, as it stands (#648). -->

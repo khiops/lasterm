@@ -185,7 +185,7 @@ Precondition: 2+ live channels with output, agent running as daemon.
 
 ### 21. Theme editor
 
-- Open theme editor → color pickers for the 22 terminal colors and 12 UI colors
+- Open theme editor → color pickers for the 22 terminal colors and 11 UI colors
 - Change a terminal color (e.g. red) → terminal updates live
 - Change the Accent color → chrome updates live
 - Type a name no theme has, then Save → theme file written, appears in picker
@@ -777,8 +777,8 @@ Precondition: 1 host "local", 2 channels (A, B), both alive.
 ### 95. Dead channel purge FK constraint (regression: b037c40)
 
 - Dead channel → right-click → "Delete" → channel removed (no HTTP 500)
-- "Clean Up Dead Terminals" in group menu → all dead channels in group purged
-- Sidebar "Clear" button → bulk purge dead channels
+- "Clean Up Dead Terminals" in group menu → asks, with their count → Delete → all dead channels in group purged
+- Bin button in the sidebar header → asks, with their count → Cancel keeps them, Delete purges them
 - Remaining live channels unaffected
 
 ### 96. Dead channel restart visual state (regression: b037c40)

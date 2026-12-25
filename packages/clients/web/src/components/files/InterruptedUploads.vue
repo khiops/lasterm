@@ -39,7 +39,7 @@
 					kind="danger"
 					size="small"
 					data-interrupted-discard-all
-					@click="discardAll"
+					@click="askToDiscard"
 				>
 					{{ t(copy.discardAll) }}
 				</AppButton>
@@ -160,15 +160,23 @@
 			</ul>
 		</template>
 	</section>
+	<ConfirmDialog
+		:visible="asked !== null"
+		:title="question"
+		:message="t(copy.discardLoss)"
+		:confirm-label="t(copy.discard)"
+		@confirm="discardAsked"
+		@cancel="asked = null"
+	/>
 </template>
 
 <script setup lang="ts">
 import type { Host } from "@lasterm/shared";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { dialogActions } from "../../i18n/dialog-messages.js";
 import { downloadListMessages as list } from "../../i18n/download-list-messages.js";
 import { interruptedUploadMessages as copy } from "../../i18n/interrupted-upload-messages.js";
-import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { transferListMessages as listCopy } from "../../i18n/transfer-list-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
@@ -194,6 +202,7 @@ import {
 	type UploadView,
 } from "../../utils/transfers-view.js";
 import AppButton from "../AppButton.vue";
+import ConfirmDialog from "../ConfirmDialog.vue";
 import HostBadge from "../HostBadge.vue";
 import FilesIcon from "./FilesIcon.vue";
 
@@ -310,9 +319,33 @@ function resumeAll(): void {
 	for (const row of rows.value) void downloads.resume(row.id);
 }
 
-function discardAll(): void {
-	transfers.discardUploads(discardable.value.map((upload) => upload.id));
-	for (const row of rows.value) void downloads.order(row.id, { order: "discard" });
+/** The transfers "Discard all" asks about, while it does. */
+const asked = ref<{ uploads: ReadonlySet<string>; downloads: ReadonlySet<string> } | null>(null);
+const question = computed(() => {
+	const count = asked.value === null ? 0 : asked.value.uploads.size + asked.value.downloads.size;
+	return t(isSingular(language.locale, count) ? copy.discardOne : copy.discardMany, {
+		count: formatCount(language.formatLocale, count),
+	});
+});
+
+function askToDiscard(): void {
+	asked.value = {
+		uploads: new Set(discardable.value.map((upload) => upload.id)),
+		downloads: new Set(rows.value.map((row) => row.id)),
+	};
+}
+
+/** Those the question counted, less any that is no longer interrupted (#1479). */
+function discardAsked(): void {
+	const counted = asked.value;
+	asked.value = null;
+	if (counted === null) return;
+	transfers.discardUploads(
+		discardable.value.filter((upload) => counted.uploads.has(upload.id)).map((upload) => upload.id),
+	);
+	for (const row of rows.value) {
+		if (counted.downloads.has(row.id)) void downloads.order(row.id, { order: "discard" });
+	}
 }
 </script>
 

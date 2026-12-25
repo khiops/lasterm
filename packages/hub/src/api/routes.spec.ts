@@ -3182,6 +3182,56 @@ describe("a host's terminals across its sessions (#911)", () => {
 		expect(dal.getChannel(C2)?.status).toBe("live");
 	});
 
+	// A window clears the ended terminals it names (#1394). Wrong implementations: the
+	// names unread (C1 deleted too); each named one deleted as DELETE /:id does (C2, running
+	// again, ended).
+	it("DELETE /api/channels/dead with channel_ids deletes those of them that are dead, and ends none (#1394)", async () => {
+		twoHosts({ c0: "dead", c1: "dead", c2: "live" });
+
+		const res = await server.inject({
+			method: "DELETE",
+			url: "/api/channels/dead",
+			payload: { channel_ids: [C0, C2, "01K911CHANNEL0000000000GONE"] },
+		});
+
+		expect(res.statusCode).toBe(200);
+		expect(res.json()).toEqual({ ok: true, purged: 1, purged_ids: [C0] });
+		expect([C0, C1, C2, C3].map((id) => dal.getChannel(id)?.status ?? "gone")).toEqual([
+			"gone",
+			"dead",
+			"live",
+			"dead",
+		]);
+	});
+
+	// Wrong implementation: a list that names nothing, or that cannot be read, taken for none
+	// given (every dead terminal deleted).
+	it.each([
+		["an empty list", [], 200],
+		["a list that is not one", C0, 400],
+		["null", null, 400],
+		["ids that are not texts", [C0, 7], 400],
+	])(
+		"DELETE /api/channels/dead with %s as channel_ids deletes nothing (#1394)",
+		async (_, channel_ids, status) => {
+			twoHosts({ c0: "dead", c1: "dead", c2: "live" });
+
+			const res = await server.inject({
+				method: "DELETE",
+				url: "/api/channels/dead",
+				payload: { channel_ids },
+			});
+
+			expect(res.statusCode).toBe(status);
+			expect([C0, C1, C2, C3].map((id) => dal.getChannel(id)?.status ?? "gone")).toEqual([
+				"dead",
+				"dead",
+				"live",
+				"dead",
+			]);
+		},
+	);
+
 	// Wrong implementation: either branch reads every channel and keeps the
 	// dead ones itself (41 rows read, not 1) (#1119).
 	it.each([

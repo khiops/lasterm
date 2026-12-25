@@ -107,6 +107,21 @@ function memoryHandles(kept: readonly string[]): HandleStore {
 const rows = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-interrupted-row]")];
 const text = (el: Element | null | undefined): string =>
 	el?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+const question = () => document.querySelector<HTMLElement>(".confirm-dialog");
+/** Presses Discard all, which asks. */
+async function discardAll(): Promise<void> {
+	const button = root.querySelector<HTMLButtonElement>("[data-interrupted-discard-all]");
+	button?.focus();
+	button?.click();
+	await settle();
+}
+async function answer(words: string): Promise<void> {
+	const button = [...(question()?.querySelectorAll("button") ?? [])].find((b) => text(b) === words);
+	if (button === undefined) throw new Error(`the question has no ${words}`);
+	button.click();
+	await settle();
+}
+const discards = () => sent.filter((msg) => msg.type === "TRANSFER_DISCARD");
 const buttons = (el: Element): string[] =>
 	[...el.querySelectorAll<HTMLButtonElement>("button")].map((b) => text(b));
 /** Each button's words, and how it is drawn. */
@@ -257,8 +272,53 @@ describe("interrupted uploads", () => {
 		expect(requestPermission).toHaveBeenCalledWith({ mode: "read" });
 	});
 
-	it("discards them all on Discard all", async () => {
-		(root.querySelector("[data-interrupted-discard-all]") as HTMLButtonElement).click();
+	// Wrong implementation: discarded on the click, as before (#1479).
+	it("asks before Discard all, and Cancel discards nothing", async () => {
+		await discardAll();
+		expect(text(question()?.querySelector("h2"))).toBe("Discard 3 transfers?");
+		expect(text(question()?.querySelector(".confirm-message"))).toBe(
+			"Files already saved at their destination stay there. Everything else that was transferred is lost.",
+		);
+		expect(kinds(question()?.querySelector("footer") ?? null)).toEqual([
+			["Cancel", "ordinary"],
+			["Discard", "danger"],
+		]);
+		expect(text(document.activeElement)).toBe("Cancel");
+		await answer("Cancel");
+		expect(question()).toBeNull();
+		expect(discards()).toEqual([]);
+		expect(rows()).toHaveLength(3);
+	});
+
+	it("discards one from its row at once", async () => {
+		rows()[1]?.querySelector<HTMLButtonElement>("[data-interrupted-discard]")?.click();
+		await settle();
+		expect(question()).toBeNull();
+		expect(discards()).toEqual([{ type: "TRANSFER_DISCARD", transferIds: [THEIRS] }]);
+	});
+
+	// Wrong implementations: what can be discarded read again on the answer (the download
+	// listed meanwhile goes too); every counted one sent (UNKEPT too, resumed elsewhere).
+	it("discards what the question counted, and still interrupted", async () => {
+		await discardAll();
+		hear({
+			type: "TRANSFER_STATE",
+			transferId: UNKEPT,
+			channelId: ON_AD,
+			hostId: AD,
+			state: "running",
+		});
+		await settle();
+		const upload = useTransfersStore().uploads.find((one) => one.id === OURS);
+		(useTransfersStore().uploads as UploadView[]).push({ ...(upload as UploadView), id: "LATER" });
+		await settle();
+		await answer("Discard");
+		expect(discards()).toEqual([{ type: "TRANSFER_DISCARD", transferIds: [OURS, THEIRS] }]);
+	});
+
+	it("discards them all once Discard all is confirmed", async () => {
+		await discardAll();
+		await answer("Discard");
 		expect(sent.filter((msg) => msg.type === "TRANSFER_DISCARD")).toEqual([
 			{ type: "TRANSFER_DISCARD", transferIds: [OURS, THEIRS, UNKEPT] },
 		]);
@@ -526,6 +586,25 @@ describe("interrupted downloads", () => {
 		inSight.mockRestore();
 	});
 
+	it("are asked for alone, and the keyboard is not lost with the button", async () => {
+		const transfers = useTransfersStore();
+		(transfers.uploads as UploadView[]).splice(0);
+		await say(logs());
+		await discardAll();
+		expect(text(question()?.querySelector("h2"))).toBe("Discard 1 transfer?");
+		expect(shell.orders).toEqual([]);
+		// Another one, interrupted while it asks: not counted, not discarded.
+		await say(logs(), logs({ id: "later" }));
+		await answer("Discard");
+		expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
+		// The button goes once the shell has answered, after the question gave it the keyboard back.
+		expect(document.activeElement).toBe(root.querySelector("[data-interrupted-discard-all]"));
+		shell.say([], { removed: ["logs", "later"] });
+		await settle();
+		expect(root.querySelector("[data-interrupted-discard-all]")).toBeNull();
+		expect(document.activeElement).toBe(root.querySelector("[data-transfers-list]"));
+	});
+
 	it("are discarded with the uploads this window may discard, and no other", async () => {
 		const transfers = useTransfersStore();
 		const OTHER = "01ARZ3NDEKTSV4RRFFQ69G5FC2";
@@ -542,7 +621,9 @@ describe("interrupted downloads", () => {
 		useWriteLockStore().locks.set(OTHER, { holder: "01ARZ3NDEKTSV4RRFFQ69G5FOT" } as never);
 		await say(logs());
 		expect(rows()).toHaveLength(5);
-		(root.querySelector("[data-interrupted-discard-all]") as HTMLButtonElement).click();
+		await discardAll();
+		expect(text(question()?.querySelector("h2"))).toBe("Discard 3 transfers?");
+		await answer("Discard");
 		expect(sent.filter((msg) => msg.type === "TRANSFER_DISCARD")).toEqual([
 			{ type: "TRANSFER_DISCARD", transferIds: [OURS, THEIRS] },
 		]);
@@ -560,7 +641,8 @@ describe("interrupted downloads", () => {
 		expect(shell.orders).toEqual([]);
 		(root.querySelector("[data-interrupted-show]") as HTMLButtonElement).click();
 		await settle();
-		(root.querySelector("[data-interrupted-discard-all]") as HTMLButtonElement).click();
+		await discardAll();
+		await answer("Discard");
 		expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
 	});
 });

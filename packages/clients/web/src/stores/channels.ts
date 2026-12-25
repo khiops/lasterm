@@ -2328,44 +2328,27 @@ export const useChannelsStore = defineStore("channels", () => {
 		return true;
 	}
 
-	/**
-	 * Purge a dead channel: DELETE /api/channels/:id which now removes the record
-	 * and all spool chunks. Removes from local state on success.
-	 */
+	/** Delete one dead channel and its output; whether the hub did. */
 	async function deleteChannel(channelId: string): Promise<boolean> {
-		if (authStore.token === null) return false;
-		const res = await hubFetch(`${hubBaseUrl()}/api/channels/${channelId}`, {
-			method: "DELETE",
-			headers: { Authorization: `Bearer ${authStore.token}` },
-		});
-		if (!res.ok) return false;
-		deletedDuringFetch([channelId]);
-		channels.value = channels.value.filter((c) => c.id !== channelId);
-		const nextMap = new Map(channelHostMap.value);
-		nextMap.delete(channelId);
-		channelHostMap.value = nextMap;
-		return true;
+		return (await purgeDeadChannels([channelId])).includes(channelId);
 	}
 
 	/**
-	 * Bulk purge all dead channels for the active host.
-	 * Removes exactly the ids the hub says it purged: it picks the dead channels
-	 * when it handles the request, which can differ from this window's list by
-	 * then (#1108). Returns those ids: none when the hub refused or named none,
-	 * and a window closes only what they cover (#1117).
+	 * Delete the dead channels among `channelIds`, with their output. The hub
+	 * leaves out one that runs again, whatever this window believes (#1394).
+	 * Removes exactly the ids it says it purged (#1108), and returns them: none
+	 * when the hub refused or named none, and a window closes only what they
+	 * cover (#1117).
 	 */
-	async function purgeDeadChannels(): Promise<string[]> {
-		if (authStore.token === null || activeHostId.value === null) return [];
-		// The host is read before the request: the list in view may be another
-		// host's by the time the hub answers (#1104).
-		const hostId = activeHostId.value;
+	async function purgeDeadChannels(channelIds: readonly string[]): Promise<string[]> {
+		if (authStore.token === null) return [];
 		const res = await hubFetch(`${hubBaseUrl()}/api/channels/dead`, {
 			method: "DELETE",
 			headers: {
 				Authorization: `Bearer ${authStore.token}`,
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ host_id: hostId }),
+			body: JSON.stringify({ channel_ids: channelIds }),
 		});
 		if (!res.ok) return [];
 		// The purge is done on the hub; an unreadable answer names nothing to remove here.
@@ -2441,5 +2424,6 @@ export const useChannelsStore = defineStore("channels", () => {
 		restartFailures,
 		deleteChannel,
 		purgeDeadChannels,
+		recordedEndId,
 	};
 });

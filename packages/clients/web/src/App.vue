@@ -522,7 +522,8 @@ import {
 } from './composables/useWindowEffects.js';
 import { useWindowTitle } from './composables/useWindowTitle.js';
 import { appMessages } from './i18n/app-messages.js';
-import { message, type LocalizedMessage } from './i18n/messages.js';
+import { formatCount, isSingular, message, type LocalizedMessage } from './i18n/messages.js';
+import { confirmationMessages } from './i18n/confirmation-messages.js';
 import { runtimeErrorMessages } from './i18n/runtime-error-messages.js';
 import { terminalMessages } from './i18n/terminal-messages.js';
 import { windowEffectMessages, windowMessages } from './i18n/window-messages.js';
@@ -2824,10 +2825,28 @@ function onAddChannelGroupFromSidebar(): void {
 	createChannelGroupDialogVisible.value = true;
 }
 
-async function onPurgeDead(): Promise<void> {
+/**
+ * Delete these ended terminals and their history, once asked (#1479): those the question counts,
+ * less any that ran again while it was open, even one that has ended since.
+ */
+async function onPurgeDead(channelIds: string[]): Promise<void> {
+	const ends = new Map(channelIds.map((id) => [id, channelsStore.recordedEndId(id)]));
+	const one = isSingular(language.locale, ends.size);
+	const confirmed = await askToConfirm({
+		title: copy(one ? confirmationMessages.clearOne : confirmationMessages.clearMany, {
+			count: formatCount(language.formatLocale, ends.size),
+		}),
+		message: copy(one ? confirmationMessages.clearOneLoss : confirmationMessages.clearManyLoss),
+		confirmLabel: copy(confirmationMessages.delete),
+	});
+	if (!confirmed) return;
+	const same = channelIds.filter(
+		(id) => channelsStore.statusOf(id) === 'dead' && channelsStore.recordedEndId(id) === ends.get(id),
+	);
+	if (same.length === 0) return;
 	// A tab closes once the hub has deleted every terminal it shows: a purge it
 	// refused, or a terminal brought back meanwhile, leaves its tab (#1117).
-	const purged = new Set(await channelsStore.purgeDeadChannels());
+	const purged = new Set(await channelsStore.purgeDeadChannels(same));
 	if (purged.size === 0) return;
 	// Iterate tabs in reverse so indices stay stable as we close
 	for (let i = layout.tabs.value.length - 1; i >= 0; i--) {

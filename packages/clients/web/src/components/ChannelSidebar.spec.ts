@@ -53,14 +53,20 @@ function mountSidebar(options: { opsCollapsed?: boolean } = {}) {
 	];
 	const openChannel = vi.fn();
 	const selectChannel = vi.fn();
+	const purgeDead = vi.fn();
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp({
-		render: () => h(ChannelSidebar, { onOpenChannel: openChannel, onSelectChannel: selectChannel }),
+		render: () =>
+			h(ChannelSidebar, {
+				onOpenChannel: openChannel,
+				onSelectChannel: selectChannel,
+				onPurgeDead: purgeDead,
+			}),
 	});
 	app.use(pinia);
 	app.mount(root);
-	return { channelsStore, openChannel, selectChannel };
+	return { channelsStore, openChannel, selectChannel, purgeDead };
 }
 
 let pinia: ReturnType<typeof createPinia>;
@@ -349,20 +355,22 @@ describe("the menus of the terminal list", () => {
 		expect(document.querySelector('[role="dialog"]')).toBeNull();
 	});
 
-	it("purges a group with an ended terminal, and renames in place", async () => {
+	it("asks to clear a group's ended terminals, and renames in place", async () => {
 		const rename = vi
 			.spyOn(useChannelsStore(), "renameGroup")
 			.mockResolvedValue(undefined as never);
-		const { channelsStore } = mountSidebar();
+		const { channelsStore, purgeDead } = mountSidebar();
 		channelsStore.channels = channelsStore.channels.map((c) =>
-			c.id === "o1" ? { ...c, status: "dead" as const } : c,
+			c.id === "o1" || c.id === "g1" ? { ...c, status: "dead" as const } : c,
 		);
 		await nextTick();
 		await openMenu(header("ops"));
 		expect(texts()).toEqual(["Rename", "Clean Up Dead Terminals", "Delete group"]);
-		const remove = vi.spyOn(channelsStore, "deleteChannel").mockResolvedValue(undefined as never);
+		expect(
+			[...document.querySelectorAll(".app-menu-item--danger")].map((el) => el.textContent?.trim()),
+		).toEqual(["Clean Up Dead Terminals", "Delete group"]);
 		await choose("Clean Up Dead Terminals");
-		expect(remove).toHaveBeenCalledExactlyOnceWith("o1");
+		expect(purgeDead).toHaveBeenCalledExactlyOnceWith(["o1"]);
 		await openMenu(header("ops"));
 		await choose("Rename");
 		const field = root.querySelector<HTMLInputElement>(".group-header__input");
@@ -396,5 +404,7 @@ describe("ChannelSidebar's bin", () => {
 		expect(bin?.querySelector("svg.app-icon path")).not.toBeNull();
 		expect(bin?.textContent?.trim()).toBe("");
 		expect(bin?.getAttribute("aria-label")).not.toBe("");
+		// Drawn as what destroys (#1479).
+		expect(bin?.classList.contains("app-button--danger")).toBe(true);
 	});
 });

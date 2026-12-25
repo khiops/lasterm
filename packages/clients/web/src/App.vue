@@ -3026,7 +3026,7 @@ function onCloseAll(): void {
 	) {
 		confirmDialog.value = {
 			visible: true,
-			title: copy(closingCount === 1 ? appMessages.closeOneTerminal : appMessages.closeTerminals, { count: closingCount }),
+			title: copy(closingCount === 1 ? appMessages.closeOneTab : appMessages.closeTabs, { count: closingCount }),
 			message: copy(appMessages.detachedTerminals),
 			confirmLabel: copy(appMessages.close),
 			action: () => layout.closeAll(channelsStore.isWelcome),
@@ -3054,7 +3054,7 @@ function onCloseOthers(keepIndex: number): void {
 	) {
 		confirmDialog.value = {
 			visible: true,
-			title: copy(closingCount === 1 ? appMessages.closeOneOtherTerminal : appMessages.closeOtherTerminals, { count: closingCount }),
+			title: copy(closingCount === 1 ? appMessages.closeOneOtherTab : appMessages.closeOtherTabs, { count: closingCount }),
 			message: copy(appMessages.detachedTerminals),
 			confirmLabel: copy(appMessages.close),
 			action: () => layout.closeOthers(layout.tabs.value.findIndex((tab) => tab.id === keptId)),

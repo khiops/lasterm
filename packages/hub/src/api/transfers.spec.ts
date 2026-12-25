@@ -418,6 +418,96 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 		expect(await states()).toEqual(["queued", "queued", "sending"]);
 	});
 
+	it.each([
+		{ how: "its connection dropped", restart: false },
+		{ how: "the hub restarted", restart: true },
+	])(
+		"leave a cancelled file cancelled when the window joins again by itself after $how, and send it when a person drops the tree again (#1462)",
+		async ({ restart }) => {
+			const h = await startHub();
+			// No part of one is like another: bytes from the wrong file or place would show.
+			const data = Buffer.concat([Buffer.alloc(1024 * 1024, 7), Buffer.from("the end of big")]);
+			const unwanted = Buffer.from("later");
+			const start = {
+				type: "TRANSFER_START",
+				channelId: CHANNEL,
+				dir: h.dest,
+				items: [
+					{ relPath: "big.bin", kind: "file", size: data.length },
+					{ relPath: "unwanted.txt", kind: "file", size: unwanted.length },
+				],
+				onConflict: "ask",
+			};
+			const states = async (transferId: string) => {
+				const described = await h.server.inject({
+					method: "GET",
+					url: `/api/transfers/${transferId}`,
+					headers: bearer,
+				});
+				return (described.json().items as { state: string }[]).map((item) => item.state);
+			};
+			const first = await window(h);
+			send(first.socket, { ...start, requestId: "r1" });
+			const { transferId } = (await heard(first.seen, (m) => m.type === "TRANSFER_ACCEPTED")) as {
+				transferId: string;
+			};
+			await vi.waitFor(async () => expect((await states(transferId))[0]).toBe("sending"));
+			const chunk = 1024 * 1024;
+			const sent = await put(h, transferId, 0, 0, data.subarray(0, chunk), first.id);
+			expect(sent.statusCode).toBe(200);
+			send(first.socket, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+			await vi.waitFor(async () =>
+				expect(await states(transferId)).toEqual(["sending", "cancelled"]),
+			);
+			if (restart) await restartHub(h);
+			else first.socket.terminate();
+			await vi.waitFor(async () =>
+				expect(await states(transferId)).toEqual(["interrupted", "cancelled"]),
+			);
+
+			const back = await window(h);
+			send(back.socket, { ...start, requestId: "r2", rejoin: transferId });
+			expect(await heard(back.seen, (m) => m.type === "TRANSFER_ACCEPTED")).toMatchObject({
+				transferId,
+				joined: true,
+				items: [
+					{ itemId: 0, state: "queued" },
+					{ itemId: 1, state: "cancelled" },
+				],
+			});
+			await vi.waitFor(async () =>
+				expect(await states(transferId)).toEqual(["sending", "cancelled"]),
+			);
+			// The hub takes this window's bytes, from where the first one's end.
+			const more = await put(h, transferId, 0, chunk, data.subarray(chunk, chunk + 4), back.id);
+			expect([more.statusCode, more.json()]).toEqual([200, { acked: chunk + 4 }]);
+			back.socket.terminate();
+			await vi.waitFor(async () =>
+				expect(await states(transferId)).toEqual(["interrupted", "cancelled"]),
+			);
+
+			const dropped = await window(h);
+			send(dropped.socket, { ...start, requestId: "r3" });
+			expect(await heard(dropped.seen, (m) => m.type === "TRANSFER_ACCEPTED")).toMatchObject({
+				transferId,
+				joined: true,
+				items: [
+					{ itemId: 0, state: "queued" },
+					{ itemId: 1, state: "queued" },
+				],
+			});
+			await vi.waitFor(async () =>
+				expect(await states(transferId)).toEqual(["sending", "sending"]),
+			);
+			const rest = await put(h, transferId, 0, chunk + 4, data.subarray(chunk + 4), dropped.id);
+			expect(rest.statusCode).toBe(200);
+			expect((await put(h, transferId, 1, 0, unwanted, dropped.id)).statusCode).toBe(200);
+			await heard(dropped.seen, (m) => m.type === "TRANSFER_DONE");
+			expect(readFileSync(join(h.root, "dest", "big.bin"))).toEqual(data);
+			expect(readFileSync(join(h.root, "dest", "unwanted.txt"))).toEqual(unwanted);
+		},
+	);
+
 	it("refuse a start from a window that does not hold the write lock", async () => {
 		const h = await startHub();
 		const writer = await window(h);

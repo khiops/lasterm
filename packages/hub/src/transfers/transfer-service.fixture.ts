@@ -176,6 +176,8 @@ export async function startUpload(
 	onConflict: TransferOnConflict = "ask",
 	requester: TransferRequester = WRITER,
 	channelId: string = CHANNEL,
+	/** Its `rejoin`, when the start has that field: any value, as a client could send it. */
+	rejoin?: unknown,
 ): Promise<{ transferId: string; accepted: Record<string, unknown> }> {
 	const requestId = `r${Math.random().toString(36).slice(2)}`;
 	const msg: TransferStartMessage = {
@@ -185,6 +187,7 @@ export async function startUpload(
 		dir,
 		items,
 		onConflict,
+		...(rejoin !== undefined ? { rejoin: rejoin as string } : {}),
 	};
 	await service.start(requester, msg);
 	const answer = (world.sent.get(requester.clientId) ?? []).find(
@@ -202,8 +205,9 @@ export async function refusedStart(
 	dir: string,
 	items: TransferStartItem[],
 	requester: TransferRequester = WRITER,
+	rejoin?: unknown,
 ): Promise<Record<string, unknown>> {
-	const error = await startUpload(s, dir, items, "ask", requester).then(
+	const error = await startUpload(s, dir, items, "ask", requester, CHANNEL, rejoin).then(
 		() => null,
 		(caught: { answer?: Record<string, unknown> }) => caught.answer ?? null,
 	);

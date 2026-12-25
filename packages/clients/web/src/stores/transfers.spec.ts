@@ -459,6 +459,9 @@ describe("panes closing, and the connection coming back", () => {
 		if (rejoin?.type !== "TRANSFER_START") throw new Error("no rejoin");
 		// The same tree to the same folder: the hub joins it.
 		expect(rejoin.items).toEqual(start.items);
+		// It names the upload, so that the hub joins that one and leaves its cancelled files (#1462).
+		expect(rejoin.rejoin).toBe(T1);
+		expect(start).not.toHaveProperty("rejoin");
 		socket.hear({
 			type: "TRANSFER_ACCEPTED",
 			requestId: rejoin.requestId,
@@ -491,6 +494,83 @@ describe("panes closing, and the connection coming back", () => {
 		});
 		await flush();
 		expect(puts.map((p) => [p.itemId, p.offset])).toEqual([[1, MiB]]);
+	});
+
+	/** The connection dropped and came back: the start the window sent by itself. */
+	async function rejoined() {
+		await startPhotos();
+		socket.drop();
+		transfers().rejoin();
+		await flush();
+		const again = socket.sent.filter((msg) => msg.type === "TRANSFER_START")[1];
+		if (again?.type !== "TRANSFER_START") throw new Error("no rejoin");
+		return again;
+	}
+
+	const refuse = async (requestId: string) => {
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId,
+			code: "TRANSFER_NOT_FOUND",
+			message: "This upload cannot go on from this window",
+		});
+		await flush();
+	};
+
+	const said = () => useToastStore().messages.map((m) => m.text);
+
+	it("says in the display language that the hub did not join it, and keeps it for a resume (#1462)", async () => {
+		await useDisplayLanguageStore().choose("fr");
+		const { requestId } = await rejoined();
+		await refuse(requestId);
+		expect(said()).toEqual([
+			"photos/ : L’envoi ne peut pas continuer depuis cette fenêtre : This upload cannot go on from this window",
+		]);
+		expect(transfers().interrupted.map((upload) => upload.id)).toEqual([T1]);
+		expect([...handles.uploads.keys()]).toEqual([T1]);
+		expect(handles.items.get(T1)).toHaveLength(3);
+	});
+
+	it.each(["running", "done"])(
+		"keeps an upload `%s`, as the hub announced it before refusing to join it (#1462)",
+		async (state) => {
+			const { requestId } = await rejoined();
+			socket.hear({ type: "TRANSFER_STATE", transferId: T1, channelId: C1, hostId: HOST, state });
+			await refuse(requestId);
+			expect(said()).toHaveLength(1);
+			expect(transfers().uploads[0]).toMatchObject({ id: T1, state, sender: false });
+			expect(transfers().interrupted).toEqual([]);
+		},
+	);
+
+	it("shows an upload that ended meanwhile as done, without saying so again (#1462)", async () => {
+		const again = await rejoined();
+		socket.hear({
+			type: "TRANSFER_ACCEPTED",
+			requestId: again.requestId,
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			dir: "/home/pi",
+			joined: true,
+			items: again.items.map((_, itemId) => ({
+				itemId,
+				state: itemId === 3 ? "cancelled" : "placed",
+			})),
+			folderConflicts: [],
+		});
+		await flush();
+		socket.hear({
+			type: "TRANSFER_STATE",
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			state: "done",
+		});
+		await flush();
+		expect(transfers().uploads).toHaveLength(1);
+		expect(transfers().uploads[0]).toMatchObject({ id: T1, state: "done", sender: true });
+		expect(said()).toEqual([]);
 	});
 });
 

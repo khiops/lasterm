@@ -18,6 +18,7 @@ import {
 import { join } from "node:path";
 import type { TransferStartItem } from "@lasterm/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FileAccessError } from "../files/host-files.js";
 import {
 	LOCAL_BACKEND,
 	sftpBackend,
@@ -32,8 +33,10 @@ import {
 	CHANNEL,
 	HOST,
 	itemOf,
+	itemsOf,
 	READER,
 	received,
+	refusedStart,
 	type Service,
 	sendFile,
 	serviceOn,
@@ -42,7 +45,11 @@ import {
 	waitFor,
 	waitState,
 } from "./transfer-service.fixture.js";
-import { ACKED_PERSIST_BYTES, ACKED_PERSIST_MS } from "./transfer-service.js";
+import {
+	ACKED_PERSIST_BYTES,
+	ACKED_PERSIST_MS,
+	type TransferRequester,
+} from "./transfer-service.js";
 
 const MTIME = 1_700_000_000_000;
 const DAY_MS = 24 * 60 * 60_000;
@@ -135,12 +142,13 @@ async function sendPart(
 	relPath: string,
 	data: Buffer,
 	bytes: number,
+	requester: TransferRequester = WRITER,
 ): Promise<void> {
 	const item = await waitState(s, transferId, relPath, "sending");
 	const from = item.acked ?? 0;
 	for (let at = from; at < from + bytes; at += 50_000) {
 		const end = Math.min(at + 50_000, from + bytes);
-		await s.service.receive(WRITER, transferId, item.item_id, at, data.subarray(at, end));
+		await s.service.receive(requester, transferId, item.item_id, at, data.subarray(at, end));
 	}
 }
 
@@ -686,6 +694,348 @@ describe("what the resuming window found of its files (#837)", () => {
 		// A device without a name is named by none.
 		s.world.deviceLabels.set(device, "");
 		expect(s.service.interruptedUploads("tok-other")[0]).not.toHaveProperty("deviceLabel");
+	});
+});
+
+describe("a window that joins again by itself what it was sending (#1462)", () => {
+	/** Another window of the same device, beside the one that comes back. */
+	const BESIDE = { clientId: "01HZ0000000000000000000WR2", tokenId: WRITER.tokenId };
+	/** One that leaves an upload of the same tree. */
+	const LEFT = { clientId: "01HZ0000000000000000000WR3", tokenId: WRITER.tokenId };
+	const big = content("big", 200_000);
+	const small = content("small");
+	const TREE = [file("big.bin", big), file("small.txt", small)];
+
+	async function localService(): Promise<{ h: UploadHarness; s: Service }> {
+		const h = await hostOf(LOCAL_BACKEND);
+		const s = serviceOn(h, LOCAL_BACKEND);
+		cleanups.push(() => s.service.shutdown());
+		return { h, s };
+	}
+
+	/** Something held until it is let go. */
+	function gate(): { promise: Promise<void>; resolve: () => void } {
+		let resolve = () => {};
+		const promise = new Promise<void>((done) => {
+			resolve = done;
+		});
+		return { promise, resolve };
+	}
+
+	/** What a window sends by itself once its connection is back. */
+	const rejoin = (
+		s: Service,
+		h: UploadHarness,
+		transferId: unknown,
+		items: TransferStartItem[] = TREE,
+	) => startUpload(s, h.dir, items, "ask", AGAIN, CHANNEL, transferId);
+
+	/** An upload of `TREE` of its own, that `requester` sends. */
+	async function sending(
+		s: Service,
+		h: UploadHarness,
+		requester: TransferRequester,
+		onConflict: "ask" | "skip" = "ask",
+	): Promise<string> {
+		const { transferId, accepted } = await startUpload(s, h.dir, TREE, onConflict, requester);
+		expect(accepted).toMatchObject({ joined: false });
+		return transferId;
+	}
+
+	it("queues again what failed or was interrupted, with the cancelled folder it is in, and nothing else that was cancelled", async () => {
+		const { h, s } = await localService();
+		const tree = [
+			file("big.bin", big),
+			dir("d"),
+			file("d/failed.txt", small),
+			file("d/stopped.txt", small),
+		];
+		let refuse = true;
+		s.world.wrap = (backend) => ({
+			mkdirs: async (paths) =>
+				refuse
+					? paths.map(() => ({
+							kind: "failed" as const,
+							error: new FileAccessError("PERMISSION_DENIED", "Permission denied"),
+						}))
+					: backend.mkdirs(paths),
+		});
+		const { transferId } = await startUpload(s, h.dir, tree);
+		await waitState(s, transferId, "d/stopped.txt", "failed");
+		refuse = false;
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		// One of the two goes again, and its folder is cancelled before anything is made.
+		await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: 3 });
+		s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+		s.service.clientGone(WRITER.clientId);
+		const states = () => itemsOf(s, transferId).map((item) => item.state);
+		expect(states()).toEqual(["interrupted", "cancelled", "failed", "cancelled"]);
+
+		const again = await rejoin(s, h, transferId, tree);
+		expect(again).toMatchObject({
+			transferId,
+			accepted: {
+				joined: true,
+				items: [
+					{ itemId: 0, state: "queued" },
+					{ itemId: 1, state: "queued" },
+					{ itemId: 2, state: "queued" },
+					{ itemId: 3, state: "cancelled" },
+				],
+			},
+		});
+		await sendFile(s, transferId, "d/failed.txt", small, 64 * 1024, AGAIN);
+		await sendFile(s, transferId, "big.bin", big, 64 * 1024, AGAIN);
+		await waitFor(() => expect(states()).toEqual(["placed", "placed", "placed", "cancelled"]));
+		expect(readFileSync(h.local(h.at("big.bin")))).toEqual(big);
+		expect(readdirSync(h.local(h.at("d")))).toEqual(["failed.txt"]);
+	});
+
+	it("leaves a file cancelled by another window while it was away", async () => {
+		const { h, s } = await localService();
+		const transferId = await sending(s, h, WRITER);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		await waitState(s, transferId, "small.txt", "sending");
+		s.service.clientGone(WRITER.clientId);
+		await waitState(s, transferId, "small.txt", "interrupted");
+		s.service.cancel(READER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+
+		const { accepted } = await rejoin(s, h, transferId);
+		expect(accepted.items).toEqual([
+			expect.objectContaining({ itemId: 0, state: "queued" }),
+			expect.objectContaining({ itemId: 1, state: "cancelled" }),
+		]);
+		await sendFile(s, transferId, "big.bin", big, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(itemOf(s, transferId, "small.txt").state).toBe("cancelled");
+	});
+
+	it("leaves a file cancelled between its start's arrival and the join", async () => {
+		const { h, s } = await localService();
+		const transferId = await sending(s, h, WRITER);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		await waitState(s, transferId, "small.txt", "sending");
+		s.service.clientGone(WRITER.clientId);
+		await waitState(s, transferId, "small.txt", "interrupted");
+
+		const looked = gate();
+		const goOn = gate();
+		cleanups.push(() => goOn.resolve());
+		s.world.wrap = (backend) => ({
+			stat: async (path) => {
+				looked.resolve();
+				await goOn.promise;
+				return backend.stat(path);
+			},
+		});
+		const joining = rejoin(s, h, transferId);
+		await looked.promise;
+		s.service.cancel(READER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+		expect(itemOf(s, transferId, "small.txt").state).toBe("cancelled");
+		s.world.wrap = null;
+		goOn.resolve();
+		const { accepted } = await joining;
+		expect(accepted).toMatchObject({
+			joined: true,
+			items: [
+				{ itemId: 0, state: "queued" },
+				{ itemId: 1, state: "cancelled" },
+			],
+		});
+		await sendFile(s, transferId, "big.bin", big, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(itemOf(s, transferId, "small.txt").state).toBe("cancelled");
+	});
+
+	it("joins the upload it names, not another of the same tree to the same folder", async () => {
+		const { h, s } = await localService();
+		const first = await sending(s, h, WRITER);
+		const second = await sending(s, h, BESIDE);
+		await sendPart(s, first, "big.bin", big, 50_000);
+		await sendPart(s, second, "big.bin", big, 100_000, BESIDE);
+		s.service.clientGone(WRITER.clientId);
+		s.service.clientGone(BESIDE.clientId);
+
+		expect(await rejoin(s, h, second)).toMatchObject({
+			transferId: second,
+			accepted: { joined: true },
+		});
+		expect((await waitState(s, second, "big.bin", "sending")).acked).toBe(100_000);
+		expect(itemOf(s, first, "big.bin")).toMatchObject({ state: "interrupted", acked: 50_000 });
+	});
+
+	/** What the start names, that it cannot join, beside another upload left of the same tree. */
+	const REFUSED: {
+		what: string;
+		named: (s: Service, h: UploadHarness) => Promise<unknown>;
+	}[] = [
+		{
+			what: "was discarded",
+			named: async (s, h) => {
+				const id = await sending(s, h, BESIDE);
+				s.service.clientGone(BESIDE.clientId);
+				await s.service.discard(BESIDE, { type: "TRANSFER_DISCARD", transferIds: [id] });
+				return id;
+			},
+		},
+		{
+			what: "another window sends again",
+			named: async (s, h) => {
+				const id = await sending(s, h, WRITER);
+				s.service.clientGone(WRITER.clientId);
+				await s.service.resume(BESIDE, { type: "TRANSFER_RESUME", transferIds: [id] });
+				await waitState(s, id, "big.bin", "sending");
+				return id;
+			},
+		},
+		{
+			what: "is all placed",
+			named: async (s, h) => {
+				const id = await sending(s, h, BESIDE);
+				await sendFile(s, id, "big.bin", big, 64 * 1024, BESIDE);
+				await sendFile(s, id, "small.txt", small, 64 * 1024, BESIDE);
+				await waitState(s, id, "big.bin", "placed");
+				await waitState(s, id, "small.txt", "placed");
+				s.service.clientGone(BESIDE.clientId);
+				return id;
+			},
+		},
+		{
+			what: "is all placed or skipped",
+			named: async (s, h) => {
+				writeFileSync(h.local(h.at("small.txt")), "there before");
+				const id = await sending(s, h, BESIDE, "skip");
+				await sendFile(s, id, "big.bin", big, 64 * 1024, BESIDE);
+				await waitState(s, id, "big.bin", "placed");
+				expect(itemOf(s, id, "small.txt").state).toBe("skipped");
+				s.service.clientGone(BESIDE.clientId);
+				return id;
+			},
+		},
+		{
+			what: "another device left",
+			named: async (s, h) => {
+				const id = await sending(s, h, READER);
+				s.service.clientGone(READER.clientId);
+				return id;
+			},
+		},
+		{
+			what: "has another tree since",
+			named: async (s, h) => {
+				const id = await sending(s, h, BESIDE);
+				await waitState(s, id, "small.txt", "sending");
+				s.service.clientGone(BESIDE.clientId);
+				await s.service.resume(BESIDE, {
+					type: "TRANSFER_RESUME",
+					transferIds: [id],
+					files: [
+						{ transferId: id, itemId: 1, action: "restart", size: 12, mtime: MTIME + 60_000 },
+					],
+				});
+				await waitState(s, id, "small.txt", "sending");
+				s.service.clientGone(BESIDE.clientId);
+				return id;
+			},
+		},
+		{ what: "is a number", named: async () => 7 },
+		{ what: "is an empty string", named: async () => "" },
+	];
+
+	it.each(REFUSED)(
+		"is refused, joining and starting nothing, when what it names $what",
+		async ({ named }) => {
+			const { h, s } = await localService();
+			s.world.maxConcurrent = 4;
+			const other = await sending(s, h, LEFT);
+			await sendPart(s, other, "big.bin", big, 50_000, LEFT);
+			const name = await named(s, h);
+			s.service.clientGone(LEFT.clientId);
+			const listed = () => s.service.listFor(CHANNEL).map((upload) => upload.transfer_id);
+			const before = listed();
+
+			// Found by its request_id, or this fails.
+			expect(await refusedStart(s, h.dir, TREE, AGAIN, name)).toMatchObject({
+				code: "TRANSFER_NOT_FOUND",
+				message:
+					"This upload cannot go on from this window: it ended, its files changed, or another window sends it",
+			});
+			expect(received(s.world, AGAIN.clientId, "TRANSFER_ACCEPTED")).toEqual([]);
+			expect(listed()).toEqual(before);
+			expect(itemOf(s, other, "big.bin")).toMatchObject({ state: "interrupted", acked: 50_000 });
+		},
+	);
+
+	it("takes a null `rejoin` for none: the start of a drop, which sends the cancelled files too", async () => {
+		const { h, s } = await localService();
+		const transferId = await sending(s, h, WRITER);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+		s.service.clientGone(WRITER.clientId);
+		expect(await rejoin(s, h, null)).toMatchObject({
+			transferId,
+			accepted: {
+				joined: true,
+				items: [
+					{ itemId: 0, state: "queued" },
+					{ itemId: 1, state: "queued" },
+				],
+			},
+		});
+	});
+
+	it("is told that the upload is done when nothing goes again, and no other window hears of it", async () => {
+		const { h, s } = await localService();
+		const placing = gate();
+		cleanups.push(() => placing.resolve());
+		s.world.wrap = (backend) => ({
+			open: async (path, options) => {
+				const sink = await backend.open(path, options);
+				return {
+					write: (data, offset) => sink.write(data, offset),
+					abort: () => sink.abort(),
+					finish: async (sha256) => {
+						await placing.promise;
+						return sink.finish(sha256);
+					},
+				};
+			},
+		});
+		const transferId = await sending(s, h, WRITER);
+		s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+		await sendFile(s, transferId, "big.bin", big);
+		await waitState(s, transferId, "big.bin", "verifying");
+		// It leaves while its last file is being placed.
+		s.service.clientGone(WRITER.clientId);
+		placing.resolve();
+		await waitFor(() => {
+			expect(received(s.world, READER.clientId, "TRANSFER_DONE")).toHaveLength(1);
+			expect(received(s.world, READER.clientId, "TRANSFER_STATE").at(-1)?.state).toBe("done");
+		});
+		const heard = s.world.sent.get(READER.clientId)?.length;
+
+		await rejoin(s, h, transferId);
+		// Past the time the hub gathers what it says in.
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(s.world.sent.get(AGAIN.clientId)).toEqual([
+			expect.objectContaining({
+				type: "TRANSFER_ACCEPTED",
+				joined: true,
+				items: [
+					expect.objectContaining({ itemId: 0, state: "placed" }),
+					expect.objectContaining({ itemId: 1, state: "cancelled" }),
+				],
+			}),
+			{ type: "TRANSFER_STATE", transferId, channelId: CHANNEL, hostId: HOST, state: "done" },
+		]);
+		expect(s.world.sent.get(READER.clientId)).toHaveLength(heard as number);
+
+		// The cancelled file keeps its own Retry, from the window that joined.
+		s.world.wrap = null;
+		await s.service.retry(AGAIN, { type: "TRANSFER_RETRY", transferId, scope: 1 });
+		await sendFile(s, transferId, "small.txt", small, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "small.txt", "placed");
+		expect(readFileSync(h.local(h.at("small.txt")))).toEqual(small);
 	});
 });
 

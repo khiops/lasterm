@@ -363,7 +363,10 @@ export const useTransfersStore = defineStore("transfers", () => {
 	>();
 	/** Uploads to join again once the connection is back. */
 	const rejoining = new Set<string>();
-	/** Those whose joining TRANSFER_START waits for its answer: not offered for a resume meanwhile. */
+	/**
+	 * Those whose joining TRANSFER_START waits for its answer: not offered for a resume meanwhile.
+	 * One the hub announces running or done is out of it: a refusal then leaves that state.
+	 */
 	const rejoinInFlight = new Set<string>();
 	/** The handles IndexedDB kept of each interrupted upload of this device, read for its Resume. */
 	const keptHandles = new Map<string, { upload: KeptUpload; items: KeptItem[] }>();
@@ -605,8 +608,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 			if (record.resume?.phase === "resuming") record.resume = null;
 			record.updatedAt = new Date().toISOString();
 			noteInterrupted(record);
-		} else if (record.resume?.phase === "resuming") {
-			record.resume = null;
+		} else {
+			rejoinInFlight.delete(record.id);
+			if (record.resume?.phase === "resuming") record.resume = null;
 		}
 	}
 
@@ -1055,8 +1059,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	/**
 	 * The connection is back, authenticated: the hub interrupted what this window was sending
-	 * when it left. The same tree to the same folder joins each upload again (PROTOCOL.md § 4.19),
-	 * placed files skipped and interrupted ones resumed.
+	 * when it left. The same tree to the same folder, naming the upload, joins it again
+	 * (PROTOCOL.md § 4.19): placed files skipped, interrupted and failed ones resumed, cancelled
+	 * ones left alone (#1462).
 	 */
 	function rejoin(): void {
 		for (const transferId of [...rejoining]) {
@@ -1071,13 +1076,15 @@ export const useTransfersStore = defineStore("transfers", () => {
 				continue;
 			}
 			rejoinInFlight.add(transferId);
-			void start({ ...plan.target, dir: record.dir }, plan.roots, plan.items).then((refused) => {
-				rejoinInFlight.delete(transferId);
+			const target = { ...plan.target, dir: record.dir };
+			void start(target, plan.roots, plan.items, transferId).then((refused) => {
+				const waiting = rejoinInFlight.delete(transferId);
 				if (typeof refused === "string") return;
 				useToastStore().show("error", () => labeledError(record.label, refused), 10_000);
-				// Not joined: it waits among the interrupted uploads, for a resume or a drop.
+				// Not joined: it waits among the interrupted uploads, for a resume or a drop, unless the
+				// hub said meanwhile that another window sends it, or that it is done.
 				const now = recordOf(transferId);
-				if (now !== undefined && !now.sender) {
+				if (waiting && now !== undefined && !now.sender) {
 					now.state = "interrupted";
 					noteInterrupted(now);
 				}
@@ -1627,11 +1634,15 @@ export const useTransfersStore = defineStore("transfers", () => {
 		}
 	}
 
-	/** TRANSFER_START, and its answer: the upload's id once accepted, the refusal otherwise. */
+	/**
+	 * TRANSFER_START, and its answer: the upload's id once accepted, the refusal otherwise.
+	 * `rejoin` is the upload to join, for a start no person asked for.
+	 */
 	async function start(
 		target: UploadTarget,
 		roots: readonly UploadRoot[],
 		items: ReturnType<typeof withoutPaths>,
+		rejoin?: string,
 	): Promise<string | StartRefusal> {
 		const requestId = generateId();
 		const answered = new Promise<TransferAcceptedMessage | StartRefusal>((resolveAnswer) => {
@@ -1644,6 +1655,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			dir: target.dir,
 			items: startItems(items),
 			onConflict: target.onConflict,
+			...(rejoin !== undefined ? { rejoin } : {}),
 		});
 		if (!sent) {
 			answers.delete(requestId);

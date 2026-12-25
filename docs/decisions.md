@@ -355,7 +355,9 @@ NODE-SQLITE (#893).
 
 ## UPLOAD-RESUME-CLIENT — a resume after a restart starts from a click, checks every file, and asks before resending a changed one (#837, 2026-11-06)
 
-- **The click asks, and nothing else does.** After a restart a handle read back from IndexedDB is in
+- **The click asks, and nothing else does.** This is about files read again from kept handles; a page
+  that stayed open while the hub restarted still holds what was dropped, and joins its upload by
+  itself (PROTOCOL.md § 4.19). After a restart a handle read back from IndexedDB is in
   the "prompt" state, and `requestPermission` needs the user activation of a click; in WebView2,
   `queryPermission` answers "prompt" even when a saved grant lets `requestPermission` through at
   once. So Resume asks every kept root inside its click, before anything is awaited, and never
@@ -441,10 +443,10 @@ NODE-SQLITE (#893).
   starts again a file whose temporary is missing or shorter. Over SSH commands a chunk is answered
   once the connection took it, so the host can also hold less: that file starts again too.
 - **Nothing remote resumes by itself after a restart.** Every upload that was moving comes back
-  `interrupted`, and only a window's `TRANSFER_RESUME` takes it up: the window holding the files
-  (#837) is the one that can send them, and a background reconnect has only a cached passphrase,
-  which a restart empties. A resume reaches its hosts **one at a time** through the interactive
-  Connect, as part of the same request, so the window gets one question at a time; a question
+  `interrupted`, and only a window takes it up, with a `TRANSFER_RESUME` or a start that joins it: the
+  window holding the files (#837) is the one that can send them, and a background reconnect has only
+  a cached passphrase, which a restart empties. A resume reaches its hosts **one at a time** through the
+  interactive Connect, as part of the same request, so the window gets one question at a time; a question
   cancelled leaves that host's uploads resumable with a `reason`, said and recorded, and the next
   host goes on. Only the device that started an upload resumes it (`NOT_THE_SENDER`), since only it
   holds the bytes. An upload whose window is still open and whose link merely dropped resumes when
@@ -493,7 +495,11 @@ NODE-SQLITE (#893).
 - **Placed is final.** Retry re-queues failed and interrupted files only, and a cancelled one when it
   is the file named: "Retry N failed" never sends what a person stopped (#1447). A file whose
   window left keeps its temporary and resumes from the contiguous prefix the host acknowledged; the
-  same drop again joins the upload rather than starting a second one beside it.
+  same drop again joins the upload rather than starting a second one beside it, and sends the
+  cancelled files too. The start a window sends by itself after a reconnection names its upload
+  (`rejoin`) and leaves them alone (#1462): the message is otherwise the same as a drop's, and the
+  window's id survives a reload, so the hub cannot tell the two apart. It is the id rather than a
+  yes or no, since two uploads of the same tree can be left at once.
 - **Verified where the bytes go through a shell.** Over SSH commands the hub hashes what it sends and
   the host hashes the temporary before it is placed; a mismatch never lands under the name. Over SFTP
   and locally the protocol and the file system are trusted, and the size checked.

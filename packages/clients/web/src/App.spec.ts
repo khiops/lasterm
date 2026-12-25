@@ -6975,20 +6975,34 @@ describe("a tab's menu", () => {
 			);
 		});
 
-		it("splits the pane last used of two showing its terminal", async () => {
+		it.each(["P-1", "P-2"])("splits %s, last used of two showing its terminal", async (used) => {
 			const root = split("vertical", term("A2", "P-1"), term("A2", "P-2"));
 			await twoHosts({
 				ui: { startup: { autoOpenWelcome: false } },
-				layout: { tabs: [...tabsOf("A1"), { id: "TAB-2", root, activePane: "P-2" }] },
+				layout: { tabs: [...tabsOf("A1"), { id: "TAB-2", root, activePane: used }] },
 			});
 
 			await choose("TAB-2", "Split Down");
 
-			expect(splitAround("P-2")).toEqual({
+			expect(splitAround(used)).toEqual({
 				direction: "horizontal",
-				halves: [["P-2"], ["empty"]],
+				halves: [[used], ["empty"]],
 			});
-			expect(paneWithKeyboard()).toBe("P-2");
+			expect(paneWithKeyboard()).toBe(used);
+		});
+
+		// Tab moves the keyboard to a pane without making it the active one.
+		it("splits by its chord the pane the keyboard is in, of two showing its terminal", async () => {
+			const root = split("vertical", term("A2", "P-1"), term("A2", "P-2"));
+			await twoHosts({
+				ui: { startup: { autoOpenWelcome: false } },
+				layout: { tabs: [{ id: "TAB-2", root, activePane: "P-2" }] },
+			});
+			focusPane("P-1");
+
+			await press("+", { alt: true, shift: true, code: "Equal" });
+
+			expect(splitAround("P-1")?.halves).toEqual([["P-1"], ["empty"]]);
 		});
 
 		it("gives the terminal it splits the keyboard an empty pane beside it had", async () => {
@@ -7005,7 +7019,10 @@ describe("a tab's menu", () => {
 
 			await choose("TAB-2", "Split Down");
 
-			expect(splitAround("P-1")?.halves).toEqual([["P-1"], ["empty"]]);
+			expect(splitAround("P-1")).toEqual({
+				direction: "horizontal",
+				halves: [["P-1"], ["empty"]],
+			});
 			expect(paneWithKeyboard()).toBe("P-1");
 		});
 
@@ -7062,6 +7079,12 @@ describe("a tab's menu", () => {
 				["Apply", "Apply & Restart"].map(
 					(n) => !(button(n, dialog()) as HTMLButtonElement).disabled,
 				);
+			/** For each field, whether it takes nothing. */
+			const locked = () =>
+				["program", "args", "cwd", "icon"]
+					.map(field)
+					.concat(dialog().querySelector<HTMLInputElement>('[type="checkbox"]') as HTMLInputElement)
+					.map((el) => el.disabled || el.readOnly === true);
 			async function type(id: string, text: string): Promise<void> {
 				field(id).value = text;
 				field(id).dispatchEvent(new Event("input", { bubbles: true }));
@@ -7083,6 +7106,7 @@ describe("a tab's menu", () => {
 				]);
 				expect(hub.calls("PATCH", "/api/channels/A1")).toEqual([]);
 				expect(hub.rest.filter((c) => c.path.endsWith("/restart"))).toEqual([]);
+				expect(hub.frames("SPAWN")).toEqual([]);
 				expect(dialog()).toBeNull();
 				// What its pane knows of it is read again.
 				expect(indexed()).toBe(before + 1);
@@ -7130,7 +7154,7 @@ describe("a tab's menu", () => {
 				});
 				await choose("TAB-B1", "Configure Command");
 				// Typed now, it would be lost to the answer.
-				expect(field("program").disabled).toBe(true);
+				expect(locked()).toEqual([true, true, true, true, true]);
 				expect(applies()).toEqual([false, false]);
 
 				// Closed, and opened on another terminal, before the hub answers.
@@ -7140,6 +7164,20 @@ describe("a tab's menu", () => {
 				await settle();
 				expect(field("program").value).toBe("/bin/a");
 				expect(applies()).toEqual([true, true]);
+				expect(locked()).toEqual([false, false, false, false, false]);
+			});
+
+			it("keeps the keyboard in its first field once its command is read", async () => {
+				const read = held();
+				await configured({
+					answers: { "GET /api/channels/B1": () => read.promise.then(() => undefined) },
+				});
+				await choose("TAB-B1", "Configure Command");
+				read.release();
+				await settle();
+
+				expect(field("program").value).toBe("/bin/b");
+				expect(document.activeElement).toBe(field("program"));
 			});
 
 			it("restarts the terminal it was asked for, though opened on another since", async () => {
@@ -7168,7 +7206,7 @@ describe("a tab's menu", () => {
 				await choose("TAB-B1", "Configure Command");
 
 				expect(dialog().textContent).toContain("Could not read this terminal's configuration");
-				expect(field("program").disabled).toBe(true);
+				expect(locked()).toEqual([true, true, true, true, true]);
 				expect(applies()).toEqual([false, false]);
 			});
 
@@ -7183,18 +7221,22 @@ describe("a tab's menu", () => {
 
 				await click("Apply & Restart");
 
-				expect(dialog().querySelector('[role="alert"]')).not.toBeNull();
+				expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+					"Failed to save configuration",
+				);
+				expect(hub.frames("SPAWN")).toEqual([]);
 				expect(field("cwd").value).toBe("/var");
 				expect(hub.rest.filter((c) => c.path.endsWith("/restart"))).toEqual([]);
 			});
 
 			it("leaves the dialog opened on another terminal since when Apply is answered", async () => {
 				const saved = held();
-				await configured({
+				const { hub } = await configured({
 					answers: { "PATCH /api/channels/B1": () => saved.promise.then(() => undefined) },
 				});
 				await choose("TAB-B1", "Configure Command");
 				await click("Apply");
+				expect(hub.calls("PATCH", "/api/channels/B1")).toHaveLength(1);
 				await click("Cancel", dialog());
 				await choose("TAB-A1", "Configure Command");
 				saved.release();
@@ -7340,7 +7382,7 @@ describe("a tab's menu", () => {
 			await click("Close", document.querySelector(".confirm-dialog") as Element);
 
 			expect(labels()).toEqual(["A2", "A1"]);
-			// Only the welcome terminal is left, one time in a pane that is not the active one.
+			// Both tabs left show the welcome terminal, the first in a pane that is not the active one.
 			await rightClick(tab("TAB-1"));
 			expect(entry("Close All")?.disabled).toBe(true);
 		});

@@ -445,8 +445,8 @@ export function usePaneTree(
 	 */
 	/**
 	 * Split the pane holding `channelId` in the tab `tabId`, the one in front unless named, the
-	 * new half left vacant. Two tabs can show the same terminal, and two panes of one tab: its
-	 * active pane is then the one meant.
+	 * new half left vacant. Two tabs can show the same terminal, and two panes of one tab: the
+	 * active pane is the one split when it shows it, the first that does otherwise.
 	 *
 	 * Refused at `limit` panes — empty ones count, they take room too — and the
 	 * refusal is returned rather than kept: the caller is the one that can say

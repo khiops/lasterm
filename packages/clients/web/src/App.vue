@@ -2298,10 +2298,10 @@ function runAppAction(action: AppActionId): void {
 			onNewTab();
 			break;
 		case 'pane.splitRight':
-			if (terminal !== null) onSplit(terminal, 'vertical');
+			if (pane !== null && terminal !== null) splitFocused(pane, terminal, 'vertical');
 			break;
 		case 'pane.splitDown':
-			if (terminal !== null) onSplit(terminal, 'horizontal');
+			if (pane !== null && terminal !== null) splitFocused(pane, terminal, 'horizontal');
 			break;
 		case 'pane.close':
 			closeFocusedPane();
@@ -3079,6 +3079,16 @@ async function onSetWelcome(channelId: string): Promise<void> {
 	} else {
 		await channelsStore.setWelcomeChannel(hostId, channelId);
 	}
+}
+
+/** Split the pane the keyboard is in, which may not be the active one: Tab goes from one to another. */
+function splitFocused(
+	pane: { tabId: string; leaf: PaneLeaf },
+	channelId: string,
+	direction: 'horizontal' | 'vertical',
+): void {
+	layout.setActivePaneId(pane.tabId, pane.leaf.id);
+	onSplit(channelId, direction, pane.tabId);
 }
 
 /**

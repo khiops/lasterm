@@ -18,7 +18,7 @@
 					<input
 						id="command-program"
 						v-model="form.shell"
-						:disabled="loading"
+						:readonly="loading"
 						class="field-input app-field"
 						placeholder="/bin/bash"
 					/>
@@ -29,7 +29,7 @@
 					<input
 						id="command-args"
 						v-model="argsString"
-						:disabled="loading"
+						:readonly="loading"
 						class="field-input app-field"
 						placeholder="--flag value"
 					/>
@@ -40,7 +40,7 @@
 					<input
 						id="command-cwd"
 						v-model="form.cwd"
-						:disabled="loading"
+						:readonly="loading"
 						class="field-input app-field"
 						placeholder="~/"
 					/>

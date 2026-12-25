@@ -653,9 +653,9 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   interrupted uploads STATE_SYNC lists are offered above the groups, under "Interrupted uploads",
   with **Resume all**, **Not now** (the block folded into "4 interrupted uploads · kept until 12 Nov
   · Resume" until the next start) and **Discard all**, which asks first, and per upload its host,
-  destination, what was placed, Resume and Discard. None of these resumes by itself; an upload whose
-  files this window still holds is not among them, it joins that one again (Sending). Resume is the
-  click: it calls
+  destination, what was placed, Resume and Discard. None of these resumes by itself; an upload this
+  window joins again after a reconnection (Sending) is not among them, unless the hub refuses.
+  Resume is the click: it calls
   `requestPermission({ mode: "read" })` on every kept root before anything is awaited, never deciding
   from `queryPermission`, and waits for the answer at most 15 s; refused or unanswered, the row says
   "Drop the files again to finish" (a re-drop joins the upload). Granted, every file not placed is

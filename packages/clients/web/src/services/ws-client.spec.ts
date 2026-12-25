@@ -131,6 +131,7 @@ describe("the browser's hub client", () => {
 		await connected();
 		socket(0).closed();
 		expect(disconnected).toHaveBeenCalledTimes(1);
+		expect(vi.getTimerCount()).toBe(1);
 		await vi.advanceTimersByTimeAsync(999);
 		expect(FakeSocket.dialed).toHaveLength(1);
 		await vi.advanceTimersByTimeAsync(1);

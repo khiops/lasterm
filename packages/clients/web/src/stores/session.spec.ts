@@ -11,6 +11,7 @@ import { useFilesPanelStore } from "./files-panel.js";
 import { HOSTS_CHANGED_READ_DELAY_MS, useHostsStore } from "./hosts.js";
 import { useKeybindingsStore } from "./keybindings.js";
 import { useLoggingStore } from "./logging.js";
+import { useNotificationStore } from "./notifications.js";
 import { useRecordingsStore } from "./recordings.js";
 import { useSessionStore } from "./session.js";
 import { useThemeStore } from "./theme.js";
@@ -421,6 +422,7 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		expect(ws?.sent.map((m) => m.type)).toEqual(["AUTH", "AUTH", "AUTH"]);
 		expect(sessionStore.reconnectCount).toBe(2);
 		expect(fetchHosts).toHaveBeenCalledTimes(2);
+		expect(rejoin).toHaveBeenCalledTimes(2);
 	});
 
 	it("counts one reconnection when the connection drops again during its handshake", async () => {
@@ -462,8 +464,10 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 
 		ws?.emitDisconnect();
 		expect(sessionStore.refreshingHostsAfterReconnect).toBe(false);
+		const hubChanged = vi.spyOn(useHostsStore(), "hubChanged");
 		read();
 		await vi.advanceTimersByTimeAsync(0);
+		expect(hubChanged).not.toHaveBeenCalled();
 		expect(sessionStore.reconnectCount).toBe(0);
 
 		ws?.emitReconnect();
@@ -489,23 +493,39 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 	it.each([
 		["the connection drops", "drop"],
 		["the store disconnects", "disconnect"],
-	])("announces no reconnection when %s while it reads the profile again", async (_, how) => {
-		const { sessionStore } = connectedStore();
-		await sessionStore.connect();
-		const ws = wsHarness.instances[0];
-		let read: () => void = () => undefined;
-		vi.spyOn(useConfigStore(), "loadProfile").mockImplementationOnce(
-			() => new Promise<void>((resolve) => (read = resolve)),
-		);
-		ws?.emitDisconnect();
-		await sessionStore.connect();
-		await vi.advanceTimersByTimeAsync(0);
-		if (how === "drop") ws?.emitDisconnect();
-		else sessionStore.disconnect();
-		read();
-		await vi.advanceTimersByTimeAsync(0);
-		expect(sessionStore.reconnectCount).toBe(0);
-	});
+	])(
+		"takes no further step when %s while it reads the terminals or the profile",
+		async (_, how) => {
+			const { sessionStore } = connectedStore();
+			const channels = useChannelsStore();
+			channels.channels = [{ id: "ch-1" } as Channel];
+			channels.activeHostId = "host-1";
+			const setActivity = vi.spyOn(useNotificationStore(), "setActivity");
+			const loadProfile = vi.mocked(useConfigStore().loadProfile);
+			const fetchChannels = vi.spyOn(channels, "fetchChannels").mockResolvedValue();
+			const ws = () => wsHarness.instances[0];
+			for (const held of [fetchChannels, loadProfile]) {
+				await sessionStore.connect();
+				await vi.advanceTimersByTimeAsync(0);
+				ws()?.emitDisconnect();
+				let read: (() => void) | undefined;
+				held.mockImplementationOnce(() => new Promise<void>((resolve) => (read = resolve)));
+				await sessionStore.connect();
+				await vi.advanceTimersByTimeAsync(0);
+				expect(read).toBeDefined();
+				loadProfile.mockClear();
+				setActivity.mockClear();
+				const announced = sessionStore.reconnectCount;
+				if (how === "drop") ws()?.emitDisconnect();
+				else sessionStore.disconnect();
+				read?.();
+				await vi.advanceTimersByTimeAsync(0);
+				expect(loadProfile).not.toHaveBeenCalled();
+				expect(setActivity).not.toHaveBeenCalled();
+				expect(sessionStore.reconnectCount).toBe(announced);
+			}
+		},
+	);
 
 	it("still says it reads the hosts when an earlier read ends meanwhile", async () => {
 		const { sessionStore, fetchHosts } = connectedStore();

@@ -164,7 +164,10 @@ export const useSessionStore = defineStore("session", () => {
 		return handshake;
 	}
 
-	/** A refresh under way starts nothing more, nor announces a reconnection: its socket is gone. */
+	/**
+	 * The refresh under way takes no further step and announces no reconnection: its socket is
+	 * gone. A read it already asked a store for still ends there.
+	 */
 	function _abandonRefresh(): void {
 		newestHostRefresh++;
 		refreshingHostsAfterReconnect.value = false;

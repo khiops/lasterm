@@ -2158,6 +2158,73 @@ describe("the keyboard, once what had it is gone", () => {
 		else expect(paneWithKeyboard()).toBe("P1");
 	});
 
+	/** The question that deletes HOST_B, open; each `refuse` answers the request sent, once. */
+	async function askToDelete() {
+		const { hub } = await oneTerminal({ hosts: HOSTS });
+		let answer: ((response: Response) => void) | null = null;
+		const held = () =>
+			new Promise<Response>((done) => {
+				answer = done;
+			});
+		hub.answers.set(`DELETE /api/hosts/${HOST_B}`, held);
+		hub.answers.set(`DELETE /api/hosts/${HOST_B}?force=true`, held);
+		await openHostMenu();
+		(button("Delete", menu() as Element) as HTMLElement).focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		const question = document.querySelector(".delete-host-modal") as Element;
+		return {
+			question,
+			confirm: button("Delete", question) as HTMLButtonElement,
+			refuse: async (error: Record<string, unknown>) => {
+				await vi.waitFor(() => expect(answer).not.toBeNull());
+				answer?.(json({ error }, 409));
+				answer = null;
+				await vi.waitFor(() =>
+					expect(question.querySelector('[role="alert"], .typing-text')).not.toBeNull(),
+				);
+				await settle();
+			},
+		};
+	}
+	const BUSY = { code: "HOST_BUSY", message: "busy" };
+	const WOULD_END = { code: "TERMINALS_WOULD_END", message: "two", terminals: 2, unreachable: 0 };
+
+	it("stays in the question that deletes a host, each time the hub refuses", async () => {
+		const { question, confirm, refuse } = await askToDelete();
+		const send = async () => {
+			confirm.focus();
+			await userEvent.keyboard("{Enter}");
+			// The browser takes the keyboard off the disabled button.
+			await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+		};
+		await send();
+		await refuse(BUSY);
+		expect(document.activeElement, "refused").toBe(confirm);
+		await send();
+		await refuse(WOULD_END);
+		expect(document.activeElement, "asked for the name").toBe(question.querySelector("input"));
+		await userEvent.keyboard(question.querySelector(".typing-text strong")?.textContent ?? "");
+		await send();
+		await refuse(BUSY);
+		await vi.waitFor(() => expect(question.querySelector('[role="alert"]')).not.toBeNull());
+		await settle();
+		expect(document.activeElement, "refused, the name given").toBe(confirm);
+	});
+
+	it.each([
+		["refuses", BUSY],
+		["asks for the name", WOULD_END],
+	])("stays on Cancel, moved there before the hub %s", async (_, error) => {
+		const { question, confirm, refuse } = await askToDelete();
+		confirm.focus();
+		await userEvent.keyboard("{Enter}");
+		const cancel = button("Cancel", question) as HTMLElement;
+		cancel.focus();
+		await refuse(error);
+		expect(document.activeElement).toBe(cancel);
+	});
+
 	it.each(["Add Host", "Import SSH Config"])(
 		"is in the active pane after %s, opened from the palette, is closed",
 		async (row) => {

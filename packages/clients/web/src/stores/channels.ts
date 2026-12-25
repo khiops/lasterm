@@ -2177,9 +2177,12 @@ export const useChannelsStore = defineStore("channels", () => {
 	/** The welcome channel for the currently loaded host (if any). */
 	const welcomeChannel = computed(() => channels.value.find((c) => c.isWelcome === true) ?? null);
 
+	/** The host in view's channels by id: every tab asks for its own when the bar is drawn. */
+	const listedById = computed(() => new Map(channels.value.map((c) => [c.id, c])));
+
 	/** Whether a channel is its host's welcome one, whichever host it is on. */
 	function isWelcome(channelId: string): boolean {
-		const listed = channels.value.find((c) => c.id === channelId);
+		const listed = listedById.value.get(channelId);
 		return (listed ?? channelIndex.value.get(channelId))?.isWelcome === true;
 	}
 

@@ -18,6 +18,7 @@
 					<input
 						id="command-program"
 						v-model="form.shell"
+						:disabled="loading"
 						class="field-input app-field"
 						placeholder="/bin/bash"
 					/>
@@ -28,6 +29,7 @@
 					<input
 						id="command-args"
 						v-model="argsString"
+						:disabled="loading"
 						class="field-input app-field"
 						placeholder="--flag value"
 					/>
@@ -38,6 +40,7 @@
 					<input
 						id="command-cwd"
 						v-model="form.cwd"
+						:disabled="loading"
 						class="field-input app-field"
 						placeholder="~/"
 					/>
@@ -45,7 +48,7 @@
 
 				<div class="field">
 					<label for="command-icon">{{ t(copy.icon) }}</label>
-					<select id="command-icon" v-model="form.icon" class="app-field">
+					<select id="command-icon" v-model="form.icon" class="app-field" :disabled="loading">
 						<option value="">{{ t(copy.none) }}</option>
 						<option value="terminal">{{ t(copy.terminal) }}</option>
 						<option value="cpu">{{ t(copy.cpu) }}</option>
@@ -56,7 +59,7 @@
 				</div>
 
 				<label class="app-check">
-					<input type="checkbox" v-model="form.directProcess" />
+					<input type="checkbox" v-model="form.directProcess" :disabled="loading" />
 					{{ t(copy.directProcess) }}
 				</label>
 			</div>

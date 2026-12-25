@@ -657,7 +657,7 @@ evicted and excluding snapshots from eviction: on a channel holding 65,000 snaps
 0.8 deletions a second, eight minutes of frozen hub out of every ten, and every pass deleted all of
 the channel's output while its snapshots kept growing the spool.
 
-**Purges.** Purging a dead channel (`DELETE /api/channels/:id`, `DELETE /api/channels/dead`) deletes
+**Purges.** Purging a dead channel (`DELETE /api/channels/:id`, `/dead` or `/dead/named`) deletes
 its row in meta.db, then answers as it always did. Its chunks follow, deleted as step 2a deletes an
 orphan's and followed by step 3, without waiting for the next pass (`SpoolGarbageCollector.purge`).
 Passes and purges run one at a time, in the order asked: two side by side would each take a slice in

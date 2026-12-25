@@ -2362,9 +2362,9 @@ describe("the keyboard, once what had it is gone", () => {
 			channels: [live("T1"), { ...live("T2"), status: "dead" }],
 			// Late, as a hub's is: the menu has given the keyboard back to the row by then.
 			answers: {
-				"DELETE /api/channels/T2": async () => {
+				"DELETE /api/channels/dead/named": async () => {
 					await new Promise((done) => setTimeout(done, 100));
-					return json({});
+					return undefined;
 				},
 			},
 		});
@@ -2376,6 +2376,36 @@ describe("the keyboard, once what had it is gone", () => {
 		(button("Delete", menu() as Element) as HTMLElement).focus();
 		await userEvent.keyboard("{Enter}");
 		await vi.waitFor(() => expect(row.isConnected).toBe(false));
+		await settle();
+		expect(paneWithKeyboard()).toBe("P1");
+	});
+
+	// The bin goes once the hub has answered, after the question gave the keyboard back to it.
+	it("is on Cancel, then in the active pane once the ended terminals are cleared", async () => {
+		await oneTerminal({
+			channels: [live("T1"), { ...live("T2"), status: "dead" }],
+			answers: {
+				"DELETE /api/channels/dead/named": async () => {
+					await new Promise((done) => setTimeout(done, 100));
+					return undefined;
+				},
+			},
+		});
+		const bin = button("Delete all dead channels") as HTMLElement;
+		bin.focus();
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(document.activeElement).toBe(bin);
+
+		await userEvent.keyboard("{Enter}");
+		await settle();
+		await userEvent.tab();
+		expect(document.activeElement?.textContent?.trim()).toBe("Delete");
+		await userEvent.keyboard("{Enter}");
+		await vi.waitFor(() => expect(bin.isConnected).toBe(false));
 		await settle();
 		expect(paneWithKeyboard()).toBe("P1");
 	});

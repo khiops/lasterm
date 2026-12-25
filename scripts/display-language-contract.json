@@ -235,6 +235,7 @@
 		"configureCommandMessages.database": "",
 		"configureCommandMessages.directProcess": "",
 		"configureCommandMessages.icon": "",
+		"configureCommandMessages.loadFailed": "",
 		"configureCommandMessages.log": "",
 		"configureCommandMessages.none": "",
 		"configureCommandMessages.program": "",

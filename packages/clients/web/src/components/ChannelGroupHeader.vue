@@ -39,14 +39,14 @@
 		:label="group.name"
 		@close="menuAt = null"
 	>
-		<AppMenuItem @choose="startEdit">
+		<AppMenuItem v-if="!general" @choose="startEdit">
 			{{ message(language.locale, terminalNavigationMessages.rename) }}
 		</AppMenuItem>
-		<AppMenuItem v-if="hasDeadChannels" danger @choose="emit('purgeDead', group.id)">
+		<AppMenuItem v-if="hasDeadChannels || general" danger :disabled="!hasDeadChannels" @choose="emit('purgeDead', group.id)">
 			{{ message(language.locale, terminalNavigationMessages.purgeGroup) }}
 		</AppMenuItem>
-		<hr />
-		<AppMenuItem danger @choose="emit('delete', group.id)">
+		<hr v-if="!general" />
+		<AppMenuItem v-if="!general" danger @choose="emit('delete', group.id)">
 			{{ message(language.locale, terminalNavigationMessages.deleteGroup) }}
 		</AppMenuItem>
 	</AppMenu>
@@ -65,6 +65,8 @@ const props = defineProps<{
 	group: ChannelGroup;
 	count: number;
 	hasDeadChannels?: boolean;
+	/** The group of the terminals in no group: nobody made it, so it has no rename and no delete. */
+	general?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -85,6 +87,7 @@ const editValue = ref("");
 const inputEl = ref<HTMLInputElement | null>(null);
 
 function startEdit(): void {
+	if (props.general) return;
 	editValue.value = props.group.name;
 	editing.value = true;
 	void nextTick(() => inputEl.value?.select());

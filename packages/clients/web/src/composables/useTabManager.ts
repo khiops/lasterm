@@ -3,7 +3,12 @@ import { type Ref, triggerRef } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
 import { paneLeaves } from "../utils/pane-geometry.js";
-import { findChannelByPaneId, type PaneNode, tabIsOnHost } from "./usePaneTree.js";
+import {
+	collectTerminalChannelIds,
+	findChannelByPaneId,
+	type PaneNode,
+	tabIsOnHost,
+} from "./usePaneTree.js";
 
 // ---------------------------------------------------------------------------
 // Tab type
@@ -168,11 +173,19 @@ export function useTabManager(
 	}
 
 	/**
-	 * Close the tab at `index`. Adjusts activeTabIndex to remain valid.
+	 * Close the tab at `index`. The one in front leaves its place to the next tab the bar shows,
+	 * or else the previous one; where the bar shows no other, to the next of all the tabs, or
+	 * else the previous one.
 	 */
 	function closeTab(index: number): void {
 		const tab = tabs.value[index];
 		if (tab === undefined) return;
+
+		const inView = tabsInView();
+		const isShown = (other: Tab) => inView === null || inView.has(other.id);
+		const successor =
+			tabs.value.slice(index + 1).find(isShown) ??
+			tabs.value.slice(0, index).reverse().find(isShown);
 
 		const next = tabs.value.filter((_, i) => i !== index);
 		tabs.value = next;
@@ -183,8 +196,9 @@ export function useTabManager(
 		const { [tab.id]: _removedPane, ...restPanes } = activePaneIds.value;
 		activePaneIds.value = restPanes;
 
-		// Clamp active index
-		if (activeTabIndex.value >= next.length) {
+		if (activeTabIndex.value === index && successor !== undefined) {
+			activeTabIndex.value = next.indexOf(successor);
+		} else if (activeTabIndex.value >= next.length) {
 			activeTabIndex.value = Math.max(0, next.length - 1);
 		} else if (activeTabIndex.value > index) {
 			activeTabIndex.value = activeTabIndex.value - 1;
@@ -290,100 +304,75 @@ export function useTabManager(
 		return inView;
 	}
 
-	/** Close every tab on screen except the one at `keepIndex`. */
-	function closeOthers(keepIndex: number): void {
+	/**
+	 * The tabs "Close Others", on the tab at `keepIndex`, closes: what its question counts, and
+	 * what `closeOthers` closes.
+	 */
+	function othersToClose(keepIndex: number): Tab[] {
 		const kept = tabs.value[keepIndex];
-		if (!kept) return;
+		if (kept === undefined) return [];
 		const inView = tabsInView();
-		const keepIds = new Set<string>([kept.id]);
-		if (inView !== null) {
-			for (const tab of tabs.value) {
-				if (!inView.has(tab.id)) keepIds.add(tab.id);
-			}
-		}
+		return tabs.value.filter((t) => t.id !== kept.id && (inView === null || inView.has(t.id)));
+	}
 
-		const nextLayouts: Record<string, PaneNode | null> = {};
-		const nextPanes: Record<string, string> = {};
-		for (const tab of tabs.value) {
-			if (!keepIds.has(tab.id)) continue;
-			const layout = layouts.value[tab.id];
-			if (layout != null) nextLayouts[tab.id] = layout;
-			const paneId = activePaneIds.value[tab.id];
-			if (paneId !== undefined) nextPanes[tab.id] = paneId;
+	/** The tabs "Close All" closes: those on screen that hold no terminal to keep. */
+	function allToClose(keeps: (channelId: string) => boolean = () => false): Tab[] {
+		const inView = tabsInView();
+		return tabs.value.filter((t) => (inView === null || inView.has(t.id)) && !holds(t, keeps));
+	}
+
+	/** Whether one of the panes of a tab, the active one or not, shows such a terminal. */
+	function holds(tab: Tab, matches: (channelId: string) => boolean): boolean {
+		const root = layouts.value[tab.id];
+		return root !== null && root !== undefined && collectTerminalChannelIds(root).some(matches);
+	}
+
+	/** Take tabs out with their layouts. The one in front stays there, unless it is one of them. */
+	function removeTabs(closing: readonly Tab[], frontOtherwise: Tab | undefined): void {
+		const closingIds = new Set(closing.map((t) => t.id));
+		const front = tabs.value[activeTabIndex.value];
+		const nextLayouts = { ...layouts.value };
+		const nextPanes = { ...activePaneIds.value };
+		for (const id of closingIds) {
+			delete nextLayouts[id];
+			delete nextPanes[id];
 		}
-		const next = tabs.value.filter((t) => keepIds.has(t.id));
+		const next = tabs.value.filter((t) => !closingIds.has(t.id));
+		tabs.value = next;
 		layouts.value = nextLayouts;
 		activePaneIds.value = nextPanes;
-		tabs.value = next;
+		const nextFront = front !== undefined && !closingIds.has(front.id) ? front : frontOtherwise;
 		activeTabIndex.value = Math.max(
 			0,
-			next.findIndex((t) => t.id === kept.id),
+			next.findIndex((t) => t.id === nextFront?.id),
 		);
 	}
 
-	/** Close all tabs to the right of `fromIndex`. */
+	/** Close every tab on screen except the one at `keepIndex`, which comes to the front. */
+	function closeOthers(keepIndex: number): void {
+		const kept = tabs.value[keepIndex];
+		if (!kept) return;
+		removeTabs(othersToClose(keepIndex), kept);
+		setActiveTab(tabs.value.findIndex((t) => t.id === kept.id));
+	}
+
+	/** Close all tabs on screen to the right of `fromIndex`. */
 	function closeToRight(fromIndex: number): void {
 		const inView = tabsInView();
-		const removed = tabs.value
+		const closing = tabs.value
 			.slice(fromIndex + 1)
 			.filter((tab) => inView === null || inView.has(tab.id));
-		const nextLayouts = { ...layouts.value };
-		const nextPanes = { ...activePaneIds.value };
-		for (const tab of removed) {
-			delete nextLayouts[tab.id];
-			delete nextPanes[tab.id];
-		}
-		const removedIds = new Set(removed.map((tab) => tab.id));
-		const anchor = tabs.value[fromIndex];
-		const wasActiveId = tabs.value[activeTabIndex.value]?.id;
-		const next = tabs.value.filter((tab) => !removedIds.has(tab.id));
-		tabs.value = next;
-		layouts.value = nextLayouts;
-		activePaneIds.value = nextPanes;
-		// Keep whatever was active, unless it is one of the tabs just closed.
-		const stillActive = next.findIndex((t) => t.id === wasActiveId);
-		if (stillActive !== -1) {
-			activeTabIndex.value = stillActive;
-		} else {
-			const anchorIndex = anchor === undefined ? -1 : next.findIndex((t) => t.id === anchor.id);
-			activeTabIndex.value = Math.max(0, anchorIndex === -1 ? next.length - 1 : anchorIndex);
-		}
+		removeTabs(closing, tabs.value[fromIndex]);
 	}
 
 	/**
-	 * Close every tab on screen. `exceptWelcomeChannelId` keeps the tab holding
-	 * that channel; tabs on other hosts are never on screen, so they stay.
+	 * Close every tab on screen but those holding a terminal that `keeps` names, the first of
+	 * which takes the front if it is free; tabs on other hosts are never on screen, so they stay.
 	 */
-	function closeAll(exceptWelcomeChannelId?: string): void {
+	function closeAll(keeps: (channelId: string) => boolean = () => false): void {
 		const inView = tabsInView();
-		const welcomeTabId =
-			exceptWelcomeChannelId !== undefined ? findTabForChannel(exceptWelcomeChannelId) : null;
-
-		const keepIds = new Set<string>();
-		if (welcomeTabId !== null) keepIds.add(welcomeTabId);
-		if (inView !== null) {
-			for (const tab of tabs.value) {
-				if (!inView.has(tab.id)) keepIds.add(tab.id);
-			}
-		}
-
-		const wasActiveId = tabs.value[activeTabIndex.value]?.id;
-		const nextLayouts: Record<string, PaneNode | null> = {};
-		const nextPanes: Record<string, string> = {};
-		for (const tab of tabs.value) {
-			if (!keepIds.has(tab.id)) continue;
-			const layout = layouts.value[tab.id];
-			if (layout != null) nextLayouts[tab.id] = layout;
-			const paneId = activePaneIds.value[tab.id];
-			if (paneId !== undefined) nextPanes[tab.id] = paneId;
-		}
-
-		const next = tabs.value.filter((tab) => keepIds.has(tab.id));
-		tabs.value = next;
-		layouts.value = nextLayouts;
-		activePaneIds.value = nextPanes;
-		const stillActive = next.findIndex((t) => t.id === wasActiveId);
-		activeTabIndex.value = stillActive === -1 ? 0 : stillActive;
+		const kept = tabs.value.find((t) => (inView === null || inView.has(t.id)) && holds(t, keeps));
+		removeTabs(allToClose(keeps), kept);
 	}
 
 	// ------------------------------------------------------------------
@@ -430,6 +419,8 @@ export function useTabManager(
 		reorderTab,
 		vacateAllPanesInTab,
 		tabsInView,
+		othersToClose,
+		allToClose,
 		closeOthers,
 		closeToRight,
 		closeAll,

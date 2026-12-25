@@ -424,6 +424,10 @@ export interface ChannelIndexEntry {
 	 * terminal no list in view carries and no report has spoken of (#594).
 	 */
 	ended?: true;
+	/** It is its host's welcome terminal. */
+	isWelcome?: true;
+	/** Its title is one its user gave it. */
+	hasOwnTitle?: true;
 }
 
 export const useChannelsStore = defineStore("channels", () => {
@@ -740,6 +744,8 @@ export const useChannelsStore = defineStore("channels", () => {
 					...(directProcess && { directProcess: true as const }),
 					...(endReason !== undefined && { endReason }),
 					...(row.status === "dead" && { ended: true as const }),
+					...((row.is_welcome === 1 || row.is_welcome === true) && { isWelcome: true as const }),
+					...(typeof row.title === "string" && row.title !== "" && { hasOwnTitle: true as const }),
 				});
 				nextHostMap.set(id, rowHostId);
 			}
@@ -899,6 +905,8 @@ export const useChannelsStore = defineStore("channels", () => {
 					...(ch.directProcess === true && { directProcess: true as const }),
 					...(ch.status === "dead" && ch.endReason !== undefined && { endReason: ch.endReason }),
 					...(ch.status === "dead" && { ended: true as const }),
+					...(ch.isWelcome === true && { isWelcome: true as const }),
+					...(ch.title !== undefined && ch.title !== "" && { hasOwnTitle: true as const }),
 				};
 				nextIndex.set(ch.id, entry);
 				// An index fetch in flight reads rows the hub may have listed before
@@ -2037,10 +2045,14 @@ export const useChannelsStore = defineStore("channels", () => {
 	/**
 	 * Rename a channel (optimistic update with rollback on failure).
 	 * Pass `null` to clear the custom title.
+	 * One of a host that is not in view is in no list to update: the index is read again.
 	 */
 	async function renameChannel(channelId: string, title: string | null): Promise<void> {
 		const idx = channels.value.findIndex((c) => c.id === channelId);
-		if (idx === -1) return;
+		if (idx === -1) {
+			await updateUnlisted(`/api/channels/${channelId}`, "PATCH", { title });
+			return;
+		}
 		const existing = channels.value[idx];
 		if (existing === undefined) return;
 		const oldChannel = existing;
@@ -2073,6 +2085,48 @@ export const useChannelsStore = defineStore("channels", () => {
 			if (activeHostId.value !== null) {
 				await fetchChannels(activeHostId.value);
 			}
+		}
+	}
+
+	/** Change a channel of a host that is not in view, then read the index, which is what shows it. */
+	async function updateUnlisted(
+		path: string,
+		method: "PATCH" | "PUT" | "DELETE",
+		body?: Record<string, unknown>,
+	): Promise<void> {
+		if (authStore.token === null) return;
+		try {
+			await hubFetch(`${hubBaseUrl()}${path}`, {
+				method,
+				headers: {
+					...(body !== undefined && { "Content-Type": "application/json" }),
+					Authorization: `Bearer ${authStore.token}`,
+				},
+				...(body !== undefined && { body: JSON.stringify(body) }),
+			});
+		} catch {
+			// The hub was not reached: the index says what it holds once it is.
+		}
+		await fetchChannelIndex();
+	}
+
+	/** Whether a channel's title is one its user gave it, whichever host it is on. */
+	function hasOwnTitle(channelId: string): boolean {
+		const listed = channels.value.find((c) => c.id === channelId);
+		if (listed !== undefined) return listed.title !== undefined && listed.title !== "";
+		return channelIndex.value.get(channelId)?.hasOwnTitle === true;
+	}
+
+	/** A channel as the hub has it, for one the list in view does not carry; null if it cannot say. */
+	async function fetchChannel(channelId: string): Promise<Channel | null> {
+		if (authStore.token === null) return null;
+		try {
+			const res = await hubFetch(`${hubBaseUrl()}/api/channels/${channelId}`, {
+				headers: { Authorization: `Bearer ${authStore.token}` },
+			});
+			return res.ok ? apiRowToChannel((await res.json()) as Record<string, unknown>) : null;
+		} catch {
+			return null;
 		}
 	}
 
@@ -2123,9 +2177,22 @@ export const useChannelsStore = defineStore("channels", () => {
 	/** The welcome channel for the currently loaded host (if any). */
 	const welcomeChannel = computed(() => channels.value.find((c) => c.isWelcome === true) ?? null);
 
+	/** The host in view's channels by id: every tab asks for its own when the bar is drawn. */
+	const listedById = computed(() => new Map(channels.value.map((c) => [c.id, c])));
+
+	/** Whether a channel is its host's welcome one, whichever host it is on. */
+	function isWelcome(channelId: string): boolean {
+		const listed = listedById.value.get(channelId);
+		return (listed ?? channelIndex.value.get(channelId))?.isWelcome === true;
+	}
+
 	/** Set a channel as welcome tab for a host. API call + local update. */
 	async function setWelcomeChannel(hostId: string, channelId: string): Promise<void> {
 		if (authStore.token === null) return;
+		if (hostId !== activeHostId.value) {
+			await updateUnlisted(`/api/hosts/${hostId}/welcome`, "PUT", { channel_id: channelId });
+			return;
+		}
 
 		// Optimistic update: clear existing welcome, set new one
 		const oldChannels = channels.value;
@@ -2154,6 +2221,10 @@ export const useChannelsStore = defineStore("channels", () => {
 	/** Clear welcome status for a host. API call + local update. */
 	async function clearWelcomeChannel(hostId: string): Promise<void> {
 		if (authStore.token === null) return;
+		if (hostId !== activeHostId.value) {
+			await updateUnlisted(`/api/hosts/${hostId}/welcome`, "DELETE");
+			return;
+		}
 
 		// Optimistic update: clear isWelcome from all channels
 		const oldChannels = channels.value;
@@ -2201,7 +2272,9 @@ export const useChannelsStore = defineStore("channels", () => {
 		if (!res.ok) return false;
 
 		// Refresh local state
-		if (activeHostId.value !== null) {
+		if (!channels.value.some((c) => c.id === channelId)) {
+			await fetchChannelIndex();
+		} else if (activeHostId.value !== null) {
 			await fetchChannels(activeHostId.value);
 		}
 		return true;
@@ -2258,8 +2331,11 @@ export const useChannelsStore = defineStore("channels", () => {
 	async function restartChannel(
 		channelId: string,
 		hostIdHint?: string,
-		/** `cols`/`rows`: the size the pane draws the terminal at, which it starts at (#930). */
-		opts?: { automatic?: boolean; cols?: number; rows?: number },
+		/**
+		 * `cols`/`rows`: the size the pane draws the terminal at, which it starts at (#930).
+		 * `running`: the hub said it runs, of a terminal the list in view does not carry.
+		 */
+		opts?: { automatic?: boolean; cols?: number; rows?: number; running?: boolean },
 	): Promise<boolean> {
 		if (authStore.token === null) return false;
 		setRestartFailure(channelId, null);
@@ -2270,9 +2346,12 @@ export const useChannelsStore = defineStore("channels", () => {
 		// start a session and an agent from nothing.
 		// A terminal this list does not carry is one from before a restart: the
 		// list holds the current session's, the hub still knows the rest. Either
-		// way it is not running, and bringing it back is the same gesture.
+		// way it is not running, and bringing it back is the same gesture. Unless
+		// the caller knows that it runs, on a host that is not in view.
 		const channel = channels.value.find((entry) => entry.id === channelId);
-		if (channel === undefined || channel.status === "dead") {
+		const runsElsewhere =
+			channel === undefined && opts?.running === true && statusOf(channelId) !== "dead";
+		if (!runsElsewhere && (channel === undefined || channel.status === "dead")) {
 			const hostId = hostIdHint ?? activeHostId.value;
 			if (hostId === null || hostId === undefined) return false;
 			try {
@@ -2418,6 +2497,9 @@ export const useChannelsStore = defineStore("channels", () => {
 		toggleGeneralCollapsed,
 		renameChannel,
 		clearTitle,
+		hasOwnTitle,
+		fetchChannel,
+		isWelcome,
 		moveChannelToGroup,
 		setWelcomeChannel,
 		clearWelcomeChannel,

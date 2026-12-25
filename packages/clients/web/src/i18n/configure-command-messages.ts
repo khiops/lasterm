@@ -55,6 +55,15 @@ export const configureCommandMessages = {
 		"应用并重新启动",
 		"適用して再起動",
 	],
+	loadFailed: [
+		"Could not read this terminal's configuration",
+		"Impossible de lire la configuration de ce terminal",
+		"No se pudo leer la configuración de este terminal",
+		"Die Konfiguration dieses Terminals konnte nicht gelesen werden",
+		"Não foi possível ler a configuração deste terminal",
+		"无法读取此终端的配置",
+		"このターミナルの設定を読み取れませんでした",
+	],
 	saveFailed: [
 		"Failed to save configuration",
 		"Impossible d’enregistrer la configuration",

@@ -167,6 +167,8 @@ export function useLayout() {
 		reorderTab: tabManager.reorderTab,
 		vacateAllPanesInTab: tabManager.vacateAllPanesInTab,
 		tabsInView: tabManager.tabsInView,
+		othersToClose: tabManager.othersToClose,
+		allToClose: tabManager.allToClose,
 		closeOthers: tabManager.closeOthers,
 		closeToRight: tabManager.closeToRight,
 		closeAll: tabManager.closeAll,

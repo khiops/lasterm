@@ -454,6 +454,29 @@ describe("useChannelsStore — fetchChannelIndex", () => {
 		expect(store.channelHostMap.get("ch-2")).toBe("host-2");
 	});
 
+	it("still says which terminals are welcome or renamed once their host leaves the view", async () => {
+		mockFetch.mockImplementation((url: string) =>
+			Promise.resolve({
+				ok: true,
+				json: () =>
+					Promise.resolve(
+						String(url).endsWith("host_id=host-1")
+							? [
+									{ ...row("ch-1", "host-1", "vim"), is_welcome: true },
+									{ ...row("ch-2", "host-1", "mine"), title: "mine" },
+								]
+							: [],
+					),
+			}),
+		);
+		const store = useChannelsStore();
+		await store.fetchChannels("host-1");
+		await store.fetchChannels("host-2");
+
+		expect([store.isWelcome("ch-1"), store.isWelcome("ch-2")]).toEqual([true, false]);
+		expect([store.hasOwnTitle("ch-1"), store.hasOwnTitle("ch-2")]).toEqual([false, true]);
+	});
+
 	it("skips a row with no host rather than indexing it under nothing", async () => {
 		mockFetch.mockImplementation(() =>
 			Promise.resolve({

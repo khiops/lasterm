@@ -163,7 +163,7 @@
 			:tab="ctxTab"
 			:active-channel-id="ctxTab ? getActiveChannelId(ctxTab.id) : null"
 			:tab-index="ctxTabIndex"
-			:tab-count="tabs.length"
+			:closes="ctxCloses"
 			:is-welcome="ctxTab ? isWelcomeTab(ctxTab.id) : false"
 			:is-custom-title="isCtxTabCustomTitle"
 			@close="ctxMenu.visible = false"
@@ -173,8 +173,8 @@
 			@close-others="(idx) => emit('close-others', idx)"
 			@close-to-right="(idx) => emit('close-to-right', idx)"
 			@close-all="emit('close-all')"
-			@split-right="(id) => emit('split', id, 'vertical')"
-			@split-down="(id) => emit('split', id, 'horizontal')"
+			@split-right="(id) => emit('split', id, 'vertical', ctxMenu.tabId ?? undefined)"
+			@split-down="(id) => emit('split', id, 'horizontal', ctxMenu.tabId ?? undefined)"
 			@set-welcome="(id) => emit('set-welcome', id)"
 			@configure-command="(id) => emit('configure-command', id)"
 		/>
@@ -261,7 +261,8 @@ const emit = defineEmits<{
 	(e: "close-all"): void;
 	(e: "add-tab"): void;
 	(e: "rename-tab", channelId: string, title: string): void;
-	(e: "split", channelId: string, direction: "horizontal" | "vertical"): void;
+	/** `tabId`: the tab the menu is for, since two can show the same terminal. */
+	(e: "split", channelId: string, direction: "horizontal" | "vertical", tabId?: string): void;
 	(e: "set-welcome", channelId: string): void;
 	(e: "move-to-new-tab", sourceChannelId: string, insertAtIndex: number): void;
 	(e: "reorder-tab", fromIndex: number, toIndex: number): void;
@@ -658,7 +659,7 @@ function startRename(tabId: string): void {
 
 function isWelcomeTab(tabId: string): boolean {
 	const channelId = props.getActiveChannelId(tabId);
-	return channelId !== null && channelsStore.welcomeChannel?.id === channelId;
+	return channelId !== null && channelsStore.isWelcome(channelId);
 }
 
 // -------------------------------------------------------------------------
@@ -672,6 +673,14 @@ const ctxMenu = reactive({ visible: false, x: 0, y: 0, tabId: null as string | n
 const ctxTabIndex = computed(() => props.tabs.findIndex((t) => t.id === ctxMenu.tabId));
 const ctxTab = computed(() => props.tabs[ctxTabIndex.value] ?? null);
 
+/** Which entries closing several tabs have one to close: those on the bar alone close. */
+const ctxCloses = computed(() => ({
+	others: visibleTabs.value.some(({ index }) => index !== ctxTabIndex.value),
+	toRight: visibleTabs.value.some(({ index }) => index > ctxTabIndex.value),
+	// A welcome terminal keeps its tab, whichever of its panes shows it.
+	all: visibleTabs.value.some(({ tab }) => !props.getTabChannelIds(tab.id).some(channelsStore.isWelcome)),
+}));
+
 // A menu whose tab has closed would still offer Close Others and Close All, for no tab.
 watch(ctxTab, (tab) => {
 	if (tab === null) ctxMenu.visible = false;
@@ -684,10 +693,8 @@ function onTabContextMenu(tabId: string, event: MouseEvent): void {
 	ctxMenu.visible = true;
 }
 
-function onCtxRename(channelId: string): void {
-	// Find the tab whose active channel matches
-	const tab = props.tabs.find((t) => props.getActiveChannelId(t.id) === channelId);
-	if (tab !== undefined) startRename(tab.id);
+function onCtxRename(): void {
+	if (ctxTab.value !== null) startRename(ctxTab.value.id);
 }
 
 /** Whether the context-menu'd tab has a user-set custom title. */
@@ -695,9 +702,7 @@ const isCtxTabCustomTitle = computed(() => {
 	const tab = ctxTab.value;
 	if (!tab) return false;
 	const channelId = props.getActiveChannelId(tab.id);
-	if (channelId === null) return false;
-	const ch = channelsStore.channels.find((c) => c.id === channelId);
-	return ch?.title != null && ch.title !== "";
+	return channelId !== null && channelsStore.hasOwnTitle(channelId);
 });
 
 function onCtxResetTitle(channelId: string): void {

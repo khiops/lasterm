@@ -383,6 +383,26 @@ describe("the menus of the terminal list", () => {
 		expect(rename).toHaveBeenCalledExactlyOnceWith("ops", "web");
 	});
 
+	it("offers on General only to clear its ended terminals (#1435)", async () => {
+		const { channelsStore, purgeDead } = mountSidebar();
+		await openMenu(header("General"));
+		expect(texts()).toEqual(["Clean Up Dead Terminals"]);
+		expect(menuEntries()[0]?.disabled).toBe(true);
+		await press("Escape");
+		channelsStore.channels = channelsStore.channels.map((c) =>
+			c.id === "o1" || c.id === "g1" ? { ...c, status: "dead" as const } : c,
+		);
+		await nextTick();
+		await openMenu(header("General"));
+		await choose("Clean Up Dead Terminals");
+		expect(purgeDead).toHaveBeenCalledExactlyOnceWith(["g1"]);
+		const name = header("General")?.querySelector(".group-header__name");
+		expect(name?.textContent).toBe("General");
+		name?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+		await nextTick();
+		expect(root.querySelector(".group-header__input")).toBeNull();
+	});
+
 	it("closes a group's menu when the group goes", async () => {
 		const { channelsStore } = mountSidebar();
 		await openMenu(header("ops"));

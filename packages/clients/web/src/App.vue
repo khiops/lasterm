@@ -357,7 +357,7 @@
 							:has-multiple-panes="tabHasMultiplePanes(tab.id)"
 							:active-pane-id="activePaneOf(tab.id)"
 							:mark-active="tabHasSeveralTerminals(tab.id)"
-							@split="onSplit"
+							@split="(channelId, direction) => onSplit(channelId, direction, tab.id)"
 							@close-pane="onClosePane"
 							@detach-pane="onDetachPane"
 							@update-ratio="layout.updateRatio"
@@ -2298,10 +2298,10 @@ function runAppAction(action: AppActionId): void {
 			onNewTab();
 			break;
 		case 'pane.splitRight':
-			if (terminal !== null) onSplit(terminal, 'vertical');
+			if (pane !== null && terminal !== null) splitFocused(pane, terminal, 'vertical');
 			break;
 		case 'pane.splitDown':
-			if (terminal !== null) onSplit(terminal, 'horizontal');
+			if (pane !== null && terminal !== null) splitFocused(pane, terminal, 'horizontal');
 			break;
 		case 'pane.close':
 			closeFocusedPane();
@@ -3013,15 +3013,11 @@ function onRenameTab(channelId: string, title: string): void {
 }
 
 /**
- * Close all tabs, but protect the welcome tab (if any).
+ * Close all tabs the bar shows, but protect each host's welcome tab (if any).
  * Shows confirmation dialog if configured (default: true).
  */
 function onCloseAll(): void {
-	const welcomeId = channelsStore.welcomeChannel?.id;
-	const welcomeTabId = welcomeId ? layout.findTabForChannel(welcomeId) : null;
-	const closingCount = welcomeTabId
-		? layout.tabs.value.filter((t) => t.id !== welcomeTabId).length
-		: layout.tabs.value.length;
+	const closingCount = layout.allToClose(channelsStore.isWelcome).length;
 
 	if (
 		closingCount > 0 &&
@@ -3033,12 +3029,12 @@ function onCloseAll(): void {
 			title: copy(closingCount === 1 ? appMessages.closeOneTerminal : appMessages.closeTerminals, { count: closingCount }),
 			message: copy(appMessages.detachedTerminals),
 			confirmLabel: copy(appMessages.close),
-			action: () => layout.closeAll(welcomeId),
+			action: () => layout.closeAll(channelsStore.isWelcome),
 			actionKey: 'ConfirmCloseAll',
 			showRemember: true,
 		};
 	} else {
-		layout.closeAll(welcomeId);
+		layout.closeAll(channelsStore.isWelcome);
 	}
 }
 
@@ -3047,7 +3043,9 @@ function onCloseAll(): void {
  * Shows confirmation dialog if configured (default: true).
  */
 function onCloseOthers(keepIndex: number): void {
-	const closingCount = layout.tabs.value.length - 1;
+	const closingCount = layout.othersToClose(keepIndex).length;
+	// By id: a tab before it can close while the question is asked.
+	const keptId = layout.tabs.value[keepIndex]?.id;
 
 	if (
 		closingCount > 0 &&
@@ -3059,7 +3057,7 @@ function onCloseOthers(keepIndex: number): void {
 			title: copy(closingCount === 1 ? appMessages.closeOneOtherTerminal : appMessages.closeOtherTerminals, { count: closingCount }),
 			message: copy(appMessages.detachedTerminals),
 			confirmLabel: copy(appMessages.close),
-			action: () => layout.closeOthers(keepIndex),
+			action: () => layout.closeOthers(layout.tabs.value.findIndex((tab) => tab.id === keptId)),
 			actionKey: 'ConfirmCloseOthers',
 			showRemember: true,
 		};
@@ -3073,26 +3071,44 @@ function onCloseOthers(keepIndex: number): void {
  * If the channel is already the welcome tab, unset it; otherwise set it.
  */
 async function onSetWelcome(channelId: string): Promise<void> {
-	const hostId = channelsStore.activeHostId;
+	const hostId = channelsStore.channelHostMap.get(channelId) ?? channelsStore.activeHostId;
 	if (hostId === null) return;
 
-	const channel = channelsStore.channels.find((c) => c.id === channelId);
-	if (channel?.isWelcome) {
+	if (channelsStore.isWelcome(channelId)) {
 		await channelsStore.clearWelcomeChannel(hostId);
 	} else {
 		await channelsStore.setWelcomeChannel(hostId, channelId);
 	}
 }
 
+/** Split the pane the keyboard is in, which may not be the active one: Tab goes from one to another. */
+function splitFocused(
+	pane: { tabId: string; leaf: PaneLeaf },
+	channelId: string,
+	direction: 'horizontal' | 'vertical',
+): void {
+	layout.setActivePaneId(pane.tabId, pane.leaf.id);
+	onSplit(channelId, direction, pane.tabId);
+}
+
 /**
  * Split a pane. The second pane opens as a vacant slot — the user picks
- * or spawns a channel via the VacantPane picker.
+ * or spawns a channel via the VacantPane picker. The tab split comes to the front, with the
+ * keyboard in its terminal: a tab's menu can split one that was behind.
  */
-function onSplit(existingChannelId: string, direction: 'horizontal' | 'vertical'): void {
+function onSplit(
+	existingChannelId: string,
+	direction: 'horizontal' | 'vertical',
+	tabId = layout.activeTab.value?.id,
+): void {
 	const limit = configStore.uiConfig.panes?.maxPanes ?? MAX_PANE_COUNT;
 	// Refused in silence, a split at the limit looked like a menu item that did
 	// nothing; and the limit it met was a constant, whatever Settings said.
-	if (layout.splitPane(existingChannelId, direction, limit) === 'at-limit') {
+	const outcome = layout.splitPane(existingChannelId, direction, limit, tabId);
+	if (outcome === 'split') {
+		layout.setActiveTab(layout.tabs.value.findIndex((tab) => tab.id === tabId));
+	}
+	if (outcome === 'at-limit') {
 		toastStore.show(
 			'info',
 			copy(limit === 1 ? appMessages.paneLimitOne : appMessages.paneLimit, { count: limit }),

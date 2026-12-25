@@ -18,6 +18,7 @@
 					<input
 						id="command-program"
 						v-model="form.shell"
+						:readonly="loading"
 						class="field-input app-field"
 						placeholder="/bin/bash"
 					/>
@@ -28,6 +29,7 @@
 					<input
 						id="command-args"
 						v-model="argsString"
+						:readonly="loading"
 						class="field-input app-field"
 						placeholder="--flag value"
 					/>
@@ -38,6 +40,7 @@
 					<input
 						id="command-cwd"
 						v-model="form.cwd"
+						:readonly="loading"
 						class="field-input app-field"
 						placeholder="~/"
 					/>
@@ -45,7 +48,7 @@
 
 				<div class="field">
 					<label for="command-icon">{{ t(copy.icon) }}</label>
-					<select id="command-icon" v-model="form.icon" class="app-field">
+					<select id="command-icon" v-model="form.icon" class="app-field" :disabled="loading">
 						<option value="">{{ t(copy.none) }}</option>
 						<option value="terminal">{{ t(copy.terminal) }}</option>
 						<option value="cpu">{{ t(copy.cpu) }}</option>
@@ -56,7 +59,7 @@
 				</div>
 
 				<label class="app-check">
-					<input type="checkbox" v-model="form.directProcess" />
+					<input type="checkbox" v-model="form.directProcess" :disabled="loading" />
 					{{ t(copy.directProcess) }}
 				</label>
 			</div>
@@ -69,7 +72,7 @@
 				<AppButton
 					size="large"
 					class="btn-restart"
-					:disabled="!form.shell?.trim()"
+					:disabled="loading || !form.shell?.trim()"
 					@click="onApplyRestart"
 				>
 					{{ t(copy.applyRestart) }}
@@ -78,7 +81,7 @@
 					size="large"
 					kind="main"
 					class="btn-primary"
-					:disabled="!form.shell?.trim()"
+					:disabled="loading || !form.shell?.trim()"
 					@click="onApply"
 				>
 					{{ t(copy.apply) }}
@@ -137,43 +140,67 @@ const argsString = computed({
 	},
 });
 
-// Load current channel config when dialog opens
+/** What the fields hold is not yet, or could not be, the terminal's own: nothing applies it. */
+const loading = ref(false);
+let opening = 0;
+/** Whether the terminal ran when the dialog opened. */
+let running = false;
+
+// Load the channel's config when the dialog opens. A terminal of a host that is not in view is
+// asked of the hub: until it answers, the fields are empty and applying them would lose its own.
 watch(
 	() => props.visible,
-	(visible) => {
-		if (visible && props.channelId) {
-			restartError.value = null;
-			const ch = channelsStore.channels.find((c) => c.id === props.channelId);
-			if (ch) {
-				form.value = {
-					shell: ch.shell || "",
-					args: ch.args ? [...ch.args] : [],
-					cwd: ch.cwd || "",
-					icon: ch.icon || "",
-					directProcess: ch.directProcess || false,
-				};
-			}
+	async (visible) => {
+		const mine = ++opening;
+		if (!visible || !props.channelId) return;
+		restartError.value = null;
+		loading.value = true;
+		form.value = { shell: "", args: [], cwd: "", icon: "", directProcess: false };
+		const { channelId } = props;
+		const ch =
+			channelsStore.channels.find((c) => c.id === channelId) ??
+			(await channelsStore.fetchChannel(channelId));
+		if (mine !== opening) return;
+		if (ch === null) {
+			restartError.value = copy.loadFailed;
+			return;
 		}
+		form.value = {
+			shell: ch.shell || "",
+			args: ch.args ? [...ch.args] : [],
+			cwd: ch.cwd || "",
+			icon: ch.icon || "",
+			directProcess: ch.directProcess || false,
+		};
+		running = ch.status !== "dead";
+		loading.value = false;
 	},
 );
 
 async function onApply(): Promise<void> {
-	if (!props.channelId) return;
-	await channelsStore.updateChannelConfig(props.channelId, {
+	const { channelId } = props;
+	const mine = opening;
+	if (!channelId) return;
+	await channelsStore.updateChannelConfig(channelId, {
 		icon: form.value.icon || null,
 		shell: form.value.shell || null,
 		args: form.value.args,
 		cwd: form.value.cwd || null,
 		direct_process: form.value.directProcess,
 	});
+	if (mine !== opening) return;
 	emit("applied");
 	emit("close");
 }
 
 async function onApplyRestart(): Promise<void> {
-	if (!props.channelId) return;
+	// The dialog can be closed, and opened on another terminal, before the hub answers.
+	const { channelId } = props;
+	const mine = opening;
+	const wasRunning = running;
+	if (!channelId) return;
 	restartError.value = null;
-	const configOk = await channelsStore.updateChannelConfig(props.channelId, {
+	const configOk = await channelsStore.updateChannelConfig(channelId, {
 		icon: form.value.icon || null,
 		shell: form.value.shell || null,
 		args: form.value.args,
@@ -181,15 +208,20 @@ async function onApplyRestart(): Promise<void> {
 		direct_process: form.value.directProcess,
 	});
 	if (!configOk) {
-		restartError.value = copy.saveFailed;
+		if (mine === opening) restartError.value = copy.saveFailed;
 		return;
 	}
-	const restartOk = await channelsStore.restartChannel(props.channelId);
+	const restartOk = await channelsStore.restartChannel(
+		channelId,
+		channelsStore.channelHostMap.get(channelId),
+		{ running: wasRunning },
+	);
+	if (mine !== opening) return;
 	if (!restartOk) {
 		// Why, as the store kept it for the pane. None when nothing failed: the
 		// person cancelled the password or passphrase its host asked for, and
 		// the dialog stays as it was (#815).
-		restartError.value = channelsStore.restartFailures.get(props.channelId)?.reason ?? null;
+		restartError.value = channelsStore.restartFailures.get(channelId)?.reason ?? null;
 		return;
 	}
 	emit("applied");

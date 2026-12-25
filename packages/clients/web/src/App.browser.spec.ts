@@ -294,8 +294,7 @@ describe("the files panel's form", () => {
 		focusPane("P1");
 		await press("E", { ctrl: true, shift: true });
 		const edge = document.querySelector(".files-resize-handle") as HTMLElement;
-		// The edge stops at the 480 px the panes keep (plus its handle), which is
-		// narrower than the half-width `filesPanelMax` announces elsewhere.
+		// The edge stops where the panes keep 480 px (plus its handle), before half of the area.
 		await vi.waitFor(() => expect(edge.getAttribute("aria-valuemax")).toBe("316"));
 		const x = edge.getBoundingClientRect().left;
 		edge.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x }));

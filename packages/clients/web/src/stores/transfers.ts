@@ -377,7 +377,10 @@ export const useTransfersStore = defineStore("transfers", () => {
 	 * `false` leaves it refused, `null` gives it up without a word.
 	 */
 	const lockWaits = new Map<string, { channelId: string; end: (again: boolean | null) => void }>();
-	/** The ids this window had on the connections it lost: the hub may still name one as holder. */
+	/**
+	 * The ids this window had on the connections it lost, while it has uploads to join again: the
+	 * hub may still name one as the holder of a write lock.
+	 */
 	const formerIds = new Set<string>();
 	/** The handles IndexedDB kept of each interrupted upload of this device, read for its Resume. */
 	const keptHandles = new Map<string, { upload: KeptUpload; items: KeptItem[] }>();
@@ -635,14 +638,15 @@ export const useTransfersStore = defineStore("transfers", () => {
 		const listed = entries ?? [];
 		let ours = 0;
 		for (const entry of listed) {
-			if (entry.fromThisDevice) ours++;
 			const record = recordOf(entry.transferId);
+			// This window still holds its files: it joins it again by itself (`rejoin`).
+			if (record?.sender || rejoining.has(entry.transferId) || rejoinInFlight.has(entry.transferId))
+				continue;
+			if (entry.fromThisDevice) ours++;
 			if (record === undefined) {
 				void adopt(entry.transferId);
 				continue;
 			}
-			// This window still holds its files: it joins it again by itself (`rejoin`).
-			if (record.sender || rejoining.has(record.id) || rejoinInFlight.has(record.id)) continue;
 			record.state = "interrupted";
 			record.reason = entry.reason;
 			record.fromThisDevice = entry.fromThisDevice === true;
@@ -813,16 +817,16 @@ export const useTransfersStore = defineStore("transfers", () => {
 			// Still kept for a window that left, or held by the connection this one lost: it is to come.
 			const toCome = msg.holder === null ? msg.reserved === true : formerIds.has(msg.holder);
 			if (toCome) return;
-			for (const wait of [...lockWaits.values()])
+			for (const wait of lockWaits.values())
 				if (wait.channelId === msg.channelId) wait.end(mine || msg.holder === null);
 		});
 		client.onDisconnect(() => {
-			const { clientId } = useAuthStore();
-			if (clientId !== null) formerIds.add(clientId);
 			// Still to be started: on the next connection.
-			for (const [transferId, wait] of [...lockWaits]) {
+			for (const [transferId, wait] of lockWaits) {
 				wait.end(null);
 				rejoining.add(transferId);
+				const record = recordOf(transferId);
+				if (record !== undefined) record.state = "running";
 			}
 			// A start waiting for its answer has none to come on this socket.
 			for (const [requestId, answer] of [...answers]) {
@@ -845,6 +849,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 					record.resume = null;
 				}
 			}
+			const { clientId } = useAuthStore();
+			if (rejoining.size === 0) formerIds.clear();
+			else if (clientId !== null) formerIds.add(clientId);
 			sources.clear();
 		});
 	}
@@ -1109,10 +1116,20 @@ export const useTransfersStore = defineStore("transfers", () => {
 			const join = () => start(target, plan.roots, plan.items, transferId);
 			void (async () => {
 				let refused = await join();
-				if (typeof refused !== "string" && refused.code === "WRITE_LOCK_DENIED") {
+				if (
+					typeof refused !== "string" &&
+					refused.code === "WRITE_LOCK_DENIED" &&
+					rejoinInFlight.has(transferId)
+				) {
+					// Nobody sends it meanwhile: it can be resumed or discarded by hand.
+					record.state = "interrupted";
+					noteInterrupted(record);
 					const again = await lockBack(transferId, target.channelId);
 					if (again === null) return;
-					if (again) refused = await join();
+					if (again) {
+						record.state = "running";
+						refused = await join();
+					}
 				}
 				const waiting = rejoinInFlight.delete(transferId);
 				if (typeof refused === "string") return;
@@ -1131,7 +1148,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 	/**
 	 * Whether to start an upload again that the hub refused for the write lock. It gives this
 	 * window its lock back once its terminal attaches, and says so (WRITE_LOCK). A window that
-	 * does not show the terminal hears nothing: it starts once the hub no longer keeps the lock.
+	 * does not show the terminal hears nothing: it tries once more after `LOCK_KEPT_MS`, and may be
+	 * refused again if the hub noticed the lost connection late.
 	 */
 	function lockBack(transferId: string, channelId: string): Promise<boolean | null> {
 		return new Promise((resolve) => {
@@ -1191,7 +1209,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	/**
 	 * The uploads the hub holds as interrupted (a restart's, a crash's, a window's that left), in the
-	 * order this window heard of them: offered for a resume or a discard. Nothing resumes by itself.
+	 * order this window heard of them: offered for a resume or a discard. Only one that waits for
+	 * the write lock (`lockBack`) goes on by itself.
 	 */
 	const interrupted = computed<readonly UploadView[]>(() =>
 		records.value.filter((record) => record.state === "interrupted"),

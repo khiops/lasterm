@@ -633,25 +633,18 @@ describe("panes closing, and the connection coming back", () => {
 			await vi.advanceTimersByTimeAsync(0);
 		};
 		/** The connection is cut, and back; the hub saw it go, unless `unseen`. */
-		const cut = async ({ unseen = false } = {}) => {
+		const cut = async ({ unseen = false, offlineFor = 0 } = {}) => {
 			const lost = auth.clientId as string;
 			const gone = () => locks.onClientDisconnect(lost);
 			socket.drop();
 			if (!unseen) gone();
+			await pass(offlineFor);
 			connect();
 			useTransfersStore().rejoin();
 			await pass();
 			return gone;
 		};
-		const interrupted = () =>
-			socket.hear({
-				type: "TRANSFER_STATE",
-				transferId: T1,
-				channelId: C1,
-				hostId: HOST,
-				state: "interrupted",
-			});
-		return { locks, starts, attach, cut, pass, interrupted };
+		return { locks, starts, attach, cut, pass };
 	}
 
 	it("starts its upload again by itself once the hub gives its write lock back after a short cut (#1462)", async () => {
@@ -662,9 +655,18 @@ describe("panes closing, and the connection coming back", () => {
 		socket.hear({ type: "WRITE_LOCK", channelId: C2, holder: null });
 		await hub.pass(1_000);
 		expect(hub.starts()).toHaveLength(2);
+		// Nobody sends it: a person may resume it, or not wait.
+		expect(transfers().interrupted.map((upload) => [upload.id, upload.kept])).toEqual([
+			[T1, "kept"],
+		]);
+		expect(said()).toEqual([]);
 		hub.attach();
-		await hub.pass();
+		await vi.advanceTimersByTimeAsync(0);
+		// Asked again: not offered for a resume while the hub answers.
 		expect(hub.starts()).toHaveLength(3);
+		expect(transfers().interrupted).toEqual([]);
+		await hub.pass();
+		expect(hub.starts()[2]).toEqual({ ...hub.starts()[1], requestId: expect.any(String) });
 		expect(hub.starts()[2]).toMatchObject({ rejoin: T1 });
 		expect(transfers().uploads[0]).toMatchObject({ id: T1, state: "running", sender: true });
 		await hub.pass(20_000);
@@ -681,6 +683,55 @@ describe("panes closing, and the connection coming back", () => {
 		expect(hub.starts()).toHaveLength(3);
 		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: true });
 		expect(said()).toEqual([]);
+	});
+
+	it("starts it again once nobody holds the lock (#1462)", async () => {
+		const hub = await hubWithLock();
+		await hub.cut();
+		socket.hear({ type: "WRITE_LOCK", channelId: C1, holder: null });
+		await hub.pass();
+		expect(hub.starts()).toHaveLength(3);
+	});
+
+	it("does not say that it is interrupted while it goes on by itself (#1462)", async () => {
+		const hub = await hubWithLock();
+		const lists = (transferId: string) =>
+			socket.hear({
+				type: "STATE_SYNC",
+				sessions: [],
+				channels: [],
+				transfers: [
+					{
+						transferId,
+						channelId: C1,
+						hostId: HOST,
+						dir: "/home/pi",
+						state: "interrupted",
+						totals: { files: 3, bytes: 30, acked: 0, states: { interrupted: 3 } },
+						updatedAt: "2026-11-05T09:00:00.000Z",
+						fromThisDevice: true,
+					},
+				],
+			});
+		await hub.cut();
+		lists(T1);
+		expect(said()).toEqual([]);
+		mocks.hubFetch.mockResolvedValue(new Response("{}", { status: 404 }));
+		lists("01ARZ3NDEKTSV4RRFFQ69G5FT2");
+		expect(said()).toEqual([expect.stringMatching(/^1 upload .*interrupted/)]);
+	});
+
+	it("starts it at most twice, then says that it is refused and keeps it for a resume (#1462)", async () => {
+		const hub = await hubWithLock();
+		// The hub has not noticed the lost connection when the window tries again.
+		await hub.cut({ unseen: true });
+		await hub.pass(11_000);
+		expect(hub.starts()).toHaveLength(3);
+		expect(said()).toHaveLength(1);
+		expect(said()[0]).toContain("write lock");
+		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
+		await hub.pass(30_000);
+		expect(hub.starts()).toHaveLength(3);
 	});
 
 	it("waits while the hub still counts its lost connection as the holder (#1462)", async () => {
@@ -717,18 +768,28 @@ describe("panes closing, and the connection coming back", () => {
 		hub.attach();
 		await hub.pass();
 		expect(said()).toHaveLength(1);
-		expect(transfers().interrupted.map((upload) => upload.id)).toEqual([T1]);
+		expect(said()[0]).toContain("write lock");
+		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 		await hub.pass(20_000);
 		expect(hub.starts()).toHaveLength(2);
 	});
 
-	it("starts it once after a second cut while it waits (#1462)", async () => {
+	it.each([
+		{ how: "a second cut", offlineFor: 0 },
+		{ how: "a second cut that outlasts the first wait", offlineFor: 15_000 },
+	])("starts it once after $how while it waits (#1462)", async ({ offlineFor }) => {
 		const hub = await hubWithLock();
-		await hub.cut();
+		const gone = await hub.cut({ unseen: true });
 		await hub.pass(1_000);
-		await hub.cut();
+		await hub.cut({ offlineFor });
 		expect(hub.starts()).toHaveLength(3);
+		// The hub still names the first of the two connections it lost.
 		hub.attach();
+		await hub.pass(10_500);
+		expect(hub.starts()).toHaveLength(3);
+		gone();
+		await hub.pass();
+		expect(hub.starts()).toHaveLength(4);
 		await hub.pass(20_000);
 		expect(hub.starts()).toHaveLength(4);
 		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: true });
@@ -736,16 +797,41 @@ describe("panes closing, and the connection coming back", () => {
 	});
 
 	it.each([
-		{ how: "another window sends it", state: "running", left: 1 },
-		{ how: "it is discarded", state: "discarded", left: 0 },
-	])("starts nothing more when $how while it waits (#1462)", async ({ state, left }) => {
+		{ how: "another window sends it", state: "running", shown: ["running"] },
+		{ how: "it is done", state: "done", shown: ["done"] },
+		{ how: "it is discarded", state: "discarded", shown: [] },
+	])("starts nothing more when $how while it waits (#1462)", async ({ state, shown }) => {
 		const hub = await hubWithLock();
 		await hub.cut();
 		socket.hear({ type: "TRANSFER_STATE", transferId: T1, channelId: C1, hostId: HOST, state });
 		await hub.pass(20_000);
 		expect(hub.starts()).toHaveLength(2);
-		expect(transfers().uploads).toHaveLength(left);
+		expect(transfers().uploads.map((upload) => upload.state)).toEqual(shown);
 		expect(said()).toEqual([]);
+	});
+
+	it("does not wait for the lock of an upload the hub said is running (#1462)", async () => {
+		const { requestId } = await rejoined();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		socket.hear({
+			type: "TRANSFER_STATE",
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			state: "running",
+		});
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId,
+			code: "WRITE_LOCK_DENIED",
+			message: "This window does not hold the write lock for this terminal",
+		});
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(2);
+		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: false });
 	});
 
 	it.each([
@@ -755,7 +841,6 @@ describe("panes closing, and the connection coming back", () => {
 		mocks.hubFetch.mockResolvedValue({ ok: false } as Response);
 		const hub = await hubWithLock();
 		await hub.cut();
-		hub.interrupted();
 		await hub.pass();
 		expect(transfers().uploads[0]?.resume).toBeNull();
 		press();

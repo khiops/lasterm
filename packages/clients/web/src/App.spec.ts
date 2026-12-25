@@ -6975,28 +6975,38 @@ describe("a tab's menu", () => {
 			);
 		});
 
-		// The pane last used, when the terminal is in both; the terminal's own, when that one is empty.
-		it.each<[string, PaneNode, PaneNode, string, string]>([
-			["the pane last used of two showing it", term("A2", "P-1"), term("A2", "P-2"), "P-2", "P-2"],
-			["its terminal beside an empty pane", term("A2", "P-1"), vacant("V-1"), "V-1", "P-1"],
-		])("splits %s, which gets the keyboard", async (_, first, second, activePane, splitPane) => {
+		it("splits the pane last used of two showing its terminal", async () => {
+			const root = split("vertical", term("A2", "P-1"), term("A2", "P-2"));
 			await twoHosts({
 				ui: { startup: { autoOpenWelcome: false } },
-				layout: {
-					tabs: [
-						...tabsOf("A1"),
-						{ id: "TAB-2", root: split("vertical", first, second), activePane },
-					],
-				},
+				layout: { tabs: [...tabsOf("A1"), { id: "TAB-2", root, activePane: "P-2" }] },
 			});
 
 			await choose("TAB-2", "Split Down");
 
-			expect(splitAround(splitPane)).toEqual({
+			expect(splitAround("P-2")).toEqual({
 				direction: "horizontal",
-				halves: [[splitPane], ["empty"]],
+				halves: [["P-2"], ["empty"]],
 			});
-			expect(paneWithKeyboard()).toBe(splitPane);
+			expect(paneWithKeyboard()).toBe("P-2");
+		});
+
+		it("gives the terminal it splits the keyboard an empty pane beside it had", async () => {
+			const root = split("vertical", term("A2", "P-1"), vacant("V-1"));
+			await twoHosts({
+				ui: { startup: { autoOpenWelcome: false } },
+				layout: { tabs: [...tabsOf("A1"), { id: "TAB-2", root }], active: 1 },
+			});
+			emptyPaneShown()?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			focusEmptyPane();
+			await settle();
+			tab("TAB-A1")?.click();
+			await settle();
+
+			await choose("TAB-2", "Split Down");
+
+			expect(splitAround("P-1")?.halves).toEqual([["P-1"], ["empty"]]);
+			expect(paneWithKeyboard()).toBe("P-1");
 		});
 
 		it("sets another welcome tab on a host in place of the one it had", async () => {

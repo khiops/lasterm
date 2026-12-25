@@ -146,10 +146,15 @@ export function isDownloadOver(row: Pick<DownloadRow, "download">): boolean {
 // ─── Its state in words ──────────────────────────────────────────────────────
 
 function savedText(totals: UploadCounts, display: DisplayFormat): string {
-	return message(display.locale, copy.saved, {
-		saved: formatCount(display.formatLocale, totals.states.placed ?? 0),
-		total: formatCount(display.formatLocale, totals.files),
-	});
+	const saved = totals.states.placed ?? 0;
+	return message(
+		display.locale,
+		isSingular(display.locale, saved) ? copy.savedOne : copy.savedOther,
+		{
+			saved: formatCount(display.formatLocale, saved),
+			total: formatCount(display.formatLocale, totals.files),
+		},
+	);
 }
 
 /** "40 of 120 saved", for an interrupted one. */

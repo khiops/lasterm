@@ -383,6 +383,36 @@ describe("an upload's name already taken (#1378)", () => {
 		await settle();
 	};
 
+	it.each([
+		["en-US", ["a.jpg"], ["Show it", "Replace (that one)"]],
+		["fr", ["a.jpg"], ["Afficher le conflit", "Remplacer cet élément"]],
+		["fr", ["a.jpg", "b.jpg"], ["Afficher les 2 conflits", "Remplacer ces 2 éléments"]],
+		["es", ["a.jpg"], ["Mostrar el conflicto", "Reemplazar ese elemento"]],
+		["de", ["a.jpg"], ["Den Konflikt anzeigen", "Diese ersetzen"]],
+		["pt-BR", ["a.jpg"], ["Mostrar o conflito", "Substituir esse item"]],
+	])("agrees with the files that wait in a folder, in %s: %s", async (locale, names, words) => {
+		await useDisplayLanguageStore().choose(locale);
+		await ask(
+			[folder(0, "photos"), ...names.map((name, i) => file(i + 1, `photos/${name}`))],
+			[{ itemId: 0, conflicting: names.length, total: 5 }],
+		);
+		const said = [...questions().querySelectorAll("button")].map(word);
+		expect(said.slice(0, 2)).toEqual(words);
+	});
+
+	it("says Replace alone once the answer goes to the whole upload", async () => {
+		await ask(
+			[folder(0, "photos"), file(1, "photos/a.jpg"), file(2, "b.jpg")],
+			[{ itemId: 0, conflicting: 1, total: 5 }],
+		);
+		const block = () => questions().querySelector(".transfer-conflicts__block");
+		const labels = () => [...(block()?.querySelectorAll("button") ?? [])].map(word);
+		expect(labels()).toContain("Replace (that one)");
+		await tick(/^Apply to all/);
+		expect(labels()).toContain("Replace");
+		expect(labels()).not.toContain("Replace (that one)");
+	});
+
 	it("asks once for a folder, Skip last and main, and for each file of it with no main button", async () => {
 		const resolve = vi.spyOn(useTransfersStore(), "resolve").mockResolvedValue(undefined as never);
 		await ask(
@@ -607,6 +637,21 @@ describe("downloads", () => {
 				),
 			);
 			expect(labels()).toEqual(["Pause", "Cancel the rest"]);
+		});
+
+		it.each([
+			["fr", "En pause · 1 sur 3 enregistré", "En pause · 2 sur 3 enregistrés"],
+			["es", "En pausa · 1 de 3 guardado", "En pausa · 2 de 3 guardados"],
+			["pt-BR", "Em pausa · 1 de 3 salvo", "Em pausa · 2 de 3 salvos"],
+			["fr", "En pause · 0 sur 3 enregistré", "En pause · 2 sur 3 enregistrés", 0],
+		])("agrees with the files saved, in %s", async (locale, one, two, saved = 1) => {
+			await useDisplayLanguageStore().choose(locale);
+			await say(
+				onAd([saved === 1 ? "saved" : "waiting", "waiting", "waiting"], { status: "paused" }),
+			);
+			expect(state()).toBe(one);
+			await say(onAd(["saved", "saved", "waiting"], { status: "paused" }));
+			expect(state()).toBe(two);
 		});
 
 		it("says what a pause waits for, then what is saved, and resumes", async () => {
@@ -971,6 +1016,33 @@ describe("downloads", () => {
 		);
 		expect(said()).toBe("logs/: 1 to decide");
 	});
+
+	it.each([
+		["fr", ["failed"], "Réessayer 1 élément en échec"],
+		["fr", ["failed", "failed"], "Réessayer 2 éléments en échec"],
+	] as const)(
+		"agrees with what a folder's Retry takes, in %s: %s",
+		async (locale, states, label) => {
+			await useDisplayLanguageStore().choose(locale);
+			await say(
+				onAd(
+					[
+						{ kind: "directory", name: "logs", state: "saved" },
+						...states.map((state, index) => ({ name: `${index}.log`, parent: 0, state })),
+					],
+					{ status: "ended" },
+				),
+			);
+			(row().querySelector(".transfer-row__expand") as HTMLButtonElement).click();
+			await settle();
+			(row().querySelector(".node__expand") as HTMLButtonElement).click();
+			await settle();
+			const folder = row().querySelector(
+				".node:has(> .node__children) > .node__row [data-node-retry]",
+			);
+			expect(textOf(folder)?.replaceAll("\u00a0", " ")).toBe(label);
+		},
+	);
 
 	it.each([
 		["failed", ["failed", "failed"], "Retry 2 failed", "Retry 2 failed"],

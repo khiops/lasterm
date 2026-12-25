@@ -66,6 +66,15 @@ export const filesBrowserMessages = {
 		"返回上一级文件夹",
 		"親フォルダーへ移動",
 	],
+	foldersAbove: [
+		"Folders above",
+		"Dossiers parents",
+		"Carpetas superiores",
+		"Übergeordnete Ordner",
+		"Pastas superiores",
+		"上级文件夹",
+		"上位のフォルダー",
+	],
 	upShortcut: [
 		"Up (Backspace)",
 		"Dossier parent (Retour arrière)",
@@ -243,7 +252,16 @@ export const filesBrowserMessages = {
 		"属性：{value}",
 		"属性：{value}",
 	],
-	truncated: [
+	truncatedOne: [
+		"{count} more not shown.",
+		"{count} de plus non affiché.",
+		"Hay {count} más sin mostrar.",
+		"{count} weiteres wird nicht angezeigt.",
+		"Mais {count} fora da lista.",
+		"另有 {count} 项未显示。",
+		"ほか {count} 件は表示されていません。",
+	],
+	truncatedMany: [
 		"{count} more not shown.",
 		"{count} de plus non affichés.",
 		"Hay {count} más sin mostrar.",

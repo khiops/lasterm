@@ -55,7 +55,16 @@ export const uploadPreflightMessages = {
 		"拖放以上传到 {target}",
 		"ドロップして {target} にアップロード",
 	],
-	dropItems: [
+	dropItemOne: [
+		"Drop {items} to upload to {target}",
+		"Déposez {items} pour l’envoyer vers {target}",
+		"Suelta {items} para subir a {target}",
+		"{items} zum Hochladen nach {target} ablegen",
+		"Solte {items} para enviar para {target}",
+		"将 {items} 拖放到 {target} 以上传",
+		"{items} をドロップして {target} にアップロード",
+	],
+	dropItemOther: [
 		"Drop {items} to upload to {target}",
 		"Déposez {items} pour les envoyer vers {target}",
 		"Suelta {items} para subir a {target}",
@@ -336,7 +345,16 @@ export const uploadPreflightMessages = {
 		"{count} 个文件夹",
 		"{count} フォルダー",
 	],
-	hidden: [
+	hiddenOne: [
+		"{count} hidden",
+		"{count} masq.",
+		"{count} oculto",
+		"{count} ausgeblendet",
+		"{count} oculto",
+		"{count} 个隐藏文件",
+		"非表示 {count} 件",
+	],
+	hiddenOther: [
 		"{count} hidden",
 		"{count} masq.",
 		"{count} ocultos",
@@ -345,7 +363,16 @@ export const uploadPreflightMessages = {
 		"{count} 个隐藏文件",
 		"非表示 {count} 件",
 	],
-	empty: [
+	emptyOne: [
+		"{count} empty",
+		"{count} vide",
+		"{count} vacía",
+		"{count} leer",
+		"{count} vazia",
+		"{count} 个空文件夹",
+		"空のフォルダー {count} 件",
+	],
+	emptyOther: [
 		"{count} empty",
 		"{count} vides",
 		"{count} vacías",
@@ -390,7 +417,16 @@ export const uploadPreflightMessages = {
 		"已跳过 {count} 个嵌套过深的文件夹",
 		"階層が深すぎるフォルダー {count} 件をスキップ",
 	],
-	unreadable: [
+	unreadableOne: [
+		"{count} unreadable skipped",
+		"{count} illisible ignoré",
+		"{count} ilegible omitido",
+		"{count} unlesbar und übersprungen",
+		"{count} ilegível ignorado",
+		"已跳过 {count} 个无法读取的项目",
+		"読み取れない項目 {count} 件をスキップ",
+	],
+	unreadableOther: [
 		"{count} unreadable skipped",
 		"{count} illisibles ignorés",
 		"{count} ilegibles omitidos",

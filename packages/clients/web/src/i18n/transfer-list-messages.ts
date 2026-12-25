@@ -57,7 +57,16 @@ export const transferListMessages = {
 		"已跳过：{summary}",
 		"除外した項目：{summary}",
 	],
-	folderConflict: [
+	folderConflictOne: [
+		"{folder}/ already exists in {dir}: {conflicts} of {total} would conflict.",
+		"{folder}/ existe déjà dans {dir} : {conflicts} sur {total} entrerait en conflit.",
+		"{folder}/ ya existe en {dir}: habría {conflicts} conflicto de {total}.",
+		"{folder}/ ist in {dir} bereits vorhanden. Bei {conflicts} von {total} käme es zu einem Konflikt.",
+		"{folder}/ já existe em {dir}: haveria {conflicts} conflito em {total}.",
+		"{dir} 中已存在 {folder}/：{total} 中有 {conflicts} 个会发生冲突。",
+		"{dir} には {folder}/ がすでにあります。{total} のうち {conflicts} 件が競合します。",
+	],
+	folderConflictMany: [
 		"{folder}/ already exists in {dir}: {conflicts} of {total} would conflict.",
 		"{folder}/ existe déjà dans {dir} : {conflicts} sur {total} entreraient en conflit.",
 		"{folder}/ ya existe en {dir}: habría {conflicts} conflictos de {total}.",
@@ -65,6 +74,15 @@ export const transferListMessages = {
 		"{folder}/ já existe em {dir}: haveria {conflicts} conflitos em {total}.",
 		"{dir} 中已存在 {folder}/：{total} 中有 {conflicts} 个会发生冲突。",
 		"{dir} には {folder}/ がすでにあります。{total} のうち {conflicts} 件が競合します。",
+	],
+	mergeOther: [
+		"The other one merges in.",
+		"L’autre sera fusionné.",
+		"Se combinará el otro.",
+		"Die andere wird zusammengeführt.",
+		"O outro será mesclado.",
+		"其余 1 项会合并。",
+		"残り 1 件はマージされます。",
 	],
 	mergeOthers: [
 		"The {count} others merge in.",
@@ -406,6 +424,15 @@ export const transferListMessages = {
 		"保留两者",
 		"両方を残す",
 	],
+	replaceThat: [
+		"Replace (that one)",
+		"Remplacer cet élément",
+		"Reemplazar ese elemento",
+		"Diese ersetzen",
+		"Substituir esse item",
+		"替换这 1 项",
+		"該当の 1 件を置き換える",
+	],
 	replaceThose: [
 		"Replace (those {count})",
 		"Remplacer ces {count} éléments",
@@ -414,6 +441,15 @@ export const transferListMessages = {
 		"Substituir esses {count} itens",
 		"替换这 {count} 项",
 		"該当の {count} 件を置き換える",
+	],
+	showConflict: [
+		"Show it",
+		"Afficher le conflit",
+		"Mostrar el conflicto",
+		"Den Konflikt anzeigen",
+		"Mostrar o conflito",
+		"显示这 1 个冲突",
+		"該当の 1 件を表示",
 	],
 	showConflicts: [
 		"Show the {count}",
@@ -495,14 +531,5 @@ export const transferListMessages = {
 		"Expandir {name}",
 		"展开 {name}",
 		"{name} を展開",
-	],
-	retryFolder: [
-		"Retry {count} failed",
-		"Réessayer les {count} éléments en échec",
-		"Reintentar los {count} fallidos",
-		"{count} fehlgeschlagene erneut versuchen",
-		"Tentar novamente os {count} que falharam",
-		"重试 {count} 个失败项",
-		"失敗した {count} 件を再試行",
 	],
 } as const satisfies Record<string, LocalizedMessage>;

@@ -195,12 +195,12 @@ describe("an upload's row", () => {
 		);
 	});
 
-	// One text per count, so its words must hold for one as for many.
+	// One text for any count, so its words must hold for one as for many.
 	it.each([
-		["fr", "fr-FR", "0 sur 1 transférés, annulés : 1", "1 en cours", "g · terminés : 1"],
+		["fr", "fr-FR", "0 sur 1 transféré, annulés : 1", "1 en cours", "g · terminés : 1"],
 		["es", "es-ES", "0 de 1 transferidos, cancelados: 1", "1 en curso", "g · completados: 1"],
 		["de", "de-DE", "0 von 1 übertragen, 1 abgebrochen", "Aktiv: 1", "g · 1 abgeschlossen"],
-		["pt-BR", "pt-BR", "0 de 1 transferidos, cancelados: 1", "1 em andamento", "g · concluídos: 1"],
+		["pt-BR", "pt-BR", "0 de 1 transferido, cancelados: 1", "1 em andamento", "g · concluídos: 1"],
 	] as const)(
 		"counts a single file and a single upload in %s",
 		(locale, formatLocale, ...texts) => {
@@ -212,6 +212,20 @@ describe("an upload's row", () => {
 			]).toEqual(texts);
 		},
 	);
+
+	it.each([
+		["en", "en-US", "1 of 1 placed", "1 of 3 placed", "2 of 3 placed"],
+		["fr", "fr-FR", "1 sur 1 transféré", "1 sur 3 transféré", "2 sur 3 transférés"],
+		["es", "es-ES", "1 de 1 transferido", "1 de 3 transferido", "2 de 3 transferidos"],
+		["de", "de-DE", "1 von 1 übertragen", "1 von 3 übertragen", "2 von 3 übertragen"],
+		["pt-BR", "pt-BR", "1 de 1 transferido", "1 de 3 transferido", "2 de 3 transferidos"],
+		["zh-Hans", "zh-CN", "已传输 1/1", "已传输 1/3", "已传输 2/3"],
+		["ja", "ja-JP", "1 件中 1 件を転送済み", "3 件中 1 件を転送済み", "3 件中 2 件を転送済み"],
+	] as const)("says one file placed, and several, in %s", (locale, formatLocale, ...texts) => {
+		const said = (placed: number, files: number) =>
+			placedText({ files, bytes: 0, acked: 0, states: { placed } }, { locale, formatLocale });
+		expect([said(1, 1), said(1, 3), said(2, 3)]).toEqual(texts);
+	});
 
 	it("gives sizes, not a number of files, in Japanese", () => {
 		const counts = countItems([file(0, "a", "sending", 3 * 1024 * 1024, 1024 * 1024)]);
@@ -314,6 +328,30 @@ describe("the conflict step", () => {
 		);
 		// A file outside it is asked on its own.
 		expect(fileConflicts(withFolder).map((item) => item.relPath)).toEqual(["notes.md"]);
+	});
+
+	it.each([
+		[
+			"en",
+			"photos/ already exists in assets: 1 of 2 files would conflict. The other one merges in.",
+		],
+		[
+			"fr",
+			"photos/ existe déjà dans assets : 1 sur 2 fichiers entrerait en conflit. L’autre sera fusionné.",
+		],
+		["es", "photos/ ya existe en assets: habría 1 conflicto de 2 archivos. Se combinará el otro."],
+		[
+			"de",
+			"photos/ ist in assets bereits vorhanden. Bei 1 von 2 Dateien käme es zu einem Konflikt. Die andere wird zusammengeführt.",
+		],
+		[
+			"pt-BR",
+			"photos/ já existe em assets: haveria 1 conflito em 2 arquivos. O outro será mesclado.",
+		],
+	])("sums up one file that would conflict and one that would not, in %s", (locale, text) => {
+		const conflict = { item: dir(0, "photos", "placed"), conflicting: 1, total: 2, waiting: [] };
+		const said = folderConflictText(conflict, "/home/pi/assets", { locale, formatLocale: "en-US" });
+		expect(said.replaceAll("\u00a0", " ")).toBe(text);
 	});
 
 	it("says the top folder only, and a clash outside it on its own", () => {
@@ -433,6 +471,11 @@ describe("the interrupted uploads (#837)", () => {
 		expect(foldedText(1, 0, null, french)).toBe("1 envoi interrompu");
 		expect(foldedText(4, 0, until, french)).toBe(
 			"4 envois interrompus · conservés jusqu’au 12 nov.",
+		);
+		expect(foldedText(1, 0, until, french)).toBe("1 envoi interrompu · conservé jusqu’au 12 nov.");
+		const spanish = { locale: "es", formatLocale: "es-ES" };
+		expect(foldedText(1, 0, until, spanish)).toBe(
+			"1 subida interrumpida · se conserva hasta el 12 nov",
 		);
 		expect(keptUntil([null, undefined])).toBeNull();
 	});

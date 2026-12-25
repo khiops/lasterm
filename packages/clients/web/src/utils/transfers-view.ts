@@ -16,6 +16,7 @@ import {
 	type TransferNotResumedReason,
 	type TransferOutcome,
 } from "@lasterm/shared";
+import { toRaw } from "vue";
 import { downloadListMessages } from "../i18n/download-list-messages.js";
 import { interruptedUploadMessages as interruptedCopy } from "../i18n/interrupted-upload-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
@@ -24,7 +25,7 @@ import { transferListMessages as listCopy } from "../i18n/transfer-list-messages
 import { transferChipMessages, transferMessages } from "../i18n/transfer-messages.js";
 import { uploadPreflightMessages } from "../i18n/upload-preflight-messages.js";
 import type { DownloadRow } from "./downloads-view.js";
-import { formatSize } from "./files-panel.js";
+import { formatSize, type PathStyle } from "./files-panel.js";
 
 interface DisplayFormat {
 	locale: string;
@@ -276,6 +277,75 @@ export function bytesText(counts: UploadCounts, rate: number, display = english)
 	return rate > 0 && isActive(counts)
 		? `${bytes} · ${formatSize(Math.round(rate), display.formatLocale)}/s`
 		: bytes;
+}
+
+// ─── What uploads place in a folder ──────────────────────────────────────────
+
+/** `folder` as a path under `dir`, "" for `dir` itself, "photos/" below it; null elsewhere. */
+function pathUnder(dir: string, folder: string, style: PathStyle): string | null {
+	const windows = style === "windows";
+	const separator = windows ? "\\" : "/";
+	const open = (asked: string) => {
+		const path = windows ? asked.replaceAll("/", separator) : asked;
+		const whole = path.endsWith(separator) ? path : `${path}${separator}`;
+		return windows ? whole.toLowerCase() : whole;
+	};
+	const [from, to] = [open(dir), open(folder)];
+	return to.startsWith(from) ? to.slice(from.length).replaceAll(separator, "/") : null;
+}
+
+/** `relPath` where it is at the destination: each folder above it by the name it was placed under. */
+function placedUnder(relPath: string, renamed: ReadonlyMap<string, string>): string {
+	let path = "";
+	let from = 0;
+	for (let at = relPath.indexOf("/"); at !== -1; at = relPath.indexOf("/", from)) {
+		path += `${renamed.get(relPath.slice(0, at)) ?? relPath.slice(from, at)}/`;
+		from = at + 1;
+	}
+	return path + relPath.slice(from);
+}
+
+/**
+ * What uploads have placed in `folder` of a host, and whether one of them still moves: a count
+ * that rises says the folder's listing is out of date. What an upload placed deeper counts once it
+ * no longer moves: it changes only the date of a folder listed.
+ */
+export function placedIn(
+	uploads: readonly Pick<UploadView, "hostId" | "dir" | "items" | "totals">[],
+	hostId: string,
+	folder: string,
+	style: PathStyle,
+): { placed: number; moving: boolean } {
+	let placed = 0;
+	let moving = false;
+	for (const upload of uploads) {
+		if (upload.hostId !== hostId) continue;
+		const under = pathUnder(upload.dir, folder, style);
+		if (under === null) continue;
+		// The hub says new totals with every change of state: up to 100,000 items need no watching.
+		void upload.totals;
+		let here = 0;
+		let deeper = 0;
+		let moves = false;
+		const items = toRaw(upload.items);
+		// Folders placed under another name ("Keep both"), by the path they were sent with.
+		const renamed = new Map<string, string>();
+		for (const { relPath, kind, finalName } of items) {
+			if (kind === "dir" && finalName !== undefined) renamed.set(relPath, finalName);
+		}
+		for (const { relPath, state } of items) {
+			if (state === "queued" || state === "sending" || state === "verifying") moves = true;
+			if (state !== "placed") continue;
+			let path = renamed.size === 0 ? relPath : placedUnder(relPath, renamed);
+			if (under !== "" && style === "windows") path = path.toLowerCase();
+			if (!path.startsWith(under)) continue;
+			if (path.includes("/", under.length)) deeper++;
+			else here++;
+		}
+		placed += moves ? here : here + deeper;
+		moving ||= moves;
+	}
+	return { placed, moving };
 }
 
 // ─── The tree of an upload ───────────────────────────────────────────────────
@@ -853,7 +923,7 @@ export function foldedText(
 	const summary = message(locale, forms, { count: formatCount(formatLocale, total) });
 	return until === null
 		? summary
-		: message(locale, transferMessages.keptUntil, {
+		: message(locale, one ? transferMessages.oneKeptUntil : transferMessages.othersKeptUntil, {
 				summary,
 				date: dayText(until, display?.formatLocale),
 			});
@@ -861,8 +931,10 @@ export function foldedText(
 
 /** What was placed of an upload: "118 of 120 placed". */
 export function placedText(counts: UploadCounts, display = english): string {
-	return message(display.locale, transferMessages.placed, {
-		placed: formatCount(display.formatLocale, count(counts.states, "placed")),
+	const placed = count(counts.states, "placed");
+	const { placedOne, placedOther } = transferMessages;
+	return message(display.locale, isSingular(display.locale, placed) ? placedOne : placedOther, {
+		placed: formatCount(display.formatLocale, placed),
 		total: formatCount(display.formatLocale, counts.files),
 	});
 }
@@ -1009,21 +1081,25 @@ export function folderConflictText(
 	display = english,
 ): string {
 	const others = Math.max(0, conflict.total - conflict.conflicting);
+	const one = (n: number) => isSingular(display.locale, n);
 	const name = baseName(conflict.item.relPath);
 	const total = counted(
-		isSingular(display.locale, conflict.total)
-			? uploadPreflightMessages.fileOne
-			: uploadPreflightMessages.fileOther,
+		one(conflict.total) ? uploadPreflightMessages.fileOne : uploadPreflightMessages.fileOther,
 		conflict.total,
 		display,
 	);
-	const lead = message(display.locale, listCopy.folderConflict, {
-		folder: name,
-		dir: baseName(dir),
-		conflicts: formatCount(display.formatLocale, conflict.conflicting),
-		total,
-	});
-	return others > 0 ? `${lead} ${counted(listCopy.mergeOthers, others, display)}` : lead;
+	const lead = message(
+		display.locale,
+		one(conflict.conflicting) ? listCopy.folderConflictOne : listCopy.folderConflictMany,
+		{
+			folder: name,
+			dir: baseName(dir),
+			conflicts: formatCount(display.formatLocale, conflict.conflicting),
+			total,
+		},
+	);
+	if (others === 0) return lead;
+	return `${lead} ${counted(one(others) ? listCopy.mergeOther : listCopy.mergeOthers, others, display)}`;
 }
 
 /** The files of an upload waiting for an answer that no folder conflict covers. */

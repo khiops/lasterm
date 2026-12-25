@@ -75,7 +75,16 @@ export const transferChipMessages = {
 } as const satisfies Record<string, LocalizedMessage | Record<string, LocalizedMessage>>;
 
 export const transferMessages = {
-	placed: [
+	placedOne: [
+		"{placed} of {total} placed",
+		"{placed} sur {total} transféré",
+		"{placed} de {total} transferido",
+		"{placed} von {total} übertragen",
+		"{placed} de {total} transferido",
+		"已传输 {placed}/{total}",
+		"{total} 件中 {placed} 件を転送済み",
+	],
+	placedOther: [
 		"{placed} of {total} placed",
 		"{placed} sur {total} transférés",
 		"{placed} de {total} transferidos",
@@ -211,7 +220,16 @@ export const transferMessages = {
 		"{count} 个中断的上传",
 		"中断されたアップロード {count} 件",
 	],
-	keptUntil: [
+	oneKeptUntil: [
+		"{summary} · kept until {date}",
+		"{summary} · conservé jusqu’au {date}",
+		"{summary} · se conserva hasta el {date}",
+		"{summary} · gespeichert bis {date}",
+		"{summary} · mantido até {date}",
+		"{summary} · 保留至 {date}",
+		"{summary} · {date} まで保持",
+	],
+	othersKeptUntil: [
 		"{summary} · kept until {date}",
 		"{summary} · conservés jusqu’au {date}",
 		"{summary} · se conservan hasta el {date}",

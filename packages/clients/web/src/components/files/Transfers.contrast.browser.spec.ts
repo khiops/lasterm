@@ -19,6 +19,7 @@ vi.mock("../../utils/host-files.js", () => ({
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import "../../styles/base.css";
+import { useChannelsStore } from "../../stores/channels.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
@@ -388,6 +389,44 @@ describe("the transfers in the panel's width (#1378)", () => {
 		}
 		const list = root.querySelector(".transfers__body") as HTMLElement;
 		expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+	});
+});
+
+describe("a group's heading, the host beside a long terminal title (#1482)", () => {
+	const TITLE = "Administrator: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+
+	async function heading(width: number, host: string) {
+		const hosts = useHostsStore();
+		hosts.hosts = hosts.hosts.map((one) => (one.id === NAS ? { ...one, label: host } : one));
+		const root = await mountPanel(EVERY_THEME["lasterm-dark"] as LastermTheme, { width });
+		useChannelsStore().channelIndex.set(ON_NAS, { displayTitle: TITLE } as never);
+		(useTransfersStore().uploads as UploadView[]).push(
+			upload("notes.md", [item(0, "notes.md", "placed")]),
+		);
+		await frames();
+		const line = root.querySelector(".transfers__host") as HTMLElement;
+		const part = (name: string) => line.querySelector(`.transfers__${name}`) as HTMLElement;
+		const cut = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
+		return { line, cut, host: part("host-name"), title: part("host-terminal"), mark: part("this") };
+	}
+
+	it.each([300, 380])("keeps the host's name whole at %i px, and cuts the title", async (width) => {
+		const { line, cut, host, title, mark } = await heading(width, "local");
+		expect(title.textContent?.trim()).toBe(TITLE);
+		expect([cut(host), cut(title)]).toEqual([false, true]);
+		expect(host.getBoundingClientRect().width).toBeGreaterThan(20);
+		expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(
+			line.getBoundingClientRect().right,
+		);
+	});
+
+	it("cuts a host's name longer than the heading, and keeps the rest inside", async () => {
+		const { line, cut, host, mark } = await heading(300, "build-machine.".repeat(8));
+		expect(cut(host)).toBe(true);
+		expect(host.getBoundingClientRect().width).toBeGreaterThan(100);
+		expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(
+			line.getBoundingClientRect().right,
+		);
 	});
 });
 

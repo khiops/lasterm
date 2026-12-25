@@ -104,10 +104,14 @@ export function overlayText(facts: OverlayFacts, display = english): string {
 	const label =
 		facts.count === null || facts.count === 0
 			? message(display.locale, copy.drop, { target })
-			: message(display.locale, copy.dropItems, {
-					target,
-					items: plural(facts.count, copy.itemOne, copy.itemOther, display),
-				});
+			: message(
+					display.locale,
+					isSingular(display.locale, facts.count) ? copy.dropItemOne : copy.dropItemOther,
+					{
+						target,
+						items: plural(facts.count, copy.itemOne, copy.itemOther, display),
+					},
+				);
 	if (facts.dir === null) return label;
 	const suffix = {
 		terminal: copy.suffixTerminal,
@@ -148,16 +152,14 @@ export function walkSummary(
 	skipped: readonly WalkSkip[],
 	display = english,
 ): string {
-	const counted = (count: number, key: LocalizedMessage) =>
-		message(display.locale, key, { count: formatCount(display.formatLocale, count) });
 	const head =
 		rootNames.length === 1 && rootNames[0] !== undefined
 			? `${rootNames[0].name}${rootNames[0].kind === "directory" ? "/" : ""}`
 			: plural(rootNames.length, copy.itemOne, copy.itemOther, display);
-	const files = `${plural(counts.files, copy.fileOne, copy.fileOther, display)}${counts.hidden > 0 ? ` (${counted(counts.hidden, copy.hidden)})` : ""}`;
+	const files = `${plural(counts.files, copy.fileOne, copy.fileOther, display)}${counts.hidden > 0 ? ` (${plural(counts.hidden, copy.hiddenOne, copy.hiddenOther, display)})` : ""}`;
 	const folders =
 		counts.folders > 0
-			? `, ${plural(counts.folders, copy.folderOne, copy.folderOther, display)}${counts.emptyFolders > 0 ? ` (${counted(counts.emptyFolders, copy.empty)})` : ""}`
+			? `, ${plural(counts.folders, copy.folderOne, copy.folderOther, display)}${counts.emptyFolders > 0 ? ` (${plural(counts.emptyFolders, copy.emptyOne, copy.emptyOther, display)})` : ""}`
 			: "";
 	const links = skipped.filter((skip) => skip.reason === "link").length;
 	const deep = skipped.filter((skip) => skip.reason === "too-deep").length;
@@ -165,7 +167,9 @@ export function walkSummary(
 	const left = [
 		...(links > 0 ? [plural(links, copy.linkSkippedOne, copy.linkSkippedOther, display)] : []),
 		...(deep > 0 ? [plural(deep, copy.depthOne, copy.depthOther, display)] : []),
-		...(unreadable > 0 ? [counted(unreadable, copy.unreadable)] : []),
+		...(unreadable > 0
+			? [plural(unreadable, copy.unreadableOne, copy.unreadableOther, display)]
+			: []),
 	];
 	return message(display.locale, copy.summary, {
 		name: head,

@@ -7,7 +7,7 @@
 			<p class="transfer-conflicts__text">{{ folderConflictText(folder, upload.dir, language) }}</p>
 			<div v-if="mayControl" class="transfer-conflicts__actions">
 				<AppButton kind="quiet" size="small" :aria-expanded="shownFolder === folder.item.itemId" @click="toggleShow(folder.item.itemId)">
-					{{ t(copy.showConflicts, { count: number(folder.waiting.length) }) }}
+					{{ t(one(folder.waiting.length) ? copy.showConflict : copy.showConflicts, { count: number(folder.waiting.length) }) }}
 				</AppButton>
 				<AppButton
 					v-for="action in actionsFor(folder.waiting)"
@@ -16,7 +16,7 @@
 					size="small"
 					@click="answer(applyToAll ? 'upload' : folder.item.itemId, action)"
 				>
-					{{ action === "replace" ? t(copy.replaceThose, { count: number(folder.waiting.length) }) : t(ACTION_LABELS[action]) }}
+					{{ action === "replace" && !applyToAll ? t(one(folder.waiting.length) ? copy.replaceThat : copy.replaceThose, { count: number(folder.waiting.length) }) : t(ACTION_LABELS[action]) }}
 				</AppButton>
 			</div>
 			<ul v-if="shownFolder === folder.item.itemId" class="transfer-conflicts__files">
@@ -106,7 +106,7 @@ import { computed, ref, useId } from "vue";
 import { appMessages } from "../../i18n/app-messages.js";
 import { downloadListMessages } from "../../i18n/download-list-messages.js";
 import { interruptedUploadMessages } from "../../i18n/interrupted-upload-messages.js";
-import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { pasteConfirmMessages } from "../../i18n/terminal-dialog-messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
@@ -146,6 +146,7 @@ const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 const number = (count: number) => formatCount(language.formatLocale, count);
+const one = (count: number) => isSingular(language.locale, count);
 const scopeName = useId();
 const uid = useId();
 const now = new Date();

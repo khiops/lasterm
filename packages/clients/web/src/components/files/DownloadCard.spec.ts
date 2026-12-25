@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useAuthStore } from "../../stores/auth.js";
+import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { type DownloadRequest, useDownloadCardStore } from "../../stores/download-card.js";
 import { useToastStore } from "../../stores/toast.js";
 import { ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
@@ -809,6 +810,21 @@ describe("archive in a browser", () => {
 });
 
 describe("says what will be missing", () => {
+	it.each([
+		["fr", [".env"], "2 fichiers, 1 dossier, 11 o, dont 1 masqué"],
+		["fr", [".env", ".git"], "3 fichiers, 1 dossier, 12 o, dont 2 masqués"],
+		["es", [".env"], "2 archivos, 1 carpeta, 11 B, incluido 1 oculto"],
+		["pt-BR", [".env", ".git"], "3 arquivos, 1 pasta, 12 B, incluindo 2 ocultos"],
+	])("agrees with the hidden names, in %s: %s", async (locale, names, words) => {
+		await useDisplayLanguageStore().choose(locale);
+		trees["/srv/app/www"] = names.map((relPath) => ({ relPath, kind: "file", size: 1 }));
+		await open([folder("www"), file("a.txt")]);
+		const said = [...root.querySelectorAll("p")].map((el) =>
+			el.textContent?.trim().replace(/\s+/g, " "),
+		);
+		expect(said).toContain(words);
+	});
+
 	it("lists links, unreadable entries and the rest, and counts hidden names", async () => {
 		trees["/srv/app/www"] = [
 			{ relPath: ".env", kind: "file", size: 1024 },

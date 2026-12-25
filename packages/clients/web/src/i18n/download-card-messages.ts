@@ -85,7 +85,16 @@ export const downloadCardMessages = {
 	],
 	to: ["To", "Vers", "En", "Nach", "Para", "保存到", "保存先"],
 	change: ["Change…", "Changer…", "Cambiar…", "Ändern…", "Alterar…", "更改…", "変更…"],
-	hidden: [
+	hiddenOne: [
+		"{summary}, including {count} hidden",
+		"{summary}, dont {count} masqué",
+		"{summary}, incluido {count} oculto",
+		"{summary}, davon {count} ausgeblendet",
+		"{summary}, incluindo {count} oculto",
+		"{summary}，其中 {count} 个隐藏",
+		"{summary}（うち非表示 {count} 件）",
+	],
+	hiddenMany: [
 		"{summary}, including {count} hidden",
 		"{summary}, dont {count} masqués",
 		"{summary}, incluidos {count} ocultos",

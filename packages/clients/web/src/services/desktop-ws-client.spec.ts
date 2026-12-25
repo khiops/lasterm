@@ -689,18 +689,40 @@ describe("DesktopWsClient", () => {
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
-	it("leaves the connection asked for alone when the retry it replaced is refused late", async () => {
-		const { client, dials, closed } = await dropped();
-		await vi.advanceTimersByTimeAsync(1000);
-		const asked = client.connect(HUB);
+	it.each(["before", "after"])(
+		"leaves the connection asked for alone when the retry it replaced is refused %s it opens",
+		async (when) => {
+			const { client, dials, closed } = await dropped();
+			await vi.advanceTimersByTimeAsync(1000);
+			const asked = client.connect(HUB);
+			await settle();
+			if (when === "before") {
+				dials[1]?.refuse();
+				await vi.advanceTimersByTimeAsync(60_000);
+			}
+			dials[2]?.answer(43);
+			await asked;
+			dials[1]?.refuse();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(dials).toHaveLength(3);
+			expect(closed).toEqual([]);
+			expect(client.isConnected).toBe(true);
+		},
+	);
+
+	it("reconnects by itself after a transport error, with nothing asked", async () => {
+		vi.useFakeTimers();
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const { client, dials } = heldDials();
+		const first = client.connect(HUB);
 		await settle();
-		dials[2]?.answer(43);
-		await asked;
-		dials[1]?.refuse();
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect(dials).toHaveLength(3);
-		expect(closed).toEqual([]);
-		expect(client.isConnected).toBe(true);
+		dials[0]?.answer(41);
+		await first;
+		ipc.callback?.({ event: "transport_error" });
+		await vi.advanceTimersByTimeAsync(999);
+		expect(dials).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(dials).toHaveLength(2);
 	});
 
 	it("never reconnects once closed before a connection asked for is dialed", async () => {

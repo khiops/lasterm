@@ -104,10 +104,11 @@ export class DesktopWsClient implements IWsClient {
 		try {
 			const { Channel, invoke } = await import("@tauri-apps/api/core");
 			if (previousRelayId !== null) {
-				// Native has the request before the new dial starts. The hub counts one client per connection
-				// and hands the write lock to the first one attached, so a replacement
-				// that authenticates while its predecessor is still up finds the lock
-				// held by itself, one connection ago, and cannot type (#465).
+				// Waited for, not fired off, though its failure stops nothing. The hub
+				// counts one client per connection and hands the write lock to the first
+				// one attached, so a replacement that authenticates while its predecessor
+				// is still up finds the lock held by itself, one connection ago, and
+				// cannot type (#465).
 				await invoke("relay_hub_ws_close", { relayId: previousRelayId }).catch(() => undefined);
 			}
 			if (!predecessorsClosed) {
@@ -339,7 +340,10 @@ export class DesktopWsClient implements IWsClient {
 		if (this.relayId !== null) this._dropRelay();
 	}
 
-	/** Forget the current relay, close it natively, schedule a retry, and say the link is down. */
+	/**
+	 * Forget the current relay, close it natively, and say the link is down. A
+	 * retry is due then, unless reconnecting was given up (`reconnectUrl`).
+	 */
 	private _dropRelay(): void {
 		const activeRelayId = this.relayId;
 		this.relayId = null;
@@ -416,7 +420,7 @@ export class DesktopWsClient implements IWsClient {
 					this._notify(this.reconnectListeners);
 				}
 			} catch {
-				// `_connect` has scheduled the next retry, unless this one was replaced.
+				// `_connect` has decided whether another retry follows.
 			}
 		}, delay);
 	}

@@ -613,6 +613,124 @@ describe("DesktopWsClient", () => {
 		expect(ipc.invoke).toHaveBeenCalledWith("relay_hub_ws_close", { relayId: "42" });
 	});
 
+	/** A client whose dials the test settles, and the number of dials so far. */
+	function heldDials() {
+		const dials: { answer: (relayId: number) => void; refuse: () => void }[] = [];
+		const closed: unknown[] = [];
+		ipc.invoke.mockImplementation(((command: string, args?: { relayId?: unknown }) => {
+			if (command === "relay_hub_ws_close") closed.push(args?.relayId);
+			if (command !== "relay_hub_ws_connect") return Promise.resolve();
+			return new Promise<number>((resolve, reject) => {
+				dials.push({ answer: resolve, refuse: () => reject(new Error("dial refused")) });
+			});
+		}) as typeof ipc.invoke);
+		Object.defineProperty(window, "__TAURI_INTERNALS__", {
+			value: { invoke: ipc.invoke, transformCallback: () => 1 },
+			configurable: true,
+		});
+		const client = createWsClient();
+		stalled.push(client);
+		return { client, dials, closed };
+	}
+	const HUB = "ws://127.0.0.1:4100/ws";
+	const settle = () => vi.advanceTimersByTimeAsync(0);
+
+	/** Connected once, then dropped: the first retry is due in a second. */
+	async function dropped() {
+		vi.useFakeTimers();
+		const held = heldDials();
+		const first = held.client.connect(HUB);
+		await settle();
+		held.dials[0]?.answer(41);
+		await first;
+		ipc.callback?.({ event: "closed" });
+		return held;
+	}
+
+	it("keeps retrying, at the usual delays, after a connection asked for is refused", async () => {
+		const { client, dials } = await dropped();
+		const reconnected = vi.fn();
+		client.onReconnect(reconnected);
+
+		const asked = client.connect(HUB);
+		await settle();
+		const refused = expect(asked).rejects.toThrow("dial refused");
+		dials[1]?.refuse();
+		await refused;
+		expect(vi.getTimerCount()).toBe(1);
+
+		let count = 2;
+		for (const delay of [1000, 2000, 4000, 8000, 15000, 30000, 30000]) {
+			await vi.advanceTimersByTimeAsync(delay - 1);
+			expect(dials).toHaveLength(count);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(dials).toHaveLength(++count);
+			dials[count - 1]?.refuse();
+			await settle();
+			expect(vi.getTimerCount()).toBe(1);
+		}
+		await vi.advanceTimersByTimeAsync(30000);
+		dials[count]?.answer(42);
+		await settle();
+		expect(client.isConnected).toBe(true);
+		expect(reconnected).toHaveBeenCalledTimes(1);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("schedules no retry when the first connection is refused", async () => {
+		vi.useFakeTimers();
+		const { client, dials } = heldDials();
+		const refused = expect(client.connect(HUB)).rejects.toThrow("dial refused");
+		await settle();
+		dials[0]?.refuse();
+		await refused;
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("leaves the connection asked for alone when the retry it replaced is refused late", async () => {
+		const { client, dials, closed } = await dropped();
+		await vi.advanceTimersByTimeAsync(1000);
+		const asked = client.connect(HUB);
+		await settle();
+		dials[2]?.answer(43);
+		await asked;
+		dials[1]?.refuse();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(dials).toHaveLength(3);
+		expect(closed).toEqual([]);
+		expect(client.isConnected).toBe(true);
+	});
+
+	it.each(["before", "after"])(
+		"never reconnects once closed %s a connection asked for is dialed",
+		async (when) => {
+			const { client, dials, closed } = await dropped();
+			const asked = expect(client.connect(HUB)).rejects.toThrow();
+			if (when === "after") await settle();
+			client.close();
+			await settle();
+			// Native may already be dialing: what it opens then is closed at once.
+			dials[1]?.answer(42);
+			await asked;
+			await vi.advanceTimersByTimeAsync(300_000);
+			expect(client.isConnected).toBe(false);
+			expect(closed).toEqual(["42"]);
+			expect(dials).toHaveLength(2);
+			expect(vi.getTimerCount()).toBe(0);
+		},
+	);
+
+	it("never reconnects once closed while a connection asked for is refused", async () => {
+		const { client, dials } = await dropped();
+		const asked = expect(client.connect(HUB)).rejects.toThrow("dial refused");
+		await settle();
+		client.close();
+		dials[1]?.refuse();
+		await asked;
+		await vi.advanceTimersByTimeAsync(300_000);
+		expect(dials).toHaveLength(2);
+	});
+
 	it("does not let a pending reconnect timer replace a newer manual connection", async () => {
 		vi.useFakeTimers();
 		let connects = 0;

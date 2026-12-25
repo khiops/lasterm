@@ -84,7 +84,7 @@ export class DesktopWsClient implements IWsClient {
 	}
 
 	private async _connect(url: string): Promise<{ state: ConnectionState; generation: number }> {
-		const { Channel, invoke } = await import("@tauri-apps/api/core");
+		// All before the first wait: a `close()` during it supersedes this attempt too.
 		this._cancelReconnect();
 		this._invalidatePendingConnections("superseded");
 		const generation = ++this.connectionGeneration;
@@ -99,25 +99,28 @@ export class DesktopWsClient implements IWsClient {
 		this.nextInboundSequence = 1n;
 		if (previousRelayId !== null) {
 			this.pendingSends = this.pendingSends.filter((send) => send.relayId !== previousRelayId);
-			// Waited for, not fired off. The hub counts one client per connection
-			// and hands the write lock to the first one attached, so a replacement
-			// that authenticates while its predecessor is still up finds the lock
-			// held by itself, one connection ago, and cannot type (#465).
-			await invoke("relay_hub_ws_close", { relayId: previousRelayId }).catch(() => undefined);
 		}
-		if (!predecessorsClosed) {
-			// Before the first connect of this document, nothing native holds can
-			// be ours: anything still open belongs to a page that was reloaded.
-			predecessorsClosed = true;
-			await invoke("relay_hub_ws_close_all").catch(() => undefined);
-		}
-		const stream = new Channel<ArrayBuffer | RelayEvent>((frame) => {
-			if (generation !== this.connectionGeneration) return;
-			this.pendingFrame = frame;
-			this._drain();
-		});
 
 		try {
+			const { Channel, invoke } = await import("@tauri-apps/api/core");
+			if (previousRelayId !== null) {
+				// Waited for, not fired off. The hub counts one client per connection
+				// and hands the write lock to the first one attached, so a replacement
+				// that authenticates while its predecessor is still up finds the lock
+				// held by itself, one connection ago, and cannot type (#465).
+				await invoke("relay_hub_ws_close", { relayId: previousRelayId }).catch(() => undefined);
+			}
+			if (!predecessorsClosed) {
+				// Before the first connect of this document, nothing native holds can
+				// be ours: anything still open belongs to a page that was reloaded.
+				predecessorsClosed = true;
+				await invoke("relay_hub_ws_close_all").catch(() => undefined);
+			}
+			const stream = new Channel<ArrayBuffer | RelayEvent>((frame) => {
+				if (generation !== this.connectionGeneration) return;
+				this.pendingFrame = frame;
+				this._drain();
+			});
 			const relayId = String(await invoke<string>("relay_hub_ws_connect", { stream }));
 			if (generation !== this.connectionGeneration) {
 				void invoke("relay_hub_ws_close", { relayId }).catch(() => undefined);
@@ -134,6 +137,12 @@ export class DesktopWsClient implements IWsClient {
 				state: this._isCurrentRelay(relayId, generation) ? "connected" : "closed",
 				generation,
 			};
+		} catch (error) {
+			// Whoever asked for it, a refused connection leaves the next retry due,
+			// since it cancelled the one before. None after a first connection
+			// (`reconnectUrl` is not set yet), nor for an attempt already replaced.
+			if (generation === this.connectionGeneration) this._scheduleReconnect();
+			throw error;
 		} finally {
 			this.pendingConnectionGenerations.delete(generation);
 			this.connectionInvalidations.delete(generation);
@@ -403,7 +412,7 @@ export class DesktopWsClient implements IWsClient {
 					this._notify(this.reconnectListeners);
 				}
 			} catch {
-				this._scheduleReconnect();
+				// `_connect` has scheduled the next retry.
 			}
 		}, delay);
 	}

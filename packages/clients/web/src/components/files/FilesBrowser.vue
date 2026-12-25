@@ -806,9 +806,9 @@ function submitPath(): void {
 	editingPath.value = false;
 	keyboardDue = true;
 	if (path !== "") browseTo(path);
-	// The answer gives it back; with none to wait for, the list shown has it at once.
+	// Another folder's answer gives it back; the list of the path typed has it at once.
 	void nextTick(() => {
-		if (!loading.value) keepKeyboard(true);
+		if (!loading.value || path === listing.value?.path) keepKeyboard(true);
 	});
 }
 

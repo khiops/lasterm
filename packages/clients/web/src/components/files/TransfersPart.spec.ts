@@ -262,7 +262,7 @@ describe("what a retry says and takes (#1447)", () => {
 
 	it.each([
 		["failed", ["failed", "failed"], "Retry all failed (2)", "Retry 2 failed", ["Retry", "Retry"]],
-		["interrupted", ["interrupted"], "Retry 1 failed", "Retry 1 failed", ["Retry"]],
+		["interrupted", ["interrupted"], "Retry all failed (1)", "Retry 1 failed", ["Retry"]],
 		["cancelled", ["cancelled", "cancelled"], null, null, ["Retry", "Retry"]],
 		["cancelled with it", ["cancelled"], null, null, ["Retry"], "cancelled"],
 		[

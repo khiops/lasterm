@@ -23,7 +23,7 @@
 		<p v-if="leftOut !== null" class="transfer-row__note" data-upload-left-out>{{ leftOut }}</p>
 		<div v-if="mayControl && (failedCount > 0 || cancellableCount > 0)" class="transfer-row__actions">
 			<AppButton v-if="failedCount > 0" kind="quiet" size="small" @click="transfers.retry(upload.id, 'upload')">
-				{{ t(isSingular(language.locale, failedCount) ? downloadListMessages.retryOne : copy.retryAll, { count: number(failedCount) }) }}
+				{{ t(copy.retryAll, { count: number(failedCount) }) }}
 			</AppButton>
 			<AppButton
 				v-if="cancellableCount > 0 && !settled"
@@ -40,8 +40,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { downloadListMessages } from "../../i18n/download-list-messages.js";
-import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useTransfersStore } from "../../stores/transfers.js";

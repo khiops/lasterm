@@ -2728,12 +2728,14 @@ describe("an upload into the folder shown (#1481)", () => {
 		expect(listings()).toBe(0);
 	});
 
-	it("follows a folder the upload placed under another name", async () => {
-		useFilesPanelStore().browse(A, "/srv/photos (1)/raw (1)");
+	it.each([
+		["files first", ["photos/raw/a.jpg", "photos/raw/", "photos/"], "raw (1)"],
+		["folders first", ["photos/", "photos/raw/", "photos/raw/a.jpg"], "raw (1)"],
+		["the outer one alone", ["photos/", "photos/raw/", "photos/raw/a.jpg"], "raw"],
+	])("follows a folder the upload placed under another name: %s", async (_, sent, inner) => {
+		useFilesPanelStore().browse(A, `/srv/photos (1)/${inner}`);
 		await shown();
-		// The files before their folders, as the hub takes them too.
-		await drop(["photos/raw/a.jpg", "photos/raw/", "photos/"], { dir: "/srv" });
-		const totals = (states: Record<string, number>) => ({ files: 1, bytes: 10, acked: 0, states });
+		await drop(sent, { dir: "/srv" });
 		const progress = (items: object[], states: Record<string, number>) =>
 			link.hear({
 				type: "TRANSFER_PROGRESS",
@@ -2741,19 +2743,19 @@ describe("an upload into the folder shown (#1481)", () => {
 				channelId: A,
 				items,
 				folders: [],
-				totals: totals(states),
+				totals: { files: 1, bytes: 10, acked: 0, states },
 			} as unknown as ProtocolMessage);
-		progress(
-			[
-				{ itemId: 2, state: "placed", finalName: "photos (1)" },
-				{ itemId: 1, state: "placed", finalName: "raw (1)" },
-			],
-			{ queued: 1 },
-		);
+		const placed = (path: string, finalName?: string) => ({
+			itemId: sent.indexOf(path),
+			state: "placed",
+			...(finalName === undefined ? {} : { finalName }),
+		});
+		const raw = inner === "raw" ? placed("photos/raw/") : placed("photos/raw/", inner);
+		progress([placed("photos/", "photos (1)"), raw], { queued: 1 });
 		await settle();
 		expect(listings()).toBe(0);
 		onHost.set("a.jpg", 1);
-		progress([{ itemId: 0, state: "placed" }], { placed: 1 });
+		progress([placed("photos/raw/a.jpg")], { placed: 1 });
 		await settle();
 		expect(rows()).toContain("a.jpg");
 	});
@@ -2829,6 +2831,7 @@ describe("an upload into the folder shown (#1481)", () => {
 		state("discarded");
 		const totals = { files: 0, bytes: 0, acked: 0, states: {} };
 		const body = { channel_id: A, host_id: "H", dir: "/srv/app", state: "interrupted" };
+		expect(mocks.hubFetch).toHaveBeenCalled();
 		describe(new Response(JSON.stringify({ ...body, totals, items: [] })));
 		await settle();
 		await settle();
@@ -2939,6 +2942,20 @@ describe("an upload into the folder shown (#1481)", () => {
 		expect(root.querySelector('.files-row[tabindex="0"]')).toBe(rowEl("d.txt"));
 		expect(document.activeElement).toBe(field);
 		expect(field.value).toBe("half a na");
+	});
+
+	it("gives the list the keyboard at once when its own path is typed while it is listed again", async () => {
+		await shown();
+		mocks.listHostFiles.mockReturnValueOnce(new Promise(() => undefined));
+		const { say } = await drop(["c.txt"]);
+		await say({ "c.txt": "placed" });
+		root.querySelector(".files-crumbs")?.dispatchEvent(new MouseEvent("dblclick"));
+		await settle();
+		const field = root.querySelector<HTMLInputElement>(".files-path-input");
+		if (field === null) throw new Error("no path field");
+		key(field, "Enter");
+		await settle();
+		expect(document.activeElement).toBe(rowEl("a.txt"));
 	});
 
 	it("puts the keyboard of an empty folder on the first row an upload places", async () => {

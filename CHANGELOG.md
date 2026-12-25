@@ -1,5 +1,71 @@
 # Changelog
 
+## [0.31.0](https://github.com/khiops/lasterm/compare/v0.30.0...v0.31.0) (2026-12-25)
+
+
+### Features
+
+* **desktop:** download folders in the shell, with pause and resume ([#1397](https://github.com/khiops/lasterm/issues/1397)) ([dd90e14](https://github.com/khiops/lasterm/commit/dd90e1418d8b21450978e8453d83af121567abd5)), closes [#840](https://github.com/khiops/lasterm/issues/840)
+* **hub:** give a browser several files and folders of a host as one archive ([#1393](https://github.com/khiops/lasterm/issues/1393)) ([dee833c](https://github.com/khiops/lasterm/commit/dee833cd7b1b0516f816e3f9cbedd7f3c8ffd7f0))
+* **hub:** list a folder's whole tree, and hold its host for a download ([#1377](https://github.com/khiops/lasterm/issues/1377)) ([a9ebedf](https://github.com/khiops/lasterm/commit/a9ebedfae443d051c01ff311c3020b0cf41ef2ac)), closes [#1344](https://github.com/khiops/lasterm/issues/1344) [#840](https://github.com/khiops/lasterm/issues/840)
+* **hub:** start a new installation on neutral themes that follow the system ([#1389](https://github.com/khiops/lasterm/issues/1389)) ([ca0fa45](https://github.com/khiops/lasterm/commit/ca0fa451eaa0b0393b7a775cb2c486f8585fa6cf))
+* **web:** ask before clearing ended terminals and discarding every transfer ([#1480](https://github.com/khiops/lasterm/issues/1480)) ([c10b15e](https://github.com/khiops/lasterm/commit/c10b15ea9cac31844592976578cbd140604186fa)), closes [#1479](https://github.com/khiops/lasterm/issues/1479) [#1394](https://github.com/khiops/lasterm/issues/1394)
+* **web:** download folders from the files panel, with pause and resume ([#1401](https://github.com/khiops/lasterm/issues/1401)) ([3479296](https://github.com/khiops/lasterm/commit/34792960486312acc983a1deccbb4f77d6b3bdf1))
+* **web:** download several files and folders in a browser, as one archive ([#1449](https://github.com/khiops/lasterm/issues/1449)) ([4ef2893](https://github.com/khiops/lasterm/commit/4ef28937e5c4d8f155bf46c25a94cfd0b55b594f))
+* **web:** draw every dialog and notice in the calm look ([#1421](https://github.com/khiops/lasterm/issues/1421)) ([cf5540f](https://github.com/khiops/lasterm/commit/cf5540f18635371fd61b776f086af8b83d34000a))
+* **web:** let Settings open in the centre of the window ([#1391](https://github.com/khiops/lasterm/issues/1391)) ([84312d8](https://github.com/khiops/lasterm/commit/84312d8a2304e903d283da6ee4ce7676a20a92fd)), closes [#1390](https://github.com/khiops/lasterm/issues/1390)
+* **web:** one calm look for the window ([#1403](https://github.com/khiops/lasterm/issues/1403)) ([57b1fed](https://github.com/khiops/lasterm/commit/57b1fed9001f7aed2955f9c003fe6474df195967))
+* **web:** one dialog frame, one menu, calm controls, and a pairing screen that follows the system ([#1408](https://github.com/khiops/lasterm/issues/1408)) ([fcd57bb](https://github.com/khiops/lasterm/commit/fcd57bb8598b30735fd45208378bbb115cd9acf6))
+* **web:** one menu for hosts, tabs, terminals, their groups and profiles ([#1422](https://github.com/khiops/lasterm/issues/1422)) ([c48cbc7](https://github.com/khiops/lasterm/commit/c48cbc7c45bec07006fd357990459015a9885e92))
+* **web:** the cards of the files panel take the calm look ([#1467](https://github.com/khiops/lasterm/issues/1467)) ([09e18ce](https://github.com/khiops/lasterm/commit/09e18ce6b8cae75201197b6e3fd64293544d4d38))
+* **web:** the hosts' forms take the calm look ([#1420](https://github.com/khiops/lasterm/issues/1420)) ([5b869cf](https://github.com/khiops/lasterm/commit/5b869cf6d17f8c7a1d58078b1356177c45e3d735))
+* **web:** the list and header of the files panel take the calm look ([#1454](https://github.com/khiops/lasterm/issues/1454)) ([7bc3807](https://github.com/khiops/lasterm/commit/7bc3807db6a41f39d102ae6db99e4044d7b14e21))
+* **web:** the settings' frame, appearance and plain pages take the calm look ([#1445](https://github.com/khiops/lasterm/issues/1445)) ([3f84caa](https://github.com/khiops/lasterm/commit/3f84caa73c8fcd7ecf708bcc03b5fd7838458342))
+* **web:** the settings' lists and tools take the shared look ([#1425](https://github.com/khiops/lasterm/issues/1425)) ([18c8213](https://github.com/khiops/lasterm/commit/18c8213899dbbc2f681599829f89d7c6b90c305f))
+* **web:** the transfers of the files panel take the calm look ([#1443](https://github.com/khiops/lasterm/issues/1443)) ([be653ee](https://github.com/khiops/lasterm/commit/be653ee9c743774277dcee0e8df6363f1e86ecc1))
+
+
+### Bug Fixes
+
+* **agent:** wait out a failed query on a terminated daemon ([#1437](https://github.com/khiops/lasterm/issues/1437)) ([353b749](https://github.com/khiops/lasterm/commit/353b7490cd61d76aa9be849b02212b4d77f12d7b)), closes [#1256](https://github.com/khiops/lasterm/issues/1256)
+* ask before an edited theme replaces another one ([#1469](https://github.com/khiops/lasterm/issues/1469)) ([2db7b94](https://github.com/khiops/lasterm/commit/2db7b94b2857869b32ad9b6d99b5dd732988ccb0)), closes [#1452](https://github.com/khiops/lasterm/issues/1452)
+* **desktop:** upload a folder of thousands of files ([#1472](https://github.com/khiops/lasterm/issues/1472)) ([f825784](https://github.com/khiops/lasterm/commit/f825784540180aac12570e8f0e528fb7e4b87d89)), closes [#1459](https://github.com/khiops/lasterm/issues/1459)
+* **hub:** bound the size of the messages it reads ([#1444](https://github.com/khiops/lasterm/issues/1444)) ([8f25311](https://github.com/khiops/lasterm/commit/8f253115d5ab649af7f788b941a5f87f8559a6b7))
+* leave a cancelled file cancelled when a window reconnects ([#1501](https://github.com/khiops/lasterm/issues/1501)) ([57b0588](https://github.com/khiops/lasterm/commit/57b05887eb91e7db742356acf4b29037db9a8d18))
+* retrying what failed leaves the cancelled files alone ([#1458](https://github.com/khiops/lasterm/issues/1458)) ([22fb0ac](https://github.com/khiops/lasterm/commit/22fb0acdcd06893573a88cc60675e84d5bbbf480)), closes [#1447](https://github.com/khiops/lasterm/issues/1447)
+* **web,hub:** keep the theme shown when "follow the system" is switched off ([#1395](https://github.com/khiops/lasterm/issues/1395)) ([a47d3d7](https://github.com/khiops/lasterm/commit/a47d3d78306bc15b3f9feeb3c6430c23ed53431e))
+* **web:** a tab's menu acts on its own tab, host and the tabs in view ([#1489](https://github.com/khiops/lasterm/issues/1489)) ([b6f49fb](https://github.com/khiops/lasterm/commit/b6f49fb3b1e4f0d729dbe707cb1aec936a934a4b)), closes [#1429](https://github.com/khiops/lasterm/issues/1429) [#1435](https://github.com/khiops/lasterm/issues/1435) [#1436](https://github.com/khiops/lasterm/issues/1436) [#1440](https://github.com/khiops/lasterm/issues/1440)
+* **web:** act on the terminal of the active pane ([#1381](https://github.com/khiops/lasterm/issues/1381)) ([43581ca](https://github.com/khiops/lasterm/commit/43581ca0ce6c7e2b6dc3b8eb87b034bf5ffe635f))
+* **web:** an upload goes on by itself after a short cut ([#1505](https://github.com/khiops/lasterm/issues/1505)) ([a040a1d](https://github.com/khiops/lasterm/commit/a040a1d7610bab1e9ae0dea22fcb92ded56f1083)), closes [#1462](https://github.com/khiops/lasterm/issues/1462)
+* **web:** ask again for the confirmation when the files to import change ([#1442](https://github.com/khiops/lasterm/issues/1442)) ([fce7aed](https://github.com/khiops/lasterm/commit/fce7aede668c5e2d028a7bda78340742eb52e411))
+* **web:** give About the keyboard, and give it back on closing ([#1428](https://github.com/khiops/lasterm/issues/1428)) ([56ce48e](https://github.com/khiops/lasterm/commit/56ce48e849d9eac8ea79e638dace228b92a68b81)), closes [#1409](https://github.com/khiops/lasterm/issues/1409)
+* **web:** give the keyboard back after a click outside the settings ([#1427](https://github.com/khiops/lasterm/issues/1427)) ([c27687b](https://github.com/khiops/lasterm/commit/c27687b87f0f378ba6b73d39c84b3c362288ea39)), closes [#1405](https://github.com/khiops/lasterm/issues/1405)
+* **web:** give the keyboard one place to go back to ([#1450](https://github.com/khiops/lasterm/issues/1450)) ([9cfc2fe](https://github.com/khiops/lasterm/commit/9cfc2fe32ea86437bc7fa2f87f467bd2dee7f476)), closes [#1398](https://github.com/khiops/lasterm/issues/1398) [#1416](https://github.com/khiops/lasterm/issues/1416) [#1441](https://github.com/khiops/lasterm/issues/1441)
+* **web:** keep one connection to the hub after a drop ([#1490](https://github.com/khiops/lasterm/issues/1490)) ([c982b88](https://github.com/khiops/lasterm/commit/c982b88874106bef0a23c72bcbf44a0c9ec76fd7)), closes [#1466](https://github.com/khiops/lasterm/issues/1466)
+* **web:** keep the desktop reconnecting after a refused Retry ([#1499](https://github.com/khiops/lasterm/issues/1499)) ([2409915](https://github.com/khiops/lasterm/commit/24099153762de824577bf648e55a25abd236a439)), closes [#1492](https://github.com/khiops/lasterm/issues/1492)
+* **web:** keep the Files panel's list, path and words right ([#1485](https://github.com/khiops/lasterm/issues/1485)) ([d3108c4](https://github.com/khiops/lasterm/commit/d3108c497e06a652829f041b8a8a89864646df3d)), closes [#1481](https://github.com/khiops/lasterm/issues/1481) [#1482](https://github.com/khiops/lasterm/issues/1482) [#1483](https://github.com/khiops/lasterm/issues/1483) [#1484](https://github.com/khiops/lasterm/issues/1484) [#1488](https://github.com/khiops/lasterm/issues/1488)
+* **web:** keep the keyboard in the question that deletes a host ([#1473](https://github.com/khiops/lasterm/issues/1473)) ([0e58fb0](https://github.com/khiops/lasterm/commit/0e58fb0d2b9376f4e60b01f929cdc6c3d4d1949d)), closes [#1463](https://github.com/khiops/lasterm/issues/1463)
+* **web:** keep the own theme of the terminal in front ([#1388](https://github.com/khiops/lasterm/issues/1388)) ([6c63f3c](https://github.com/khiops/lasterm/commit/6c63f3ca33a10ecdc312e1b03ba3a825d395275e))
+* **web:** report the reachable files panel width in aria-valuemax ([#1491](https://github.com/khiops/lasterm/issues/1491)) ([d22f7bc](https://github.com/khiops/lasterm/commit/d22f7bcadc051029f0c35b7bc3511f712d0c601d)), closes [#1476](https://github.com/khiops/lasterm/issues/1476)
+* **web:** the questions of Close Others and Close All count tabs ([#1504](https://github.com/khiops/lasterm/issues/1504)) ([bf669fb](https://github.com/khiops/lasterm/commit/bf669fb454bc1ab0f6c9e305d961fe2f448a617a)), closes [#1495](https://github.com/khiops/lasterm/issues/1495)
+
+
+### Refactoring
+
+* **web:** drop the theme variables and dialog styles nothing reads ([#1477](https://github.com/khiops/lasterm/issues/1477)) ([e9e303d](https://github.com/khiops/lasterm/commit/e9e303d253dfa16e5a672a03f2abb170af72ac3a)), closes [#1378](https://github.com/khiops/lasterm/issues/1378)
+
+
+### Tests
+
+* **root:** steady the detailed-log, agent output and files panel tests ([#1465](https://github.com/khiops/lasterm/issues/1465)) ([19c8154](https://github.com/khiops/lasterm/commit/19c8154785e0e538495ba1a3fc1091840453a0be)), closes [#1406](https://github.com/khiops/lasterm/issues/1406) [#1380](https://github.com/khiops/lasterm/issues/1380) [#1446](https://github.com/khiops/lasterm/issues/1446)
+* **root:** steady the SSH read, pairing and recordings tests ([#1453](https://github.com/khiops/lasterm/issues/1453)) ([5d6823d](https://github.com/khiops/lasterm/commit/5d6823d84e34b6e69523faea3f5cc660bff0bd58))
+* **root:** wait for the event in the detailed logging tests ([#1404](https://github.com/khiops/lasterm/issues/1404)) ([3495e02](https://github.com/khiops/lasterm/commit/3495e02d2521ffae74e2b9690367bd5d73bf6336))
+
+
+### Documentation
+
+* take the shipped entries off the roadmap ([#1375](https://github.com/khiops/lasterm/issues/1375)) ([d62e8f6](https://github.com/khiops/lasterm/commit/d62e8f6fe1adeab06c2d79b1f53262ea325f7099))
+
 ## [0.30.0](https://github.com/khiops/lasterm/compare/v0.29.2...v0.30.0) (2026-12-23)
 
 

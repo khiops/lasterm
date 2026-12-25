@@ -396,9 +396,9 @@ describe("the menus of the terminal list", () => {
 		await openMenu(header("General"));
 		await choose("Clean Up Dead Terminals");
 		expect(purgeDead).toHaveBeenCalledExactlyOnceWith(["g1"]);
-		header("General")
-			?.querySelector(".group-header__name")
-			?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+		const name = header("General")?.querySelector(".group-header__name");
+		expect(name?.textContent).toBe("General");
+		name?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
 		await nextTick();
 		expect(root.querySelector(".group-header__input")).toBeNull();
 	});

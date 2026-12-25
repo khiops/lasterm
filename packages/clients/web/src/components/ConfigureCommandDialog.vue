@@ -175,22 +175,29 @@ watch(
 );
 
 async function onApply(): Promise<void> {
-	if (!props.channelId) return;
-	await channelsStore.updateChannelConfig(props.channelId, {
+	const { channelId } = props;
+	const mine = opening;
+	if (!channelId) return;
+	await channelsStore.updateChannelConfig(channelId, {
 		icon: form.value.icon || null,
 		shell: form.value.shell || null,
 		args: form.value.args,
 		cwd: form.value.cwd || null,
 		direct_process: form.value.directProcess,
 	});
+	if (mine !== opening) return;
 	emit("applied");
 	emit("close");
 }
 
 async function onApplyRestart(): Promise<void> {
-	if (!props.channelId) return;
+	// The dialog can be closed, and opened on another terminal, before the hub answers.
+	const { channelId } = props;
+	const mine = opening;
+	const wasRunning = running;
+	if (!channelId) return;
 	restartError.value = null;
-	const configOk = await channelsStore.updateChannelConfig(props.channelId, {
+	const configOk = await channelsStore.updateChannelConfig(channelId, {
 		icon: form.value.icon || null,
 		shell: form.value.shell || null,
 		args: form.value.args,
@@ -198,19 +205,20 @@ async function onApplyRestart(): Promise<void> {
 		direct_process: form.value.directProcess,
 	});
 	if (!configOk) {
-		restartError.value = copy.saveFailed;
+		if (mine === opening) restartError.value = copy.saveFailed;
 		return;
 	}
 	const restartOk = await channelsStore.restartChannel(
-		props.channelId,
-		channelsStore.channelHostMap.get(props.channelId),
-		{ running },
+		channelId,
+		channelsStore.channelHostMap.get(channelId),
+		{ running: wasRunning },
 	);
+	if (mine !== opening) return;
 	if (!restartOk) {
 		// Why, as the store kept it for the pane. None when nothing failed: the
 		// person cancelled the password or passphrase its host asked for, and
 		// the dialog stays as it was (#815).
-		restartError.value = channelsStore.restartFailures.get(props.channelId)?.reason ?? null;
+		restartError.value = channelsStore.restartFailures.get(channelId)?.reason ?? null;
 		return;
 	}
 	emit("applied");

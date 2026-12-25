@@ -3,7 +3,12 @@ import { type Ref, triggerRef } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
 import { useConfigStore } from "../stores/config.js";
 import { paneLeaves } from "../utils/pane-geometry.js";
-import { findChannelByPaneId, type PaneNode, tabIsOnHost } from "./usePaneTree.js";
+import {
+	collectTerminalChannelIds,
+	findChannelByPaneId,
+	type PaneNode,
+	tabIsOnHost,
+} from "./usePaneTree.js";
 
 // ---------------------------------------------------------------------------
 // Tab type
@@ -310,11 +315,16 @@ export function useTabManager(
 		return tabs.value.filter((t) => t.id !== kept.id && (inView === null || inView.has(t.id)));
 	}
 
-	/** The tabs "Close All" closes: those on screen that hold none of the terminals to keep. */
-	function allToClose(keepChannelIds: readonly string[] = []): Tab[] {
+	/** The tabs "Close All" closes: those on screen that hold no terminal to keep. */
+	function allToClose(keeps: (channelId: string) => boolean = () => false): Tab[] {
 		const inView = tabsInView();
-		const kept = new Set(keepChannelIds.map(findTabForChannel));
-		return tabs.value.filter((t) => !kept.has(t.id) && (inView === null || inView.has(t.id)));
+		return tabs.value.filter((t) => (inView === null || inView.has(t.id)) && !holds(t, keeps));
+	}
+
+	/** Whether one of the panes of a tab, the active one or not, shows such a terminal. */
+	function holds(tab: Tab, matches: (channelId: string) => boolean): boolean {
+		const root = layouts.value[tab.id];
+		return root !== null && root !== undefined && collectTerminalChannelIds(root).some(matches);
 	}
 
 	/** Take tabs out with their layouts. The one in front stays there, unless it is one of them. */
@@ -356,16 +366,13 @@ export function useTabManager(
 	}
 
 	/**
-	 * Close every tab on screen. `keepChannelIds` keeps the tabs holding those terminals; tabs on
-	 * other hosts are never on screen, so they stay.
+	 * Close every tab on screen but those holding a terminal that `keeps` names, the first of
+	 * which takes the front if it is free; tabs on other hosts are never on screen, so they stay.
 	 */
-	function closeAll(keepChannelIds: readonly string[] = []): void {
+	function closeAll(keeps: (channelId: string) => boolean = () => false): void {
 		const inView = tabsInView();
-		const closing = allToClose(keepChannelIds);
-		const keptOnScreen = tabs.value.find(
-			(t) => !closing.includes(t) && (inView === null || inView.has(t.id)),
-		);
-		removeTabs(closing, keptOnScreen);
+		const kept = tabs.value.find((t) => (inView === null || inView.has(t.id)) && holds(t, keeps));
+		removeTabs(allToClose(keeps), kept);
 	}
 
 	// ------------------------------------------------------------------

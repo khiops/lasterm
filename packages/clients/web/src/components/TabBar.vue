@@ -173,8 +173,8 @@
 			@close-others="(idx) => emit('close-others', idx)"
 			@close-to-right="(idx) => emit('close-to-right', idx)"
 			@close-all="emit('close-all')"
-			@split-right="(id) => emit('split', id, 'vertical')"
-			@split-down="(id) => emit('split', id, 'horizontal')"
+			@split-right="(id) => emit('split', id, 'vertical', ctxMenu.tabId ?? undefined)"
+			@split-down="(id) => emit('split', id, 'horizontal', ctxMenu.tabId ?? undefined)"
 			@set-welcome="(id) => emit('set-welcome', id)"
 			@configure-command="(id) => emit('configure-command', id)"
 		/>
@@ -261,7 +261,8 @@ const emit = defineEmits<{
 	(e: "close-all"): void;
 	(e: "add-tab"): void;
 	(e: "rename-tab", channelId: string, title: string): void;
-	(e: "split", channelId: string, direction: "horizontal" | "vertical"): void;
+	/** `tabId`: the tab the menu is for, since two can show the same terminal. */
+	(e: "split", channelId: string, direction: "horizontal" | "vertical", tabId?: string): void;
 	(e: "set-welcome", channelId: string): void;
 	(e: "move-to-new-tab", sourceChannelId: string, insertAtIndex: number): void;
 	(e: "reorder-tab", fromIndex: number, toIndex: number): void;
@@ -692,10 +693,8 @@ function onTabContextMenu(tabId: string, event: MouseEvent): void {
 	ctxMenu.visible = true;
 }
 
-function onCtxRename(channelId: string): void {
-	// Find the tab whose active channel matches
-	const tab = props.tabs.find((t) => props.getActiveChannelId(t.id) === channelId);
-	if (tab !== undefined) startRename(tab.id);
+function onCtxRename(): void {
+	if (ctxTab.value !== null) startRename(ctxTab.value.id);
 }
 
 /** Whether the context-menu'd tab has a user-set custom title. */

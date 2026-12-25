@@ -61,6 +61,9 @@ export interface ChannelRow {
 	/** The program it runs, and where. */
 	shell?: string;
 	cwd?: string;
+	args?: string[];
+	icon?: string;
+	direct_process?: boolean;
 }
 
 /** The client id the hub gives the window under test. */
@@ -304,10 +307,10 @@ export class FakeHub {
 		if (parts[1] === "channels" && parts.length === 3 && (method === "GET" || method === "PATCH")) {
 			const row = this.channels.find((c) => c.id === parts[2]);
 			if (row === undefined) return json({ error: { code: "NOT_FOUND", message: "gone" } }, 404);
-			const change = (body ?? {}) as { title?: string | null; shell?: string; cwd?: string };
-			if (change.title !== undefined) {
-				row.renamed = change.title !== null;
-				row.title = change.title ?? row.id;
+			const { title, ...command } = (body ?? {}) as Partial<ChannelRow> & { title?: string | null };
+			if (title !== undefined) {
+				row.renamed = title !== null;
+				row.title = title ?? row.id;
 				this.hear({
 					type: "TITLE_CHANGE",
 					channelId: row.id,
@@ -315,8 +318,7 @@ export class FakeHub {
 					displayTitle: row.title,
 				});
 			}
-			if (change.shell !== undefined) row.shell = change.shell;
-			if (change.cwd !== undefined) row.cwd = change.cwd;
+			Object.assign(row, command);
 			return json(channelListing(row));
 		}
 		if (
@@ -440,6 +442,9 @@ function channelListing(channel: ChannelRow): Record<string, unknown> {
 		...(channel.renamed === true && { title: channel.title }),
 		...(channel.shell !== undefined && { shell: channel.shell }),
 		...(channel.cwd !== undefined && { cwd: channel.cwd }),
+		...(channel.args !== undefined && { args: channel.args }),
+		...(channel.icon !== undefined && { icon: channel.icon }),
+		...(channel.direct_process !== undefined && { direct_process: channel.direct_process }),
 	};
 }
 

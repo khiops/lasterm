@@ -444,7 +444,8 @@ export function usePaneTree(
 	 * The active pane does NOT change on split.
 	 */
 	/**
-	 * Split the pane holding `channelId`, whichever tab it is in, the new half left vacant.
+	 * Split the pane holding `channelId` in the tab `tabId`, the one in front unless named, the
+	 * new half left vacant. Two tabs can show the same terminal, so its id does not name the tab.
 	 *
 	 * Refused at `limit` panes — empty ones count, they take room too — and the
 	 * refusal is returned rather than kept: the caller is the one that can say
@@ -455,9 +456,9 @@ export function usePaneTree(
 		channelId: string,
 		direction: "horizontal" | "vertical",
 		limit: number = MAX_PANE_COUNT,
+		tabId: string | undefined = activeTab.value?.id,
 	): "split" | "at-limit" | "not-found" {
-		const tabId = findTabForChannel(channelId);
-		if (tabId === null) return "not-found";
+		if (tabId === undefined) return "not-found";
 
 		const root = layouts.value[tabId];
 		if (root === null || root === undefined) return "not-found";

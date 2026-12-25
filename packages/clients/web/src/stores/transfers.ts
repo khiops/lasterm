@@ -378,8 +378,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 	 */
 	const lockWaits = new Map<string, { channelId: string; end: (again: boolean | null) => void }>();
 	/**
-	 * The ids this window had on the connections it lost, while it has uploads to join again: the
-	 * hub may still name one as the holder of a write lock.
+	 * The ids this window had on the connections it lost: the hub may still name one as the holder of
+	 * a write lock. Forgotten at the next cut that leaves no upload to join again.
 	 */
 	const formerIds = new Set<string>();
 	/** The handles IndexedDB kept of each interrupted upload of this device, read for its Resume. */
@@ -1121,7 +1121,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 					refused.code === "WRITE_LOCK_DENIED" &&
 					rejoinInFlight.has(transferId)
 				) {
-					// Nobody sends it meanwhile: it can be resumed or discarded by hand.
+					// Nobody sends it meanwhile: offered as any interrupted upload is.
 					record.state = "interrupted";
 					noteInterrupted(record);
 					const again = await lockBack(transferId, target.channelId);

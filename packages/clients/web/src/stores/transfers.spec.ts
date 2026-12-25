@@ -664,7 +664,7 @@ describe("panes closing, and the connection coming back", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		// Asked again: not offered for a resume while the hub answers.
 		expect(hub.starts()).toHaveLength(3);
-		expect(transfers().interrupted).toEqual([]);
+		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: false });
 		await hub.pass();
 		expect(hub.starts()[2]).toEqual({ ...hub.starts()[1], requestId: expect.any(String) });
 		expect(hub.starts()[2]).toMatchObject({ rejoin: T1 });
@@ -694,31 +694,66 @@ describe("panes closing, and the connection coming back", () => {
 	});
 
 	it("does not say that it is interrupted while it goes on by itself (#1462)", async () => {
-		const hub = await hubWithLock();
-		const lists = (transferId: string) =>
+		const { requestId } = await rejoined();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		mocks.hubFetch.mockImplementation(async () => new Response("{}", { status: 404 }));
+		const lists = (...entries: { transferId: string; fromThisDevice: boolean }[]) =>
 			socket.hear({
 				type: "STATE_SYNC",
 				sessions: [],
 				channels: [],
-				transfers: [
-					{
-						transferId,
-						channelId: C1,
-						hostId: HOST,
-						dir: "/home/pi",
-						state: "interrupted",
-						totals: { files: 3, bytes: 30, acked: 0, states: { interrupted: 3 } },
-						updatedAt: "2026-11-05T09:00:00.000Z",
-						fromThisDevice: true,
-					},
-				],
+				transfers: entries.map((entry) => ({
+					...entry,
+					channelId: C1,
+					hostId: HOST,
+					dir: "/home/pi",
+					state: "interrupted",
+					totals: { files: 3, bytes: 30, acked: 0, states: { interrupted: 3 } },
+					updatedAt: "2026-11-05T09:00:00.000Z",
+				})),
 			});
-		await hub.cut();
-		lists(T1);
+		const itself = { transferId: T1, fromThisDevice: true };
+		lists(itself);
 		expect(said()).toEqual([]);
-		mocks.hubFetch.mockResolvedValue(new Response("{}", { status: 404 }));
-		lists("01ARZ3NDEKTSV4RRFFQ69G5FT2");
-		expect(said()).toEqual([expect.stringMatching(/^1 upload .*interrupted/)]);
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId,
+			code: "WRITE_LOCK_DENIED",
+			message: "This window does not hold the write lock for this terminal",
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(transfers().uploads[0]?.state).toBe("interrupted");
+		lists(itself);
+		expect(said()).toEqual([]);
+		lists(
+			itself,
+			{ transferId: "01ARZ3NDEKTSV4RRFFQ69G5FT2", fromThisDevice: true },
+			{ transferId: "01ARZ3NDEKTSV4RRFFQ69G5FT3", fromThisDevice: true },
+			{ transferId: "01ARZ3NDEKTSV4RRFFQ69G5FT4", fromThisDevice: false },
+		);
+		expect(said()).toEqual(["2 uploads were interrupted: resume them in Transfers"]);
+	});
+
+	it("says why the second start was refused, when the upload cannot go on (#1462)", async () => {
+		const hub = await hubWithLock();
+		await hub.cut();
+		socket.hear({ type: "WRITE_LOCK", channelId: C1, holder: null });
+		await vi.advanceTimersByTimeAsync(0);
+		const again = hub.starts()[2];
+		if (again?.type !== "TRANSFER_START") throw new Error("not started again");
+		socket.hear({
+			type: "TRANSFER_ERROR",
+			requestId: again.requestId,
+			code: "TRANSFER_NOT_FOUND",
+			message: "This upload cannot go on from this window",
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(said()).toHaveLength(1);
+		expect(said()[0]).toContain("cannot go on from this window");
+		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 	});
 
 	it("starts it at most twice, then says that it is refused and keeps it for a resume (#1462)", async () => {
@@ -783,6 +818,7 @@ describe("panes closing, and the connection coming back", () => {
 		await hub.pass(1_000);
 		await hub.cut({ offlineFor });
 		expect(hub.starts()).toHaveLength(3);
+		expect(said()).toEqual([]);
 		// The hub still names the first of the two connections it lost.
 		hub.attach();
 		await hub.pass(10_500);
@@ -804,35 +840,40 @@ describe("panes closing, and the connection coming back", () => {
 		const hub = await hubWithLock();
 		await hub.cut();
 		socket.hear({ type: "TRANSFER_STATE", transferId: T1, channelId: C1, hostId: HOST, state });
+		await hub.pass();
+		expect(said()).toEqual([]);
 		await hub.pass(20_000);
 		expect(hub.starts()).toHaveLength(2);
 		expect(transfers().uploads.map((upload) => upload.state)).toEqual(shown);
 		expect(said()).toEqual([]);
 	});
 
-	it("does not wait for the lock of an upload the hub said is running (#1462)", async () => {
-		const { requestId } = await rejoined();
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-		onTestFinished(() => {
-			vi.useRealTimers();
-		});
-		socket.hear({
-			type: "TRANSFER_STATE",
-			transferId: T1,
-			channelId: C1,
-			hostId: HOST,
-			state: "running",
-		});
-		socket.hear({
-			type: "TRANSFER_ERROR",
-			requestId,
-			code: "WRITE_LOCK_DENIED",
-			message: "This window does not hold the write lock for this terminal",
-		});
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(2);
-		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: false });
-	});
+	it.each(["running", "done"])(
+		"does not wait for the lock of an upload the hub said is %s (#1462)",
+		async (state) => {
+			const { requestId } = await rejoined();
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			onTestFinished(() => {
+				vi.useRealTimers();
+			});
+			socket.hear({
+				type: "TRANSFER_STATE",
+				transferId: T1,
+				channelId: C1,
+				hostId: HOST,
+				state,
+			});
+			socket.hear({
+				type: "TRANSFER_ERROR",
+				requestId,
+				code: "WRITE_LOCK_DENIED",
+				message: "This window does not hold the write lock for this terminal",
+			});
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(2);
+			expect(transfers().uploads[0]).toMatchObject({ state, sender: false });
+		},
+	);
 
 	it.each([
 		{ what: "Resume", press: () => transfers().resumeUploads([T1]), phase: "asking" },

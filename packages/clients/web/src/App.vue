@@ -3405,10 +3405,6 @@ body,
 	grid-row: 2;
 	min-width: 0;
 	background: rgba(var(--nt-ground-rgb), var(--nt-sidebar-alpha));
-	/* On the window's ground, with its texts and without a line. */
-	--nt-border: transparent;
-	--nt-text-muted: var(--s-soft);
-	--nt-text-secondary: var(--s-text);
 }
 
 .resize-handle {

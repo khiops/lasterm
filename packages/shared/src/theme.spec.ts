@@ -132,6 +132,26 @@ describe("validateTheme", () => {
 		expect(result.errors).toContainEqual(expect.stringContaining("ui.badge"));
 	});
 
+	// The theme editor does not show these seven: a theme still has to carry them (#1378).
+	it.each([
+		"tabBar",
+		"tabActive",
+		"tabInactive",
+		"tabHover",
+		"sidebarActive",
+		"hostRail",
+		"sidebarText",
+	])("rejects a theme without ui.%s, naming it alone", (field) => {
+		const theme = makeValidTheme();
+		const ui: Record<string, unknown> = { ...(theme.ui as Record<string, string>) };
+		delete ui[field];
+		theme.ui = ui;
+		expect(validateTheme(theme)).toEqual({
+			valid: false,
+			errors: [`ui.${field} is required and must be a string`],
+		});
+	});
+
 	it("rejects invalid hex color in ui with specific error", () => {
 		const theme = makeValidTheme();
 		(theme.ui as Record<string, string>).accent = "rgb(0,0,0)";

@@ -185,10 +185,10 @@ Precondition: 2+ live channels with output, agent running as daemon.
 
 ### 21. Theme editor
 
-- Open theme editor → color pickers for all 22 terminal + 15 UI colors
+- Open theme editor → color pickers for the 22 terminal colors and 12 UI colors
 - Change a terminal color (e.g. red) → terminal updates live
-- Change a UI color (e.g. --nt-bg-primary) → chrome updates live
-- Save → theme file written, appears in picker
+- Change the Accent color → chrome updates live
+- Type a name no theme has, then Save → theme file written, appears in picker
 - Edit a theme of your own, type the name of another one → Save asks before replacing it; the name of a theme that comes with Lasterm is refused
 - Cancel → changes discarded, original theme restored
 

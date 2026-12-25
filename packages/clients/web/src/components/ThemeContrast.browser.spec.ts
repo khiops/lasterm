@@ -560,7 +560,7 @@ describe("filled controls' contrast (#1173)", () => {
 				ChannelSidebar,
 				{
 					style: {
-						background: "rgba(var(--nt-sidebar-rgb), var(--nt-sidebar-alpha))",
+						background: "rgba(var(--nt-ground-rgb), var(--nt-sidebar-alpha))",
 					},
 				},
 				() => {
@@ -1209,6 +1209,29 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 		answer(json({ token: "b".repeat(64) }));
 		await vi.waitFor(() => one('[role="status"]'));
 		expectReadable(one('[role="status"]'), "the accepted code");
+	});
+
+	it("shows the dot of an offline host, on the rail and on a card", async () => {
+		const host = { id: "pi", type: "ssh", label: "Pi", iconType: "auto", sortOrder: 0 } as Host;
+		mount(
+			() =>
+				h("div", [
+					h("div", { class: "surface-ground" }, h(HostRail, { recordingCount: 0 })),
+					h("div", { class: "surface-card" }, h(HostBadge, { host, status: "offline" })),
+				]),
+			{},
+			() => {
+				const hostsStore = useHostsStore();
+				hostsStore.hosts = [host];
+				vi.spyOn(hostsStore, "fetchHosts").mockResolvedValue();
+			},
+		);
+		await showTheme();
+		for (const name of [".status-dot--offline", ".host-badge__dot--offline"]) {
+			const { backgroundColor, borderTopColor, opacity } = getComputedStyle(one(name));
+			expect([one(name).checkVisibility(), opacity], name).toEqual([true, "1"]);
+			expectMark(backgroundColor, solid(borderTopColor, name), name);
+		}
 	});
 
 	it("reads the code made to pair a device", async () => {

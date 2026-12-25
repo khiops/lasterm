@@ -1830,18 +1830,11 @@
 		"themeUiColorMessages.badgeSuccess": "",
 		"themeUiColorMessages.badgeWarning": "",
 		"themeUiColorMessages.border": "",
-		"themeUiColorMessages.hostRail": "",
 		"themeUiColorMessages.scrollbarThumb": "",
 		"themeUiColorMessages.scrollbarTrack": "",
 		"themeUiColorMessages.searchHighlight": "",
 		"themeUiColorMessages.searchHighlightActive": "",
-		"themeUiColorMessages.sidebar": "",
-		"themeUiColorMessages.sidebarActive": "",
-		"themeUiColorMessages.sidebarText": "",
-		"themeUiColorMessages.tabActive": "",
-		"themeUiColorMessages.tabBar": "",
-		"themeUiColorMessages.tabHover": "",
-		"themeUiColorMessages.tabInactive": ""
+		"themeUiColorMessages.sidebar": ""
 	},
 	"transfer-error-messages.ts": {
 		"remoteErrors.ALREADY_EXISTS": "",

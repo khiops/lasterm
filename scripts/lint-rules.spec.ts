@@ -92,9 +92,9 @@ const COLOURS = [
 	".oklch { color: oklch(0.6 0.1 50); }",
 	".color { color: color(srgb 1 0 0); }",
 	// The theme's colours, which it may name in any of these forms.
-	".theme { color: var(--nt-text); }",
+	".theme { color: var(--nt-fg); }",
 	".theme-rgb { background: rgb(var(--nt-bg-rgb)); }",
-	".theme-mix { background: color-mix(in srgb, var(--nt-text) 50%, transparent); }",
+	".theme-mix { background: color-mix(in srgb, var(--nt-fg) 50%, transparent); }",
 ];
 /** The lines of COLOURS a colour of its own is on: all but the theme's three. */
 const OWN_COLOUR_LINES = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
@@ -125,7 +125,7 @@ const PLANTED: Record<string, string> = {
 	),
 	// A variable nothing declares, in a stylesheet and in a component; one base.css declares.
 	"packages/clients/web/src/styles/probe.css":
-		".a { color: var(--nt-nope); }\n.b { color: var(--nt-text); }\n",
+		".a { color: var(--nt-nope); }\n.b { color: var(--nt-fg); }\n",
 	"packages/clients/web/src/components/Probe.vue":
 		'<template><div class="a">x</div></template>\n<style scoped>\n.a { color: var(--nt-nope); }\n</style>\n',
 	// A click on what the keyboard cannot reach, in Settings; on a button, which it can.

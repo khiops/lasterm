@@ -365,6 +365,110 @@ describe("useSessionStore — connect() with the transport already back", () => 
 	});
 });
 
+// A terminal opened, or Retry pressed, between a drop and the client's own retry (#1466).
+describe("useSessionStore — connect() after a drop, before the retry", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		localStorageMap.clear();
+		localStorageMap.set("lasterm_token", "test-token");
+		wsHarness.instances.length = 0;
+		wsHarness.deferAuth = false;
+		setActivePinia(createPinia());
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	function connectedStore() {
+		const fetchHosts = vi.spyOn(useHostsStore(), "fetchHosts").mockResolvedValue();
+		vi.spyOn(useConfigStore(), "loadProfile").mockResolvedValue();
+		vi.spyOn(useConfigStore(), "loadUiConfig").mockResolvedValue();
+		return { sessionStore: useSessionStore(), fetchHosts };
+	}
+
+	const agentSynced = {
+		type: "AGENT_SYNCED",
+		hostId: "host-1",
+		hostname: "prod-box",
+		message: "updated",
+	} as const;
+
+	it("does the work of a reconnection once, and handles each message once", async () => {
+		const { sessionStore, fetchHosts } = connectedStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+
+		ws?.emitDisconnect();
+		await sessionStore.connect();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(ws?.sent.map((m) => m.type)).toEqual(["AUTH", "AUTH"]);
+		// Every pane attaches again on this count, not only the one that asked.
+		expect(sessionStore.reconnectCount).toBe(1);
+		expect(fetchHosts).toHaveBeenCalledTimes(1);
+		ws?.emit(agentSynced);
+		expect(useToastStore().messages).toHaveLength(1);
+
+		// And the client's own reconnection, later.
+		ws?.emitDisconnect();
+		ws?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(ws?.sent.map((m) => m.type)).toEqual(["AUTH", "AUTH", "AUTH"]);
+		expect(sessionStore.reconnectCount).toBe(2);
+		expect(fetchHosts).toHaveBeenCalledTimes(2);
+	});
+
+	it("counts one reconnection when the connection drops again during its handshake", async () => {
+		const { sessionStore, fetchHosts } = connectedStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+		ws?.emitDisconnect();
+		wsHarness.deferAuth = true;
+		const asked = sessionStore.connect();
+		await vi.advanceTimersByTimeAsync(0);
+		ws?.emitDisconnect();
+		ws?.emitReconnect();
+		ws?.emit({ type: "AUTH_OK", clientId: "client-3" });
+		await asked;
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.reconnectCount).toBe(1);
+		expect(fetchHosts).toHaveBeenCalledTimes(1);
+	});
+
+	it("tells its caller when the hub refuses it", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const { sessionStore } = connectedStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+		ws?.emitDisconnect();
+		wsHarness.deferAuth = true;
+		const refused = expect(sessionStore.connect()).rejects.toThrow("AUTH_FAIL: no");
+		await vi.advanceTimersByTimeAsync(0);
+		ws?.emit({ type: "AUTH_FAIL", message: "no" } as never);
+		await refused;
+		expect(sessionStore.authFailed).toBe(true);
+		expect(sessionStore.reconnectCount).toBe(0);
+	});
+
+	it("handles each message once after pairing again, which disconnects first", async () => {
+		const { sessionStore } = connectedStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+		sessionStore.disconnect();
+		await sessionStore.connect();
+		ws?.emit(agentSynced);
+		expect(useToastStore().messages).toHaveLength(1);
+		// Still told of a drop, and of the reconnection after it.
+		ws?.emitDisconnect();
+		expect(sessionStore.connected).toBe(false);
+		ws?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.reconnectCount).toBe(1);
+	});
+});
+
 // ─── Configuration written elsewhere (#479) ─────────────────────────────────
 
 describe("useSessionStore — CONFIG_CHANGED", () => {

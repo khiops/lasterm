@@ -16,6 +16,7 @@ export interface IWsClient {
 	connect(url: string): Promise<void>;
 	send(msg: ProtocolMessage): void;
 	on(type: string, callback: MessageListener): () => void;
+	/** Told of a connection the client's own retry made, not of one `connect()` made. */
 	onReconnect(callback: LifecycleListener): () => void;
 	onDisconnect(callback: LifecycleListener): () => void;
 	close(): void;
@@ -31,9 +32,17 @@ export function createWsClient(): IWsClient {
  * WebSocket client for hub communication.
  * Messages are raw MessagePack (no length-prefix framing — that is TCP-only).
  * Encoding/decoding delegates to @lasterm/shared codec (browser-safe: no Buffer).
+ *
+ * It holds one socket and one pending retry at most, whoever asks: the hub takes
+ * two sockets for two clients, and a terminal on both prints twice (#1466).
  */
 export class WsClient implements IWsClient {
+	/** The one socket, dialing or open. An event of any other changes nothing. */
 	private ws: WebSocket | null = null;
+	/** The dial in flight, which every request made meanwhile shares. */
+	private dial: { promise: Promise<void>; reject: (reason: Error) => void } | null = null;
+	/** The dial in flight is the retry's alone: nobody called `connect()` for it. */
+	private retrying = false;
 	private listeners = new Map<string, Set<MessageListener>>();
 	private reconnectListeners = new Set<LifecycleListener>();
 	private disconnectListeners = new Set<LifecycleListener>();
@@ -41,40 +50,65 @@ export class WsClient implements IWsClient {
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	private reconnectAttempt = 0;
 
-	connect(url: string): Promise<void> {
-		return new Promise((resolve, reject) => {
-			const ws = new WebSocket(url);
-			ws.binaryType = "arraybuffer";
+	async connect(url: string): Promise<void> {
+		if (this.isConnected) return;
+		this._cancelReconnect();
+		this.retrying = false;
+		await this._dial(url);
+	}
 
-			ws.onopen = () => {
-				this.ws = ws;
-				this.reconnectUrl = url;
-				this.reconnectAttempt = 0;
-				resolve();
-			};
+	private _dial(url: string): Promise<void> {
+		if (this.dial !== null) return this.dial.promise;
+		// The previous socket is closing and has not said so yet.
+		if (this.ws !== null) this._dropped();
+		const ws = new WebSocket(url);
+		ws.binaryType = "arraybuffer";
+		this.ws = ws;
 
-			ws.onerror = () => {
-				reject(new Error(`WebSocket connection failed: ${url}`));
-			};
+		ws.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+			if (this.ws !== ws) return;
+			try {
+				const data = new Uint8Array(event.data);
+				const msg = decodeMessage(data);
+				this._dispatch(msg);
+			} catch (err) {
+				console.error("[WsClient] Failed to decode message:", err);
+			}
+		};
 
-			ws.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-				try {
-					const data = new Uint8Array(event.data);
-					const msg = decodeMessage(data);
-					this._dispatch(msg);
-				} catch (err) {
-					console.error("[WsClient] Failed to decode message:", err);
-				}
-			};
-
-			ws.onclose = () => {
-				this.ws = null;
-				for (const listener of this.disconnectListeners) {
-					listener();
-				}
-				this._scheduleReconnect();
-			};
+		let opened: () => void = () => undefined;
+		let refused: (reason: Error) => void = () => undefined;
+		const promise = new Promise<void>((resolve, reject) => {
+			opened = resolve;
+			refused = reject;
 		});
+		this.dial = { promise, reject: refused };
+		ws.onopen = () => {
+			if (this.ws !== ws) return;
+			this.dial = null;
+			this.reconnectUrl = url;
+			this.reconnectAttempt = 0;
+			opened();
+		};
+		// A refused dial ends here too, after its error event.
+		ws.onclose = () => {
+			if (this.ws !== ws) return;
+			if (this.dial === null) {
+				this._dropped();
+			} else {
+				this.ws = null;
+				this.dial = null;
+				refused(new Error(`WebSocket connection failed: ${url}`));
+			}
+			this._scheduleReconnect();
+		};
+		return promise;
+	}
+
+	/** Forget an open connection that ended, and say so. */
+	private _dropped(): void {
+		this.ws = null;
+		this._notify(this.disconnectListeners);
 	}
 
 	send(msg: ProtocolMessage): void {
@@ -127,12 +161,16 @@ export class WsClient implements IWsClient {
 
 	close(): void {
 		this.reconnectUrl = null;
-		if (this.reconnectTimer !== null) {
-			clearTimeout(this.reconnectTimer);
-			this.reconnectTimer = null;
-		}
-		this.ws?.close();
+		this._cancelReconnect();
+		const { ws, dial } = this;
 		this.ws = null;
+		this.dial = null;
+		ws?.close();
+		if (dial !== null) {
+			dial.reject(new Error("WebSocket connection closed before it was established"));
+		} else if (ws !== null) {
+			this._notify(this.disconnectListeners);
+		}
 	}
 
 	get isConnected(): boolean {
@@ -142,21 +180,38 @@ export class WsClient implements IWsClient {
 	private _scheduleReconnect(): void {
 		const url = this.reconnectUrl;
 		if (!url) return;
+		this._cancelReconnect();
 		const delays = [1000, 2000, 4000, 8000, 15000, 30000];
 		const delay = delays[Math.min(this.reconnectAttempt, delays.length - 1)];
 		this.reconnectTimer = setTimeout(async () => {
 			this.reconnectTimer = null;
 			this.reconnectAttempt++;
+			this.retrying = true;
 			try {
-				await this.connect(url);
-				// Notify reconnect listeners (client-side event, not a protocol message)
-				for (const listener of this.reconnectListeners) {
-					listener();
-				}
+				await this._dial(url);
 			} catch {
-				this._scheduleReconnect();
+				// The socket's close has scheduled the next retry.
+				return;
 			}
+			if (this.retrying) this._notify(this.reconnectListeners);
 		}, delay);
+	}
+
+	private _cancelReconnect(): void {
+		if (this.reconnectTimer === null) return;
+		clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = null;
+	}
+
+	/** A listener that fails must not stop the others, nor the reconnection. */
+	private _notify(listeners: Set<LifecycleListener>): void {
+		for (const listener of listeners) {
+			try {
+				listener();
+			} catch (error) {
+				console.error("[WsClient] Lifecycle listener failed:", error);
+			}
+		}
 	}
 
 	private _dispatch(msg: ProtocolMessage): void {

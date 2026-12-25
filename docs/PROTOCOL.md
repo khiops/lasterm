@@ -2165,11 +2165,19 @@ alone, whoever cancelled them; a cancelled folder is made again only for an item
 again. When that upload can no longer be joined (discarded, every file placed or skipped, its files
 changed, or another window sends it), the hub starts nothing and answers `TRANSFER_NOT_FOUND`; the
 window says so and shows the upload as interrupted, unless the hub has said since the start that it
-is running or done. An absent or null `rejoin` is a start without it; any other value that names no
-such upload is refused the same way. A hub that does not know the field joins as for a drop. After
-the TRANSFER_ACCEPTED of any start that joins, the hub sends that window the upload's
-TRANSFER_STATE, which it may have missed; a change of state is still said to every window, that one
-included.
+is running or done. While the hub keeps the terminal's lock for the window that left (§ 4.5), it
+refuses that start with `WRITE_LOCK_DENIED`. The window then shows the upload as interrupted and
+waits, unless the hub has said since the start that it is running or done. It sends the start once
+more when a WRITE_LOCK of that terminal names this connection as the holder, or nobody without
+`reserved`; it goes on waiting when one says `reserved`, or names a connection this window lost. It
+also sends it after 11 s, since a window that does not show the terminal hears no WRITE_LOCK. The
+wait ends without another start when another window is named as the holder, which the window says as
+a refusal, when the hub says that the upload is running, done or discarded, or when a person resumes
+or discards it; a new cut moves it to the next connection. A second refusal is final, and treated as
+the others. An absent or null `rejoin` is a start without it; any other value that names no such
+upload is refused the same way. A hub that does not know the field joins as for a drop. After the
+TRANSFER_ACCEPTED of any start that joins, the hub sends that window the upload's TRANSFER_STATE,
+which it may have missed; a change of state is still said to every window, that one included.
 A file sent again as it changed is compared as it is now. A window that no longer holds the files
 asks which upload a drop would join, before it starts it (`POST /api/transfers/would-join`, § 6).
 

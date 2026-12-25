@@ -266,6 +266,15 @@ const remoteErrors = {
 		"传输失败",
 		"転送に失敗しました",
 	],
+	TRANSFER_NOT_FOUND: [
+		"The upload cannot go on from this window",
+		"L’envoi ne peut pas continuer depuis cette fenêtre",
+		"La carga no puede continuar desde esta ventana",
+		"Der Upload kann von diesem Fenster aus nicht fortgesetzt werden",
+		"O envio não pode continuar a partir desta janela",
+		"无法从此窗口继续上传",
+		"このウィンドウからはアップロードを続行できません",
+	],
 	UNSUPPORTED_PATH: [
 		"Unsupported path",
 		"Chemin non pris en charge",

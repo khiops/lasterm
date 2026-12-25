@@ -1964,7 +1964,8 @@ from: the terminal ending, or being killed, stops nothing.
   channel_id: string,
   dir: string,                 // absolute, as the files routes take it (§ 6, Host Files)
   items: [{ rel_path: string, kind: "file" | "dir", size?: number, mtime?: number }],
-  on_conflict: "ask" | "replace" | "keep_both" | "skip"
+  on_conflict: "ask" | "replace" | "keep_both" | "skip",
+  rejoin?: string              // an upload's id: only on a start the window sends by itself (below)
 }
 ```
 
@@ -1987,8 +1988,9 @@ resolved from `transfer_on_conflict` (CONFIG_REFERENCE.md). The hub, in order:
    cancels: nothing is half sent for a name found later. At most 100,000 files, and 200,000 items
    (`TOO_MANY_FILES`, whose message suggests an archive);
 4. joins an upload of the same tree to the same folder that a window left (same relative paths,
-   kinds, sizes and times; below), or else checks the free space, when the host says it
-   (`INSUFFICIENT_SPACE`), and lists each folder of the destination the upload goes into once, to
+   kinds, sizes and times; below). With `rejoin`, it joins the upload of that id or none:
+   `TRANSFER_NOT_FOUND`. Without it, when there is none to join, it checks the free space,
+   when the host says it (`INSUFFICIENT_SPACE`), and lists each folder of the destination the upload goes into once, to
    find what already has each item's name.
 
 It answers the window that asked:
@@ -2060,7 +2062,8 @@ a file where a folder was to be created. DONE says nothing is left to send, answ
 failed and cancelled files may still be retried. STATE says the upload's own state when it changes,
 and, after a resume that could not reach the host, why (below); it goes to the window that asked
 too. A client attached later reads an upload with `GET /api/transfers?channel_id=` and
-`GET /api/transfers/:id` (§ 6).
+`GET /api/transfers/:id` (§ 6). A window whose start joined an upload is told its state right after
+ACCEPTED, even one said before: it may have been away when it was.
 
 **Answering (UI → Hub).** Each names a `scope`: an item's id (a folder's: everything under it),
 or `"upload"`, the whole upload.
@@ -2146,13 +2149,27 @@ if the lock moves meanwhile, the files it is sending finish, and its queued file
 conflicts wait; the new writer hears of them and may answer, retry or cancel them. They go on when
 the lock comes back.
 
-**Windows that leave.** A window that disconnects or reloads loses the files it was dropping: what
-it was sending becomes `interrupted`, its temporaries kept. The same drop again, from any window
-of the same token (TRANSFER_START with the same destination and the same tree: relative paths,
-kinds, sizes and times), joins that upload: `joined: true`, the item ids those of the upload,
-placed files skipped, interrupted ones resumed, the rest sent. The web client does it by itself for
-a socket that comes back while the page still holds the files (#837): it sends each such upload's
-TRANSFER_START again once AUTH_OK is in, with the destination ACCEPTED gave.
+**Windows that leave.** What a window was sending becomes `interrupted` when it disconnects or
+reloads, its temporaries kept; a reload also loses the files it was dropping. The same drop again,
+from any window of the same token (TRANSFER_START with the same destination and the same tree:
+relative paths, kinds, sizes and times), joins that upload if no window sends it and a file is
+neither placed nor skipped: `joined: true`, the item ids those of the upload, placed files skipped,
+interrupted ones resumed, the rest sent, cancelled files included. The web client does it by itself
+for a socket that comes back while the page still holds the files (#837), for each upload the page
+started from a drop and that had a file queued, sending or verifying when the socket went: it sends
+that upload's TRANSFER_START again once AUTH_OK is in, with the destination ACCEPTED gave, and the
+upload's id in `rejoin`. One with no such file, but with a conflict that waits for an answer, is
+listed with the interrupted uploads, for a resume. That id tells the hub that nobody asked (#1462):
+it joins that upload, queues again what failed or was interrupted, and leaves the cancelled files
+alone, whoever cancelled them; a cancelled folder is made again only for an item in it that goes
+again. When that upload can no longer be joined (discarded, every file placed or skipped, its files
+changed, or another window sends it), the hub starts nothing and answers `TRANSFER_NOT_FOUND`; the
+window says so and shows the upload as interrupted, unless the hub has said since the start that it
+is running or done. An absent or null `rejoin` is a start without it; any other value that names no
+such upload is refused the same way. A hub that does not know the field joins as for a drop. After
+the TRANSFER_ACCEPTED of any start that joins, the hub sends that window the upload's
+TRANSFER_STATE, which it may have missed; a change of state is still said to every window, that one
+included.
 A file sent again as it changed is compared as it is now. A window that no longer holds the files
 asks which upload a drop would join, before it starts it (`POST /api/transfers/would-join`, § 6).
 
@@ -2241,12 +2258,14 @@ are there or within 2 s, and all of it when the hub quits, before its agents sto
 SFTP writes in flight a later one can land first, so a temporary's size proves nothing, and after a
 crash the host may hold more than the record says: a resume cuts it back. After a restart (a crash,
 an update, a quit) every upload that was moving is `interrupted`, each file that was being sent or
-placed too, and STATE_SYNC lists them to every window. Nothing resumes by itself after a restart:
-background reconnects use only a cached passphrase, and that cache is empty after one; only a
-window's RESUME takes an upload up again. An upload whose window is still open and whose link
-merely dropped resumes by itself when the hub reconnects its host, but for its cancelled files,
-which stay so (#1447). A same drop again
-(TRANSFER_START with the same tree) joins an interrupted upload after a restart as before one.
+placed too, and STATE_SYNC lists them to every window. The hub resumes nothing by itself after a
+restart: background reconnects use only a cached passphrase, and that cache is empty after one;
+only a window takes an upload up again, with a RESUME or a start that joins it. An
+upload whose window is still open and whose link merely dropped resumes by itself when the hub
+reconnects its host, but for its cancelled files, which stay so (#1447). A same drop again
+(TRANSFER_START with the same tree) joins an interrupted upload after a restart as before one, and
+so does by itself a window that was open all along, for what it was sending from a drop (`rejoin`,
+above).
 
 Over SSH commands a file resumed after a restart is checked by size and reported `size_resumed`.
 Over SSH commands a chunk is answered once the connection took it, so after a crash the host may

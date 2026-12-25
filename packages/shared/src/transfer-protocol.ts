@@ -168,6 +168,11 @@ export interface TransferStartMessage {
 	/** Every folder an item is in is an item too; folders and files in any order. */
 	items: TransferStartItem[];
 	onConflict: TransferOnConflict;
+	/**
+	 * The upload to join, for the start a window sends by itself once its connection is back: that
+	 * one or none, its cancelled files left alone. Never on a start a person asked for (#1462).
+	 */
+	rejoin?: string;
 }
 
 /** Answer the conflicts under `scope`. */

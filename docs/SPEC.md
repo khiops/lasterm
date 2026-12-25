@@ -300,9 +300,10 @@ Local daemon, single process, binds to 127.0.0.1.
   (`TRANSFERS_WOULD_STOP`)
 - Kept in `meta.db` (`transfers`, `transfer_items`, STORAGE.md § 3.9, #860): state changes at once,
   each file's acknowledged prefix every 8 MiB or 2 s and when the hub quits. After a restart every
-  upload that was moving is interrupted and listed in STATE_SYNC; only a window's
-  `TRANSFER_RESUME` takes it up, its hosts reached one at a time through the interactive Connect,
-  each temporary cut to what its host acknowledged, a missing or short one started again, a placed
+  upload that was moving is interrupted and listed in STATE_SYNC; only a window takes it up: the one
+  that was sending it from a drop, still open, joins it by itself, its cancelled files left alone
+  (#1462), a same drop joins it, or a `TRANSFER_RESUME` does, its hosts reached one at a time through
+  the interactive Connect, each temporary cut to what its host acknowledged, a missing or short one started again, a placed
   file never sent again. A cancelled question leaves it resumable, saying why. One whose window is
   still open and whose link merely dropped resumes when the hub reconnects the host
 - A hub that stops (quit, stop, a signal) gives what it serves a second to finish, then ends it: a
@@ -634,9 +635,11 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   did not get through, or `ITEM_BUSY`, is sent again from the same offset up to five times (0.5 s to
   8 s apart), then the file is cancelled at the hub, so that it holds no place, and a Retry sends it
   again. The loop waits on the hub's answers, not on timers, so a hidden window keeps uploading. A
-  window whose connection came back starts the same tree again, which joins what it was sending; a
-  re-drop after a reload joins the same way (PROTOCOL.md § 4.19): the window asks the hub which upload
-  the drop goes on with (`POST /api/transfers/would-join`), takes its folder, and says so in the card
+  window whose connection came back starts again the tree of each upload from a drop that had a file
+  queued, sending or verifying, naming the upload (`rejoin`), which joins it and leaves its cancelled
+  files alone (#1462); a re-drop after a reload
+  joins too, and sends them (PROTOCOL.md § 4.19): the window asks the hub which upload the drop
+  goes on with (`POST /api/transfers/would-join`), takes its folder, and says so in the card
   as long as the drop goes there. A window learns of an upload it does
   not send from its messages and from `GET /api/transfers?channel_id=` for each terminal it comes to
   show, and reads it whole (`GET /api/transfers/:id`).
@@ -650,7 +653,9 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   interrupted uploads STATE_SYNC lists are offered above the groups, under "Interrupted uploads",
   with **Resume all**, **Not now** (the block folded into "4 interrupted uploads · kept until 12 Nov
   · Resume" until the next start) and **Discard all**, which asks first, and per upload its host,
-  destination, what was placed, Resume and Discard. Nothing resumes by itself. Resume is the click: it calls
+  destination, what was placed, Resume and Discard. None of these resumes by itself; an upload this
+  window joins again after a reconnection (Sending) is not among them, unless the hub refuses.
+  Resume is the click: it calls
   `requestPermission({ mode: "read" })` on every kept root before anything is awaited, never deciding
   from `queryPermission`, and waits for the answer at most 15 s; refused or unanswered, the row says
   "Drop the files again to finish" (a re-drop joins the upload). Granted, every file not placed is

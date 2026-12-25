@@ -543,11 +543,19 @@ export class TransferService {
 				return refuse(tree.code, tree.message, tree.names ? { names: tree.names } : {});
 			}
 
-			const kept = this.joinable(hostId, dir, tree.signature, requester.tokenId);
+			// Any value but none names an upload: that one is joined, or nothing is.
+			const rejoin: unknown = msg.rejoin ?? null;
+			const kept = this.joinable(hostId, dir, tree.signature, requester.tokenId, rejoin);
+			if (kept === null && rejoin !== null) {
+				return refuse(
+					"TRANSFER_NOT_FOUND",
+					"This upload cannot go on from this window: it ended, its files changed, or another window sends it",
+				);
+			}
 			if (kept !== null) {
 				backend.release();
 				backend = null;
-				this.join(kept, requester, msg, requestId);
+				this.join(kept, requester, msg, requestId, rejoin === null);
 				return;
 			}
 
@@ -1339,30 +1347,48 @@ export class TransferService {
 		};
 	}
 
-	/** An upload of the same tree to the same folder that no window sends any more. */
+	/**
+	 * An upload of the same tree to the same folder that no window sends any more: the one `rejoin`
+	 * names, or, when it is null, the first.
+	 */
 	private joinable(
 		hostId: string,
 		dir: string,
 		signature: string,
 		tokenId: string | null,
+		rejoin: unknown,
 	): Upload | null {
-		return (
-			this.leftUploads(hostId, signature, tokenId).find((upload) => upload.dir === dir) ?? null
-		);
+		if (rejoin === null) {
+			const left = this.leftUploads(hostId, signature, tokenId);
+			return left.find((upload) => upload.dir === dir) ?? null;
+		}
+		const named = typeof rejoin === "string" ? this.uploads.get(rejoin) : undefined;
+		if (named === undefined || named.dir !== dir) return null;
+		return this.isLeft(named, hostId, signature, tokenId) ? named : null;
 	}
 
 	/** The uploads of a tree to a host that this device's windows left with files still to send. */
 	private leftUploads(hostId: string, signature: string, tokenId: string | null): Upload[] {
-		return [...this.uploads.values()].filter(
-			(upload) =>
-				upload.source === null &&
-				upload.hostId === hostId &&
-				// Its bytes are taken from its own device alone (`receive`).
-				upload.tokenId === tokenId &&
-				upload.signature === signature &&
-				upload.items.some(
-					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
-				),
+		return [...this.uploads.values()].filter((upload) =>
+			this.isLeft(upload, hostId, signature, tokenId),
+		);
+	}
+
+	private isLeft(
+		upload: Upload,
+		hostId: string,
+		signature: string,
+		tokenId: string | null,
+	): boolean {
+		return (
+			upload.source === null &&
+			upload.hostId === hostId &&
+			// Its bytes are taken from its own device alone (`receive`).
+			upload.tokenId === tokenId &&
+			upload.signature === signature &&
+			upload.items.some(
+				(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
+			)
 		);
 	}
 
@@ -1400,29 +1426,39 @@ export class TransferService {
 	/**
 	 * A window dropped again the tree of an upload it left (a reload loses a
 	 * window's files): it sends that upload's bytes now. Placed files are not
-	 * sent again; interrupted ones resume; the rest is sent.
+	 * sent again; interrupted ones resume; the rest is sent. When nobody
+	 * `asked`, the window having come back by itself, what was cancelled stays
+	 * so (#1462).
 	 */
 	private join(
 		upload: Upload,
 		requester: TransferRequester,
 		msg: TransferStartMessage,
 		requestId: string,
+		asked: boolean,
 	): void {
 		upload.source = requester.clientId;
 		upload.reason = null;
 		upload.linkDropped = false;
 		const byPath = new Map(upload.items.map((item) => [item.relPath, item.id]));
 		const order = (msg.items as { relPath: string }[]).map((item) => byPath.get(item.relPath) ?? 0);
+		const { doneSaid } = upload;
 		this.requeueAll(
 			upload,
 			upload.order
 				.map((id) => upload.items[id] as Item)
 				.filter(
 					(item) =>
-						item.state === "failed" || item.state === "cancelled" || item.state === "interrupted",
+						item.state === "failed" ||
+						item.state === "interrupted" ||
+						(asked && item.state === "cancelled"),
 				),
 		);
+		// Nothing goes again: its end, if it was said, is not said twice.
+		if (this.isSettled(upload)) upload.doneSaid = doneSaid;
 		this.deps.send(requester.clientId, this.accepted(upload, requestId, true, order));
+		// The state it is in may have been said while this window was away: it is told here.
+		this.deps.send(requester.clientId, this.stateMessage(upload));
 		this.settle(upload);
 		this.schedulePump();
 	}
@@ -1640,6 +1676,13 @@ export class TransferService {
 		item.code = null;
 		item.opening = this.open(upload, item).then(
 			() => {
+				if (this.stopped) {
+					// `shutdown` closed what was open then: this one is closed here.
+					const sink = item.sink;
+					item.sink = null;
+					void sink?.abort();
+					return;
+				}
 				if (item.state === "sending" && item.acked === item.size)
 					void this.finishFile(upload, item);
 			},
@@ -2753,19 +2796,23 @@ export class TransferService {
 		return audience;
 	}
 
+	private stateMessage(upload: Upload): TransferStateMessage {
+		return {
+			type: "TRANSFER_STATE",
+			transferId: upload.id,
+			channelId: upload.channelId,
+			hostId: upload.hostId,
+			state: this.uploadState(upload),
+			...(upload.reason !== null ? { reason: upload.reason } : {}),
+		};
+	}
+
 	/** Say the upload's own state, when it is not what was said last. */
 	private sayState(upload: Upload, extra: string | null = null): void {
 		const now = { state: this.uploadState(upload), reason: upload.reason };
 		if (sameState(upload.said, now)) return;
 		upload.said = now;
-		const message: TransferStateMessage = {
-			type: "TRANSFER_STATE",
-			transferId: upload.id,
-			channelId: upload.channelId,
-			hostId: upload.hostId,
-			state: now.state,
-			...(now.reason !== null ? { reason: now.reason } : {}),
-		};
+		const message = this.stateMessage(upload);
 		for (const clientId of this.audienceOf(upload, extra)) this.deps.send(clientId, message);
 	}
 

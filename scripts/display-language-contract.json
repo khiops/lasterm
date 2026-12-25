@@ -1859,6 +1859,7 @@
 		"remoteErrors.NO_SPACE": "",
 		"remoteErrors.PERMISSION_DENIED": "",
 		"remoteErrors.TRANSFER_FAILED": "",
+		"remoteErrors.TRANSFER_NOT_FOUND": "",
 		"remoteErrors.UNSUPPORTED_PATH": "",
 		"remoteErrors.WRITE_LOCK_DENIED": "",
 		"transferErrorMessages.badAcknowledgment": "",

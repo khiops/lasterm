@@ -1,5 +1,12 @@
 import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useConfigStore } from "../stores/config.js";
+import { useHostsStore } from "../stores/hosts.js";
+import { useRecordingsStore } from "../stores/recordings.js";
+import { useSessionStore } from "../stores/session.js";
+import { useToastStore } from "../stores/toast.js";
+import { initHubPort } from "../utils/hub-url.js";
 import { IPC_FALLBACK_RELOAD_KEY, resetIpcFallbackForTests } from "../utils/tauri-ipc-fallback.js";
 import { createWsClient } from "./ws-client.js";
 
@@ -626,6 +633,67 @@ describe("DesktopWsClient", () => {
 		expect(connects).toBe(2);
 		expect(client.isConnected).toBe(true);
 		client.close();
+	});
+});
+
+// ─── The session store over this client ──────────────────────────────────────
+
+describe("DesktopWsClient — under the session store", () => {
+	afterEach(() => {
+		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+		ipc.invoke.mockReset();
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	// Its connect() cancels the retry, which alone announced a reconnection: the other terminals
+	// stayed detached, and each message was handled twice from then on (#1466).
+	it("does the work of a reconnection once when a terminal connects before the retry", async () => {
+		vi.useFakeTimers();
+		let connects = 0;
+		// The hub's REST answers come on channels too: this one is the relay's.
+		let relay: typeof ipc.callback;
+		const sent: string[] = [];
+		ipc.invoke.mockImplementation(((command: string, payload: unknown) => {
+			if (command === "get_hub_port") return Promise.resolve(4100);
+			if (command === "relay_hub_ws_connect") {
+				connects++;
+				relay = ipc.callback;
+				return Promise.resolve(41);
+			}
+			if (command === "relay_hub_ws_send") {
+				const { type } = decodeMessage(new Uint8Array(payload as ArrayBuffer));
+				sent.push(type);
+				if (type === "AUTH") {
+					relay?.(relayFrame(encodeMessage({ type: "AUTH_OK", clientId: "client-1" })));
+				}
+			}
+			return Promise.resolve();
+		}) as typeof ipc.invoke);
+		Object.defineProperty(window, "__TAURI_INTERNALS__", {
+			value: { invoke: ipc.invoke, transformCallback: () => 1 },
+			configurable: true,
+		});
+		setActivePinia(createPinia());
+		vi.spyOn(useHostsStore(), "fetchHosts").mockResolvedValue();
+		vi.spyOn(useConfigStore(), "loadProfile").mockResolvedValue();
+		vi.spyOn(useConfigStore(), "loadUiConfig").mockResolvedValue();
+		vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
+		await initHubPort();
+		const session = useSessionStore();
+		await session.connect();
+
+		relay?.({ event: "closed" });
+		await session.connect();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect(connects).toBe(2);
+		expect(sent).toEqual(["AUTH", "AUTH"]);
+		expect(session.reconnectCount).toBe(1);
+		const synced = { type: "AGENT_SYNCED", hostId: "h", hostname: "box", message: "m" } as const;
+		relay?.(relayFrame(encodeMessage(synced), 2n));
+		expect(useToastStore().messages).toHaveLength(1);
+		session.disconnect();
 	});
 });
 

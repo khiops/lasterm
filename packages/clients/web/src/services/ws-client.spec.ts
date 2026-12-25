@@ -103,6 +103,8 @@ describe("the browser's hub client", () => {
 		await vi.advanceTimersByTimeAsync(500);
 
 		const asked = client.connect(HUB);
+		// Past the retry's time while this dial is still unanswered.
+		await vi.advanceTimersByTimeAsync(5000);
 		socket(1).open();
 		await asked;
 		await vi.advanceTimersByTimeAsync(60_000);
@@ -137,22 +139,25 @@ describe("the browser's hub client", () => {
 	it("keeps one retry pending while the hub stays away, at the growing delays", async () => {
 		await connected();
 		socket(0).closed();
-		const waits: number[] = [];
-		for (let failures = 0; failures < 7; failures++) {
+		for (const delay of [1000, 2000, 4000, 8000, 15_000, 30_000, 30_000]) {
 			const before = FakeSocket.dialed.length;
-			let waited = 0;
-			while (FakeSocket.dialed.length === before) {
-				await vi.advanceTimersByTimeAsync(500);
-				waited += 500;
-			}
-			waits.push(waited);
+			await vi.advanceTimersByTimeAsync(delay - 1);
+			expect(FakeSocket.dialed).toHaveLength(before);
+			await vi.advanceTimersByTimeAsync(1);
 			expect(FakeSocket.dialed).toHaveLength(before + 1);
 			await socket(before).refuse();
 			expect(vi.getTimerCount()).toBe(1);
 		}
-		expect(waits).toEqual([1000, 2000, 4000, 8000, 15_000, 30_000, 30_000]);
 		// One drop, whatever the attempts that followed it.
 		expect(disconnected).toHaveBeenCalledTimes(1);
+
+		// Back, then dropped again: the delays start over.
+		await vi.advanceTimersByTimeAsync(30_000);
+		socket(8).open();
+		await vi.advanceTimersByTimeAsync(0);
+		socket(8).closed();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(FakeSocket.dialed).toHaveLength(10);
 	});
 
 	it("goes on retrying when the connection asked for is refused", async () => {
@@ -179,12 +184,24 @@ describe("the browser's hub client", () => {
 	});
 
 	it("shares one dial between simultaneous requests", async () => {
-		const both = Promise.all([client.connect(HUB), client.connect(HUB)]);
+		const settled = vi.fn();
+		const both = [client.connect(HUB), client.connect(HUB)];
+		for (const one of both) void one.then(settled, settled);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(settled).not.toHaveBeenCalled();
 		expect(FakeSocket.dialed).toHaveLength(1);
 		socket(0).open();
-		await both;
+		await Promise.all(both);
 		await client.connect(HUB);
 		expect(FakeSocket.dialed).toHaveLength(1);
+	});
+
+	it("tells every request sharing a dial that it was refused", async () => {
+		const refusals = [client.connect(HUB), client.connect(HUB)].map((one) =>
+			expect(one).rejects.toThrow("WebSocket connection failed"),
+		);
+		await socket(0).refuse();
+		await Promise.all(refusals);
 	});
 
 	it("gives a request the retry already dialing, which then is that request's", async () => {
@@ -202,6 +219,7 @@ describe("the browser's hub client", () => {
 	it("ignores what comes late from a connection it closed", async () => {
 		await connected();
 		client.close();
+		expect(socket(0).readyState).toBe(FakeSocket.CLOSING);
 		// Whoever waits on the connection hears that it is gone, without the network's delay.
 		expect(disconnected).toHaveBeenCalledTimes(1);
 		const again = client.connect(HUB);
@@ -225,9 +243,10 @@ describe("the browser's hub client", () => {
 		socket(0).readyState = FakeSocket.CLOSING;
 		const again = client.connect(HUB);
 		expect(disconnected).toHaveBeenCalledTimes(1);
+		// Its close goes through while the other is still dialing.
+		socket(0).closed();
 		socket(1).open();
 		await again;
-		socket(0).closed();
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(disconnected).toHaveBeenCalledTimes(1);
 		expect(client.isConnected).toBe(true);
@@ -258,6 +277,38 @@ describe("the browser's hub client", () => {
 		expect(FakeSocket.dialed).toHaveLength(3);
 	});
 
+	it("abandons the retry being dialed when closed on purpose", async () => {
+		await connected();
+		socket(0).closed();
+		await vi.advanceTimersByTimeAsync(1000);
+		client.close();
+		expect(socket(1).readyState).toBe(FakeSocket.CLOSING);
+		socket(1).onopen?.();
+		socket(1).closed();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(FakeSocket.dialed).toHaveLength(2);
+		expect(reconnected).not.toHaveBeenCalled();
+	});
+
+	it("shares its dial with a listener that connects as soon as it hears of the drop", async () => {
+		await connected();
+		const asked: Promise<void>[] = [];
+		client.onDisconnect(() => asked.push(client.connect(HUB)));
+		socket(0).closed();
+		expect(FakeSocket.dialed).toHaveLength(2);
+		socket(1).open();
+		await Promise.all(asked);
+
+		// The same when a request replaces a connection still closing.
+		socket(1).readyState = FakeSocket.CLOSING;
+		asked.push(client.connect(HUB));
+		expect(FakeSocket.dialed).toHaveLength(3);
+		socket(2).open();
+		await Promise.all(asked);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(FakeSocket.dialed).toHaveLength(3);
+	});
+
 	it("reconnects even when a listener fails", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		client.onDisconnect(() => {
@@ -266,6 +317,9 @@ describe("the browser's hub client", () => {
 		client.onReconnect(() => {
 			throw new Error("listener");
 		});
+		const after = { disconnected: vi.fn(), reconnected: vi.fn() };
+		client.onDisconnect(after.disconnected);
+		client.onReconnect(after.reconnected);
 		await connected();
 		socket(0).closed();
 		await vi.advanceTimersByTimeAsync(1000);
@@ -273,5 +327,7 @@ describe("the browser's hub client", () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(client.isConnected).toBe(true);
 		expect(FakeSocket.dialed).toHaveLength(2);
+		expect(after.disconnected).toHaveBeenCalledTimes(1);
+		expect(after.reconnected).toHaveBeenCalledTimes(1);
 	});
 });

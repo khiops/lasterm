@@ -426,15 +426,46 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		const ws = wsHarness.instances[0];
 		ws?.emitDisconnect();
 		wsHarness.deferAuth = true;
-		const asked = sessionStore.connect();
+		let settled = false;
+		const asked = sessionStore.connect().finally(() => {
+			settled = true;
+		});
 		await vi.advanceTimersByTimeAsync(0);
+		expect(ws?.sent.map((m) => m.type)).toEqual(["AUTH", "AUTH"]);
 		ws?.emitDisconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.connected).toBe(false);
+		expect(settled).toBe(false);
 		ws?.emitReconnect();
+		const refresh = vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
 		ws?.emit({ type: "AUTH_OK", clientId: "client-3" });
 		await asked;
 		await vi.advanceTimersByTimeAsync(0);
+		expect(refresh).toHaveBeenCalledTimes(1);
 		expect(sessionStore.reconnectCount).toBe(1);
 		expect(fetchHosts).toHaveBeenCalledTimes(1);
+	});
+
+	it("announces no reconnection when the connection drops while it reads the hosts again", async () => {
+		const { sessionStore, fetchHosts } = connectedStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+		let read: () => void = () => undefined;
+		fetchHosts.mockImplementationOnce(() => new Promise<void>((resolve) => (read = resolve)));
+		ws?.emitDisconnect();
+		await sessionStore.connect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.refreshingHostsAfterReconnect).toBe(true);
+
+		ws?.emitDisconnect();
+		expect(sessionStore.refreshingHostsAfterReconnect).toBe(false);
+		read();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.reconnectCount).toBe(0);
+
+		ws?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.reconnectCount).toBe(1);
 	});
 
 	it("tells its caller when the hub refuses it", async () => {
@@ -457,7 +488,9 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		await sessionStore.connect();
 		const ws = wsHarness.instances[0];
 		sessionStore.disconnect();
+		expect(sessionStore.connected).toBe(false);
 		await sessionStore.connect();
+		expect(ws?.sent.map((m) => m.type)).toEqual(["AUTH", "AUTH"]);
 		ws?.emit(agentSynced);
 		expect(useToastStore().messages).toHaveLength(1);
 		// Still told of a drop, and of the reconnection after it.
@@ -465,6 +498,7 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		expect(sessionStore.connected).toBe(false);
 		ws?.emitReconnect();
 		await vi.advanceTimersByTimeAsync(0);
+		expect(ws?.sent.map((m) => m.type)).toEqual(["AUTH", "AUTH", "AUTH"]);
 		expect(sessionStore.reconnectCount).toBe(1);
 	});
 });

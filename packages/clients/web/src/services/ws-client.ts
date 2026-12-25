@@ -33,8 +33,10 @@ export function createWsClient(): IWsClient {
  * Messages are raw MessagePack (no length-prefix framing — that is TCP-only).
  * Encoding/decoding delegates to @lasterm/shared codec (browser-safe: no Buffer).
  *
- * It holds one socket and one pending retry at most, whoever asks: the hub takes
- * two sockets for two clients, and a terminal on both prints twice (#1466).
+ * It uses one socket and keeps one pending retry at most, whoever asks: the hub
+ * takes two sockets for two clients, and the lock of a terminal can stay with the
+ * one this window no longer sends on (#1466). A socket already closing is not
+ * waited for: its close can take long to go through.
  */
 export class WsClient implements IWsClient {
 	/** The one socket, dialing or open. An event of any other changes nothing. */
@@ -59,8 +61,9 @@ export class WsClient implements IWsClient {
 
 	private _dial(url: string): Promise<void> {
 		if (this.dial !== null) return this.dial.promise;
-		// The previous socket is closing and has not said so yet.
-		if (this.ws !== null) this._dropped();
+		// The previous socket is closing and has not said so yet: said here, once
+		// this dial can be joined, so a listener that connects shares it.
+		const replaces = this.ws !== null;
 		const ws = new WebSocket(url);
 		ws.binaryType = "arraybuffer";
 		this.ws = ws;
@@ -93,22 +96,16 @@ export class WsClient implements IWsClient {
 		// A refused dial ends here too, after its error event.
 		ws.onclose = () => {
 			if (this.ws !== ws) return;
-			if (this.dial === null) {
-				this._dropped();
-			} else {
-				this.ws = null;
-				this.dial = null;
-				refused(new Error(`WebSocket connection failed: ${url}`));
-			}
+			const wasOpen = this.dial === null;
+			this.ws = null;
+			this.dial = null;
+			// Before the listeners: one that connects cancels it.
 			this._scheduleReconnect();
+			if (wasOpen) this._notify(this.disconnectListeners);
+			else refused(new Error(`WebSocket connection failed: ${url}`));
 		};
+		if (replaces) this._notify(this.disconnectListeners);
 		return promise;
-	}
-
-	/** Forget an open connection that ended, and say so. */
-	private _dropped(): void {
-		this.ws = null;
-		this._notify(this.disconnectListeners);
 	}
 
 	send(msg: ProtocolMessage): void {
@@ -193,7 +190,7 @@ export class WsClient implements IWsClient {
 				// The socket's close has scheduled the next retry.
 				return;
 			}
-			if (this.retrying) this._notify(this.reconnectListeners);
+			if (this.retrying && this.isConnected) this._notify(this.reconnectListeners);
 		}, delay);
 	}
 

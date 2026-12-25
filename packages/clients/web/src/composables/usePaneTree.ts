@@ -444,7 +444,9 @@ export function usePaneTree(
 	 * The active pane does NOT change on split.
 	 */
 	/**
-	 * Split the pane holding `channelId`, the new half left vacant.
+	 * Split the pane holding `channelId` in the tab `tabId`, the one in front unless named, the
+	 * new half left vacant. Two tabs can show the same terminal, and two panes of one tab: the
+	 * active pane is the one split when it shows it, the first that does otherwise.
 	 *
 	 * Refused at `limit` panes — empty ones count, they take room too — and the
 	 * refusal is returned rather than kept: the caller is the one that can say
@@ -455,16 +457,20 @@ export function usePaneTree(
 		channelId: string,
 		direction: "horizontal" | "vertical",
 		limit: number = MAX_PANE_COUNT,
+		tabId: string | undefined = activeTab.value?.id,
 	): "split" | "at-limit" | "not-found" {
-		const tab = activeTab.value;
-		if (tab === null) return "not-found";
+		if (tabId === undefined) return "not-found";
 
-		const root = layouts.value[tab.id];
+		const root = layouts.value[tabId];
 		if (root === null || root === undefined) return "not-found";
 
 		if (countLeaves(root) >= limit) return "at-limit";
 
-		const path = findChannelPath(root, channelId);
+		const activePane = activePaneIds.value[tabId];
+		const path =
+			activePane !== undefined && findChannelByPaneId(root, activePane) === channelId
+				? findNodePathByPaneId(root, activePane)
+				: findChannelPath(root, channelId);
 		if (path === null) return "not-found";
 
 		const existingNode = getNodeAtPath(root, path);
@@ -479,7 +485,7 @@ export function usePaneTree(
 		};
 
 		const newRoot = setNodeAtPath(root, path, splitNode);
-		layouts.value = { ...layouts.value, [tab.id]: newRoot };
+		layouts.value = { ...layouts.value, [tabId]: newRoot };
 		// Active pane does not change on split
 		return "split";
 	}

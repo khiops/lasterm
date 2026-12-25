@@ -56,6 +56,14 @@ export interface ChannelRow {
 	welcome?: boolean;
 	/** The group it is in; "General" otherwise. */
 	group?: string;
+	/** The name its user gave it, which is then its title. */
+	renamed?: boolean;
+	/** The program it runs, and where. */
+	shell?: string;
+	cwd?: string;
+	args?: string[];
+	icon?: string;
+	direct_process?: boolean;
 }
 
 /** The client id the hub gives the window under test. */
@@ -296,6 +304,38 @@ export class FakeHub {
 			this.channels = this.channels.filter((c) => c.id !== parts[2]);
 			return json({ ok: true });
 		}
+		if (parts[1] === "channels" && parts.length === 3 && (method === "GET" || method === "PATCH")) {
+			const row = this.channels.find((c) => c.id === parts[2]);
+			if (row === undefined) return json({ error: { code: "NOT_FOUND", message: "gone" } }, 404);
+			const { title, ...command } = (body ?? {}) as Partial<ChannelRow> & { title?: string | null };
+			if (title !== undefined) {
+				row.renamed = title !== null;
+				row.title = title ?? row.id;
+				this.hear({
+					type: "TITLE_CHANGE",
+					channelId: row.id,
+					title: "",
+					displayTitle: row.title,
+				});
+			}
+			Object.assign(row, command);
+			return json(channelListing(row));
+		}
+		if (
+			parts[1] === "hosts" &&
+			parts[3] === "welcome" &&
+			(method === "PUT" || method === "DELETE")
+		) {
+			const named = (body as { channel_id?: string } | undefined)?.channel_id;
+			// As the hub does: a terminal of another host is refused.
+			if (method === "PUT" && !this.channels.some((c) => c.id === named && c.hostId === parts[2])) {
+				return json({ error: { code: "VALIDATION_ERROR", message: "not on this host" } }, 400);
+			}
+			for (const c of this.channels) {
+				if (c.hostId === parts[2]) c.welcome = method === "PUT" && c.id === named;
+			}
+			return method === "PUT" ? json({ ok: true }) : new Response(null, { status: 204 });
+		}
 		if (method === "GET" && path === "/api/config/ui") return json(this.ui);
 		if (method === "PUT" && path === "/api/config/ui") {
 			const values = (body ?? {}) as Record<string, Record<string, unknown>>;
@@ -399,6 +439,12 @@ function channelListing(channel: ChannelRow): Record<string, unknown> {
 		...(channel.status === "dead" && { exit_code: 1 }),
 		...(channel.welcome === true && { is_welcome: true }),
 		...(channel.group !== undefined && { group_id: channel.group }),
+		...(channel.renamed === true && { title: channel.title }),
+		...(channel.shell !== undefined && { shell: channel.shell }),
+		...(channel.cwd !== undefined && { cwd: channel.cwd }),
+		...(channel.args !== undefined && { args: channel.args }),
+		...(channel.icon !== undefined && { icon: channel.icon }),
+		...(channel.direct_process !== undefined && { direct_process: channel.direct_process }),
 	};
 }
 

@@ -267,7 +267,7 @@ const MENUS: [string, (x: number, y: number) => void][] = [
 					tab: { id: "t1" } as never,
 					activeChannelId: "c1",
 					tabIndex: 1,
-					tabCount: 2,
+					closes: { others: true, toRight: false, all: true },
 					isWelcome: false,
 					isCustomTitle: false,
 				}),

@@ -464,7 +464,7 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 		expect(menuItem("Unset Welcome Tab").disabled).toBe(false);
 		expect(menuItem("Reset Title to Dynamic").disabled).toBe(false);
 		menuItem("Split Right").click();
-		expect(split).toHaveBeenCalledExactlyOnceWith("ch-t2", "vertical");
+		expect(split).toHaveBeenCalledExactlyOnceWith("ch-t2", "vertical", "t2");
 		await openMenu("t2");
 		menuItem("Rename").click();
 		await nextTick();
@@ -560,8 +560,8 @@ describe("TabBar, when a tab closes under the menu or a drag", () => {
 			["Rename", []],
 			["Configure Command", ["configure ch-t1"]],
 			["Set as Welcome Tab", ["welcome ch-t1"]],
-			["Split Right", ["split ch-t1 vertical"]],
-			["Split Down", ["split ch-t1 horizontal"]],
+			["Split Right", ["split ch-t1 vertical t1"]],
+			["Split Down", ["split ch-t1 horizontal t1"]],
 			["Close", ["close 1"]],
 			["Close Others", ["close-others 1"]],
 			["Close to the Right", ["close-right 1"]],

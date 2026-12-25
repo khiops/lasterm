@@ -116,12 +116,11 @@
 
 				<!-- "General" group — ungrouped channels, NOT draggable / NOT a drop target -->
 				<ChannelGroupHeader
+					general
 					:group="generalGroup"
 					:count="(channelsStore.channelsByGroup.get(null) ?? []).length"
 					:has-dead-channels="groupHasDeadChannels(null)"
 					@toggle="toggleGeneral"
-					@rename="() => {}"
-					@delete="() => {}"
 					@purge-dead="onPurgeDeadInGroup"
 				/>
 				<template v-if="!generalCollapsed">

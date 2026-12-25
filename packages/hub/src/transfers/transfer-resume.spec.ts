@@ -697,6 +697,38 @@ describe("what the resuming window found of its files (#837)", () => {
 	});
 });
 
+describe("a hub that stops", () => {
+	it("closes a file whose opening ends after it", async () => {
+		const h = await hostOf(LOCAL_BACKEND);
+		const s = serviceOn(h, LOCAL_BACKEND);
+		let opened = () => {};
+		const opening = new Promise<void>((done) => {
+			opened = done;
+		});
+		let closed = false;
+		s.world.wrap = (backend) => ({
+			open: async (path, options) => {
+				const sink = await backend.open(path, options);
+				opened();
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				return {
+					write: (data, offset) => sink.write(data, offset),
+					finish: (sha256) => sink.finish(sha256),
+					abort: async () => {
+						await sink.abort();
+						closed = true;
+					},
+				};
+			},
+		});
+		cleanups.push(() => s.service.shutdown());
+		await startUpload(s, h.dir, [file("a.txt", content("a"))]);
+		await opening;
+		s.service.shutdown();
+		await waitFor(() => expect(closed).toBe(true));
+	});
+});
+
 describe("a window that joins again by itself what it was sending (#1462)", () => {
 	/** Another window of the same device, beside the one that comes back. */
 	const BESIDE = { clientId: "01HZ0000000000000000000WR2", tokenId: WRITER.tokenId };

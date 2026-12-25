@@ -1676,6 +1676,13 @@ export class TransferService {
 		item.code = null;
 		item.opening = this.open(upload, item).then(
 			() => {
+				if (this.stopped) {
+					// `shutdown` closed what was open then: this one is closed here.
+					const sink = item.sink;
+					item.sink = null;
+					void sink?.abort();
+					return;
+				}
 				if (item.state === "sending" && item.acked === item.size)
 					void this.finishFile(upload, item);
 			},

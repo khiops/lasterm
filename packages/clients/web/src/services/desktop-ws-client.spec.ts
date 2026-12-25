@@ -681,19 +681,28 @@ describe("DesktopWsClient — under the session store", () => {
 		vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
 		await initHubPort();
 		const session = useSessionStore();
-		await session.connect();
+		try {
+			await session.connect();
 
-		relay?.({ event: "closed" });
-		await session.connect();
-		await vi.advanceTimersByTimeAsync(60_000);
+			relay?.({ event: "closed" });
+			await session.connect();
+			await vi.advanceTimersByTimeAsync(60_000);
 
-		expect(connects).toBe(2);
-		expect(sent).toEqual(["AUTH", "AUTH"]);
-		expect(session.reconnectCount).toBe(1);
-		const synced = { type: "AGENT_SYNCED", hostId: "h", hostname: "box", message: "m" } as const;
-		relay?.(relayFrame(encodeMessage(synced), 2n));
-		expect(useToastStore().messages).toHaveLength(1);
-		session.disconnect();
+			expect(connects).toBe(2);
+			expect(sent).toEqual(["AUTH", "AUTH"]);
+			expect(session.reconnectCount).toBe(1);
+			const synced = { type: "AGENT_SYNCED", hostId: "h", hostname: "box", message: "m" } as const;
+			relay?.(relayFrame(encodeMessage(synced), 2n));
+			expect(useToastStore().messages).toHaveLength(1);
+
+			// The client's own reconnection, later, still reaches the store.
+			relay?.({ event: "closed" });
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(sent).toEqual(["AUTH", "AUTH", "AUTH"]);
+			expect(session.reconnectCount).toBe(2);
+		} finally {
+			session.disconnect();
+		}
 	});
 });
 

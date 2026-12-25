@@ -1,7 +1,13 @@
-// The browser's client. `desktop-ws-client.spec.ts` drives the desktop's over Tauri's IPC, and
+// The browser's client, alone and under the session store. `desktop-ws-client.spec.ts` drives the desktop's over Tauri's IPC, and
 // `stores/session.spec.ts` replaces the client altogether: neither runs this one.
 import { decodeMessage, encodeMessage } from "@lasterm/shared";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useConfigStore } from "../stores/config.js";
+import { useHostsStore } from "../stores/hosts.js";
+import { useRecordingsStore } from "../stores/recordings.js";
+import { useSessionStore } from "../stores/session.js";
+import { useToastStore } from "../stores/toast.js";
 import { createWsClient } from "./ws-client.js";
 
 const HUB = "wss://hub.lasterm.test/ws";
@@ -103,6 +109,7 @@ describe("the browser's hub client", () => {
 		await vi.advanceTimersByTimeAsync(500);
 
 		const asked = client.connect(HUB);
+		expect(vi.getTimerCount()).toBe(0);
 		// Past the retry's time while this dial is still unanswered.
 		await vi.advanceTimersByTimeAsync(5000);
 		socket(1).open();
@@ -288,6 +295,57 @@ describe("the browser's hub client", () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(FakeSocket.dialed).toHaveLength(2);
 		expect(reconnected).not.toHaveBeenCalled();
+	});
+
+	it("ignores an abandoned dial that opens while another is under way", async () => {
+		const abandoned = expect(client.connect(HUB)).rejects.toThrow("closed before");
+		client.close();
+		await abandoned;
+		const asked = client.connect(HUB);
+		socket(0).onopen?.();
+		const joined = client.connect(HUB);
+		expect(FakeSocket.dialed).toHaveLength(2);
+		socket(1).open();
+		await Promise.all([asked, joined]);
+		expect(client.isConnected).toBe(true);
+	});
+
+	it("serves the session store across a connection it asked for, then one of the client's own", async () => {
+		setActivePinia(createPinia());
+		vi.spyOn(useHostsStore(), "fetchHosts").mockResolvedValue();
+		vi.spyOn(useConfigStore(), "loadProfile").mockResolvedValue();
+		vi.spyOn(useConfigStore(), "loadUiConfig").mockResolvedValue();
+		vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json([]));
+		const session = useSessionStore();
+		const answered = async (index: number) => {
+			socket(index).open();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(socket(index).sent).toEqual(["AUTH"]);
+			socket(index).receive(`client-${index}`);
+			await vi.advanceTimersByTimeAsync(0);
+		};
+		try {
+			const first = session.connect();
+			await answered(0);
+			await first;
+			socket(0).closed();
+			const asked = session.connect();
+			await answered(1);
+			await asked;
+			expect(session.reconnectCount).toBe(1);
+
+			socket(1).closed();
+			await vi.advanceTimersByTimeAsync(1000);
+			await answered(2);
+			expect(session.reconnectCount).toBe(2);
+			expect(FakeSocket.dialed).toHaveLength(3);
+			const synced = { type: "AGENT_SYNCED", hostId: "h", hostname: "box", message: "m" } as const;
+			socket(2).onmessage?.({ data: encodeMessage(synced).slice().buffer });
+			expect(useToastStore().messages).toHaveLength(1);
+		} finally {
+			session.disconnect();
+		}
 	});
 
 	it("shares its dial with a listener that connects as soon as it hears of the drop", async () => {

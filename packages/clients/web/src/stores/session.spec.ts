@@ -15,6 +15,7 @@ import { useRecordingsStore } from "./recordings.js";
 import { useSessionStore } from "./session.js";
 import { useThemeStore } from "./theme.js";
 import { useToastStore } from "./toast.js";
+import { useTransfersStore } from "./transfers.js";
 import { useWriteLockStore } from "./writelock.js";
 
 type Listener = (msg: ProtocolMessage) => void;
@@ -385,7 +386,8 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		const fetchHosts = vi.spyOn(useHostsStore(), "fetchHosts").mockResolvedValue();
 		vi.spyOn(useConfigStore(), "loadProfile").mockResolvedValue();
 		vi.spyOn(useConfigStore(), "loadUiConfig").mockResolvedValue();
-		return { sessionStore: useSessionStore(), fetchHosts };
+		const rejoin = vi.spyOn(useTransfersStore(), "rejoin");
+		return { sessionStore: useSessionStore(), fetchHosts, rejoin };
 	}
 
 	const agentSynced = {
@@ -396,13 +398,14 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 	} as const;
 
 	it("does the work of a reconnection once, and handles each message once", async () => {
-		const { sessionStore, fetchHosts } = connectedStore();
+		const { sessionStore, fetchHosts, rejoin } = connectedStore();
 		await sessionStore.connect();
 		const ws = wsHarness.instances[0];
 
 		ws?.emitDisconnect();
 		await sessionStore.connect();
 		await vi.advanceTimersByTimeAsync(0);
+		expect(rejoin).toHaveBeenCalledTimes(1);
 
 		expect(ws?.sent.map((m) => m.type)).toEqual(["AUTH", "AUTH"]);
 		// Every pane attaches again on this count, not only the one that asked.
@@ -481,6 +484,48 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		await refused;
 		expect(sessionStore.authFailed).toBe(true);
 		expect(sessionStore.reconnectCount).toBe(0);
+	});
+
+	it.each([
+		["the connection drops", "drop"],
+		["the store disconnects", "disconnect"],
+	])("announces no reconnection when %s while it reads the profile again", async (_, how) => {
+		const { sessionStore } = connectedStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+		let read: () => void = () => undefined;
+		vi.spyOn(useConfigStore(), "loadProfile").mockImplementationOnce(
+			() => new Promise<void>((resolve) => (read = resolve)),
+		);
+		ws?.emitDisconnect();
+		await sessionStore.connect();
+		await vi.advanceTimersByTimeAsync(0);
+		if (how === "drop") ws?.emitDisconnect();
+		else sessionStore.disconnect();
+		read();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.reconnectCount).toBe(0);
+	});
+
+	it("still says it reads the hosts when an earlier read ends meanwhile", async () => {
+		const { sessionStore, fetchHosts } = connectedStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+		const reads: (() => void)[] = [];
+		fetchHosts.mockImplementation(() => new Promise<void>((resolve) => reads.push(resolve)));
+		ws?.emitDisconnect();
+		await sessionStore.connect();
+		await vi.advanceTimersByTimeAsync(0);
+		ws?.emitDisconnect();
+		ws?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		reads[0]?.();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.refreshingHostsAfterReconnect).toBe(true);
+		reads[1]?.();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sessionStore.refreshingHostsAfterReconnect).toBe(false);
+		expect(sessionStore.reconnectCount).toBe(1);
 	});
 
 	it("handles each message once after pairing again, which disconnects first", async () => {

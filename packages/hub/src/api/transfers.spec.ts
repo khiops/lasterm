@@ -503,6 +503,7 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			expect(rest.statusCode).toBe(200);
 			expect((await put(h, transferId, 1, 0, unwanted, dropped.id)).statusCode).toBe(200);
 			await heard(dropped.seen, (m) => m.type === "TRANSFER_DONE");
+			expect(await states(transferId)).toEqual(["placed", "placed"]);
 			expect(readFileSync(join(h.root, "dest", "big.bin"))).toEqual(data);
 			expect(readFileSync(join(h.root, "dest", "unwanted.txt"))).toEqual(unwanted);
 		},

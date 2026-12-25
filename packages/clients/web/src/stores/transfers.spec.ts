@@ -522,6 +522,8 @@ describe("panes closing, and the connection coming back", () => {
 	it("says in the display language that the hub did not join it, and keeps it for a resume (#1462)", async () => {
 		await useDisplayLanguageStore().choose("fr");
 		const { requestId } = await rejoined();
+		const [root, items] = [handles.uploads.get(T1), handles.items.get(T1)];
+		expect(items).toHaveLength(3);
 		await refuse(requestId);
 		expect(said()).toEqual([
 			"photos/ : L’envoi ne peut pas continuer depuis cette fenêtre : This upload cannot go on from this window",
@@ -530,7 +532,8 @@ describe("panes closing, and the connection coming back", () => {
 		// Its folder's handle was found again: Resume is offered on it.
 		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 		expect([...handles.uploads.keys()]).toEqual([T1]);
-		expect(handles.items.get(T1)).toHaveLength(3);
+		expect(handles.uploads.get(T1)).toBe(root);
+		expect(handles.items.get(T1)).toBe(items);
 	});
 
 	it.each(["running", "done"] as const)(

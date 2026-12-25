@@ -1022,29 +1022,36 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 		},
 	);
 
-	it("takes a null `rejoin` for none: the start of a drop, which sends the cancelled files too", async () => {
-		const { h, s } = await localService();
-		const transferId = await sending(s, h, WRITER);
-		await sendPart(s, transferId, "big.bin", big, 100_000);
-		s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
-		s.service.clientGone(WRITER.clientId);
-		const again = await rejoin(s, h, null);
-		expect(again).toMatchObject({
-			transferId,
-			accepted: {
-				joined: true,
-				items: [
-					{ itemId: 0, state: "queued" },
-					{ itemId: 1, state: "queued" },
-				],
-			},
-		});
-		// Any start that joins is told the upload's state.
-		expect(s.world.sent.get(AGAIN.clientId)?.slice(0, 2)).toEqual([
-			again.accepted,
-			{ type: "TRANSFER_STATE", transferId, channelId: CHANNEL, hostId: HOST, state: "running" },
-		]);
-	});
+	it.each([
+		{ what: "a null `rejoin`", value: null },
+		{ what: "no `rejoin`", value: undefined },
+	])(
+		"takes $what for the start of a drop, which sends the cancelled files too",
+		async ({ value }) => {
+			const { h, s } = await localService();
+			const transferId = await sending(s, h, WRITER);
+			await sendPart(s, transferId, "big.bin", big, 100_000);
+			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
+			s.service.clientGone(WRITER.clientId);
+			const again = await rejoin(s, h, value);
+			expect(again).toMatchObject({
+				transferId,
+				accepted: {
+					joined: true,
+					items: [
+						{ itemId: 0, state: "queued" },
+						{ itemId: 1, state: "queued" },
+					],
+				},
+			});
+			// Any start that joins is told the upload's state.
+			expect(s.world.sent.get(AGAIN.clientId)?.slice(0, 2)).toEqual([
+				again.accepted,
+				{ type: "TRANSFER_STATE", transferId, channelId: CHANNEL, hostId: HOST, state: "running" },
+			]);
+			await waitState(s, transferId, "small.txt", "sending");
+		},
+	);
 
 	/** Holds every file at its last step, until it is let go. */
 	function holdPlacing(s: Service): { resolve: () => void } {
@@ -1079,16 +1086,15 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 		await waitFor(() => expect(heard()).toEqual(["interrupted"]));
 
 		await rejoin(s, h, transferId);
-		// The others hear of it as of any change of state, not in answer to this window's start.
-		expect(heard()).toEqual(["interrupted"]);
 		expect(s.world.sent.get(AGAIN.clientId)).toEqual([
 			expect.objectContaining({ type: "TRANSFER_ACCEPTED", joined: true }),
 			{ type: "TRANSFER_STATE", transferId, channelId: CHANNEL, hostId: HOST, state: "running" },
 		]);
+		// Another window hears of each change of state, once.
+		await waitFor(() => expect(heard()).toEqual(["interrupted", "running"]));
 		placing.resolve();
-		await waitFor(() =>
-			expect(received(s.world, AGAIN.clientId, "TRANSFER_STATE").at(-1)?.state).toBe("done"),
-		);
+		await waitFor(() => expect(heard()).toEqual(["interrupted", "running", "done"]));
+		expect(received(s.world, AGAIN.clientId, "TRANSFER_STATE").at(-1)?.state).toBe("done");
 		expect(received(s.world, AGAIN.clientId, "TRANSFER_DONE")).toHaveLength(1);
 		expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(["placed", "cancelled"]);
 		expect(readFileSync(h.local(h.at("big.bin")))).toEqual(big);

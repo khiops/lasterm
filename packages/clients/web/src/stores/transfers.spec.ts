@@ -533,11 +533,20 @@ describe("panes closing, and the connection coming back", () => {
 		expect(handles.items.get(T1)).toHaveLength(3);
 	});
 
-	it.each(["running", "done"])(
+	it.each(["running", "done"] as const)(
 		"keeps an upload `%s`, as the hub announced it before refusing to join it (#1462)",
 		async (state) => {
 			const { requestId } = await rejoined();
-			socket.hear({ type: "TRANSFER_STATE", transferId: T1, channelId: C1, hostId: HOST, state });
+			const announce = (now: "interrupted" | "running" | "done") =>
+				socket.hear({
+					type: "TRANSFER_STATE",
+					transferId: T1,
+					channelId: C1,
+					hostId: HOST,
+					state: now,
+				});
+			announce("interrupted");
+			announce(state);
 			await refuse(requestId);
 			expect(said()).toHaveLength(1);
 			expect(transfers().uploads[0]).toMatchObject({ id: T1, state, sender: false });

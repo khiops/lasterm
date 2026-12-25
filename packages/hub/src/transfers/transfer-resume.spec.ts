@@ -697,20 +697,29 @@ describe("what the resuming window found of its files (#837)", () => {
 	});
 });
 
+/** Something held until it is let go. */
+function gate(): { promise: Promise<void>; resolve: () => void } {
+	let resolve = () => {};
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
+
 describe("a hub that stops", () => {
 	it("closes a file whose opening ends after it", async () => {
 		const h = await hostOf(LOCAL_BACKEND);
 		const s = serviceOn(h, LOCAL_BACKEND);
-		let opened = () => {};
-		const opening = new Promise<void>((done) => {
-			opened = done;
-		});
+		const opened = gate();
+		const stopped = gate();
 		let closed = false;
 		s.world.wrap = (backend) => ({
 			open: async (path, options) => {
 				const sink = await backend.open(path, options);
-				opened();
-				await new Promise((resolve) => setTimeout(resolve, 20));
+				// Whatever the service does, the test leaves no file open.
+				cleanups.push(() => sink.abort());
+				opened.resolve();
+				await stopped.promise;
 				return {
 					write: (data, offset) => sink.write(data, offset),
 					finish: (sha256) => sink.finish(sha256),
@@ -723,8 +732,9 @@ describe("a hub that stops", () => {
 		});
 		cleanups.push(() => s.service.shutdown());
 		await startUpload(s, h.dir, [file("a.txt", content("a"))]);
-		await opening;
+		await opened.promise;
 		s.service.shutdown();
+		stopped.resolve();
 		await waitFor(() => expect(closed).toBe(true));
 	});
 });
@@ -743,15 +753,6 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 		const s = serviceOn(h, LOCAL_BACKEND);
 		cleanups.push(() => s.service.shutdown());
 		return { h, s };
-	}
-
-	/** Something held until it is let go. */
-	function gate(): { promise: Promise<void>; resolve: () => void } {
-		let resolve = () => {};
-		const promise = new Promise<void>((done) => {
-			resolve = done;
-		});
-		return { promise, resolve };
 	}
 
 	/** What a window sends by itself once its connection is back. */
@@ -993,6 +994,8 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 		},
 		{ what: "is a number", named: async () => 7 },
 		{ what: "is an empty string", named: async () => "" },
+		{ what: "is zero", named: async () => 0 },
+		{ what: "is false", named: async () => false },
 	];
 
 	it.each(REFUSED)(
@@ -1025,7 +1028,8 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 		await sendPart(s, transferId, "big.bin", big, 100_000);
 		s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 1 });
 		s.service.clientGone(WRITER.clientId);
-		expect(await rejoin(s, h, null)).toMatchObject({
+		const again = await rejoin(s, h, null);
+		expect(again).toMatchObject({
 			transferId,
 			accepted: {
 				joined: true,
@@ -1035,6 +1039,11 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 				],
 			},
 		});
+		// Any start that joins is told the upload's state.
+		expect(s.world.sent.get(AGAIN.clientId)?.slice(0, 2)).toEqual([
+			again.accepted,
+			{ type: "TRANSFER_STATE", transferId, channelId: CHANNEL, hostId: HOST, state: "running" },
+		]);
 	});
 
 	/** Holds every file at its last step, until it is let go. */
@@ -1065,8 +1074,13 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 		await sendFile(s, transferId, "big.bin", big);
 		await waitState(s, transferId, "big.bin", "verifying");
 		s.service.clientGone(WRITER.clientId);
+		const heard = () =>
+			received(s.world, READER.clientId, "TRANSFER_STATE").map((message) => message.state);
+		await waitFor(() => expect(heard()).toEqual(["interrupted"]));
 
 		await rejoin(s, h, transferId);
+		// The others hear of it as of any change of state, not in answer to this window's start.
+		expect(heard()).toEqual(["interrupted"]);
 		expect(s.world.sent.get(AGAIN.clientId)).toEqual([
 			expect.objectContaining({ type: "TRANSFER_ACCEPTED", joined: true }),
 			{ type: "TRANSFER_STATE", transferId, channelId: CHANNEL, hostId: HOST, state: "running" },
@@ -1076,6 +1090,8 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 			expect(received(s.world, AGAIN.clientId, "TRANSFER_STATE").at(-1)?.state).toBe("done"),
 		);
 		expect(received(s.world, AGAIN.clientId, "TRANSFER_DONE")).toHaveLength(1);
+		expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(["placed", "cancelled"]);
+		expect(readFileSync(h.local(h.at("big.bin")))).toEqual(big);
 	});
 
 	it("is told that the upload is running while a conflict waits for an answer", async () => {

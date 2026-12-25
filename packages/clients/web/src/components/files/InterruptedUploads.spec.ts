@@ -297,7 +297,7 @@ describe("interrupted uploads", () => {
 		expect(discards()).toEqual([{ type: "TRANSFER_DISCARD", transferIds: [THEIRS] }]);
 	});
 
-	// Wrong implementations: what can be discarded read again on the answer (the download
+	// Wrong implementations: what can be discarded read again on the answer (the upload
 	// listed meanwhile goes too); every counted one sent (UNKEPT too, resumed elsewhere).
 	it("discards what the question counted, and still interrupted", async () => {
 		await discardAll();
@@ -592,9 +592,12 @@ describe("interrupted downloads", () => {
 		await say(logs());
 		await discardAll();
 		expect(text(question()?.querySelector("h2"))).toBe("Discard 1 transfer?");
+		await answer("Cancel");
 		expect(shell.orders).toEqual([]);
-		// Another one, interrupted while it asks: not counted, not discarded.
-		await say(logs(), logs({ id: "later" }));
+		await say(logs(), logs({ id: "resumed" }));
+		await discardAll();
+		// One resumed while it asks, and another one interrupted since, not counted: neither goes.
+		await say(logs(), logs({ id: "resumed", status: "running" }), logs({ id: "later" }));
 		await answer("Discard");
 		expect(shell.orders).toEqual([["logs", { order: "discard" }]]);
 		// The button goes once the shell has answered, after the question gave it the keyboard back.

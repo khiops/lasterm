@@ -3,7 +3,7 @@
 		<AppMenuItem v-if="!isGeneral" @choose="emit('rename', groupId)">
 			{{ t(appMessages.renameGroup) }}
 		</AppMenuItem>
-		<AppMenuItem v-if="hasDeadChannels" danger @choose="emit('purge-dead', groupId)">
+		<AppMenuItem v-if="hasDeadChannels" @choose="emit('purge-dead', groupId)">
 			{{ t(terminalNavigationMessages.purgeGroup) }}
 		</AppMenuItem>
 		<template v-if="!isGeneral">

@@ -4959,6 +4959,24 @@ describe("deleting every ended terminal from the sidebar", () => {
 		expect(["T1", "T2", "T4"].map(listed)).toEqual([true, true, true]);
 	});
 
+	// T1 may have run and ended again unheard, and this window knows no end of it to give the hub,
+	// which can check T2's. Wrong implementation: both sent.
+	it("keeps a terminal of no known end when the connection was cut while it asks", async () => {
+		const { hub } = await mountWindow({ channels: [ended("T1"), ended("T2"), live("T3")] });
+		hub.hear(state("T2", "dead", "END2"));
+		await settle();
+		await click("Delete all dead channels");
+
+		hub.drop();
+		await hub.reconnect();
+		await settle();
+		await answer("Delete");
+
+		await vi.waitFor(() => expect(listed("T2")).toBe(false));
+		expect(deleted(hub)).toEqual(["T2"]);
+		expect(listed("T1")).toBe(true);
+	});
+
 	// Wrong implementation: "Delete" sent although nothing is left of what was counted.
 	it("asks the hub nothing when every terminal counted was restarted", async () => {
 		const { hub } = await mountWindow({ channels: [ended("T1"), live("T3")] });
@@ -4991,13 +5009,34 @@ describe("deleting every ended terminal from the sidebar", () => {
 
 		await rightClick(document.querySelector(".group-header"));
 		await click("Clean Up Dead Terminals");
-		expect(said()[0]).toBe("Delete 1 ended terminal?");
+		expect(said()).toEqual(["Delete 1 ended terminal?", "Its history will be lost for good."]);
+		expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
 		expect(deleted(hub)).toEqual([]);
 		await answer("Delete");
 
 		await vi.waitFor(() => expect(tabs().map((tab) => tab.label)).toEqual(["T3"]));
 		expect(deleted(hub)).toEqual(["T1"]);
 		expect(listed("T2")).toBe(true);
+	});
+
+	// Wrong implementation: the terminals of no group looked up under the group's own key (none).
+	it("asks the same for General, and deletes only those of no group", async () => {
+		const { hub } = await mountWindow({
+			channels: [{ ...ended("T1"), group: "OPS" }, ended("T2"), ended("T4"), live("T3")],
+			answers: {
+				"GET /api/groups": () =>
+					json([{ id: "OPS", host_id: HOST_A, name: "ops", sort_order: 0, collapsed: 0 }]),
+			},
+		});
+
+		await rightClick([...document.querySelectorAll(".group-header")].at(-1) ?? null);
+		await click("Clean Up Dead Terminals");
+		expect(said()).toEqual(["Delete 2 ended terminals?", "Their history will be lost for good."]);
+		await answer("Delete");
+
+		await vi.waitFor(() => expect(listed("T2")).toBe(false));
+		expect(deleted(hub)).toEqual(["T2", "T4"]);
+		expect(listed("T1")).toBe(true);
 	});
 
 	it("closes the tabs whose terminals the hub deleted, and keeps a tab with a live one", async () => {
@@ -5020,8 +5059,9 @@ describe("deleting every ended terminal from the sidebar", () => {
 		expect(listed("T2")).toBe(false);
 	});
 
-	// Wrong implementation: close the tabs over the terminals seen ended before the DELETE.
-	it("keeps every tab when the hub refuses the purge", async () => {
+	// Wrong implementations: close the tabs over the terminals seen ended before the DELETE; ask an
+	// older hub, which knows no named purge, to delete every ended terminal instead.
+	it.each([500, 404])("keeps every tab when the hub answers the purge %i", async (status) => {
 		const { hub } = await mountWindow({
 			channels: [ended("T1"), live("T3")],
 			layout: {
@@ -5032,12 +5072,13 @@ describe("deleting every ended terminal from the sidebar", () => {
 			},
 		});
 		hub.answers.set("DELETE /api/channels/dead/named", () =>
-			json({ error: { code: "INTERNAL", message: "no" } }, 500),
+			json({ error: { code: "INTERNAL", message: "no" } }, status),
 		);
 
 		await clearAll();
 		await settle();
 
+		expect(deleted(hub)).toEqual(["T1"]);
 		expect(tabs().map((tab) => tab.label)).toEqual(["T1", "T3"]);
 		expect(listed("T1")).toBe(true);
 	});

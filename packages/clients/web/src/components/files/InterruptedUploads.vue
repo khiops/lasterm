@@ -335,7 +335,7 @@ function askToDiscard(): void {
 	};
 }
 
-/** Those the question counted, less any that is no longer interrupted (#1479). */
+/** Those the question counted, less any this window knows to have resumed (#1479). */
 function discardAsked(): void {
 	const counted = asked.value;
 	asked.value = null;

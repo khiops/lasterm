@@ -2827,10 +2827,20 @@ function onAddChannelGroupFromSidebar(): void {
 
 /**
  * Delete these ended terminals and their history, once asked (#1479): those the question counts,
- * less any that ran again while it was open, even one that has ended since.
+ * less any that ran again while it was open, even one that has ended since. The hub checks the end
+ * this window knows. For a terminal whose end it does not know, listed ended when it opened, only
+ * its connection tells of a new run: cut meanwhile, that terminal stays.
  */
 async function onPurgeDead(channelIds: string[]): Promise<void> {
 	const ends = new Map(channelIds.map((id) => [id, channelsStore.recordedEndId(id)]));
+	let cut = !sessionStore.connected;
+	const stopWatching = watch(
+		() => sessionStore.connected,
+		(connected) => {
+			if (!connected) cut = true;
+		},
+		{ flush: 'sync' },
+	);
 	const one = isSingular(language.locale, ends.size);
 	const confirmed = await askToConfirm({
 		title: copy(one ? confirmationMessages.clearOne : confirmationMessages.clearMany, {
@@ -2839,10 +2849,13 @@ async function onPurgeDead(channelIds: string[]): Promise<void> {
 		message: copy(one ? confirmationMessages.clearOneLoss : confirmationMessages.clearManyLoss),
 		confirmLabel: copy(confirmationMessages.delete),
 	});
+	stopWatching();
 	if (!confirmed) return;
-	const same = channelIds.filter(
-		(id) => channelsStore.statusOf(id) === 'dead' && channelsStore.recordedEndId(id) === ends.get(id),
-	);
+	const same = channelIds.filter((id) => {
+		const end = ends.get(id);
+		if (end === undefined && cut) return false;
+		return channelsStore.statusOf(id) === 'dead' && channelsStore.recordedEndId(id) === end;
+	});
 	if (same.length === 0) return;
 	// A tab closes once the hub has deleted every terminal it shows: a purge it
 	// refused, or a terminal brought back meanwhile, leaves its tab (#1117).

@@ -3702,8 +3702,8 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 		expect(store.channelHostMap.get("ch-a")).toBe("host-1");
 	});
 
-	// Wrong implementation: tombstone only the ids that were dead before the DELETE.
-	it("a channel that ended while the purge was in flight goes with it", async () => {
+	// Wrong implementation: remove every channel ended by the time the hub answers.
+	it("a channel that ended while the purge of another was in flight stays", async () => {
 		const { store, fetching, release } = await listedThenFetching([
 			row("ch-a", "dead"),
 			row("ch-b", "live"),
@@ -3720,7 +3720,7 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 			init?.method === "DELETE"
 				? hubAnswer.then(() => ({
 						ok: true,
-						json: () => Promise.resolve({ ok: true, purged: 2, purged_ids: ["ch-a", "ch-b"] }),
+						json: () => Promise.resolve({ ok: true, purged: 1, purged_ids: ["ch-a"] }),
 					}))
 				: held(url, init),
 		);
@@ -3728,13 +3728,13 @@ describe("useChannelsStore — a channel deleted while a list fetch is in flight
 		const purging = store.purgeDeadChannels(["ch-a"]);
 		store.updateChannelStatus("ch-b", "dead", 0);
 		answer();
-		expect(await purging).toEqual(["ch-a", "ch-b"]);
+		expect(await purging).toEqual(["ch-a"]);
 		release();
 		await fetching;
 
-		expect(store.channels.map((c) => c.id)).toEqual([]);
+		expect(store.channels.map((c) => c.id)).toEqual(["ch-b"]);
 		expect(store.channelHostMap.has("ch-a")).toBe(false);
-		expect(store.channelHostMap.has("ch-b")).toBe(false);
+		expect(store.channelHostMap.has("ch-b")).toBe(true);
 	});
 
 	// Wrong implementation: with no ids in the answer, fall back to the ids read before the request.

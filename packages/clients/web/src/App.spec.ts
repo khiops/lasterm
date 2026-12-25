@@ -5190,9 +5190,7 @@ describe("the settings the window reads", () => {
 			await click("Close All");
 
 			expect(confirmationAsked()).toBe(true);
-			expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
-				"Close 3 terminals?",
-			);
+			expect(document.querySelector(".confirm-dialog")?.textContent).toContain("Close 3 tabs?");
 			expect(tabs()).toHaveLength(3);
 			await click("Close", document.querySelector(".confirm-dialog") ?? document);
 			expect(tabs()).toEqual([]);
@@ -5220,7 +5218,7 @@ describe("the settings the window reads", () => {
 
 			expect(confirmationAsked()).toBe(true);
 			expect(document.querySelector(".confirm-dialog")?.textContent).toContain(
-				"Close 2 other terminals?",
+				"Close 2 other tabs?",
 			);
 			expect(tabs()).toHaveLength(3);
 			await click("Close", document.querySelector(".confirm-dialog") ?? document);
@@ -7278,8 +7276,8 @@ describe("a tab's menu", () => {
 		});
 
 		it.each([
-			["Close Others", "TAB-A1", "Close 1 other terminal?", ["A1"]],
-			["Close All", "TAB-A1", "Close 2 terminals?", []],
+			["Close Others", "TAB-A1", "Close 1 other tab?", ["A1"]],
+			["Close All", "TAB-A1", "Close 2 tabs?", []],
 		])("%s asks about the tabs of the host in view", async (text, on, title, left) => {
 			await twoHosts({ ui: perHost, layout: { tabs: tabsOf("A1", "B1", "A2") } });
 
@@ -7299,8 +7297,56 @@ describe("a tab's menu", () => {
 
 			await choose("TAB-A1", "Close Others");
 
-			expect(question()).toContain("Close 2 other terminals?");
+			expect(question()).toContain("Close 2 other tabs?");
 		});
+
+		// A tab of three terminals, one of them ended: neither all the terminals nor those running
+		// are as many as the tabs.
+		it.each([
+			["en", "Close Others", "Close 1 other tab?", "Terminals still running will keep running."],
+			["en", "Close All", "Close 2 tabs?", "Terminals still running will keep running."],
+			[
+				"fr",
+				"Fermer les autres onglets",
+				"Fermer 1 autre onglet ?",
+				"Les terminaux encore actifs continueront de fonctionner.",
+			],
+			[
+				"fr",
+				"Fermer tous les onglets",
+				"Fermer 2 onglets ?",
+				"Les terminaux encore actifs continueront de fonctionner.",
+			],
+		])(
+			"names the tabs it counts, one of them split (%s, %s)",
+			async (language, text, title, line) => {
+				await twoHosts({
+					channels: [live("A1"), live("A2"), ended("A3"), live("B1", HOST_B)],
+					layout: {
+						tabs: [
+							{
+								id: "TAB-1",
+								root: split(
+									"vertical",
+									term("A1", "P-1"),
+									split("horizontal", term("A2", "P-2"), term("A3", "P-3")),
+								),
+								activePane: "P-1",
+							},
+							...tabsOf("B1"),
+						],
+					},
+				});
+				await useDisplayLanguageStore().choose(language);
+				await settle();
+
+				await choose("TAB-B1", text);
+
+				const asked = question().replace(/\s+/g, " ");
+				expect(asked).toContain(title);
+				expect(asked).toContain(line);
+			},
+		);
 
 		it("Close Others brings its own tab to the front, past one the bar does not show", async () => {
 			await twoHosts({
@@ -7378,7 +7424,7 @@ describe("a tab's menu", () => {
 
 			expect(labels()).toEqual(["A2", "A1", "B1"]);
 			await choose("TAB-1", "Close All");
-			expect(question()).toContain("Close 1 terminal?");
+			expect(question()).toContain("Close 1 tab?");
 			await click("Close", document.querySelector(".confirm-dialog") as Element);
 
 			expect(labels()).toEqual(["A2", "A1"]);
@@ -7397,7 +7443,7 @@ describe("a tab's menu", () => {
 			});
 
 			await choose("TAB-A1", "Close All");
-			expect(question()).toContain("Close 1 terminal?");
+			expect(question()).toContain("Close 1 tab?");
 			await click("Close", document.querySelector(".confirm-dialog") as Element);
 
 			expect(labels()).toEqual(["A1", "B1"]);

@@ -2161,9 +2161,9 @@ that upload, queues again what failed or was interrupted, and leaves the cancell
 whoever cancelled them; a cancelled folder is made again only for a file in it that goes again.
 When that upload can no longer be joined (discarded, every file placed or skipped, its files
 changed, or another window sends it), the hub starts nothing and answers `TRANSFER_NOT_FOUND`; the
-window says so and keeps the state the hub last gave for the upload. An absent or null `rejoin` is
-a start without it; any other value that names no such upload is refused the same way. A hub that
-does not know the field joins as for a drop.
+window says so and shows the upload as interrupted, unless the hub has said since the start that it
+is running or done. An absent or null `rejoin` is a start without it; any other value that names no
+such upload is refused the same way. A hub that does not know the field joins as for a drop.
 A file sent again as it changed is compared as it is now. A window that no longer holds the files
 asks which upload a drop would join, before it starts it (`POST /api/transfers/would-join`, § 6).
 

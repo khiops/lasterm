@@ -382,11 +382,13 @@ export function buildTree(
 		const { kind, state } = entry.item;
 		const own = kind === "file" ? countItems([entry.item]) : null;
 		const counts = children.map((child) => child.counts);
+		const noFiles = counts.every((held) => held.files === 0);
 		const asks =
-			direction === "download" &&
-			(state === "failed" ||
-				state === "conflict" ||
-				(state === "cancelled" && counts.every((held) => held.files === 0)));
+			(direction === "download" &&
+				(state === "failed" || state === "conflict" || (state === "cancelled" && noFiles))) ||
+			// An upload's empty folder can itself fail to be created (#1470); the hub retries that
+			// folder, and the row must offer the button just as a download's does.
+			(direction === "upload" && state === "failed" && noFiles);
 		if (own === null && asks) counts.push({ files: 0, bytes: 0, acked: 0, states: { [state]: 1 } });
 		return {
 			item: entry.item,

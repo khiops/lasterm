@@ -4973,7 +4973,9 @@ describe("deleting every ended terminal from the sidebar", () => {
 		await answer("Delete");
 
 		await vi.waitFor(() => expect(listed("T2")).toBe(false));
-		expect(deleted(hub)).toEqual(["T2"]);
+		expect(hub.rest.find((c) => c.path === "/api/channels/dead/named")?.body).toEqual({
+			channels: [{ id: "T2", end_id: "END2" }],
+		});
 		expect(listed("T1")).toBe(true);
 	});
 

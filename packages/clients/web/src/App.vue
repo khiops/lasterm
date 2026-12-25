@@ -2827,9 +2827,9 @@ function onAddChannelGroupFromSidebar(): void {
 
 /**
  * Delete these ended terminals and their history, once asked (#1479): those the question counts,
- * less any that ran again while it was open, even one that has ended since. The hub checks the end
- * this window knows. For a terminal whose end it does not know, listed ended when it opened, only
- * its connection tells of a new run: cut meanwhile, that terminal stays.
+ * less any this window heard run again while it was open, even one that has ended since. The hub
+ * checks the end this window knows. For a terminal listed ended when the window opened, it knows
+ * none, and only its connection tells of a new run: cut meanwhile, that terminal stays.
  */
 async function onPurgeDead(channelIds: string[]): Promise<void> {
 	const ends = new Map(channelIds.map((id) => [id, channelsStore.recordedEndId(id)]));

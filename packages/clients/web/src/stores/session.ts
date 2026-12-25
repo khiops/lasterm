@@ -61,10 +61,14 @@ export const useSessionStore = defineStore("session", () => {
 		disconnect: null,
 		reconnect: null,
 	};
+	/** The client keeps its message handlers across drops and disconnect(): installed once. */
+	let _handlersRegistered = false;
 	/** Guard against multiple concurrent connect() calls from parallel pane mounts. */
 	let _connectPromise: Promise<void> | null = null;
 	/** The handshake in flight on the socket now open, joined rather than redone. */
 	let _authPromise: Promise<void> | null = null;
+	/** The latest handshake: the only one that acts on the hub's answer. */
+	let _latestHandshake = 0;
 
 	/**
 	 * Connect to hub WebSocket, send AUTH, then wait for AUTH_OK or AUTH_FAIL.
@@ -114,6 +118,9 @@ export const useSessionStore = defineStore("session", () => {
 	async function _doConnect(): Promise<void> {
 		const wsUrl = `${hubWsUrl()}/ws`;
 		await wsClient.connect(wsUrl);
+		// The connection this window had is back, on a caller's request rather than
+		// the client's retry: every pane needs what a reconnection does (#1466).
+		if (_unsubs.reconnect !== null) return _reconnected();
 		connected.value = true;
 
 		// Install lifecycle truth before any authentication or setup can fail.
@@ -121,6 +128,7 @@ export const useSessionStore = defineStore("session", () => {
 		_unsubs.disconnect = wsClient.onDisconnect(() => {
 			connected.value = false;
 			authenticated.value = false;
+			_abandonRefresh();
 			useKeybindingsStore().disconnected();
 			// Binary decisions belong to the socket that received them.
 			useAgentVerifyStore().clearPrompts();
@@ -129,46 +137,86 @@ export const useSessionStore = defineStore("session", () => {
 		});
 
 		// Re-authenticate and refresh state after each WS auto-reconnect.
-		_unsubs.reconnect = wsClient.onReconnect(async () => {
-			const revision = ++newestHostRefresh;
-			refreshingHostsAfterReconnect.value = true;
-			const finishHostRefresh = () => {
-				if (revision === newestHostRefresh) refreshingHostsAfterReconnect.value = false;
-			};
-			try {
-				connected.value = true;
-				authenticated.value = false;
-				useKeybindingsStore().disconnected();
-				await _authenticate();
-				void useConfigStore().loadUiConfig();
-				// What this window was sending, the hub interrupted when the socket went: the same
-				// trees again join those uploads (#837).
-				useTransfersStore().rejoin();
-				// Re-fetch state after reconnect
-				const hostsStore2 = useHostsStore();
-				await hostsStore2.fetchHosts();
-				finishHostRefresh();
-				// A HOSTS_CHANGED sent while the socket was down reached nobody
-				// here: the groups are read again too, renamed or deleted meanwhile.
-				hostsStore2.hubChanged("groups");
-				const channelsStore2 = useChannelsStore();
-				if (channelsStore2.activeHostId) {
-					await channelsStore2.fetchChannels(channelsStore2.activeHostId);
-				}
-				await useConfigStore().loadProfile();
-				const notifStore = useNotificationStore();
-				for (const ch of channelsStore2.channels) {
-					if (ch.id !== channelsStore2.selectedChannelId) notifStore.setActivity(ch.id);
-				}
-				reconnectCount.value++;
-			} catch (err) {
-				console.error("[session] Reconnect auth failed:", err);
-			} finally {
-				finishHostRefresh();
-			}
+		_unsubs.reconnect = wsClient.onReconnect(() => {
+			// A failure is logged where the refresh waits for the handshake.
+			_reconnected().catch(() => undefined);
 		});
 
-		// Register write-lock message routing before authenticating
+		if (!_handlersRegistered) {
+			_handlersRegistered = true;
+			_registerHandlers();
+		}
+
+		// Authenticate immediately after connecting
+		await _authenticate();
+	}
+
+	/**
+	 * A connection made after a drop, by the client's retry or by a caller: authenticate it, then
+	 * read again what was missed. Settles with the handshake, which is all a caller waits for.
+	 */
+	function _reconnected(): Promise<void> {
+		connected.value = true;
+		authenticated.value = false;
+		useKeybindingsStore().disconnected();
+		const handshake = _authenticate();
+		void _refreshAfterReconnect(handshake);
+		return handshake;
+	}
+
+	/**
+	 * The refresh under way takes no further step and announces no reconnection: its socket is
+	 * gone. A read it already asked a store for still ends there.
+	 */
+	function _abandonRefresh(): void {
+		newestHostRefresh++;
+		refreshingHostsAfterReconnect.value = false;
+	}
+
+	async function _refreshAfterReconnect(handshake: Promise<void>): Promise<void> {
+		const revision = ++newestHostRefresh;
+		refreshingHostsAfterReconnect.value = true;
+		// Dropped since: the connection that follows does this work, all of it.
+		const overtaken = () => revision !== newestHostRefresh;
+		const finishHostRefresh = () => {
+			if (!overtaken()) refreshingHostsAfterReconnect.value = false;
+		};
+		try {
+			await handshake;
+			if (overtaken()) return;
+			void useConfigStore().loadUiConfig();
+			// What this window was sending, the hub interrupted when the socket went: the same
+			// trees again join those uploads (#837).
+			useTransfersStore().rejoin();
+			// Re-fetch state after reconnect
+			const hostsStore = useHostsStore();
+			await hostsStore.fetchHosts();
+			if (overtaken()) return;
+			finishHostRefresh();
+			// A HOSTS_CHANGED sent while the socket was down reached nobody
+			// here: the groups are read again too, renamed or deleted meanwhile.
+			hostsStore.hubChanged("groups");
+			const channelsStore = useChannelsStore();
+			if (channelsStore.activeHostId) {
+				await channelsStore.fetchChannels(channelsStore.activeHostId);
+				if (overtaken()) return;
+			}
+			await useConfigStore().loadProfile();
+			if (overtaken()) return;
+			const notifStore = useNotificationStore();
+			for (const ch of channelsStore.channels) {
+				if (ch.id !== channelsStore.selectedChannelId) notifStore.setActivity(ch.id);
+			}
+			reconnectCount.value++;
+		} catch (err) {
+			console.error("[session] Reconnect auth failed:", err);
+		} finally {
+			finishHostRefresh();
+		}
+	}
+
+	/** Route the hub's messages to the stores. */
+	function _registerHandlers(): void {
 		const writeLockStore = useWriteLockStore();
 		writeLockStore.setWsClient(wsClient);
 		_registerWriteLockHandlers(writeLockStore);
@@ -210,9 +258,6 @@ export const useSessionStore = defineStore("session", () => {
 		useTransfersStore().registerHandlers(wsClient);
 		// Recordings (#80): which terminals record, for their REC mark.
 		useRecordingsStore().registerHandlers(wsClient);
-
-		// Authenticate immediately after connecting
-		await _authenticate();
 	}
 
 	/**
@@ -237,37 +282,43 @@ export const useSessionStore = defineStore("session", () => {
 		const authStore = useAuthStore();
 
 		return new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(() => {
+			// A socket dropped before its answer leaves its caller waiting: the next
+			// one's answer, which its own handshake acts on, settles that caller too.
+			const handshake = ++_latestHandshake;
+			const settled = () => {
+				clearTimeout(timer);
 				unsubOk();
 				unsubFail();
+				return handshake === _latestHandshake;
+			};
+			const timer = setTimeout(() => {
+				settled();
 				reject(new Error("AUTH timeout — no response after 10s"));
 			}, 10_000);
 
 			const unsubOk = wsClient.on("AUTH_OK", (msg) => {
 				if (msg.type === "AUTH_OK") {
-					clearTimeout(timer);
-					unsubOk();
-					unsubFail();
-					authStore.setClientId(msg.clientId);
-					hubEchoesSpawnRequestId.value = msg.echoesSpawnRequestId === true;
-					authenticated.value = true;
-					authFailed.value = false;
-					useKeybindingsStore().connected();
-					// A start or end missed while the socket was down, on any host (#80).
-					void useRecordingsStore().refresh();
-					useLoggingStore().changed();
+					if (settled()) {
+						authStore.setClientId(msg.clientId);
+						hubEchoesSpawnRequestId.value = msg.echoesSpawnRequestId === true;
+						authenticated.value = true;
+						authFailed.value = false;
+						useKeybindingsStore().connected();
+						// A start or end missed while the socket was down, on any host (#80).
+						void useRecordingsStore().refresh();
+						useLoggingStore().changed();
+					}
 					resolve();
 				}
 			});
 
 			const unsubFail = wsClient.on("AUTH_FAIL", (msg) => {
 				if (msg.type === "AUTH_FAIL") {
-					clearTimeout(timer);
-					unsubOk();
-					unsubFail();
-					authenticated.value = false;
-					authFailed.value = true;
-					useKeybindingsStore().disconnected();
+					if (settled()) {
+						authenticated.value = false;
+						authFailed.value = true;
+						useKeybindingsStore().disconnected();
+					}
 					reject(new Error(`AUTH_FAIL: ${msg.message}`));
 				}
 			});
@@ -785,6 +836,7 @@ export const useSessionStore = defineStore("session", () => {
 		wsClient.close();
 		connected.value = false;
 		authenticated.value = false;
+		_abandonRefresh();
 		currentChannelId.value = null;
 	}
 

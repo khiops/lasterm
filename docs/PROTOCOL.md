@@ -2154,16 +2154,20 @@ it was sending becomes `interrupted`, its temporaries kept. The same drop again,
 of the same token (TRANSFER_START with the same destination and the same tree: relative paths,
 kinds, sizes and times), joins that upload: `joined: true`, the item ids those of the upload,
 placed files skipped, interrupted ones resumed, the rest sent, cancelled files included. The web
-client does it by itself for a socket that comes back while the page still holds the files (#837):
-it sends each such upload's TRANSFER_START again once AUTH_OK is in, with the destination ACCEPTED
-gave, and the upload's id in `rejoin`. That id tells the hub that nobody asked (#1462): it joins
+client does it by itself for a socket that comes back while the page still holds the files (#837),
+for each upload the page started from a drop and that had a file queued, sending or verifying when
+the socket went: it sends that upload's TRANSFER_START again once AUTH_OK is in, with the
+destination ACCEPTED gave, and the upload's id in `rejoin`. One that only waited for an answer, to a
+conflict say, is listed with the interrupted uploads, for a resume. That id tells the hub that nobody asked (#1462): it joins
 that upload, queues again what failed or was interrupted, and leaves the cancelled files alone,
 whoever cancelled them; a cancelled folder is made again only for a file in it that goes again.
 When that upload can no longer be joined (discarded, every file placed or skipped, its files
 changed, or another window sends it), the hub starts nothing and answers `TRANSFER_NOT_FOUND`; the
 window says so and shows the upload as interrupted, unless the hub has said since the start that it
 is running or done. An absent or null `rejoin` is a start without it; any other value that names no
-such upload is refused the same way. A hub that does not know the field joins as for a drop.
+such upload is refused the same way. A hub that does not know the field joins as for a drop. After
+the TRANSFER_ACCEPTED of any start that joins, the hub sends that window the upload's TRANSFER_STATE,
+which it may have missed; a change of state is still said to every window, that one included.
 A file sent again as it changed is compared as it is now. A window that no longer holds the files
 asks which upload a drop would join, before it starts it (`POST /api/transfers/would-join`, § 6).
 
@@ -2258,7 +2262,8 @@ only a window takes an upload up again, with a RESUME or a start that joins it. 
 upload whose window is still open and whose link merely dropped resumes by itself when the hub
 reconnects its host, but for its cancelled files, which stay so (#1447). A same drop again
 (TRANSFER_START with the same tree) joins an interrupted upload after a restart as before one, and
-so does by itself a window that was open all along and still holds the files (`rejoin`, above).
+so does by itself a window that was open all along, for what it was sending from a drop (`rejoin`,
+above).
 
 Over SSH commands a file resumed after a restart is checked by size and reported `size_resumed`.
 Over SSH commands a chunk is answered once the connection took it, so after a crash the host may

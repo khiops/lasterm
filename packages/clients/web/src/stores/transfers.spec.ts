@@ -527,6 +527,8 @@ describe("panes closing, and the connection coming back", () => {
 			"photos/ : L’envoi ne peut pas continuer depuis cette fenêtre : This upload cannot go on from this window",
 		]);
 		expect(transfers().interrupted.map((upload) => upload.id)).toEqual([T1]);
+		// Its folder's handle was found again: Resume is offered on it.
+		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 		expect([...handles.uploads.keys()]).toEqual([T1]);
 		expect(handles.items.get(T1)).toHaveLength(3);
 	});

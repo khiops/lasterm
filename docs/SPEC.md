@@ -300,11 +300,10 @@ Local daemon, single process, binds to 127.0.0.1.
   (`TRANSFERS_WOULD_STOP`)
 - Kept in `meta.db` (`transfers`, `transfer_items`, STORAGE.md § 3.9, #860): state changes at once,
   each file's acknowledged prefix every 8 MiB or 2 s and when the hub quits. After a restart every
-  upload that was moving is interrupted and listed in STATE_SYNC; only a window takes it up: one
-  that still holds what was dropped joins it by itself, its cancelled files left alone (#1462), a
-  same drop joins it, or a `TRANSFER_RESUME` does, its hosts reached one at a time through the
-  interactive Connect,
-  each temporary cut to what its host acknowledged, a missing or short one started again, a placed
+  upload that was moving is interrupted and listed in STATE_SYNC; only a window takes it up: the one
+  that was sending it from a drop, still open, joins it by itself, its cancelled files left alone
+  (#1462), a same drop joins it, or a `TRANSFER_RESUME` does, its hosts reached one at a time through
+  the interactive Connect, each temporary cut to what its host acknowledged, a missing or short one started again, a placed
   file never sent again. A cancelled question leaves it resumable, saying why. One whose window is
   still open and whose link merely dropped resumes when the hub reconnects the host
 - A hub that stops (quit, stop, a signal) gives what it serves a second to finish, then ends it: a
@@ -636,8 +635,9 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   did not get through, or `ITEM_BUSY`, is sent again from the same offset up to five times (0.5 s to
   8 s apart), then the file is cancelled at the hub, so that it holds no place, and a Retry sends it
   again. The loop waits on the hub's answers, not on timers, so a hidden window keeps uploading. A
-  window whose connection came back starts the same tree again, naming the upload (`rejoin`), which
-  joins what it was sending and leaves its cancelled files alone (#1462); a re-drop after a reload
+  window whose connection came back starts again the tree of each upload from a drop that had a file
+  queued, sending or verifying, naming the upload (`rejoin`), which joins it and leaves its cancelled
+  files alone (#1462); a re-drop after a reload
   joins too, and sends them (PROTOCOL.md § 4.19): the window asks the hub which upload the drop
   goes on with (`POST /api/transfers/would-join`), takes its folder, and says so in the card
   as long as the drop goes there. A window learns of an upload it does

@@ -1358,25 +1358,37 @@ export class TransferService {
 		tokenId: string | null,
 		rejoin: unknown,
 	): Upload | null {
-		return (
-			this.leftUploads(hostId, signature, tokenId).find(
-				(upload) => upload.dir === dir && (rejoin === null || upload.id === rejoin),
-			) ?? null
-		);
+		if (rejoin === null) {
+			const left = this.leftUploads(hostId, signature, tokenId);
+			return left.find((upload) => upload.dir === dir) ?? null;
+		}
+		const named = typeof rejoin === "string" ? this.uploads.get(rejoin) : undefined;
+		if (named === undefined || named.dir !== dir) return null;
+		return this.isLeft(named, hostId, signature, tokenId) ? named : null;
 	}
 
 	/** The uploads of a tree to a host that this device's windows left with files still to send. */
 	private leftUploads(hostId: string, signature: string, tokenId: string | null): Upload[] {
-		return [...this.uploads.values()].filter(
-			(upload) =>
-				upload.source === null &&
-				upload.hostId === hostId &&
-				// Its bytes are taken from its own device alone (`receive`).
-				upload.tokenId === tokenId &&
-				upload.signature === signature &&
-				upload.items.some(
-					(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
-				),
+		return [...this.uploads.values()].filter((upload) =>
+			this.isLeft(upload, hostId, signature, tokenId),
+		);
+	}
+
+	private isLeft(
+		upload: Upload,
+		hostId: string,
+		signature: string,
+		tokenId: string | null,
+	): boolean {
+		return (
+			upload.source === null &&
+			upload.hostId === hostId &&
+			// Its bytes are taken from its own device alone (`receive`).
+			upload.tokenId === tokenId &&
+			upload.signature === signature &&
+			upload.items.some(
+				(item) => item.kind === "file" && item.state !== "placed" && item.state !== "skipped",
+			)
 		);
 	}
 

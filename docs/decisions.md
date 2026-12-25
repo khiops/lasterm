@@ -356,8 +356,8 @@ NODE-SQLITE (#893).
 ## UPLOAD-RESUME-CLIENT — a resume after a restart starts from a click, checks every file, and asks before resending a changed one (#837, 2026-11-06)
 
 - **The click asks, and nothing else does.** This is about files read again from kept handles; a page
-  that stayed open while the hub restarted still holds what was dropped, and joins its upload by
-  itself (PROTOCOL.md § 4.19). After a restart a handle read back from IndexedDB is in
+  that stayed open while the hub restarted joins by itself what it was sending from a drop
+  (PROTOCOL.md § 4.19). After a restart a handle read back from IndexedDB is in
   the "prompt" state, and `requestPermission` needs the user activation of a click; in WebView2,
   `queryPermission` answers "prompt" even when a saved grant lets `requestPermission` through at
   once. So Resume asks every kept root inside its click, before anything is awaited, and never

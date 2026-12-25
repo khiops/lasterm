@@ -402,7 +402,7 @@
 						tabindex="0"
 						:aria-valuenow="filesPanelWidth"
 						:aria-valuemin="TRANSFER_PANEL_WIDTH_MIN"
-						:aria-valuemax="filesPanelMax"
+						:aria-valuemax="filesPanelDragMax"
 						@mousedown="filesPanelResize.onMouseDown"
 						@dblclick="onFilesWidthReset"
 						@keydown="onFilesWidthKey"

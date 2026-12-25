@@ -117,6 +117,16 @@ describe("what the overlay says", () => {
 			"Drop to upload to AD",
 		);
 	});
+
+	it("agrees with one item, and with several, in French", () => {
+		const said = (count: number) =>
+			overlayText(
+				{ count, hostLabel: "AD", dir: null, origin: "terminal" },
+				{ locale: "fr", formatLocale: "fr-FR" },
+			);
+		expect(said(1)).toBe("Déposez 1 élément pour l’envoyer vers AD");
+		expect(said(2)).toBe("Déposez 2 éléments pour les envoyer vers AD");
+	});
 });
 
 const tree: WalkedItem[] = [
@@ -157,6 +167,23 @@ describe("what the confirmation says", () => {
 			),
 		).toBe("hello.txt\u00a0: 1 fichier, 16 o");
 	});
+
+	it.each([
+		["fr", "1 fichier (1 masq.), 1 dossier (1 vide), 1 o; 1 illisible ignoré"],
+		["es", "1 archivo (1 oculto), 1 carpeta (1 vacía), 1 B; 1 ilegible omitido"],
+		["pt-BR", "1 arquivo (1 oculto), 1 pasta (1 vazia), 1 B; 1 ilegível ignorado"],
+	])(
+		"agrees with a single hidden file, empty folder and unreadable entry in %s",
+		(locale, text) => {
+			const said = walkSummary(
+				[{ name: "photos", kind: "directory" }],
+				{ files: 1, folders: 1, emptyFolders: 1, hidden: 1, bytes: 1 },
+				[{ relPath: "photos/x", reason: "unreadable" }],
+				{ locale, formatLocale: locale },
+			);
+			expect(said.replaceAll("\u00a0", " ").replace(/^photos\/ ?: /, "")).toBe(text);
+		},
+	);
 
 	it("lists every name a Windows host refuses, case clashes and long paths, before any byte moves", () => {
 		const problems = windowsNameProblems("C:\\Users\\pi", tree);

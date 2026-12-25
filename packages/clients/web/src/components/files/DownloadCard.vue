@@ -177,7 +177,11 @@ const summary = computed(() => {
 		...(counts.folders > 0 ? [folders(counts.folders)] : []),
 		size(counts.bytes),
 	].join(", ");
-	return counts.hidden > 0 ? t(copy.hidden, { summary: held, count: number(counts.hidden) }) : held;
+	if (counts.hidden === 0) return held;
+	return t(isSingular(language.locale, counts.hidden) ? copy.hiddenOne : copy.hiddenMany, {
+		summary: held,
+		count: number(counts.hidden),
+	});
 });
 /** Whose rules the names break: the archive's own on a system that would hold them. */
 const namesText = computed(() => {

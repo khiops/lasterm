@@ -32,13 +32,50 @@
 			/>
 			<nav v-else class="files-crumbs" :aria-label="t('path')" @dblclick="startEditing">
 				<ol ref="crumbsList">
-					<li v-for="(crumb, i) in crumbs" :key="crumb.path">
+					<li v-if="folded > 0" class="files-crumbs__more">
+						<AppButton
+							ref="moreButton"
+							kind="quiet"
+							size="small"
+							icon
+							:label="t('foldersAbove')"
+							aria-haspopup="menu"
+							:aria-expanded="moreAt !== null"
+							@click="toggleMore"
+						>
+							…
+						</AppButton>
+						<AppMenu
+							:open="moreAt !== null"
+							:x="moreAt?.x ?? 0"
+							:y="moreAt?.y ?? 0"
+							:label="t('foldersAbove')"
+							:return-to="moreButtonEl"
+							:opener="moreButtonEl"
+							@close="moreAt = null"
+						>
+							<AppMenuItem
+								v-for="crumb in crumbs.slice(0, folded)"
+								:key="crumb.path"
+								@choose="browseTo(crumb.path)"
+							>
+								{{ crumb.label }}
+							</AppMenuItem>
+						</AppMenu>
+					</li>
+					<li
+						v-for="(crumb, i) in crumbs"
+						:key="crumb.path"
+						data-crumb
+						:class="{ 'files-crumbs__folded': i < folded }"
+					>
 						<span v-if="i > 0" class="files-crumbs__sep" aria-hidden="true">›</span>
 						<AppButton
 							kind="quiet"
 							size="small"
 							class="files-crumb"
 							:aria-current="i === crumbs.length - 1 ? 'location' : undefined"
+							:title="i === crumbs.length - 1 ? crumb.label : undefined"
 							@click="browseTo(crumb.path)"
 						>
 							{{ crumb.label }}
@@ -222,7 +259,7 @@
 				@close="closeColumnsMenu"
 			/>
 			<p v-if="listing !== null && listing.truncated > 0" class="files-note files-note--foot">
-				{{ t('truncated', { count: numberFormat.format(listing.truncated) }) }}
+				{{ t(isSingular(language.locale, listing.truncated) ? 'truncatedOne' : 'truncatedMany', { count: numberFormat.format(listing.truncated) }) }}
 			</p>
 		</div>
 
@@ -387,6 +424,7 @@ import { type DownloadStart, downloadHostFile } from "../../utils/host-download.
 import { createHostFolder, type FileListingView, listHostFiles } from "../../utils/host-files.js";
 import { hostConnectionFailure } from "../../utils/host-connection.js";
 import { isTauriRuntime } from "../../utils/tauri-runtime.js";
+import { placedIn } from "../../utils/transfers-view.js";
 import { overlayText, refusalText } from "../../utils/upload-drop.js";
 import AppButton from "../AppButton.vue";
 import AppMenu from "../AppMenu.vue";
@@ -478,6 +516,9 @@ const names = computed(() => sorted.value.map((entry) => entry.name));
 const selection = useNameSelection(names);
 const now = ref(new Date());
 let sequence = 0;
+/** An upload placed something in the folder shown since its listing was asked for (#1481). */
+let outdated = false;
+let listAgain: ReturnType<typeof setTimeout> | null = null;
 /** The entry to put the keyboard on once its parent is listed: the folder left by Up, in the folder asked for, or one just made, in the path it was made in. */
 let focusNext: { name: string; asked?: string | undefined; path?: string } | null = null;
 
@@ -533,14 +574,19 @@ const failureText = computed(() => {
 	return failed.message;
 });
 
-async function load(): Promise<void> {
+/** Lists the folder; `unasked`, nobody waits for it: an answer that is of no use changes nothing. */
+async function load(unasked = false): Promise<void> {
 	const mine = ++sequence;
+	outdated = false;
+	if (listAgain !== null) clearTimeout(listAgain);
+	listAgain = null;
 	const channelId = props.channelId;
 	const folder = wanted.value;
 	loading.value = true;
 	const answer = await listHostFiles(props.channelId, folder, props.showHidden);
 	if (mine !== sequence) return;
 	loading.value = false;
+	if (unasked && (!answer.ok || answer.value.path !== listing.value?.path)) return;
 	now.value = new Date();
 	if (!answer.ok) {
 		failure.value = answer;
@@ -554,6 +600,7 @@ async function load(): Promise<void> {
 	const changed = listing.value?.path !== answer.value.path;
 	// The entry the keyboard is on, to find again where a reload puts it in the order shown.
 	const kept = changed ? undefined : sorted.value[current.value]?.name;
+	const held = unasked && listEl.value?.contains(document.activeElement) === true;
 	listing.value = answer.value;
 	listedFor.value = channelId;
 	selection.listed(`${channelId} ${answer.value.path}`);
@@ -567,6 +614,14 @@ async function load(): Promise<void> {
 	if (named !== -1) current.value = named;
 	else if (changed || current.value >= answer.value.entries.length) current.value = 0;
 	if (named !== -1 && asked !== null) void nextTick(() => focusRow(named));
+	else if (held) void nextTick(keepKeyboard);
+}
+
+/** A row drawn elsewhere in the order loses the keyboard: it gets it back, the list unscrolled. */
+function keepKeyboard(): void {
+	const list = listEl.value;
+	if (list === null || list.contains(document.activeElement)) return;
+	list.querySelector<HTMLElement>(`[data-index="${current.value}"]`)?.focus({ preventScroll: true });
 }
 
 watch(
@@ -628,25 +683,56 @@ function toggleFollowing(): void {
 	}
 }
 
-// A path longer than the bar shows its end: the folder listed, and the ones just above it.
+// A path longer than the bar shows whole folders only, the one listed always: those it leaves out,
+// from the top, are in the menu "…" opens (#1483). They stay drawn unseen, to be measured.
 const crumbsList = ref<HTMLElement | null>(null);
-function showPathEnd(): void {
+const folded = ref(0);
+/** The room of "…" and its separator, as `.files-crumbs__more` has it. */
+const MORE_WIDTH = 32;
+
+function fitPath(): void {
 	const list = crumbsList.value;
-	if (list !== null) list.scrollLeft = list.scrollWidth;
+	if (list === null) return;
+	const widths = [...list.querySelectorAll<HTMLElement>("[data-crumb]")].map((el) => {
+		const button = el.querySelector("button");
+		return el.offsetWidth + (button === null ? 0 : button.scrollWidth - button.clientWidth);
+	});
+	let total = widths.reduce((sum, width) => sum + width, 0);
+	let hidden = 0;
+	while (hidden < widths.length - 1 && total + (hidden > 0 ? MORE_WIDTH : 0) > list.clientWidth) {
+		total -= widths[hidden++] ?? 0;
+	}
+	folded.value = hidden;
 }
-watch([crumbs, crumbsList], showPathEnd, { flush: "post" });
-// A bar wide enough for the whole path scrolls back to its start: made narrow again, it would
-// hide the folder listed.
+
+watch(
+	[crumbs, crumbsList],
+	() => {
+		moreAt.value = null;
+		fitPath();
+	},
+	{ flush: "post" },
+);
 watch(
 	crumbsList,
 	(list, _was, onCleanup) => {
 		if (list === null || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(showPathEnd);
+		const observer = new ResizeObserver(fitPath);
 		observer.observe(list);
 		onCleanup(() => observer.disconnect());
 	},
 	{ flush: "post" },
 );
+
+const moreAt = ref<{ x: number; y: number } | null>(null);
+const moreButton = ref<{ $el: HTMLButtonElement } | null>(null);
+const moreButtonEl = (): HTMLElement | null => moreButton.value?.$el ?? null;
+
+function toggleMore(): void {
+	const box = moreButtonEl()?.getBoundingClientRect();
+	moreAt.value =
+		moreAt.value !== null || box === undefined ? null : { x: box.left, y: box.bottom + 4 };
+}
 
 // ─── The path as text ────────────────────────────────────────────────────────
 
@@ -1154,9 +1240,34 @@ function requestWrite(): void {
 	writeLockStore.claim(props.channelId);
 }
 
-// ─── Uploads: a drop on the list or a folder row, and the pickers (#837) ─────
+// ─── What uploads place in the folder shown (#1481) ──────────────────────────
 
 const transfers = useTransfersStore();
+/** While an upload goes on, the time from one listing to the next. */
+const LIST_AGAIN_MS = 3_000;
+
+const arrived = computed(() => {
+	const at = listing.value?.path;
+	if (at === undefined || props.hostId === null) return null;
+	return { at, ...placedIn(transfers.uploads, props.hostId, at, style.value) };
+});
+
+// Listed at once when nothing moves any more, now and then before, and never twice at a time.
+watch([arrived, loading], ([now, busy], [before]) => {
+	if (now === null) return;
+	if (now.at !== before?.at) outdated = false;
+	else if (now.placed > before.placed) outdated = true;
+	if (!outdated || busy) return;
+	if (!now.moving) void load(true);
+	else listAgain ??= setTimeout(() => void load(true), LIST_AGAIN_MS);
+});
+
+onUnmounted(() => {
+	if (listAgain !== null) clearTimeout(listAgain);
+});
+
+// ─── Uploads: a drop on the list or a folder row, and the pickers (#837) ─────
+
 /** The folder row under the drag, or none: the folder shown. */
 const dropFolder = ref<string | null>(null);
 
@@ -1421,8 +1532,8 @@ defineExpose({ reload });
 	margin: 0;
 	padding: 0;
 	list-style: none;
-	overflow-x: auto;
-	scrollbar-width: none;
+	position: relative;
+	overflow: hidden;
 	white-space: nowrap;
 }
 
@@ -1432,13 +1543,35 @@ defineExpose({ reload });
 	align-items: center;
 }
 
+/* The folder listed is the last to give way, and ends with an ellipsis. */
+.files-crumbs li:last-child {
+	flex-shrink: 1;
+	min-width: 0;
+}
+
+.files-crumbs .files-crumbs__more {
+	width: 32px;
+}
+
+.files-crumbs .files-crumbs__folded {
+	position: absolute;
+	left: 0;
+	visibility: hidden;
+}
+
 .files-crumbs__sep {
 	color: var(--s-soft);
 }
 
 .files-crumbs .files-crumb {
+	display: block;
+	flex-shrink: 1;
+	min-width: 0;
 	padding: 0 5px;
+	overflow: hidden;
 	font-size: 12px;
+	line-height: 22px;
+	text-overflow: ellipsis;
 }
 
 .files-crumbs .files-crumb[aria-current="location"] {
@@ -1446,7 +1579,7 @@ defineExpose({ reload });
 	font-weight: 600;
 }
 
-/* Inside the box the folders scroll in, which would cut a ring drawn around them. */
+/* Inside the path's box, which would cut a ring drawn around them. */
 .files-crumbs .files-crumb:focus-visible {
 	outline-offset: -2px;
 }

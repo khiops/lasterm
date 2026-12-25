@@ -27,9 +27,11 @@ import { useDownloadsStore } from "../../stores/downloads.js";
 import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { contrastRatio, TEXT_CONTRAST_AA } from "../../stores/theme.js";
+import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
+import type { UploadView } from "../../utils/transfers-view.js";
 import FilesBrowser from "./FilesBrowser.vue";
 import FilesPanel from "./FilesPanel.vue";
 import {
@@ -829,28 +831,156 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		expect(root.querySelector(".files-list")?.clientHeight).toBeGreaterThanOrEqual(84);
 	});
 
-	it("shows the last of twelve folders, the first by scrolling the path", async () => {
-		const root = await mountDeep(300, false);
-		const path = root.querySelector(".files-crumbs ol") as HTMLElement;
-		const crumbs = [...root.querySelectorAll(".files-crumb")].map((el) => el as HTMLElement);
-		const inView = (el: HTMLElement | undefined): boolean => {
-			const box = (el as HTMLElement).getBoundingClientRect();
-			const view = path.getBoundingClientRect();
-			return box.right <= view.right + 1 && box.left >= view.left - 1;
-		};
-		expect(crumbs.at(-1)?.textContent?.trim()).toBe("a-long-folder-12");
-		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, false]);
-		path.scrollLeft = 0;
-		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([false, true]);
+	/** The path as it is drawn: whole folders, "…" for those left out, and whether each is whole. */
+	const pathShown = (root: HTMLElement): { text: string[]; cut: string[] } => {
+		const view = (root.querySelector(".files-crumbs") as HTMLElement).getBoundingClientRect();
+		const drawn = [...root.querySelectorAll<HTMLElement>(".files-crumbs button")].filter((el) =>
+			el.checkVisibility({ visibilityProperty: true }),
+		);
+		const name = (el: HTMLElement) => (el.textContent ?? "").trim();
+		const cut = drawn.filter((el) => {
+			const box = el.getBoundingClientRect();
+			const outside = box.left < view.left - 0.5 || box.right > view.right + 0.5;
+			return outside || el.scrollWidth > el.clientWidth;
+		});
+		return { text: drawn.map(name), cut: cut.map(name) };
+	};
 
-		// Wide enough for the whole path, then narrow again: as the panel maximized, then put back.
+	it("shows whole folders, the last always, and … for those that do not fit", async () => {
+		const root = await mountDeep(300, false);
+		expect(pathShown(root)).toEqual({ text: ["…", "a-long-folder-12"], cut: [] });
 		const panel = root.querySelector(".files-panel") as HTMLElement;
+		panel.style.width = "560px";
+		await frames();
+		expect(pathShown(root)).toEqual({
+			text: ["…", "a-long-folder-10", "a-long-folder-11", "a-long-folder-12"],
+			cut: [],
+		});
+		// Wide enough for the whole path, then narrow again: as the panel maximized, then put back.
 		panel.style.width = "3000px";
 		await frames();
-		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, true]);
+		const all = Array.from({ length: 12 }, (_, i) => `a-long-folder-${i + 1}`);
+		expect(pathShown(root)).toEqual({ text: ["/", ...all], cut: [] });
 		panel.style.width = "300px";
 		await frames();
-		expect([inView(crumbs.at(-1)), inView(crumbs[0])]).toEqual([true, false]);
+		expect(pathShown(root)).toEqual({ text: ["…", "a-long-folder-12"], cut: [] });
+	});
+
+	it("never cuts a folder at any width of the panel", async () => {
+		const root = await mountDeep(300, false);
+		const panel = root.querySelector(".files-panel") as HTMLElement;
+		const seen = new Set<number>();
+		for (let width = 300; width < 1_000; width += 13) {
+			panel.style.width = `${width}px`;
+			await new Promise((resolve) => requestAnimationFrame(resolve));
+			const { text, cut } = pathShown(root);
+			expect(cut, `at ${width} px`).toEqual([]);
+			expect(text.at(-1)).toBe("a-long-folder-12");
+			seen.add(text.length);
+		}
+		expect(seen.size).toBeGreaterThan(3);
+	});
+
+	it("ends a current folder too long for the bar with an ellipsis, its name on hover", async () => {
+		const root = await mountDeep(300, false);
+		const name = `the-current-folder-${"x".repeat(80)}`;
+		mocks.listHostFiles.mockResolvedValue({
+			ok: true,
+			value: { path: `/srv/${name}`, entries: files, truncated: 0 },
+		});
+		useFilesPanelStore().browse(ON_NAS, `/srv/${name}`);
+		await frames();
+		const { text, cut } = pathShown(root);
+		expect(text).toEqual(["…", name]);
+		expect(cut).toEqual([name]);
+		const last = root.querySelector<HTMLElement>('.files-crumb[aria-current="location"]');
+		const bar = (root.querySelector(".files-crumbs") as HTMLElement).getBoundingClientRect();
+		expect(last?.getBoundingClientRect().right).toBeLessThanOrEqual(bar.right + 0.5);
+		expect(last?.getBoundingClientRect().width).toBeGreaterThan(60);
+		expect(getComputedStyle(last as HTMLElement).textOverflow).toBe("ellipsis");
+		expect(last?.title).toBe(name);
+	});
+
+	it("opens a folder left out of the path with the keyboard", async () => {
+		const root = await mountDeep(300, false);
+		(root.querySelector('.files-pathbar > [aria-label="Up one folder"]') as HTMLElement).focus();
+		await userEvent.keyboard("{Tab}");
+		const more = document.activeElement as HTMLElement;
+		expect(more.getAttribute("aria-label")).toBe("Folders above");
+		await userEvent.keyboard("{Enter}");
+		await frames();
+		const entries = [...document.querySelectorAll('[role="menuitem"]')];
+		expect(entries.map((el) => el.textContent?.trim())).toEqual([
+			"/",
+			...Array.from({ length: 11 }, (_, i) => `a-long-folder-${i + 1}`),
+		]);
+		await userEvent.keyboard("{Escape}");
+		await frames();
+		expect(document.activeElement).toBe(more);
+		await userEvent.keyboard("{Enter}");
+		await frames();
+		await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+		await frames();
+		expect(mocks.listHostFiles.mock.calls.at(-1)?.[1]).toBe("/a-long-folder-1/a-long-folder-2");
+		expect(document.querySelector('[role="menu"]')).toBeNull();
+	});
+
+	it("keeps the scroll and the keyboard where they are when an upload lists the folder again", async () => {
+		const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T10:00:00.000Z`;
+		const listed = (touched: number | null): FileEntryView[] =>
+			Array.from({ length: 60 }, (_, i) => ({
+				name: `f${String(i).padStart(2, "0")}`,
+				kind: "file",
+				size: 1,
+				mtime: at(i === touched ? 28 : 1 + (i % 20)),
+				mode: null,
+				attributes: null,
+				owner: null,
+				group: null,
+			}));
+		const root = await mountDeep(420, false);
+		const store = useFilesPanelStore();
+		store.sortFilesBy("modified");
+		const list = async (touched: number | null) =>
+			mocks.listHostFiles.mockResolvedValue({
+				ok: true,
+				value: { path: DEEP, entries: listed(touched), truncated: 0 },
+			});
+		await list(null);
+		root.querySelector<HTMLElement>('[aria-label="Refresh"]')?.click();
+		await frames();
+		const box = root.querySelector(".files-list") as HTMLElement;
+		box.scrollTop = 300;
+		await frames();
+		const row = [...root.querySelectorAll<HTMLElement>(".files-row")].find(
+			(el) => el.getBoundingClientRect().top > box.getBoundingClientRect().top + 40,
+		) as HTMLElement;
+		row.click();
+		row.focus({ preventScroll: true });
+		await frames();
+		const name = row.querySelector(".files-row__name")?.textContent ?? "";
+		const scrolled = box.scrollTop;
+		// The file with the keyboard is the one replaced: it goes last, by its new date.
+		await list(Number(name.slice(1)));
+		(useTransfersStore().uploads as UploadView[]).push({
+			id: "T1",
+			hostId: NAS,
+			channelId: ON_NAS,
+			dir: DEEP,
+			label: name,
+			items: [{ itemId: 0, relPath: name, kind: "file", size: 1, state: "placed", acked: 1 }],
+			sender: true,
+			notResumable: false,
+			seq: 1,
+			folderConflicts: [],
+			rate: 0,
+			totals: { files: 1, bytes: 1, acked: 1, states: { placed: 1 } },
+		});
+		await frames();
+		const focused = document.activeElement as HTMLElement;
+		expect(focused.querySelector(".files-row__name")?.textContent).toBe(name);
+		expect(focused.dataset.index).toBe("59");
+		expect(box.scrollTop).toBe(scrolled);
 	});
 
 	it.each([

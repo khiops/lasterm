@@ -6,7 +6,7 @@
  */
 import { DEFAULT_LAYOUT_CONFIG, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, reactive } from "vue";
 import type { IWsClient } from "../../services/ws-client.js";
 import { useAuthStore } from "../../stores/auth.js";
@@ -21,6 +21,7 @@ import { useWriteLockStore } from "../../stores/writelock.js";
 import type { DownloadsEngine } from "../../utils/desktop-downloads.js";
 import type { FileEntryView } from "../../utils/files-panel.js";
 import type { FileListingView, FilesAnswer, FolderTree } from "../../utils/host-files.js";
+import type { UploadItemView } from "../../utils/transfers-view.js";
 import FilesBrowser from "./FilesBrowser.vue";
 
 const mocks = vi.hoisted(() => ({
@@ -199,6 +200,23 @@ function key(target: Element, k: string, init: KeyboardEventInit = {}): void {
 	target.dispatchEvent(
 		new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }),
 	);
+}
+
+/** The hub as the transfers see it: what they send it, and what it says to them. */
+function hub(): { wire: ProtocolMessage[]; hear: (msg: ProtocolMessage) => void } {
+	const wire: ProtocolMessage[] = [];
+	const listeners = new Map<string, (msg: ProtocolMessage) => void>();
+	useTransfersStore().registerHandlers({
+		send: (msg: ProtocolMessage) => wire.push(msg),
+		on: (type: string, listener: (msg: ProtocolMessage) => void) => {
+			listeners.set(type, listener);
+			return () => undefined;
+		},
+		onConnect: () => () => undefined,
+		onDisconnect: () => () => undefined,
+		isConnected: true,
+	} as unknown as IWsClient);
+	return { wire, hear: (msg) => listeners.get(msg.type)?.(msg) };
 }
 
 beforeEach(() => {
@@ -818,6 +836,21 @@ describe("the list and the path bar", () => {
 		expect(rows()).toEqual(["Users", "pagefile.sys"]);
 		expect(cells(".files-row__mode")).toEqual(["—", "—"]);
 		expect(cells(".files-row__owner")).toEqual(["—", "—"]);
+	});
+
+	it.each([
+		["fr", 1, "1 de plus non affiché."],
+		["fr", 2, "2 de plus non affichés."],
+		["de", 1, "1 weiteres wird nicht angezeigt."],
+	])("agrees with the entries not shown, in %s: %i", async (locale, truncated, words) => {
+		await useDisplayLanguageStore().choose(locale);
+		mocks.listHostFiles.mockResolvedValue({
+			ok: true,
+			value: { path: "/home/pi", entries: [file("a.txt")], truncated },
+		});
+		mountBrowser();
+		await settle();
+		expect((root.textContent ?? "").replaceAll("\u00a0", " ")).toContain(words);
 	});
 
 	it("names the root of a Windows host in the display language", async () => {
@@ -1786,23 +1819,6 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 		delete pickers.showDirectoryPicker;
 	});
 
-	/** The hub as the transfers see it: what they send it, and its answer to a start. */
-	function hub(): { wire: ProtocolMessage[]; accept: (msg: ProtocolMessage) => void } {
-		const wire: ProtocolMessage[] = [];
-		let heard: (msg: ProtocolMessage) => void = () => undefined;
-		useTransfersStore().registerHandlers({
-			send: (msg: ProtocolMessage) => wire.push(msg),
-			on: (type: string, listener: typeof heard) => {
-				if (type === "TRANSFER_ACCEPTED") heard = listener;
-				return () => undefined;
-			},
-			onConnect: () => () => undefined,
-			onDisconnect: () => () => undefined,
-			isConnected: true,
-		} as unknown as IWsClient);
-		return { wire, accept: (msg) => heard(msg) };
-	}
-
 	async function openUpload(): Promise<HTMLElement[]> {
 		uploadButton().focus();
 		uploadButton().click();
@@ -1909,7 +1925,7 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 				yield picked;
 			},
 		});
-		const { wire, accept } = hub();
+		const { wire, hear } = hub();
 		transfers.setTerminalSettings(A, {
 			drop: null,
 			confirmDrop: confirm,
@@ -1933,7 +1949,7 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 				expect(wire.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(1),
 			);
 			const start = wire.find((msg) => msg.type === "TRANSFER_START");
-			accept({
+			hear({
 				type: "TRANSFER_ACCEPTED",
 				requestId: start?.type === "TRANSFER_START" ? start.requestId : "",
 				transferId: "T1",
@@ -2308,5 +2324,336 @@ describe("the actions' menu and the new folder's field (#1378)", () => {
 		const field = root.querySelector<HTMLInputElement>('input[aria-label="Path"]');
 		expect(field?.value).toBe("/home/pi");
 		expect(document.activeElement).toBe(field);
+	});
+});
+
+describe("an upload into the folder shown (#1481)", () => {
+	const HOUR = 3_600_000;
+	/** What the folder shown holds on the host, by name: its size. */
+	let onHost: Map<string, number>;
+	let link: ReturnType<typeof hub>;
+
+	beforeEach(() => {
+		onHost = new Map([
+			["a.txt", 1],
+			["b.txt", 2],
+			["d.txt", 4],
+		]);
+		mocks.listHostFiles.mockImplementation(async (_channel, path) => ({
+			ok: true,
+			value: {
+				path: path ?? "/srv/drop",
+				entries: [...onHost].map(([name, size]) =>
+					name.endsWith("/") ? folder(name.slice(0, -1)) : { ...file(name), size },
+				),
+				truncated: 0,
+			},
+		}));
+		useFilesPanelStore().browse(A, "/srv/app");
+		useChannelsStore().registerChannelHost(A, "H");
+		useAuthStore().clientId = "ME";
+		useWriteLockStore().handleWriteLock(A, "ME");
+		link = hub();
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** Drops `paths` ("photos/" is a folder) into `dir`, which the hub takes as the upload `id`. */
+	async function drop(
+		paths: readonly string[],
+		{ id = "T1", dir = "/srv/app", hostId = "H" } = {},
+	): Promise<{ say: (states: Record<string, UploadItemView["state"]>) => Promise<void> }> {
+		const items = paths.map((path, itemId) => ({
+			item_id: itemId,
+			rel_path: path.replace(/\/$/, ""),
+			kind: path.endsWith("/") ? "dir" : "file",
+			size: 10,
+			state: "queued",
+			acked: 0,
+		}));
+		const states = new Map(paths.map((path) => [path, "queued" as UploadItemView["state"]]));
+		const totals = () => {
+			const count: Record<string, number> = {};
+			for (const [path, state] of states)
+				if (!path.endsWith("/")) count[state] = (count[state] ?? 0) + 1;
+			const files = paths.filter((path) => !path.endsWith("/")).length;
+			return { files, bytes: 10 * files, acked: 0, states: count };
+		};
+		const progress = (changed: readonly string[]) =>
+			link.hear({
+				type: "TRANSFER_PROGRESS",
+				transferId: id,
+				channelId: A,
+				items: changed.map((path) => ({
+					itemId: paths.indexOf(path),
+					state: states.get(path) ?? "queued",
+				})),
+				folders: [],
+				totals: totals(),
+			});
+		mocks.hubFetch.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					channel_id: A,
+					host_id: hostId,
+					dir,
+					state: "running",
+					totals: totals(),
+					items,
+				}),
+			),
+		);
+		// Another window of the same person sends it: this one reads it, then follows it.
+		progress([]);
+		await vi.waitFor(() =>
+			expect(useTransfersStore().uploads.some((upload) => upload.id === id)).toBe(true),
+		);
+		await settle();
+		return {
+			say: async (changes) => {
+				for (const [path, state] of Object.entries(changes)) states.set(path, state);
+				progress(Object.keys(changes));
+				await settle();
+			},
+		};
+	}
+
+	const sizes = (): Record<string, string> =>
+		Object.fromEntries(
+			[...root.querySelectorAll(".files-row")].map((row) => [
+				row.querySelector(".files-row__name")?.textContent ?? "",
+				row.querySelector(".files-row__size")?.textContent ?? "",
+			]),
+		);
+	const listings = (): number => mocks.listHostFiles.mock.calls.length;
+	/** The browser mounted, its first listing answered and forgotten; time stands still. */
+	async function shown(overrides: Record<string, unknown> = {}): Promise<Mounted> {
+		const mounted = mountBrowser({ followByDefault: false, ...overrides });
+		await settle();
+		mocks.listHostFiles.mockClear();
+		return mounted;
+	}
+
+	it("shows the files picked in the panel, one replaced and one new, once they are placed", async () => {
+		const pickers = window as unknown as Record<string, unknown>;
+		onTestFinished(() => {
+			delete pickers.showOpenFilePicker;
+		});
+		pickers.showOpenFilePicker = async () =>
+			["a.txt", "c.txt"].map((name) => ({
+				kind: "file",
+				name,
+				getFile: async () => new File(["abc"], name, { lastModified: 1 }),
+			}));
+		useTransfersStore().setTerminalSettings(A, {
+			drop: null,
+			confirmDrop: false,
+			onConflict: "replace",
+			ended: false,
+		});
+		await shown();
+		expect(sizes()).toEqual({ "a.txt": "1 B", "b.txt": "2 B", "d.txt": "4 B" });
+		uploadButton().click();
+		await settle();
+		entries()[0]?.click();
+		await vi.waitFor(() => expect(link.wire.map((msg) => msg.type)).toContain("TRANSFER_START"));
+		const start = link.wire.find((msg) => msg.type === "TRANSFER_START");
+		link.hear({
+			type: "TRANSFER_ACCEPTED",
+			requestId: start?.type === "TRANSFER_START" ? start.requestId : "",
+			transferId: "T1",
+			channelId: A,
+			hostId: "H",
+			dir: "/srv/app",
+			joined: false,
+			items: [0, 1].map((itemId) => ({ itemId, state: "queued" })),
+			folderConflicts: [],
+		});
+		await vi.waitFor(() => expect(useTransfersStore().uploads).toHaveLength(1));
+		await settle();
+		vi.useFakeTimers();
+		const said = async (states: Record<string, number>, ...placed: number[]) => {
+			link.hear({
+				type: "TRANSFER_PROGRESS",
+				transferId: "T1",
+				channelId: A,
+				items: placed.map((itemId) => ({ itemId, state: "placed" })),
+				folders: [],
+				totals: { files: 2, bytes: 6, acked: 6, states },
+			});
+			await settle();
+		};
+		onHost.set("a.txt", 30);
+		await said({ placed: 1, queued: 1 }, 0);
+		await vi.advanceTimersByTimeAsync(100);
+		onHost.set("c.txt", 3);
+		await said({ placed: 2 }, 1);
+		expect(sizes()).toEqual({ "a.txt": "30 B", "b.txt": "2 B", "c.txt": "3 B", "d.txt": "4 B" });
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(1);
+	});
+
+	it("lists a long upload at most every three seconds, then once at its end", async () => {
+		await shown();
+		const names = Array.from({ length: 200 }, (_, i) => `${i}.bin`);
+		const { say } = await drop(names);
+		vi.useFakeTimers();
+		// A file every 100 ms, for 20 s.
+		for (const [i, name] of names.entries()) {
+			onHost.set(name, i);
+			await say({ [name]: "placed" });
+			if (i === 60) expect(rows().length).toBeGreaterThan(20);
+			await vi.advanceTimersByTimeAsync(100);
+		}
+		// The 200 files, the three that were there, and the headers.
+		expect(root.querySelector(".files-grid")?.getAttribute("aria-rowcount")).toBe("204");
+		expect(listings()).toBeGreaterThanOrEqual(5);
+		expect(listings()).toBeLessThanOrEqual(8);
+		const before = listings();
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(before);
+	});
+
+	it("waits for a slow host's answer before it asks again, and shows each one", async () => {
+		await shown();
+		let asking = 0;
+		let most = 0;
+		const answer = mocks.listHostFiles.getMockImplementation();
+		mocks.listHostFiles.mockImplementation(async (...asked) => {
+			most = Math.max(most, ++asking);
+			const now = await answer?.(...asked);
+			await new Promise((resolve) => setTimeout(resolve, 4_000));
+			asking--;
+			return now as FilesAnswer<FileListingView>;
+		});
+		const names = Array.from({ length: 40 }, (_, i) => `${i}.bin`);
+		const { say } = await drop(names);
+		vi.useFakeTimers();
+		for (const name of names) {
+			onHost.set(name, 1);
+			await say({ [name]: "placed" });
+			await vi.advanceTimersByTimeAsync(500);
+			if (name === "20.bin") expect(rows()).toContain("0.bin");
+		}
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(most).toBe(1);
+		expect(rows()).toContain("39.bin");
+	});
+
+	it("shows a folder uploaded as soon as it is there, and again at the end, whatever it holds", async () => {
+		await shown();
+		const inside = Array.from({ length: 50 }, (_, i) => `photos/${i}.jpg`);
+		const { say } = await drop(["photos/", ...inside]);
+		vi.useFakeTimers();
+		onHost.set("photos/", 0);
+		await say({ "photos/": "placed" });
+		for (const path of inside.slice(1)) {
+			await say({ [path]: "placed" });
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
+		expect(rows()).toContain("photos");
+		expect(listings()).toBe(1);
+		await say({ [inside[0] ?? ""]: "placed" });
+		expect(listings()).toBe(2);
+	});
+
+	it.each([
+		["a folder of the upload", "linux", "/srv", "app/", "app/new.txt", "/srv/app"],
+		[
+			"a Windows folder spelled otherwise",
+			"windows",
+			"c:\\Data",
+			"Sub/",
+			"Sub/new.txt",
+			"C:\\data\\sub",
+		],
+	])("lists %s that is shown", async (_, hostOs, dir, top, path, at) => {
+		useFilesPanelStore().browse(A, at);
+		await shown({ hostOs });
+		const { say } = await drop([top, path], { dir });
+		await say({ [top]: "placed" });
+		expect(listings()).toBe(0);
+		onHost.set("new.txt", 1);
+		await say({ [path]: "placed" });
+		expect(listings()).toBe(1);
+		expect(rows()).toContain("new.txt");
+	});
+
+	it.each([
+		["into another folder", { dir: "/srv/apple" }],
+		["into the folder above", { dir: "/srv" }],
+		["on another host", { hostId: "OTHER" }],
+	])("lists nothing for an upload %s", async (_, where) => {
+		await shown();
+		const { say } = await drop(["new.txt"], where);
+		vi.useFakeTimers();
+		await say({ "new.txt": "placed" });
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(0);
+	});
+
+	it("lists nothing for what fails or is skipped, nor once the panel is hidden", async () => {
+		await shown();
+		const { say } = await drop(["1", "2", "3", "4"]);
+		vi.useFakeTimers();
+		await say({ "1": "failed", "2": "skipped" });
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(0);
+		await say({ "3": "placed" });
+		app?.unmount();
+		app = null;
+		await say({ "4": "placed" });
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(0);
+	});
+
+	it("keeps the rows drawn, the selection, the keyboard's row and a name being typed", async () => {
+		await shown();
+		rowEl("b.txt").click();
+		rowEl("d.txt").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+		await settle();
+		newFolderButton().click();
+		await settle();
+		const field = root.querySelector<HTMLInputElement>(".files-actions input");
+		if (field === null) throw new Error("no name field");
+		field.value = "half a na";
+		field.dispatchEvent(new Event("input"));
+		let answer: (value: FilesAnswer<FileListingView>) => void = () => undefined;
+		mocks.listHostFiles.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		);
+		const { say } = await drop(["a0.txt"]);
+		await say({ "a0.txt": "placed" });
+		expect(listings()).toBe(1);
+		expect(rows()).toEqual(["a.txt", "b.txt", "d.txt"]);
+		answer({
+			ok: true,
+			value: {
+				path: "/srv/app",
+				entries: ["a.txt", "a0.txt", "b.txt", "d.txt"].map(file),
+				truncated: 0,
+			},
+		});
+		await settle();
+		expect(rows()).toEqual(["a.txt", "a0.txt", "b.txt", "d.txt"]);
+		const chosen = [...root.querySelectorAll('.files-row[aria-selected="true"]')];
+		expect(chosen).toEqual([rowEl("b.txt"), rowEl("d.txt")]);
+		expect(root.querySelector('.files-row[tabindex="0"]')).toBe(rowEl("d.txt"));
+		expect(document.activeElement).toBe(field);
+		expect(field.value).toBe("half a na");
+	});
+
+	it("keeps the list as it is when the host does not answer this listing", async () => {
+		await shown();
+		mocks.listHostFiles.mockResolvedValue({ ok: false, code: "TIMEOUT", message: "too long" });
+		const { say } = await drop(["c.txt"]);
+		await say({ "c.txt": "placed" });
+		expect(listings()).toBe(1);
+		expect(rows()).toEqual(["a.txt", "b.txt", "d.txt"]);
+		expect(root.querySelector(".files-failure")).toBeNull();
 	});
 });

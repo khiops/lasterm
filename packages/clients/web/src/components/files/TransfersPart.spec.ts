@@ -383,6 +383,23 @@ describe("an upload's name already taken (#1378)", () => {
 		await settle();
 	};
 
+	it.each([
+		["en-US", ["a.jpg"], ["Show it", "Replace (that one)"]],
+		["fr", ["a.jpg"], ["Afficher le conflit", "Remplacer cet élément"]],
+		["fr", ["a.jpg", "b.jpg"], ["Afficher les 2 conflits", "Remplacer ces 2 éléments"]],
+		["es", ["a.jpg"], ["Mostrar el conflicto", "Reemplazar ese elemento"]],
+		["de", ["a.jpg"], ["Den Konflikt anzeigen", "Diese ersetzen"]],
+		["pt-BR", ["a.jpg"], ["Mostrar o conflito", "Substituir esse item"]],
+	])("agrees with the files that wait in a folder, in %s: %s", async (locale, names, words) => {
+		await useDisplayLanguageStore().choose(locale);
+		await ask(
+			[folder(0, "photos"), ...names.map((name, i) => file(i + 1, `photos/${name}`))],
+			[{ itemId: 0, conflicting: names.length, total: 5 }],
+		);
+		const said = [...questions().querySelectorAll("button")].map(word);
+		expect(said.slice(0, 2)).toEqual(words);
+	});
+
 	it("asks once for a folder, Skip last and main, and for each file of it with no main button", async () => {
 		const resolve = vi.spyOn(useTransfersStore(), "resolve").mockResolvedValue(undefined as never);
 		await ask(
@@ -607,6 +624,18 @@ describe("downloads", () => {
 				),
 			);
 			expect(labels()).toEqual(["Pause", "Cancel the rest"]);
+		});
+
+		it.each([
+			["fr", "En pause · 1 sur 3 enregistré", "En pause · 2 sur 3 enregistrés"],
+			["es", "En pausa · 1 de 3 guardado", "En pausa · 2 de 3 guardados"],
+			["pt-BR", "Em pausa · 1 de 3 salvo", "Em pausa · 2 de 3 salvos"],
+		])("agrees with the files saved, in %s", async (locale, one, two) => {
+			await useDisplayLanguageStore().choose(locale);
+			await say(onAd(["saved", "waiting", "waiting"], { status: "paused" }));
+			expect(state()).toBe(one);
+			await say(onAd(["saved", "saved", "waiting"], { status: "paused" }));
+			expect(state()).toBe(two);
 		});
 
 		it("says what a pause waits for, then what is saved, and resumes", async () => {

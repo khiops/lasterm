@@ -28,7 +28,7 @@
 				data-node-retry
 				@click="retry(node.item.itemId)"
 			>
-				{{ isFolder && retryCount > 0 ? t(copy.retryFolder, { count: number(retryCount) }) : t(filesBrowserMessages.retry) }}
+				{{ retryLabel }}
 			</AppButton>
 			<AppButton
 				v-if="cancel && cancelCount > 0"
@@ -66,8 +66,9 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import { dialogActions } from "../../i18n/dialog-messages.js";
+import { downloadListMessages } from "../../i18n/download-list-messages.js";
 import { filesBrowserMessages } from "../../i18n/files-browser-messages.js";
-import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { uploadPreflightMessages } from "../../i18n/upload-preflight-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
@@ -126,6 +127,12 @@ const counted = computed<UploadCounts>(() =>
 		: props.node.counts,
 );
 const retryCount = computed(() => retriable(props.node.counts));
+const retryLabel = computed(() => {
+	const count = retryCount.value;
+	if (!isFolder.value || count === 0) return t(filesBrowserMessages.retry);
+	const { retryOne, retryOther } = downloadListMessages;
+	return t(isSingular(language.locale, count) ? retryOne : retryOther, { count: number(count) });
+});
 /** A file, or a download's folder without files, that was cancelled: its own Retry takes it again. */
 const cancelledItself = computed(
 	() =>

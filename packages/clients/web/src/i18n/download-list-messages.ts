@@ -11,7 +11,16 @@ export const downloadListMessages = {
 		"此电脑",
 		"このコンピューター",
 	],
-	saved: [
+	savedOne: [
+		"{saved} of {total} saved",
+		"{saved} sur {total} enregistré",
+		"{saved} de {total} guardado",
+		"{saved} von {total} gespeichert",
+		"{saved} de {total} salvo",
+		"已保存 {saved}/{total}",
+		"{total} 件中 {saved} 件を保存済み",
+	],
+	savedOther: [
 		"{saved} of {total} saved",
 		"{saved} sur {total} enregistrés",
 		"{saved} de {total} guardados",

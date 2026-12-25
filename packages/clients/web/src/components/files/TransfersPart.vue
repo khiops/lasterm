@@ -485,7 +485,9 @@ function mayControl(upload: UploadView): boolean {
 	white-space: nowrap;
 }
 
+/* It has the room the host's name leaves, and gives way first (#1482). */
 .transfers__host-terminal {
+	flex: 1 1 0;
 	font-weight: 400;
 	font-size: 11px;
 	color: var(--s-soft);

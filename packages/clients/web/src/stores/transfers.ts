@@ -497,7 +497,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 	function onProgress(msg: TransferProgressMessage): void {
 		const record = recordOf(msg.transferId);
 		if (record === undefined) {
-			void adopt(msg.transferId);
+			void adopt(msg.transferId, () => onProgress(msg));
 			return;
 		}
 		const failedNow: UploadItemView[] = [];
@@ -527,7 +527,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 	function onConflict(msg: TransferConflictMessage): void {
 		const record = recordOf(msg.transferId);
 		if (record === undefined) {
-			void adopt(msg.transferId);
+			void adopt(msg.transferId, () => onConflict(msg));
 			return;
 		}
 		for (const conflict of msg.items) {
@@ -541,7 +541,10 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	function onDone(msg: TransferDoneMessage): void {
 		const record = recordOf(msg.transferId);
-		if (record === undefined) return;
+		if (record === undefined) {
+			adopting.get(msg.transferId)?.push(() => onDone(msg));
+			return;
+		}
 		record.totals = totalsOf(msg.totals);
 		record.done = true;
 		record.rate = 0;
@@ -814,7 +817,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	// ─── Uploads this window did not start ───────────────────────────────
 
-	const adopting = new Set<string>();
+	/** The uploads being read, each with what the hub said of it meanwhile. */
+	const adopting = new Map<string, (() => void)[]>();
 
 	async function readJson(path: string): Promise<unknown> {
 		const auth = useAuthStore();
@@ -854,10 +858,18 @@ export const useTransfersStore = defineStore("transfers", () => {
 		}));
 	}
 
-	/** An upload heard of for the first time: read it whole, as a reader follows it. */
-	async function adopt(transferId: string): Promise<void> {
-		if (adopting.has(transferId) || recordOf(transferId) !== undefined) return;
-		adopting.add(transferId);
+	/**
+	 * An upload heard of for the first time: read it whole, as a reader follows it. `heard` takes the
+	 * message again once it is read, for what the answer was too early to have.
+	 */
+	async function adopt(transferId: string, heard?: () => void): Promise<void> {
+		if (recordOf(transferId) !== undefined) return;
+		const under = adopting.get(transferId);
+		if (under !== undefined) {
+			if (heard !== undefined) under.push(heard);
+			return;
+		}
+		adopting.set(transferId, []);
 		try {
 			const body = await describe(transferId);
 			if (body === null || recordOf(transferId) !== undefined) return;
@@ -892,7 +904,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 		} catch {
 			// Read again at the next message about it.
 		} finally {
+			const missed = adopting.get(transferId) ?? [];
 			adopting.delete(transferId);
+			if (recordOf(transferId) !== undefined) for (const again of missed) again();
 		}
 	}
 

@@ -285,7 +285,8 @@ export function bytesText(counts: UploadCounts, rate: number, display = english)
 function pathUnder(dir: string, folder: string, style: PathStyle): string | null {
 	const windows = style === "windows";
 	const separator = windows ? "\\" : "/";
-	const open = (path: string) => {
+	const open = (asked: string) => {
+		const path = windows ? asked.replaceAll("/", separator) : asked;
 		const whole = path.endsWith(separator) ? path : `${path}${separator}`;
 		return windows ? whole.toLowerCase() : whole;
 	};
@@ -315,10 +316,20 @@ export function placedIn(
 		let here = 0;
 		let deeper = 0;
 		let moves = false;
-		for (const { relPath, state } of toRaw(upload.items)) {
+		// Folders placed under another name ("Keep both"), the inner ones first.
+		const renamed: { from: string; to: string }[] = [];
+		for (const { relPath, state, kind, finalName } of toRaw(upload.items)) {
 			if (state === "queued" || state === "sending" || state === "verifying") moves = true;
 			if (state !== "placed") continue;
-			const path: string = under !== "" && style === "windows" ? relPath.toLowerCase() : relPath;
+			if (kind === "dir" && finalName !== undefined) {
+				const parent = relPath.slice(0, relPath.lastIndexOf("/") + 1);
+				renamed.unshift({ from: `${relPath}/`, to: `${parent}${finalName}/` });
+			}
+			let path = relPath;
+			for (const { from, to } of renamed) {
+				if (path.startsWith(from)) path = to + path.slice(from.length);
+			}
+			if (under !== "" && style === "windows") path = path.toLowerCase();
 			if (!path.startsWith(under)) continue;
 			if (path.includes("/", under.length)) deeper++;
 			else here++;

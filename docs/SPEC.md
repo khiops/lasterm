@@ -555,14 +555,17 @@ The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
   (§ 3.3, Host Files), and says why it cannot follow (an agent that does not report it, PowerShell,
   a nested session on another host) and where it opened.
 - **Browsing.** A path bar (Up, the folders to this one, F2 or Ctrl+L to edit it as text, Refresh);
-  one too narrow for the path shows whole folders, the one listed always, and "…" opens a menu of
-  those it leaves out;
+  one too narrow for the path shows whole folders, the one listed always, with an ellipsis when it
+  alone is too long, and "…" opens a menu of those it leaves out;
   a virtualized list of up to 5,000 entries, folders first, with one roving tabindex (arrows, Home,
   End, Page Up/Down, type-ahead, Enter opens a folder, Backspace goes up), hidden files as
   `[transfer] show_hidden` says, and New folder for the window holding the write lock only: a reader
   sees why, in words, and a Request write. A host that is not connected says so, with Connect.
-  What an upload to that host places in the folder shows by itself: one listing when nothing moves
-  any more, at most one every 3 s before; the selection, the row and the scroll stay.
+  What an upload to that host places in the folder, by the path it is shown under, shows by itself:
+  at most one listing every 3 s while something moves, then one at the end if something was placed
+  since the last. The selection and the row stay as long as their entries are listed, and the
+  scroll. The keyboard follows into a folder opened from the list or by its path: on its first row,
+  or on the note of an empty one, where Backspace goes up.
 - **Options**, the Files part's last row: the attached host's file transfer settings as they hold for
   its terminal, collapsed to one line ("Options · Ask if a file exists · Following · Verify", Verify
   only on a host without SFTP), expanded to one row per value with where it comes from (everywhere,

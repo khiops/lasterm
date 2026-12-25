@@ -881,6 +881,19 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		expect(seen.size).toBeGreaterThan(3);
 	});
 
+	it("does not open the menu again when the path is folded again", async () => {
+		const root = await mountDeep(300, false);
+		const panel = root.querySelector(".files-panel") as HTMLElement;
+		(root.querySelector(".files-crumbs__more button") as HTMLElement).click();
+		await frames();
+		expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
+		for (const width of ["3000px", "300px"]) {
+			panel.style.width = width;
+			await frames();
+			expect(document.querySelector('[role="menu"]')).toBeNull();
+		}
+	});
+
 	it("ends a current folder too long for the bar with an ellipsis, its name on hover", async () => {
 		const root = await mountDeep(300, false);
 		const name = `the-current-folder-${"x".repeat(80)}`;
@@ -917,6 +930,9 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		await userEvent.keyboard("{Escape}");
 		await frames();
 		expect(document.activeElement).toBe(more);
+		await useDisplayLanguageStore().choose("fr");
+		await frames();
+		expect(more.getAttribute("aria-label")).toBe("Dossiers parents");
 		await userEvent.keyboard("{Enter}");
 		await frames();
 		await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");

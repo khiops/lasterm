@@ -16,7 +16,7 @@
 					size="small"
 					@click="answer(applyToAll ? 'upload' : folder.item.itemId, action)"
 				>
-					{{ action === "replace" ? t(one(folder.waiting.length) ? copy.replaceThat : copy.replaceThose, { count: number(folder.waiting.length) }) : t(ACTION_LABELS[action]) }}
+					{{ action === "replace" && !applyToAll ? t(one(folder.waiting.length) ? copy.replaceThat : copy.replaceThose, { count: number(folder.waiting.length) }) : t(ACTION_LABELS[action]) }}
 				</AppButton>
 			</div>
 			<ul v-if="shownFolder === folder.item.itemId" class="transfer-conflicts__files">

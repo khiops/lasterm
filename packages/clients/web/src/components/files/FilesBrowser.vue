@@ -118,6 +118,7 @@
 
 		<!-- Files dropped here go to the folder shown, or to the folder row under them (#837). -->
 		<div
+			ref="listWrap"
 			class="files-list-wrap"
 			:class="{
 				'files-list-wrap--drop': dropHere === 'list',
@@ -140,7 +141,14 @@
 					</AppButton>
 				</div>
 			</div>
-			<p v-else-if="listing !== null && listing.entries.length === 0" class="files-note">
+			<!-- With no row to hold the keyboard, the note does: Backspace goes up from it (#1488). -->
+			<p
+				v-else-if="listing !== null && listing.entries.length === 0"
+				class="files-note files-note--empty"
+				tabindex="0"
+				data-zone-item
+				@keydown="onListKeydown"
+			>
 				{{ t(showHidden ? 'empty' : 'emptyHidden') }}
 			</p>
 				<div
@@ -515,9 +523,13 @@ const names = computed(() => sorted.value.map((entry) => entry.name));
 /** What "Download…" takes (#840); every other action is about the current row. */
 const selection = useNameSelection(names);
 const now = ref(new Date());
+const transfers = useTransfersStore();
 let sequence = 0;
 /** An upload placed something in the folder shown since its listing was asked for (#1481). */
 let outdated = false;
+const listWrap = ref<HTMLElement | null>(null);
+/** The keyboard was where the listing goes, or comes from the path typed, when it was asked for. */
+let keyboardDue = false;
 let listAgain: ReturnType<typeof setTimeout> | null = null;
 /** The entry to put the keyboard on once its parent is listed: the folder left by Up, in the folder asked for, or one just made, in the path it was made in. */
 let focusNext: { name: string; asked?: string | undefined; path?: string } | null = null;
@@ -574,34 +586,48 @@ const failureText = computed(() => {
 	return failed.message;
 });
 
-/** Lists the folder; `unasked`, nobody waits for it: an answer that is of no use changes nothing. */
-async function load(unasked = false): Promise<void> {
+/**
+ * Lists the folder; `unasked`, nobody waits for it: an answer that is of no use changes nothing,
+ * and a failure is asked again once.
+ */
+async function load(unasked = false, again = false): Promise<void> {
 	const mine = ++sequence;
 	outdated = false;
 	if (listAgain !== null) clearTimeout(listAgain);
 	listAgain = null;
 	const channelId = props.channelId;
 	const folder = wanted.value;
+	const placedBefore = folder === undefined ? 0 : (arrivedIn(folder)?.placed ?? 0);
+	keyboardDue ||= listWrap.value?.contains(document.activeElement) === true;
 	loading.value = true;
 	const answer = await listHostFiles(props.channelId, folder, props.showHidden);
 	if (mine !== sequence) return;
 	loading.value = false;
+	if (unasked && !answer.ok && !again) {
+		listAgain = setTimeout(() => void load(true, true), LIST_AGAIN_MS);
+	}
 	if (unasked && (!answer.ok || answer.value.path !== listing.value?.path)) return;
 	now.value = new Date();
+	const at = document.activeElement;
+	const held =
+		listWrap.value?.contains(at) === true || (keyboardDue && (at === null || at === document.body));
+	keyboardDue = false;
 	if (!answer.ok) {
 		failure.value = answer;
 		listing.value = null;
 		if (answer.code === "NOT_FOUND" && aside.value !== undefined) {
 			filesPanel.resolveAside(props.channelId, true);
 		}
+		if (held) void nextTick(() => keepKeyboard(false));
 		return;
 	}
 	failure.value = null;
 	const changed = listing.value?.path !== answer.value.path;
 	// The entry the keyboard is on, to find again where a reload puts it in the order shown.
 	const kept = changed ? undefined : sorted.value[current.value]?.name;
-	const held = unasked && listEl.value?.contains(document.activeElement) === true;
 	listing.value = answer.value;
+	// Placed while the host was answering: the answer may not have it.
+	if (changed) outdated = (arrivedIn(answer.value.path)?.placed ?? 0) > placedBefore;
 	listedFor.value = channelId;
 	selection.listed(`${channelId} ${answer.value.path}`);
 	const here =
@@ -614,14 +640,25 @@ async function load(unasked = false): Promise<void> {
 	if (named !== -1) current.value = named;
 	else if (changed || current.value >= answer.value.entries.length) current.value = 0;
 	if (named !== -1 && asked !== null) void nextTick(() => focusRow(named));
-	else if (held) void nextTick(keepKeyboard);
+	else if (held) void nextTick(() => keepKeyboard(changed));
 }
 
-/** A row drawn elsewhere in the order loses the keyboard: it gets it back, the list unscrolled. */
-function keepKeyboard(): void {
+/**
+ * What had the keyboard can be gone with the listing replaced. The keyboard goes to the first row
+ * of another folder; in the same one, to its row, the list unscrolled. Where there is no row, it
+ * goes to the empty folder's note or to the first answer to a failure.
+ */
+function keepKeyboard(changed: boolean): void {
+	const at = document.activeElement;
 	const list = listEl.value;
-	if (list === null || list.contains(document.activeElement)) return;
-	list.querySelector<HTMLElement>(`[data-index="${current.value}"]`)?.focus({ preventScroll: true });
+	const inList = list?.contains(at) === true;
+	if (changed && list !== null && (inList || listWrap.value?.contains(at) !== true)) {
+		focusRow(current.value);
+	} else if (listWrap.value?.contains(at) !== true) {
+		const place = list?.querySelector<HTMLElement>(`[data-index="${current.value}"]`);
+		(place ?? listWrap.value?.querySelector<HTMLElement>(".files-note--empty, .files-failure button"))
+			?.focus({ preventScroll: true });
+	}
 }
 
 watch(
@@ -693,15 +730,19 @@ const MORE_WIDTH = 32;
 function fitPath(): void {
 	const list = crumbsList.value;
 	if (list === null) return;
+	// The last folder can be drawn narrower than its name; what is cut is known to a pixel.
 	const widths = [...list.querySelectorAll<HTMLElement>("[data-crumb]")].map((el) => {
 		const button = el.querySelector("button");
-		return el.offsetWidth + (button === null ? 0 : button.scrollWidth - button.clientWidth);
+		const cut = button === null ? 0 : button.scrollWidth - button.clientWidth;
+		return el.getBoundingClientRect().width + (cut > 0 ? cut + 1 : 0);
 	});
+	const room = list.getBoundingClientRect().width;
 	let total = widths.reduce((sum, width) => sum + width, 0);
 	let hidden = 0;
-	while (hidden < widths.length - 1 && total + (hidden > 0 ? MORE_WIDTH : 0) > list.clientWidth) {
+	while (hidden < widths.length - 1 && total + (hidden > 0 ? MORE_WIDTH : 0) > room) {
 		total -= widths[hidden++] ?? 0;
 	}
+	if (hidden !== folded.value) moreAt.value = null;
 	folded.value = hidden;
 }
 
@@ -763,8 +804,9 @@ function answer(event: KeyboardEvent, act: () => void): void {
 function submitPath(): void {
 	const path = pathText.value.trim();
 	editingPath.value = false;
+	keyboardDue = true;
 	if (path !== "") browseTo(path);
-	void nextTick(() => focusRow(current.value));
+	void nextTick(() => keepKeyboard(true));
 }
 
 // ─── The list ────────────────────────────────────────────────────────────────
@@ -1112,6 +1154,7 @@ function onListKeydown(event: KeyboardEvent): void {
 	const entries = sorted.value;
 	if (event.altKey) return;
 	const control = event.ctrlKey || event.metaKey;
+	if (entries.length === 0 && event.key !== "Backspace") return;
 	if (control && !event.shiftKey && event.key.toLowerCase() === "a") {
 		event.preventDefault();
 		selection.all(current.value);
@@ -1242,21 +1285,26 @@ function requestWrite(): void {
 
 // ─── What uploads place in the folder shown (#1481) ──────────────────────────
 
-const transfers = useTransfersStore();
 /** While an upload goes on, the time from one listing to the next. */
 const LIST_AGAIN_MS = 3_000;
 
+function arrivedIn(folder: string) {
+	const { hostId, hostOs } = props;
+	if (hostId === null) return null;
+	return placedIn(transfers.uploads, hostId, folder, pathStyleOf(hostOs, folder));
+}
+
 const arrived = computed(() => {
 	const at = listing.value?.path;
-	if (at === undefined || props.hostId === null) return null;
-	return { at, ...placedIn(transfers.uploads, props.hostId, at, style.value) };
+	const placed = at === undefined ? null : arrivedIn(at);
+	return at === undefined || placed === null ? null : { at, ...placed };
 });
 
-// Listed at once when nothing moves any more, now and then before, and never twice at a time.
+// Listed at once when nothing moves any more, now and then before. It waits for the answer to the
+// listing under way; one that is asked for, by Refresh or a move, waits for none.
 watch([arrived, loading], ([now, busy], [before]) => {
 	if (now === null) return;
-	if (now.at !== before?.at) outdated = false;
-	else if (now.placed > before.placed) outdated = true;
+	if (now.at === before?.at && now.placed > before.placed) outdated = true;
 	if (!outdated || busy) return;
 	if (!now.moving) void load(true);
 	else listAgain ??= setTimeout(() => void load(true), LIST_AGAIN_MS);

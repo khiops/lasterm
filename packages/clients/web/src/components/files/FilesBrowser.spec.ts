@@ -780,6 +780,82 @@ describe("the list and the path bar", () => {
 		expect(current()).toMatch(/^src/);
 	});
 
+	describe("the keyboard in a folder opened (#1488)", () => {
+		const focused = () => document.activeElement as HTMLElement;
+		const typePath = async (path: string) => {
+			root.querySelector(".files-crumbs")?.dispatchEvent(new MouseEvent("dblclick"));
+			await settle();
+			const field = root.querySelector<HTMLInputElement>(".files-path-input");
+			if (field === null) throw new Error("no path field");
+			field.value = path;
+			field.dispatchEvent(new Event("input"));
+			key(field, "Enter");
+			await settle();
+		};
+		beforeEach(() => {
+			const known = mocks.listHostFiles.getMockImplementation();
+			mocks.listHostFiles.mockImplementation(async (...asked) => {
+				if (asked[1] === "/nope")
+					return { ok: false, code: "NOT_FOUND", message: "no such folder" };
+				return (await known?.(...asked)) as FilesAnswer<FileListingView>;
+			});
+			useFilesPanelStore().browse(A, "/home/pi");
+		});
+
+		it("is on its first row after Enter, on an empty one's note, and goes up from there", async () => {
+			mountBrowser();
+			await settle();
+			rowEl("src").focus();
+			key(rowEl("src"), "Enter");
+			await settle();
+			expect(focused()).toBe(rowEl("lasterm"));
+			key(focused(), "Backspace");
+			await settle();
+			expect(focused()).toBe(rowEl("src"));
+			rowEl("logs").focus();
+			key(rowEl("logs"), "Enter");
+			await settle();
+			expect(focused().textContent).toContain("empty");
+			key(focused(), "ArrowDown");
+			key(focused(), "Backspace");
+			await settle();
+			expect(focused()).toBe(rowEl("logs"));
+		});
+
+		it("is in the folder whose path is typed, after an empty one or a failure too", async () => {
+			mountBrowser();
+			await settle();
+			await typePath("/home/pi/src");
+			expect(focused()).toBe(rowEl("lasterm"));
+			await typePath("/home/pi/logs");
+			expect(focused().textContent).toContain("empty");
+			await typePath("/nope");
+			expect(focused().textContent?.trim()).toBe("Retry");
+			await typePath("/home/pi/src");
+			expect(focused()).toBe(rowEl("lasterm"));
+		});
+
+		it("stays in the terminal when the folder shown changes", async () => {
+			mountBrowser();
+			await settle();
+			const terminal = document.createElement("textarea");
+			document.body.append(terminal);
+			onTestFinished(() => terminal.remove());
+			terminal.focus();
+			rowEl("src").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+			await settle();
+			expect(rows()).toEqual(["lasterm", "todo.txt"]);
+			expect(focused()).toBe(terminal);
+			await typePath("/home/pi");
+			rowEl("logs").focus();
+			key(rowEl("logs"), "Enter");
+			// Before the host answers, the user goes back to the terminal.
+			terminal.focus();
+			await settle();
+			expect(focused()).toBe(terminal);
+		});
+	});
+
 	it("says each row as what it is, and marks the folder shown in the path", async () => {
 		useFilesPanelStore().browse(A, "/home/pi");
 		mountBrowser();
@@ -850,7 +926,8 @@ describe("the list and the path bar", () => {
 		});
 		mountBrowser();
 		await settle();
-		expect((root.textContent ?? "").replaceAll("\u00a0", " ")).toContain(words);
+		const foot = [...root.querySelectorAll(".files-note--foot")];
+		expect(foot.map((el) => el.textContent?.trim().replaceAll("\u00a0", " "))).toEqual([words]);
 	});
 
 	it("names the root of a Windows host in the display language", async () => {
@@ -2593,6 +2670,146 @@ describe("an upload into the folder shown (#1481)", () => {
 		expect(listings()).toBe(0);
 	});
 
+	it("leaves three seconds between two listings, then lists at once when the last file fails", async () => {
+		await shown();
+		const { say } = await drop(["1", "2", "3"]);
+		vi.useFakeTimers();
+		onHost.set("1", 1);
+		await say({ "1": "placed", "2": "sending" });
+		await vi.advanceTimersByTimeAsync(2_990);
+		expect(listings()).toBe(0);
+		await vi.advanceTimersByTimeAsync(20);
+		expect(listings()).toBe(1);
+		// Still moving, whatever the step it is at.
+		await say({ "2": "placed", "3": "sending" });
+		await vi.advanceTimersByTimeAsync(1_000);
+		await say({ "3": "verifying" });
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(listings()).toBe(1);
+		onHost.set("2", 1);
+		await say({ "3": "failed" });
+		expect(listings()).toBe(2);
+		expect(rows()).toContain("2");
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(2);
+	});
+
+	it("lists nothing for a folder of the upload beside the one shown", async () => {
+		await shown();
+		const { say } = await drop(["app/", "app2/", "app2/new.txt", "app/late.txt"], { dir: "/srv" });
+		vi.useFakeTimers();
+		await say({ "app2/": "placed", "app2/new.txt": "placed" });
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(0);
+	});
+
+	it("follows a folder the upload placed under another name", async () => {
+		useFilesPanelStore().browse(A, "/srv/photos (1)/raw (1)");
+		await shown();
+		await drop(["photos/", "photos/raw/", "photos/raw/a.jpg"], { dir: "/srv" });
+		const totals = (states: Record<string, number>) => ({ files: 1, bytes: 10, acked: 0, states });
+		const progress = (items: object[], states: Record<string, number>) =>
+			link.hear({
+				type: "TRANSFER_PROGRESS",
+				transferId: "T1",
+				channelId: A,
+				items,
+				folders: [],
+				totals: totals(states),
+			} as unknown as ProtocolMessage);
+		progress(
+			[
+				{ itemId: 0, state: "placed", finalName: "photos (1)" },
+				{ itemId: 1, state: "placed", finalName: "raw (1)" },
+			],
+			{ queued: 1 },
+		);
+		await settle();
+		expect(listings()).toBe(0);
+		onHost.set("a.jpg", 1);
+		progress([{ itemId: 2, state: "placed" }], { placed: 1 });
+		await settle();
+		expect(rows()).toContain("a.jpg");
+	});
+
+	it("lists again what an upload placed while the folder was being opened", async () => {
+		await shown();
+		const { say } = await drop(["late.txt"], { dir: "/srv/new" });
+		const answer = mocks.listHostFiles.getMockImplementation();
+		let reply: () => void = () => undefined;
+		mocks.listHostFiles.mockImplementationOnce(async (...asked) => {
+			const before = await answer?.(...asked);
+			await new Promise<void>((resolve) => {
+				reply = resolve;
+			});
+			return before as FilesAnswer<FileListingView>;
+		});
+		useFilesPanelStore().browse(A, "/srv/new/");
+		await settle();
+		onHost.set("late.txt", 1);
+		await say({ "late.txt": "placed" });
+		expect(listings()).toBe(1);
+		reply();
+		await settle();
+		expect(listings()).toBe(2);
+		expect(rows()).toContain("late.txt");
+	});
+
+	it("shows an upload that ended while this window was reading it", async () => {
+		await shown();
+		const items = [
+			{ item_id: 0, rel_path: "tiny.txt", kind: "file", size: 1, state: "sending", acked: 0 },
+		];
+		const totals = (states: Record<string, number>) => ({ files: 1, bytes: 1, acked: 0, states });
+		let describe: (answer: Response) => void = () => undefined;
+		mocks.hubFetch.mockReturnValueOnce(
+			new Promise<Response>((resolve) => {
+				describe = resolve;
+			}),
+		);
+		const about = { transferId: "T9", channelId: A };
+		const progress = (state: string) =>
+			link.hear({
+				type: "TRANSFER_PROGRESS",
+				...about,
+				items: [{ itemId: 0, state }],
+				folders: [],
+				totals: totals({ [state]: 1 }),
+			} as unknown as ProtocolMessage);
+		progress("sending");
+		onHost.set("tiny.txt", 1);
+		progress("placed");
+		link.hear({ type: "TRANSFER_DONE", ...about, totals: totals({ placed: 1 }) } as never);
+		const body = { channel_id: A, host_id: "H", dir: "/srv/app", state: "running" };
+		describe(new Response(JSON.stringify({ ...body, totals: totals({ sending: 1 }), items })));
+		await vi.waitFor(() => expect(useTransfersStore().uploads).toHaveLength(1));
+		await settle();
+		expect(useTransfersStore().uploads[0]?.totals.states).toEqual({ placed: 1 });
+		expect(rows()).toContain("tiny.txt");
+	});
+
+	it("drops this listing's answer once another folder is shown", async () => {
+		await shown();
+		const answer = mocks.listHostFiles.getMockImplementation();
+		let reply: () => void = () => undefined;
+		mocks.listHostFiles.mockImplementationOnce(async (...asked) => {
+			await new Promise<void>((resolve) => {
+				reply = resolve;
+			});
+			return (await answer?.(...asked)) as FilesAnswer<FileListingView>;
+		});
+		const { say } = await drop(["c.txt"]);
+		await say({ "c.txt": "placed" });
+		onHost.clear();
+		onHost.set("elsewhere.txt", 1);
+		useFilesPanelStore().browse(A, "/srv/other");
+		await settle();
+		onHost.set("c.txt", 1);
+		reply();
+		await settle();
+		expect(rows()).toEqual(["elsewhere.txt"]);
+	});
+
 	it("lists nothing for what fails or is skipped, nor once the panel is hidden", async () => {
 		await shown();
 		const { say } = await drop(["1", "2", "3", "4"]);
@@ -2647,13 +2864,36 @@ describe("an upload into the folder shown (#1481)", () => {
 		expect(field.value).toBe("half a na");
 	});
 
+	it("puts the keyboard of an empty folder on the first row an upload places", async () => {
+		onHost.clear();
+		await shown();
+		const note = root.querySelector<HTMLElement>(".files-note--empty");
+		note?.focus();
+		expect(document.activeElement).toBe(note);
+		const { say } = await drop(["c.txt"]);
+		onHost.set("c.txt", 1);
+		await say({ "c.txt": "placed" });
+		expect(document.activeElement).toBe(rowEl("c.txt"));
+	});
+
 	it("keeps the list as it is when the host does not answer this listing", async () => {
 		await shown();
-		mocks.listHostFiles.mockResolvedValue({ ok: false, code: "TIMEOUT", message: "too long" });
-		const { say } = await drop(["c.txt"]);
-		await say({ "c.txt": "placed" });
+		const late = { ok: false, code: "TIMEOUT", message: "too long" } as const;
+		mocks.listHostFiles.mockResolvedValueOnce(late);
+		const { say } = await drop(["c.txt", "e.txt"]);
+		vi.useFakeTimers();
+		onHost.set("c.txt", 1);
+		await say({ "c.txt": "placed", "e.txt": "failed" });
 		expect(listings()).toBe(1);
 		expect(rows()).toEqual(["a.txt", "b.txt", "d.txt"]);
 		expect(root.querySelector(".files-failure")).toBeNull();
+		// Asked once more, then no longer.
+		await vi.advanceTimersByTimeAsync(3_000);
+		expect(rows()).toEqual(["a.txt", "b.txt", "c.txt", "d.txt"]);
+		mocks.listHostFiles.mockResolvedValue(late);
+		await say({ "e.txt": "placed" });
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(4);
+		expect(rows()).toEqual(["a.txt", "b.txt", "c.txt", "d.txt"]);
 	});
 });

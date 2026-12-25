@@ -444,7 +444,7 @@ export function usePaneTree(
 	 * The active pane does NOT change on split.
 	 */
 	/**
-	 * Split the pane holding `channelId`, the new half left vacant.
+	 * Split the pane holding `channelId`, whichever tab it is in, the new half left vacant.
 	 *
 	 * Refused at `limit` panes — empty ones count, they take room too — and the
 	 * refusal is returned rather than kept: the caller is the one that can say
@@ -456,10 +456,10 @@ export function usePaneTree(
 		direction: "horizontal" | "vertical",
 		limit: number = MAX_PANE_COUNT,
 	): "split" | "at-limit" | "not-found" {
-		const tab = activeTab.value;
-		if (tab === null) return "not-found";
+		const tabId = findTabForChannel(channelId);
+		if (tabId === null) return "not-found";
 
-		const root = layouts.value[tab.id];
+		const root = layouts.value[tabId];
 		if (root === null || root === undefined) return "not-found";
 
 		if (countLeaves(root) >= limit) return "at-limit";
@@ -479,7 +479,7 @@ export function usePaneTree(
 		};
 
 		const newRoot = setNodeAtPath(root, path, splitNode);
-		layouts.value = { ...layouts.value, [tab.id]: newRoot };
+		layouts.value = { ...layouts.value, [tabId]: newRoot };
 		// Active pane does not change on split
 		return "split";
 	}

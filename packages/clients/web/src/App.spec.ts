@@ -6826,3 +6826,268 @@ describe("the keys pressed in a menu", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 });
+
+describe("a tab's menu", () => {
+	const tab = (id: string) => document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`);
+	const entry = (text: string) =>
+		[...document.querySelectorAll<HTMLButtonElement>(".ctx-menu .app-menu-item")].find(
+			(el) => el.textContent?.trim() === text,
+		);
+	const tabsOf = (...ids: string[]) =>
+		ids.map((id) => ({ id: `TAB-${id}`, root: term(id, `P-${id}`) }));
+	const labels = () => tabs().map(({ label }) => label);
+	const front = () =>
+		tabs()
+			.filter(({ selected }) => selected)
+			.map(({ label }) => label);
+
+	async function choose(tabId: string, text: string): Promise<void> {
+		await rightClick(tab(tabId));
+		const item = entry(text);
+		if (item === undefined || item.disabled) throw new Error(`"${text}" cannot be chosen`);
+		item.click();
+		await settle();
+	}
+
+	/** Two terminals of alpha and one of bravo, alpha in view, its first tab in front. */
+	const twoHosts = (setup: Partial<WindowSetup> = {}) =>
+		mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("A1"), live("A2"), live("B1", HOST_B)],
+			layout: { tabs: tabsOf("A1", "A2", "B1") },
+			...setup,
+		});
+
+	describe("acts on the tab it was opened on, and on its host (#1429)", () => {
+		it.each([
+			["Split Right", "vertical"],
+			["Split Down", "horizontal"],
+		])(
+			"%s splits a tab behind, which comes to the front with the keyboard",
+			async (text, direction) => {
+				await twoHosts();
+				focusPane("P-A1");
+
+				await choose("TAB-A2", text);
+
+				expect(splitAround("P-A2")).toEqual({ direction, halves: [["P-A2"], ["empty"]] });
+				expect(splitAround("P-A1")).toBeNull();
+				expect(front()).toEqual(["A2"]);
+				expect(paneWithKeyboard()).toBe("P-A2");
+			},
+		);
+
+		it("counts the panes of its own tab, not of the one in front", async () => {
+			await twoHosts({
+				ui: { panes: { maxPanes: 2 } },
+				layout: {
+					tabs: [
+						{ id: "TAB-A1", root: split("vertical", term("A1", "P-A1"), vacant("V1")) },
+						...tabsOf("A2"),
+					],
+				},
+			});
+
+			await choose("TAB-A2", "Split Right");
+			expect(useToastStore().messages).toEqual([]);
+			expect(splitAround("P-A2")?.halves).toEqual([["P-A2"], ["empty"]]);
+
+			tab("TAB-A1")?.click();
+			await settle();
+			await choose("TAB-A2", "Split Right");
+			expect(useToastStore().messages).toHaveLength(1);
+			expect(front()).toEqual(["A1"]);
+		});
+
+		it("sets and unsets the welcome tab of its own host", async () => {
+			const { hub } = await twoHosts();
+
+			await choose("TAB-B1", "Set as Welcome Tab");
+			expect(hub.calls("PUT", `/api/hosts/${HOST_B}/welcome`).map((c) => c.body)).toEqual([
+				{ channel_id: "B1" },
+			]);
+			expect(hub.calls("PUT", `/api/hosts/${HOST_A}/welcome`)).toEqual([]);
+			expect(tab("TAB-B1")?.querySelector(".tab__welcome-star")).not.toBeNull();
+
+			await choose("TAB-B1", "Unset Welcome Tab");
+			expect(hub.calls("DELETE", `/api/hosts/${HOST_B}/welcome`)).toHaveLength(1);
+			expect(tab("TAB-B1")?.querySelector(".tab__welcome-star")).toBeNull();
+		});
+
+		it("leaves the other host's welcome tab when it sets one", async () => {
+			await twoHosts({
+				channels: [{ ...live("A1"), welcome: true }, live("A2"), live("B1", HOST_B)],
+			});
+
+			await choose("TAB-B1", "Set as Welcome Tab");
+
+			for (const id of ["TAB-A1", "TAB-B1"])
+				expect(tab(id)?.querySelector(".tab__welcome-star"), id).not.toBeNull();
+		});
+
+		it("renames a terminal of another host, and gives it back its own title", async () => {
+			await twoHosts();
+
+			await choose("TAB-B1", "Rename");
+			const field = tab("TAB-B1")?.querySelector<HTMLInputElement>("input.tab-rename-input");
+			if (field == null) throw new Error("no field");
+			field.value = "Build";
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+			await press("Enter", {}, field);
+			await settle();
+			expect(labels()).toEqual(["A1", "A2", "Build"]);
+
+			await choose("TAB-B1", "Reset Title to Dynamic");
+			expect(labels()).toEqual(["A1", "A2", "B1"]);
+			await rightClick(tab("TAB-B1"));
+			expect(entry("Reset Title to Dynamic")?.disabled).toBe(true);
+		});
+
+		it("configures a terminal of another host from its own command", async () => {
+			const { hub } = await twoHosts({
+				channels: [
+					{ ...live("A1"), shell: "/bin/a" },
+					live("A2"),
+					{ ...live("B1", HOST_B), shell: "/bin/b", cwd: "/srv" },
+				],
+			});
+			const field = (id: string) =>
+				document.querySelector<HTMLInputElement>(`.configure-command #command-${id}`)?.value;
+
+			await choose("TAB-B1", "Configure Command");
+
+			expect([field("program"), field("cwd")]).toEqual(["/bin/b", "/srv"]);
+			await click("Apply");
+			expect(hub.channels.find((c) => c.id === "B1")).toMatchObject({
+				shell: "/bin/b",
+				cwd: "/srv",
+			});
+
+			// It runs: it is restarted, not brought back as an ended one, which the hub refuses.
+			await choose("TAB-B1", "Configure Command");
+			await click("Apply & Restart");
+			expect(hub.calls("POST", "/api/channels/B1/restart")).toHaveLength(1);
+			expect(hub.frames("SPAWN")).toEqual([]);
+		});
+
+		it("applies nothing to a terminal whose configuration it could not read", async () => {
+			await twoHosts({
+				answers: { "GET /api/channels/B1": () => json({ error: { code: "INTERNAL" } }, 500) },
+			});
+
+			await choose("TAB-B1", "Configure Command");
+
+			const dialog = document.querySelector(".configure-command") as HTMLElement;
+			expect(dialog.textContent).toContain("Could not read this terminal's configuration");
+			const program = dialog.querySelector<HTMLInputElement>("#command-program");
+			if (program === null) throw new Error("no field");
+			program.value = "/bin/sh";
+			program.dispatchEvent(new Event("input", { bubbles: true }));
+			await settle();
+			for (const name of ["Apply", "Apply & Restart"])
+				expect((button(name, dialog) as HTMLButtonElement).disabled, name).toBe(true);
+		});
+
+		it("offers nothing that needs a terminal on a tab that holds none", async () => {
+			await twoHosts({ layout: { tabs: [...tabsOf("A1"), { id: "TAB-V", root: vacant("V1") }] } });
+
+			await rightClick(tab("TAB-V"));
+
+			for (const text of [
+				"Rename",
+				"Configure Command",
+				"Set as Welcome Tab",
+				"Split Right",
+				"Split Down",
+			])
+				expect(entry(text)?.disabled, text).toBe(true);
+			expect(entry("Close")?.disabled).toBe(false);
+		});
+	});
+
+	describe("closes several tabs, and counts those that will close (#1436)", () => {
+		const perHost = { tabs: { scope: "perHost" } };
+		const question = () => document.querySelector(".confirm-dialog")?.textContent ?? "";
+
+		it("offers none of it on the only tab the bar shows", async () => {
+			await twoHosts({ ui: perHost, layout: { tabs: tabsOf("A1", "B1") } });
+
+			await rightClick(tab("TAB-A1"));
+
+			expect(entry("Close Others")?.disabled).toBe(true);
+			expect(entry("Close to the Right")?.disabled).toBe(true);
+			expect(entry("Close All")?.disabled).toBe(false);
+		});
+
+		it.each([
+			["Close Others", "TAB-A1", "Close 1 other terminal?", ["A1"]],
+			["Close All", "TAB-A1", "Close 2 terminals?", []],
+		])("%s asks about the tabs of the host in view", async (text, on, title, left) => {
+			await twoHosts({ ui: perHost, layout: { tabs: tabsOf("A1", "B1", "A2") } });
+
+			await choose(on, text);
+
+			expect(question()).toContain(title);
+			await click("Close", document.querySelector(".confirm-dialog") as Element);
+			expect(labels()).toEqual(left);
+		});
+
+		it("counts every tab where the bar shows every host's", async () => {
+			await twoHosts();
+
+			await choose("TAB-A1", "Close Others");
+
+			expect(question()).toContain("Close 2 other terminals?");
+		});
+
+		it("keeps every host's welcome tab, and offers no Close All for those alone", async () => {
+			await twoHosts({
+				channels: [
+					{ ...live("A1"), welcome: true },
+					live("A2"),
+					{ ...live("B1", HOST_B), welcome: true },
+				],
+			});
+
+			await choose("TAB-A1", "Close All");
+			expect(question()).toContain("Close 1 terminal?");
+			await click("Close", document.querySelector(".confirm-dialog") as Element);
+
+			expect(labels()).toEqual(["A1", "B1"]);
+			await rightClick(tab("TAB-A1"));
+			expect(entry("Close All")?.disabled).toBe(true);
+		});
+	});
+
+	describe("brings to the front a tab the bar shows once the one in front closes (#1440)", () => {
+		it.each([
+			["the first", ["A1", "B1", "A2"], 0, "TAB-A1", "A2"],
+			["the last", ["A1", "B1", "A2"], 2, "TAB-A2", "A1"],
+		])("closing %s", async (_, ids, active, closed, next) => {
+			await twoHosts({
+				ui: { tabs: { scope: "perHost" } },
+				layout: { tabs: tabsOf(...ids), active },
+			});
+
+			await choose(closed, "Close");
+
+			expect(tabs()).toEqual([{ label: next, selected: true }]);
+			expect(panesShown()).toEqual([`P-${next}`]);
+		});
+
+		it("Close All leaves the welcome tab in front, not another host's tab", async () => {
+			await twoHosts({
+				channels: [{ ...live("A1"), welcome: true }, live("A2"), live("B1", HOST_B)],
+				ui: {
+					tabs: { scope: "perHost", confirmCloseAll: false },
+					startup: { autoOpenWelcome: false },
+				},
+				layout: { tabs: tabsOf("B1", "A1", "A2"), active: 2 },
+			});
+
+			await choose("TAB-A2", "Close All");
+
+			expect(tabs()).toEqual([{ label: "A1", selected: true }]);
+		});
+	});
+});

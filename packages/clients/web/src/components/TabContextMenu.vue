@@ -1,25 +1,25 @@
 <template>
 	<AppMenu class="ctx-menu" :open="visible" :x="x" :y="y" :label="label" @close="emit('close')">
-		<AppMenuItem :disabled="!tab" @choose="say('rename')">{{ t(copy.rename) }}</AppMenuItem>
-		<AppMenuItem :disabled="!tab || !isCustomTitle" @choose="say('reset-title')">
+		<AppMenuItem :disabled="!activeChannelId" @choose="say('rename')">{{ t(copy.rename) }}</AppMenuItem>
+		<AppMenuItem :disabled="!activeChannelId || !isCustomTitle" @choose="say('reset-title')">
 			{{ t(copy.resetDynamic) }}
 		</AppMenuItem>
 
 		<hr />
 
-		<AppMenuItem :disabled="!tab" @choose="say('configure-command')">
+		<AppMenuItem :disabled="!activeChannelId" @choose="say('configure-command')">
 			{{ t(copy.configureCommand) }}
 		</AppMenuItem>
-		<AppMenuItem :disabled="!tab" @choose="say('set-welcome')">
+		<AppMenuItem :disabled="!activeChannelId" @choose="say('set-welcome')">
 			{{ t(isWelcome ? copy.unsetWelcome : copy.setWelcome) }}
 		</AppMenuItem>
 
 		<hr />
 
-		<AppMenuItem :disabled="!tab" @choose="say('split-right')">
+		<AppMenuItem :disabled="!activeChannelId" @choose="say('split-right')">
 			{{ t(terminalMessages.splitRight) }}
 		</AppMenuItem>
-		<AppMenuItem :disabled="!tab" @choose="say('split-down')">
+		<AppMenuItem :disabled="!activeChannelId" @choose="say('split-down')">
 			{{ t(terminalMessages.splitDown) }}
 		</AppMenuItem>
 
@@ -28,13 +28,13 @@
 		<AppMenuItem :disabled="!tab" @choose="emit('close-tab', tabIndex)">
 			{{ t(appMessages.close) }}
 		</AppMenuItem>
-		<AppMenuItem :disabled="tabCount <= 1" @choose="emit('close-others', tabIndex)">
+		<AppMenuItem :disabled="!closes.others" @choose="emit('close-others', tabIndex)">
 			{{ t(copy.closeOthers) }}
 		</AppMenuItem>
-		<AppMenuItem :disabled="tabIndex >= tabCount - 1" @choose="emit('close-to-right', tabIndex)">
+		<AppMenuItem :disabled="!closes.toRight" @choose="emit('close-to-right', tabIndex)">
 			{{ t(copy.closeRight) }}
 		</AppMenuItem>
-		<AppMenuItem @choose="emit('close-all')">{{ t(copy.closeAll) }}</AppMenuItem>
+		<AppMenuItem :disabled="!closes.all" @choose="emit('close-all')">{{ t(copy.closeAll) }}</AppMenuItem>
 	</AppMenu>
 </template>
 
@@ -61,7 +61,8 @@ const props = defineProps<{
 	/** The channelId of the active pane in the tab (resolved by parent). */
 	activeChannelId: string | null;
 	tabIndex: number;
-	tabCount: number;
+	/** Whether each entry that closes several tabs has one to close. */
+	closes: { others: boolean; toRight: boolean; all: boolean };
 	isWelcome: boolean;
 	isCustomTitle: boolean;
 }>();

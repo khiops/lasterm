@@ -163,7 +163,7 @@
 			:tab="ctxTab"
 			:active-channel-id="ctxTab ? getActiveChannelId(ctxTab.id) : null"
 			:tab-index="ctxTabIndex"
-			:tab-count="tabs.length"
+			:closes="ctxCloses"
 			:is-welcome="ctxTab ? isWelcomeTab(ctxTab.id) : false"
 			:is-custom-title="isCtxTabCustomTitle"
 			@close="ctxMenu.visible = false"
@@ -658,7 +658,7 @@ function startRename(tabId: string): void {
 
 function isWelcomeTab(tabId: string): boolean {
 	const channelId = props.getActiveChannelId(tabId);
-	return channelId !== null && channelsStore.welcomeChannel?.id === channelId;
+	return channelId !== null && channelsStore.isWelcome(channelId);
 }
 
 // -------------------------------------------------------------------------
@@ -671,6 +671,14 @@ const ctxMenu = reactive({ visible: false, x: 0, y: 0, tabId: null as string | n
 /** The menu's tab, where it is now. */
 const ctxTabIndex = computed(() => props.tabs.findIndex((t) => t.id === ctxMenu.tabId));
 const ctxTab = computed(() => props.tabs[ctxTabIndex.value] ?? null);
+
+/** Which entries closing several tabs have one to close: those on the bar alone close. */
+const ctxCloses = computed(() => ({
+	others: visibleTabs.value.some(({ index }) => index !== ctxTabIndex.value),
+	toRight: visibleTabs.value.some(({ index }) => index > ctxTabIndex.value),
+	// A welcome terminal keeps its tab, whichever of its panes shows it.
+	all: visibleTabs.value.some(({ tab }) => !props.getTabChannelIds(tab.id).some(channelsStore.isWelcome)),
+}));
 
 // A menu whose tab has closed would still offer Close Others and Close All, for no tab.
 watch(ctxTab, (tab) => {
@@ -695,9 +703,7 @@ const isCtxTabCustomTitle = computed(() => {
 	const tab = ctxTab.value;
 	if (!tab) return false;
 	const channelId = props.getActiveChannelId(tab.id);
-	if (channelId === null) return false;
-	const ch = channelsStore.channels.find((c) => c.id === channelId);
-	return ch?.title != null && ch.title !== "";
+	return channelId !== null && channelsStore.hasOwnTitle(channelId);
 });
 
 function onCtxResetTitle(channelId: string): void {

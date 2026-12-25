@@ -69,7 +69,7 @@
 				<AppButton
 					size="large"
 					class="btn-restart"
-					:disabled="!form.shell?.trim()"
+					:disabled="loading || !form.shell?.trim()"
 					@click="onApplyRestart"
 				>
 					{{ t(copy.applyRestart) }}
@@ -78,7 +78,7 @@
 					size="large"
 					kind="main"
 					class="btn-primary"
-					:disabled="!form.shell?.trim()"
+					:disabled="loading || !form.shell?.trim()"
 					@click="onApply"
 				>
 					{{ t(copy.apply) }}
@@ -137,23 +137,40 @@ const argsString = computed({
 	},
 });
 
-// Load current channel config when dialog opens
+/** What the fields hold is not yet, or could not be, the terminal's own: nothing applies it. */
+const loading = ref(false);
+let opening = 0;
+/** Whether the terminal ran when the dialog opened. */
+let running = false;
+
+// Load the channel's config when the dialog opens. A terminal of a host that is not in view is
+// asked of the hub: until it answers, the fields are empty and applying them would lose its own.
 watch(
 	() => props.visible,
-	(visible) => {
-		if (visible && props.channelId) {
-			restartError.value = null;
-			const ch = channelsStore.channels.find((c) => c.id === props.channelId);
-			if (ch) {
-				form.value = {
-					shell: ch.shell || "",
-					args: ch.args ? [...ch.args] : [],
-					cwd: ch.cwd || "",
-					icon: ch.icon || "",
-					directProcess: ch.directProcess || false,
-				};
-			}
+	async (visible) => {
+		const mine = ++opening;
+		if (!visible || !props.channelId) return;
+		restartError.value = null;
+		loading.value = true;
+		form.value = { shell: "", args: [], cwd: "", icon: "", directProcess: false };
+		const { channelId } = props;
+		const ch =
+			channelsStore.channels.find((c) => c.id === channelId) ??
+			(await channelsStore.fetchChannel(channelId));
+		if (mine !== opening) return;
+		if (ch === null) {
+			restartError.value = copy.loadFailed;
+			return;
 		}
+		form.value = {
+			shell: ch.shell || "",
+			args: ch.args ? [...ch.args] : [],
+			cwd: ch.cwd || "",
+			icon: ch.icon || "",
+			directProcess: ch.directProcess || false,
+		};
+		running = ch.status !== "dead";
+		loading.value = false;
 	},
 );
 
@@ -184,7 +201,11 @@ async function onApplyRestart(): Promise<void> {
 		restartError.value = copy.saveFailed;
 		return;
 	}
-	const restartOk = await channelsStore.restartChannel(props.channelId);
+	const restartOk = await channelsStore.restartChannel(
+		props.channelId,
+		channelsStore.channelHostMap.get(props.channelId),
+		{ running },
+	);
 	if (!restartOk) {
 		// Why, as the store kept it for the pane. None when nothing failed: the
 		// person cancelled the password or passphrase its host asked for, and

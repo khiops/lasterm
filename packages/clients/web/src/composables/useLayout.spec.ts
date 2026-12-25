@@ -499,7 +499,7 @@ describe("closeAll", () => {
 		const tabBId = layout.findTabForChannel("ch-B");
 		expect(tabBId).not.toBeNull();
 
-		layout.closeAll("ch-B");
+		layout.closeAll(["ch-B"]);
 
 		// Only B remains
 		expect(layout.tabs.value).toHaveLength(1);
@@ -513,7 +513,7 @@ describe("closeAll", () => {
 		const [tabA] = openTabs("A");
 		expect(tabA).toBeTruthy();
 
-		layout.closeAll("ch-A");
+		layout.closeAll(["ch-A"]);
 
 		expect(layout.tabs.value).toHaveLength(1);
 		if (tabA) expect(layout.layouts.value[tabA]?.type).toBe("terminal");

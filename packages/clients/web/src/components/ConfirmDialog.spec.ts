@@ -143,3 +143,22 @@ it.each([
 	expect(buttons[0]?.classList).toContain("app-button--ordinary");
 	expect(buttons[1]?.classList).toContain(`app-button--${kind}`);
 });
+
+// Wrong implementation: one fixed id, which describes both by the first message.
+it("describes each of two questions open at once by its own message", async () => {
+	const root = document.createElement("div");
+	document.body.appendChild(root);
+	app = createApp({
+		render: () =>
+			["It ends terminals.", "It loses files."].map((message) =>
+				h(ConfirmDialog, { visible: true, title: "Sure?", message }),
+			),
+	});
+	app.use(createPinia());
+	app.mount(root);
+	await nextTick();
+	const described = [...document.querySelectorAll(".confirm-dialog")].map(
+		(dialog) => document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent,
+	);
+	expect(described).toEqual(["It ends terminals.", "It loses files."]);
+});

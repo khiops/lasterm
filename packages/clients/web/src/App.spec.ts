@@ -157,8 +157,8 @@ function deleted(hub: { rest: Array<{ method: string; path: string; body?: unkno
 	return hub.rest
 		.filter((c) => c.method === "DELETE" && c.path.startsWith("/api/channels/"))
 		.flatMap((c) =>
-			c.path === "/api/channels/dead"
-				? (c.body as { channel_ids: string[] }).channel_ids
+			c.path === "/api/channels/dead/named"
+				? (c.body as { channels: Array<{ id: string }> }).channels.map((named) => named.id)
 				: [`ended or deleted: ${c.path}`],
 		);
 }
@@ -4932,12 +4932,14 @@ describe("deleting every ended terminal from the sidebar", () => {
 
 	// Wrong implementations: the ended terminals looked up again on Delete (T4 goes); every
 	// counted one sent (T1 or T2 goes, restarted meanwhile); their state alone read again (T2
-	// goes: it ran since the question, and ended once more).
+	// goes: it ran since the question, and ended once more); the end left out of the request (the
+	// hub cannot tell a restart this window did not hear of).
 	it("deletes the terminals counted, not one restarted nor one ended while it asks", async () => {
 		const { hub } = await mountWindow({
 			channels: [ended("T1"), ended("T2"), ended("T3"), live("T4")],
 		});
 		hub.hear(state("T2", "dead", "END1"));
+		hub.hear(state("T3", "dead", "END0"));
 		await settle();
 		await click("Delete all dead channels");
 		expect(said()[0]).toBe("Delete 3 ended terminals?");
@@ -4951,6 +4953,9 @@ describe("deleting every ended terminal from the sidebar", () => {
 
 		await vi.waitFor(() => expect(listed("T3")).toBe(false));
 		expect(deleted(hub)).toEqual(["T3"]);
+		expect(hub.rest.find((c) => c.path === "/api/channels/dead/named")?.body).toEqual({
+			channels: [{ id: "T3", end_id: "END0" }],
+		});
 		expect(["T1", "T2", "T4"].map(listed)).toEqual([true, true, true]);
 	});
 
@@ -5026,7 +5031,7 @@ describe("deleting every ended terminal from the sidebar", () => {
 				],
 			},
 		});
-		hub.answers.set("DELETE /api/channels/dead", () =>
+		hub.answers.set("DELETE /api/channels/dead/named", () =>
 			json({ error: { code: "INTERNAL", message: "no" } }, 500),
 		);
 
@@ -5049,7 +5054,7 @@ describe("deleting every ended terminal from the sidebar", () => {
 				],
 			},
 		});
-		hub.answers.set("DELETE /api/channels/dead", () =>
+		hub.answers.set("DELETE /api/channels/dead/named", () =>
 			json({ ok: true, purged: 1, purged_ids: ["T1"] }),
 		);
 
@@ -5071,7 +5076,7 @@ describe("deleting every ended terminal from the sidebar", () => {
 				],
 			},
 		});
-		hub.answers.set("DELETE /api/channels/dead", () =>
+		hub.answers.set("DELETE /api/channels/dead/named", () =>
 			json({ ok: true, purged: 0, purged_ids: [] }),
 		);
 

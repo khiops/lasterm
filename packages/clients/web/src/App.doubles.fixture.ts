@@ -284,8 +284,8 @@ export class FakeHub {
 				this.channels.filter((c) => hostId === null || c.hostId === hostId).map(channelListing),
 			);
 		}
-		if (method === "DELETE" && path === "/api/channels/dead") {
-			const named = (body as { channel_ids: string[] }).channel_ids;
+		if (method === "DELETE" && path === "/api/channels/dead/named") {
+			const named = (body as { channels: Array<{ id: string }> }).channels.map((c) => c.id);
 			const purged = this.channels
 				.filter((c) => c.status === "dead" && named.includes(c.id))
 				.map((c) => c.id);

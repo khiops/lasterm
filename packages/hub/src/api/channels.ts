@@ -4,6 +4,13 @@ import type { SessionManager } from "../session/session-manager.js";
 import type { MetaDAL } from "../storage/meta.js";
 import { listedChannel } from "./listed-channel.js";
 
+/** A dead channel a client names, with the end it heard of, if any. */
+function isNamedEnd(value: unknown): value is { id: string; end_id?: string } {
+	if (typeof value !== "object" || value === null) return false;
+	const { id, end_id } = value as { id?: unknown; end_id?: unknown };
+	return typeof id === "string" && (end_id === undefined || typeof end_id === "string");
+}
+
 export function registerChannelRoutes(
 	server: FastifyInstance,
 	metaDal: MetaDAL,
@@ -39,40 +46,50 @@ export function registerChannelRoutes(
 		},
 	);
 
-	// DELETE /api/channels/dead — bulk delete dead channels: those of `channel_ids`, or all of
-	// them (optionally scoped to a host). It ends none: a named one that runs again stays (#1394).
+	// DELETE /api/channels/dead — bulk delete all dead channels (optionally scoped to a host).
 	// The answer names the ids it deleted: a client removes exactly those (#1108).
 	// A dead terminal being started again is not one of them: its row is the
 	// one its SPAWN_OK brings back (#1118).
 	// MUST be registered before /:id routes to avoid matching as a channel ID param.
-	server.delete<{ Body: { host_id?: string; channel_ids?: unknown } }>(
-		"/api/channels/dead",
+	server.delete<{ Body: { host_id?: string } }>("/api/channels/dead", async (request, reply) => {
+		const { host_id } = request.body ?? {};
+		return reply.code(200).send(purge(metaDal.listDeadChannelIds(host_id || undefined)));
+	});
+
+	/** Delete these dead channels, less any being started again, and answer with their ids. */
+	function purge(dead: string[]) {
+		const deadChannelIds = dead.filter((id) => !sessionManager.isChannelStarting(id));
+
+		for (const id of deadChannelIds) metaDal.deleteChannel(id);
+		// Their output follows in bounded batches, after the answer (#786).
+		if (deadChannelIds.length > 0) void sessionManager.purgeChannelOutput(deadChannelIds);
+
+		return { ok: true, purged: deadChannelIds.length, purged_ids: deadChannelIds };
+	}
+
+	// DELETE /api/channels/dead/named — delete the named channels that are dead. It ends none: one
+	// that runs again stays, and so does one that ended again since the end the client names (#1394).
+	// A path of its own: a hub without it answers 404, where it would take an unknown field of
+	// /dead for none, and delete every dead channel.
+	server.delete<{ Body: { channels?: unknown } }>(
+		"/api/channels/dead/named",
 		async (request, reply) => {
-			const { host_id, channel_ids: named } = request.body ?? {};
-			if (
-				named !== undefined &&
-				!(Array.isArray(named) && named.every((id): id is string => typeof id === "string"))
-			) {
+			const named = request.body?.channels;
+			if (!Array.isArray(named) || !named.every(isNamedEnd)) {
 				return reply.code(400).send({
-					error: { code: "VALIDATION_ERROR", message: "channel_ids must be a list of channel IDs" },
+					error: {
+						code: "VALIDATION_ERROR",
+						message: "channels must be a list of { id, end_id? }",
+					},
 				});
 			}
-
-			const dead =
-				named === undefined
-					? metaDal.listDeadChannelIds(host_id || undefined)
-					: [...new Set(named)].filter((id) => metaDal.getChannel(id)?.status === "dead");
-			const deadChannelIds = dead.filter((id) => !sessionManager.isChannelStarting(id));
-
-			for (const id of deadChannelIds) metaDal.deleteChannel(id);
-			// Their output follows in bounded batches, after the answer (#786).
-			if (deadChannelIds.length > 0) void sessionManager.purgeChannelOutput(deadChannelIds);
-
-			return reply.code(200).send({
-				ok: true,
-				purged: deadChannelIds.length,
-				purged_ids: deadChannelIds,
+			const ends = new Map(named.map((c) => [c.id, c.end_id]));
+			const dead = [...ends.keys()].filter((id) => {
+				const channel = metaDal.getChannel(id);
+				const end = ends.get(id);
+				return channel?.status === "dead" && (end === undefined || end === channel.endId);
 			});
+			return reply.code(200).send(purge(dead));
 		},
 	);
 

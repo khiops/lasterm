@@ -2335,20 +2335,22 @@ export const useChannelsStore = defineStore("channels", () => {
 
 	/**
 	 * Delete the dead channels among `channelIds`, with their output. The hub
-	 * leaves out one that runs again, whatever this window believes (#1394).
-	 * Removes exactly the ids it says it purged (#1108), and returns them: none
+	 * leaves out one that runs again, or that ended again since the end this
+	 * window heard of, whatever this window believes (#1394). Removes exactly the ids it says it purged (#1108), and returns them: none
 	 * when the hub refused or named none, and a window closes only what they
 	 * cover (#1117).
 	 */
 	async function purgeDeadChannels(channelIds: readonly string[]): Promise<string[]> {
 		if (authStore.token === null) return [];
-		const res = await hubFetch(`${hubBaseUrl()}/api/channels/dead`, {
+		const res = await hubFetch(`${hubBaseUrl()}/api/channels/dead/named`, {
 			method: "DELETE",
 			headers: {
 				Authorization: `Bearer ${authStore.token}`,
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ channel_ids: channelIds }),
+			body: JSON.stringify({
+				channels: channelIds.map((id) => ({ id, end_id: recordedEndId(id) })),
+			}),
 		});
 		if (!res.ok) return [];
 		// The purge is done on the hub; an unreadable answer names nothing to remove here.

@@ -2362,7 +2362,7 @@ describe("the keyboard, once what had it is gone", () => {
 			channels: [live("T1"), { ...live("T2"), status: "dead" }],
 			// Late, as a hub's is: the menu has given the keyboard back to the row by then.
 			answers: {
-				"DELETE /api/channels/dead": async () => {
+				"DELETE /api/channels/dead/named": async () => {
 					await new Promise((done) => setTimeout(done, 100));
 					return undefined;
 				},
@@ -2385,7 +2385,7 @@ describe("the keyboard, once what had it is gone", () => {
 		await oneTerminal({
 			channels: [live("T1"), { ...live("T2"), status: "dead" }],
 			answers: {
-				"DELETE /api/channels/dead": async () => {
+				"DELETE /api/channels/dead/named": async () => {
 					await new Promise((done) => setTimeout(done, 100));
 					return undefined;
 				},

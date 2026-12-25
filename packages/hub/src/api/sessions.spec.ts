@@ -3616,18 +3616,18 @@ describe("a purge while a dead terminal is being brought back (#1118)", () => {
 	// Wrong implementation: the bulk purge selects every dead row, the
 	// reserved one included, on either branch (row gone, purged_ids [channelId]).
 	it.each([
-		["a host's", () => ({ host_id: hostId })],
-		["every host's", () => undefined],
-		["the named", (id: string) => ({ channel_ids: [id] })],
+		["a host's", "", () => ({ host_id: hostId })],
+		["every host's", "", () => undefined],
+		["the named", "/named", (id: string) => ({ channels: [{ id }] })],
 	])(
 		"the bulk purge of %s dead terminals leaves it out, and it comes back with its row",
-		async (_, payload) => {
+		async (_, path, payload) => {
 			const { channelId, dal, answer } = await respawnSent();
 			const body = payload(channelId);
 
 			const res = await server.inject({
 				method: "DELETE",
-				url: "/api/channels/dead",
+				url: `/api/channels/dead${path}`,
 				...(body && { payload: body }),
 			});
 

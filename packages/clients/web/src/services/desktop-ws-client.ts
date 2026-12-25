@@ -104,7 +104,7 @@ export class DesktopWsClient implements IWsClient {
 		try {
 			const { Channel, invoke } = await import("@tauri-apps/api/core");
 			if (previousRelayId !== null) {
-				// Waited for, not fired off. The hub counts one client per connection
+				// Native has the request before the new dial starts. The hub counts one client per connection
 				// and hands the write lock to the first one attached, so a replacement
 				// that authenticates while its predecessor is still up finds the lock
 				// held by itself, one connection ago, and cannot type (#465).
@@ -116,6 +116,7 @@ export class DesktopWsClient implements IWsClient {
 				predecessorsClosed = true;
 				await invoke("relay_hub_ws_close_all").catch(() => undefined);
 			}
+			if (generation !== this.connectionGeneration) return this._replaced(generation);
 			const stream = new Channel<ArrayBuffer | RelayEvent>((frame) => {
 				if (generation !== this.connectionGeneration) return;
 				this.pendingFrame = frame;
@@ -124,10 +125,7 @@ export class DesktopWsClient implements IWsClient {
 			const relayId = String(await invoke<string>("relay_hub_ws_connect", { stream }));
 			if (generation !== this.connectionGeneration) {
 				void invoke("relay_hub_ws_close", { relayId }).catch(() => undefined);
-				return {
-					state: this.connectionInvalidations.get(generation) ?? "superseded",
-					generation,
-				};
+				return this._replaced(generation);
 			}
 			this.relayId = relayId;
 			this.reconnectUrl = url;
@@ -147,6 +145,11 @@ export class DesktopWsClient implements IWsClient {
 			this.pendingConnectionGenerations.delete(generation);
 			this.connectionInvalidations.delete(generation);
 		}
+	}
+
+	/** How an attempt ends once a newer one, or `close()`, has taken its place. */
+	private _replaced(generation: number): { state: ConnectionState; generation: number } {
+		return { state: this.connectionInvalidations.get(generation) ?? "superseded", generation };
 	}
 
 	send(msg: ProtocolMessage): void {
@@ -301,8 +304,9 @@ export class DesktopWsClient implements IWsClient {
 		this.pendingFrame = undefined;
 		this._resetMessage();
 		this.pendingSends = [];
-		this._notify(this.disconnectListeners);
+		// Before the listeners: one that connects at once cancels this retry.
 		this._scheduleReconnect();
+		this._notify(this.disconnectListeners);
 	}
 
 	private _transportFailure(error: string, relayId?: string, generation?: number): void {
@@ -314,7 +318,6 @@ export class DesktopWsClient implements IWsClient {
 		}
 		console.error("[DesktopWsClient] Transport failure:", error);
 		this._dropRelay();
-		this._scheduleReconnect();
 	}
 
 	/**
@@ -336,7 +339,7 @@ export class DesktopWsClient implements IWsClient {
 		if (this.relayId !== null) this._dropRelay();
 	}
 
-	/** Forget the current relay, close it natively, and say the link is down. */
+	/** Forget the current relay, close it natively, schedule a retry, and say the link is down. */
 	private _dropRelay(): void {
 		const activeRelayId = this.relayId;
 		this.relayId = null;
@@ -350,6 +353,7 @@ export class DesktopWsClient implements IWsClient {
 					console.error("[DesktopWsClient] Failed to close relay:", closeError),
 				);
 		}
+		this._scheduleReconnect();
 		this._notify(this.disconnectListeners);
 	}
 
@@ -412,7 +416,7 @@ export class DesktopWsClient implements IWsClient {
 					this._notify(this.reconnectListeners);
 				}
 			} catch {
-				// `_connect` has scheduled the next retry.
+				// `_connect` has scheduled the next retry, unless this one was replaced.
 			}
 		}, delay);
 	}

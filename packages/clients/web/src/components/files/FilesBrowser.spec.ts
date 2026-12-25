@@ -835,6 +835,31 @@ describe("the list and the path bar", () => {
 			expect(focused()).toBe(rowEl("lasterm"));
 		});
 
+		it("is on Retry when the folder opened with Enter cannot be listed", async () => {
+			mountBrowser();
+			await settle();
+			mocks.listHostFiles.mockResolvedValueOnce({ ok: false, code: "TIMEOUT", message: "late" });
+			rowEl("src").focus();
+			key(rowEl("src"), "Enter");
+			await settle();
+			expect(focused().textContent?.trim()).toBe("Retry");
+		});
+
+		it("is on nothing of the old folder while the one typed is awaited", async () => {
+			mountBrowser();
+			await settle();
+			mocks.listHostFiles.mockReturnValueOnce(new Promise(() => undefined));
+			await typePath("/home/pi/src");
+			expect(focused().closest(".files-list")).toBeNull();
+		});
+
+		it("comes back to the list when the path typed is the one shown", async () => {
+			mountBrowser();
+			await settle();
+			await typePath("/home/pi");
+			expect(focused()).toBe(rowEl("logs"));
+		});
+
 		it("stays in the terminal when the folder shown changes", async () => {
 			mountBrowser();
 			await settle();
@@ -2706,7 +2731,8 @@ describe("an upload into the folder shown (#1481)", () => {
 	it("follows a folder the upload placed under another name", async () => {
 		useFilesPanelStore().browse(A, "/srv/photos (1)/raw (1)");
 		await shown();
-		await drop(["photos/", "photos/raw/", "photos/raw/a.jpg"], { dir: "/srv" });
+		// The files before their folders, as the hub takes them too.
+		await drop(["photos/raw/a.jpg", "photos/raw/", "photos/"], { dir: "/srv" });
 		const totals = (states: Record<string, number>) => ({ files: 1, bytes: 10, acked: 0, states });
 		const progress = (items: object[], states: Record<string, number>) =>
 			link.hear({
@@ -2719,7 +2745,7 @@ describe("an upload into the folder shown (#1481)", () => {
 			} as unknown as ProtocolMessage);
 		progress(
 			[
-				{ itemId: 0, state: "placed", finalName: "photos (1)" },
+				{ itemId: 2, state: "placed", finalName: "photos (1)" },
 				{ itemId: 1, state: "placed", finalName: "raw (1)" },
 			],
 			{ queued: 1 },
@@ -2727,7 +2753,7 @@ describe("an upload into the folder shown (#1481)", () => {
 		await settle();
 		expect(listings()).toBe(0);
 		onHost.set("a.jpg", 1);
-		progress([{ itemId: 2, state: "placed" }], { placed: 1 });
+		progress([{ itemId: 0, state: "placed" }], { placed: 1 });
 		await settle();
 		expect(rows()).toContain("a.jpg");
 	});
@@ -2785,7 +2811,58 @@ describe("an upload into the folder shown (#1481)", () => {
 		await vi.waitFor(() => expect(useTransfersStore().uploads).toHaveLength(1));
 		await settle();
 		expect(useTransfersStore().uploads[0]?.totals.states).toEqual({ placed: 1 });
+		expect(useTransfersStore().uploads[0]).toMatchObject({ done: true });
 		expect(rows()).toContain("tiny.txt");
+	});
+
+	it("does not keep an upload discarded while this window was reading it", async () => {
+		await shown();
+		let describe: (answer: Response) => void = () => undefined;
+		mocks.hubFetch.mockReturnValueOnce(
+			new Promise<Response>((resolve) => {
+				describe = resolve;
+			}),
+		);
+		const state = (state: string) =>
+			link.hear({ type: "TRANSFER_STATE", transferId: "T9", channelId: A, state } as never);
+		state("interrupted");
+		state("discarded");
+		const totals = { files: 0, bytes: 0, acked: 0, states: {} };
+		const body = { channel_id: A, host_id: "H", dir: "/srv/app", state: "interrupted" };
+		describe(new Response(JSON.stringify({ ...body, totals, items: [] })));
+		await settle();
+		await settle();
+		expect(useTransfersStore().uploads).toHaveLength(0);
+	});
+
+	it("asks nothing for the folder left before its next listing was due", async () => {
+		await shown();
+		const { say } = await drop(["1", "2"]);
+		vi.useFakeTimers();
+		await say({ "1": "placed" });
+		useFilesPanelStore().browse(A, "/srv/other");
+		await settle();
+		expect(listings()).toBe(1);
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(1);
+	});
+
+	it("asks no more once the panel is hidden while a listing was failing", async () => {
+		await shown();
+		let fail: () => void = () => undefined;
+		mocks.listHostFiles.mockReturnValueOnce(
+			new Promise((resolve) => {
+				fail = () => resolve({ ok: false, code: "TIMEOUT", message: "late" });
+			}),
+		);
+		const { say } = await drop(["1"]);
+		vi.useFakeTimers();
+		await say({ "1": "placed" });
+		app?.unmount();
+		app = null;
+		fail();
+		await vi.advanceTimersByTimeAsync(HOUR);
+		expect(listings()).toBe(1);
 	});
 
 	it("drops this listing's answer once another folder is shown", async () => {

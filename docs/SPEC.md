@@ -561,9 +561,9 @@ The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
   End, Page Up/Down, type-ahead, Enter opens a folder, Backspace goes up), hidden files as
   `[transfer] show_hidden` says, and New folder for the window holding the write lock only: a reader
   sees why, in words, and a Request write. A host that is not connected says so, with Connect.
-  What an upload to that host places in the folder, by the path it is shown under, shows by itself:
-  at most one listing every 3 s while something moves, then one at the end if something was placed
-  since the last. The selection and the row stay as long as their entries are listed, and the
+  What an upload the window follows places in the folder, by the path it is shown under, shows by
+  itself: at most one listing every 3 s while something moves, then one at the end if something was
+  placed since the last. The selection and the row stay as long as their entries are listed, and the
   scroll. The keyboard follows into a folder opened from the list or by its path: on its first row,
   or on the note of an empty one, where Backspace goes up.
 - **Options**, the Files part's last row: the attached host's file transfer settings as they hold for

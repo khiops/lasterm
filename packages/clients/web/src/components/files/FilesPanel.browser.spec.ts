@@ -911,6 +911,7 @@ describe("what stays in view, by the panel's width and language (#1378)", () => 
 		expect(last?.getBoundingClientRect().right).toBeLessThanOrEqual(bar.right + 0.5);
 		expect(last?.getBoundingClientRect().width).toBeGreaterThan(60);
 		expect(getComputedStyle(last as HTMLElement).textOverflow).toBe("ellipsis");
+		expect(getComputedStyle(last as HTMLElement).overflowX).toBe("hidden");
 		expect(last?.title).toBe(name);
 	});
 

@@ -806,7 +806,10 @@ function submitPath(): void {
 	editingPath.value = false;
 	keyboardDue = true;
 	if (path !== "") browseTo(path);
-	void nextTick(() => keepKeyboard(true));
+	// The answer gives it back; with none to wait for, the list shown has it at once.
+	void nextTick(() => {
+		if (!loading.value) keepKeyboard(true);
+	});
 }
 
 // ─── The list ────────────────────────────────────────────────────────────────
@@ -1311,6 +1314,7 @@ watch([arrived, loading], ([now, busy], [before]) => {
 });
 
 onUnmounted(() => {
+	sequence++;
 	if (listAgain !== null) clearTimeout(listAgain);
 });
 

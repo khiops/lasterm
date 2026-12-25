@@ -294,6 +294,17 @@ function pathUnder(dir: string, folder: string, style: PathStyle): string | null
 	return to.startsWith(from) ? to.slice(from.length).replaceAll(separator, "/") : null;
 }
 
+/** `relPath` where it is at the destination: each folder above it by the name it was placed under. */
+function placedUnder(relPath: string, renamed: ReadonlyMap<string, string>): string {
+	let path = "";
+	let from = 0;
+	for (let at = relPath.indexOf("/"); at !== -1; at = relPath.indexOf("/", from)) {
+		path += `${renamed.get(relPath.slice(0, at)) ?? relPath.slice(from, at)}/`;
+		from = at + 1;
+	}
+	return path + relPath.slice(from);
+}
+
 /**
  * What uploads have placed in `folder` of a host, and whether one of them still moves: a count
  * that rises says the folder's listing is out of date. What an upload placed deeper counts once it
@@ -316,19 +327,16 @@ export function placedIn(
 		let here = 0;
 		let deeper = 0;
 		let moves = false;
-		// Folders placed under another name ("Keep both"), the inner ones first.
-		const renamed: { from: string; to: string }[] = [];
-		for (const { relPath, state, kind, finalName } of toRaw(upload.items)) {
+		const items = toRaw(upload.items);
+		// Folders placed under another name ("Keep both"), by the path they were sent with.
+		const renamed = new Map<string, string>();
+		for (const { relPath, kind, finalName } of items) {
+			if (kind === "dir" && finalName !== undefined) renamed.set(relPath, finalName);
+		}
+		for (const { relPath, state } of items) {
 			if (state === "queued" || state === "sending" || state === "verifying") moves = true;
 			if (state !== "placed") continue;
-			if (kind === "dir" && finalName !== undefined) {
-				const parent = relPath.slice(0, relPath.lastIndexOf("/") + 1);
-				renamed.unshift({ from: `${relPath}/`, to: `${parent}${finalName}/` });
-			}
-			let path = relPath;
-			for (const { from, to } of renamed) {
-				if (path.startsWith(from)) path = to + path.slice(from.length);
-			}
+			let path = renamed.size === 0 ? relPath : placedUnder(relPath, renamed);
 			if (under !== "" && style === "windows") path = path.toLowerCase();
 			if (!path.startsWith(under)) continue;
 			if (path.includes("/", under.length)) deeper++;

@@ -588,7 +588,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 	function onState(msg: TransferStateMessage): void {
 		const record = recordOf(msg.transferId);
 		if (record === undefined) {
-			if (msg.state !== "discarded") void adopt(msg.transferId);
+			if (msg.state !== "discarded") void adopt(msg.transferId, () => onState(msg));
+			else adopting.get(msg.transferId)?.push(() => onState(msg));
 			return;
 		}
 		if (msg.state === "discarded") {

@@ -175,6 +175,12 @@ describe("stop-agent visibility", () => {
 		useHostsStore().rememberConnectedThroughRemoteDaemon("pi", true);
 		await openMenu("pi");
 		expect(offered()).toContain("stop-agent");
+		// Drawn as what ends something (#1479).
+		expect(
+			document.body
+				.querySelector('[data-action="stop-agent"]')
+				?.classList.contains("app-menu-item--danger"),
+		).toBe(true);
 		document.body.querySelector<HTMLElement>('[data-action="stop-agent"]')?.click();
 		expect(emitted).toEqual([
 			["close", "pi"],

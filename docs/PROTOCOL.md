@@ -1313,7 +1313,7 @@ hub has the agent's answer, by which time the terminal is live or did not start.
 following "When a terminal ends" over the same terminal therefore start it once (#592).
 
 While claimed, its row stays: neither `DELETE /api/channels/:id` nor `DELETE /api/channels/dead`
-deletes it (§ 6, #1118). Should the row be gone all the same when the agent answers `SPAWN_OK`,
+(nor `/dead/named`) deletes it (§ 6, #1118). Should the row be gone all the same when the agent answers `SPAWN_OK`,
 the hub sends the agent `DESTROY` for it and the window `ERROR { code: "CHANNEL_NOT_REUSABLE",
 channel_id }`, and announces nothing: a terminal with no row is one no window can list.
 
@@ -2767,6 +2767,7 @@ that leaves `~/.ssh` answers 400 `INVALID_PATH`.
 | POST | `/api/channels/:id/restart` | ● | Restart a channel: a live one is ended (DESTROY) and started again under its id, and its end is not reported unless the restart fails, with an agent that orders that end before its answer (§ 3.2); a dead one is started again → `{ channel_id }`. A terminal that only shows saved output after an SSH daemon migration returns 409 `CHANNEL_NOT_REUSABLE`. Returns 409 `HOST_BUSY` while switching transports would interrupt a transfer or another terminal launch, or while the host's agent is being stopped; 503 while a SPAWN or another restart is already starting it (§ 4.4); 503 `{ error: { code: "HOST_UNREACHABLE", message, host_id, host_status } }` while the hub is reconnecting its host, or when the host dropped while it started (§ 4.4, #605). Restart waits for an inventory already in progress before deciding whether the old terminal needs to end. Without an inventory to wait for, it refuses immediately while the host is reconnecting. Other failures return 503 `RESTART_FAILED`; 500 `RESTART_ERROR` when the restart threw |
 | DELETE | `/api/channels/:id` | ● | `{ ok: true }`. A live channel is ended, and stored `dead` with `end_reason: "killed"`. A dead one is removed with its output: `{ ok: true, purged: true }`, answered once its row is gone; the output follows in the spool GC's bounded batches (STORAGE.md § 7.2). 409 `{ error: { code: "CHANNEL_STARTING", message } }` while a SPAWN or a restart is starting it again (§ 4.4) |
 | DELETE | `/api/channels/dead` | ● | Remove all dead channels, or a host's with `{ host_id }` → `{ ok: true, purged, purged_ids }`: the count and the ids of the channels the hub deleted, chosen when it handled the request; a client removes exactly those. A dead channel a SPAWN or a restart is starting again is left out (§ 4.4). Their output as above |
+| DELETE | `/api/channels/dead/named` | ● | Remove the dead channels among `{ channels: [{ id, end_id? }] }`, with the answer above. It ends none: one that runs again or is being started again is left as it is, and so is one whose recorded end is not the `end_id` given, which ended again since; an unknown id is passed over (#1394). 400 `VALIDATION_ERROR` when `channels` is not such a list. A hub without this path answers 404 and deletes nothing |
 
 #### SSH Ports
 

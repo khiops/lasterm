@@ -6,13 +6,13 @@
 			class="confirm-dialog"
 			role="alertdialog"
 			aria-modal="true"
-			aria-describedby="confirm-dialog-message"
+			:aria-describedby="messageId"
 			:title="title"
 			:layer="10000"
 			@backdrop="$emit('cancel')"
 			@keydown="onKeydown"
 		>
-			<p id="confirm-dialog-message" class="confirm-message">{{ message }}</p>
+			<p :id="messageId"class="confirm-message">{{ message }}</p>
 
 			<div v-if="showRemember" class="confirm-remember">
 				<label class="app-check">
@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { useModalFocus } from "../composables/useModalFocus.js";
 import { confirmationMessages as copy } from "../i18n/confirmation-messages.js";
 import { dialogActions } from "../i18n/dialog-messages.js";
@@ -74,6 +74,8 @@ const emit = defineEmits<{
 
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage) => localize(language.locale, key);
+// One question can be asked over another: each is described by its own message.
+const messageId = `confirm-dialog-message-${useId()}`;
 
 // A modal alertdialog (#1189): the keyboard goes onto Cancel, the harmless answer; Esc cancels;
 // Tab stays inside; and the keyboard goes where `giveKeyboardBack` says. The window's shortcuts wait behind a modal dialog

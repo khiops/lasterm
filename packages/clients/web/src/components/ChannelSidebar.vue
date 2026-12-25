@@ -5,12 +5,12 @@
 			<span class="sidebar-header__label" :title="hostLabel">{{ hostLabel }}</span>
 			<AppButton
 				v-if="hasDeadChannels"
-				kind="quiet"
+				kind="danger"
 				size="small"
 				icon
 				class="sidebar-header__clear-btn"
 				:label="t('purgeAll')"
-				@click="emit('purge-dead')"
+				@click="emit('purge-dead', deadIn(channelsStore.channels))"
 			>
 				<AppIcon name="trash" />
 			</AppButton>
@@ -165,7 +165,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import type { ChannelGroup } from "@lasterm/shared";
+import type { Channel, ChannelGroup } from "@lasterm/shared";
 import { message } from "../i18n/messages.js";
 import { terminalNavigationMessages } from "../i18n/terminal-navigation-messages.js";
 import { useChannelsStore } from "../stores/channels.js";
@@ -186,7 +186,8 @@ const emit = defineEmits<{
 	"set-welcome": [channelId: string];
 	"sidebar-context-menu": [event: MouseEvent];
 	"add-channel-group": [];
-	"purge-dead": [];
+	/** Asks to delete these ended terminals. */
+	"purge-dead": [channelIds: string[]];
 	"delete-channel": [channelId: string];
 	"kill-channel": [channelId: string];
 	"new-channel": [];
@@ -304,6 +305,10 @@ function onListFocusOut(event: FocusEvent): void {
 // Helpers
 // -------------------------------------------------------------------------
 
+function deadIn(channels: readonly Channel[]): string[] {
+	return channels.filter((c) => c.status === "dead").map((c) => c.id);
+}
+
 /** Whether a group contains at least one dead channel. */
 function groupHasDeadChannels(groupId: string | null): boolean {
 	const channels = channelsStore.channelsByGroup.get(groupId) ?? [];
@@ -411,11 +416,7 @@ function onDestroyChannel(channelId: string): void {
 
 function onPurgeDeadInGroup(groupId: string): void {
 	const lookupKey = groupId === "__general__" ? null : groupId;
-	const dead = (channelsStore.channelsByGroup.get(lookupKey) ?? [])
-		.filter((c) => c.status === "dead");
-	for (const ch of dead) {
-		void channelsStore.deleteChannel(ch.id);
-	}
+	emit("purge-dead", deadIn(channelsStore.channelsByGroup.get(lookupKey) ?? []));
 }
 
 function onAddGroup(): void {

@@ -302,7 +302,7 @@ describe("Settings from the keyboard", () => {
 			return JSON.parse(await file.text());
 		}
 
-		const mine = themeWith("mine", "a", ["badgeWarning", "badgeSuccess"]);
+		const mine = themeWith("mine", "a", ["badgeInfo", "badgeWarning", "badgeSuccess"]);
 		const model = themeWith("model", "b", ["badgeInfo", "badgeDanger"]);
 		beforeEach(() => {
 			useThemeStore().availableThemes = [themeWith("first", "c"), mine, model];
@@ -311,7 +311,7 @@ describe("Settings from the keyboard", () => {
 			vi.restoreAllMocks();
 		});
 
-		it("shows twelve of the nineteen", async () => {
+		it("shows eleven of the nineteen", async () => {
 			await mount(ThemeEditor, { theme: themeWith("mine", "a") });
 			expect([...root.querySelectorAll("[id^=te-ui-]")].map((el) => el.id.slice(6))).toEqual([
 				"sidebar",
@@ -322,7 +322,6 @@ describe("Settings from the keyboard", () => {
 				"scrollbarTrack",
 				"searchHighlight",
 				"searchHighlightActive",
-				"badgeInfo",
 				"badgeWarning",
 				"badgeSuccess",
 				"badgeDanger",
@@ -332,10 +331,18 @@ describe("Settings from the keyboard", () => {
 		const A = ["#aaaaa0", "#aaaaa1", "#aaaaa2", "#aaaaa3", "#aaaaa4", "#aaaaa5", "#aaaaa6"];
 		const B = ["#bbbbb0", "#bbbbb1", "#bbbbb2", "#bbbbb3", "#bbbbb4", "#bbbbb5", "#bbbbb6"];
 		const [a, b, typed, none] = ["#aaaaaa", "#bbbbbb", "#123456", undefined];
-		// The four optional colours, in OPTIONAL's order: each one typed, taken over and absent.
+		// The four optional colours, in OPTIONAL's order: each one taken over and absent, and each
+		// the editor shows typed. It does not show badgeInfo (#1479).
 		it.each([
-			["a theme made from another", { baseTheme: mine }, null, "badgeInfo", A, [typed, a, a, none]],
-			["a theme edited", { theme: mine }, null, "badgeDanger", A, [none, a, a, typed]],
+			[
+				"a theme made from another",
+				{ baseTheme: mine },
+				null,
+				"badgeWarning",
+				A,
+				[a, typed, a, none],
+			],
+			["a theme edited", { theme: mine }, null, "badgeDanger", A, [a, a, a, typed]],
 			[
 				"a theme made from a model chosen",
 				{ baseTheme: mine },

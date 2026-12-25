@@ -266,6 +266,9 @@ function readFilter(): "all" | "terminal" {
 /** How long a count runs before its card shows, with Cancel. */
 const SLOW_COUNT_MS = 400;
 
+/** How long a start refused for the write lock waits: a little over the 10 s the hub keeps it. */
+const LOCK_KEPT_MS = 11_000;
+
 export const useTransfersStore = defineStore("transfers", () => {
 	const language = useDisplayLanguageStore();
 
@@ -368,6 +371,14 @@ export const useTransfersStore = defineStore("transfers", () => {
 	 * One the hub announces running or done is out of it: a refusal then leaves that state.
 	 */
 	const rejoinInFlight = new Set<string>();
+	/**
+	 * Those the hub refused while it keeps the terminal's write lock for the window that left,
+	 * this one (PROTOCOL.md § 4.5), each with what ends its wait: `true` starts it again,
+	 * `false` leaves it refused, `null` gives it up without a word.
+	 */
+	const lockWaits = new Map<string, { channelId: string; end: (again: boolean | null) => void }>();
+	/** The ids this window had on the connections it lost: the hub may still name one as holder. */
+	const formerIds = new Set<string>();
 	/** The handles IndexedDB kept of each interrupted upload of this device, read for its Resume. */
 	const keptHandles = new Map<string, { upload: KeptUpload; items: KeptItem[] }>();
 	/** What a resume found of an upload's files, while a changed file waits for its answer. */
@@ -428,6 +439,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	/** Forget an upload in this window: dismissed, once nothing of it is left to do. */
 	function dismiss(transferId: string): void {
+		lockWaits.get(transferId)?.end(null);
 		records.value = records.value.filter((record) => record.id !== transferId);
 		sources.delete(transferId);
 		plans.delete(transferId);
@@ -610,6 +622,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			noteInterrupted(record);
 		} else {
 			rejoinInFlight.delete(record.id);
+			lockWaits.get(record.id)?.end(null);
 			if (record.resume?.phase === "resuming") record.resume = null;
 		}
 	}
@@ -794,7 +807,23 @@ export const useTransfersStore = defineStore("transfers", () => {
 		client.on("STATE_SYNC", (msg) => {
 			if (msg.type === "STATE_SYNC") takeInterrupted(msg.transfers);
 		});
+		client.on("WRITE_LOCK", (msg) => {
+			if (msg.type !== "WRITE_LOCK") return;
+			const mine = msg.holder !== null && msg.holder === useAuthStore().clientId;
+			// Still kept for a window that left, or held by the connection this one lost: it is to come.
+			const toCome = msg.holder === null ? msg.reserved === true : formerIds.has(msg.holder);
+			if (toCome) return;
+			for (const wait of [...lockWaits.values()])
+				if (wait.channelId === msg.channelId) wait.end(mine || msg.holder === null);
+		});
 		client.onDisconnect(() => {
+			const { clientId } = useAuthStore();
+			if (clientId !== null) formerIds.add(clientId);
+			// Still to be started: on the next connection.
+			for (const [transferId, wait] of [...lockWaits]) {
+				wait.end(null);
+				rejoining.add(transferId);
+			}
 			// A start waiting for its answer has none to come on this socket.
 			for (const [requestId, answer] of [...answers]) {
 				answer({
@@ -1077,7 +1106,14 @@ export const useTransfersStore = defineStore("transfers", () => {
 			}
 			rejoinInFlight.add(transferId);
 			const target = { ...plan.target, dir: record.dir };
-			void start(target, plan.roots, plan.items, transferId).then((refused) => {
+			const join = () => start(target, plan.roots, plan.items, transferId);
+			void (async () => {
+				let refused = await join();
+				if (typeof refused !== "string" && refused.code === "WRITE_LOCK_DENIED") {
+					const again = await lockBack(transferId, target.channelId);
+					if (again === null) return;
+					if (again) refused = await join();
+				}
 				const waiting = rejoinInFlight.delete(transferId);
 				if (typeof refused === "string") return;
 				useToastStore().show("error", () => labeledError(record.label, refused), 10_000);
@@ -1088,8 +1124,26 @@ export const useTransfersStore = defineStore("transfers", () => {
 					now.state = "interrupted";
 					noteInterrupted(now);
 				}
-			});
+			})();
 		}
+	}
+
+	/**
+	 * Whether to start an upload again that the hub refused for the write lock. It gives this
+	 * window its lock back once its terminal attaches, and says so (WRITE_LOCK). A window that
+	 * does not show the terminal hears nothing: it starts once the hub no longer keeps the lock.
+	 */
+	function lockBack(transferId: string, channelId: string): Promise<boolean | null> {
+		return new Promise((resolve) => {
+			const end = (again: boolean | null) => {
+				clearTimeout(timer);
+				lockWaits.delete(transferId);
+				if (again === null) rejoinInFlight.delete(transferId);
+				resolve(again);
+			};
+			const timer = setTimeout(() => end(true), LOCK_KEPT_MS);
+			lockWaits.set(transferId, { channelId, end });
+		});
 	}
 
 	// ─── Retry, Cancel, the conflicts ────────────────────────────────────
@@ -1176,6 +1230,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 				if (record.kept !== "reading") record.resume = { phase: "redrop", why: "unsupported" };
 				continue;
 			}
+			lockWaits.get(transferId)?.end(null);
 			const access = askReadAccess(held.upload.roots);
 			record.resume = { phase: "asking" };
 			asked.push(prepareResume(transferId, held, access));
@@ -1386,6 +1441,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 		for (const transferId of ids) {
 			const record = recordOf(transferId);
 			if (record === undefined) continue;
+			lockWaits.get(transferId)?.end(null);
 			resumeWork.delete(transferId);
 			record.resume = { phase: "discarding" };
 		}

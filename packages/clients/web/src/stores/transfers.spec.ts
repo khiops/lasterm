@@ -557,6 +557,214 @@ describe("panes closing, and the connection coming back", () => {
 		},
 	);
 
+	/** The hub's own write lock (its `write-lock.ts`), and the starts it answers with it. */
+	async function hubWithLock() {
+		interface Locks {
+			identify(clientId: string, window: { tokenId: string; windowId: string }): void;
+			attach(channelId: string, clientId: string): void;
+			force(channelId: string, clientId: string): void;
+			onClientDisconnect(clientId: string): void;
+			isWriteLockHolder(channelId: string, clientId: string): boolean;
+		}
+		interface Module {
+			WriteLockManager: new (options: {
+				sendToClient(clientId: string, msg: unknown): void;
+				broadcastToChannel(channelId: string, msg: unknown): void;
+			}) => Locks;
+		}
+		const { WriteLockManager } = await vi.importActual<Module>(
+			"../../../../hub/src/session/write-lock.js",
+		);
+		const auth = useAuthStore();
+		let connection = 1;
+		const attached = new Set<string>();
+		const locks = new WriteLockManager({
+			sendToClient: (clientId, msg) => {
+				if (clientId === auth.clientId) socket.hear(msg as Record<string, unknown>);
+			},
+			broadcastToChannel: (_, msg) => {
+				if (attached.has(auth.clientId ?? "")) socket.hear(msg as Record<string, unknown>);
+			},
+		});
+		const connect = () => {
+			auth.setClientId(`connection-${connection++}`);
+			locks.identify(auth.clientId as string, { tokenId: "token", windowId: "window" });
+		};
+		const attach = () => {
+			attached.add(auth.clientId as string);
+			locks.attach(C1, auth.clientId as string);
+		};
+		connect();
+		attach();
+		await startPhotos();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		const starts = () => socket.sent.filter((msg) => msg.type === "TRANSFER_START");
+		let answered = starts().length;
+		/** Time passes, and the hub answers the starts it got. */
+		const pass = async (ms = 0) => {
+			await vi.advanceTimersByTimeAsync(ms);
+			for (const start of starts().slice(answered)) {
+				answered++;
+				if (start.type !== "TRANSFER_START") continue;
+				const { requestId } = start;
+				if (locks.isWriteLockHolder(C1, auth.clientId as string))
+					socket.hear({
+						type: "TRANSFER_ACCEPTED",
+						requestId,
+						transferId: T1,
+						channelId: C1,
+						hostId: HOST,
+						dir: "/home/pi",
+						joined: true,
+						items: start.items.map((_, itemId) => ({ itemId, state: "queued" })),
+						folderConflicts: [],
+					});
+				else
+					socket.hear({
+						type: "TRANSFER_ERROR",
+						requestId,
+						code: "WRITE_LOCK_DENIED",
+						message: "This window does not hold the write lock for this terminal",
+					});
+			}
+			await vi.advanceTimersByTimeAsync(0);
+		};
+		/** The connection is cut, and back; the hub saw it go, unless `unseen`. */
+		const cut = async ({ unseen = false } = {}) => {
+			const lost = auth.clientId as string;
+			const gone = () => locks.onClientDisconnect(lost);
+			socket.drop();
+			if (!unseen) gone();
+			connect();
+			useTransfersStore().rejoin();
+			await pass();
+			return gone;
+		};
+		const interrupted = () =>
+			socket.hear({
+				type: "TRANSFER_STATE",
+				transferId: T1,
+				channelId: C1,
+				hostId: HOST,
+				state: "interrupted",
+			});
+		return { locks, starts, attach, cut, pass, interrupted };
+	}
+
+	it("starts its upload again by itself once the hub gives its write lock back after a short cut (#1462)", async () => {
+		const hub = await hubWithLock();
+		await hub.cut();
+		expect(hub.starts()).toHaveLength(2);
+		// Another terminal's lock says nothing of this one's.
+		socket.hear({ type: "WRITE_LOCK", channelId: C2, holder: null });
+		await hub.pass(1_000);
+		expect(hub.starts()).toHaveLength(2);
+		hub.attach();
+		await hub.pass();
+		expect(hub.starts()).toHaveLength(3);
+		expect(hub.starts()[2]).toMatchObject({ rejoin: T1 });
+		expect(transfers().uploads[0]).toMatchObject({ id: T1, state: "running", sender: true });
+		await hub.pass(20_000);
+		expect(hub.starts()).toHaveLength(3);
+		expect(said()).toEqual([]);
+	});
+
+	it("starts it again once the hub no longer keeps the lock, when no pane shows the terminal (#1462)", async () => {
+		const hub = await hubWithLock();
+		await hub.cut();
+		await hub.pass(10_000);
+		expect(hub.starts()).toHaveLength(2);
+		await hub.pass(1_500);
+		expect(hub.starts()).toHaveLength(3);
+		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: true });
+		expect(said()).toEqual([]);
+	});
+
+	it("waits while the hub still counts its lost connection as the holder (#1462)", async () => {
+		const hub = await hubWithLock();
+		const gone = await hub.cut({ unseen: true });
+		hub.attach();
+		await hub.pass(1_000);
+		expect(hub.starts()).toHaveLength(2);
+		gone();
+		await hub.pass();
+		expect(hub.starts()).toHaveLength(3);
+		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: true });
+	});
+
+	it("waits while the lock is kept for another window that left too (#1462)", async () => {
+		const hub = await hubWithLock();
+		hub.locks.identify("another", { tokenId: "token", windowId: "another window" });
+		hub.locks.force(C1, "another");
+		hub.locks.onClientDisconnect("another");
+		await hub.cut();
+		hub.attach();
+		await hub.pass(9_000);
+		expect(hub.starts()).toHaveLength(2);
+		// Nobody came back: the lock goes to the one window left.
+		await hub.pass(1_500);
+		expect(hub.starts()).toHaveLength(3);
+		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: true });
+	});
+
+	it("says that it is refused, and starts nothing more, when another window took the lock (#1462)", async () => {
+		const hub = await hubWithLock();
+		await hub.cut();
+		hub.locks.force(C1, "another");
+		hub.attach();
+		await hub.pass();
+		expect(said()).toHaveLength(1);
+		expect(transfers().interrupted.map((upload) => upload.id)).toEqual([T1]);
+		await hub.pass(20_000);
+		expect(hub.starts()).toHaveLength(2);
+	});
+
+	it("starts it once after a second cut while it waits (#1462)", async () => {
+		const hub = await hubWithLock();
+		await hub.cut();
+		await hub.pass(1_000);
+		await hub.cut();
+		expect(hub.starts()).toHaveLength(3);
+		hub.attach();
+		await hub.pass(20_000);
+		expect(hub.starts()).toHaveLength(4);
+		expect(transfers().uploads[0]).toMatchObject({ state: "running", sender: true });
+		expect(said()).toEqual([]);
+	});
+
+	it.each([
+		{ how: "another window sends it", state: "running", left: 1 },
+		{ how: "it is discarded", state: "discarded", left: 0 },
+	])("starts nothing more when $how while it waits (#1462)", async ({ state, left }) => {
+		const hub = await hubWithLock();
+		await hub.cut();
+		socket.hear({ type: "TRANSFER_STATE", transferId: T1, channelId: C1, hostId: HOST, state });
+		await hub.pass(20_000);
+		expect(hub.starts()).toHaveLength(2);
+		expect(transfers().uploads).toHaveLength(left);
+		expect(said()).toEqual([]);
+	});
+
+	it.each([
+		{ what: "Resume", press: () => transfers().resumeUploads([T1]), phase: "asking" },
+		{ what: "Discard", press: () => transfers().discardUploads([T1]), phase: "discarding" },
+	])("leaves it to $what, pressed while it waits (#1462)", async ({ press, phase }) => {
+		mocks.hubFetch.mockResolvedValue({ ok: false } as Response);
+		const hub = await hubWithLock();
+		await hub.cut();
+		hub.interrupted();
+		await hub.pass();
+		expect(transfers().uploads[0]?.resume).toBeNull();
+		press();
+		expect(transfers().uploads[0]?.resume?.phase).toBe(phase);
+		hub.attach();
+		await hub.pass(20_000);
+		expect(hub.starts()).toHaveLength(2);
+	});
+
 	it("shows an upload that ended meanwhile as done, without saying so again (#1462)", async () => {
 		const again = await rejoined();
 		socket.hear({

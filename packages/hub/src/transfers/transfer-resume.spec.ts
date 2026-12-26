@@ -2155,7 +2155,7 @@ describe("which window an upload goes on from", () => {
 
 describe("a file sent again while its earlier attempt is still ending (#1494)", () => {
 	// No part of it is like another: bytes in the wrong place, or missing, would show.
-	const big = Buffer.from(Array.from({ length: 400_000 }, (_, i) => (i * 31 + (i >> 8)) & 0xff));
+	const big = createHash("shake256", { outputLength: 400_000 }).update("big").digest();
 
 	/**
 	 * A window leaves with a chunk under way, 100,000 bytes being on the host, and another takes the
@@ -2239,7 +2239,7 @@ describe("a file sent again while its earlier attempt is still ending (#1494)", 
 		expect(itemOf(s, transferId, "big.bin")).toMatchObject({
 			state: "interrupted",
 			acked: 100_000,
-			reason: "The host did not answer an earlier write of this file for 0.2 s",
+			reason: "The host is still busy with an earlier request for this file after 0.2 s",
 		});
 		await waitFor(() =>
 			expect(received(s.world, AGAIN.clientId, "TRANSFER_PROGRESS").at(-1)?.items).toEqual([
@@ -2248,6 +2248,40 @@ describe("a file sent again while its earlier attempt is still ending (#1494)", 
 		);
 		await end();
 		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);
+	});
+
+	it("waits again, when retried, for an earlier attempt that has still not opened it", async () => {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind, { earlierAttemptMs: 1000 });
+		cleanups.push(() => s.service.shutdown());
+		const answer = gate();
+		cleanups.push(() => answer.resolve());
+		let opens = 0;
+		s.world.wrap = (backend) => ({
+			open: async (path, options) => {
+				const first = ++opens === 1;
+				const sink = await backend.open(path, options);
+				if (first) await answer.promise;
+				return sink;
+			},
+		});
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await waitFor(() => expect(opens).toBe(1));
+		s.service.clientGone(WRITER.clientId);
+		const again = () =>
+			s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+		await again();
+		await waitState(s, transferId, "big.bin", "sending");
+		await waitState(s, transferId, "big.bin", "interrupted");
+		await again();
+		await waitState(s, transferId, "big.bin", "sending");
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(opens).toBe(1);
+		answer.resolve();
 		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
 		await waitState(s, transferId, "big.bin", "placed");
 		expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);

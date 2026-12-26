@@ -222,8 +222,8 @@ interface Item extends TreeItem {
 	attempt: number;
 	opening: Promise<void> | null;
 	writing: boolean;
-	/** The end of its last write, its file closed when it was stopped meanwhile; never rejects. */
-	written: Promise<void> | null;
+	/** The end of all that was asked of the host for its bytes, by every attempt; never rejects. */
+	ended: Promise<void>;
 	reason: string | null;
 	code: string | null;
 	/**
@@ -1060,8 +1060,9 @@ export class TransferService {
 				state: item.state,
 			});
 		}
+		const { attempt } = item;
 		await item.opening;
-		if (item.state !== "sending" || item.sink === null) {
+		if (!isAttempt(item, attempt) || item.sink === null) {
 			throw new TransferRequestError(409, "ITEM_NOT_SENDING", `This file is ${item.state}`, {
 				state: item.state,
 			});
@@ -1086,11 +1087,13 @@ export class TransferService {
 			);
 		}
 		const chunk = this.writeChunk(upload, item, item.sink, offset, data);
-		item.written = chunk.then(
-			() => {},
-			() => {},
-		);
+		this.endsWith(item, chunk);
 		return chunk;
+	}
+
+	/** Its bytes are done with only once this ended too. */
+	private endsWith(item: Item, work: Promise<unknown>): void {
+		item.ended = Promise.allSettled([item.ended, work]).then(() => {});
 	}
 
 	private async writeChunk(
@@ -1232,7 +1235,7 @@ export class TransferService {
 			attempt: 0,
 			opening: null,
 			writing: false,
-			written: null,
+			ended: Promise.resolve(),
 			reason: null,
 			code: null,
 			carried: false,
@@ -1771,7 +1774,7 @@ export class TransferService {
 		item.code = null;
 		const attempt = ++item.attempt;
 		// An earlier attempt still opening or writing it ends first: both may use one temporary.
-		const earlier = this.endOf(Promise.all([item.opening, item.written]));
+		const earlier = this.endOf(item.ended);
 		const open = async () => {
 			await earlier;
 			if (!this.stopped && isAttempt(item, attempt)) await this.open(upload, item, attempt);
@@ -1798,6 +1801,7 @@ export class TransferService {
 				this.fileFailed(upload, item, error);
 			},
 		);
+		this.endsWith(item, item.opening);
 		// The window sends its bytes once told: told now, not with the next batch.
 		this.settle(upload, true);
 	}
@@ -1810,7 +1814,7 @@ export class TransferService {
 				() =>
 					reject(
 						new UploadInterrupted(
-							`The host did not answer an earlier write of this file for ${limit / 1000} s`,
+							`The host is still busy with an earlier request for this file after ${limit / 1000} s`,
 						),
 					),
 				limit,
@@ -2582,7 +2586,7 @@ export class TransferService {
 				attempt: 0,
 				opening: null,
 				writing: false,
-				written: null,
+				ended: Promise.resolve(),
 				reason: moving ? "The hub stopped while it was being sent" : row.reason,
 				code: moving ? "INTERRUPTED" : row.errorCode,
 				carried: row.tempPath !== null && row.ackedOffset > 0,
@@ -3025,7 +3029,8 @@ export class TransferService {
 			if (upload.hostId !== hostId || upload.source === null) continue;
 			if (upload.backend?.lost === true) {
 				this.interruptAll(upload, "The connection to the host was lost");
-				this.settle(upload);
+				// Now: its window must hear of it before it hears that the file is sent again.
+				this.settle(upload, true);
 			}
 			this.goOn(upload);
 		}

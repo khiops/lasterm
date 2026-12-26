@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.31.1](https://github.com/khiops/lasterm/compare/v0.31.0...v0.31.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **hub,web:** the late end of an earlier attempt changes nothing for a file sent again ([#1523](https://github.com/khiops/lasterm/issues/1523)) ([452cad2](https://github.com/khiops/lasterm/commit/452cad2913e6fe89adfb0b1b1e168582cc715ec1)), closes [#1494](https://github.com/khiops/lasterm/issues/1494)
+* **hub:** an upload keeps to its own terminal and to one window at a time ([#1512](https://github.com/khiops/lasterm/issues/1512)) ([fdde474](https://github.com/khiops/lasterm/commit/fdde4747c6e486c2c87000564e32df81d9813f23)), closes [#1493](https://github.com/khiops/lasterm/issues/1493)
+* **hub:** answer each resume that fails, also for the same reason ([#1518](https://github.com/khiops/lasterm/issues/1518)) ([633cf67](https://github.com/khiops/lasterm/commit/633cf6750f6f58e866a4935dea1ca7ab95b6935f)), closes [#1515](https://github.com/khiops/lasterm/issues/1515)
+* **hub:** tell the window at once when an error stops a file being sent ([#1521](https://github.com/khiops/lasterm/issues/1521)) ([6bbbe4d](https://github.com/khiops/lasterm/commit/6bbbe4dcb23e23b0dc1eaa48454911ea0a5511df)), closes [#1520](https://github.com/khiops/lasterm/issues/1520)
+* **web:** offer Retry for a failed empty upload folder ([#1506](https://github.com/khiops/lasterm/issues/1506)) ([1625f81](https://github.com/khiops/lasterm/commit/1625f8180757659f027e84448bed798ae2a4c3f3)), closes [#1470](https://github.com/khiops/lasterm/issues/1470)
+* **web:** say who has write access when an upload is refused or waits ([#1511](https://github.com/khiops/lasterm/issues/1511)) ([d39f8f2](https://github.com/khiops/lasterm/commit/d39f8f250bed9de12fae748f7627410abeb97b4a)), closes [#1510](https://github.com/khiops/lasterm/issues/1510) [#1399](https://github.com/khiops/lasterm/issues/1399)
+
 ## [0.31.0](https://github.com/khiops/lasterm/compare/v0.30.0...v0.31.0) (2026-12-25)
 
 

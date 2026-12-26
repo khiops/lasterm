@@ -1164,6 +1164,954 @@ describe("a window that joins again by itself what it was sending (#1462)", () =
 	});
 });
 
+describe("which window an upload goes on from", () => {
+	const OTHER_CHANNEL = "01HZ0000000000000000000CH2";
+	const OTHER_HOST = "01HZ0000000000000000000HO2";
+	/** A second window of the same device. */
+	const BESIDE = { clientId: "01HZ0000000000000000000WR2", tokenId: WRITER.tokenId };
+	const big = content("big", 200_000);
+	const small = content("small");
+	const TREE = [dir("d"), file("d/big.bin", big), file("small.txt", small)];
+	const LOCK_REFUSED = { type: "TRANSFER_ERROR", code: "WRITE_LOCK_DENIED" };
+
+	async function remote(): Promise<{ h: UploadHarness; s: Service }> {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind);
+		cleanups.push(() => s.service.shutdown());
+		return { h, s };
+	}
+
+	/** An upload of `TREE` its window left with big.bin partly sent. */
+	async function left(s: Service, h: UploadHarness): Promise<string> {
+		const { transferId } = await startUpload(s, h.dir, TREE);
+		await sendPart(s, transferId, "d/big.bin", big, 100_000);
+		leave(s, WRITER);
+		await waitState(s, transferId, "d/big.bin", "interrupted");
+		return transferId;
+	}
+
+	/** A window's connection closes, as the hub sees it. */
+	function leave(s: Service, window: TransferRequester): void {
+		s.world.gone.add(window.clientId);
+		s.service.clientGone(window.clientId);
+	}
+
+	/** While the host is being connected, once: `meanwhile`. */
+	function whileConnecting(s: Service, meanwhile: () => void): void {
+		s.world.connected = false;
+		s.world.connect = async () => {
+			meanwhile();
+			s.world.connected = true;
+			return { connected: true };
+		};
+	}
+
+	/** Every look at a temporary waits: `waiting` says one does, `go` lets them all end, `looks` counts them. */
+	function holdLooks(s: Service) {
+		const waiting = gate();
+		const go = gate();
+		cleanups.push(() => go.resolve());
+		const looks = { count: 0 };
+		s.world.wrap = (backend) => ({
+			stat: async (path) => {
+				if (path.endsWith(".partial")) {
+					looks.count++;
+					waiting.resolve();
+					await go.promise;
+				}
+				return backend.stat(path);
+			},
+		});
+		return { waiting: waiting.promise, go: () => go.resolve(), looks };
+	}
+
+	const resume = (s: Service, window: TransferRequester, transferId: string) =>
+		s.service.resume(window, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+	const refusals = (s: Service, window: TransferRequester) =>
+		received(s.world, window.clientId, "TRANSFER_ERROR");
+	const quiet = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+	it("a drop joins the one of a terminal its window may type into, before one it may not", async () => {
+		const { h, s } = await remote();
+		const kept = await left(s, h);
+		s.world.gone.delete(WRITER.clientId);
+		s.world.holders.set(CHANNEL, BESIDE.clientId);
+		const second = await startUpload(
+			s,
+			h.dir,
+			[...TREE, file("more.txt", small)],
+			"ask",
+			WRITER,
+			OTHER_CHANNEL,
+		);
+		expect(second.accepted).toMatchObject({ joined: false });
+		leave(s, WRITER);
+		// Only the first has this tree, and its terminal is another window's.
+		await expect(startUpload(s, h.dir, TREE, "ask", AGAIN, OTHER_CHANNEL)).rejects.toMatchObject({
+			answer: LOCK_REFUSED,
+		});
+		await expect(
+			startUpload(s, h.dir, TREE, "ask", AGAIN, OTHER_CHANNEL, kept),
+		).rejects.toMatchObject({ answer: LOCK_REFUSED });
+		expect(s.service.listFor()).toHaveLength(2);
+		expect(s.service.describe(kept)?.state).toBe("interrupted");
+		// A second of that tree, from the window's own terminal: that one is joined.
+		s.world.holders.set(CHANNEL, null);
+		const all = await startUpload(s, h.dir, TREE, "ask", AGAIN, OTHER_CHANNEL);
+		expect(all).toMatchObject({ transferId: kept, accepted: { joined: true } });
+		const own = await startUpload(s, h.dir, TREE, "ask", BESIDE, OTHER_CHANNEL);
+		expect(own.accepted).toMatchObject({ joined: false });
+		leave(s, AGAIN);
+		leave(s, BESIDE);
+		s.world.holders.set(CHANNEL, READER.clientId);
+		const again = { clientId: "01HZ0000000000000000000WR4", tokenId: WRITER.tokenId };
+		const joined = await startUpload(s, h.dir, TREE, "ask", again, OTHER_CHANNEL);
+		expect(joined).toMatchObject({ transferId: own.transferId, accepted: { joined: true } });
+	});
+
+	it("a start whose terminal's lock moved while the host was connected joins nothing", async () => {
+		const { h, s } = await remote();
+		const transferId = await left(s, h);
+		whileConnecting(s, () => {
+			s.world.holder = READER.clientId;
+		});
+		expect(await refusedStart(s, h.dir, TREE, AGAIN)).toMatchObject(LOCK_REFUSED);
+		expect(s.service.describe(transferId)?.state).toBe("interrupted");
+		expect(itemOf(s, transferId, "d/big.bin").state).toBe("interrupted");
+	});
+
+	it("a start whose terminal's lock moved at its last wait, a leftover's removal, starts nothing", async () => {
+		const { h, s } = await remote();
+		const leftover = h.local(h.at(".stray.txt.0123456789abcdef.partial"));
+		writeFileSync(leftover, "x");
+		const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+		utimesSync(leftover, old, old);
+		s.world.wrap = (backend) => ({
+			remove: async (path) => {
+				await backend.remove(path);
+				s.world.holder = READER.clientId;
+			},
+		});
+		expect(await refusedStart(s, h.dir, TREE, WRITER)).toMatchObject(LOCK_REFUSED);
+		await quiet();
+		expect(existsSync(leftover)).toBe(false);
+		expect(s.service.listFor()).toEqual([]);
+		expect(readdirSync(h.local(h.dir))).toEqual([]);
+	});
+
+	it("a retry or a resume whose terminal's lock moved while the host was connected changes nothing", async () => {
+		const { h, s } = await remote();
+		const { looks, go } = holdLooks(s);
+		go();
+		const transferId = await left(s, h);
+		const states = itemsOf(s, transferId).map((item) => item.state);
+		for (const ask of [
+			() =>
+				s.service.retry(AGAIN, { type: "TRANSFER_RETRY", transferId, scope: "upload" as const }),
+			() => resume(s, AGAIN, transferId),
+		]) {
+			s.world.holder = AGAIN.clientId;
+			whileConnecting(s, () => {
+				s.world.holder = READER.clientId;
+			});
+			const before = refusals(s, AGAIN).length;
+			await ask();
+			expect(refusals(s, AGAIN).slice(before)).toEqual([
+				expect.objectContaining({ transferId, code: "WRITE_LOCK_DENIED" }),
+			]);
+			expect(itemOf(s, transferId, "d/big.bin")).toMatchObject({
+				state: "interrupted",
+				acked: 100_000,
+			});
+			const [temp] = temporaries(h, h.at("d"));
+			expect(readFileSync(h.local(h.at("d", temp as string)))).toEqual(big.subarray(0, 100_000));
+			expect(s.service.describe(transferId)?.state).toBe("interrupted");
+			expect(looks.count).toBe(0);
+			expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(states);
+		}
+	});
+
+	it("a resume refused after it left the last file out tells its window that the upload is done", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [
+			file("a.txt", small),
+			file("big.bin", big),
+		]);
+		await sendFile(s, transferId, "a.txt", small);
+		await waitState(s, transferId, "a.txt", "placed");
+		await sendPart(s, transferId, "big.bin", big, 50_000);
+		leave(s, WRITER);
+		await waitState(s, transferId, "big.bin", "interrupted");
+		await quiet();
+		const skipping = gate();
+		const go = gate();
+		cleanups.push(() => go.resolve());
+		s.world.wrap = (backend) => ({
+			remove: async (path) => {
+				skipping.resolve();
+				await go.promise;
+				await backend.remove(path);
+			},
+		});
+		const asked = s.service.resume(AGAIN, {
+			type: "TRANSFER_RESUME",
+			transferIds: [transferId],
+			files: [{ transferId, itemId: 1, action: "skip", why: "gone" }],
+		});
+		await skipping.promise;
+		// The removal under way still holds the upload.
+		await resume(s, BESIDE, transferId);
+		expect(refusals(s, BESIDE)).toEqual([
+			expect.objectContaining({ transferId, code: "NOT_THE_SENDER" }),
+		]);
+		s.world.holder = READER.clientId;
+		go.resolve();
+		await asked;
+		expect(refusals(s, AGAIN)).toEqual([
+			expect.objectContaining({ transferId, code: "WRITE_LOCK_DENIED" }),
+		]);
+		expect(received(s.world, AGAIN.clientId, "TRANSFER_STATE").at(-1)).toMatchObject({
+			transferId,
+			state: "done",
+		});
+		expect(received(s.world, AGAIN.clientId, "TRANSFER_PROGRESS").at(-1)).toMatchObject({
+			items: [{ itemId: 1, state: "skipped" }],
+		});
+	});
+
+	it("a resume whose terminal's lock moved while it looked at the host leaves the upload interrupted", async () => {
+		const { h, s } = await remote();
+		const looks = holdLooks(s);
+		const transferId = await left(s, h);
+		const states = itemsOf(s, transferId).map((item) => item.state);
+		const asked = resume(s, AGAIN, transferId);
+		await looks.waiting;
+		s.world.holder = READER.clientId;
+		looks.go();
+		await asked;
+		expect(refusals(s, AGAIN)).toEqual([
+			expect.objectContaining({ transferId, code: "WRITE_LOCK_DENIED" }),
+		]);
+		expect(s.service.describe(transferId)?.state).toBe("interrupted");
+		expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(states);
+		s.world.holder = null;
+		await resume(s, AGAIN, transferId);
+		await sendFile(s, transferId, "d/big.bin", big, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "d/big.bin", "placed");
+		expect(readFileSync(h.local(h.at("d", "big.bin")))).toEqual(big);
+	});
+
+	it.each([
+		"a retry, while the host was connected",
+		"a resume, while the host was connected",
+		"a resume, while it looked at the host",
+		"a retry, while the host could not be connected",
+		"a resume, while the host could not be connected",
+		"a start that names it, while the host could not be connected",
+	])(
+		"a window that asks for an upload discarded meanwhile is told that it is gone: %s",
+		async (row) => {
+			const { h, s } = await remote();
+			const looks = holdLooks(s);
+			const transferId = await left(s, h);
+			let discarding: Promise<void> | null = null;
+			const discard = () => {
+				s.world.connect = null;
+				discarding = s.service.discard(BESIDE, {
+					type: "TRANSFER_DISCARD",
+					transferIds: [transferId],
+				});
+			};
+			if (row.endsWith("connected")) {
+				whileConnecting(s, discard);
+				if (row.includes("could not")) {
+					s.world.connect = async () => {
+						discard();
+						return { connected: false, reason: "host_unreachable" };
+					};
+				}
+				looks.go();
+			}
+			const asked = row.startsWith("a retry")
+				? s.service.retry(AGAIN, { type: "TRANSFER_RETRY", transferId, scope: "upload" })
+				: row.startsWith("a resume")
+					? resume(s, AGAIN, transferId)
+					: s.service.start(AGAIN, {
+							type: "TRANSFER_START",
+							requestId: "again",
+							channelId: CHANNEL,
+							dir: h.dir,
+							items: TREE,
+							onConflict: "ask",
+							rejoin: transferId,
+						});
+			if (!row.endsWith("connected")) {
+				await looks.waiting;
+				discard();
+				looks.go();
+			}
+			await asked;
+			await discarding;
+			expect(refusals(s, AGAIN)).toEqual([
+				expect.objectContaining({
+					code: "TRANSFER_NOT_FOUND",
+					...(row.startsWith("a start") ? { requestId: "again" } : { transferId }),
+				}),
+			]);
+			// Every window that showed it hears that it was discarded, and of no failed resume.
+			await quiet();
+			const said = received(s.world, READER.clientId, "TRANSFER_STATE");
+			expect(said.at(-1)).toMatchObject({ transferId, state: "discarded" });
+			for (const clientId of [WRITER.clientId, READER.clientId, AGAIN.clientId]) {
+				for (const state of received(s.world, clientId, "TRANSFER_STATE")) {
+					expect(state).not.toHaveProperty("reason");
+				}
+			}
+		},
+	);
+
+	/** Two uploads their window left, on two hosts. */
+	async function leftOnTwoHosts(s: Service, h: UploadHarness): Promise<string[]> {
+		s.world.hostOf.set(OTHER_CHANNEL, OTHER_HOST);
+		mkdirSync(h.local(h.at("other")));
+		const first = await startUpload(s, h.dir, [file("one.bin", big)]);
+		await sendPart(s, first.transferId, "one.bin", big, 50_000);
+		const second = await startUpload(
+			s,
+			h.at("other"),
+			[file("two.bin", big)],
+			"ask",
+			WRITER,
+			OTHER_CHANNEL,
+		);
+		await sendPart(s, second.transferId, "two.bin", big, 50_000);
+		leave(s, WRITER);
+		await waitState(s, second.transferId, "two.bin", "interrupted");
+		return [first.transferId, second.transferId];
+	}
+
+	it("Discard drops every upload it names before it reaches the first host", async () => {
+		const { h, s } = await remote();
+		const third = "01HZ0000000000000000000CH3";
+		const { transferId: locked } = await startUpload(s, h.dir, TREE, "ask", BESIDE, third);
+		s.world.holders.set(third, BESIDE.clientId);
+		const transferIds = [locked, ...(await leftOnTwoHosts(s, h))];
+		let listed = -1;
+		s.world.connected = false;
+		s.world.connect = async () => {
+			if (listed === -1) listed = s.service.listFor().length;
+			s.world.connected = true;
+			return { connected: true };
+		};
+		await s.service.discard(AGAIN, { type: "TRANSFER_DISCARD", transferIds });
+		expect(listed).toBe(1);
+		expect(
+			received(s.world, AGAIN.clientId, "TRANSFER_STATE").map(({ transferId, state, reason }) => [
+				transferId,
+				state,
+				reason,
+			]),
+		).toEqual(transferIds.slice(1).map((transferId) => [transferId, "discarded", undefined]));
+		expect(refusals(s, AGAIN)).toEqual([
+			expect.objectContaining({ transferId: locked, code: "WRITE_LOCK_DENIED" }),
+		]);
+		expect(s.service.describe(locked)?.state).toBe("running");
+		leave(s, BESIDE);
+		s.world.holders.set(third, null);
+		await s.service.discard(AGAIN, { type: "TRANSFER_DISCARD", transferIds: [locked] });
+		await waitFor(() => {
+			expect(temporaries(h)).toEqual([]);
+			expect(temporaries(h, h.at("other"))).toEqual([]);
+		});
+	});
+
+	it("a resume whose window left stops there: no other host is connected for it", async () => {
+		const { h, s } = await remote();
+		const transferIds = await leftOnTwoHosts(s, h);
+		s.world.connected = false;
+		s.world.away.add(HOST).add(OTHER_HOST);
+		s.world.connect = async (hostId) => {
+			leave(s, AGAIN);
+			s.world.connected = true;
+			s.world.away.delete(hostId);
+			return { connected: true };
+		};
+		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds });
+		expect(s.world.connects).toEqual([HOST]);
+		expect(s.service.listFor().map((upload) => upload.state)).toEqual([
+			"interrupted",
+			"interrupted",
+		]);
+	});
+
+	it.each(["one part failed", "its window left"])(
+		"a preparation holds the upload until all its work has ended: %s",
+		async (row) => {
+			const { h, s } = await remote();
+			const { transferId } = await startUpload(s, h.dir, [
+				file("one.bin", big),
+				file("two.bin", big),
+			]);
+			await sendPart(s, transferId, "one.bin", big, 50_000);
+			await sendPart(s, transferId, "two.bin", big, 50_000);
+			leave(s, WRITER);
+			await waitState(s, transferId, "two.bin", "interrupted");
+			await quiet();
+			let failing = row === "one part failed";
+			const waiting = gate();
+			const go = gate();
+			cleanups.push(() => go.resolve());
+			s.world.wrap = (backend) => ({
+				stat: async (path) => {
+					if (path.includes("one.bin.") && failing) {
+						throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+					}
+					if (path.includes("two.bin.")) {
+						waiting.resolve();
+						await go.promise;
+					}
+					return backend.stat(path);
+				},
+			});
+			const first = resume(s, AGAIN, transferId);
+			await waiting.promise;
+			if (row === "its window left") leave(s, AGAIN);
+			await quiet();
+			await resume(s, BESIDE, transferId);
+			expect(refusals(s, BESIDE)).toEqual([
+				expect.objectContaining({ transferId, code: "NOT_THE_SENDER" }),
+			]);
+			go.resolve();
+			await first;
+			failing = false;
+			await resume(s, BESIDE, transferId);
+			expect(refusals(s, BESIDE)).toHaveLength(1);
+			await waitState(s, transferId, "one.bin", "sending");
+		},
+	);
+
+	it("a file placed while a resume looked at its temporary stays placed, its bytes counted", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [
+			file("asked.txt", small),
+			file("big.bin", big),
+		]);
+		await waitState(s, transferId, "asked.txt", "sending");
+		// It appears once the start has looked: a conflict when its bytes are there.
+		writeFileSync(h.local(h.at("asked.txt")), "there");
+		await sendFile(s, transferId, "asked.txt", small);
+		await waitState(s, transferId, "asked.txt", "conflict");
+		await sendPart(s, transferId, "big.bin", big, 50_000);
+		leave(s, WRITER);
+		await waitState(s, transferId, "big.bin", "interrupted");
+		await quiet();
+		const looks = holdLooks(s);
+		const asked = resume(s, AGAIN, transferId);
+		// Both temporaries are being looked at, the one of the file answered next included.
+		await waitFor(() => expect(looks.looks.count).toBe(2));
+		s.service.resolve(READER, {
+			type: "TRANSFER_RESOLVE",
+			transferId,
+			scope: 0,
+			action: "replace",
+		});
+		await waitState(s, transferId, "asked.txt", "placed");
+		looks.go();
+		await asked;
+		expect(itemOf(s, transferId, "asked.txt")).toMatchObject({
+			state: "placed",
+			acked: small.length,
+		});
+		expect(s.service.describe(transferId)?.totals).toMatchObject({ acked: 55_000 });
+		expect(readFileSync(h.local(h.at("asked.txt")))).toEqual(small);
+	});
+
+	it("a file retried as a resume reaches the host is not left out by that resume", async () => {
+		const { h, s } = await remote();
+		const transferId = await left(s, h);
+		// Past the time the hub keeps what it held on the host for the window that left.
+		await quiet();
+		// Asked for the upload's files on the host, once: another window retries one meanwhile.
+		s.world.wrap = () => {
+			s.world.wrap = null;
+			void s.service.retry(BESIDE, { type: "TRANSFER_RETRY", transferId, scope: 1 });
+			return {};
+		};
+		await s.service.resume(AGAIN, {
+			type: "TRANSFER_RESUME",
+			transferIds: [transferId],
+			files: [{ transferId, itemId: 1, action: "skip", why: "gone" }],
+		});
+		expect(await waitState(s, transferId, "d/big.bin", "sending")).toMatchObject({
+			acked: 100_000,
+		});
+		await sendFile(s, transferId, "d/big.bin", big, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "d/big.bin", "placed");
+		expect(readFileSync(h.local(h.at("d", "big.bin")))).toEqual(big);
+	});
+
+	it.each([
+		"once its window may type again",
+		"once the window that may type retries it",
+		"once its window may type again, the lock lost while the hub looked at the host",
+		"at the next connection, its window allowed to type again before it",
+	])("after the host's reconnection an upload goes on only %s", async (row) => {
+		const { h, s } = await remote();
+		const placing = gate();
+		cleanups.push(() => placing.resolve());
+		const down = () =>
+			new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+		s.world.wrap = (backend) => ({
+			mkdirs: async (paths) => {
+				if (!s.world.linkDown) await placing.promise;
+				if (s.world.linkDown) throw down();
+				return backend.mkdirs(paths);
+			},
+			place: async () => {
+				s.world.linkDown = true;
+				placing.resolve();
+				throw down();
+			},
+		});
+		const { transferId } = await startUpload(s, h.dir, [
+			dir("d"),
+			file("small.txt", small),
+			file("big.bin", big),
+		]);
+		await sendPart(s, transferId, "big.bin", big, 50_000);
+		await sendFile(s, transferId, "small.txt", small);
+		for (const path of ["d", "small.txt", "big.bin"]) {
+			await waitState(s, transferId, path, "interrupted");
+		}
+		s.world.wrap = null;
+		s.world.linkDown = false;
+		const told = received(s.world, WRITER.clientId, "TRANSFER_PROGRESS").length;
+		if (row.endsWith("host")) {
+			const looks = holdLooks(s);
+			s.service.hostConnected(HOST);
+			await looks.waiting;
+			s.world.holder = READER.clientId;
+			looks.go();
+		} else {
+			const looks = holdLooks(s);
+			looks.go();
+			s.world.holder = READER.clientId;
+			s.service.hostConnected(HOST);
+			await quiet();
+			expect(looks.looks.count).toBe(0);
+		}
+		await quiet();
+		// Nor is a file announced as sent: its window sends bytes once told so.
+		for (const said of received(s.world, WRITER.clientId, "TRANSFER_PROGRESS").slice(told)) {
+			for (const item of said.items as { state: string }[]) expect(item.state).toBe("interrupted");
+		}
+		expect(existsSync(h.local(h.at("d")))).toBe(false);
+		expect(existsSync(h.local(h.at("small.txt")))).toBe(false);
+		expect(itemsOf(s, transferId).map((item) => item.state)).toEqual([
+			"interrupted",
+			"interrupted",
+			"interrupted",
+		]);
+		expect(s.service.describe(transferId)?.state).toBe("running");
+		if (row.endsWith("retries it")) {
+			await s.service.retry(READER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+			await waitState(s, transferId, "small.txt", "placed");
+			await quiet();
+			expect(itemOf(s, transferId, "big.bin").state).toBe("queued");
+		}
+		const next = row.startsWith("at the next");
+		if (next) s.world.connected = false;
+		s.world.holder = WRITER.clientId;
+		s.service.lockChanged(CHANNEL);
+		if (next) {
+			await quiet();
+			expect(itemOf(s, transferId, "big.bin").state).toBe("interrupted");
+			s.world.connected = true;
+			s.service.hostConnected(HOST);
+		}
+		await sendFile(s, transferId, "big.bin", big);
+		await waitFor(() => expect(s.service.describe(transferId)?.state).toBe("done"));
+		expect(existsSync(h.local(h.at("d")))).toBe(true);
+		expect(readFileSync(h.local(h.at("small.txt")))).toEqual(small);
+		expect(readFileSync(h.local(h.at("big.bin")))).toEqual(big);
+		// Its end is said once, whatever the lock does next.
+		await quiet();
+		s.service.lockChanged(CHANNEL);
+		await quiet();
+		expect(received(s.world, WRITER.clientId, "TRANSFER_DONE")).toHaveLength(1);
+	});
+
+	it("a file stopped by a lost link is said so at the reconnection, whoever may type then", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		await quiet();
+		// The connection its file goes over is lost, and no chunk was under way to say so.
+		s.world.linkDown = true;
+		s.world.holder = READER.clientId;
+		s.service.hostConnected(HOST);
+		await waitFor(() =>
+			expect(received(s.world, READER.clientId, "TRANSFER_PROGRESS").at(-1)).toMatchObject({
+				items: [{ itemId: 0, state: "interrupted" }],
+			}),
+		);
+	});
+
+	it("a host that comes back while the hub looks at an upload is not looked at twice at once, and the upload goes on", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		const waiting = gate();
+		const go = gate();
+		cleanups.push(() => go.resolve());
+		let looks = 0;
+		s.world.wrap = (backend) => ({
+			stat: async (path) => {
+				if (path.endsWith(".partial") && ++looks === 1) {
+					waiting.resolve();
+					await go.promise;
+					throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+				}
+				return backend.stat(path);
+			},
+		});
+		const reconnect = async () => {
+			s.world.linkDown = true;
+			s.service.hostConnected(HOST);
+			await quiet();
+			s.world.linkDown = false;
+			s.service.hostConnected(HOST);
+			await quiet();
+		};
+		await reconnect();
+		await waiting.promise;
+		await reconnect();
+		expect(looks).toBe(1);
+		go.resolve();
+		await sendFile(s, transferId, "big.bin", big);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin")))).toEqual(big);
+	});
+
+	it("a start whose window left while its folder was listed removes nothing there", async () => {
+		const { h, s } = await remote();
+		const leftover = h.local(h.at(".stray.txt.0123456789abcdef.partial"));
+		writeFileSync(leftover, "x");
+		const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+		utimesSync(leftover, old, old);
+		s.world.wrap = (backend) => ({
+			list: async (path) => {
+				const listed = await backend.list(path);
+				leave(s, WRITER);
+				return listed;
+			},
+		});
+		await s.service.start(WRITER, {
+			type: "TRANSFER_START",
+			requestId: "a",
+			channelId: CHANNEL,
+			dir: h.dir,
+			items: TREE,
+			onConflict: "ask",
+		});
+		await quiet();
+		expect(existsSync(leftover)).toBe(true);
+		expect(s.service.listFor()).toEqual([]);
+	});
+
+	it.each(["could not be read", "is a file now"])(
+		"a start that names an upload discarded meanwhile is told that it is gone, though its folder %s",
+		async (row) => {
+			const { h, s } = await remote();
+			const transferId = await left(s, h);
+			s.world.wrap = (backend) => ({
+				stat: async (path) => {
+					if (path !== h.dir) return backend.stat(path);
+					await s.service.discard(READER, {
+						type: "TRANSFER_DISCARD",
+						transferIds: [transferId],
+					});
+					if (row === "is a file now") return { ...(await backend.stat(path)), kind: "file" };
+					throw new FileAccessError("PERMISSION_DENIED", "Permission denied");
+				},
+			});
+			expect(await refusedStart(s, h.dir, TREE, AGAIN, transferId)).toMatchObject({
+				code: "TRANSFER_NOT_FOUND",
+			});
+		},
+	);
+
+	it("a resume reaches no host for an upload whose terminal's lock moved while another host was connected", async () => {
+		const { h, s } = await remote();
+		const transferIds = await leftOnTwoHosts(s, h);
+		s.world.away.add(HOST).add(OTHER_HOST);
+		s.world.connect = async (hostId) => {
+			s.world.holders.set(OTHER_CHANNEL, READER.clientId);
+			s.world.away.delete(hostId);
+			return { connected: true };
+		};
+		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds });
+		expect(s.world.connects).toEqual([HOST]);
+		expect(refusals(s, AGAIN)).toEqual([
+			expect.objectContaining({ transferId: transferIds[1], code: "WRITE_LOCK_DENIED" }),
+		]);
+	});
+
+	it("a resume that fails says what it left out before that", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [
+			file("one.bin", big),
+			file("two.bin", big),
+		]);
+		await sendPart(s, transferId, "one.bin", big, 50_000);
+		await sendPart(s, transferId, "two.bin", big, 50_000);
+		leave(s, WRITER);
+		await waitState(s, transferId, "two.bin", "interrupted");
+		await quiet();
+		s.world.wrap = (backend) => ({
+			stat: async (path) => {
+				if (!path.endsWith(".partial")) return backend.stat(path);
+				throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+			},
+		});
+		await s.service.resume(AGAIN, {
+			type: "TRANSFER_RESUME",
+			transferIds: [transferId],
+			files: [{ transferId, itemId: 0, action: "skip", why: "gone" }],
+		});
+		// The window that asked is told too, though it does not show the upload's terminal.
+		for (const { clientId } of [READER, AGAIN]) {
+			expect(received(s.world, clientId, "TRANSFER_PROGRESS").at(-1)).toMatchObject({
+				items: [{ itemId: 0, state: "skipped" }],
+			});
+			expect(received(s.world, clientId, "TRANSFER_STATE").at(-1)).toMatchObject({
+				state: "interrupted",
+				reason: "host_unreachable",
+			});
+		}
+		expect(s.service.describe(transferId)?.state).toBe("interrupted");
+	});
+
+	it("a resume of an upload that ended does not say it done again", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [file("small.txt", small)]);
+		await sendFile(s, transferId, "small.txt", small);
+		const said = () => received(s.world, READER.clientId, "TRANSFER_DONE").length;
+		await waitFor(() => expect(said()).toBe(1));
+		await resume(s, WRITER, transferId);
+		await quiet();
+		expect(refusals(s, WRITER)).toEqual([]);
+		expect(said()).toBe(1);
+	});
+
+	it("an upload that ended while it waited for the lock is not said done again", async () => {
+		const { h, s } = await remote();
+		s.world.wrap = () => ({
+			place: async () => {
+				s.world.linkDown = true;
+				throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+			},
+		});
+		const { transferId } = await startUpload(s, h.dir, [file("small.txt", small)]);
+		await sendFile(s, transferId, "small.txt", small);
+		await waitState(s, transferId, "small.txt", "interrupted");
+		s.world.wrap = null;
+		s.world.linkDown = false;
+		s.world.holder = READER.clientId;
+		s.service.hostConnected(HOST);
+		await s.service.retry(READER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+		const said = () => received(s.world, WRITER.clientId, "TRANSFER_DONE").length;
+		await waitFor(() => expect(said()).toBe(1));
+		s.world.holder = WRITER.clientId;
+		s.service.lockChanged(CHANNEL);
+		await quiet();
+		expect(said()).toBe(1);
+	});
+
+	it("a file retried while the hub looks at its temporary is sent once the hub has looked", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		s.world.linkDown = true;
+		await expect(
+			s.service.receive(WRITER, transferId, 0, 100_000, big.subarray(100_000, 150_000)),
+		).rejects.toMatchObject({ code: "HOST_NOT_CONNECTED" });
+		s.world.linkDown = false;
+		const looks = holdLooks(s);
+		s.service.hostConnected(HOST);
+		await looks.waiting;
+		await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+		await quiet();
+		expect(itemOf(s, transferId, "big.bin").state).toBe("queued");
+		looks.go();
+		await sendFile(s, transferId, "big.bin", big);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin")))).toEqual(big);
+	});
+
+	it("a start, a resume or a retry whose window left meanwhile takes nothing, and the next window can (#1493)", async () => {
+		const { h, s } = await remote();
+		const transferId = await left(s, h);
+		const states = itemsOf(s, transferId).map((item) => item.state);
+		const start = {
+			type: "TRANSFER_START" as const,
+			channelId: CHANNEL,
+			onConflict: "ask" as const,
+		};
+		/** The window leaves as the hub, asked `what` of the host, gets its answer. */
+		const leavingAt = (what: "stat" | "list") => {
+			s.world.wrap = (backend) => ({
+				[what]: async (path: string) => {
+					const answer = await backend[what](path);
+					s.world.wrap = null;
+					leave(s, AGAIN);
+					return answer;
+				},
+			});
+		};
+		for (const ask of [
+			() => {
+				leavingAt("stat");
+				return s.service.start(AGAIN, { ...start, requestId: "a", dir: h.dir, items: TREE });
+			},
+			() => {
+				leavingAt("list");
+				return s.service.start(AGAIN, {
+					...start,
+					requestId: "b",
+					dir: h.dir,
+					items: [dir("other")],
+				});
+			},
+			() => resume(s, AGAIN, transferId),
+			() =>
+				s.service.retry(AGAIN, { type: "TRANSFER_RETRY", transferId, scope: "upload" as const }),
+		]) {
+			s.world.gone.delete(AGAIN.clientId);
+			whileConnecting(s, () => {
+				if (s.world.wrap === null) leave(s, AGAIN);
+			});
+			await ask();
+			expect(s.world.gone.has(AGAIN.clientId)).toBe(true);
+			expect(s.world.sent.get(AGAIN.clientId) ?? []).toEqual([]);
+			expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(states);
+			expect(s.service.listFor()).toEqual([
+				expect.objectContaining({ transfer_id: transferId, state: "interrupted" }),
+			]);
+			expect(s.service.listFor()[0]).not.toMatchObject({ reason: expect.any(String) });
+		}
+		// Nor is it told, or a reason kept, when the connection fails after it left.
+		for (const ask of [
+			() => s.service.start(AGAIN, { ...start, requestId: "c", dir: h.dir, items: TREE }),
+			() => resume(s, AGAIN, transferId),
+			() =>
+				s.service.retry(AGAIN, { type: "TRANSFER_RETRY", transferId, scope: "upload" as const }),
+		]) {
+			s.world.gone.delete(AGAIN.clientId);
+			s.world.connected = false;
+			s.world.connect = async () => {
+				leave(s, AGAIN);
+				return { connected: false, reason: "host_unreachable" };
+			};
+			await ask();
+			expect(s.world.sent.get(AGAIN.clientId) ?? []).toEqual([]);
+			expect(s.service.listFor()[0]).not.toMatchObject({ reason: expect.any(String) });
+		}
+		s.world.connected = true;
+		await quiet();
+		for (const said of received(s.world, READER.clientId, "TRANSFER_STATE")) {
+			expect(said).not.toHaveProperty("reason");
+		}
+		expect(existsSync(h.local(h.at("other")))).toBe(false);
+		const next = await startUpload(s, h.dir, TREE, "ask", BESIDE);
+		expect(next).toMatchObject({ transferId, accepted: { joined: true } });
+		await sendFile(s, transferId, "d/big.bin", big, 64 * 1024, BESIDE);
+		await waitState(s, transferId, "d/big.bin", "placed");
+		expect(readFileSync(h.local(h.at("d", "big.bin")))).toEqual(big);
+		await sendFile(s, transferId, "small.txt", small, 64 * 1024, BESIDE);
+		await waitFor(() => expect(s.service.describe(transferId)?.state).toBe("done"));
+	});
+
+	it("the hub's own resume leaves an upload whose window left meanwhile to the next one (#1493)", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, TREE);
+		await sendPart(s, transferId, "d/big.bin", big, 100_000);
+		s.world.linkDown = true;
+		await expect(
+			s.service.receive(WRITER, transferId, 1, 100_000, big.subarray(100_000, 150_000)),
+		).rejects.toMatchObject({ code: "HOST_NOT_CONNECTED" });
+		s.world.linkDown = false;
+		const looks = holdLooks(s);
+		s.service.hostConnected(HOST);
+		await looks.waiting;
+		leave(s, WRITER);
+		looks.go();
+		await quiet();
+		expect(s.service.describe(transferId)?.state).toBe("interrupted");
+		const next = await startUpload(s, h.dir, TREE, "ask", BESIDE);
+		expect(next).toMatchObject({ transferId, accepted: { joined: true } });
+	});
+
+	it("of two windows that resume one upload, one sends it and the other is told so (#1493)", async () => {
+		const { h, s } = await remote();
+		const looks = holdLooks(s);
+		const transferId = await left(s, h);
+		const first = resume(s, AGAIN, transferId);
+		await looks.waiting;
+		await quiet();
+		const looked = looks.looks.count;
+		s.world.holder = AGAIN.clientId;
+		await resume(s, BESIDE, transferId);
+		expect(refusals(s, BESIDE)).toEqual([
+			expect.objectContaining({ transferId, code: "WRITE_LOCK_DENIED" }),
+		]);
+		s.world.holder = null;
+		await resume(s, BESIDE, transferId);
+		expect(refusals(s, BESIDE).at(-1)).toMatchObject({ transferId, code: "NOT_THE_SENDER" });
+		expect(s.service.wouldJoin(WRITER.tokenId, CHANNEL, h.dir, TREE)).toBeNull();
+		// Nor does a drop join it while the first prepares it.
+		const rejoined = refusedStart(s, h.dir, TREE, BESIDE, transferId);
+		expect(await rejoined).toMatchObject({ code: "TRANSFER_NOT_FOUND" });
+		expect(looks.looks.count).toBe(looked);
+		const own = await startUpload(s, h.dir, TREE, "ask", BESIDE);
+		expect(own.accepted).toMatchObject({ joined: false });
+		expect(own.transferId).not.toBe(transferId);
+		expect(s.service.describe(own.transferId)?.state).toBe("running");
+		expect(s.service.describe(transferId)).not.toBeNull();
+		s.service.cancel(BESIDE, {
+			type: "TRANSFER_CANCEL",
+			transferId: own.transferId,
+			scope: "upload",
+		});
+		looks.go();
+		await first;
+		expect(refusals(s, AGAIN)).toEqual([]);
+		await waitState(s, transferId, "d/big.bin", "sending");
+		// Once the first sends it, too.
+		const before = refusals(s, BESIDE).length;
+		const lookedSince = looks.looks.count;
+		await resume(s, BESIDE, transferId);
+		expect(refusals(s, BESIDE).slice(before)).toEqual([
+			expect.objectContaining({ transferId, code: "NOT_THE_SENDER" }),
+		]);
+		expect(looks.looks.count).toBe(lookedSince);
+		// Nor is the host reached for it, whose failure would be this upload's.
+		s.world.connected = false;
+		const connects = s.world.connects.length;
+		const told = refusals(s, BESIDE).length;
+		await resume(s, BESIDE, transferId);
+		expect(refusals(s, BESIDE).slice(told)).toEqual([
+			expect.objectContaining({ transferId, code: "NOT_THE_SENDER" }),
+		]);
+		expect(s.world.connects).toHaveLength(connects);
+		s.world.connected = true;
+		await sendFile(s, transferId, "d/big.bin", big, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "d/big.bin", "placed");
+		expect(readFileSync(h.local(h.at("d", "big.bin")))).toEqual(big);
+	});
+});
+
 describe("a dropped link", () => {
 	it("resumes by itself when the hub reconnects the host, for an upload whose window is still there", async () => {
 		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);

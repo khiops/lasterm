@@ -293,8 +293,11 @@ Local daemon, single process, binds to 127.0.0.1.
 - Conflicts are answered per file, per folder or for the whole upload; a placed file is never sent
   again; a file whose window left or whose connection ended resumes from its acknowledged prefix
 - Over SSH commands, SHA-256 on both sides before a file is placed (`transfer_verify`)
-- The write lock decides who starts and answers; a running file finishes when the lock moves, the
-  rest waits for it to come back
+- The write lock of the upload's own terminal decides who starts, joins, answers, retries and
+  resumes, asked again once the host has answered; when the lock moves, a running file finishes and
+  the folders of an accepted upload are made, while queued files and conflicts wait for it to come
+  back. One window at a time has an upload, and one that disconnected
+  gets none
 - Running uploads hold their host's connection: the acquisition, the retirement of an outdated
   daemon (#805), and the gestures that close a connection, which ask first
   (`TRANSFERS_WOULD_STOP`)
@@ -305,7 +308,8 @@ Local daemon, single process, binds to 127.0.0.1.
   (#1462), a same drop joins it, or a `TRANSFER_RESUME` does, its hosts reached one at a time through
   the interactive Connect, each temporary cut to what its host acknowledged, a missing or short one started again, a placed
   file never sent again. A cancelled question leaves it resumable, saying why. One whose window is
-  still open and whose link merely dropped resumes when the hub reconnects the host
+  still open and whose link merely dropped resumes when the hub reconnects the host, once that
+  window may type
 - A hub that stops (quit, stop, a signal) gives what it serves a second to finish, then ends it: a
   chunk whose body is still arriving, a WebSocket whose client does not answer the close (#872).
   Each window's uploads stop interrupted, their acknowledged prefix kept, and the hub exits at once

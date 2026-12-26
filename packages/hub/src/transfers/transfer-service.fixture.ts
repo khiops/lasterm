@@ -31,6 +31,10 @@ export const READER: TransferRequester = {
 export interface ServiceWorld {
 	/** Who holds the terminal's write lock: null, nobody (anyone may type). */
 	holder: string | null;
+	/** Who holds another terminal's, by terminal: `holder` for one not named here. */
+	readonly holders: Map<string, string | null>;
+	/** The windows whose connection to the hub has closed. */
+	readonly gone: Set<string>;
 	ended: boolean;
 	verify: boolean;
 	maxConcurrent: number;
@@ -71,6 +75,8 @@ export function serviceOn(
 ) {
 	const world: ServiceWorld = options.world ?? {
 		holder: null,
+		holders: new Map(),
+		gone: new Set(),
 		ended: false,
 		verify: true,
 		maxConcurrent: 2,
@@ -129,7 +135,12 @@ export function serviceOn(
 				return backend();
 			},
 		},
-		mayWrite: (_channelId, clientId) => world.holder === null || world.holder === clientId,
+		mayWrite: (channelId, clientId) => {
+			const named = world.holders.get(channelId);
+			const holder = named === undefined ? world.holder : named;
+			return holder === null || holder === clientId;
+		},
+		isOpen: (clientId) => !world.gone.has(clientId),
 		channelEnded: () => world.ended,
 		clientsOf: () => [WRITER.clientId, READER.clientId],
 		send: (clientId, message) => {

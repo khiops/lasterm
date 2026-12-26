@@ -1122,6 +1122,7 @@ describe("a re-drop after a reload", () => {
 	/** The card over the pane, for folders dropped on a terminal in /home/pi. */
 	async function droppedAgain(roots = [folder("docs", [["a.txt", 3]])]): Promise<{
 		says: () => string;
+		alerts: () => (string | undefined)[];
 		press: (label: string) => Promise<void>;
 		choose: (dir: string) => Promise<void>;
 	}> {
@@ -1145,6 +1146,8 @@ describe("a re-drop after a reload", () => {
 		};
 		return {
 			says: () => root.textContent ?? "",
+			alerts: () =>
+				[...root.querySelectorAll('[role="alert"]')].map((each) => each.textContent?.trim()),
 			press,
 			choose: async (dir: string) => {
 				await press("Choose folder…");
@@ -1198,8 +1201,7 @@ describe("a re-drop after a reload", () => {
 		expect(card.says()).not.toContain(RESUMES);
 	});
 
-	// Wrong implementations: the hub's words, which name its lock; the words that suit the lock as
-	// the card is read again, once this window took it.
+	// Wrong implementation: the hub's words, which name its lock.
 	it.each([
 		{
 			whose: "the terminal it was dropped on",
@@ -1237,14 +1239,36 @@ describe("a re-drop after a reload", () => {
 				message: "This window does not hold the write lock for this terminal",
 			});
 			await flush();
-			expect(card.says()).toContain(en);
-			expect(card.says()).not.toContain("lock");
-			useWriteLockStore().handleWriteLock(C1, "me");
+			expect(card.alerts()).toEqual([en]);
 			await useDisplayLanguageStore().choose("fr");
 			await flush();
-			expect(card.says()).toContain(fr);
-			expect(card.says()).not.toContain("lock");
+			expect(card.alerts()).toEqual([fr]);
 			expect(useToastStore().messages).toEqual([]);
+		},
+	);
+
+	// Wrong implementation: the refusal as it was, while this window may now try again.
+	it.each(["me", null])(
+		"drops that refusal from its card once the terminal's holder is %s, and starts again (#1510)",
+		async (holder) => {
+			useAuthStore().setClientId("me");
+			await listed(() => null);
+			const card = await droppedAgain();
+			await card.press("Upload");
+			useWriteLockStore().handleWriteLock(C1, "another");
+			socket.hear({
+				type: "TRANSFER_ERROR",
+				requestId: started().requestId,
+				code: "WRITE_LOCK_DENIED",
+				message: "This window does not hold the write lock for this terminal",
+			});
+			await flush();
+			expect(card.alerts()).toHaveLength(1);
+			useWriteLockStore().handleWriteLock(C1, holder);
+			await flush();
+			expect(card.alerts()).toEqual([]);
+			await card.press("Upload");
+			expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(2);
 		},
 	);
 

@@ -317,9 +317,14 @@ function warns(upload: UploadView): boolean {
 	return upload.reason !== undefined || upload.resume?.phase === "redrop" || needsAccess(upload);
 }
 
-/** Its resume was refused for want of write access, which this window still does not have. */
+/** Its resume was refused for want of write access, which this window still lacks and needs. */
 function needsAccess(upload: UploadView): boolean {
-	return upload.accessRefused === true && upload.kept !== "none" && !writeLock.mayType(upload.channelId);
+	return (
+		upload.accessRefused === true &&
+		upload.kept !== "none" &&
+		transfers.originOf(upload) !== "terminal ended" &&
+		!writeLock.mayType(upload.channelId)
+	);
 }
 
 /** Resume all: inside the click, every upload asks its files' access at once. */

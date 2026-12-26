@@ -25,7 +25,7 @@ import {
 	type TransferTotals,
 } from "@lasterm/shared";
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, toRaw, watch } from "vue";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import { terminalEndMessages } from "../i18n/terminal-end-messages.js";
 import {
@@ -1502,8 +1502,15 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	const pending = ref<PendingUpload | null>(null);
 	const pendingError = computed(() => {
-		const error = pending.value?.error;
-		return error ? refusalText(error) : null;
+		const p = pending.value;
+		if (p === null || p.error === null) return null;
+		// Write access came since: nothing keeps this window from trying again.
+		if (
+			toRaw(p.error)[localStartCopy] === copy.startNeedsAccess &&
+			useWriteLockStore().mayType(p.target.channelId)
+		)
+			return null;
+		return refusalText(p.error);
 	});
 	let pendingSeq = 0;
 	let pendingAbort: AbortController | null = null;
@@ -1735,7 +1742,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			return;
 		}
 		p.phase = "ready";
-		// Said as it is now: write access may come to this window while the card is open.
+		// This window may type into the terminal it was dropped on: the refusal is of another one's.
 		p.error =
 			answer.code === "WRITE_LOCK_DENIED"
 				? {

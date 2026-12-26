@@ -358,6 +358,22 @@ describe("interrupted uploads", () => {
 			expect(toasts()).toEqual([`photos/: ${NOTE}`]);
 		});
 
+		it("asks for no write access once nobody has it, nor once its terminal ended", async () => {
+			useFilesPanelStore().openFor(ON_AD);
+			await refused();
+			useWriteLockStore().handleWriteLock(ON_AD, null);
+			await settle();
+			expect(note()).toBeNull();
+			useWriteLockStore().handleWriteLock(ON_AD, "another");
+			await settle();
+			expect(text(note())).toBe(NOTE);
+			const transfers = useTransfersStore();
+			transfers.setTerminalSettings(ON_AD, { ...transfers.settingsFor(ON_AD), ended: true });
+			await settle();
+			expect(note()).toBeNull();
+			expect(buttons(rows()[0] as HTMLElement)).toEqual(["Resume", "Discard"]);
+		});
+
 		it("does not say that it is kept once it is done, nor later", async () => {
 			useFilesPanelStore().openFor(ON_AD);
 			await refused();
@@ -372,6 +388,7 @@ describe("interrupted uploads", () => {
 			await refused("NOT_THE_SENDER");
 			expect(note()).toBeNull();
 			expect(toasts()).toHaveLength(1);
+			expect(toasts()[0]).not.toContain("write access");
 		});
 	});
 

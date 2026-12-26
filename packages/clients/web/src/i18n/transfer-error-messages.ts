@@ -155,6 +155,46 @@ export const transferErrorMessages = {
 		"完整路径将有 {length} 个字符，超过 Windows 的 {limit} 字符限制",
 		"フルパスが {length} 文字になり、Windows の上限 {limit} 文字を超えます",
 	],
+	/** A new upload refused: another window has write access to the terminal it was dropped on. */
+	startNeedsAccess: [
+		"Another window has control of this terminal. Nothing was sent. Request write access, then try again.",
+		"Une autre fenêtre a la main sur ce terminal. Rien n’a été envoyé. Demandez l’accès en écriture, puis réessayez.",
+		"Otra ventana tiene el control de este terminal. No se envió nada. Solicita acceso de escritura e inténtalo de nuevo.",
+		"Ein anderes Fenster hat Schreibzugriff auf dieses Terminal. Es wurde nichts gesendet. Fragen Sie Schreibzugriff an und versuchen Sie es dann erneut.",
+		"Outra janela está no controle deste terminal. Nada foi enviado. Solicite acesso de escrita e tente novamente.",
+		"另一个窗口正在控制此终端。未发送任何内容。请先请求写入权限，然后重试。",
+		"別のウィンドウがこのターミナルへの書き込み権限を持っています。何も送信されていません。書き込み権限を要求してから、もう一度お試しください。",
+	],
+	/** The same files wait in an interrupted upload of another terminal, which another window has. */
+	startNeedsAccessElsewhere: [
+		"These files belong to an interrupted upload from another terminal, which another window has control of. Nothing was sent. Request write access there, then try again.",
+		"Ces fichiers font partie d’un envoi interrompu depuis un autre terminal, sur lequel une autre fenêtre a la main. Rien n’a été envoyé. Demandez-y l’accès en écriture, puis réessayez.",
+		"Estos archivos forman parte de una carga interrumpida desde otro terminal, que otra ventana tiene bajo su control. No se envió nada. Solicita allí acceso de escritura e inténtalo de nuevo.",
+		"Diese Dateien gehören zu einem unterbrochenen Upload aus einem anderen Terminal, auf das ein anderes Fenster Schreibzugriff hat. Es wurde nichts gesendet. Fragen Sie dort Schreibzugriff an und versuchen Sie es dann erneut.",
+		"Estes arquivos fazem parte de um envio interrompido de outro terminal, que está sob o controle de outra janela. Nada foi enviado. Solicite acesso de escrita nesse terminal e tente novamente.",
+		"这些文件属于另一个终端中已中断的上传，而另一个窗口正在控制该终端。未发送任何内容。请先在该终端请求写入权限，然后重试。",
+		"これらのファイルは、別のターミナルから始めて中断されたアップロードの一部で、そのターミナルへの書き込み権限は別のウィンドウが持っています。何も送信されていません。そのターミナルで書き込み権限を要求してから、もう一度お試しください。",
+	],
+	/** An interrupted upload that did not resume: another window has write access to its terminal. */
+	resumeNeedsAccess: [
+		"Another window has control of this terminal. The upload is kept. Request write access to resume it.",
+		"Une autre fenêtre a la main sur ce terminal. L’envoi est conservé. Demandez l’accès en écriture pour le reprendre.",
+		"Otra ventana tiene el control de este terminal. La carga se conserva. Solicita acceso de escritura para reanudarla.",
+		"Ein anderes Fenster hat Schreibzugriff auf dieses Terminal. Der Upload bleibt erhalten. Fragen Sie Schreibzugriff an, um ihn fortzusetzen.",
+		"Outra janela está no controle deste terminal. O envio foi mantido. Solicite acesso de escrita para retomá-lo.",
+		"另一个窗口正在控制此终端。上传任务已保留。请先请求写入权限，然后继续上传。",
+		"別のウィンドウがこのターミナルへの書き込み権限を持っています。アップロードは保持されています。再開するには書き込み権限を要求してください。",
+	],
+	/** An upload this window sends, whose files left wait for write access. */
+	waitsForAccess: [
+		"Waiting: another window has control. The upload will go on by itself.",
+		"En attente : une autre fenêtre a la main. L’envoi reprendra tout seul.",
+		"En espera: otra ventana tiene el control. La carga continuará automáticamente.",
+		"Wartet: Ein anderes Fenster hat Schreibzugriff. Der Upload wird automatisch fortgesetzt.",
+		"Em espera: outra janela está no controle. O envio continuará automaticamente.",
+		"等待中：另一个窗口正在控制。上传将自动继续。",
+		"待機中: 別のウィンドウが書き込み権限を持っています。アップロードは自動的に再開されます。",
+	],
 	uploadFolderUnreadable: [
 		"Nothing was uploaded: the folder to upload to could not be read on this terminal's host",
 		"Aucun fichier envoyé : le dossier de destination est illisible sur l’hôte de ce terminal",
@@ -285,13 +325,13 @@ const remoteErrors = {
 		"このパスには対応していません",
 	],
 	WRITE_LOCK_DENIED: [
-		"This window does not hold the write lock",
-		"Cette fenêtre ne détient pas le verrou d’écriture",
-		"Esta ventana no tiene el bloqueo de escritura",
-		"Dieses Fenster hält die Schreibsperre nicht",
-		"Esta janela não tem o bloqueio de escrita",
-		"此窗口未持有写入锁",
-		"このウィンドウは書き込みロックを保持していません",
+		"This window does not have write access to this terminal",
+		"Cette fenêtre n’a pas l’accès en écriture à ce terminal",
+		"Esta ventana no tiene acceso de escritura a este terminal",
+		"Dieses Fenster hat keinen Schreibzugriff auf dieses Terminal",
+		"Esta janela não tem acesso de escrita a este terminal",
+		"此窗口没有此终端的写入权限",
+		"このウィンドウには、このターミナルへの書き込み権限がありません",
 	],
 } satisfies Record<string, LocalizedMessage>;
 

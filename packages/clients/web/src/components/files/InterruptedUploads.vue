@@ -177,11 +177,13 @@ import { dialogActions } from "../../i18n/dialog-messages.js";
 import { downloadListMessages as list } from "../../i18n/download-list-messages.js";
 import { interruptedUploadMessages as copy } from "../../i18n/interrupted-upload-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { transferErrorMessages } from "../../i18n/transfer-error-messages.js";
 import { transferListMessages as listCopy } from "../../i18n/transfer-list-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
+import { useWriteLockStore } from "../../stores/writelock.js";
 import {
 	downloadKeptUntil,
 	type DownloadRow,
@@ -218,6 +220,7 @@ const transfers = useTransfersStore();
 const downloads = useDownloadsStore();
 const language = useDisplayLanguageStore();
 const hostsStore = useHostsStore();
+const writeLock = useWriteLockStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
 
@@ -304,13 +307,24 @@ function noteOf(upload: UploadView): string | null {
 	if (upload.fromThisDevice !== true) {
 		return t(copy.otherDevice, { device: deviceText(upload.deviceLabel, language.locale) });
 	}
+	if (needsAccess(upload)) return t(transferErrorMessages.resumeNeedsAccess);
 	if (upload.reason !== undefined) return notResumedText(upload.reason, hostLabel(upload.hostId), language.locale);
 	if (upload.kept === "none") return t(copy.noResume);
 	return null;
 }
 
 function warns(upload: UploadView): boolean {
-	return upload.reason !== undefined || upload.resume?.phase === "redrop";
+	return upload.reason !== undefined || upload.resume?.phase === "redrop" || needsAccess(upload);
+}
+
+/** Its resume was refused for want of write access, which this window still lacks and needs. */
+function needsAccess(upload: UploadView): boolean {
+	return (
+		upload.accessRefused === true &&
+		upload.kept !== "none" &&
+		transfers.originOf(upload) !== "terminal ended" &&
+		!writeLock.mayType(upload.channelId)
+	);
 }
 
 /** Resume all: inside the click, every upload asks its files' access at once. */

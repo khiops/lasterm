@@ -670,8 +670,14 @@ closing a pane or a tab, or the terminal ending, stops none of them.
   at a time, asking a passphrase or a host key in this window; a question cancelled leaves the row
   "Not resumed: AD needs its passphrase", with its Resume. Another device's upload says
   "Interrupted · resumable from the device paired from …", with Discard only; one whose files were
-  not kept says "Can't be resumed after a restart: drop it again". Readers see the rows only.
-- **The Transfers part, its rows.** Every row names its host. One group per host, one sub-group per
+  not kept says "Can't be resumed after a restart: drop it again". Readers see the rows only. A
+  resume, or a start again after a reconnection, refused because another window has write access
+  says so on the row, and that the upload is kept, until this window may type into its terminal
+  or that terminal ended; in a toast instead when the row is out of sight. A new upload refused for it
+  says so on its card, until this window may type into the terminal it was dropped on (#1510).
+- **The Transfers part, its rows.** Every row names its host. An upload this window sends, with files
+  left and none on its way because another window has write access, says that it waits and goes on by
+  itself, unless its host is not connected (#1510). One group per host, one sub-group per
   terminal when several sent there; the focused terminal's group first and expanded ("this terminal"),
   the others collapsed to one line in words ("AD · 1 failed", "raspberrypi · 2 running, 64 %",
   "local · 3 done"), a failure or a conflict in the warning style. While the pointer or the keyboard is

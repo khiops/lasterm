@@ -13,12 +13,14 @@ const mocks = vi.hoisted(() => ({ hubFetch: vi.fn() }));
 vi.mock("../../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
 
 import type { IWsClient } from "../../services/ws-client.js";
+import { useAuthStore } from "../../stores/auth.js";
 import { useChannelsStore } from "../../stores/channels.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
 import { useHostsStore } from "../../stores/hosts.js";
 import { useToastStore } from "../../stores/toast.js";
 import { useTransfersStore } from "../../stores/transfers.js";
+import { useWriteLockStore } from "../../stores/writelock.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
 import type { ListedDownload } from "../../utils/desktop-downloads.js";
 import type { UploadView } from "../../utils/transfers-view.js";
@@ -316,6 +318,133 @@ describe("what a retry says and takes (#1447)", () => {
 		folderButton?.click();
 		expect(retry).toHaveBeenCalledTimes(1);
 		expect(retry).toHaveBeenLastCalledWith(UPLOAD, 0);
+	});
+});
+
+describe("an upload that waits for write access (#1510)", () => {
+	const HELD = "01ARZ3NDEKTSV4RRFFQ69G5FT6";
+	const line = () => root.querySelector("[data-upload-held]");
+	const row = () =>
+		[...root.querySelectorAll("[data-upload-row]")].find((each) =>
+			each.textContent?.includes(HELD),
+		);
+	const says = (states: Record<string, number>) =>
+		hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: HELD,
+			channelId: ON_AD,
+			items: [],
+			folders: [],
+			totals: { files: 3, bytes: 30, acked: 10, states },
+		});
+	/** This window's upload, its files in these states, its terminal in another window's hands. */
+	const held = async (states: Record<string, number>, sender = true) => {
+		useAuthStore().setClientId("me");
+		useHostsStore().updateSessionStatus(AD, "active");
+		useWriteLockStore().handleWriteLock(ON_AD, "another");
+		await upload(HELD, AD, ON_AD, "queued");
+		const record = useTransfersStore().uploads.find((one) => one.id === HELD);
+		Object.assign(record as UploadView, { sender, fromThisDevice: true });
+		says(states);
+		await settle();
+	};
+
+	// Wrong implementation: nothing said, as before.
+	it.each([
+		["interrupted by a lost connection", { placed: 1, interrupted: 2 }],
+		["queued", { placed: 1, queued: 2 }],
+	])(
+		"says so on its row while its files are %s, and no longer once it may go on",
+		async (_, states) => {
+			await held(states);
+			expect(line()?.textContent?.trim()).toBe(
+				"Waiting: another window has control. The upload will go on by itself.",
+			);
+			await useDisplayLanguageStore().choose("fr");
+			await settle();
+			expect(line()?.textContent?.trim()).toBe(
+				"En attente : une autre fenêtre a la main. L’envoi reprendra tout seul.",
+			);
+			expect(useToastStore().messages).toEqual([]);
+			useWriteLockStore().handleWriteLock(ON_AD, "me");
+			await settle();
+			expect(line()).toBeNull();
+		},
+	);
+
+	it.each([
+		["a file is still being sent", { sending: 1, queued: 2 }],
+		["a file is being checked", { verifying: 1, queued: 2 }],
+		["nothing is left to send", { placed: 2, failed: 1 }],
+		["it holds folders only", {}],
+	])("says nothing when %s", async (_, states) => {
+		await held(states);
+		expect(line()).toBeNull();
+	});
+
+	// Wrong implementation: a promise for files that wait for an answer, not for write access.
+	it.each([
+		["every file left is in it", [], null],
+		[
+			"another file is ready",
+			[{ itemId: 2, relPath: "b.txt", kind: "file", size: 10, state: "queued", acked: 0 }],
+			"Waiting: another window has control. The upload will go on by itself.",
+		],
+	])("beside a folder whose name is taken, speaks of what is ready: %s", async (_, more, says) => {
+		await held({ queued: 1 + more.length });
+		Object.assign(useTransfersStore().uploads.find((one) => one.id === HELD) as UploadView, {
+			items: [
+				{ itemId: 0, relPath: "docs", kind: "dir", size: 0, state: "conflict", acked: 0 },
+				{ itemId: 1, relPath: "docs/a.txt", kind: "file", size: 10, state: "queued", acked: 0 },
+				...more,
+			],
+		});
+		await settle();
+		expect(row()).toBeDefined();
+		expect(line()?.textContent?.trim() ?? null).toBe(says);
+	});
+
+	it("says nothing of an upload that another window sends", async () => {
+		await held({ queued: 3 }, false);
+		expect(line()).toBeNull();
+	});
+
+	it("says nothing while its host is not connected: it waits for that first", async () => {
+		await held({ interrupted: 3 });
+		expect(line()).not.toBeNull();
+		useHostsStore().updateSessionStatus(AD, "disconnected");
+		await settle();
+		expect(row()).toBeDefined();
+		expect(line()).toBeNull();
+	});
+
+	it("says nothing once its terminal ended, whose uploads need no write access", async () => {
+		await held({ queued: 3 });
+		expect(line()).not.toBeNull();
+		useTransfersStore().setTerminalSettings(ON_AD, {
+			...useTransfersStore().settingsFor(ON_AD),
+			ended: true,
+		});
+		await settle();
+		expect(line()).toBeNull();
+	});
+
+	// Wrong implementation: the promise kept, though nothing starts it again by itself (#1517).
+	it("offers Retry instead once its terminal ended with files interrupted", async () => {
+		await held({ placed: 1, interrupted: 2 });
+		const buttons = () =>
+			[...root.querySelectorAll("[data-upload-row] .transfer-row__actions button")].map((each) =>
+				each.textContent?.trim(),
+			);
+		expect(line()).not.toBeNull();
+		expect(buttons()).toEqual([]);
+		useTransfersStore().setTerminalSettings(ON_AD, {
+			...useTransfersStore().settingsFor(ON_AD),
+			ended: true,
+		});
+		await settle();
+		expect(line()).toBeNull();
+		expect(buttons()).toEqual(["Retry all failed (2)", "Cancel the rest"]);
 	});
 });
 

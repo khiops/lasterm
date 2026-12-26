@@ -124,6 +124,16 @@ export const useWriteLockStore = defineStore("writelock", () => {
 		return lock?.holder === authStore.clientId && authStore.clientId !== null;
 	});
 
+	/**
+	 * Whether this window knows that it may type into a terminal: it holds the lock, or nobody does
+	 * and it is not kept for a window that left. False too for a terminal it knows no lock of.
+	 */
+	function mayType(channelId: string): boolean {
+		const lock = locks.value.get(channelId);
+		if (lock === undefined || lock.reserved === true) return false;
+		return lock.holder === null || isWriter.value(channelId);
+	}
+
 	function dismissRequest(): void {
 		incomingRequest.value = null;
 	}
@@ -145,6 +155,7 @@ export const useWriteLockStore = defineStore("writelock", () => {
 		locks,
 		incomingRequest,
 		isWriter,
+		mayType,
 		setWsClient,
 		handleWriteLock,
 		handleWriteRequest,

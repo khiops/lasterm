@@ -507,6 +507,56 @@ describe("panes closing, and the connection coming back", () => {
 		return again;
 	}
 
+	/** `a.jpg` is sent again after the connection came back, its first chunk's answer from before still to come. */
+	async function sentAgain() {
+		await startPhotos();
+		const sending = () =>
+			socket.hear({
+				type: "TRANSFER_PROGRESS",
+				transferId: T1,
+				channelId: C1,
+				items: [{ itemId: 1, state: "sending", acked: 0 }],
+				folders: [],
+				totals: { files: 3, bytes: 2 * MiB + 31, acked: 0, states: { sending: 1, queued: 2 } },
+			});
+		sending();
+		await flush();
+		expect(puts.map((p) => [p.itemId, p.offset])).toEqual([[1, 0]]);
+		socket.drop();
+		transfers().rejoin();
+		await flush();
+		const again = socket.sent.filter((msg) => msg.type === "TRANSFER_START")[1];
+		if (again?.type !== "TRANSFER_START") throw new Error("no rejoin");
+		socket.hear({
+			type: "TRANSFER_ACCEPTED",
+			requestId: again.requestId,
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			dir: "/home/pi",
+			joined: true,
+			items: again.items.map((_, itemId) => ({ itemId, state: "queued" })),
+			folderConflicts: [],
+		});
+		await flush();
+		sending();
+		await flush();
+	}
+
+	it.each([
+		{ how: "refused for good", status: 403, code: "NOT_THE_SENDER" },
+		{ how: "told that the file is no longer sent", status: 409, code: "ITEM_NOT_SENDING" },
+	])(
+		"goes on sending a file whose request from before the drop is $how (#1494)",
+		async ({ status, code }) => {
+			await sentAgain();
+			puts[0]?.settle({ ok: false, status, code, message: "late" });
+			await flush();
+			expect(socket.sent.filter((msg) => msg.type === "TRANSFER_CANCEL")).toEqual([]);
+			expect(puts.slice(1).map((p) => [p.itemId, p.offset])).toEqual([[1, 0]]);
+		},
+	);
+
 	const refuse = async (requestId: string) => {
 		socket.hear({
 			type: "TRANSFER_ERROR",

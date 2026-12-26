@@ -2112,6 +2112,152 @@ describe("which window an upload goes on from", () => {
 	});
 });
 
+describe("a file sent again while its earlier attempt is still ending (#1494)", () => {
+	// No part of it is like another: bytes in the wrong place, or missing, would show.
+	const big = Buffer.from(Array.from({ length: 400_000 }, (_, i) => (i * 31 + (i >> 8)) & 0xff));
+
+	/**
+	 * A window leaves with a chunk under way, 100,000 bytes being on the host, and another takes the
+	 * upload up: `end` lets that chunk's write answer, `failing` or not.
+	 */
+	async function sentAgain(failing: Error | null, earlierAttemptMs?: number) {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind, earlierAttemptMs === undefined ? {} : { earlierAttemptMs });
+		cleanups.push(() => s.service.shutdown());
+		s.world.verify = false;
+		const written = gate();
+		const answer = gate();
+		cleanups.push(() => answer.resolve());
+		let opened = 0;
+		s.world.wrap = (backend) => ({
+			open: async (path, options) => {
+				const sink = await backend.open(path, options);
+				if (++opened > 1) return sink;
+				return {
+					write: async (data, offset) => {
+						await sink.write(data, offset);
+						if (offset === 0) return;
+						// The host holds the bytes; its answer is late.
+						written.resolve();
+						await answer.promise;
+						if (failing !== null) throw failing;
+					},
+					finish: (sha256) => sink.finish(sha256),
+					abort: () => sink.abort(),
+				};
+			},
+		});
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await waitState(s, transferId, "big.bin", "sending");
+		await s.service.receive(WRITER, transferId, 0, 0, big.subarray(0, 100_000));
+		const late = s.service
+			.receive(WRITER, transferId, 0, 100_000, big.subarray(100_000, 200_000))
+			.catch((error: unknown) => error);
+		await written.promise;
+		s.service.clientGone(WRITER.clientId);
+		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+		await waitState(s, transferId, "big.bin", "sending");
+		const end = async () => {
+			answer.resolve();
+			return late;
+		};
+		return { h, s, transferId, end };
+	}
+
+	it("counts none of the earlier attempt's bytes, and arrives whole", async () => {
+		const { h, s, transferId, end } = await sentAgain(null);
+		expect(await end()).toMatchObject({ code: "ITEM_NOT_SENDING" });
+		expect(itemOf(s, transferId, "big.bin")).toMatchObject({ state: "sending", acked: 100_000 });
+		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);
+	});
+
+	it("goes on when the earlier attempt's write fails", async () => {
+		const { h, s, transferId, end } = await sentAgain(new Error("too late"));
+		await end();
+		expect(itemOf(s, transferId, "big.bin")).toMatchObject({ state: "sending", acked: 100_000 });
+		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);
+	});
+
+	it("takes its bytes once the earlier attempt's write ended, without refusing them meanwhile", async () => {
+		const { s, transferId, end } = await sentAgain(null);
+		const chunk = s.service.receive(AGAIN, transferId, 0, 100_000, big.subarray(100_000, 200_000));
+		await end();
+		await expect(chunk).resolves.toEqual({ acked: 200_000 });
+		expect(itemOf(s, transferId, "big.bin")).toMatchObject({ state: "sending", acked: 200_000 });
+	});
+
+	it("is interrupted, its bytes kept, when the earlier attempt's write never ends, and resumes once it did", async () => {
+		const { h, s, transferId, end } = await sentAgain(null, 200);
+		const chunk = s.service.receive(AGAIN, transferId, 0, 100_000, big.subarray(100_000, 200_000));
+		await expect(chunk).rejects.toMatchObject({ code: "ITEM_NOT_SENDING" });
+		expect(itemOf(s, transferId, "big.bin")).toMatchObject({
+			state: "interrupted",
+			acked: 100_000,
+			reason: "The host did not answer an earlier write of this file for 0.2 s",
+		});
+		await waitFor(() =>
+			expect(received(s.world, AGAIN.clientId, "TRANSFER_PROGRESS").at(-1)?.items).toEqual([
+				expect.objectContaining({ itemId: 0, state: "interrupted" }),
+			]),
+		);
+		await end();
+		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);
+	});
+
+	it.each(["opens it", "fails to open it"])(
+		"is sent whole when the earlier attempt %s late",
+		async (row) => {
+			const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+			const h = await hostOf(kind);
+			const s = serviceOn(h, kind);
+			cleanups.push(() => s.service.shutdown());
+			const answer = gate();
+			cleanups.push(() => answer.resolve());
+			let opens = 0;
+			let closed = 0;
+			s.world.wrap = (backend) => ({
+				open: async (path, options) => {
+					if (++opens > 1) return backend.open(path, options);
+					const sink = row === "opens it" ? await backend.open(path, options) : null;
+					await answer.promise;
+					if (sink === null) throw new Error("too late");
+					return {
+						write: (data, offset) => sink.write(data, offset),
+						finish: (sha256) => sink.finish(sha256),
+						abort: () => {
+							closed++;
+							return sink.abort();
+						},
+					};
+				},
+			});
+			const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+			await waitFor(() => expect(opens).toBe(1));
+			const late = s.service
+				.receive(WRITER, transferId, 0, 0, big.subarray(0, 100_000))
+				.catch((error: unknown) => error);
+			s.service.clientGone(WRITER.clientId);
+			await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+			await waitState(s, transferId, "big.bin", "sending");
+			answer.resolve();
+			// What the window that left was sending is not the new attempt's.
+			expect(await late).toMatchObject({ code: "ITEM_NOT_SENDING" });
+			await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
+			await waitState(s, transferId, "big.bin", "placed");
+			expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);
+			expect(closed).toBe(row === "opens it" ? 1 : 0);
+		},
+	);
+});
+
 describe("a dropped link", () => {
 	it("resumes by itself when the hub reconnects the host, for an upload whose window is still there", async () => {
 		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);

@@ -46,6 +46,7 @@ import {
 	TargetExists,
 	tempPathFor,
 	type UploadBackend,
+	UploadInterrupted,
 	type UploadSink,
 	VerifyFailed,
 } from "../files/upload-backend.js";
@@ -57,6 +58,12 @@ import { buildUploadTree, isWholeNumber, type TreeItem, treeSignature } from "./
  * TRANSFER_PROGRESS, unless a file started sending or `fileFailed` stopped it.
  */
 const PROGRESS_FLUSH_MS = 100;
+
+/**
+ * How long a file sent again waits, before it is opened, for its earlier attempts (#1494). A lost
+ * link ends what was asked over it; a host that answers its keepalives and nothing else does not.
+ */
+const EARLIER_ATTEMPT_MS = 60_000;
 
 /**
  * How many more bytes of a file its host may acknowledge before they are
@@ -164,6 +171,8 @@ export interface TransferDeps {
 	hostType?(hostId: string): string | null;
 	/** The time, in milliseconds since the epoch; `Date.now` by default. */
 	now?(): number;
+	/** How long a file sent again waits for its earlier attempt; `EARLIER_ATTEMPT_MS` by default. */
+	readonly earlierAttemptMs?: number;
 	/**
 	 * A paired device's name, as the hub's credentials list it (`auth_tokens.label`), for the
 	 * windows of another device to say where an upload can be resumed from (#837).
@@ -209,8 +218,15 @@ interface Item extends TreeItem {
 	direct: boolean;
 	hash: Hash | null;
 	sink: UploadSink | null;
+	/** Which time it is `sending`: what an earlier one ends with changes nothing for it (#1494). */
+	attempt: number;
 	opening: Promise<void> | null;
 	writing: boolean;
+	/**
+	 * The end of every opening, write and closing its attempts asked of the host, as far as the hub is
+	 * told of it; a failed attempt's closing aside, its temporary not being used again. Never rejects.
+	 */
+	ended: Promise<void>;
 	reason: string | null;
 	code: string | null;
 	/**
@@ -317,6 +333,11 @@ function codeOf(error: unknown): string {
 	if (error instanceof FileAccessError || error instanceof VerifyFailed) return error.code;
 	if (isInterruption(error)) return "INTERRUPTED";
 	return "TRANSFER_FAILED";
+}
+
+/** Whether a file is being sent, and by that attempt: not stopped since, nor sent again. */
+function isAttempt(item: Item, attempt: number): boolean {
+	return item.state === "sending" && item.attempt === attempt;
 }
 
 /** Whether two states with their reasons are the same. */
@@ -1042,8 +1063,9 @@ export class TransferService {
 				state: item.state,
 			});
 		}
+		const { attempt } = item;
 		await item.opening;
-		if (item.state !== "sending" || item.sink === null) {
+		if (!isAttempt(item, attempt) || item.sink === null) {
 			throw new TransferRequestError(409, "ITEM_NOT_SENDING", `This file is ${item.state}`, {
 				state: item.state,
 			});
@@ -1067,26 +1089,47 @@ export class TransferService {
 				"The chunk is empty or goes past the file's size",
 			);
 		}
-		const sink = item.sink;
+		const chunk = this.writeChunk(upload, item, item.sink, offset, data);
+		this.endsWith(item, chunk);
+		return chunk;
+	}
+
+	/** Its bytes are done with only once this ended too. */
+	private endsWith(item: Item, work: Promise<unknown>): void {
+		item.ended = Promise.allSettled([item.ended, work]).then(() => {});
+	}
+
+	private async writeChunk(
+		upload: Upload,
+		item: Item,
+		sink: UploadSink,
+		offset: number,
+		data: Buffer,
+	): Promise<{ acked: number }> {
+		const { attempt } = item;
 		item.writing = true;
 		try {
-			await sink.write(data, offset);
-		} catch (error) {
-			if (item.state === "sending") this.fileFailed(upload, item, error);
-			throw new TransferRequestError(
-				isInterruption(error) ? 409 : 502,
-				codeOf(error),
-				messageOf(error),
+			const failed = await sink.write(data, offset).then(
+				() => null,
+				(error: unknown) => ({ error }),
 			);
+			if (!isAttempt(item, attempt)) {
+				// Cancelled, interrupted or sent again while it was written.
+				await this.afterStop(upload, item, sink);
+				throw new TransferRequestError(409, "ITEM_NOT_SENDING", `This file is ${item.state}`, {
+					state: item.state,
+				});
+			}
+			if (failed !== null) {
+				this.fileFailed(upload, item, failed.error);
+				throw new TransferRequestError(
+					isInterruption(failed.error) ? 409 : 502,
+					codeOf(failed.error),
+					messageOf(failed.error),
+				);
+			}
 		} finally {
 			item.writing = false;
-		}
-		if (item.state !== "sending") {
-			// Cancelled or interrupted while it was written.
-			await this.afterStop(upload, item, sink);
-			throw new TransferRequestError(409, "ITEM_NOT_SENDING", `This file is ${item.state}`, {
-				state: item.state,
-			});
 		}
 		item.hash?.update(data);
 		this.addAcked(upload, item, data.length);
@@ -1195,8 +1238,10 @@ export class TransferService {
 			direct: false,
 			hash: null,
 			sink: null,
+			attempt: 0,
 			opening: null,
 			writing: false,
+			ended: Promise.resolve(),
 			reason: null,
 			code: null,
 			carried: false,
@@ -1733,8 +1778,15 @@ export class TransferService {
 		this.setState(upload, item, "sending");
 		item.reason = null;
 		item.code = null;
-		item.opening = this.open(upload, item).then(
-			() => {
+		const attempt = ++item.attempt;
+		// Opened once what earlier attempts asked for it ended: they may use the same temporary.
+		const earlier = this.endOf(item.ended);
+		const open = async () => {
+			await earlier;
+			if (!this.stopped && isAttempt(item, attempt)) await this.open(upload, item, attempt);
+		};
+		item.opening = open().then(
+			async () => {
 				if (this.stopped) {
 					// `shutdown` closed what was open then: this one is closed here.
 					const sink = item.sink;
@@ -1742,18 +1794,46 @@ export class TransferService {
 					void sink?.abort();
 					return;
 				}
-				if (item.state === "sending" && item.acked === item.size)
-					void this.finishFile(upload, item);
+				if (!isAttempt(item, attempt)) {
+					const sink = item.sink;
+					item.sink = null;
+					await this.afterStop(upload, item, sink);
+					return;
+				}
+				if (item.acked === item.size) void this.finishFile(upload, item);
 			},
 			(error: unknown) => {
-				if (item.state === "sending") this.fileFailed(upload, item, error);
+				if (!isAttempt(item, attempt)) return;
+				this.fileFailed(upload, item, error);
 			},
 		);
+		this.endsWith(item, item.opening);
 		// The window sends its bytes once told: told now, not with the next batch.
 		this.settle(upload, true);
 	}
 
-	private async open(upload: Upload, item: Item): Promise<void> {
+	/** An earlier attempt's end, or an interruption once the host was given long enough to answer it. */
+	private endOf(earlier: Promise<unknown>): Promise<void> {
+		const limit = this.deps.earlierAttemptMs ?? EARLIER_ATTEMPT_MS;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(
+				() =>
+					reject(
+						new UploadInterrupted(
+							`The host is still busy with an earlier request for this file after ${limit / 1000} s`,
+						),
+					),
+				limit,
+			);
+			timer.unref?.();
+			void earlier.then(() => {
+				clearTimeout(timer);
+				resolve();
+			});
+		});
+	}
+
+	private async open(upload: Upload, item: Item, attempt: number): Promise<void> {
 		const backend = await this.backendOf(upload);
 		const parent = this.parentPath(upload, item);
 		const target = joinHostPath(parent, item.finalName ?? item.name, upload.style);
@@ -1790,7 +1870,7 @@ export class TransferService {
 			item.direct = direct;
 			if (upload.verify) item.hash = createHash("sha256");
 			if (direct) {
-				await this.openDirect(upload, backend, item, parent);
+				await this.openDirect(upload, backend, item, parent, attempt);
 				this.persist(upload, item);
 				return;
 			}
@@ -1813,11 +1893,6 @@ export class TransferService {
 			this.persist(upload, item);
 			item.sink = await backend.open(item.temp, options);
 		}
-		if (item.state !== "sending") {
-			const sink = item.sink;
-			item.sink = null;
-			await this.afterStop(upload, item, sink);
-		}
 	}
 
 	/**
@@ -1829,6 +1904,7 @@ export class TransferService {
 		backend: UploadBackend,
 		item: Item,
 		parent: string,
+		attempt: number,
 	): Promise<void> {
 		const options = { resumeAt: 0, size: item.size, mtime: item.mtime, hash: false };
 		const keepBoth = item.resolution === "keep_both";
@@ -1843,7 +1919,7 @@ export class TransferService {
 			} catch (error) {
 				if (!(error instanceof TargetExists)) throw error;
 				if (keepBoth) continue;
-				this.conflictFound(upload, item, error.existing);
+				if (isAttempt(item, attempt)) this.conflictFound(upload, item, error.existing);
 				return;
 			}
 		}
@@ -1988,7 +2064,7 @@ export class TransferService {
 		const sink = item.sink;
 		item.sink = null;
 		if (isInterruption(error)) {
-			if (sink !== null) void sink.abort();
+			if (sink !== null) this.endsWith(item, sink.abort());
 			item.reason = messageOf(error);
 			item.code = codeOf(error);
 			this.setState(upload, item, "interrupted");
@@ -2052,7 +2128,7 @@ export class TransferService {
 		item.code = "INTERRUPTED";
 		this.setState(upload, item, "interrupted");
 		// Its bytes so far are kept: a write still under way ends before the temporary is read.
-		if (sink !== null && !item.writing) void sink.abort();
+		if (sink !== null && !item.writing) this.endsWith(item, sink.abort());
 	}
 
 	/** A file or folder cancelled: its temporary goes, and what is in a folder with it. */
@@ -2075,7 +2151,7 @@ export class TransferService {
 			}
 			return;
 		}
-		if (!item.writing) void this.afterStop(upload, item, sink);
+		if (!item.writing) this.endsWith(item, this.afterStop(upload, item, sink));
 	}
 
 	/** What a stopped file leaves: its open write closed, and a cancelled one's temporary removed. */
@@ -2513,8 +2589,10 @@ export class TransferService {
 				direct: row.direct,
 				hash: null,
 				sink: null,
+				attempt: 0,
 				opening: null,
 				writing: false,
+				ended: Promise.resolve(),
 				reason: moving ? "The hub stopped while it was being sent" : row.reason,
 				code: moving ? "INTERRUPTED" : row.errorCode,
 				carried: row.tempPath !== null && row.ackedOffset > 0,
@@ -2957,9 +3035,12 @@ export class TransferService {
 			if (upload.hostId !== hostId || upload.source === null) continue;
 			if (upload.backend?.lost === true) {
 				this.interruptAll(upload, "The connection to the host was lost");
-				this.settle(upload);
-			}
-			this.goOn(upload);
+				this.persist(upload);
+				// Taken up first, so that its host does not look idle meanwhile; nothing is sent again yet,
+				// and its window hears of the interruption before it hears of that.
+				this.goOn(upload);
+				this.flush(upload);
+			} else this.goOn(upload);
 		}
 	}
 

@@ -507,6 +507,124 @@ describe("panes closing, and the connection coming back", () => {
 		return again;
 	}
 
+	/** `a.jpg` is sent again after the connection came back, its first chunk's answer from before still to come. */
+	async function sentAgain(beforeJoined = () => {}) {
+		await startPhotos();
+		const sending = () =>
+			socket.hear({
+				type: "TRANSFER_PROGRESS",
+				transferId: T1,
+				channelId: C1,
+				items: [{ itemId: 1, state: "sending", acked: 0 }],
+				folders: [],
+				totals: { files: 3, bytes: 2 * MiB + 31, acked: 0, states: { sending: 1, queued: 2 } },
+			});
+		sending();
+		await flush();
+		expect(puts.map((p) => [p.itemId, p.offset])).toEqual([[1, 0]]);
+		socket.drop();
+		transfers().rejoin();
+		await flush();
+		const again = socket.sent.filter((msg) => msg.type === "TRANSFER_START")[1];
+		if (again?.type !== "TRANSFER_START") throw new Error("no rejoin");
+		beforeJoined();
+		await flush();
+		socket.hear({
+			type: "TRANSFER_ACCEPTED",
+			requestId: again.requestId,
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			dir: "/home/pi",
+			joined: true,
+			items: again.items.map((_, itemId) => ({ itemId, state: "queued" })),
+			folderConflicts: [],
+		});
+		await flush();
+		sending();
+		await flush();
+	}
+
+	it.each([
+		{ how: "refused for good", status: 403, code: "NOT_THE_SENDER" },
+		{ how: "told that the file is no longer sent", status: 409, code: "ITEM_NOT_SENDING" },
+		// Tried again after half a second, were it still the current one.
+		{ how: "never answered", status: 0, code: "HUB_UNREACHABLE" },
+	])(
+		"goes on sending a file whose request from before the drop is $how (#1494)",
+		async ({ status, code }) => {
+			await sentAgain();
+			puts[0]?.settle({ ok: false, status, code, message: "late" });
+			await new Promise((resolve) => setTimeout(resolve, 700));
+			expect(socket.sent.filter((msg) => msg.type === "TRANSFER_CANCEL")).toEqual([]);
+			expect(puts.slice(1).map((p) => [p.itemId, p.offset])).toEqual([[1, 0]]);
+			puts[1]?.settle({ ok: true, acked: MiB });
+			await flush();
+			expect(puts.slice(2).map((p) => [p.itemId, p.offset])).toEqual([[1, MiB]]);
+		},
+	);
+
+	it("cancels nothing when a request from before the drop is refused before the upload is joined again (#1494)", async () => {
+		await sentAgain(() =>
+			puts[0]?.settle({ ok: false, status: 403, code: "NOT_THE_SENDER", message: "late" }),
+		);
+		expect(socket.sent.filter((msg) => msg.type === "TRANSFER_CANCEL")).toEqual([]);
+		expect(puts.slice(1).map((p) => [p.itemId, p.offset])).toEqual([[1, 0]]);
+	});
+
+	it("sends nothing more of an upload discarded while a chunk was under way (#1494)", async () => {
+		await startPhotos();
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			items: [{ itemId: 1, state: "sending", acked: 0 }],
+			folders: [],
+			totals: { files: 3, bytes: 2 * MiB + 31, acked: 0, states: { sending: 1, queued: 2 } },
+		});
+		await flush();
+		expect(puts).toHaveLength(1);
+		socket.hear({
+			type: "TRANSFER_STATE",
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			state: "discarded",
+		});
+		puts[0]?.settle({ ok: true, acked: MiB });
+		await flush();
+		expect(puts).toHaveLength(1);
+	});
+
+	it("sends a file anew after its host's link dropped, its earlier request ending late (#1494)", async () => {
+		await startPhotos();
+		const say = (state: string, acked: number) =>
+			socket.hear({
+				type: "TRANSFER_PROGRESS",
+				transferId: T1,
+				channelId: C1,
+				items: [{ itemId: 1, state, acked }],
+				folders: [],
+				totals: { files: 3, bytes: 2 * MiB + 31, acked, states: { [state]: 1, queued: 2 } },
+			});
+		say("sending", 0);
+		await flush();
+		say("interrupted", 0);
+		say("sending", 0);
+		await flush();
+		expect(puts.map((p) => [p.itemId, p.offset])).toEqual([
+			[1, 0],
+			[1, 0],
+		]);
+		// Tried again after half a second, were it still the current one.
+		puts[0]?.settle({ ok: false, status: 0, code: "HUB_UNREACHABLE", message: "late" });
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		expect(puts).toHaveLength(2);
+		puts[1]?.settle({ ok: true, acked: MiB });
+		await flush();
+		expect(puts.slice(2).map((p) => [p.itemId, p.offset])).toEqual([[1, MiB]]);
+	});
+
 	const refuse = async (requestId: string) => {
 		socket.hear({
 			type: "TRANSFER_ERROR",

@@ -2217,7 +2217,7 @@ describe("a file sent again while its earlier attempt is still ending (#1494)", 
 
 	it("goes on when the earlier attempt's write fails", async () => {
 		const { h, s, transferId, end } = await sentAgain(new Error("too late"));
-		await end();
+		expect(await end()).toMatchObject({ code: "ITEM_NOT_SENDING" });
 		expect(itemOf(s, transferId, "big.bin")).toMatchObject({ state: "sending", acked: 100_000 });
 		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
 		await waitState(s, transferId, "big.bin", "placed");
@@ -2248,6 +2248,41 @@ describe("a file sent again while its earlier attempt is still ending (#1494)", 
 		);
 		await end();
 		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);
+	});
+
+	it("is opened once the file the earlier attempt left between two chunks is closed", async () => {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind);
+		cleanups.push(() => s.service.shutdown());
+		const answer = gate();
+		cleanups.push(() => answer.resolve());
+		let opens = 0;
+		s.world.wrap = (backend) => ({
+			open: async (path, options) => {
+				opens++;
+				const sink = await backend.open(path, options);
+				return {
+					write: (data, offset) => sink.write(data, offset),
+					finish: (sha256) => sink.finish(sha256),
+					abort: async () => {
+						await answer.promise;
+						await sink.abort();
+					},
+				};
+			},
+		});
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		s.service.clientGone(WRITER.clientId);
+		await s.service.resume(AGAIN, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+		await waitState(s, transferId, "big.bin", "sending");
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(opens).toBe(1);
+		answer.resolve();
 		await sendFile(s, transferId, "big.bin", big, 100_000, AGAIN);
 		await waitState(s, transferId, "big.bin", "placed");
 		expect(readFileSync(h.local(h.at("big.bin"))).equals(big)).toBe(true);

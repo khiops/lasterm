@@ -572,6 +572,30 @@ describe("panes closing, and the connection coming back", () => {
 		expect(puts.slice(1).map((p) => [p.itemId, p.offset])).toEqual([[1, 0]]);
 	});
 
+	it("sends nothing more of an upload discarded while a chunk was under way (#1494)", async () => {
+		await startPhotos();
+		socket.hear({
+			type: "TRANSFER_PROGRESS",
+			transferId: T1,
+			channelId: C1,
+			items: [{ itemId: 1, state: "sending", acked: 0 }],
+			folders: [],
+			totals: { files: 3, bytes: 2 * MiB + 31, acked: 0, states: { sending: 1, queued: 2 } },
+		});
+		await flush();
+		expect(puts).toHaveLength(1);
+		socket.hear({
+			type: "TRANSFER_STATE",
+			transferId: T1,
+			channelId: C1,
+			hostId: HOST,
+			state: "discarded",
+		});
+		puts[0]?.settle({ ok: true, acked: MiB });
+		await flush();
+		expect(puts).toHaveLength(1);
+	});
+
 	it("sends a file anew after its host's link dropped, its earlier request ending late (#1494)", async () => {
 		await startPhotos();
 		const say = (state: string, acked: number) =>

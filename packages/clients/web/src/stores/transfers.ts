@@ -465,6 +465,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 	/** Forget an upload in this window: dismissed, once nothing of it is left to do. */
 	function dismiss(transferId: string): void {
 		lockWaits.get(transferId)?.end(null);
+		endAttempts(transferId);
 		records.value = records.value.filter((record) => record.id !== transferId);
 		sources.delete(transferId);
 		plans.delete(transferId);

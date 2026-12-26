@@ -60,7 +60,7 @@ import { buildUploadTree, isWholeNumber, type TreeItem, treeSignature } from "./
 const PROGRESS_FLUSH_MS = 100;
 
 /**
- * How long a file sent again waits for its earlier attempt to be done with it (#1494). A lost
+ * How long a file sent again waits, before it is opened, for its earlier attempts (#1494). A lost
  * link ends what was asked over it; a host that answers its keepalives and nothing else does not.
  */
 const EARLIER_ATTEMPT_MS = 60_000;
@@ -222,7 +222,7 @@ interface Item extends TreeItem {
 	attempt: number;
 	opening: Promise<void> | null;
 	writing: boolean;
-	/** The end of all that was asked of the host for its bytes, by every attempt; never rejects. */
+	/** The end of every opening, write and closing its attempts began, but of a failed one's closing: its temporary is not used again. Never rejects. */
 	ended: Promise<void>;
 	reason: string | null;
 	code: string | null;
@@ -1108,13 +1108,14 @@ export class TransferService {
 		try {
 			await sink.write(data, offset);
 		} catch (error) {
-			if (isAttempt(item, attempt)) this.fileFailed(upload, item, error);
-			else await this.afterStop(upload, item, sink);
-			throw new TransferRequestError(
-				isInterruption(error) ? 409 : 502,
-				codeOf(error),
-				messageOf(error),
-			);
+			if (isAttempt(item, attempt)) {
+				this.fileFailed(upload, item, error);
+				throw new TransferRequestError(
+					isInterruption(error) ? 409 : 502,
+					codeOf(error),
+					messageOf(error),
+				);
+			}
 		} finally {
 			item.writing = false;
 		}
@@ -1773,7 +1774,7 @@ export class TransferService {
 		item.reason = null;
 		item.code = null;
 		const attempt = ++item.attempt;
-		// An earlier attempt still opening or writing it ends first: both may use one temporary.
+		// Opened once earlier attempts opened, wrote and closed it: they may use the same temporary.
 		const earlier = this.endOf(item.ended);
 		const open = async () => {
 			await earlier;
@@ -2058,7 +2059,7 @@ export class TransferService {
 		const sink = item.sink;
 		item.sink = null;
 		if (isInterruption(error)) {
-			if (sink !== null) void sink.abort();
+			if (sink !== null) this.endsWith(item, sink.abort());
 			item.reason = messageOf(error);
 			item.code = codeOf(error);
 			this.setState(upload, item, "interrupted");
@@ -2122,7 +2123,7 @@ export class TransferService {
 		item.code = "INTERRUPTED";
 		this.setState(upload, item, "interrupted");
 		// Its bytes so far are kept: a write still under way ends before the temporary is read.
-		if (sink !== null && !item.writing) void sink.abort();
+		if (sink !== null && !item.writing) this.endsWith(item, sink.abort());
 	}
 
 	/** A file or folder cancelled: its temporary goes, and what is in a folder with it. */
@@ -2145,7 +2146,7 @@ export class TransferService {
 			}
 			return;
 		}
-		if (!item.writing) void this.afterStop(upload, item, sink);
+		if (!item.writing) this.endsWith(item, this.afterStop(upload, item, sink));
 	}
 
 	/** What a stopped file leaves: its open write closed, and a cancelled one's temporary removed. */
@@ -3029,8 +3030,9 @@ export class TransferService {
 			if (upload.hostId !== hostId || upload.source === null) continue;
 			if (upload.backend?.lost === true) {
 				this.interruptAll(upload, "The connection to the host was lost");
-				// Now: its window must hear of it before it hears that the file is sent again.
-				this.settle(upload, true);
+				// Its window hears of it before it hears that the file is sent again.
+				this.persist(upload);
+				this.flush(upload);
 			}
 			this.goOn(upload);
 		}

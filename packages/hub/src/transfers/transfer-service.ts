@@ -54,7 +54,7 @@ import { buildUploadTree, isWholeNumber, type TreeItem, treeSignature } from "./
 
 /**
  * How long the changes of an upload gather before they are said in one
- * TRANSFER_PROGRESS, unless a file started sending (`settle`).
+ * TRANSFER_PROGRESS, unless a file started sending or `fileFailed` stopped it.
  */
 const PROGRESS_FLUSH_MS = 100;
 
@@ -79,6 +79,9 @@ export const SWEEP_MIN_AGE_MS = TRANSFER_EXPIRY_MS + 24 * 60 * 60_000;
 
 /** A temporary of this hub's naming, as `tempPathFor` names one: `.name.<16 hex>.partial`. */
 const TEMP_NAME = /^\..+\.[0-9a-f]{16}\.partial$/;
+
+/** After how long an upload no longer waits for its host to close and remove a file that failed (#1520). */
+const CLEANUP_MS = 60_000;
 
 /** How many requests at once the hub makes of a host for work of its own: stats, truncations, removals. */
 const HOST_WORK_CONCURRENCY = 8;
@@ -127,6 +130,8 @@ export type TransferConnectOutcome =
 
 /** What the transfer service needs of the rest of the hub. */
 export interface TransferDeps {
+	/** How long a failed file's cleanup holds its upload; `CLEANUP_MS` by default. */
+	readonly cleanupMs?: number;
 	readonly files: {
 		channelHost(channelId: string): { hostId: string; hostType: string };
 		uploadBackend(hostId: string, hostType: string): Promise<UploadBackend>;
@@ -1974,27 +1979,49 @@ export class TransferService {
 		this.setState(upload, item, "placed");
 	}
 
-	/** A file stopped short of its name: failed, its temporary removed, or interrupted, it kept. */
+	/**
+	 * A file stopped short of its name: failed, its temporary removed, or interrupted, it kept. What
+	 * the upload became is said once the work at hand is done: its window may have nothing else to
+	 * send until it hears of it (#1520).
+	 */
 	private fileFailed(upload: Upload, item: Item, error: unknown): void {
 		const sink = item.sink;
 		item.sink = null;
 		if (isInterruption(error)) {
 			if (sink !== null) void sink.abort();
-			this.setState(upload, item, "interrupted");
 			item.reason = messageOf(error);
 			item.code = codeOf(error);
+			this.setState(upload, item, "interrupted");
 			this.interruptAll(upload, messageOf(error));
-			return;
+		} else {
+			item.reason = messageOf(error);
+			item.code = codeOf(error);
+			this.setState(upload, item, "failed");
+			const temp = item.temp;
+			this.restartFile(upload, item);
+			// The upload is not done, and keeps its host, until its temporary was seen to.
+			upload.busy++;
+			let over = false;
+			const cleaned = () => {
+				if (over) return;
+				over = true;
+				clearTimeout(limit);
+				upload.busy--;
+				this.settle(upload);
+			};
+			const limit = setTimeout(cleaned, this.deps.cleanupMs ?? CLEANUP_MS);
+			limit.unref?.();
+			void (async () => {
+				try {
+					await sink?.abort();
+					if (temp !== null && !item.direct) await upload.backend?.remove(temp);
+				} finally {
+					cleaned();
+				}
+			})();
 		}
-		item.reason = messageOf(error);
-		item.code = codeOf(error);
-		this.setState(upload, item, "failed");
-		const temp = item.temp;
-		this.restartFile(upload, item);
-		void (async () => {
-			await sink?.abort();
-			if (temp !== null && !item.direct) await upload.backend?.remove(temp);
-		})();
+		this.settle(upload, true);
+		this.schedulePump();
 	}
 
 	/** Forget what a file had on the host: it starts again from its first byte. */
@@ -3052,9 +3079,10 @@ export class TransferService {
 	/**
 	 * Say what changed soon, and whether the upload is done; let go of what an
 	 * idle one holds. Changes gather for `PROGRESS_FLUSH_MS`, but with `now`,
-	 * for a file that started sending, they are said once the work at hand is
-	 * done: the window sends a file's bytes only once told, and waiting for the
-	 * batch cost every file up to 100 ms, most of a small file's time (#873).
+	 * for a file that started sending or that `fileFailed` stopped, they are said
+	 * once the work at hand is done: the window sends a file's bytes only once
+	 * told, and waiting for the batch cost every file up to 100 ms, most of a
+	 * small file's time (#873).
 	 */
 	private settle(upload: Upload, now = false): void {
 		// Its own state is written as it changes: a window that left, its end.

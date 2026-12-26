@@ -248,6 +248,8 @@ interface Upload {
 	source: string | null;
 	/** The windows a preparation under way is for (`takeUp`), one entry each: no other has the upload. */
 	takers: string[];
+	/** The link or the lock came back while the upload was being prepared: `goOn` after that. */
+	goOnAfter: boolean;
 	backend: UploadBackend | null;
 	/** Files queued, in the order they go; settled ones are skipped when reached. */
 	queue: number[];
@@ -539,32 +541,36 @@ export class TransferService {
 				"TRANSFER_NOT_FOUND",
 				"This upload cannot go on from this window: it ended, its files changed, or another window sends it",
 			);
+		/** After a wait on the host, what it answered matters only if the named upload is still there. */
+		const failed = (code: string, message: string) =>
+			rejoin !== null && !this.uploads.has(rejoin as string) ? gone() : refuse(code, message);
+		const leftMeanwhile = () => !this.deps.isOpen(requester.clientId);
 		this.starting.set(hostId, (this.starting.get(hostId) ?? 0) + 1);
 		let backend: UploadBackend | null = null;
 		let adopted = false;
 		try {
 			if (!this.deps.isConnected(hostId, hostType)) {
 				const reached = await this.deps.connect(hostId, requester.clientId);
-				if (!this.deps.isOpen(requester.clientId)) return;
+				if (leftMeanwhile()) return;
 				if (!reached.connected) {
-					if (rejoin !== null && !this.uploads.has(rejoin as string)) return gone();
-					return refuse("HOST_NOT_CONNECTED", "This terminal's host could not be connected");
+					return failed("HOST_NOT_CONNECTED", "This terminal's host could not be connected");
 				}
 			}
 			backend = await this.deps.files.uploadBackend(hostId, hostType);
+			if (leftMeanwhile()) return;
 			const normalised = normaliseHostPath(msg.dir, backend.style);
-			if (!normalised.ok) return refuse("UNSUPPORTED_PATH", normalised.reason);
+			if (!normalised.ok) return failed("UNSUPPORTED_PATH", normalised.reason);
 			const dir = normalised.path;
 			const target = await backend.stat(dir);
+			if (leftMeanwhile()) return;
 			if (!isFolderLike(target))
-				return refuse("NOT_A_DIRECTORY", "The destination is not a folder");
+				return failed("NOT_A_DIRECTORY", "The destination is not a folder");
 
 			const tree = buildUploadTree(msg.items, backend.style, dir);
 			if (!tree.ok) {
 				return refuse(tree.code, tree.message, tree.names ? { names: tree.names } : {});
 			}
 
-			if (!this.deps.isOpen(requester.clientId)) return;
 			const left = this.joinable(hostId, dir, tree.signature, requester.tokenId, rejoin);
 			// An upload keeps to its own terminal, whichever one the start names.
 			const kept = left.find((upload) => this.mayActOn(requester, upload)) ?? null;
@@ -578,6 +584,7 @@ export class TransferService {
 			}
 
 			const space = await backend.freeSpace(dir).catch(() => null);
+			if (leftMeanwhile()) return;
 			if (space?.available != null && space.available < tree.bytes) {
 				return refuse(
 					"INSUFFICIENT_SPACE",
@@ -588,8 +595,11 @@ export class TransferService {
 			const upload = this.create(requester, msg, hostId, hostType, dir, backend, tree);
 			const listed = await this.lookAtDestination(upload);
 			// What a hub that died before writing its record left there (#860).
-			for (const folder of listed) await this.sweep(backend, folder.path, folder.entries);
-			if (!this.deps.isOpen(requester.clientId)) return;
+			for (const folder of listed) {
+				if (leftMeanwhile()) return;
+				await this.sweep(backend, folder.path, folder.entries);
+			}
+			if (leftMeanwhile()) return;
 			if (!this.mayActOn(requester, upload)) return refuse("WRITE_LOCK_DENIED", UPLOAD_LOCKED);
 			this.applyPolicy(upload);
 			this.uploads.set(upload.id, upload);
@@ -601,8 +611,8 @@ export class TransferService {
 			this.settle(upload);
 			this.schedulePump();
 		} catch (error) {
-			if (error instanceof FileAccessError) return refuse(error.code, error.message);
-			refuse("TRANSFER_FAILED", `The upload could not start: ${messageOf(error)}`);
+			if (error instanceof FileAccessError) return failed(error.code, error.message);
+			failed("TRANSFER_FAILED", `The upload could not start: ${messageOf(error)}`);
 		} finally {
 			if (!adopted) backend?.release();
 			const left = (this.starting.get(hostId) ?? 1) - 1;
@@ -788,7 +798,7 @@ export class TransferService {
 		for (const upload of this.uploads.values()) {
 			if (upload.channelId !== channelId) continue;
 			this.schedulePump();
-			if (this.deps.isConnected(upload.hostId, upload.hostType)) this.goOn(upload);
+			this.goOn(upload);
 		}
 	}
 
@@ -819,10 +829,8 @@ export class TransferService {
 		const uploads = this.named(requester, msg.transferIds, true);
 		for (const [hostId, named] of this.byHost(uploads)) {
 			const hostType = (named[0] as Upload).hostType;
-			// No host is reached for what was discarded, or taken by another window, meanwhile.
-			const group = named.filter(
-				(upload) => !this.overFor(requester, upload) && !this.takenFrom(requester, upload),
-			);
+			// No host is reached for what this window may not have, or no longer.
+			const group = named.filter((upload) => this.mayTake(requester, upload));
 			if (group.length === 0) continue;
 			this.hold(hostId);
 			try {
@@ -840,10 +848,8 @@ export class TransferService {
 				}
 				await this.atConnection(hostId, hostType);
 				for (const upload of group) {
-					if (this.overFor(requester, upload)) continue;
 					// The lock may have moved since the resume was asked.
-					if (this.controlledById(requester, upload.id, true) === null) continue;
-					if (this.takenFrom(requester, upload)) continue;
+					if (!this.mayTake(requester, upload)) continue;
 					await this.takeUp(upload, requester, true, files.get(upload.id) ?? []);
 				}
 				if (!this.deps.isOpen(requester.clientId)) return;
@@ -1241,6 +1247,7 @@ export class TransferService {
 			folderStates: new Map(),
 			source,
 			takers: [],
+			goOnAfter: false,
 			backend,
 			queue: [],
 			folderQueue: [],
@@ -2055,7 +2062,7 @@ export class TransferService {
 		}
 	}
 
-	/** Leave a file or a folder out; the promise ends once a file's temporary is removed. */
+	/** Leave a file or a folder out; the promise ends once the removal of a file's temporary was tried. */
 	private async skip(upload: Upload, item: Item): Promise<void> {
 		const temp = item.temp;
 		item.outcome = "skipped";
@@ -2592,6 +2599,18 @@ export class TransferService {
 		asked: boolean,
 		files: readonly TransferResumeFile[] = [],
 	): Promise<void> {
+		await this.takeUpOnce(upload, requester, asked, files);
+		if (!upload.goOnAfter || upload.takers.length > 0) return;
+		upload.goOnAfter = false;
+		if (this.uploads.get(upload.id) === upload) this.goOn(upload);
+	}
+
+	private async takeUpOnce(
+		upload: Upload,
+		requester: TransferRequester,
+		asked: boolean,
+		files: readonly TransferResumeFile[],
+	): Promise<void> {
 		upload.reason = null;
 		upload.linkDropped = false;
 		upload.busy++;
@@ -2615,8 +2634,12 @@ export class TransferService {
 		const [error] = errors;
 		if (error !== undefined && isInterruption(error)) this.interruptAll(upload, messageOf(error));
 		const here = this.deps.isOpen(requester.clientId);
-		if (error !== undefined && here) return this.notResumed(upload, "host_unreachable", requester);
-		if (error !== undefined || !here) return this.settle(upload);
+		if (error !== undefined || !here) {
+			// What the preparation did before that is said too.
+			this.settle(upload);
+			if (here) this.notResumed(upload, "host_unreachable", requester);
+			return;
+		}
 		if (asked) {
 			if (this.controlledById(requester, upload.id, true) === null) {
 				this.settle(upload);
@@ -2631,6 +2654,7 @@ export class TransferService {
 		}
 		// Its bytes come from this window from now on.
 		upload.source = requester.clientId;
+		const { doneSaid } = upload;
 		this.requeueAll(
 			upload,
 			upload.order
@@ -2642,6 +2666,8 @@ export class TransferService {
 						(asked && item.state === "cancelled"),
 				),
 		);
+		// Nothing goes again: its end, if it was said, is not said twice.
+		if (this.isSettled(upload)) upload.doneSaid = doneSaid;
 		this.persist(upload);
 		this.settle(upload);
 		this.schedulePump();
@@ -2685,8 +2711,8 @@ export class TransferService {
 	/**
 	 * A file its window found gone or changed as it resumes (#837): left out,
 	 * saying why, or sent again from its first byte with its size and time now,
-	 * its temporary removed either way: the promise ends once it is. A placed or
-	 * skipped file stays as it is.
+	 * its temporary removed either way: the promise ends once that was tried. A
+	 * placed or skipped file stays as it is.
 	 */
 	private async changedFile(
 		upload: Upload,
@@ -2753,6 +2779,15 @@ export class TransferService {
 		// Missing, short, or not what it was: its file starts again. Only a file is removed.
 		if (there?.kind === "file") await backend.remove(temp);
 		if (same()) this.restartFile(upload, item);
+	}
+
+	/** Whether a window that resumes an upload may have it now; if not, it is told why, unless it left. */
+	private mayTake(requester: TransferRequester, upload: Upload): boolean {
+		return (
+			!this.overFor(requester, upload) &&
+			this.controlledById(requester, upload.id, true) !== null &&
+			!this.takenFrom(requester, upload)
+		);
 	}
 
 	/** Whether another window than this one sends an upload, or is about to: this one is told so. */
@@ -2893,9 +2928,14 @@ export class TransferService {
 	 * type. Until then it stays as the lost link left it, and the lock's return comes back here.
 	 */
 	private goOn(upload: Upload): void {
+		if (upload.takers.length > 0) {
+			upload.goOnAfter = true;
+			return;
+		}
 		if (!upload.linkDropped || upload.source === null) return;
+		if (!this.deps.isConnected(upload.hostId, upload.hostType)) return;
 		if (!this.deps.isOpen(upload.source) || !this.sourceMayWrite(upload)) return;
-		if (!upload.items.some((item) => item.state === "interrupted")) {
+		if (this.counted(upload, ["interrupted"]) === 0) {
 			upload.linkDropped = false;
 			return;
 		}

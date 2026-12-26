@@ -42,13 +42,17 @@ afterEach(async () => {
 });
 
 /** A hub on `dbs`, its configuration in `root`. */
-async function serverOn(root: string, dbs: DatabaseManager): Promise<FastifyInstance> {
+async function serverOn(
+	root: string,
+	dbs: DatabaseManager,
+	authenticated = true,
+): Promise<FastifyInstance> {
 	const server = await createServer({
 		tls: getTestTls(),
 		logger: false,
 		dbManager: dbs,
 		skipShellDiscovery: true,
-		authToken: PRIMARY_TOKEN,
+		...(authenticated ? { authToken: PRIMARY_TOKEN } : {}),
 		authConfig: { tokenTtlDays: 90 },
 		configDir: join(root, "config"),
 	});
@@ -64,7 +68,7 @@ async function restartHub(h: Hub): Promise<void> {
 }
 
 /** A hub with a terminal on its local host, and `config` as its config.toml. */
-async function startHub(config = ""): Promise<Hub> {
+async function startHub(config = "", authenticated = true): Promise<Hub> {
 	const root = makeTempDir("lasterm-transfer-route-");
 	const configDir = join(root, "config");
 	const destination = join(root, "dest");
@@ -73,7 +77,7 @@ async function startHub(config = ""): Promise<Hub> {
 	mkdirSync(destination);
 	writeFileSync(join(configDir, "config.toml"), config);
 	const dbs = openTestDatabases();
-	const server = await serverOn(root, dbs);
+	const server = await serverOn(root, dbs, authenticated);
 	const dal = new MetaDAL(dbs.meta);
 	const [local] = dal.listLocalHosts();
 	if (!local) throw new Error("the hub made no local host");
@@ -606,6 +610,32 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			channelId: CHANNEL,
 		});
 		await vi.waitFor(() => expect(existsSync(join(h.root, "dest", "sub"))).toBe(true));
+	});
+
+	it("start from a window of a hub without authentication", async () => {
+		const h = await startHub("", false);
+		const socket = await h.server.injectWS("/ws", {
+			socket: { remoteAddress: "127.0.0.1" },
+		} as never);
+		h.sockets.push(socket);
+		const seen: ProtocolMessage[] = [];
+		socket.on("message", (data: unknown) =>
+			seen.push(decodeMessage(new Uint8Array(data as Buffer))),
+		);
+		send(socket, {
+			type: "TRANSFER_START",
+			requestId: "open",
+			channelId: CHANNEL,
+			dir: h.dest,
+			items: [{ relPath: "x", kind: "file", size: 1 }],
+			onConflict: "ask",
+		});
+		const accepted = await heard(seen, (m) => m.requestId === "open");
+		expect(accepted.type).toBe("TRANSFER_ACCEPTED");
+		const listed = await h.server.inject({ method: "GET", url: "/api/transfers" });
+		expect(listed.json().transfers).toEqual([
+			expect.objectContaining({ transfer_id: accepted.transferId }),
+		]);
 	});
 
 	it("go to no window whose connection closed while its start was under way (#1493)", async () => {

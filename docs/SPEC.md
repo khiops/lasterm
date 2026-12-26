@@ -294,8 +294,9 @@ Local daemon, single process, binds to 127.0.0.1.
   again; a file whose window left or whose connection ended resumes from its acknowledged prefix
 - Over SSH commands, SHA-256 on both sides before a file is placed (`transfer_verify`)
 - The write lock of the upload's own terminal decides who starts, joins, answers, retries and
-  resumes, asked again once the host has answered; a running file finishes when the lock moves, the
-  rest waits for it to come back. One window at a time has an upload, and one that disconnected
+  resumes, asked again once the host has answered; when the lock moves, a running file finishes and
+  the folders of an accepted upload are made, while queued files and conflicts wait for it to come
+  back. One window at a time has an upload, and one that disconnected
   gets none
 - Running uploads hold their host's connection: the acquisition, the retirement of an outdated
   daemon (#805), and the gestures that close a connection, which ask first

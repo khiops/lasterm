@@ -32,6 +32,7 @@ import {
 	placedText,
 	quitPendingText,
 	resumeText,
+	retriable,
 	stableOrder,
 	stateText,
 	transfersCount,
@@ -243,6 +244,22 @@ describe("an upload's row", () => {
 		expect(tree).toHaveLength(1);
 		expect(folderText(tree[0]!.counts)).toBe("2 of 3, 1 failed");
 		expect(tree[0]!.children.map((child) => child.name)).toEqual(["2026", "a.jpg"]);
+	});
+
+	it("counts a failed empty folder of an upload as retriable, like a download's (#1470)", () => {
+		const [folder] = buildTree([dir(0, "logs", "failed")], "upload");
+		expect(folder!.counts.states.failed).toBe(1);
+		expect(retriable(folder!.counts)).toBe(1);
+
+		// A folder that holds files counts the files only: the folder itself is not added again.
+		const [withFiles] = buildTree(
+			[dir(0, "logs", "failed"), file(1, "logs/a.log", "failed")],
+			"upload",
+		);
+		expect(withFiles!.counts.states.failed).toBe(1);
+
+		const [download] = buildTree([dir(0, "logs", "failed")], "download");
+		expect(retriable(download!.counts)).toBe(1);
 	});
 
 	it("chips each pane with its own terminal's uploads only", () => {

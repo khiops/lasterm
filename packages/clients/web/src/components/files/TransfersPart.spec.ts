@@ -305,6 +305,18 @@ describe("what a retry says and takes (#1447)", () => {
 					],
 		);
 	});
+
+	it("gives a failed empty upload folder its own Retry, taking the folder id (#1470)", async () => {
+		const retry = vi.spyOn(useTransfersStore(), "retry").mockReturnValue();
+		const shown = await uploadOf([], "failed");
+		const folderButton = shown.querySelector<HTMLElement>(
+			".node:has(> .node__children) > .node__row [data-node-retry]",
+		);
+		expect(text(folderButton)).toBe("Retry 1 failed");
+		folderButton?.click();
+		expect(retry).toHaveBeenCalledTimes(1);
+		expect(retry).toHaveBeenLastCalledWith(UPLOAD, 0);
+	});
 });
 
 describe("an upload's name already taken (#1378)", () => {

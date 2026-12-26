@@ -2205,14 +2205,18 @@ describe("a dropped link", () => {
 		expect(readFileSync(h.local(h.at("dropped.bin")))).toEqual(data);
 	});
 
-	it("removes a failed file's temporary before it says the upload is done, on a slow host (#1520)", async () => {
+	it.each([
+		["once its temporary is removed", 60_000],
+		["at the latest after a while, the host not answering", 50],
+	])("an upload whose file failed is done %s (#1520)", async (_, cleanupMs) => {
 		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
 		const h = await hostOf(kind);
-		const s = serviceOn(h, kind);
+		const s = serviceOn(h, kind, { cleanupMs });
 		cleanups.push(() => s.service.shutdown());
-		let closed = () => {};
-		const closing = new Promise<void>((resolve) => {
-			closed = resolve;
+		let removing = false;
+		let answer = () => {};
+		const answered = new Promise<void>((resolve) => {
+			answer = resolve;
 		});
 		s.world.wrap = (backend) => ({
 			open: async (path, options) => {
@@ -2222,13 +2226,16 @@ describe("a dropped link", () => {
 						throw new FileAccessError("FILE_ACCESS_FAILED", "The disk is full");
 					},
 					finish: (sha256) => sink.finish(sha256),
-					abort: async () => {
-						await closing;
-						await sink.abort();
-					},
+					abort: () => sink.abort(),
 				};
 			},
+			remove: async (path) => {
+				removing = true;
+				await answered;
+				await backend.remove(path);
+			},
 		});
+		const done = () => received(s.world, WRITER.clientId, "TRANSFER_DONE");
 		const data = content("a", 1000);
 		const { transferId } = await startUpload(s, h.dir, [file("a.bin", data)]);
 		await waitState(s, transferId, "a.bin", "sending");
@@ -2240,13 +2247,16 @@ describe("a dropped link", () => {
 				expect.objectContaining({ state: "failed" }),
 			),
 		);
-		expect(temporaries(h)).toHaveLength(1);
-		expect(received(s.world, WRITER.clientId, "TRANSFER_DONE")).toEqual([]);
-		closed();
-		await waitFor(() =>
-			expect(received(s.world, WRITER.clientId, "TRANSFER_DONE")).toHaveLength(1),
-		);
-		expect(temporaries(h)).toEqual([]);
+		await waitFor(() => expect(removing).toBe(true));
+		if (cleanupMs === 60_000) {
+			// Longer than what is gathered before it is said.
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(done()).toEqual([]);
+			answer();
+		}
+		await waitFor(() => expect(done()).toHaveLength(1));
+		answer();
+		await waitFor(() => expect(temporaries(h)).toEqual([]));
 	});
 
 	it("its window hears that a file failed as it was written, and the next one starts (#1520)", async () => {
@@ -2283,7 +2293,11 @@ describe("a dropped link", () => {
 				expect.objectContaining({ itemId: 0, state: "failed", reason: "The disk is full" }),
 			),
 		);
-		await waitState(s, transferId, "b.bin", "sending");
+		await waitFor(() =>
+			expect(
+				received(s.world, WRITER.clientId, "TRANSFER_PROGRESS").flatMap((said) => said.items),
+			).toContainEqual(expect.objectContaining({ itemId: 1, state: "sending" })),
+		);
 		await sendFile(s, transferId, "b.bin", data);
 		await waitFor(() =>
 			expect(received(s.world, WRITER.clientId, "TRANSFER_DONE")).toHaveLength(1),

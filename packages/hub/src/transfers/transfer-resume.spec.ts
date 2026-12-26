@@ -1893,6 +1893,44 @@ describe("which window an upload goes on from", () => {
 		expect(s.service.describe(transferId)?.state).toBe("interrupted");
 	});
 
+	it.each(["the host cannot be connected", "the connection is lost as the hub looks at the host"])(
+		"a window hears that its resume failed each time, the others once: %s (#1515)",
+		async (row) => {
+			const { h, s } = await remote();
+			const transferId = await left(s, h);
+			await quiet();
+			if (row === "the host cannot be connected") {
+				s.world.connected = false;
+				s.world.connect = async () => ({ connected: false, reason: "host_unreachable" });
+			} else {
+				s.world.wrap = (backend) => ({
+					stat: async (path) => {
+						if (!path.endsWith(".partial")) return backend.stat(path);
+						throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+					},
+				});
+			}
+			const failed = {
+				type: "TRANSFER_STATE",
+				transferId,
+				channelId: CHANNEL,
+				hostId: HOST,
+				state: "interrupted",
+				reason: "host_unreachable",
+			};
+			const states = (window: TransferRequester) =>
+				received(s.world, window.clientId, "TRANSFER_STATE").filter((said) => "reason" in said);
+			// AGAIN asks twice, then another window that never heard of it.
+			for (const window of [AGAIN, AGAIN, BESIDE]) {
+				await resume(s, window, transferId);
+				await quiet();
+			}
+			expect(states(AGAIN)).toEqual([failed, failed]);
+			expect(states(BESIDE)).toEqual([failed]);
+			expect(states(READER)).toEqual([failed]);
+		},
+	);
+
 	it("a resume of an upload that ended does not say it done again", async () => {
 		const { h, s } = await remote();
 		const { transferId } = await startUpload(s, h.dir, [file("small.txt", small)]);

@@ -2119,7 +2119,8 @@ or `WRITE_LOCK_DENIED`.
   question put to this window (AUTH_PROMPT, HOST_VERIFY, § 4.9, § 4.10), with no separate connect
   step. A question cancelled, or a host that cannot be reached, leaves that host's uploads
   `interrupted` with a `reason` (`needs_passphrase`, `needs_password`, `host_key_not_accepted`,
-  `host_unreachable`), said by TRANSFER_STATE and kept for the list and STATE_SYNC, so that the row
+  `host_unreachable`), said by TRANSFER_STATE (to the window that asked each time, to the others
+  when it changes) and kept for the list and STATE_SYNC, so that the row
   can say "Not resumed: <host> needs its passphrase"; the next host goes on, and the next RESUME
   asks again. Reached, each file of an upload is looked at before any byte moves: a placed file is
   never sent again; a file whose temporary is at least as long as what its host acknowledged

@@ -1272,29 +1272,69 @@ describe("a re-drop after a reload", () => {
 		},
 	);
 
-	// Wrong implementation: the last refusal still there while the hub answers the next try.
-	it("drops a refusal from its card as soon as Upload is pressed again (#1510)", async () => {
-		useAuthStore().setClientId("me");
+	// Wrong implementations: the last refusal, or the promise it had replaced, while the next try
+	// waits; a second press that starts it twice (#1399).
+	it.each(["another", "me"])(
+		"says neither its last refusal nor its promise once Upload is pressed again, and starts it once, the terminal's holder being %s (#1510)",
+		async (holder) => {
+			useAuthStore().setClientId("me");
+			let answer: (layers: object) => void = () => undefined;
+			vi.spyOn(useConfigStore(), "readProfileLayers").mockReturnValue(
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+			);
+			await listed(kept);
+			const card = await droppedAgain();
+			expect(card.says()).toContain(RESUMES);
+			const starts = () => socket.sent.filter((msg) => msg.type === "TRANSFER_START");
+			const refuse = async () => {
+				socket.hear({
+					type: "TRANSFER_ERROR",
+					requestId: starts().at(-1)?.requestId,
+					code: "WRITE_LOCK_DENIED",
+					message: "This window does not hold the write lock for this terminal",
+				});
+				await flush();
+			};
+			await card.press("Upload");
+			useWriteLockStore().handleWriteLock(C1, holder);
+			await refuse();
+			expect(card.alerts()).toHaveLength(1);
+			// The settings it is saved in are read first, and slowly.
+			void transfers().confirmPending({ dontAskAgain: "host" });
+			await flush();
+			expect(starts()).toHaveLength(1);
+			expect(card.alerts()).toEqual([]);
+			expect(card.says()).toContain("› /srv/kept");
+			expect(card.says()).not.toContain(RESUMES);
+			void transfers().confirmPending({ dontAskAgain: "host" });
+			answer({});
+			await flush();
+			expect(starts()).toHaveLength(2);
+			expect(card.alerts()).toEqual([]);
+			expect(card.says()).not.toContain(RESUMES);
+			await refuse();
+			expect(card.alerts()).toHaveLength(1);
+		},
+	);
+
+	// Wrong implementation: the start sent for a card that is gone.
+	it("starts nothing when it is cancelled while its settings are read", async () => {
+		let answer: (layers: object) => void = () => undefined;
+		vi.spyOn(useConfigStore(), "readProfileLayers").mockReturnValue(
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+		);
 		await listed(() => null);
 		const card = await droppedAgain();
-		await card.press("Upload");
-		useWriteLockStore().handleWriteLock(C1, "me");
-		const refuse = async () => {
-			socket.hear({
-				type: "TRANSFER_ERROR",
-				requestId: socket.sent.filter((msg) => msg.type === "TRANSFER_START").at(-1)?.requestId,
-				code: "WRITE_LOCK_DENIED",
-				message: "This window does not hold the write lock for this terminal",
-			});
-			await flush();
-		};
-		await refuse();
-		expect(card.alerts()).toHaveLength(1);
-		await card.press("Upload");
-		expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(2);
-		expect(card.alerts()).toEqual([]);
-		await refuse();
-		expect(card.alerts()).toHaveLength(1);
+		void transfers().confirmPending({ dontAskAgain: "host" });
+		await flush();
+		await card.press("Cancel");
+		answer({});
+		await flush();
+		expect(socket.sent.some((msg) => msg.type === "TRANSFER_START")).toBe(false);
 	});
 
 	it("promises nothing any more once the hub refused the start", async () => {

@@ -909,7 +909,7 @@ describe("downloads", () => {
 				) as HTMLButtonElement
 			).click();
 			await settle();
-			expect(row()).toBeDefined();
+			expect(root.querySelectorAll("[data-upload-row]")).toHaveLength(1);
 			expect(shell.orders).toEqual([["logs", { order: "dismiss" }]]);
 			expect(root.querySelector('[data-download-row][data-transfer-id="failed"]')).not.toBeNull();
 			const kept = root.querySelector('[data-transfer-id="both"] [data-download-discard]');

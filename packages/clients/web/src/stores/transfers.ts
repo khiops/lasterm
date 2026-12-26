@@ -1602,11 +1602,11 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	/**
 	 * The upload the pending one goes on with, by its name; null for a new one, for one that another
-	 * window took up or finished meanwhile, and once the start was refused.
+	 * window took up or finished meanwhile, and from the start on: the hub may refuse it.
 	 */
 	const pendingJoins = computed<string | null>(() => {
 		const p = pending.value;
-		if (p === null || p.joins === null || p.error !== null) return null;
+		if (p === null || p.joins === null || p.error !== null || p.phase === "starting") return null;
 		const record = recordOf(p.joins);
 		if (record === undefined || record.state === "running" || !filesLeft(record)) return null;
 		return record.label;
@@ -1717,6 +1717,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 			cancelPending();
 			return;
 		}
+		// From the press on: a second one starts nothing, and the last answer was of the last try.
+		p.phase = "starting";
+		p.error = null;
 		if (options.dontAskAgain === "host" || options.dontAskAgain === "global") {
 			const target = { hostId: p.target.hostId, channelId: p.target.channelId };
 			const configStore = useConfigStore();
@@ -1729,10 +1732,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 				layers,
 			);
 			if (plan !== null) void configStore.saveProfileWrite(plan);
+			// Cancelled while its settings were read.
+			if (pending.value?.id !== p.id) return;
 		}
-		p.phase = "starting";
-		// The last answer is of the last try.
-		p.error = null;
 		const answer = await start(p.target, p.roots, items);
 		if (pending.value?.id !== p.id) {
 			// Cancelled while the hub was starting it: what it started stops at once.

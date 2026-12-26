@@ -363,7 +363,7 @@ export interface TreeNode {
 /**
  * Items as a tree, from its roots; conflicts and failures first at each level. A folder of a
  * download can itself fail or wait for an answer: it counts beside the files it holds. So does
- * one without files that was cancelled, which nothing else would show.
+ * one without files that was cancelled, or that failed in an upload, which nothing else would show.
  */
 export function buildTree(
 	items: readonly UploadItemView[],
@@ -384,11 +384,12 @@ export function buildTree(
 		const { kind, state } = entry.item;
 		const own = kind === "file" ? countItems([entry.item]) : null;
 		const counts = children.map((child) => child.counts);
+		const noFiles = counts.every((held) => held.files === 0);
 		const asks =
-			direction === "download" &&
-			(state === "failed" ||
-				state === "conflict" ||
-				(state === "cancelled" && counts.every((held) => held.files === 0)));
+			(direction === "download" &&
+				(state === "failed" || state === "conflict" || (state === "cancelled" && noFiles))) ||
+			// The host can refuse to create an upload's empty folder (#1470).
+			(direction === "upload" && state === "failed" && noFiles);
 		if (own === null && asks) counts.push({ files: 0, bytes: 0, acked: 0, states: { [state]: 1 } });
 		return {
 			item: entry.item,
@@ -468,9 +469,9 @@ export function isFullyPlaced(counts: UploadCounts): boolean {
 }
 
 /**
- * How many of these the Retry of a folder, or of a whole upload, takes again: files, and in a
- * download the folders that failed. What the person cancelled is left alone, and has a Retry of
- * its own.
+ * How many of these the Retry of a folder, or of a whole upload, takes again: files, the folders
+ * that failed in a download, and those without files that failed in an upload (its totals count
+ * files only). What the person cancelled is left alone, and has a Retry of its own.
  */
 export function retriable(counts: UploadCounts): number {
 	return count(counts.states, "failed") + count(counts.states, "interrupted");

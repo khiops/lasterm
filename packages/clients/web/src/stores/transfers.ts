@@ -25,11 +25,12 @@ import {
 	type TransferTotals,
 } from "@lasterm/shared";
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, toRaw, watch } from "vue";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../i18n/messages.js";
 import { terminalEndMessages } from "../i18n/terminal-end-messages.js";
 import {
 	transferErrorMessages as copy,
+	transferCodeText,
 	transferItemError,
 	transferRemoteError,
 } from "../i18n/transfer-error-messages.js";
@@ -199,6 +200,7 @@ interface UploadRecord extends UploadView {
 	samples: { at: number; acked: number }[];
 	state: "running" | "interrupted" | "done";
 	reason: TransferNotResumedReason | undefined;
+	accessRefused: boolean;
 	fromThisDevice: boolean;
 	deviceLabel: string | undefined;
 	updatedAt: string | null;
@@ -211,6 +213,7 @@ interface UploadRecord extends UploadView {
 const RUNNING_HERE = {
 	state: "running",
 	reason: undefined,
+	accessRefused: false,
 	fromThisDevice: true,
 	deviceLabel: undefined,
 	updatedAt: null,
@@ -297,9 +300,11 @@ export const useTransfersStore = defineStore("transfers", () => {
 		putChunk(transferId, itemId, offset, chunk, language);
 
 	function refusalText(refusal: StartRefusal): string {
-		return refusal[localStartCopy]
-			? message(language.locale, refusal[localStartCopy])
-			: transferRemoteError(language.locale, refusal.code, refusal.message);
+		if (refusal[localStartCopy]) return message(language.locale, refusal[localStartCopy]);
+		// The hub's own words name its lock: this window's say who has write access.
+		const plain =
+			refusal.code === "WRITE_LOCK_DENIED" ? transferCodeText(language.locale, refusal.code) : null;
+		return plain ?? transferRemoteError(language.locale, refusal.code, refusal.message);
 	}
 
 	function labeledError(label: string, refusal: StartRefusal): string {
@@ -307,6 +312,22 @@ export const useTransfersStore = defineStore("transfers", () => {
 			summary: label,
 			detail: refusalText(refusal),
 		});
+	}
+
+	/** An interrupted upload did not resume, for want of write access: its row says so. */
+	function noteAccessRefused(record: UploadRecord): void {
+		record.accessRefused = true;
+		const panel = useFilesPanelStore();
+		if (panel.shown && !panel.transfersCollapsed && !interruptedFolded.value) return;
+		useToastStore().show(
+			"error",
+			() =>
+				message(language.locale, copy.remoteError, {
+					summary: record.label,
+					detail: message(language.locale, copy.resumeNeedsAccess),
+				}),
+			10_000,
+		);
 	}
 
 	function setWsClient(client: IWsClient): void {
@@ -491,14 +512,19 @@ export const useTransfersStore = defineStore("transfers", () => {
 		}
 		if (msg.transferId !== undefined) {
 			const record = recordOf(msg.transferId);
+			const resuming = record?.resume?.phase === "resuming";
 			if (record !== undefined && record.resume !== null) {
 				// A resume or a discard refused: the row is back to what it was, with its Resume.
-				if (record.resume.phase === "resuming") stopSending(record);
+				if (resuming) stopSending(record);
 				record.resume = null;
 			}
 			if (record !== undefined && msg.code === "TRANSFER_NOT_FOUND") {
 				// The hub no longer has it (discarded elsewhere, or expired): nothing is left to show.
 				dismiss(record.id);
+				return;
+			}
+			if (record?.state === "interrupted" && resuming && msg.code === "WRITE_LOCK_DENIED") {
+				noteAccessRefused(record);
 				return;
 			}
 			const toast = useToastStore();
@@ -624,6 +650,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			record.updatedAt = new Date().toISOString();
 			noteInterrupted(record);
 		} else {
+			record.accessRefused = false;
 			rejoinInFlight.delete(record.id);
 			lockWaits.get(record.id)?.end(null);
 			if (record.resume?.phase === "resuming") record.resume = null;
@@ -1133,14 +1160,18 @@ export const useTransfersStore = defineStore("transfers", () => {
 				}
 				const waiting = rejoinInFlight.delete(transferId);
 				if (typeof refused === "string") return;
-				useToastStore().show("error", () => labeledError(record.label, refused), 10_000);
 				// Not joined: it waits among the interrupted uploads, for a resume or a drop, unless the
 				// hub said meanwhile that another window sends it, or that it is done.
 				const now = recordOf(transferId);
 				if (waiting && now !== undefined && !now.sender) {
 					now.state = "interrupted";
 					noteInterrupted(now);
+					if (refused.code === "WRITE_LOCK_DENIED") {
+						noteAccessRefused(now);
+						return;
+					}
 				}
+				useToastStore().show("error", () => labeledError(record.label, refused), 10_000);
 			})();
 		}
 	}
@@ -1251,6 +1282,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			}
 			lockWaits.get(transferId)?.end(null);
 			const access = askReadAccess(held.upload.roots);
+			record.accessRefused = false;
 			record.resume = { phase: "asking" };
 			asked.push(prepareResume(transferId, held, access));
 		}
@@ -1470,8 +1502,15 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	const pending = ref<PendingUpload | null>(null);
 	const pendingError = computed(() => {
-		const error = pending.value?.error;
-		return error ? refusalText(error) : null;
+		const p = pending.value;
+		if (p === null || p.error === null) return null;
+		// Write access came since: nothing keeps this window from trying again.
+		if (
+			toRaw(p.error)[localStartCopy] === copy.startNeedsAccess &&
+			useWriteLockStore().mayType(p.target.channelId)
+		)
+			return null;
+		return refusalText(p.error);
 	});
 	let pendingSeq = 0;
 	let pendingAbort: AbortController | null = null;
@@ -1563,11 +1602,11 @@ export const useTransfersStore = defineStore("transfers", () => {
 
 	/**
 	 * The upload the pending one goes on with, by its name; null for a new one, for one that another
-	 * window took up or finished meanwhile, and once the start was refused.
+	 * window took up or finished meanwhile, and from the start on: the hub may refuse it.
 	 */
 	const pendingJoins = computed<string | null>(() => {
 		const p = pending.value;
-		if (p === null || p.joins === null || p.error !== null) return null;
+		if (p === null || p.joins === null || p.error !== null || p.phase === "starting") return null;
 		const record = recordOf(p.joins);
 		if (record === undefined || record.state === "running" || !filesLeft(record)) return null;
 		return record.label;
@@ -1678,6 +1717,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 			cancelPending();
 			return;
 		}
+		// From the press on: a second one starts nothing, and the last answer was of the last try.
+		p.phase = "starting";
+		p.error = null;
 		if (options.dontAskAgain === "host" || options.dontAskAgain === "global") {
 			const target = { hostId: p.target.hostId, channelId: p.target.channelId };
 			const configStore = useConfigStore();
@@ -1690,8 +1732,9 @@ export const useTransfersStore = defineStore("transfers", () => {
 				layers,
 			);
 			if (plan !== null) void configStore.saveProfileWrite(plan);
+			// Cancelled while its settings were read.
+			if (pending.value?.id !== p.id) return;
 		}
-		p.phase = "starting";
 		const answer = await start(p.target, p.roots, items);
 		if (pending.value?.id !== p.id) {
 			// Cancelled while the hub was starting it: what it started stops at once.
@@ -1703,7 +1746,16 @@ export const useTransfersStore = defineStore("transfers", () => {
 			return;
 		}
 		p.phase = "ready";
-		p.error = answer;
+		// This window may type into the terminal it was dropped on: the refusal is of another one's.
+		p.error =
+			answer.code === "WRITE_LOCK_DENIED"
+				? {
+						...answer,
+						[localStartCopy]: useWriteLockStore().mayType(p.target.channelId)
+							? copy.startNeedsAccessElsewhere
+							: copy.startNeedsAccess,
+					}
+				: answer;
 		if (answer.names !== undefined && answer.names.length > 0) {
 			p.problems = answer.names.map((name) => ({ relPath: name.relPath, reason: name.reason }));
 		}

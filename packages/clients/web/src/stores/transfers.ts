@@ -1105,10 +1105,11 @@ export const useTransfersStore = defineStore("transfers", () => {
 				inFlight.set(key, attempt);
 				const current = () => inFlight.get(key) === attempt;
 				void sendItem(record, item.itemId, source.file, current).finally(() => {
-					if (!current()) return;
-					inFlight.delete(key);
-					// Sent, or no longer taken: not again until the hub says it is sending anew.
-					parked.add(key);
+					if (current()) {
+						inFlight.delete(key);
+						// Sent, or no longer taken: not again until the hub says it is sending anew.
+						parked.add(key);
+					}
 					pump();
 				});
 			}

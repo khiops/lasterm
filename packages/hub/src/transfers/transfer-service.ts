@@ -222,7 +222,10 @@ interface Item extends TreeItem {
 	attempt: number;
 	opening: Promise<void> | null;
 	writing: boolean;
-	/** The end of every opening, write and closing its attempts began, but of a failed one's closing: its temporary is not used again. Never rejects. */
+	/**
+	 * The end of every opening, write and closing its attempts asked of the host, as far as the hub is
+	 * told of it; a failed attempt's closing aside, its temporary not being used again. Never rejects.
+	 */
 	ended: Promise<void>;
 	reason: string | null;
 	code: string | null;
@@ -1106,25 +1109,27 @@ export class TransferService {
 		const { attempt } = item;
 		item.writing = true;
 		try {
-			await sink.write(data, offset);
-		} catch (error) {
-			if (isAttempt(item, attempt)) {
-				this.fileFailed(upload, item, error);
+			const failed = await sink.write(data, offset).then(
+				() => null,
+				(error: unknown) => ({ error }),
+			);
+			if (!isAttempt(item, attempt)) {
+				// Cancelled, interrupted or sent again while it was written.
+				await this.afterStop(upload, item, sink);
+				throw new TransferRequestError(409, "ITEM_NOT_SENDING", `This file is ${item.state}`, {
+					state: item.state,
+				});
+			}
+			if (failed !== null) {
+				this.fileFailed(upload, item, failed.error);
 				throw new TransferRequestError(
-					isInterruption(error) ? 409 : 502,
-					codeOf(error),
-					messageOf(error),
+					isInterruption(failed.error) ? 409 : 502,
+					codeOf(failed.error),
+					messageOf(failed.error),
 				);
 			}
 		} finally {
 			item.writing = false;
-		}
-		if (!isAttempt(item, attempt)) {
-			// Cancelled or interrupted while it was written.
-			await this.afterStop(upload, item, sink);
-			throw new TransferRequestError(409, "ITEM_NOT_SENDING", `This file is ${item.state}`, {
-				state: item.state,
-			});
 		}
 		item.hash?.update(data);
 		this.addAcked(upload, item, data.length);
@@ -1774,7 +1779,7 @@ export class TransferService {
 		item.reason = null;
 		item.code = null;
 		const attempt = ++item.attempt;
-		// Opened once earlier attempts opened, wrote and closed it: they may use the same temporary.
+		// Opened once what earlier attempts asked for it ended: they may use the same temporary.
 		const earlier = this.endOf(item.ended);
 		const open = async () => {
 			await earlier;
@@ -3030,11 +3035,12 @@ export class TransferService {
 			if (upload.hostId !== hostId || upload.source === null) continue;
 			if (upload.backend?.lost === true) {
 				this.interruptAll(upload, "The connection to the host was lost");
-				// Its window hears of it before it hears that the file is sent again.
 				this.persist(upload);
+				// Taken up first, so that its host does not look idle meanwhile; nothing is sent again yet,
+				// and its window hears of the interruption before it hears of that.
+				this.goOn(upload);
 				this.flush(upload);
-			}
-			this.goOn(upload);
+			} else this.goOn(upload);
 		}
 	}
 

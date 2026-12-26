@@ -839,7 +839,7 @@ export class TransferService {
 					if (!reached.connected) {
 						for (const upload of group) {
 							if (!this.overFor(requester, upload) && !this.takenFrom(requester, upload)) {
-								this.notResumed(upload, reached.reason, requester);
+								this.notResumed(upload, reached.reason, requester, true);
 							}
 						}
 						if (!this.deps.isOpen(requester.clientId)) return;
@@ -2636,7 +2636,7 @@ export class TransferService {
 		const here = this.deps.isOpen(requester.clientId);
 		if (error !== undefined || !here) {
 			if (!here) return this.settle(upload);
-			this.notResumed(upload, "host_unreachable", requester);
+			this.notResumed(upload, "host_unreachable", requester, asked);
 			// What the preparation did before that is said too, to this window with the others.
 			this.flush(upload, requester.clientId);
 			return;
@@ -2814,16 +2814,22 @@ export class TransferService {
 		return taken;
 	}
 
-	/** A resume could not reach the upload's host: it stays interrupted, saying why. */
+	/**
+	 * A resume could not reach the upload's host: it stays interrupted, saying why. A window that
+	 * `asked` is told each time, also when the others already heard the same.
+	 */
 	private notResumed(
 		upload: Upload,
 		reason: TransferNotResumedReason,
 		requester: TransferRequester,
+		asked: boolean,
 	): void {
 		if (this.uploads.get(upload.id) !== upload) return;
 		upload.reason = reason;
 		this.persist(upload);
-		this.sayState(upload, requester.clientId);
+		if (!this.sayState(upload, requester.clientId) && asked) {
+			this.deps.send(requester.clientId, this.stateMessage(upload));
+		}
 	}
 
 	/**
@@ -3002,13 +3008,14 @@ export class TransferService {
 		};
 	}
 
-	/** Say the upload's own state, when it is not what was said last. */
-	private sayState(upload: Upload, extra: string | null = null): void {
+	/** Say the upload's own state, when it is not what was said last; whether it differed. */
+	private sayState(upload: Upload, extra: string | null = null): boolean {
 		const now = { state: this.uploadState(upload), reason: upload.reason };
-		if (sameState(upload.said, now)) return;
+		if (sameState(upload.said, now)) return false;
 		upload.said = now;
 		const message = this.stateMessage(upload);
 		for (const clientId of this.audienceOf(upload, extra)) this.deps.send(clientId, message);
+		return true;
 	}
 
 	private markFolders(upload: Upload, item: Item): void {

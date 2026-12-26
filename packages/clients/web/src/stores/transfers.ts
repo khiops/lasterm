@@ -374,7 +374,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 	const records = ref<UploadRecord[]>([]);
 	/** The files this window sends, by upload then item: never reactive. */
 	const sources = new Map<string, Map<number, FileSource>>();
-	const inFlight = new Set<string>();
+	/** The files being sent, each with its current attempt: what an earlier one ends with is ignored (#1494). */
+	const inFlight = new Map<string, symbol>();
 	/**
 	 * Files whose loop ended (all sent, or no longer taken) while the hub still says `sending`:
 	 * not started again until its next word on them, or a hidden page would loop on them.
@@ -548,7 +549,10 @@ export const useTransfersStore = defineStore("transfers", () => {
 		for (const change of msg.items) {
 			const before = itemOf(record, change.itemId);
 			if (before === undefined) continue;
-			if (before.state !== change.state) parked.delete(`${record.id}:${change.itemId}`);
+			if (before.state !== change.state) {
+				inFlight.delete(`${record.id}:${change.itemId}`);
+				parked.delete(`${record.id}:${change.itemId}`);
+			}
 			const after = setItem(record, change.itemId, {
 				state: change.state,
 				...(change.acked !== undefined ? { acked: change.acked } : {}),
@@ -623,6 +627,13 @@ export const useTransfersStore = defineStore("transfers", () => {
 	function stopSending(record: UploadRecord): void {
 		record.sender = false;
 		sources.delete(record.id);
+		endAttempts(record.id);
+	}
+
+	/** Each file of the upload is sent anew once the hub says so; what an attempt under way ends with is ignored. */
+	function endAttempts(transferId: string): void {
+		for (const keys of [inFlight, parked])
+			for (const key of [...keys.keys()]) if (key.startsWith(`${transferId}:`)) keys.delete(key);
 	}
 
 	/**
@@ -880,6 +891,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			if (rejoining.size === 0) formerIds.clear();
 			else if (clientId !== null) formerIds.add(clientId);
 			sources.clear();
+			inFlight.clear();
 		});
 	}
 
@@ -1088,8 +1100,11 @@ export const useTransfersStore = defineStore("transfers", () => {
 				const key = `${record.id}:${item.itemId}`;
 				const source = files.get(item.itemId);
 				if (inFlight.has(key) || parked.has(key) || source === undefined) continue;
-				inFlight.add(key);
-				void sendItem(record, item.itemId, source.file).finally(() => {
+				const attempt = Symbol(key);
+				inFlight.set(key, attempt);
+				const current = () => inFlight.get(key) === attempt;
+				void sendItem(record, item.itemId, source.file, current).finally(() => {
+					if (!current()) return;
 					inFlight.delete(key);
 					// Sent, or no longer taken: not again until the hub says it is sending anew.
 					parked.add(key);
@@ -1099,7 +1114,13 @@ export const useTransfersStore = defineStore("transfers", () => {
 		}
 	}
 
-	async function sendItem(record: UploadRecord, itemId: number, file: Blob): Promise<void> {
+	/** Send one file's bytes, as long as the attempt is the `current` one of that file (#1494). */
+	async function sendItem(
+		record: UploadRecord,
+		itemId: number,
+		file: Blob,
+		current: () => boolean,
+	): Promise<void> {
 		const from = itemOf(record, itemId)?.acked ?? 0;
 		const outcome = await sendFileBytes({
 			file,
@@ -1107,12 +1128,12 @@ export const useTransfersStore = defineStore("transfers", () => {
 			put: (offset, chunk) => put(record.id, itemId, offset, chunk),
 			onAcked: (acked) => {
 				const item = itemOf(record, itemId);
-				if (item !== undefined && item.state === "sending" && acked > item.acked)
+				if (current() && item?.state === "sending" && acked > item.acked)
 					setItem(record, itemId, { acked });
 			},
-			stopped: () => !record.sender || itemOf(record, itemId)?.state !== "sending",
+			stopped: () => !current() || !record.sender || itemOf(record, itemId)?.state !== "sending",
 		});
-		if (outcome.kind !== "failed") return;
+		if (outcome.kind !== "failed" || !current()) return;
 		// It holds a place at the hub while it is `sending`: given up here, it is cancelled there,
 		// and a Retry sends it again.
 		const item = setItem(record, itemId, { reason: outcome.message, code: outcome.code });
@@ -1439,7 +1460,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 				setItem(record, changed.itemId, { size, acked: 0, mtime: lastModified });
 			}
 			sources.set(transferId, reading);
-			for (const key of [...parked]) if (key.startsWith(`${transferId}:`)) parked.delete(key);
+			endAttempts(transferId);
 			for (const key of [...failedSaid])
 				if (key.startsWith(`${transferId}:`)) failedSaid.delete(key);
 			record.sender = true;
@@ -1861,7 +1882,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 			existing?.seq,
 		);
 		sources.set(record.id, files);
-		for (const key of [...parked]) if (key.startsWith(`${record.id}:`)) parked.delete(key);
+		endAttempts(record.id);
 		const records_ = keptRecords(
 			{
 				transferId: record.id,

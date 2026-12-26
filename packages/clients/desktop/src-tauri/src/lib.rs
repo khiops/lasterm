@@ -1359,40 +1359,6 @@ fn install_desktop_context_menu<R: tauri::Runtime>(window: &tauri::WebviewWindow
     }
 }
 
-/// Clear the webview's own background so the material DWM paints for the
-/// window reaches the page. Without this the webview paints every pixel and
-/// the material is never seen.
-#[cfg(windows)]
-fn clear_webview_background<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller2, COREWEBVIEW2_COLOR,
-    };
-    use windows::core::Interface;
-
-    if let Err(error) = window.with_webview(|webview| unsafe {
-        match webview.controller().cast::<ICoreWebView2Controller2>() {
-            Ok(controller) => {
-                if let Err(error) = controller.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                    A: 0,
-                    R: 0,
-                    G: 0,
-                    B: 0,
-                }) {
-                    eprintln!("[lasterm] WARN: cannot clear the webview background: {error}");
-                }
-            }
-            Err(error) => {
-                eprintln!("[lasterm] WARN: this WebView2 has no clearable background: {error}");
-            }
-        }
-    }) {
-        eprintln!("[lasterm] WARN: cannot reach the webview: {error}");
-    }
-}
-
-#[cfg(not(windows))]
-fn clear_webview_background<R: tauri::Runtime>(_window: &tauri::WebviewWindow<R>) {}
-
 /// Put the page in front of the material DWM paints, rather than in front of
 /// the window's own opaque client area.
 ///
@@ -6860,8 +6826,13 @@ fn read_picked_agent_file(path: PathBuf, max_bytes: u64) -> Result<PickedAgentFi
     Ok(PickedAgentFile { name, bytes })
 }
 
+/// Paint nothing of the window's own, under the page or in it.
+///
+/// The webview is cleared, and the client area is filled with black: zero in
+/// every channel, so what DWM puts behind shows whole. Left unfilled, it is
+/// white and covers Mica and Acrylic (#1527).
 #[cfg(target_os = "windows")]
-fn set_windows_transparent_background(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+fn clear_window_background(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)))
 }
 
@@ -7280,14 +7251,9 @@ fn setup_app(
     // Show the main window (hidden by default in config).
     let main_window = app.get_webview_window("main");
     let background_at_launch = remembered_at_launch();
-    let surface_at_launch = window_material::surface_for_host(&background_at_launch);
     if let Some(window) = main_window.as_ref() {
-        // A window carrying a material has its webview cleared for it instead:
-        // this colour is the see-through window's own.
         #[cfg(target_os = "windows")]
-        if matches!(surface_at_launch, WindowSurface::Alpha) {
-            set_windows_transparent_background(window)?;
-        }
+        clear_window_background(window)?;
         set_taskbar_icon(window);
 
         // Enable DevTools in debug builds only
@@ -7321,9 +7287,6 @@ fn setup_app(
     // Only now: a window told its material while hidden loses it as it is
     // shown, and comes up with the plain background it was built with.
     if let Some(window) = main_window.as_ref() {
-        if matches!(surface_at_launch, WindowSurface::Material) {
-            clear_webview_background(window);
-        }
         // Before the page can say it again: a material painted in the wrong
         // tint is the first thing seen of a launch.
         set_window_tone(window, remembered_window_tone());

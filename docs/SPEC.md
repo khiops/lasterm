@@ -1661,10 +1661,8 @@ Native effect resolution:
 
 | Requested effect | Linux | Windows 10 | Windows 11 | macOS |
 |------------------|-------|------------|------------|-------|
-| `auto` | none | `blur` | `mica` | `vibrancy-under-window` |
 | `mica` | none | none | `mica` | none |
-| `acrylic` | none | `acrylic` | `acrylic` | none |
-| `blur` | none | `blur` | `blur` | none |
+| `acrylic` | none | none | `acrylic` | none |
 | `vibrancy-*` | none | none | none | matching macOS vibrancy material |
 
 **Deep merge:** Object keys merge recursively. Scalars overwrite. `null` removes key. Arrays replace.

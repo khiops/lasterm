@@ -1974,7 +1974,10 @@ export class TransferService {
 		this.setState(upload, item, "placed");
 	}
 
-	/** A file stopped short of its name: failed, its temporary removed, or interrupted, it kept. */
+	/**
+	 * A file stopped short of its name: failed, its temporary removed, or interrupted, it kept. Its
+	 * window is told now: it sends no more of it until it hears that the file changed (#1520).
+	 */
 	private fileFailed(upload: Upload, item: Item, error: unknown): void {
 		const sink = item.sink;
 		item.sink = null;
@@ -1984,17 +1987,19 @@ export class TransferService {
 			item.reason = messageOf(error);
 			item.code = codeOf(error);
 			this.interruptAll(upload, messageOf(error));
-			return;
+		} else {
+			item.reason = messageOf(error);
+			item.code = codeOf(error);
+			this.setState(upload, item, "failed");
+			const temp = item.temp;
+			this.restartFile(upload, item);
+			void (async () => {
+				await sink?.abort();
+				if (temp !== null && !item.direct) await upload.backend?.remove(temp);
+			})();
 		}
-		item.reason = messageOf(error);
-		item.code = codeOf(error);
-		this.setState(upload, item, "failed");
-		const temp = item.temp;
-		this.restartFile(upload, item);
-		void (async () => {
-			await sink?.abort();
-			if (temp !== null && !item.direct) await upload.backend?.remove(temp);
-		})();
+		this.settle(upload, true);
+		this.schedulePump();
 	}
 
 	/** Forget what a file had on the host: it starts again from its first byte. */

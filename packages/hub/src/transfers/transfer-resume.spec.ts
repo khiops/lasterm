@@ -2147,6 +2147,105 @@ describe("a dropped link", () => {
 		expect(itemOf(s, transferId, "cancelled.txt").state).toBe("cancelled");
 	});
 
+	it.each(["being written", "being checked"])(
+		"its window hears that a file %s is interrupted, then that it is sent again (#1520)",
+		async (row) => {
+			const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+			const h = await hostOf(kind);
+			const s = serviceOn(h, kind);
+			cleanups.push(() => s.service.shutdown());
+			const data = content("dropped", 300_000);
+			const states = () =>
+				received(s.world, WRITER.clientId, "TRANSFER_PROGRESS")
+					.flatMap((said) => said.items as { state: string }[])
+					.map((item) => item.state)
+					.filter((state, i, all) => state !== all[i - 1]);
+			const lost = () => {
+				s.world.linkDown = true;
+				return new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+			};
+			let checks = 0;
+			s.world.wrap = (backend) => ({
+				open: async (path, options) => {
+					const sink = await backend.open(path, options);
+					return {
+						write: (bytes, offset) => sink.write(bytes, offset),
+						finish: async (sha256) => {
+							if (row !== "being checked" || ++checks > 1) return sink.finish(sha256);
+							// Later than what was said before it, as a host that is far away.
+							await waitFor(() => expect(states().at(-1)).toBe("verifying"));
+							throw lost();
+						},
+						abort: () => sink.abort(),
+					};
+				},
+			});
+			const { transferId } = await startUpload(s, h.dir, [file("dropped.bin", data)]);
+			await sendPart(s, transferId, "dropped.bin", data, 100_000);
+			if (row === "being written") {
+				await waitFor(() =>
+					expect(
+						received(s.world, WRITER.clientId, "TRANSFER_PROGRESS").at(-1)?.items,
+					).toContainEqual(expect.objectContaining({ state: "sending", acked: 100_000 })),
+				);
+				s.world.linkDown = true;
+				await expect(
+					s.service.receive(WRITER, transferId, 0, 100_000, data.subarray(100_000, 200_000)),
+				).rejects.toMatchObject({ code: "HOST_NOT_CONNECTED" });
+			} else await sendFile(s, transferId, "dropped.bin", data);
+			await waitFor(() => expect(states().at(-1)).toBe("interrupted"));
+			s.world.linkDown = false;
+			s.service.hostConnected(HOST);
+			if (row === "being written") {
+				await waitFor(() => expect(states().at(-1)).toBe("sending"));
+				await sendFile(s, transferId, "dropped.bin", data);
+			}
+			await waitState(s, transferId, "dropped.bin", "placed");
+			expect(readFileSync(h.local(h.at("dropped.bin")))).toEqual(data);
+		},
+	);
+
+	it("its window hears that a file failed as it was written, and the next one starts (#1520)", async () => {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind);
+		cleanups.push(() => s.service.shutdown());
+		s.world.maxConcurrent = 1;
+		let opens = 0;
+		s.world.wrap = (backend) => ({
+			open: async (path, options) => {
+				const sink = await backend.open(path, options);
+				const full = ++opens === 1;
+				return {
+					write: async (bytes, offset) => {
+						if (full) throw new FileAccessError("FILE_ACCESS_FAILED", "The disk is full");
+						await sink.write(bytes, offset);
+					},
+					finish: (sha256) => sink.finish(sha256),
+					abort: () => sink.abort(),
+				};
+			},
+		});
+		const data = content("a", 1000);
+		const { transferId } = await startUpload(s, h.dir, [file("a.bin", data), file("b.bin", data)]);
+		await waitState(s, transferId, "a.bin", "sending");
+		await expect(s.service.receive(WRITER, transferId, 0, 0, data)).rejects.toMatchObject({
+			code: "FILE_ACCESS_FAILED",
+		});
+		await waitFor(() =>
+			expect(
+				received(s.world, WRITER.clientId, "TRANSFER_PROGRESS").flatMap((said) => said.items),
+			).toContainEqual(
+				expect.objectContaining({ itemId: 0, state: "failed", reason: "The disk is full" }),
+			),
+		);
+		await waitState(s, transferId, "b.bin", "sending");
+		await sendFile(s, transferId, "b.bin", data);
+		await waitFor(() =>
+			expect(received(s.world, WRITER.clientId, "TRANSFER_DONE")).toHaveLength(1),
+		);
+	});
+
 	it("takes what was cancelled too when a person asks for the resume", async () => {
 		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
 		const h = await hostOf(kind);

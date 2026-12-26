@@ -1272,6 +1272,31 @@ describe("a re-drop after a reload", () => {
 		},
 	);
 
+	// Wrong implementation: the last refusal still there while the hub answers the next try.
+	it("drops a refusal from its card as soon as Upload is pressed again (#1510)", async () => {
+		useAuthStore().setClientId("me");
+		await listed(() => null);
+		const card = await droppedAgain();
+		await card.press("Upload");
+		useWriteLockStore().handleWriteLock(C1, "me");
+		const refuse = async () => {
+			socket.hear({
+				type: "TRANSFER_ERROR",
+				requestId: socket.sent.filter((msg) => msg.type === "TRANSFER_START").at(-1)?.requestId,
+				code: "WRITE_LOCK_DENIED",
+				message: "This window does not hold the write lock for this terminal",
+			});
+			await flush();
+		};
+		await refuse();
+		expect(card.alerts()).toHaveLength(1);
+		await card.press("Upload");
+		expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(2);
+		expect(card.alerts()).toEqual([]);
+		await refuse();
+		expect(card.alerts()).toHaveLength(1);
+	});
+
 	it("promises nothing any more once the hub refused the start", async () => {
 		await listed(kept);
 		const card = await droppedAgain();

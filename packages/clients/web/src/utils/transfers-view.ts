@@ -490,15 +490,29 @@ export function cancellable(counts: UploadCounts): number {
 
 /**
  * Whether an upload this window sends has files left and none on its way: without write access to
- * its terminal, they wait for it, and go on by themselves once the window has it.
+ * its terminal, they wait for it, and go on by themselves once the window has it. Files in a folder
+ * whose name is taken wait for an answer first: they do not count.
  */
 export function isHeld(upload: UploadView): boolean {
 	const { states } = upload.totals;
+	if (
+		!upload.sender ||
+		upload.state === "interrupted" ||
+		count(states, "sending") + count(states, "verifying") > 0 ||
+		count(states, "queued") + count(states, "interrupted") === 0
+	)
+		return false;
+	const taken = upload.items
+		.filter((item) => item.kind === "dir" && item.state === "conflict")
+		.map((folder) => `${folder.relPath}/`);
 	return (
-		upload.sender &&
-		upload.state !== "interrupted" &&
-		count(states, "sending") + count(states, "verifying") === 0 &&
-		count(states, "queued") + count(states, "interrupted") > 0
+		taken.length === 0 ||
+		upload.items.some(
+			(item) =>
+				item.kind === "file" &&
+				(item.state === "queued" || item.state === "interrupted") &&
+				!taken.some((folder) => item.relPath.startsWith(folder)),
+		)
 	);
 }
 

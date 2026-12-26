@@ -1731,6 +1731,8 @@ export const useTransfersStore = defineStore("transfers", () => {
 			if (plan !== null) void configStore.saveProfileWrite(plan);
 		}
 		p.phase = "starting";
+		// The last answer is of the last try.
+		p.error = null;
 		const answer = await start(p.target, p.roots, items);
 		if (pending.value?.id !== p.id) {
 			// Cancelled while the hub was starting it: what it started stops at once.

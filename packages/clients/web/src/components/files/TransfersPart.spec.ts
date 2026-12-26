@@ -324,6 +324,10 @@ describe("what a retry says and takes (#1447)", () => {
 describe("an upload that waits for write access (#1510)", () => {
 	const HELD = "01ARZ3NDEKTSV4RRFFQ69G5FT6";
 	const line = () => root.querySelector("[data-upload-held]");
+	const row = () =>
+		[...root.querySelectorAll("[data-upload-row]")].find((each) =>
+			each.textContent?.includes(HELD),
+		);
 	const says = (states: Record<string, number>) =>
 		hear({
 			type: "TRANSFER_PROGRESS",
@@ -378,6 +382,28 @@ describe("an upload that waits for write access (#1510)", () => {
 		expect(line()).toBeNull();
 	});
 
+	// Wrong implementation: a promise for files that wait for an answer, not for write access.
+	it.each([
+		["every file left is in it", [], null],
+		[
+			"another file is ready",
+			[{ itemId: 2, relPath: "b.txt", kind: "file", size: 10, state: "queued", acked: 0 }],
+			"Waiting: another window has control. The upload will go on by itself.",
+		],
+	])("beside a folder whose name is taken, speaks of what is ready: %s", async (_, more, says) => {
+		await held({ queued: 1 + more.length });
+		Object.assign(useTransfersStore().uploads.find((one) => one.id === HELD) as UploadView, {
+			items: [
+				{ itemId: 0, relPath: "docs", kind: "dir", size: 0, state: "conflict", acked: 0 },
+				{ itemId: 1, relPath: "docs/a.txt", kind: "file", size: 10, state: "queued", acked: 0 },
+				...more,
+			],
+		});
+		await settle();
+		expect(row()).toBeDefined();
+		expect(line()?.textContent?.trim() ?? null).toBe(says);
+	});
+
 	it("says nothing of an upload that another window sends", async () => {
 		await held({ queued: 3 }, false);
 		expect(line()).toBeNull();
@@ -385,8 +411,10 @@ describe("an upload that waits for write access (#1510)", () => {
 
 	it("says nothing while its host is not connected: it waits for that first", async () => {
 		await held({ interrupted: 3 });
+		expect(line()).not.toBeNull();
 		useHostsStore().updateSessionStatus(AD, "disconnected");
 		await settle();
+		expect(row()).toBeDefined();
 		expect(line()).toBeNull();
 	});
 
@@ -881,7 +909,7 @@ describe("downloads", () => {
 				) as HTMLButtonElement
 			).click();
 			await settle();
-			expect(root.querySelectorAll("[data-upload-row]")).toHaveLength(1);
+			expect(row()).toBeDefined();
 			expect(shell.orders).toEqual([["logs", { order: "dismiss" }]]);
 			expect(root.querySelector('[data-download-row][data-transfer-id="failed"]')).not.toBeNull();
 			const kept = root.querySelector('[data-transfer-id="both"] [data-download-discard]');

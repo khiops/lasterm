@@ -1988,10 +1988,12 @@ resolved from `transfer_on_conflict` (CONFIG_REFERENCE.md). The hub, in order:
    cancels: nothing is half sent for a name found later. At most 100,000 files, and 200,000 items
    (`TOO_MANY_FILES`, whose message suggests an archive);
 4. joins an upload of the same tree to the same folder that a window left (same relative paths,
-   kinds, sizes and times; below). With `rejoin`, it joins the upload of that id or none:
-   `TRANSFER_NOT_FOUND`. Without it, when there is none to join, it checks the free space,
+   kinds, sizes and times; below): the first whose own terminal this window may type into, whatever
+   terminal the start names, or `WRITE_LOCK_DENIED` when there are only others. With `rejoin`, it
+   joins the upload of that id, under the same rule, or none: `TRANSFER_NOT_FOUND`. Without it, when there is none to join, it checks the free space,
    when the host says it (`INSUFFICIENT_SPACE`), and lists each folder of the destination the upload goes into once, to
-   find what already has each item's name.
+   find what already has each item's name. The lock is checked again before the upload is added
+   (`WRITE_LOCK_DENIED`, nothing created).
 
 It answers the window that asked:
 
@@ -2111,7 +2113,8 @@ or `WRITE_LOCK_DENIED`.
 - RESUME takes up interrupted uploads, the window that asks sending their bytes from then on. It is
   lock-checked as a start is (for an ended terminal, by the device that started it), and only a
   window of the device that started an upload may resume it, since only that device holds its
-  files (`NOT_THE_SENDER`). The hosts are reached one at a time, in the order named: a host not
+  files (`NOT_THE_SENDER`). One window at a time has an upload: while another sends it, or resumes
+  it and the hub is still looking at its files, a RESUME is refused with `NOT_THE_SENDER` too. The hosts are reached one at a time, in the order named: a host not
   connected is connected as a Connect does, as part of the same request, its passphrase or host-key
   question put to this window (AUTH_PROMPT, HOST_VERIFY, § 4.9, § 4.10), with no separate connect
   step. A question cancelled, or a host that cannot be reached, leaves that host's uploads
@@ -2132,10 +2135,11 @@ or `WRITE_LOCK_DENIED`.
   its temporary removed and its record changed. A file not named goes on from its `acked`. A
   `files` that is not such a list is refused as a whole with `INVALID_INPUT`, and nothing is
   resumed.
-- DISCARD drops uploads: what they were doing stops, TRANSFER_STATE says `discarded`, and their
-  temporaries are removed by their recorded paths, the host reached as for a resume. A host that
-  cannot be reached keeps the record, `discarded`, and its temporaries are removed at its next
-  connection, whoever makes it. Placed files stay.
+- DISCARD drops at once all the uploads it names that the window may discard: what they were doing
+  stops, TRANSFER_STATE says `discarded`, and then their temporaries are removed by their recorded
+  paths, the host reached as for a resume. A host that cannot be reached keeps the record,
+  `discarded`, and its temporaries are removed at its next connection, whoever makes it. Placed
+  files stay.
 
 Both are refused per upload with `TRANSFER_ERROR` `{ transfer_id, code, message }`
 (`TRANSFER_NOT_FOUND`, `WRITE_LOCK_DENIED`, `NOT_THE_SENDER`), and as a whole with
@@ -2147,13 +2151,25 @@ the upload, by its token. The bytes come only from the window that started the u
 that resumed it), and only while it may type:
 if the lock moves meanwhile, the files it is sending finish, and its queued files and the
 conflicts wait; the new writer hears of them and may answer, retry or cancel them. They go on when
-the lock comes back.
+the lock comes back. The folders of an upload are made without waiting. The lock that counts is the
+one of the upload's own terminal, and it is asked again when the host has answered, as the upload is
+joined, added, retried or given to a window: a request whose window may not type any more is refused
+with `WRITE_LOCK_DENIED`, one whose upload was discarded meanwhile with `TRANSFER_NOT_FOUND`, and one
+whose window disconnected starts nothing and gets no answer. A resume that is refused once the hub
+has looked at the files changes nothing of who sends the upload. What it did of `files` by then
+stays done, which can end the upload: it is then `done`. A resume leaves alone a file that changed
+after the hub began that look (answered, retried or cancelled meanwhile).
+
+An upload whose link to the host dropped goes on by itself when the host is connected again, while
+its window may type. Otherwise it stays `running` with its files `interrupted`, and goes on when the
+lock comes back, or at the next connection after that; the new writer may retry them meanwhile (a
+file whose bytes are all on the host is placed at once, the others wait for the lock).
 
 **Windows that leave.** What a window was sending becomes `interrupted` when it disconnects or
 reloads, its temporaries kept; a reload also loses the files it was dropping. The same drop again,
 from any window of the same token (TRANSFER_START with the same destination and the same tree:
-relative paths, kinds, sizes and times), joins that upload if no window sends it and a file is
-neither placed nor skipped: `joined: true`, the item ids those of the upload, placed files skipped,
+relative paths, kinds, sizes and times), joins that upload if no window sends or is resuming it, the
+window may type into its terminal, and a file is neither placed nor skipped: `joined: true`, the item ids those of the upload, placed files skipped,
 interrupted ones resumed, the rest sent, cancelled files included. The web client does it by itself
 for a socket that comes back while the page still holds the files (#837), for each upload the page
 started from a drop and that had a file queued, sending or verifying when the socket went: it sends
@@ -3109,7 +3125,7 @@ Uploads (#833, § 4.19): a file's bytes, and what an upload is at.
 | PUT | `/api/transfers/:id/items/:item` | ● | `?offset=`, `Content-Type: application/octet-stream`, header `X-Lasterm-Client-Id` → 200 `{ acked }`. One chunk of a file, at `offset`, which must be where the host's bytes end (`acked`, as TRANSFER_PROGRESS says it). Chunks of 1 MiB, the last shorter; 4 MiB at most (413 above). Answered once the host acknowledged it. Only from the window that started the upload, named by the header and authenticated with the request's own token (403 `NOT_THE_SENDER`), and only for a file in `sending` (409 `ITEM_NOT_SENDING` with `state`); 409 `OFFSET_MISMATCH` with `acked`, 409 `ITEM_BUSY` while another chunk of it is written, 400 `PAST_END` for an empty chunk or one past its size, 415 for another content type. A chunk the host failed answers its code: 409 `INTERRUPTED` (the file is `interrupted`), 502 otherwise (`failed`, with its reason) |
 | GET | `/api/transfers` | ● | `?channel_id=` → `{ transfers: [{ transfer_id, channel_id, host_id, dir, on_conflict, direction: "upload", state: "running" \| "interrupted" \| "done", reason?, totals, updated_at, from_this_device, device_label? }] }`: the uploads from that terminal; without `channel_id`, every upload the hub holds, those a restart left included (#860). `interrupted`: no window sends it (it left, its connection was closed on purpose, the hub restarted); `reason`, why the last resume did not reach its host (§ 4.19). `from_this_device`: the request's credential started it, and holds its files; otherwise `device_label` names that credential, when it has a label (#837). A discarded upload is not listed |
 | GET | `/api/transfers/:id` | ● | That upload, as above, with `items: [{ item_id, rel_path, kind, size, mtime?, state, acked?, outcome?, final_name?, verification?, reason?, code?, existing?, type_clash?, late? }]`; `size` and `mtime` (ms) are those of the version being sent; 404 `TRANSFER_NOT_FOUND` |
-| POST | `/api/transfers/would-join` | ● | `{ channel_id, dir, items: [{ rel_path, kind, size?, mtime? }] }`, a drop as TRANSFER_START would name it → `{ upload: { transfer_id, dir, here } \| null }`: the upload that start would join as things are now (`here: true`), else an interrupted one of the same tree, from the request's credential, to another folder of the terminal's host (`here: false`, `dir` its folder); null for neither, and for a tree no start would take. Changes nothing, and is no promise: the start still checks the write lock, the host and its folder. 400 `VALIDATION_ERROR` for a `channel_id` that is no id, a `dir` empty or over 4096 characters, or `items` that is no list, or one of more than 200,000; 413 past 128 MiB |
+| POST | `/api/transfers/would-join` | ● | `{ channel_id, dir, items: [{ rel_path, kind, size?, mtime? }] }`, a drop as TRANSFER_START would name it → `{ upload: { transfer_id, dir, here } \| null }`: the upload that start would join as things are now (`here: true`), else an interrupted one of the same tree, from the request's credential, to another folder of the terminal's host (`here: false`, `dir` its folder); null for neither, and for a tree no start would take. Changes nothing, and is no promise: the start still checks the write lock, that of the upload's own terminal included, the host and its folder. 400 `VALIDATION_ERROR` for a `channel_id` that is no id, a `dir` empty or over 4096 characters, or `items` that is no list, or one of more than 200,000; 413 past 128 MiB |
 
 These routes take `application/octet-stream` in their own scope, with their own body limit, rather
 than the multipart limit of the other uploads. Every answer carries `Cache-Control: no-store`.

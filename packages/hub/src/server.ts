@@ -619,6 +619,9 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		const transfers = new TransferService({
 			files: hostFiles,
 			mayWrite: (channelId, clientId) => routesForTransfers?.mayWrite(channelId, clientId) ?? false,
+			// A token, or null without authentication; undefined for a window that left.
+			isOpen: (clientId) =>
+				routesForTransfers !== null && routesForTransfers.clientToken(clientId) !== undefined,
 			channelEnded: (channelId) => {
 				const channel = metaDal.getChannel(channelId);
 				return channel === undefined || channel.status === "dead";

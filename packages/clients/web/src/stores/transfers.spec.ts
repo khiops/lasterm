@@ -813,7 +813,10 @@ describe("panes closing, and the connection coming back", () => {
 		await hub.pass(11_000);
 		expect(hub.starts()).toHaveLength(3);
 		expect(said()).toHaveLength(1);
-		expect(said()[0]).toContain("write lock");
+		expect(said()).toEqual([
+			"photos/: Another window has control of this terminal. The upload is kept. Request write access to resume it.",
+		]);
+		expect(transfers().uploads[0]?.accessRefused).toBe(true);
 		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 		await hub.pass(30_000);
 		expect(hub.starts()).toHaveLength(3);
@@ -853,7 +856,10 @@ describe("panes closing, and the connection coming back", () => {
 		hub.attach();
 		await hub.pass();
 		expect(said()).toHaveLength(1);
-		expect(said()[0]).toContain("write lock");
+		expect(said()).toEqual([
+			"photos/: Another window has control of this terminal. The upload is kept. Request write access to resume it.",
+		]);
+		expect(transfers().uploads[0]?.accessRefused).toBe(true);
 		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 		await hub.pass(20_000);
 		expect(hub.starts()).toHaveLength(2);
@@ -1166,6 +1172,7 @@ describe("a re-drop after a reload", () => {
 	/** The card over the pane, for folders dropped on a terminal in /home/pi. */
 	async function droppedAgain(roots = [folder("docs", [["a.txt", 3]])]): Promise<{
 		says: () => string;
+		alerts: () => (string | undefined)[];
 		press: (label: string) => Promise<void>;
 		choose: (dir: string) => Promise<void>;
 	}> {
@@ -1189,6 +1196,8 @@ describe("a re-drop after a reload", () => {
 		};
 		return {
 			says: () => root.textContent ?? "",
+			alerts: () =>
+				[...root.querySelectorAll('[role="alert"]')].map((each) => each.textContent?.trim()),
 			press,
 			choose: async (dir: string) => {
 				await press("Choose folder…");
@@ -1240,6 +1249,142 @@ describe("a re-drop after a reload", () => {
 		await flush();
 		expect(card.says()).toContain("› /srv/kept/");
 		expect(card.says()).not.toContain(RESUMES);
+	});
+
+	// Wrong implementation: the hub's words, which name its lock.
+	it.each([
+		{
+			whose: "the terminal it was dropped on",
+			holder: "another",
+			reserved: false,
+			en: "Another window has control of this terminal. Nothing was sent. Request write access, then try again.",
+			fr: "Une autre fenêtre a la main sur ce terminal. Rien n’a été envoyé. Demandez l’accès en écriture, puis réessayez.",
+		},
+		{
+			whose: "that terminal, kept for a window that left",
+			holder: null,
+			reserved: true,
+			en: "Another window has control of this terminal. Nothing was sent. Request write access, then try again.",
+			fr: "Une autre fenêtre a la main sur ce terminal. Rien n’a été envoyé. Demandez l’accès en écriture, puis réessayez.",
+		},
+		{
+			whose: "the terminal of the interrupted upload of these files",
+			holder: "me",
+			reserved: false,
+			en: "These files belong to an interrupted upload from another terminal, which another window has control of. Nothing was sent. Request write access there, then try again.",
+			fr: "Ces fichiers font partie d’un envoi interrompu depuis un autre terminal, sur lequel une autre fenêtre a la main. Rien n’a été envoyé. Demandez-y l’accès en écriture, puis réessayez.",
+		},
+	])(
+		"says on its card that another window has $whose (#1510)",
+		async ({ holder, reserved, en, fr }) => {
+			useAuthStore().setClientId("me");
+			await listed(() => null);
+			const card = await droppedAgain();
+			await card.press("Upload");
+			useWriteLockStore().handleWriteLock(C1, holder, reserved);
+			socket.hear({
+				type: "TRANSFER_ERROR",
+				requestId: started().requestId,
+				code: "WRITE_LOCK_DENIED",
+				message: "This window does not hold the write lock for this terminal",
+			});
+			await flush();
+			expect(card.alerts()).toEqual([en]);
+			await useDisplayLanguageStore().choose("fr");
+			await flush();
+			expect(card.alerts()).toEqual([fr]);
+			expect(useToastStore().messages).toEqual([]);
+		},
+	);
+
+	// Wrong implementation: the refusal as it was, while this window may now try again.
+	it.each(["me", null])(
+		"drops that refusal from its card once the terminal's holder is %s, and starts again (#1510)",
+		async (holder) => {
+			useAuthStore().setClientId("me");
+			await listed(() => null);
+			const card = await droppedAgain();
+			await card.press("Upload");
+			useWriteLockStore().handleWriteLock(C1, "another");
+			socket.hear({
+				type: "TRANSFER_ERROR",
+				requestId: started().requestId,
+				code: "WRITE_LOCK_DENIED",
+				message: "This window does not hold the write lock for this terminal",
+			});
+			await flush();
+			expect(card.alerts()).toHaveLength(1);
+			useWriteLockStore().handleWriteLock(C1, holder);
+			await flush();
+			expect(card.alerts()).toEqual([]);
+			await card.press("Upload");
+			expect(socket.sent.filter((msg) => msg.type === "TRANSFER_START")).toHaveLength(2);
+		},
+	);
+
+	// Wrong implementations: the last refusal, or the promise it had replaced, while the next try
+	// waits; a second press that starts it twice (#1399).
+	it.each(["another", "me"])(
+		"says neither its last refusal nor its promise once Upload is pressed again, and starts it once, the terminal's holder being %s (#1510)",
+		async (holder) => {
+			useAuthStore().setClientId("me");
+			let answer: (layers: object) => void = () => undefined;
+			vi.spyOn(useConfigStore(), "readProfileLayers").mockReturnValue(
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+			);
+			await listed(kept);
+			const card = await droppedAgain();
+			expect(card.says()).toContain(RESUMES);
+			const starts = () => socket.sent.filter((msg) => msg.type === "TRANSFER_START");
+			const refuse = async () => {
+				socket.hear({
+					type: "TRANSFER_ERROR",
+					requestId: starts().at(-1)?.requestId,
+					code: "WRITE_LOCK_DENIED",
+					message: "This window does not hold the write lock for this terminal",
+				});
+				await flush();
+			};
+			await card.press("Upload");
+			useWriteLockStore().handleWriteLock(C1, holder);
+			await refuse();
+			expect(card.alerts()).toHaveLength(1);
+			// The settings it is saved in are read first, and slowly.
+			void transfers().confirmPending({ dontAskAgain: "host" });
+			await flush();
+			expect(starts()).toHaveLength(1);
+			expect(card.alerts()).toEqual([]);
+			expect(card.says()).toContain("› /srv/kept");
+			expect(card.says()).not.toContain(RESUMES);
+			void transfers().confirmPending({ dontAskAgain: "host" });
+			answer({});
+			await flush();
+			expect(starts()).toHaveLength(2);
+			expect(card.alerts()).toEqual([]);
+			expect(card.says()).not.toContain(RESUMES);
+			await refuse();
+			expect(card.alerts()).toHaveLength(1);
+		},
+	);
+
+	// Wrong implementation: the start sent for a card that is gone.
+	it("starts nothing when it is cancelled while its settings are read", async () => {
+		let answer: (layers: object) => void = () => undefined;
+		vi.spyOn(useConfigStore(), "readProfileLayers").mockReturnValue(
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+		);
+		await listed(() => null);
+		const card = await droppedAgain();
+		void transfers().confirmPending({ dontAskAgain: "host" });
+		await flush();
+		await card.press("Cancel");
+		answer({});
+		await flush();
+		expect(socket.sent.some((msg) => msg.type === "TRANSFER_START")).toBe(false);
 	});
 
 	it("promises nothing any more once the hub refused the start", async () => {

@@ -1305,6 +1305,7 @@ describe("which window an upload goes on from", () => {
 		const { looks, go } = holdLooks(s);
 		go();
 		const transferId = await left(s, h);
+		const states = itemsOf(s, transferId).map((item) => item.state);
 		for (const ask of [
 			() =>
 				s.service.retry(AGAIN, { type: "TRANSFER_RETRY", transferId, scope: "upload" as const }),
@@ -1327,6 +1328,7 @@ describe("which window an upload goes on from", () => {
 			expect(readFileSync(h.local(h.at("d", temp as string)))).toEqual(big.subarray(0, 100_000));
 			expect(s.service.describe(transferId)?.state).toBe("interrupted");
 			expect(looks.count).toBe(0);
+			expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(states);
 		}
 	});
 
@@ -1382,6 +1384,7 @@ describe("which window an upload goes on from", () => {
 		const { h, s } = await remote();
 		const looks = holdLooks(s);
 		const transferId = await left(s, h);
+		const states = itemsOf(s, transferId).map((item) => item.state);
 		const asked = resume(s, AGAIN, transferId);
 		await looks.waiting;
 		s.world.holder = READER.clientId;
@@ -1391,6 +1394,7 @@ describe("which window an upload goes on from", () => {
 			expect.objectContaining({ transferId, code: "WRITE_LOCK_DENIED" }),
 		]);
 		expect(s.service.describe(transferId)?.state).toBe("interrupted");
+		expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(states);
 		s.world.holder = null;
 		await resume(s, AGAIN, transferId);
 		await sendFile(s, transferId, "d/big.bin", big, 64 * 1024, AGAIN);
@@ -1449,7 +1453,12 @@ describe("which window an upload goes on from", () => {
 			}
 			await asked;
 			await discarding;
-			expect(refusals(s, AGAIN)).toEqual([expect.objectContaining({ code: "TRANSFER_NOT_FOUND" })]);
+			expect(refusals(s, AGAIN)).toEqual([
+				expect.objectContaining({
+					code: "TRANSFER_NOT_FOUND",
+					...(row.startsWith("a start") ? { requestId: "again" } : { transferId }),
+				}),
+			]);
 			// Every window that showed it hears that it was discarded, and of no failed resume.
 			await quiet();
 			const said = received(s.world, READER.clientId, "TRANSFER_STATE");
@@ -1677,6 +1686,7 @@ describe("which window an upload goes on from", () => {
 		}
 		s.world.wrap = null;
 		s.world.linkDown = false;
+		const told = received(s.world, WRITER.clientId, "TRANSFER_PROGRESS").length;
 		if (row.endsWith("host")) {
 			const looks = holdLooks(s);
 			s.service.hostConnected(HOST);
@@ -1692,6 +1702,10 @@ describe("which window an upload goes on from", () => {
 			expect(looks.looks.count).toBe(0);
 		}
 		await quiet();
+		// Nor is a file announced as sent: its window sends bytes once told so.
+		for (const said of received(s.world, WRITER.clientId, "TRANSFER_PROGRESS").slice(told)) {
+			for (const item of said.items as { state: string }[]) expect(item.state).toBe("interrupted");
+		}
 		expect(existsSync(h.local(h.at("d")))).toBe(false);
 		expect(existsSync(h.local(h.at("small.txt")))).toBe(false);
 		expect(itemsOf(s, transferId).map((item) => item.state)).toEqual([
@@ -1939,6 +1953,7 @@ describe("which window an upload goes on from", () => {
 	it("a start, a resume or a retry whose window left meanwhile takes nothing, and the next window can (#1493)", async () => {
 		const { h, s } = await remote();
 		const transferId = await left(s, h);
+		const states = itemsOf(s, transferId).map((item) => item.state);
 		const start = {
 			type: "TRANSFER_START" as const,
 			channelId: CHANNEL,
@@ -1980,7 +1995,7 @@ describe("which window an upload goes on from", () => {
 			await ask();
 			expect(s.world.gone.has(AGAIN.clientId)).toBe(true);
 			expect(s.world.sent.get(AGAIN.clientId) ?? []).toEqual([]);
-			expect(itemOf(s, transferId, "d/big.bin").state).toBe("interrupted");
+			expect(itemsOf(s, transferId).map((item) => item.state)).toEqual(states);
 			expect(s.service.listFor()).toEqual([
 				expect.objectContaining({ transfer_id: transferId, state: "interrupted" }),
 			]);
@@ -2075,10 +2090,12 @@ describe("which window an upload goes on from", () => {
 		await waitState(s, transferId, "d/big.bin", "sending");
 		// Once the first sends it, too.
 		const before = refusals(s, BESIDE).length;
+		const lookedSince = looks.looks.count;
 		await resume(s, BESIDE, transferId);
 		expect(refusals(s, BESIDE).slice(before)).toEqual([
 			expect.objectContaining({ transferId, code: "NOT_THE_SENDER" }),
 		]);
+		expect(looks.looks.count).toBe(lookedSince);
 		// Nor is the host reached for it, whose failure would be this upload's.
 		s.world.connected = false;
 		const connects = s.world.connects.length;

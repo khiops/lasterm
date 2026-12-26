@@ -2156,8 +2156,9 @@ one of the upload's own terminal, and it is asked again when the host has answer
 joined, added, retried or given to a window: a request whose window may not type any more is refused
 with `WRITE_LOCK_DENIED`, one whose upload was discarded meanwhile with `TRANSFER_NOT_FOUND`, and one
 whose window disconnected starts nothing and gets no answer. A resume that is refused once the hub
-has looked at the files changes nothing of who sends the upload, but what it asked in `files` is
-done, which can end the upload: it is then `done`.
+has looked at the files changes nothing of who sends the upload. What it did of `files` by then
+stays done, which can end the upload: it is then `done`. A resume leaves alone a file that changed
+after the hub began that look (answered, retried or cancelled meanwhile).
 
 An upload whose link to the host dropped goes on by itself when the host is connected again, while
 its window may type. Otherwise it stays `running` with its files `interrupted`, and goes on when the

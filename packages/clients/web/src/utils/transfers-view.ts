@@ -91,6 +91,8 @@ export interface UploadView {
 	readonly state?: "running" | "interrupted" | "done";
 	/** Why the last resume did not reach its host. */
 	readonly reason?: TransferNotResumedReason | undefined;
+	/** Its last resume was refused: another window had write access to its terminal. */
+	readonly accessRefused?: boolean;
 	/** The device that started it is this window's: only then can it be resumed here (#837). */
 	readonly fromThisDevice?: boolean;
 	/** Otherwise, that device's name as the hub lists it. */
@@ -482,6 +484,20 @@ export function cancellable(counts: UploadCounts): number {
 		count(counts.states, "verifying") +
 		count(counts.states, "conflict") +
 		count(counts.states, "interrupted")
+	);
+}
+
+/**
+ * Whether an upload this window sends has files left and none on its way: without write access to
+ * its terminal, they wait for it, and go on by themselves once the window has it.
+ */
+export function isHeld(upload: UploadView): boolean {
+	const { states } = upload.totals;
+	return (
+		upload.sender &&
+		upload.state !== "interrupted" &&
+		count(states, "sending") + count(states, "verifying") === 0 &&
+		count(states, "queued") + count(states, "interrupted") > 0
 	);
 }
 

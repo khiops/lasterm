@@ -763,7 +763,10 @@ describe("panes closing, and the connection coming back", () => {
 		await hub.pass(11_000);
 		expect(hub.starts()).toHaveLength(3);
 		expect(said()).toHaveLength(1);
-		expect(said()[0]).toContain("write lock");
+		expect(said()).toEqual([
+			"photos/: Another window has control of this terminal. The upload is kept. Request write access to resume it.",
+		]);
+		expect(transfers().uploads[0]?.accessRefused).toBe(true);
 		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 		await hub.pass(30_000);
 		expect(hub.starts()).toHaveLength(3);
@@ -803,7 +806,10 @@ describe("panes closing, and the connection coming back", () => {
 		hub.attach();
 		await hub.pass();
 		expect(said()).toHaveLength(1);
-		expect(said()[0]).toContain("write lock");
+		expect(said()).toEqual([
+			"photos/: Another window has control of this terminal. The upload is kept. Request write access to resume it.",
+		]);
+		expect(transfers().uploads[0]?.accessRefused).toBe(true);
 		expect(transfers().uploads[0]).toMatchObject({ state: "interrupted", kept: "kept" });
 		await hub.pass(20_000);
 		expect(hub.starts()).toHaveLength(2);
@@ -1191,6 +1197,56 @@ describe("a re-drop after a reload", () => {
 		expect(card.says()).toContain("› /srv/kept/");
 		expect(card.says()).not.toContain(RESUMES);
 	});
+
+	// Wrong implementations: the hub's words, which name its lock; the words that suit the lock as
+	// the card is read again, once this window took it.
+	it.each([
+		{
+			whose: "the terminal it was dropped on",
+			holder: "another",
+			reserved: false,
+			en: "Another window has control of this terminal. Nothing was sent. Request write access, then try again.",
+			fr: "Une autre fenêtre a la main sur ce terminal. Rien n’a été envoyé. Demandez l’accès en écriture, puis réessayez.",
+		},
+		{
+			whose: "that terminal, kept for a window that left",
+			holder: null,
+			reserved: true,
+			en: "Another window has control of this terminal. Nothing was sent. Request write access, then try again.",
+			fr: "Une autre fenêtre a la main sur ce terminal. Rien n’a été envoyé. Demandez l’accès en écriture, puis réessayez.",
+		},
+		{
+			whose: "the terminal of the interrupted upload of these files",
+			holder: "me",
+			reserved: false,
+			en: "These files belong to an interrupted upload from another terminal, which another window has control of. Nothing was sent. Request write access there, then try again.",
+			fr: "Ces fichiers font partie d’un envoi interrompu depuis un autre terminal, sur lequel une autre fenêtre a la main. Rien n’a été envoyé. Demandez-y l’accès en écriture, puis réessayez.",
+		},
+	])(
+		"says on its card that another window has $whose (#1510)",
+		async ({ holder, reserved, en, fr }) => {
+			useAuthStore().setClientId("me");
+			await listed(() => null);
+			const card = await droppedAgain();
+			await card.press("Upload");
+			useWriteLockStore().handleWriteLock(C1, holder, reserved);
+			socket.hear({
+				type: "TRANSFER_ERROR",
+				requestId: started().requestId,
+				code: "WRITE_LOCK_DENIED",
+				message: "This window does not hold the write lock for this terminal",
+			});
+			await flush();
+			expect(card.says()).toContain(en);
+			expect(card.says()).not.toContain("lock");
+			useWriteLockStore().handleWriteLock(C1, "me");
+			await useDisplayLanguageStore().choose("fr");
+			await flush();
+			expect(card.says()).toContain(fr);
+			expect(card.says()).not.toContain("lock");
+			expect(useToastStore().messages).toEqual([]);
+		},
+	);
 
 	it("promises nothing any more once the hub refused the start", async () => {
 		await listed(kept);

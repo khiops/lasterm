@@ -18,7 +18,9 @@ import { useAuthStore } from "../../stores/auth.js";
 import { useConfigStore } from "../../stores/config.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
 import { useDownloadsStore } from "../../stores/downloads.js";
+import { useFilesPanelStore } from "../../stores/files-panel.js";
 import { useHostsStore } from "../../stores/hosts.js";
+import { useToastStore } from "../../stores/toast.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import { useWriteLockStore } from "../../stores/writelock.js";
 import { listedDownload, ShellDownloads } from "../../utils/desktop-downloads.fixture.js";
@@ -264,6 +266,113 @@ describe("interrupted uploads", () => {
 		expect(text(rows()[0]?.querySelector("[data-interrupted-note]"))).toBe(
 			"Asking for access to its files…",
 		);
+	});
+
+	describe("whose resume is refused for want of write access (#1510)", () => {
+		const NOTE =
+			"Another window has control of this terminal. The upload is kept. Request write access to resume it.";
+		const note = () => rows()[0]?.querySelector("[data-interrupted-note]") ?? null;
+		/** What is said beside the notice of the start. */
+		const toasts = () =>
+			useToastStore()
+				.messages.map((toast) => toast.text)
+				.filter((words) => words !== "2 uploads were interrupted: resume them in Transfers");
+		/** Resume clicked, its files read, and the hub's refusal. */
+		async function refused(code = "WRITE_LOCK_DENIED"): Promise<void> {
+			requestPermission.mockResolvedValue("granted");
+			rows()[0]?.querySelector<HTMLButtonElement>("[data-interrupted-resume]")?.click();
+			await settle();
+			expect(sent.filter((msg) => msg.type === "TRANSFER_RESUME")).toHaveLength(1);
+			useWriteLockStore().handleWriteLock(ON_AD, "another");
+			hear({
+				type: "TRANSFER_ERROR",
+				transferId: OURS,
+				code,
+				message: "This window does not hold the write lock for this upload's terminal",
+			});
+			await settle();
+		}
+		const state = (value: string) =>
+			hear({
+				type: "TRANSFER_STATE",
+				transferId: OURS,
+				channelId: ON_AD,
+				hostId: AD,
+				state: value,
+			});
+
+		// Wrong implementations: a toast; a note that the state the hub says again takes away, or
+		// that stays once this window may resume it.
+		it("says so on its row alone, until this window has write access", async () => {
+			useFilesPanelStore().openFor(ON_AD);
+			await refused();
+			expect(text(note())).toBe(NOTE);
+			expect(note()?.classList.contains("interrupted__note--warn")).toBe(true);
+			expect(toasts()).toEqual([]);
+			state("interrupted");
+			await settle();
+			expect(text(note())).toBe(NOTE);
+			await useDisplayLanguageStore().choose("fr");
+			await settle();
+			expect(text(note())).toBe(
+				"Une autre fenêtre a la main sur ce terminal. L’envoi est conservé. Demandez l’accès en écriture pour le reprendre.",
+			);
+			// Kept for the window that left: not this one's yet.
+			useWriteLockStore().handleWriteLock(ON_AD, null, true);
+			await settle();
+			expect(note()).not.toBeNull();
+			useWriteLockStore().handleWriteLock(ON_AD, ME);
+			await settle();
+			expect(note()).toBeNull();
+			expect(buttons(rows()[0] as HTMLElement)).toEqual(["Reprendre", "Abandonner"]);
+		});
+
+		it.each([
+			["the panel is closed", () => undefined],
+			[
+				"Transfers is collapsed",
+				() => {
+					useFilesPanelStore().openFor(ON_AD);
+					useFilesPanelStore().setTransfersCollapsed(true);
+				},
+			],
+			[
+				"Not now folded it",
+				() => {
+					useFilesPanelStore().openFor(ON_AD);
+					useTransfersStore().notNow();
+				},
+			],
+		])("says so in a toast when %s", async (_, hide) => {
+			requestPermission.mockResolvedValue("granted");
+			useTransfersStore().resumeUploads([OURS]);
+			await settle();
+			hide();
+			hear({
+				type: "TRANSFER_ERROR",
+				transferId: OURS,
+				code: "WRITE_LOCK_DENIED",
+				message: "This window does not hold the write lock for this upload's terminal",
+			});
+			await settle();
+			expect(toasts()).toEqual([`photos/: ${NOTE}`]);
+		});
+
+		it("does not say that it is kept once it is done, nor later", async () => {
+			useFilesPanelStore().openFor(ON_AD);
+			await refused();
+			state("done");
+			state("interrupted");
+			await settle();
+			expect(note()).toBeNull();
+		});
+
+		it("says another refusal as before", async () => {
+			useFilesPanelStore().openFor(ON_AD);
+			await refused("NOT_THE_SENDER");
+			expect(note()).toBeNull();
+			expect(toasts()).toHaveLength(1);
+		});
 	});
 
 	it("asks the files' access inside the click of Resume", () => {

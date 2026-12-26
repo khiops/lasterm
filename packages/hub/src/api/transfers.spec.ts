@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	decodeMessage,
@@ -14,6 +14,7 @@ import { type DatabaseManager, openTestDatabases } from "../storage/db.js";
 import { MetaDAL } from "../storage/meta.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { getTestTls } from "../test-tls.fixture.js";
+import { TransferService } from "../transfers/transfer-service.js";
 
 const PRIMARY_TOKEN = "5d".repeat(32);
 const bearer = { authorization: `Bearer ${PRIMARY_TOKEN}` };
@@ -529,5 +530,118 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 			requestId: "r3",
 			code: "WRITE_LOCK_DENIED",
 		});
+	});
+
+	it("keep to the terminal they belong to: a drop on another terminal joins one only from a window that may type there", async () => {
+		const h = await startHub();
+		const other = "01K833CHAN0000000000000002";
+		new MetaDAL(h.dbs.meta).createChannel({
+			id: other,
+			sessionId: "01K833SESS0000000000000001",
+			status: "live",
+		});
+		/** The hub acted on `type`: it answers in order. */
+		const lock = async (
+			from: Awaited<ReturnType<typeof window>>,
+			type: "WRITE_CLAIM" | "WRITE_RELEASE",
+			channelId: string,
+		) => {
+			const pongs = () => from.seen.filter((m) => m.type === "PONG").length;
+			const before = pongs();
+			send(from.socket, { type, channelId });
+			send(from.socket, { type: "PING" });
+			await vi.waitFor(() => expect(pongs()).toBeGreaterThan(before));
+		};
+		const drop = (requestId: string, channelId: string) => ({
+			type: "TRANSFER_START",
+			requestId,
+			channelId,
+			dir: h.dest,
+			items: [
+				{ relPath: "sub", kind: "dir" },
+				{ relPath: "sub/x", kind: "file", size: 1 },
+			],
+			onConflict: "ask",
+		});
+		// Left with its folder not made: a file had its name.
+		writeFileSync(join(h.root, "dest", "sub"), "in the way");
+		const first = await window(h);
+		send(first.socket, drop("a", CHANNEL));
+		const accepted = await heard(first.seen, (m) => m.type === "TRANSFER_ACCEPTED");
+		const transferId = accepted.transferId as string;
+		send(first.socket, { type: "TRANSFER_CANCEL", transferId, scope: "upload" });
+		await heard(first.seen, (m) => m.type === "TRANSFER_DONE");
+		first.socket.terminate();
+		await vi.waitFor(async () => {
+			const listed = await h.server.inject({
+				method: "GET",
+				url: `/api/transfers?channel_id=${CHANNEL}`,
+				headers: bearer,
+			});
+			expect(listed.json().transfers).toHaveLength(1);
+		});
+		rmSync(join(h.root, "dest", "sub"));
+
+		const holder = await window(h);
+		await lock(holder, "WRITE_CLAIM", CHANNEL);
+		const elsewhere = await window(h);
+		await lock(elsewhere, "WRITE_CLAIM", other);
+		send(elsewhere.socket, drop("b", other));
+		expect(await heard(elsewhere.seen, (m) => m.requestId === "b")).toMatchObject({
+			type: "TRANSFER_ERROR",
+			code: "WRITE_LOCK_DENIED",
+		});
+		// A folder is made after the answer: one made for this drop would be there by then.
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(existsSync(join(h.root, "dest", "sub"))).toBe(false);
+
+		// The window that may type there joins it, from the other terminal too.
+		await lock(holder, "WRITE_RELEASE", CHANNEL);
+		await lock(elsewhere, "WRITE_CLAIM", CHANNEL);
+		send(elsewhere.socket, drop("c", other));
+		expect(await heard(elsewhere.seen, (m) => m.requestId === "c")).toMatchObject({
+			type: "TRANSFER_ACCEPTED",
+			joined: true,
+			transferId,
+			channelId: CHANNEL,
+		});
+		await vi.waitFor(() => expect(existsSync(join(h.root, "dest", "sub"))).toBe(true));
+	});
+
+	it("go to no window whose connection closed while its start was under way (#1493)", async () => {
+		const h = await startHub();
+		const leaving = await window(h);
+		const chunkOf = (clientId: string) =>
+			put(h, "01K833N0NE0000000000000001", 0, 0, Buffer.from("x"), clientId);
+		// The hub knows this window: what it refuses is the upload.
+		expect((await chunkOf(leaving.id)).statusCode).toBe(404);
+		const start = TransferService.prototype.start;
+		let ended: Promise<void> | null = null;
+		const held = vi.spyOn(TransferService.prototype, "start").mockImplementation(function (
+			this: TransferService,
+			...args
+		) {
+			ended = vi
+				.waitFor(async () => expect((await chunkOf(leaving.id)).statusCode).toBe(403))
+				.then(() => start.apply(this, args));
+			return ended;
+		});
+		try {
+			send(leaving.socket, {
+				type: "TRANSFER_START",
+				requestId: "gone",
+				channelId: CHANNEL,
+				dir: h.dest,
+				items: [{ relPath: "x", kind: "file", size: 1 }],
+				onConflict: "ask",
+			});
+			await vi.waitFor(() => expect(ended).not.toBeNull());
+			leaving.socket.terminate();
+			await ended;
+		} finally {
+			held.mockRestore();
+		}
+		const listed = await h.server.inject({ method: "GET", url: "/api/transfers", headers: bearer });
+		expect(listed.json()).toEqual({ transfers: [] });
 	});
 });

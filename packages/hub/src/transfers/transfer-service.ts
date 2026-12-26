@@ -1975,17 +1975,18 @@ export class TransferService {
 	}
 
 	/**
-	 * A file stopped short of its name: failed, its temporary removed, or interrupted, it kept. Its
-	 * window is told now: it sends no more of it until it hears that the file changed (#1520).
+	 * A file stopped short of its name: failed, its temporary removed, or interrupted, it kept. What
+	 * the upload became is said once the work at hand is done: its window may have nothing else to
+	 * send until it hears of it (#1520).
 	 */
 	private fileFailed(upload: Upload, item: Item, error: unknown): void {
 		const sink = item.sink;
 		item.sink = null;
 		if (isInterruption(error)) {
 			if (sink !== null) void sink.abort();
-			this.setState(upload, item, "interrupted");
 			item.reason = messageOf(error);
 			item.code = codeOf(error);
+			this.setState(upload, item, "interrupted");
 			this.interruptAll(upload, messageOf(error));
 		} else {
 			item.reason = messageOf(error);
@@ -1993,9 +1994,16 @@ export class TransferService {
 			this.setState(upload, item, "failed");
 			const temp = item.temp;
 			this.restartFile(upload, item);
+			// Until its temporary is removed, the upload is not done and keeps its host.
+			upload.busy++;
 			void (async () => {
-				await sink?.abort();
-				if (temp !== null && !item.direct) await upload.backend?.remove(temp);
+				try {
+					await sink?.abort();
+					if (temp !== null && !item.direct) await upload.backend?.remove(temp);
+				} finally {
+					upload.busy--;
+					this.settle(upload);
+				}
 			})();
 		}
 		this.settle(upload, true);
@@ -3050,7 +3058,7 @@ export class TransferService {
 	/**
 	 * Say what changed soon, and whether the upload is done; let go of what an
 	 * idle one holds. Changes gather for `PROGRESS_FLUSH_MS`, but with `now`,
-	 * for a file that started sending, they are said once the work at hand is
+	 * for a file that started sending or stopped on an error, they are said once the work at hand is
 	 * done: the window sends a file's bytes only once told, and waiting for the
 	 * batch cost every file up to 100 ms, most of a small file's time (#873).
 	 */

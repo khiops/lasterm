@@ -2055,8 +2055,8 @@ window that sends the bytes:
 ```
 
 PROGRESS carries what changed since the last one, said 100 ms after the first change, or as soon
-as the work at hand is done when a file starts sending, since the window sends a file's bytes only
-once told (#873): the items, and the folders whose files changed,
+as the work at hand is done when a file starts sending or stops on an error, since the window sends
+a file's bytes only once told (#873, #1520): the items, and the folders whose files changed,
 `acked` being the bytes the host acknowledged, the contiguous prefix it holds. `folders` and
 `totals` count files only ("118 of 120 placed, 2 failed"). CONFLICT lists the items that found
 something under their name after the start had looked (`late`): a file that appeared meanwhile, or

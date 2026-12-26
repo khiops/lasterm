@@ -1373,6 +1373,9 @@ describe("which window an upload goes on from", () => {
 			transferId,
 			state: "done",
 		});
+		expect(received(s.world, AGAIN.clientId, "TRANSFER_PROGRESS").at(-1)).toMatchObject({
+			items: [{ itemId: 1, state: "skipped" }],
+		});
 	});
 
 	it("a resume whose terminal's lock moved while it looked at the host leaves the upload interrupted", async () => {
@@ -1411,7 +1414,7 @@ describe("which window an upload goes on from", () => {
 			let discarding: Promise<void> | null = null;
 			const discard = () => {
 				s.world.connect = null;
-				discarding = s.service.discard(READER, {
+				discarding = s.service.discard(BESIDE, {
 					type: "TRANSFER_DISCARD",
 					transferIds: [transferId],
 				});
@@ -1449,7 +1452,7 @@ describe("which window an upload goes on from", () => {
 			expect(refusals(s, AGAIN)).toEqual([expect.objectContaining({ code: "TRANSFER_NOT_FOUND" })]);
 			// Every window that showed it hears that it was discarded, and of no failed resume.
 			await quiet();
-			const said = received(s.world, WRITER.clientId, "TRANSFER_STATE");
+			const said = received(s.world, READER.clientId, "TRANSFER_STATE");
 			expect(said.at(-1)).toMatchObject({ transferId, state: "discarded" });
 			for (const clientId of [WRITER.clientId, READER.clientId, AGAIN.clientId]) {
 				for (const state of received(s.world, clientId, "TRANSFER_STATE")) {
@@ -1596,7 +1599,8 @@ describe("which window an upload goes on from", () => {
 		await quiet();
 		const looks = holdLooks(s);
 		const asked = resume(s, AGAIN, transferId);
-		await looks.waiting;
+		// Both temporaries are being looked at, the one of the file answered next included.
+		await waitFor(() => expect(looks.looks.count).toBe(2));
 		s.service.resolve(READER, {
 			type: "TRANSFER_RESOLVE",
 			transferId,
@@ -1612,6 +1616,30 @@ describe("which window an upload goes on from", () => {
 		});
 		expect(s.service.describe(transferId)?.totals).toMatchObject({ acked: 55_000 });
 		expect(readFileSync(h.local(h.at("asked.txt")))).toEqual(small);
+	});
+
+	it("a file retried as a resume reaches the host is not left out by that resume", async () => {
+		const { h, s } = await remote();
+		const transferId = await left(s, h);
+		// Past the time the hub keeps what it held on the host for the window that left.
+		await quiet();
+		// Asked for the upload's files on the host, once: another window retries one meanwhile.
+		s.world.wrap = () => {
+			s.world.wrap = null;
+			void s.service.retry(BESIDE, { type: "TRANSFER_RETRY", transferId, scope: 1 });
+			return {};
+		};
+		await s.service.resume(AGAIN, {
+			type: "TRANSFER_RESUME",
+			transferIds: [transferId],
+			files: [{ transferId, itemId: 1, action: "skip", why: "gone" }],
+		});
+		expect(await waitState(s, transferId, "d/big.bin", "sending")).toMatchObject({
+			acked: 100_000,
+		});
+		await sendFile(s, transferId, "d/big.bin", big, 64 * 1024, AGAIN);
+		await waitState(s, transferId, "d/big.bin", "placed");
+		expect(readFileSync(h.local(h.at("d", "big.bin")))).toEqual(big);
 	});
 
 	it.each([
@@ -1838,11 +1866,16 @@ describe("which window an upload goes on from", () => {
 			transferIds: [transferId],
 			files: [{ transferId, itemId: 0, action: "skip", why: "gone" }],
 		});
-		await waitFor(() =>
-			expect(received(s.world, READER.clientId, "TRANSFER_PROGRESS").at(-1)).toMatchObject({
+		// The window that asked is told too, though it does not show the upload's terminal.
+		for (const { clientId } of [READER, AGAIN]) {
+			expect(received(s.world, clientId, "TRANSFER_PROGRESS").at(-1)).toMatchObject({
 				items: [{ itemId: 0, state: "skipped" }],
-			}),
-		);
+			});
+			expect(received(s.world, clientId, "TRANSFER_STATE").at(-1)).toMatchObject({
+				state: "interrupted",
+				reason: "host_unreachable",
+			});
+		}
 		expect(s.service.describe(transferId)?.state).toBe("interrupted");
 	});
 
@@ -2015,7 +2048,9 @@ describe("which window an upload goes on from", () => {
 		const looked = looks.looks.count;
 		s.world.holder = AGAIN.clientId;
 		await resume(s, BESIDE, transferId);
-		expect(refusals(s, BESIDE).at(-1)).toMatchObject({ transferId, code: "WRITE_LOCK_DENIED" });
+		expect(refusals(s, BESIDE)).toEqual([
+			expect.objectContaining({ transferId, code: "WRITE_LOCK_DENIED" }),
+		]);
 		s.world.holder = null;
 		await resume(s, BESIDE, transferId);
 		expect(refusals(s, BESIDE).at(-1)).toMatchObject({ transferId, code: "NOT_THE_SENDER" });

@@ -2635,15 +2635,16 @@ export class TransferService {
 		if (error !== undefined && isInterruption(error)) this.interruptAll(upload, messageOf(error));
 		const here = this.deps.isOpen(requester.clientId);
 		if (error !== undefined || !here) {
-			// What the preparation did before that is said too.
-			this.settle(upload);
-			if (here) this.notResumed(upload, "host_unreachable", requester);
+			if (!here) return this.settle(upload);
+			this.notResumed(upload, "host_unreachable", requester);
+			// What the preparation did before that is said too, to this window with the others.
+			this.flush(upload, requester.clientId);
 			return;
 		}
 		if (asked) {
 			if (this.controlledById(requester, upload.id, true) === null) {
-				this.settle(upload);
-				this.sayState(upload, requester.clientId);
+				this.persist(upload);
+				this.flush(upload, requester.clientId);
 				return;
 			}
 		} else if (!this.sourceMayWrite(upload)) {
@@ -2679,29 +2680,35 @@ export class TransferService {
 		files: readonly TransferResumeFile[],
 		errors: unknown[],
 	): Promise<void> {
+		const before = upload.items.map(({ state, temp }) => ({ state, temp }));
+		// One answered, retried or cancelled since is no longer this preparation's.
+		const same = (item: Item) =>
+			item.state === before[item.id]?.state && item.temp === before[item.id]?.temp;
 		const backend = await this.backendOf(upload);
-		const removals = files.map((file) => this.changedFile(upload, backend, file).catch(() => {}));
+		const removals = files
+			.filter((file) => {
+				const item = upload.items[file.itemId];
+				return item !== undefined && same(item);
+			})
+			.map((file) => this.changedFile(upload, backend, file).catch(() => {}));
 		// The same drop again joins it as it is now.
 		if (files.some((file) => file.action === "restart")) {
 			upload.signature = treeSignature(upload.items);
 		}
-		const kept = upload.items
-			.filter(
-				(item) =>
-					item.kind === "file" &&
-					item.temp !== null &&
-					(item.state === "interrupted" ||
-						item.state === "queued" ||
-						item.state === "conflict" ||
-						item.state === "failed" ||
-						item.state === "cancelled"),
-			)
-			.map((item) => ({ item, state: item.state, temp: item.temp }));
-		await mapLimited(kept, HOST_WORK_CONCURRENCY, async ({ item, state, temp }) => {
+		const kept = upload.items.filter(
+			(item) =>
+				same(item) &&
+				item.kind === "file" &&
+				item.temp !== null &&
+				(item.state === "interrupted" ||
+					item.state === "queued" ||
+					item.state === "conflict" ||
+					item.state === "failed" ||
+					item.state === "cancelled"),
+		);
+		await mapLimited(kept, HOST_WORK_CONCURRENCY, async (item) => {
 			if (errors.length > 0) return;
-			// One answered, retried or cancelled meanwhile is no longer this preparation's.
-			const same = () => item.state === state && item.temp === temp;
-			await this.lookAtTemp(upload, backend, item, same).catch((error: unknown) => {
+			await this.lookAtTemp(upload, backend, item, () => same(item)).catch((error: unknown) => {
 				errors.push(error);
 			});
 		});
@@ -3067,9 +3074,9 @@ export class TransferService {
 		}
 	}
 
-	private flush(upload: Upload): void {
+	private flush(upload: Upload, extra: string | null = null): void {
 		if (!this.uploads.has(upload.id)) return;
-		const audience = this.audienceOf(upload);
+		const audience = this.audienceOf(upload, extra);
 		const say = (message: unknown) => {
 			for (const clientId of audience) this.deps.send(clientId, message);
 		};
@@ -3116,7 +3123,7 @@ export class TransferService {
 			);
 			if (nothingLeft) this.forgetLater(upload);
 		}
-		this.sayState(upload);
+		this.sayState(upload, extra);
 		if (!this.isActive(upload) && upload.source === null) this.releaseBackend(upload);
 		this.noteHost(upload.hostId, upload.hostType);
 	}

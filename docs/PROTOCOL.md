@@ -2135,10 +2135,11 @@ or `WRITE_LOCK_DENIED`.
   its temporary removed and its record changed. A file not named goes on from its `acked`. A
   `files` that is not such a list is refused as a whole with `INVALID_INPUT`, and nothing is
   resumed.
-- DISCARD drops uploads, all those it names at once: what they were doing stops, TRANSFER_STATE says
-  `discarded`, and then their temporaries are removed by their recorded paths, the host reached as for a resume. A host that
-  cannot be reached keeps the record, `discarded`, and its temporaries are removed at its next
-  connection, whoever makes it. Placed files stay.
+- DISCARD drops at once all the uploads it names that the window may discard: what they were doing
+  stops, TRANSFER_STATE says `discarded`, and then their temporaries are removed by their recorded
+  paths, the host reached as for a resume. A host that cannot be reached keeps the record,
+  `discarded`, and its temporaries are removed at its next connection, whoever makes it. Placed
+  files stay.
 
 Both are refused per upload with `TRANSFER_ERROR` `{ transfer_id, code, message }`
 (`TRANSFER_NOT_FOUND`, `WRITE_LOCK_DENIED`, `NOT_THE_SENDER`), and as a whole with
@@ -2155,8 +2156,8 @@ one of the upload's own terminal, and it is asked again when the host has answer
 joined, added, retried or given to a window: a request whose window may not type any more is refused
 with `WRITE_LOCK_DENIED`, one whose upload was discarded meanwhile with `TRANSFER_NOT_FOUND`, and one
 whose window disconnected starts nothing and gets no answer. A resume that is refused once the hub
-has looked at the files leaves the upload interrupted, with what it asked in `files` done (or
-`done`, when that left out its last file).
+has looked at the files changes nothing of who sends the upload, but what it asked in `files` is
+done, which can end the upload: it is then `done`.
 
 An upload whose link to the host dropped goes on by itself when the host is connected again, while
 its window may type. Otherwise it stays `running` with its files `interrupted`, and goes on when the

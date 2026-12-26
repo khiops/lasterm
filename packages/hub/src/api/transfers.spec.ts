@@ -612,6 +612,46 @@ describe("uploads over the hub's WebSocket and REST routes (#833)", () => {
 		await vi.waitFor(() => expect(existsSync(join(h.root, "dest", "sub"))).toBe(true));
 	});
 
+	it("are not named to a drop while a window's resume prepares them", async () => {
+		const h = await startHub();
+		const items = [{ relPath: "x", kind: "file", size: 1 }];
+		const first = await window(h);
+		send(first.socket, {
+			type: "TRANSFER_START",
+			requestId: "a",
+			channelId: CHANNEL,
+			dir: h.dest,
+			items,
+			onConflict: "ask",
+		});
+		const { transferId } = await heard(first.seen, (m) => m.requestId === "a");
+		first.socket.terminate();
+		const drop = {
+			channel_id: CHANNEL,
+			dir: h.dest,
+			items: [{ rel_path: "x", kind: "file", size: 1 }],
+		};
+		const named = { upload: { transfer_id: transferId, dir: h.dest, here: true } };
+		await vi.waitFor(async () => expect((await wouldJoin(h, drop)).json()).toEqual(named));
+
+		// The resume waits at its first step, the upload being its window's meanwhile.
+		const steps = TransferService.prototype as unknown as { prepare(): Promise<void> };
+		let go = () => {};
+		const waiting = new Promise<void>((resolve) => {
+			go = resolve;
+		});
+		const held = vi.spyOn(steps, "prepare").mockImplementation(() => waiting);
+		try {
+			const second = await window(h);
+			send(second.socket, { type: "TRANSFER_RESUME", transferIds: [transferId] });
+			await vi.waitFor(() => expect(held).toHaveBeenCalled());
+			expect((await wouldJoin(h, drop)).json()).toEqual({ upload: null });
+		} finally {
+			go();
+			held.mockRestore();
+		}
+	});
+
 	it("start from a window of a hub without authentication", async () => {
 		const h = await startHub("", false);
 		const socket = await h.server.injectWS("/ws", {

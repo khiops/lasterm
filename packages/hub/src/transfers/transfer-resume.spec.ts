@@ -1628,8 +1628,12 @@ describe("which window an upload goes on from", () => {
 			s.world.holder = READER.clientId;
 			looks.go();
 		} else {
+			const looks = holdLooks(s);
+			looks.go();
 			s.world.holder = READER.clientId;
 			s.service.hostConnected(HOST);
+			await quiet();
+			expect(looks.looks.count).toBe(0);
 		}
 		await quiet();
 		expect(existsSync(h.local(h.at("d")))).toBe(false);
@@ -1662,6 +1666,51 @@ describe("which window an upload goes on from", () => {
 		s.service.lockChanged(CHANNEL);
 		await quiet();
 		expect(received(s.world, WRITER.clientId, "TRANSFER_DONE")).toHaveLength(1);
+	});
+
+	it("an upload that ended while it waited for the lock is not said done again", async () => {
+		const { h, s } = await remote();
+		s.world.wrap = () => ({
+			place: async () => {
+				s.world.linkDown = true;
+				throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+			},
+		});
+		const { transferId } = await startUpload(s, h.dir, [file("small.txt", small)]);
+		await sendFile(s, transferId, "small.txt", small);
+		await waitState(s, transferId, "small.txt", "interrupted");
+		s.world.wrap = null;
+		s.world.linkDown = false;
+		s.world.holder = READER.clientId;
+		s.service.hostConnected(HOST);
+		await s.service.retry(READER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+		const said = () => received(s.world, WRITER.clientId, "TRANSFER_DONE").length;
+		await waitFor(() => expect(said()).toBe(1));
+		s.world.holder = WRITER.clientId;
+		s.service.lockChanged(CHANNEL);
+		await quiet();
+		expect(said()).toBe(1);
+	});
+
+	it("a file retried while the hub looks at its temporary is sent once the hub has looked", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		s.world.linkDown = true;
+		await expect(
+			s.service.receive(WRITER, transferId, 0, 100_000, big.subarray(100_000, 150_000)),
+		).rejects.toMatchObject({ code: "HOST_NOT_CONNECTED" });
+		s.world.linkDown = false;
+		const looks = holdLooks(s);
+		s.service.hostConnected(HOST);
+		await looks.waiting;
+		await s.service.retry(WRITER, { type: "TRANSFER_RETRY", transferId, scope: "upload" });
+		await quiet();
+		expect(itemOf(s, transferId, "big.bin").state).toBe("queued");
+		looks.go();
+		await sendFile(s, transferId, "big.bin", big);
+		await waitState(s, transferId, "big.bin", "placed");
+		expect(readFileSync(h.local(h.at("big.bin")))).toEqual(big);
 	});
 
 	it("a start, a resume or a retry whose window left meanwhile takes nothing, and the next window can (#1493)", async () => {

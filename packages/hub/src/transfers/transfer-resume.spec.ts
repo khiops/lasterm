@@ -1920,14 +1920,17 @@ describe("which window an upload goes on from", () => {
 			};
 			const states = (window: TransferRequester) =>
 				received(s.world, window.clientId, "TRANSFER_STATE").filter((said) => "reason" in said);
-			// AGAIN asks twice, then another window that never heard of it.
-			for (const window of [AGAIN, AGAIN, BESIDE]) {
-				await resume(s, window, transferId);
-				await quiet();
-			}
-			expect(states(AGAIN)).toEqual([failed, failed]);
-			expect(states(BESIDE)).toEqual([failed]);
-			expect(states(READER)).toEqual([failed]);
+			const heard = () => [states(AGAIN), states(BESIDE), states(READER)];
+			await resume(s, AGAIN, transferId);
+			expect(heard()).toEqual([[failed], [], [failed]]);
+			await resume(s, AGAIN, transferId);
+			expect(heard()).toEqual([[failed, failed], [], [failed]]);
+			// Another window, which never heard of it.
+			await resume(s, BESIDE, transferId);
+			expect(heard()).toEqual([[failed, failed], [failed], [failed]]);
+			// Nor does what the hub says in batches repeat it.
+			await quiet();
+			expect(heard()).toEqual([[failed, failed], [failed], [failed]]);
 		},
 	);
 
@@ -2183,6 +2186,41 @@ describe("a dropped link", () => {
 		await waitState(s, transferId, "dropped.bin", "placed");
 		expect(readFileSync(h.local(h.at("dropped.bin")))).toEqual(data);
 		expect(itemOf(s, transferId, "cancelled.txt").state).toBe("cancelled");
+	});
+
+	it("the hub's own resume that fails again for the same reason is said once (#1515)", async () => {
+		const kind = sftpBackend("posix", ["hardlink@openssh.com"]);
+		const h = await hostOf(kind);
+		const s = serviceOn(h, kind);
+		cleanups.push(() => s.service.shutdown());
+		const data = content("dropped", 300_000);
+		const { transferId } = await startUpload(s, h.dir, [file("dropped.bin", data)]);
+		await sendPart(s, transferId, "dropped.bin", data, 100_000);
+		s.world.linkDown = true;
+		await expect(
+			s.service.receive(WRITER, transferId, 0, 100_000, data.subarray(100_000, 150_000)),
+		).rejects.toMatchObject({ code: "HOST_NOT_CONNECTED" });
+		// Each time the host is back, the link drops again as the hub looks at the file.
+		let looks = 0;
+		s.world.wrap = (backend) => ({
+			stat: async (path) => {
+				if (!path.endsWith(".partial")) return backend.stat(path);
+				looks++;
+				s.world.linkDown = true;
+				throw new FileAccessError("HOST_NOT_CONNECTED", "The connection to the host was lost");
+			},
+		});
+		for (const time of [1, 2]) {
+			s.world.linkDown = false;
+			s.service.hostConnected(HOST);
+			await waitFor(() => expect(looks).toBe(time));
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(
+				received(s.world, WRITER.clientId, "TRANSFER_STATE").filter(
+					(said) => said.reason === "host_unreachable",
+				),
+			).toHaveLength(1);
+		}
 	});
 
 	it("takes what was cancelled too when a person asks for the resume", async () => {

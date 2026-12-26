@@ -20,6 +20,9 @@
 		<p v-if="upload.notResumable && !settled" class="transfer-row__note">
 			{{ t(copy.notResumable) }}
 		</p>
+		<p v-if="held" class="transfer-row__note" role="status" data-upload-held>
+			{{ t(transferErrorMessages.waitsForAccess) }}
+		</p>
 		<p v-if="leftOut !== null" class="transfer-row__note" data-upload-left-out>{{ leftOut }}</p>
 		<div v-if="mayControl && (failedCount > 0 || cancellableCount > 0)" class="transfer-row__actions">
 			<AppButton v-if="failedCount > 0" kind="quiet" size="small" @click="transfers.retry(upload.id, 'upload')">
@@ -41,11 +44,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { formatCount, type LocalizedMessage, message } from "../../i18n/messages.js";
+import { transferErrorMessages } from "../../i18n/transfer-error-messages.js";
 import { transferListMessages as copy } from "../../i18n/transfer-list-messages.js";
 import { useDisplayLanguageStore } from "../../stores/display-language.js";
+import { useHostsStore } from "../../stores/hosts.js";
 import { useTransfersStore } from "../../stores/transfers.js";
 import {
 	cancellable,
+	isHeld,
 	isOver,
 	leftOutText,
 	retriable,
@@ -64,6 +70,7 @@ const props = defineProps<{
 }>();
 
 const transfers = useTransfersStore();
+const hostsStore = useHostsStore();
 const language = useDisplayLanguageStore();
 const t = (key: LocalizedMessage, params?: Readonly<Record<string, string>>) =>
 	message(language.locale, key, params);
@@ -73,6 +80,10 @@ const settled = computed(() => isOver(props.upload));
 // What its resume left out of it, gone or unreadable on this device (#837).
 const leftOut = computed(() =>
 	props.upload.leftOut ? leftOutText(props.upload.leftOut.gone, props.upload.leftOut.unreadable, language) : null,
+);
+// Without its host, it waits for that first.
+const held = computed(
+	() => !props.mayControl && isHeld(props.upload) && hostsStore.isHostConnected(props.upload.hostId),
 );
 const failedCount = computed(() => retriable(props.upload.totals));
 const cancellableCount = computed(() => cancellable(props.upload.totals));

@@ -421,7 +421,10 @@ describe("retry and cancel", () => {
 			});
 			const failed = await waitState(s, transferId, "f/flaky.txt", "failed");
 			expect(failed).toMatchObject({ code: "NO_SPACE", reason: expect.stringContaining("full") });
-			await waitFor(() => expect(temporaries(h, h.at("f"))).toEqual([]));
+			// Its own temporary: the next file has started.
+			await waitFor(() =>
+				expect(temporaries(h, h.at("f")).filter((name) => name.includes("flaky"))).toEqual([]),
+			);
 			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 3 });
 			await waitState(s, transferId, "other.txt", "cancelled");
 			s.service.cancel(WRITER, { type: "TRANSFER_CANCEL", transferId, scope: 4 });

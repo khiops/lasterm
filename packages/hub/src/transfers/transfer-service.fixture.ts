@@ -71,7 +71,12 @@ export interface ServiceWorld {
 export function serviceOn(
 	h: UploadHarness,
 	kind: UploadBackendKind,
-	options: { store?: TransfersDAL; world?: ServiceWorld; earlierAttemptMs?: number } = {},
+	options: {
+		store?: TransfersDAL;
+		world?: ServiceWorld;
+		earlierAttemptMs?: number;
+		cleanupMs?: number;
+	} = {},
 ) {
 	const world: ServiceWorld = options.world ?? {
 		holder: null,
@@ -165,6 +170,7 @@ export function serviceOn(
 		...(options.earlierAttemptMs !== undefined
 			? { earlierAttemptMs: options.earlierAttemptMs }
 			: {}),
+		...(options.cleanupMs !== undefined ? { cleanupMs: options.cleanupMs } : {}),
 		deviceLabel: (tokenId) => world.deviceLabels.get(tokenId) ?? null,
 	};
 	const service = new TransferService(deps);

@@ -1990,7 +1990,7 @@ resolved from `transfer_on_conflict` (CONFIG_REFERENCE.md). The hub, in order:
 4. joins an upload of the same tree to the same folder that a window left (same relative paths,
    kinds, sizes and times; below): the first whose own terminal this window may type into, whatever
    terminal the start names, or `WRITE_LOCK_DENIED` when there are only others. With `rejoin`, it
-   joins the upload of that id or none: `TRANSFER_NOT_FOUND`. Without it, when there is none to join, it checks the free space,
+   joins the upload of that id, under the same rule, or none: `TRANSFER_NOT_FOUND`. Without it, when there is none to join, it checks the free space,
    when the host says it (`INSUFFICIENT_SPACE`), and lists each folder of the destination the upload goes into once, to
    find what already has each item's name. The lock is checked again before the upload is added
    (`WRITE_LOCK_DENIED`, nothing created).
@@ -2155,7 +2155,8 @@ one of the upload's own terminal, and it is asked again when the host has answer
 joined, added, retried or given to a window: a request whose window may not type any more is refused
 with `WRITE_LOCK_DENIED`, one whose upload was discarded meanwhile with `TRANSFER_NOT_FOUND`, and one
 whose window disconnected starts nothing and gets no answer. A resume that is refused once the hub
-has looked at the files leaves the upload interrupted, with what it asked in `files` done.
+has looked at the files leaves the upload interrupted, with what it asked in `files` done (or
+`done`, when that left out its last file).
 
 An upload whose link to the host dropped goes on by itself when the host is connected again, while
 its window may type. Otherwise it stays `running` with its files `interrupted`, and goes on when the

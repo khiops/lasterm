@@ -1396,6 +1396,7 @@ describe("which window an upload goes on from", () => {
 		"a resume, while it looked at the host",
 		"a retry, while the host could not be connected",
 		"a resume, while the host could not be connected",
+		"a start that names it, while the host could not be connected",
 	])(
 		"a window that asks for an upload discarded meanwhile is told that it is gone: %s",
 		async (row) => {
@@ -1422,7 +1423,17 @@ describe("which window an upload goes on from", () => {
 			}
 			const asked = row.startsWith("a retry")
 				? s.service.retry(AGAIN, { type: "TRANSFER_RETRY", transferId, scope: "upload" })
-				: resume(s, AGAIN, transferId);
+				: row.startsWith("a resume")
+					? resume(s, AGAIN, transferId)
+					: s.service.start(AGAIN, {
+							type: "TRANSFER_START",
+							requestId: "again",
+							channelId: CHANNEL,
+							dir: h.dir,
+							items: TREE,
+							onConflict: "ask",
+							rejoin: transferId,
+						});
 			if (!row.endsWith("connected")) {
 				await looks.waiting;
 				discard();
@@ -1430,9 +1441,7 @@ describe("which window an upload goes on from", () => {
 			}
 			await asked;
 			await discarding;
-			expect(refusals(s, AGAIN)).toEqual([
-				expect.objectContaining({ transferId, code: "TRANSFER_NOT_FOUND" }),
-			]);
+			expect(refusals(s, AGAIN)).toEqual([expect.objectContaining({ code: "TRANSFER_NOT_FOUND" })]);
 		},
 	);
 
@@ -1668,6 +1677,22 @@ describe("which window an upload goes on from", () => {
 		expect(received(s.world, WRITER.clientId, "TRANSFER_DONE")).toHaveLength(1);
 	});
 
+	it("a file stopped by a lost link is said so at the reconnection, whoever may type then", async () => {
+		const { h, s } = await remote();
+		const { transferId } = await startUpload(s, h.dir, [file("big.bin", big)]);
+		await sendPart(s, transferId, "big.bin", big, 100_000);
+		await quiet();
+		// The connection its file goes over is lost, and no chunk was under way to say so.
+		s.world.linkDown = true;
+		s.world.holder = READER.clientId;
+		s.service.hostConnected(HOST);
+		await waitFor(() =>
+			expect(received(s.world, READER.clientId, "TRANSFER_PROGRESS").at(-1)).toMatchObject({
+				items: [{ itemId: 0, state: "interrupted" }],
+			}),
+		);
+	});
+
 	it("an upload that ended while it waited for the lock is not said done again", async () => {
 		const { h, s } = await remote();
 		s.world.wrap = () => ({
@@ -1830,6 +1855,13 @@ describe("which window an upload goes on from", () => {
 		expect(refusals(s, BESIDE).slice(before)).toEqual([
 			expect.objectContaining({ transferId, code: "NOT_THE_SENDER" }),
 		]);
+		// Nor is the host reached for it, whose failure would be this upload's.
+		s.world.connected = false;
+		const connects = s.world.connects.length;
+		await resume(s, BESIDE, transferId);
+		expect(refusals(s, BESIDE).at(-1)).toMatchObject({ transferId, code: "NOT_THE_SENDER" });
+		expect(s.world.connects).toHaveLength(connects);
+		s.world.connected = true;
 		await sendFile(s, transferId, "d/big.bin", big, 64 * 1024, AGAIN);
 		await waitState(s, transferId, "d/big.bin", "placed");
 		expect(readFileSync(h.local(h.at("d", "big.bin")))).toEqual(big);

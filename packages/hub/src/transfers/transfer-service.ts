@@ -532,13 +532,22 @@ export class TransferService {
 			throw error;
 		}
 		const { hostId, hostType } = channel;
+		// Any value but none names an upload: that one is joined, or nothing is.
+		const rejoin: unknown = msg.rejoin ?? null;
+		const gone = () =>
+			refuse(
+				"TRANSFER_NOT_FOUND",
+				"This upload cannot go on from this window: it ended, its files changed, or another window sends it",
+			);
 		this.starting.set(hostId, (this.starting.get(hostId) ?? 0) + 1);
 		let backend: UploadBackend | null = null;
 		let adopted = false;
 		try {
 			if (!this.deps.isConnected(hostId, hostType)) {
 				const reached = await this.deps.connect(hostId, requester.clientId);
+				if (!this.deps.isOpen(requester.clientId)) return;
 				if (!reached.connected) {
+					if (rejoin !== null && !this.uploads.has(rejoin as string)) return gone();
 					return refuse("HOST_NOT_CONNECTED", "This terminal's host could not be connected");
 				}
 			}
@@ -556,18 +565,11 @@ export class TransferService {
 			}
 
 			if (!this.deps.isOpen(requester.clientId)) return;
-			// Any value but none names an upload: that one is joined, or nothing is.
-			const rejoin: unknown = msg.rejoin ?? null;
 			const left = this.joinable(hostId, dir, tree.signature, requester.tokenId, rejoin);
 			// An upload keeps to its own terminal, whichever one the start names.
 			const kept = left.find((upload) => this.mayActOn(requester, upload)) ?? null;
 			if (kept === null && left.length > 0) return refuse("WRITE_LOCK_DENIED", UPLOAD_LOCKED);
-			if (kept === null && rejoin !== null) {
-				return refuse(
-					"TRANSFER_NOT_FOUND",
-					"This upload cannot go on from this window: it ended, its files changed, or another window sends it",
-				);
-			}
+			if (kept === null && rejoin !== null) return gone();
 			if (kept !== null) {
 				backend.release();
 				backend = null;
@@ -693,8 +695,10 @@ export class TransferService {
 			// The lock may have moved while the host was connected.
 			if (this.controlled(requester, msg) === null) return;
 		}
-		// Read again: some of it may have been cancelled while the host was connected.
-		this.requeueAll(upload, again());
+		// Read again: some of it may have been cancelled, or sent, while the host was connected.
+		const left = again();
+		if (left.length === 0) return;
+		this.requeueAll(upload, left);
 		this.settle(upload);
 		this.schedulePump();
 	}
@@ -813,15 +817,20 @@ export class TransferService {
 			return;
 		}
 		const uploads = this.named(requester, msg.transferIds, true);
-		for (const [hostId, group] of this.byHost(uploads)) {
-			const hostType = (group[0] as Upload).hostType;
+		for (const [hostId, named] of this.byHost(uploads)) {
+			const hostType = (named[0] as Upload).hostType;
+			// No host is reached for what was discarded, or taken by another window, meanwhile.
+			const group = named.filter(
+				(upload) => !this.overFor(requester, upload) && !this.takenFrom(requester, upload),
+			);
+			if (group.length === 0) continue;
 			this.hold(hostId);
 			try {
 				if (!this.deps.isConnected(hostId, hostType)) {
 					const reached = await this.deps.connect(hostId, requester.clientId);
 					if (!reached.connected) {
 						for (const upload of group) {
-							if (!this.overFor(requester, upload)) {
+							if (!this.overFor(requester, upload) && !this.takenFrom(requester, upload)) {
 								this.notResumed(upload, reached.reason, requester);
 							}
 						}
@@ -834,15 +843,7 @@ export class TransferService {
 					if (this.overFor(requester, upload)) continue;
 					// The lock may have moved since the resume was asked.
 					if (this.controlledById(requester, upload.id, true) === null) continue;
-					if (this.isAnothers(upload, requester.clientId)) {
-						this.refuseControl(
-							requester,
-							upload.id,
-							"NOT_THE_SENDER",
-							"Another window sends this upload, or is about to",
-						);
-						continue;
-					}
+					if (this.takenFrom(requester, upload)) continue;
 					await this.takeUp(upload, requester, true, files.get(upload.id) ?? []);
 				}
 				if (!this.deps.isOpen(requester.clientId)) return;
@@ -2754,12 +2755,21 @@ export class TransferService {
 		if (same()) this.restartFile(upload, item);
 	}
 
-	/** Whether another window than this one sends an upload, or is about to. */
-	private isAnothers(upload: Upload, clientId: string): boolean {
-		return (
+	/** Whether another window than this one sends an upload, or is about to: this one is told so. */
+	private takenFrom(requester: TransferRequester, upload: Upload): boolean {
+		const { clientId } = requester;
+		const taken =
 			(upload.source !== null && upload.source !== clientId) ||
-			upload.takers.some((taker) => taker !== clientId)
-		);
+			upload.takers.some((taker) => taker !== clientId);
+		if (taken) {
+			this.refuseControl(
+				requester,
+				upload.id,
+				"NOT_THE_SENDER",
+				"Another window sends this upload, or is about to",
+			);
+		}
+		return taken;
 	}
 
 	/** A resume could not reach the upload's host: it stays interrupted, saying why. */
@@ -2870,8 +2880,10 @@ export class TransferService {
 	private resumeDropped(hostId: string): void {
 		for (const upload of this.uploads.values()) {
 			if (upload.hostId !== hostId || upload.source === null) continue;
-			if (upload.backend?.lost === true)
+			if (upload.backend?.lost === true) {
 				this.interruptAll(upload, "The connection to the host was lost");
+				this.settle(upload);
+			}
 			this.goOn(upload);
 		}
 	}

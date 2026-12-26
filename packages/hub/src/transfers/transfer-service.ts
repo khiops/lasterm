@@ -55,7 +55,7 @@ import { buildUploadTree, isWholeNumber, type TreeItem, treeSignature } from "./
 
 /**
  * How long the changes of an upload gather before they are said in one
- * TRANSFER_PROGRESS, unless a file started sending or was stopped (`settle`).
+ * TRANSFER_PROGRESS, unless a file started sending or `fileFailed` stopped it.
  */
 const PROGRESS_FLUSH_MS = 100;
 
@@ -87,7 +87,7 @@ export const SWEEP_MIN_AGE_MS = TRANSFER_EXPIRY_MS + 24 * 60 * 60_000;
 /** A temporary of this hub's naming, as `tempPathFor` names one: `.name.<16 hex>.partial`. */
 const TEMP_NAME = /^\..+\.[0-9a-f]{16}\.partial$/;
 
-/** How long an upload waits, at most, for its host to close and remove a file that failed (#1520). */
+/** After how long an upload no longer waits for its host to close and remove a file that failed (#1520). */
 const CLEANUP_MS = 60_000;
 
 /** How many requests at once the hub makes of a host for work of its own: stats, truncations, removals. */
@@ -862,7 +862,7 @@ export class TransferService {
 					if (!reached.connected) {
 						for (const upload of group) {
 							if (!this.overFor(requester, upload) && !this.takenFrom(requester, upload)) {
-								this.notResumed(upload, reached.reason, requester);
+								this.notResumed(upload, reached.reason, requester, true);
 							}
 						}
 						if (!this.deps.isOpen(requester.clientId)) return;
@@ -2731,7 +2731,7 @@ export class TransferService {
 		const here = this.deps.isOpen(requester.clientId);
 		if (error !== undefined || !here) {
 			if (!here) return this.settle(upload);
-			this.notResumed(upload, "host_unreachable", requester);
+			this.notResumed(upload, "host_unreachable", requester, asked);
 			// What the preparation did before that is said too, to this window with the others.
 			this.flush(upload, requester.clientId);
 			return;
@@ -2909,16 +2909,22 @@ export class TransferService {
 		return taken;
 	}
 
-	/** A resume could not reach the upload's host: it stays interrupted, saying why. */
+	/**
+	 * A resume could not reach the upload's host: it stays interrupted, saying why. A window that
+	 * `asked` is told each time, also when the others already heard the same.
+	 */
 	private notResumed(
 		upload: Upload,
 		reason: TransferNotResumedReason,
 		requester: TransferRequester,
+		asked: boolean,
 	): void {
 		if (this.uploads.get(upload.id) !== upload) return;
 		upload.reason = reason;
 		this.persist(upload);
-		this.sayState(upload, requester.clientId);
+		if (!this.sayState(upload, requester.clientId) && asked) {
+			this.deps.send(requester.clientId, this.stateMessage(upload));
+		}
 	}
 
 	/**
@@ -3097,13 +3103,14 @@ export class TransferService {
 		};
 	}
 
-	/** Say the upload's own state, when it is not what was said last. */
-	private sayState(upload: Upload, extra: string | null = null): void {
+	/** Say the upload's own state, when it is not what was said last; whether it differed. */
+	private sayState(upload: Upload, extra: string | null = null): boolean {
 		const now = { state: this.uploadState(upload), reason: upload.reason };
-		if (sameState(upload.said, now)) return;
+		if (sameState(upload.said, now)) return false;
 		upload.said = now;
 		const message = this.stateMessage(upload);
 		for (const clientId of this.audienceOf(upload, extra)) this.deps.send(clientId, message);
+		return true;
 	}
 
 	private markFolders(upload: Upload, item: Item): void {

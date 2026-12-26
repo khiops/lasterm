@@ -400,6 +400,24 @@ describe("an upload that waits for write access (#1510)", () => {
 		await settle();
 		expect(line()).toBeNull();
 	});
+
+	// Wrong implementation: the promise kept, though nothing starts it again by itself (#1517).
+	it("offers Retry instead once its terminal ended with files interrupted", async () => {
+		await held({ placed: 1, interrupted: 2 });
+		const buttons = () =>
+			[...root.querySelectorAll("[data-upload-row] .transfer-row__actions button")].map((each) =>
+				each.textContent?.trim(),
+			);
+		expect(line()).not.toBeNull();
+		expect(buttons()).toEqual([]);
+		useTransfersStore().setTerminalSettings(ON_AD, {
+			...useTransfersStore().settingsFor(ON_AD),
+			ended: true,
+		});
+		await settle();
+		expect(line()).toBeNull();
+		expect(buttons()).toEqual(["Retry all failed (2)", "Cancel the rest"]);
+	});
 });
 
 describe("an upload's name already taken (#1378)", () => {

@@ -5,7 +5,6 @@ import {
 	normalizeSettingsWindowEffect,
 	shouldShowWindowEffectPicker,
 	WALLPAPER_OVERRIDE_KEYS,
-	windowEffectDescription,
 	windowEffectSettingsOptions,
 } from "./wallpaperSettings.js";
 
@@ -55,13 +54,5 @@ describe("wallpaper settings helpers", () => {
 			"wallpaperBlur",
 			"wallpaperDim",
 		]);
-	});
-
-	it("describes platform-specific effect behavior", () => {
-		expect(windowEffectDescription({ os: "linux", windowsBuild: null })).toContain(
-			"compositor support",
-		);
-		expect(windowEffectDescription({ os: "windows", windowsBuild: 26_100 })).toContain("Windows");
-		expect(windowEffectDescription({ os: "macos", windowsBuild: null })).toContain("macOS");
 	});
 });

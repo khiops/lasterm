@@ -63,13 +63,3 @@ export function shouldShowWindowEffectPicker(
 	if (!runsInTauri || platformInfo === null || platformInfo.os === "linux") return false;
 	return windowEffectSettingsOptions(platformInfo).length > 0;
 }
-
-export function windowEffectDescription(platformInfo: WindowEffectsPlatformInfo | null): string {
-	if (platformInfo?.os === "linux") {
-		return "Linux exposes no native blur material; transparent mode depends on compositor support.";
-	}
-	if (platformInfo?.os === "windows") {
-		return "Native desktop material for transparent mode; Blur and Acrylic can be slower on some Windows builds.";
-	}
-	return "Native macOS vibrancy material for transparent mode.";
-}

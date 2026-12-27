@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/khiops/lasterm/compare/v0.31.1...v0.31.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **desktop:** show Mica and Acrylic instead of a white film ([#1528](https://github.com/khiops/lasterm/issues/1528)) ([f30b56f](https://github.com/khiops/lasterm/commit/f30b56fce06f3747329ef795672d0d8397a8be53)), closes [#1527](https://github.com/khiops/lasterm/issues/1527)
+
 ## [0.31.1](https://github.com/khiops/lasterm/compare/v0.31.0...v0.31.1) (2026-12-26)
 
 

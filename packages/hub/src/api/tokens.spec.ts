@@ -247,6 +247,8 @@ describe("POST /api/auth/tokens/:id/disconnect (#96)", () => {
 
 		expect(res.statusCode).toBe(200);
 		expect(res.json()).toEqual({ ok: true });
+		// The page reads the list again at once.
+		expect((await listedBy(browser.token)).get("primary")?.windows).toBe(0);
 		await vi.waitFor(() => expect(desktop.closedWith()).toBe(1000));
 		expect(desktop.received.at(-1)).toBe("DISCONNECTED");
 		(await openWindow(TEST_TOKEN)).ws.terminate();
@@ -273,7 +275,7 @@ describe("POST /api/auth/tokens/:id/disconnect (#96)", () => {
 				return id;
 			},
 		],
-	])("answers 404 for an %s device, and ends nothing", async (_, target) => {
+	])("answers 404 for a device that is %s, and ends nothing", async (_, target) => {
 		const browser = createToken(dbs.meta, { label: "other", expiresAt: null });
 		const other = await openWindow(browser.token);
 

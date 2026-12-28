@@ -404,6 +404,7 @@ describe("Settings › Devices: disconnecting and removing", () => {
 
 		expect(alerts()).toEqual([]);
 		expect(row("edge")).toBeNull();
+		expect(status()).toBe("Edge on Windows: disconnected");
 	});
 
 	it("does not offer to remove when the desktop app is ticked", async () => {

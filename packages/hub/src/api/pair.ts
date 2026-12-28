@@ -18,12 +18,15 @@ export interface PairRouteOptions {
 
 interface VerifyBody {
 	code?: unknown;
+	name?: unknown;
 }
 
 // ─── Constants ─────────────────────────────────────────────────────────────────────────────
 
 const VERIFY_WINDOW_MS = 60_000;
 const VERIFY_MAX = 10;
+/** The longest name a browser may give itself, in Unicode characters. */
+const NAME_MAX = 64;
 
 // ─── Hashing ────────────────────────────────────────────────────────────────────────────────
 
@@ -97,6 +100,8 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 					required: ["code"],
 					properties: {
 						code: { type: "string", pattern: "^\\d{8}$" },
+						// Judged below: declared a string here, a number would be turned into one.
+						name: {},
 					},
 					additionalProperties: false,
 				},
@@ -122,6 +127,18 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 				server.security.authFailed({ via: "pair", sourceIp: clientIp, reason: "invalid_format" });
 				return reply.code(400).send({
 					error: { code: "INVALID_FORMAT", message: "Code must be 8 digits" },
+				});
+			}
+
+			// Before the code is looked up: a name refused leaves it as it was.
+			const { name } = request.body;
+			if (name !== undefined && (typeof name !== "string" || [...name].length > NAME_MAX)) {
+				server.security.authFailed({ via: "pair", sourceIp: clientIp, reason: "invalid_format" });
+				return reply.code(400).send({
+					error: {
+						code: "INVALID_NAME",
+						message: `Name must be text of at most ${NAME_MAX} characters`,
+					},
 				});
 			}
 
@@ -159,7 +176,7 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 					: null;
 
 			const { id: tokenId, token } = createToken(db, {
-				label: `Paired from ${clientIp}`,
+				label: name?.trim() || `Paired from ${clientIp}`,
 				expiresAt: tokenExpiresAt,
 			});
 			server.security.pairingCodeVerified({ pairingId: row.id, tokenId, sourceIp: clientIp });

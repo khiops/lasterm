@@ -36,12 +36,14 @@ const SSH_KEY_SIGNERS = ["agent", "file"] as const;
 const SSH_DISCONNECT_REASONS = ["closed_by_hub", "connection_lost"] as const;
 const PERMISSIONS_CHECKS = ["passed", "not_checked_on_windows"] as const;
 const TOKEN_REVOCATION_OUTCOMES = ["revoked", "not_found", "not_revocable"] as const;
+const TOKEN_DISCONNECTION_OUTCOMES = ["disconnected", "not_found"] as const;
 
 export type SshDisconnectReason = (typeof SSH_DISCONNECT_REASONS)[number];
 /** Who signed for a key-auth connection: the SSH agent, which held the key, or its file (#876). */
 export type SshKeySigner = (typeof SSH_KEY_SIGNERS)[number];
 export type PermissionsCheck = (typeof PERMISSIONS_CHECKS)[number];
 export type TokenRevocationOutcome = (typeof TOKEN_REVOCATION_OUTCOMES)[number];
+export type TokenDisconnectionOutcome = (typeof TOKEN_DISCONNECTION_OUTCOMES)[number];
 
 export type AuthSuccess =
 	| { via: "rest"; sourceIp: string; tokenId: string }
@@ -242,6 +244,25 @@ export class SecurityLog {
 			byTokenId: tokenId(event.byTokenId),
 			sourceIp: ip(event.sourceIp),
 			outcome: oneOf(event.outcome, TOKEN_REVOCATION_OUTCOMES),
+		});
+	}
+
+	/**
+	 * A request to end a credential's connections, which leaves the credential valid (#96):
+	 * `disconnected`, whether or not it had any; `not_found`, no token has that id or it was
+	 * revoked. The ids are held to the shapes `tokenRevocation` holds them to.
+	 */
+	tokenDisconnection(event: {
+		tokenId: string;
+		byTokenId: string;
+		sourceIp: string;
+		outcome: TokenDisconnectionOutcome;
+	}): void {
+		this.write("token.disconnect", "token disconnection", {
+			tokenId: tokenId(event.tokenId),
+			byTokenId: tokenId(event.byTokenId),
+			sourceIp: ip(event.sourceIp),
+			outcome: oneOf(event.outcome, TOKEN_DISCONNECTION_OUTCOMES),
 		});
 	}
 

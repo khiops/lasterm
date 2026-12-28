@@ -71,6 +71,9 @@ export const WS_CLOSE_TRY_AGAIN_LATER = 1013;
  */
 export const WS_CLOSE_POLICY_VIOLATION = 1008;
 
+/** RFC 6455 "Normal Closure": the device was disconnected from the list of devices (#96). */
+export const WS_CLOSE_NORMAL = 1000;
+
 /**
  * RFC 6455 "Internal Error": handling a frame threw. The hub ends that socket
  * alone, and the client may reconnect; one client's frame never stops the hub.
@@ -150,6 +153,13 @@ export interface WsRoutes {
 	 * with the token `tokenId`. Returns how many there were.
 	 */
 	closeSocketsForToken(tokenId: string): number;
+	/**
+	 * Say DISCONNECTED to each socket that authenticated with the token `tokenId`, release what it
+	 * holds and close it (#96). The token stays valid.
+	 */
+	disconnectSocketsForToken(tokenId: string): void;
+	/** For each token with an authenticated socket: how many, and since when the oldest is (ISO). */
+	connectionsByToken(): Map<string, { windows: number; since: string }>;
 	/**
 	 * Whether a REST request may act as the window `clientId` names on the
 	 * terminal `channelId`, as a write would: that client is a socket open now,
@@ -260,11 +270,17 @@ export async function registerWsRoutes(
 	// Provide write-lock holder lookup so ATTACH_OK includes the current holder
 	sessionManager.setGetWriteLockHolder((channelId) => writeLockManager.getHolder(channelId));
 
-	// Sockets that authenticated with a token, by client id, so that revoking the
-	// token can end them at once.
+	// Sockets that authenticated with a token, by client id and oldest first, so that
+	// revoking or disconnecting the token can end them at once, and the list of
+	// tokens can count them.
 	const tokenSockets = new Map<
 		string,
-		{ readonly tokenId: string; readonly refuse: (status: InvalidTokenReason) => void }
+		{
+			readonly tokenId: string;
+			readonly since: string;
+			readonly refuse: (status: InvalidTokenReason) => void;
+			readonly disconnect: () => void;
+		}
 	>();
 
 	server.get("/ws", { websocket: true }, (socket, req) => {
@@ -359,6 +375,16 @@ export async function registerWsRoutes(
 				tokenStatus: status,
 			});
 			end(WS_CLOSE_POLICY_VIOLATION, "AUTH_REVOKED");
+		};
+
+		// Someone disconnected this device. Closed even when the notice cannot be sent.
+		const disconnect = () => {
+			if (ending) return;
+			try {
+				client.send({ type: "DISCONNECTED" });
+			} finally {
+				end(WS_CLOSE_NORMAL, "DISCONNECTED");
+			}
 		};
 
 		// Ask the store again about the token this socket authenticated with. A
@@ -534,7 +560,9 @@ export async function registerWsRoutes(
 					const tokenId = validation.record.id;
 					tokenSockets.set(clientId, {
 						tokenId,
+						since: new Date().toISOString(),
 						refuse: (status) => refuse(tokenId, status),
+						disconnect,
 					});
 					clearTimeout(authTimeout ?? undefined);
 					// The window this socket belongs to, under its token: a write lock's
@@ -727,6 +755,26 @@ export async function registerWsRoutes(
 				server.log.info({ tokenId, closed }, "ws-auth: closed the sockets of a revoked token");
 			}
 			return closed;
+		},
+		disconnectSocketsForToken(tokenId) {
+			for (const entry of tokenSockets.values()) {
+				if (entry.tokenId !== tokenId) continue;
+				try {
+					entry.disconnect();
+				} catch (err) {
+					// Closed all the same, as above; the token's other sockets follow.
+					server.log.error({ err, tokenId }, "ws: disconnecting a token's socket failed");
+				}
+			}
+		},
+		connectionsByToken() {
+			const connections = new Map<string, { windows: number; since: string }>();
+			for (const { tokenId, since } of tokenSockets.values()) {
+				const known = connections.get(tokenId);
+				if (known === undefined) connections.set(tokenId, { windows: 1, since });
+				else known.windows++;
+			}
+			return connections;
 		},
 		writerCheck(channelId, clientId, tokenId) {
 			// With auth, only a socket that authenticated with this very credential:

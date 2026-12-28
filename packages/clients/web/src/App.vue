@@ -36,6 +36,8 @@
 		/>
 
 		<HubExitedModal :code="hubExitCode" />
+		<!-- Someone disconnected this device (#96). Without a hub there is nothing to come back to. -->
+		<DeviceDisconnectedDialog :visible="windowDisconnected && hubExitCode === undefined" />
 		<!-- A newer desktop version in the Microsoft Store (#1214) -->
 		<UpdateDialog />
 		<CloseModal
@@ -450,6 +452,7 @@ import AuthPromptDialog from './components/AuthPromptDialog.vue';
 import BatchImportModal from './components/BatchImportModal.vue';
 import ChannelSidebar from './components/ChannelSidebar.vue';
 import CloseModal from './components/CloseModal.vue';
+import DeviceDisconnectedDialog from './components/DeviceDisconnectedDialog.vue';
 import HubExitedModal from './components/HubExitedModal.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import HubUpdateBanner from './components/HubUpdateBanner.vue';
@@ -597,6 +600,7 @@ import {
 } from './utils/focus-zones.js';
 import { firstTabbable, isFocusable, isRendered, isTabbable, tabbables, topModalDialog } from './utils/focusable.js';
 import { windowKeyHints } from './utils/key-hints.js';
+import { windowDisconnected } from './utils/window-disconnected.js';
 import { type PaneLeaf, paneInDirection, paneLeaves, resizeTowards } from './utils/pane-geometry.js';
 import { type TabSwitch, tabToSwitchTo } from './utils/tab-switch.js';
 

@@ -7489,3 +7489,47 @@ describe("a tab's menu", () => {
 		});
 	});
 });
+
+describe("a device someone disconnected (#96)", () => {
+	it("says so over the window until Reconnect loads the page again", async () => {
+		const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+		onTestFinished(() => reload.mockRestore());
+		const { hub } = await mountWindow();
+		await press("/", { ctrl: true, code: "Slash" });
+		expect(dialogs()).toEqual(["Keyboard shortcuts"]);
+		hub.hear({ type: "DISCONNECTED" });
+		await settle();
+
+		const said = document.querySelector(".device-disconnected-dialog")?.textContent;
+		expect(said?.replace(/\s+/g, " ").trim()).toBe(
+			"This device was disconnectedSomeone disconnected it from Lasterm’s list of devices. Your terminals keep running on the computer.Reconnect",
+		);
+		expect(document.activeElement).toBe(button("Reconnect"));
+		await press("Escape");
+		expect(document.querySelector(".device-disconnected-dialog")).not.toBeNull();
+		expect(reload).not.toHaveBeenCalled();
+
+		await click("Reconnect");
+		expect(reload).toHaveBeenCalledTimes(1);
+		// The page is on its way out: it does not connect by itself.
+		expect(hub.frames("AUTH")).toHaveLength(1);
+	});
+
+	it("leaves another window of the same browser able to connect", async () => {
+		const { hub } = await mountWindow();
+		hub.hear({ type: "DISCONNECTED" });
+		await settle();
+
+		// Another window is another page, with the browser's storage.
+		vi.resetModules();
+		const { createPinia, setActivePinia } = await import("pinia");
+		const { useSessionStore } = await import("./stores/session.js");
+		setActivePinia(createPinia());
+		const session = useSessionStore();
+		await session.connect();
+
+		const token = "a".repeat(64);
+		expect(hub.frames("AUTH").map((frame) => frame.token)).toEqual([token, token]);
+		expect(session.authenticated).toBe(true);
+	});
+});

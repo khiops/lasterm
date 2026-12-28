@@ -8,6 +8,7 @@ import { useHostsStore } from "../stores/hosts.js";
 import { useRecordingsStore } from "../stores/recordings.js";
 import { useSessionStore } from "../stores/session.js";
 import { useToastStore } from "../stores/toast.js";
+import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
 import { createWsClient } from "./ws-client.js";
 
 const HUB = "wss://hub.lasterm.test/ws";
@@ -92,6 +93,7 @@ describe("the browser's hub client", () => {
 
 	afterEach(() => {
 		client.close();
+		resetWindowDisconnectedForTests();
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
@@ -347,6 +349,29 @@ describe("the browser's hub client", () => {
 		} finally {
 			session.disconnect();
 		}
+	});
+
+	it("dials no more once someone disconnected this device, whoever asks (#96)", async () => {
+		setActivePinia(createPinia());
+		vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
+		const session = useSessionStore();
+		session.wsClient.onDisconnect(disconnected);
+		const first = session.connect();
+		socket(0).open();
+		await vi.advanceTimersByTimeAsync(0);
+		socket(0).receive("client-0");
+		await first;
+
+		const notice = encodeMessage({ type: "DISCONNECTED" }).slice().buffer;
+		socket(0).onmessage?.({ data: notice });
+		socket(0).closed();
+		expect(session.connected).toBe(false);
+		expect(disconnected).toHaveBeenCalledTimes(1);
+
+		// A terminal that opens asks for a connection.
+		await expect(session.connect()).rejects.toThrow("disconnected");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(FakeSocket.dialed).toHaveLength(1);
 	});
 
 	it("shares its dial with a listener that connects as soon as it hears of the drop", async () => {

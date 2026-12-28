@@ -1,8 +1,9 @@
 import { type AuthMessage, type Channel, isValidUlid, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import { factsFromAttachOk, factsFromRefusal, paneCover } from "../utils/pane-cover.js";
+import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
 import { windowId } from "../utils/window-id.js";
 import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
@@ -26,6 +27,7 @@ interface MockWsInstance {
 	emit: (msg: ProtocolMessage) => void;
 	emitDisconnect: () => void;
 	emitReconnect: () => void;
+	readonly isConnected: boolean;
 	/** How many times the transport was dialed: a redial drops the live socket. */
 	connectCalls: number;
 }
@@ -163,6 +165,20 @@ describe("useSessionStore — agent sync messages", () => {
 			text: "Agent on prod-box updated to the current version",
 		});
 		expect(toastStore.messages[0]?.text).not.toContain("SHA256 mismatch");
+	});
+
+	it("lets no terminal connect again once someone disconnected this device (#96)", async () => {
+		onTestFinished(resetWindowDisconnectedForTests);
+		const sessionStore = useSessionStore();
+		await sessionStore.connect();
+		const ws = wsHarness.instances[0];
+
+		ws?.emit({ type: "DISCONNECTED" });
+		expect(ws?.isConnected).toBe(false);
+		ws?.emitDisconnect();
+
+		await expect(sessionStore.connect()).rejects.toThrow("This device was disconnected");
+		expect(ws?.connectCalls).toBe(1);
 	});
 
 	it("clears connected when the transport fails", async () => {

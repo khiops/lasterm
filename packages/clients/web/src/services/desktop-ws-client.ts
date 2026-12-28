@@ -226,6 +226,7 @@ export class DesktopWsClient implements IWsClient {
 			void import("@tauri-apps/api/core")
 				.then(({ invoke }) => invoke("relay_hub_ws_close", { relayId }))
 				.catch(() => undefined);
+			this._notify(this.disconnectListeners);
 		}
 	}
 

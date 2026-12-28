@@ -41,6 +41,7 @@ import { hubFetch } from "../utils/hub-fetch.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { DEV_BUILD, pageBuild, sameBuild } from "../utils/page-build.js";
 import { isTauriRuntime } from "../utils/tauri-runtime.js";
+import { windowDisconnected } from "../utils/window-disconnected.js";
 
 /**
  * This tab's record of the build it last reloaded from. A page that finds its
@@ -127,9 +128,11 @@ export function createHubUpdate(options: HubUpdateOptions = {}): HubUpdate {
 
 	/**
 	 * Reload with nobody watching, once per build. Without a record of it there is
-	 * no telling a first reload from a loop, so none happens.
+	 * no telling a first reload from a loop, so none happens. Nor in a window whose
+	 * device was disconnected: that reload would connect it again (#96).
 	 */
 	function reloadUnattended(): boolean {
+		if (windowDisconnected.value) return false;
 		if (readReloadedFrom() === clientBuild) return false;
 		if (!writeReloadedFrom(clientBuild)) return false;
 		reload();

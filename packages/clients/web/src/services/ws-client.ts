@@ -18,7 +18,9 @@ export interface IWsClient {
 	on(type: string, callback: MessageListener): () => void;
 	/** Told of a connection the client's own retry made, not of one `connect()` made. */
 	onReconnect(callback: LifecycleListener): () => void;
+	/** Told of every end of an open connection, `close()` included. */
 	onDisconnect(callback: LifecycleListener): () => void;
+	/** End the connection, and dial no more until `connect()`. */
 	close(): void;
 	readonly isConnected: boolean;
 }

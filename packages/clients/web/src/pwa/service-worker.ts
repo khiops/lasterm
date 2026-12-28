@@ -25,6 +25,7 @@
 
 import { pageBuild, sameBuild } from "../utils/page-build.js";
 import { isTauriRuntime } from "../utils/tauri-runtime.js";
+import { windowDisconnected } from "../utils/window-disconnected.js";
 import { BUILD_QUERY_MESSAGE, SKIP_WAITING_MESSAGE } from "./worker-routing.js";
 
 /** Where the hub serves the worker: its root, so the worker's scope is all the hub serves. */
@@ -206,7 +207,11 @@ export function createPageServiceWorker(options: PageServiceWorkerOptions = {}):
 	function reload(): void {
 		if (reloading) return;
 		reloading = true;
-		void activateNextWorker().then(reloadPage, reloadPage);
+		// Disconnected while the worker took over, this device waits for the person (#96).
+		const land = (): void => {
+			if (!windowDisconnected.value) reloadPage();
+		};
+		void activateNextWorker().then(land, land);
 	}
 
 	return { register, update, reload };

@@ -12,9 +12,13 @@ import { createApp } from "vue";
 
 const mocks = vi.hoisted(() => ({ hubFetch: vi.fn() }));
 vi.mock("../utils/hub-fetch.js", () => ({ hubFetch: mocks.hubFetch }));
+vi.mock("@tauri-apps/api/core", () => ({
+	Channel: class {},
+	invoke: async (command: string) => (command === "relay_hub_ws_connect" ? 41 : undefined),
+}));
 
 import UploadConfirm from "../components/files/UploadConfirm.vue";
-import type { IWsClient } from "../services/ws-client.js";
+import { createWsClient, type IWsClient } from "../services/ws-client.js";
 import type { DesktopBridge } from "../utils/desktop-uploads.js";
 import type { HandleStore, KeptItem, KeptUpload } from "../utils/upload-handles.js";
 import type { ChunkAnswer } from "../utils/upload-send.js";
@@ -495,6 +499,45 @@ describe("panes closing, and the connection coming back", () => {
 		await flush();
 		expect(puts.map((p) => [p.itemId, p.offset])).toEqual([[1, MiB]]);
 	});
+
+	it.each(["browser", "desktop"])(
+		"no longer sends once the %s's client is closed for good (#96)",
+		async (runtime) => {
+			if (runtime === "desktop") {
+				Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+				onTestFinished(() => void Reflect.deleteProperty(window, "__TAURI_INTERNALS__"));
+			} else {
+				vi.stubGlobal(
+					"WebSocket",
+					class {
+						static readonly OPEN = 1;
+						readyState = 1;
+						onopen: (() => void) | null = null;
+						constructor() {
+							queueMicrotask(() => this.onopen?.());
+						}
+						close(): void {}
+					},
+				);
+				onTestFinished(() => void vi.unstubAllGlobals());
+			}
+			const client = createWsClient();
+			await client.connect("wss://hub.test/ws");
+			// The real client's life, under the messages the test plays.
+			socket.client.onDisconnect = client.onDisconnect.bind(client);
+			setActivePinia(createPinia());
+			transfers().registerHandlers(socket.client);
+			transfers().setSeamsForTests({ handles: handles.store, put: () => new Promise(() => {}) });
+			useChannelsStore().registerChannelHost(C1, HOST);
+			await startPhotos();
+			expect(transfers().sendingHere).toBe(true);
+
+			client.close();
+
+			expect(transfers().uploads[0]?.sender).toBe(false);
+			expect(transfers().sendingHere).toBe(false);
+		},
+	);
 
 	/** The connection dropped and came back: the start the window sent by itself. */
 	async function rejoined() {

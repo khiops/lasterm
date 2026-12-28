@@ -472,6 +472,88 @@ describe("a token revocation is recorded, refused or not", () => {
 
 // ─── Keystrokes ───────────────────────────────────────────────────────────────
 
+describe("a device disconnected from the list of devices (#96)", () => {
+	const TERMINAL = "01HZZZZZZZZZZZZZZZZZZZZZZY";
+
+	async function openWindow(token: string, windowId?: string) {
+		const ws = await openSocket(server);
+		const received: ProtocolMessage[] = [];
+		/** The close, once it came, and whether the notice came before it. */
+		let closed: { code: number; told: boolean } | null = null;
+		ws.on("message", (data: unknown) => {
+			received.push(decodeMessage(new Uint8Array(data as Buffer)));
+		});
+		ws.on("close", (code: number) => {
+			closed = { code, told: received.some((m) => m.type === "DISCONNECTED") };
+		});
+		ws.send(encodeMessage({ type: "AUTH", token, ...(windowId !== undefined && { windowId }) }));
+		await eventually(() => expect(received.some((m) => m.type === "STATE_SYNC")).toBe(true));
+		const clientId = received.flatMap((m) => (m.type === "AUTH_OK" ? [m.clientId] : []))[0];
+		const holder = () =>
+			received.flatMap((m) => (m.type === "WRITE_LOCK" ? [m.holder] : [])).at(-1);
+		return { ws, received, clientId, holder, closed: () => closed };
+	}
+
+	const disconnect = (id: string) =>
+		server.inject({
+			method: "POST",
+			url: `/api/auth/tokens/${id}/disconnect`,
+			headers: { authorization: `Bearer ${PRIMARY_TOKEN}` },
+		});
+
+	it("tells and closes each of its windows, and leaves the others, its terminal and its pairing", async () => {
+		const browser = createToken(dbs.meta, { label: "browser", expiresAt: null });
+		const other = createToken(dbs.meta, { label: "another", expiresAt: null });
+		const hostId = new MetaDAL(dbs.meta).createHost({
+			type: "ssh",
+			label: "pi",
+			sshHost: "pi@pi.local",
+		}).id;
+		const writer = await openWindow(browser.token, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+		writer.ws.send(encodeMessage({ type: "SPAWN", hostId, cols: 80, rows: 24 } as ProtocolMessage));
+		await eventually(() => expect(writer.holder()).toBe(writer.clientId));
+		const second = await openWindow(browser.token, "01ARZ3NDEKTSV4RRFFQ69G5FAW");
+		const bystander = await openWindow(other.token, "01ARZ3NDEKTSV4RRFFQ69G5FAX");
+		bystander.ws.send(encodeMessage({ type: "ATTACH", channelId: TERMINAL }));
+		await eventually(() => expect(bystander.holder()).toBe(writer.clientId));
+
+		expect((await disconnect(browser.id)).statusCode).toBe(200);
+
+		for (const window of [writer, second])
+			await eventually(() => expect(window.closed()).toEqual({ code: 1000, told: true }));
+		// Its lock is free to who asks, at once, on the terminal that still runs.
+		bystander.ws.send(encodeMessage({ type: "WRITE_CLAIM", channelId: TERMINAL }));
+		await eventually(() => expect(bystander.holder()).toBe(bystander.clientId));
+		expect(bystander.closed()).toBeNull();
+		expect(bystander.received.some((m) => m.type === "DISCONNECTED")).toBe(false);
+		expect(new MetaDAL(dbs.meta).getChannel(TERMINAL)?.status).not.toBe("dead");
+
+		// The same token signs in again, and finds its terminal.
+		const back = await openWindow(browser.token);
+		const sync = back.received.find((m) => m.type === "STATE_SYNC");
+		expect(sync?.type === "STATE_SYNC" && sync.channels.map((c) => c.channelId)).toEqual([
+			TERMINAL,
+		]);
+		// A disconnection is not a refused credential.
+		expect(log.events("auth.failure")).toEqual([]);
+		for (const { ws } of [bystander, back]) ws.terminate();
+	});
+
+	it("tells and closes the other windows when releasing the first one fails", async () => {
+		const browser = createToken(dbs.meta, { label: "browser", expiresAt: null });
+		const first = await openWindow(browser.token);
+		const second = await openWindow(browser.token);
+		vi.spyOn(SessionManager.prototype, "removeClient").mockImplementationOnce(() => {
+			throw new Error("the store is busy");
+		});
+
+		expect((await disconnect(browser.id)).statusCode).toBe(200);
+
+		for (const window of [first, second])
+			await eventually(() => expect(window.closed()).toEqual({ code: 1000, told: true }));
+	});
+});
+
 describe("keystrokes leave no trace in the logs", () => {
 	// Every keystroke is a frame. A line per frame at the default level, even one
 	// naming only the frame's type, records when and how fast the user types.

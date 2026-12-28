@@ -8,6 +8,7 @@ import { useSessionStore } from "../stores/session.js";
 import { useToastStore } from "../stores/toast.js";
 import { initHubPort } from "../utils/hub-url.js";
 import { IPC_FALLBACK_RELOAD_KEY, resetIpcFallbackForTests } from "../utils/tauri-ipc-fallback.js";
+import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
 import { createWsClient } from "./ws-client.js";
 
 const ipc = vi.hoisted(() => ({
@@ -826,6 +827,7 @@ describe("DesktopWsClient", () => {
 
 describe("DesktopWsClient — under the session store", () => {
 	afterEach(() => {
+		resetWindowDisconnectedForTests();
 		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
 		ipc.invoke.mockReset();
 		vi.useRealTimers();
@@ -834,7 +836,7 @@ describe("DesktopWsClient — under the session store", () => {
 
 	// Its connect() cancels the retry, which alone announced a reconnection: the other terminals
 	// stayed detached, and each message was handled twice from then on (#1466).
-	it("does the work of a reconnection once when a terminal connects before the retry", async () => {
+	it("does the work of a reconnection once when a terminal connects before the retry, and none once disconnected by someone", async () => {
 		vi.useFakeTimers();
 		let connects = 0;
 		// The hub's REST answers come on channels too: this one is the relay's.
@@ -886,6 +888,17 @@ describe("DesktopWsClient — under the session store", () => {
 			await vi.advanceTimersByTimeAsync(1000);
 			expect(sent).toEqual(["AUTH", "AUTH", "AUTH"]);
 			expect(session.reconnectCount).toBe(2);
+
+			// Someone disconnects this device (#96): told once, and dialed by nobody.
+			const disconnected = vi.fn();
+			session.wsClient.onDisconnect(disconnected);
+			relay?.(relayFrame(encodeMessage({ type: "DISCONNECTED" }), 2n));
+			relay?.({ event: "closed" });
+			expect(session.connected).toBe(false);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+			await expect(session.connect()).rejects.toThrow("disconnected");
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(connects).toBe(3);
 		} finally {
 			session.disconnect();
 		}

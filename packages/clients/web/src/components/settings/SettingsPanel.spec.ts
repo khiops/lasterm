@@ -268,7 +268,7 @@ describe("Settings: the menu", () => {
 		},
 	);
 
-	it("lists the desktop application's seventeen pages, in their order (#1378)", async () => {
+	it("lists the desktop application's eighteen pages, in their order (#1378)", async () => {
 		vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn(async () => null) });
 		mountPanel({ category: "terminal" });
 		await open();
@@ -281,7 +281,7 @@ describe("Settings: the menu", () => {
 			["appearance", "wallpaper", "tabs", "panes"],
 			["terminal", "profiles", "environment", "channels", "search", "keybindings"],
 			["transfer", "agents", "elevation"],
-			["startup", "desktop", "confirmations", "logs"],
+			["startup", "desktop", "devices", "confirmations", "logs"],
 		]);
 		expect(
 			[...document.querySelectorAll(".category-nav button")].map((page) =>
@@ -303,6 +303,7 @@ describe("Settings: the menu", () => {
 			"Elevation",
 			"Startup",
 			"Desktop",
+			"Devices",
 			"Confirmations",
 			"Logs",
 		]);
@@ -323,7 +324,7 @@ describe("Settings: the menu", () => {
 			["Display", 4],
 			["Terminal", 6],
 			["Hosts", 3],
-			["Application", 3],
+			["Application", 4],
 		]);
 		settingsStore.activeScope = "host";
 		await settle();

@@ -165,6 +165,7 @@ describe("Settings › Devices: the list", () => {
 	it("shows who is connected, then who can come back, and nobody else", async () => {
 		hub = [
 			credential("never", "Safari on iPad"),
+			credential("new", "Firefox on Linux", { created_at: at(2026, 0, 10, 14, 0) }),
 			credential("lastyear", "", { last_used_at: at(2025, 11, 21, 10, 0) }),
 			connected("primary", "Primary", { current: true, connected_since: at(2026, 0, 9, 8, 5) }),
 			credential("removed", "Removed", { revoked_at: PAST }),
@@ -182,6 +183,7 @@ describe("Settings › Devices: the list", () => {
 			"Desktop app This window Connected since January 9 at 08:05 AM",
 			"Edge on Windows Connected since 01:40 PM, 2 windows Disconnect Remove",
 			"Safari on iPad Paired: January 2 Remove",
+			"Firefox on Linux Paired: January 10 Remove",
 			"Unnamed device Last seen: December 21, 2025 Remove",
 			"Paired from 192.0.2.7 Last seen: 11:15 AM Remove",
 		]);
@@ -232,6 +234,20 @@ describe("Settings › Devices: the list", () => {
 		app?.unmount();
 		app = null;
 		await flush(20_000);
+		expect(reads()).toBe(1);
+	});
+
+	it("reads nothing once an action ends after the page is left", async () => {
+		await mount();
+		let answer: (response: Response) => void = () => {};
+		reply("POST /edge/disconnect", () => new Promise((resolve) => (answer = resolve)));
+		await click("Disconnect", row("edge"));
+		app?.unmount();
+		app = null;
+
+		answer(json({ ok: true }));
+		await flush(20_000);
+
 		expect(reads()).toBe(1);
 	});
 
@@ -391,6 +407,38 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		await flush(5_000);
 		expect(alerts()).toEqual([]);
 		expect(status()).toBe("Firefox on Linux: removed");
+	});
+
+	it("keeps the tick and the error of the other rows", async () => {
+		hub.push(connected("ipad", "Safari on iPad"));
+		await mount();
+		await tick("firefox");
+		reply("POST /edge/disconnect", () => refusal(500, "the store is busy"));
+		await click("Disconnect", row("edge"));
+
+		await click("Disconnect", row("ipad"));
+
+		expect(ticks().sort()).toEqual(["edge", "firefox"]);
+		expect(alerts(row("edge"))).toEqual(["Not disconnected: the store is busy"]);
+	});
+
+	it("gives up a request left without an answer, and goes on with the next", async () => {
+		hub.push(connected("ipad", "Safari on iPad"));
+		await mount();
+		const answering = mocks.hubFetch.getMockImplementation();
+		mocks.hubFetch.mockImplementation((url: string, init: RequestInit) =>
+			url.endsWith("/edge/disconnect")
+				? new Promise((_, reject) =>
+						init.signal?.addEventListener("abort", () => reject(new Error("no answer"))),
+					)
+				: answering?.(url, init),
+		);
+
+		await click("Disconnect all the others");
+		await flush(27_000);
+
+		expect(actions()).toEqual(["POST /ipad/disconnect"]);
+		expect(alerts(row("edge"))).toEqual(["Not disconnected: no answer"]);
 	});
 
 	it("takes a device that is already gone as done", async () => {

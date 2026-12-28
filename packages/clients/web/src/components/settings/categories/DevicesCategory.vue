@@ -144,6 +144,8 @@ type Device = Credential & { name: string };
 /** The credential the desktop application holds: the hub's own, which cannot be removed. */
 const DESKTOP = "primary";
 const READ_EVERY_MS = 5_000;
+/** The desktop's relay has its own limit, 25 s; this one is the browser's. */
+const ANSWER_WITHIN_MS = 27_000;
 
 const auth = useAuthStore();
 const session = useSessionStore();
@@ -161,12 +163,24 @@ function counted(one: LocalizedMessage, other: LocalizedMessage, count: number):
 	});
 }
 
-function request(path: string, method: string, signal?: AbortSignal): Promise<Response> {
-	return hubFetch(`${hubBaseUrl()}/api/auth/tokens${path}`, {
-		method,
-		headers: { Authorization: `Bearer ${auth.token ?? ""}` },
-		...(signal ? { signal } : {}),
-	});
+/** Ask the hub, take its answer, and give up when it is too long to come. */
+async function request<T>(
+	path: string,
+	method: string,
+	take: (response: Response) => T | Promise<T>,
+	giveUp = new AbortController(),
+): Promise<T> {
+	const limit = setTimeout(() => giveUp.abort(), ANSWER_WITHIN_MS);
+	try {
+		const response = await hubFetch(`${hubBaseUrl()}/api/auth/tokens${path}`, {
+			method,
+			headers: { Authorization: `Bearer ${auth.token ?? ""}` },
+			signal: giveUp.signal,
+		});
+		return await take(response);
+	} finally {
+		clearTimeout(limit);
+	}
 }
 
 // ─── The list ────────────────────────────────────────────────────────────────
@@ -177,6 +191,8 @@ const readError = ref<string | null>(null);
 /** The reading under way: one at most, and the only one whose answer is shown. */
 let reading: AbortController | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
+/** The page was left: an action still ends, and nothing more is read. */
+let left = false;
 
 /** Connected, or a paired browser that can still come back. */
 function isListed(credential: Credential): boolean {
@@ -215,18 +231,21 @@ async function read(): Promise<void> {
 	if (reading !== null) return;
 	const mine = new AbortController();
 	reading = mine;
-	// The desktop's relay has its own limit, 25 s; this one is the browser's.
-	const limit = setTimeout(() => mine.abort(), 27_000);
 	let list: Credential[] | null = null;
 	let failure: string | null = null;
 	try {
-		const response = await request("", "GET", mine.signal);
-		if (response.ok) list = ((await response.json()) as { tokens: Credential[] }).tokens;
-		else failure = (await hubRefusal(response)).message;
+		await request(
+			"",
+			"GET",
+			async (response) => {
+				if (response.ok) list = ((await response.json()) as { tokens: Credential[] }).tokens;
+				else failure = (await hubRefusal(response)).message;
+			},
+			mine,
+		);
 	} catch (error) {
 		failure = runtimeDiagnostic(error).detail ?? "";
 	}
-	clearTimeout(limit);
 	// Given up since: an action has changed what it would show, or the page is not shown any more.
 	if (reading !== mine) return;
 	reading = null;
@@ -242,7 +261,7 @@ function giveUpReading(): void {
 /** What the hub says now, whatever a reading asked for earlier would have said. */
 function readAgain(): void {
 	giveUpReading();
-	if (session.authenticated) void read();
+	if (session.authenticated && !left) void read();
 }
 
 watch(
@@ -257,6 +276,7 @@ watch(
 	{ immediate: true },
 );
 onUnmounted(() => {
+	left = true;
 	clearInterval(timer);
 	giveUpReading();
 });
@@ -301,11 +321,15 @@ function dateText(iso: string, withTime: boolean): string {
 	const now = new Date();
 	const time = { hour: "2-digit", minute: "2-digit" } as const;
 	if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString(language.formatLocale, time);
+	return dayText(date, withTime ? time : {});
+}
+
+function dayText(date: Date, time: Intl.DateTimeFormatOptions = {}): string {
 	return date.toLocaleString(language.formatLocale, {
-		...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+		...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
 		day: "numeric",
 		month: "long",
-		...(withTime ? time : {}),
+		...time,
 	});
 }
 
@@ -317,7 +341,7 @@ function whenText(device: Device): string {
 			: text(copy.connectedSince, { date });
 	}
 	return device.last_used_at === null
-		? text(copy.pairedOn, { date: dateText(device.created_at, false) })
+		? text(copy.pairedOn, { date: dayText(new Date(device.created_at)) })
 		: text(copy.lastSeen, { date: dateText(device.last_used_at, false) });
 }
 
@@ -355,38 +379,46 @@ const acting = ref(false);
 const errors = ref<Readonly<Record<string, string>>>({});
 
 type Action = {
-	send: (id: string) => Promise<Response>;
+	/** Why it failed, or null. */
+	send: (id: string) => Promise<string | null>;
 	failed: LocalizedMessage;
 	one: LocalizedMessage;
 	other: LocalizedMessage;
 };
+/** 404 is none: the device is already gone. */
+async function refusal(response: Response): Promise<string | null> {
+	return response.ok || response.status === 404 ? null : (await hubRefusal(response)).message;
+}
 const DISCONNECT: Action = {
-	send: (id) => request(`/${encodeURIComponent(id)}/disconnect`, "POST"),
+	send: (id) => request(`/${encodeURIComponent(id)}/disconnect`, "POST", refusal),
 	failed: copy.disconnectFailed,
 	one: copy.disconnectedOne,
 	other: copy.disconnectedOther,
 };
 const REMOVE: Action = {
-	send: (id) => request(`/${encodeURIComponent(id)}`, "DELETE"),
+	send: (id) => request(`/${encodeURIComponent(id)}`, "DELETE", refusal),
 	failed: copy.removeFailed,
 	one: copy.removedOne,
 	other: copy.removedOther,
 };
 
-/** One request per device, each in its turn: one that fails keeps its row ticked, and stops none. */
-async function act(action: Action, targets: readonly Device[]): Promise<void> {
+/**
+ * One request per device, each in its turn: one that fails keeps its row ticked with the error, and
+ * stops none. The rows not chosen keep their tick and their error.
+ */
+async function act(action: Action, chosen: readonly Device[], targets = chosen): Promise<void> {
 	if (acting.value || targets.length === 0) return;
 	acting.value = true;
 	done.value = null;
-	errors.value = {};
 	const acted: string[] = [];
 	const failures: Record<string, string> = {};
+	const asked = new Set(chosen.map(({ id }) => id));
+	const othersErrors = () => Object.entries(errors.value).filter(([id]) => !asked.has(id));
+	errors.value = Object.fromEntries(othersErrors());
 	for (const { id, name } of targets) {
 		let failure: string | null = null;
 		try {
-			const response = await action.send(id);
-			// 404: the device is already gone.
-			if (!response.ok && response.status !== 404) failure = (await hubRefusal(response)).message;
+			failure = await action.send(id);
 		} catch (error) {
 			failure = runtimeDiagnostic(error).detail ?? "";
 		}
@@ -394,8 +426,11 @@ async function act(action: Action, targets: readonly Device[]): Promise<void> {
 		else failures[id] = text(action.failed, { detail: failure });
 	}
 	await keepingKeyboard(() => {
-		errors.value = failures;
-		tickedIds.value = new Set(Object.keys(failures));
+		errors.value = { ...Object.fromEntries(othersErrors()), ...failures };
+		tickedIds.value = new Set([
+			...[...tickedIds.value].filter((id) => !asked.has(id)),
+			...Object.keys(failures),
+		]);
 		if (acted.length > 0)
 			done.value = text(isSingular(language.locale, acted.length) ? action.one : action.other, {
 				names: namesText(acted),
@@ -409,8 +444,12 @@ function namesText(names: readonly string[]): string {
 	return new Intl.ListFormat(language.locale).format(names);
 }
 
-function disconnect(targets: readonly Device[]): void {
-	void act(DISCONNECT, targets.filter((device) => device.windows > 0));
+function disconnect(chosen: readonly Device[]): void {
+	void act(
+		DISCONNECT,
+		chosen,
+		chosen.filter((device) => device.windows > 0),
+	);
 }
 
 // ─── Removing, once confirmed ────────────────────────────────────────────────

@@ -283,12 +283,12 @@ export const devicesMessages = {
 		"{names} はすぐに切断されます。再び接続するには新しいコードが必要です。ターミナルは動作を続けます。",
 	],
 	help: [
-		"A disconnected device comes back only if someone chooses “Reconnect” on it or opens Lasterm there again. A removed device needs a new code. In both cases, your terminals keep running.",
-		"Un appareil déconnecté ne revient que si quelqu’un y choisit « Se reconnecter » ou y rouvre Lasterm. Un appareil retiré doit saisir un nouveau code. Dans les deux cas, vos terminaux continuent.",
-		"Un dispositivo desconectado solo vuelve si alguien elige «Volver a conectar» en él o abre Lasterm allí de nuevo. Un dispositivo quitado necesita un código nuevo. En ambos casos, tus terminales siguen en marcha.",
-		"Ein getrenntes Gerät kommt nur zurück, wenn dort jemand „Erneut verbinden“ wählt oder Lasterm wieder öffnet. Ein entferntes Gerät braucht einen neuen Code. In beiden Fällen laufen Ihre Terminals weiter.",
-		"Um dispositivo desconectado só volta se alguém escolher “Reconectar” nele ou abrir o Lasterm nele de novo. Um dispositivo removido precisa de um novo código. Nos dois casos, seus terminais continuam em execução.",
-		"断开的设备只有在有人在该设备上选择“重新连接”或再次打开 Lasterm 时才会回来。已移除的设备需要新的配对码。无论哪种情况，您的终端都会继续运行。",
+		"A disconnected device comes back if someone chooses “Reconnect” on it or opens Lasterm there again. A removed device needs a new code. In both cases, your terminals keep running.",
+		"Un appareil déconnecté revient si quelqu’un y choisit « Se reconnecter » ou y rouvre Lasterm. Un appareil retiré doit saisir un nouveau code. Dans les deux cas, vos terminaux continuent.",
+		"Un dispositivo desconectado vuelve si alguien elige «Volver a conectar» en él o abre Lasterm allí de nuevo. Un dispositivo quitado necesita un código nuevo. En ambos casos, tus terminales siguen en marcha.",
+		"Ein getrenntes Gerät kommt zurück, wenn dort jemand „Erneut verbinden“ wählt oder Lasterm wieder öffnet. Ein entferntes Gerät braucht einen neuen Code. In beiden Fällen laufen Ihre Terminals weiter.",
+		"Um dispositivo desconectado volta se alguém escolher “Reconectar” nele ou abrir o Lasterm nele de novo. Um dispositivo removido precisa de um novo código. Nos dois casos, seus terminais continuam em execução.",
+		"有人在已断开的设备上选择“重新连接”或再次打开 Lasterm 时，该设备会重新连接。已移除的设备需要新的配对码。无论哪种情况，您的终端都会继续运行。",
 		"切断したデバイスは、そのデバイスで「再接続」を選ぶか、Lasterm を開き直すと戻ります。削除したデバイスには新しいコードが必要です。どちらの場合も、ターミナルは動作を続けます。",
 	],
 	cutTitle: [

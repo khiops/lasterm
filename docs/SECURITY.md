@@ -121,7 +121,7 @@ to revoke is recorded as `token.revoke`, refused or not, naming the credential t
 **Disconnecting a device:** `POST /api/auth/tokens/:id/disconnect` closes the sockets a token opened
 and leaves the token valid, the primary one included (#96). It is not a barrier: whoever is at that
 device can choose "Reconnect" or open Lasterm there again. Removing the device, which revokes its
-token, is what keeps it out. Every answer of the route is recorded as `token.disconnect`. Settings ›
+token, is what keeps it out. Each 200 and 404 of the route is recorded as `token.disconnect`. Settings ›
 Devices lists the devices and does both. A browser's name there is the one it gave itself when it was
 paired, at most 64 characters shown as text, or the address it paired from: it helps to tell devices
 apart and proves nothing.

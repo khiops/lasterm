@@ -191,12 +191,12 @@ describe("GET /api/auth/tokens, who is connected (#96)", () => {
 		const all = await listedBy(browser.token);
 		expect(all.get("primary")).toMatchObject({
 			windows: 1,
-			connected_since: expect.stringMatching(/^2026-01-05T12:00/),
+			connected_since: expect.stringMatching(/^2026-01-05T12:00:0\d\.\d{3}Z$/),
 			current: false,
 		});
 		expect(all.get(browser.id)).toMatchObject({
 			windows: 2,
-			connected_since: expect.stringMatching(/^2026-01-05T10:00/),
+			connected_since: expect.stringMatching(/^2026-01-05T10:00:0\d\.\d{3}Z$/),
 			current: true,
 		});
 		expect([...all.values()].reduce((total, entry) => total + entry.windows, 0)).toBe(3);
@@ -205,7 +205,7 @@ describe("GET /api/auth/tokens, who is connected (#96)", () => {
 		await vi.waitFor(async () =>
 			expect((await listedBy(TEST_TOKEN)).get(browser.id)).toMatchObject({
 				windows: 1,
-				connected_since: expect.stringMatching(/^2026-01-05T11:00/),
+				connected_since: expect.stringMatching(/^2026-01-05T11:00:0\d\.\d{3}Z$/),
 				current: false,
 			}),
 		);
@@ -308,8 +308,18 @@ describe("POST /api/auth/tokens/:id/disconnect (#96)", () => {
 
 		await disconnect("primary", { authorization: `Bearer ${browser.token}` });
 		await disconnect("01HZZZZZZZZZZZZZZZZZZZZZZZ");
-		// Not an id at all: refused, and not written down.
+		// Not an id at all: the refusal is recorded, without what was sent.
 		await disconnect("not-an-id");
+
+		// Removed, then one with two windows: one event all the same.
+		const removed = createToken(dbs.meta, { label: "removed", expiresAt: null });
+		dbs.meta
+			.prepare("UPDATE auth_tokens SET revoked_at = '2026-01-01T00:00:00.000Z' WHERE id = ?")
+			.run(removed.id);
+		await disconnect(removed.id);
+		await openWindow(browser.token);
+		await openWindow(browser.token);
+		await disconnect(browser.id);
 
 		const events = recorded.filter(({ event }) => String(event).startsWith("token."));
 		const asked = { event: "token.disconnect", sourceIp: "127.0.0.1" };
@@ -322,6 +332,8 @@ describe("POST /api/auth/tokens/:id/disconnect (#96)", () => {
 				outcome: "not_found",
 			},
 			{ ...asked, tokenId: "<withheld>", byTokenId: "primary", outcome: "not_found" },
+			{ ...asked, tokenId: removed.id, byTokenId: "primary", outcome: "not_found" },
+			{ ...asked, tokenId: browser.id, byTokenId: "primary", outcome: "disconnected" },
 		]);
 	});
 });

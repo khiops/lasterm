@@ -2,7 +2,8 @@
  * The name a browser gives itself when it pairs (#96), "Edge on Windows", from its user agent. It is
  * a help to tell the devices of the list apart, never a proof of anything. Null when either half is
  * not one of those below: another browser usually calls itself Chrome or Safari too, and says what
- * it is with a word of its own, so a word that is not known here means no name.
+ * it is with a word of its own, so a word that is not known here means no name. One that adds no word
+ * gets the name it borrows.
  */
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 

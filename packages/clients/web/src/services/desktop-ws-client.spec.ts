@@ -1,6 +1,6 @@
 import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useConfigStore } from "../stores/config.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useRecordingsStore } from "../stores/recordings.js";
@@ -8,7 +8,10 @@ import { useSessionStore } from "../stores/session.js";
 import { useToastStore } from "../stores/toast.js";
 import { initHubPort } from "../utils/hub-url.js";
 import { IPC_FALLBACK_RELOAD_KEY, resetIpcFallbackForTests } from "../utils/tauri-ipc-fallback.js";
-import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
+import {
+	markWindowDisconnected,
+	resetWindowDisconnectedForTests,
+} from "../utils/window-disconnected.js";
 import { createWsClient } from "./ws-client.js";
 
 const ipc = vi.hoisted(() => ({
@@ -1009,6 +1012,28 @@ describe("DesktopWsClient — Tauri's IPC fell back to postMessage (#822)", () =
 		await vi.advanceTimersByTimeAsync(120_000);
 		expect(connects()).toBe(1);
 		expect(reload).toHaveBeenCalledTimes(1);
+		client.close();
+	});
+
+	it("does not reload for a send refused once someone disconnected this device (#96)", async () => {
+		onTestFinished(resetWindowDisconnectedForTests);
+		vi.useFakeTimers();
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		refuseEverySend();
+		const client = createWsClient();
+		await client.connect("ws://127.0.0.1:4100/ws");
+
+		client.send({ type: "AUTH", token: "t" });
+		markWindowDisconnected();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(ipc.invoke).toHaveBeenCalledWith(
+			"relay_hub_ws_send",
+			expect.anything(),
+			expect.anything(),
+		);
+		expect(reload).not.toHaveBeenCalled();
 		client.close();
 	});
 

@@ -522,6 +522,7 @@ describe("panes closing, and the connection coming back", () => {
 				onTestFinished(() => void vi.unstubAllGlobals());
 			}
 			const client = createWsClient();
+			onTestFinished(() => client.close());
 			await client.connect("wss://hub.test/ws");
 			// The real client's life, under the messages the test plays.
 			socket.client.onDisconnect = client.onDisconnect.bind(client);

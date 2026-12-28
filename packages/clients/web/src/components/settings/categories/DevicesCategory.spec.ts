@@ -251,6 +251,19 @@ describe("Settings › Devices: the list", () => {
 		expect(reads()).toBe(1);
 	});
 
+	it("reads nothing once an action ends after its window lost the connection", async () => {
+		await mount();
+		let answer: (response: Response) => void = () => {};
+		reply("POST /edge/disconnect", () => new Promise((resolve) => (answer = resolve)));
+		await click("Disconnect", row("edge"));
+		useSessionStore().authenticated = false;
+
+		answer(json({ ok: true }));
+		await flush(20_000);
+
+		expect(reads()).toBe(1);
+	});
+
 	it("reads nothing while its window is disconnected, and at once when it is back", async () => {
 		await mount();
 		useSessionStore().authenticated = false;
@@ -422,6 +435,32 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		expect(alerts(row("edge"))).toEqual(["Not disconnected: the store is busy"]);
 	});
 
+	it("removes none of several on Cancel", async () => {
+		await mount();
+		await tick("edge");
+		await tick("firefox");
+		await click("Remove");
+
+		await click("Cancel", dialog());
+
+		expect(actions()).toEqual([]);
+		expect(ticks()).toEqual(["edge", "firefox"]);
+	});
+
+	it("goes on with the next one when the hub refuses to disconnect the first", async () => {
+		hub.push(connected("ipad", "Safari on iPad"));
+		await mount();
+		await tick("edge");
+		await tick("ipad");
+		reply("POST /edge/disconnect", () => refusal(500, "the store is busy"));
+
+		await click("Disconnect");
+
+		expect(actions()).toEqual(["POST /edge/disconnect", "POST /ipad/disconnect"]);
+		expect(alerts(row("edge"))).toEqual(["Not disconnected: the store is busy"]);
+		expect(ticks()).toEqual(["edge"]);
+	});
+
 	it("gives up a request left without an answer, and goes on with the next", async () => {
 		hub.push(connected("ipad", "Safari on iPad"));
 		await mount();
@@ -441,18 +480,22 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		expect(alerts(row("edge"))).toEqual(["Not disconnected: no answer"]);
 	});
 
-	it("takes a device that is already gone as done", async () => {
+	it.each([
+		["Disconnect", "POST /edge/disconnect", "disconnected"],
+		["Remove", "DELETE /edge", "removed"],
+	])("takes a device that is already gone as done: %s", async (label, request, said) => {
 		await mount();
-		reply("POST /edge/disconnect", () => {
+		reply(request, () => {
 			hub = hub.filter((one) => one.id !== "edge");
 			return refusal(404, "Token not found");
 		});
 
-		await click("Disconnect", row("edge"));
+		await click(label, row("edge"));
+		if (label === "Remove") await click("Remove", dialog());
 
 		expect(alerts()).toEqual([]);
 		expect(row("edge")).toBeNull();
-		expect(status()).toBe("Edge on Windows: disconnected");
+		expect(status()).toBe(`Edge on Windows: ${said}`);
 	});
 
 	it("does not offer to remove when the desktop app is ticked", async () => {

@@ -176,7 +176,7 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 					: null;
 
 			const { id: tokenId, token } = createToken(db, {
-				label: name?.trim() || `Paired from ${clientIp}`,
+				label: name?.trim() ? name : `Paired from ${clientIp}`,
 				expiresAt: tokenExpiresAt,
 			});
 			server.security.pairingCodeVerified({ pairingId: row.id, tokenId, sourceIp: clientIp });

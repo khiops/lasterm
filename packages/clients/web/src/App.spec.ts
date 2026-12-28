@@ -7521,15 +7521,17 @@ describe("a device someone disconnected (#96)", () => {
 		await settle();
 
 		// Another window is another page, with the browser's storage.
+		const storage = { ...localStorage };
 		vi.resetModules();
-		const { createPinia, setActivePinia } = await import("pinia");
-		const { useSessionStore } = await import("./stores/session.js");
-		setActivePinia(createPinia());
-		const session = useSessionStore();
-		await session.connect();
+		const another = await import("./App.fixture.js");
+		onTestFinished(() => another.unmountWindow());
+		const second = await another.mountWindow({ storage });
 
+		// Both windows talk to the socket double of this file, whose hub is the first one.
 		const token = "a".repeat(64);
 		expect(hub.frames("AUTH").map((frame) => frame.token)).toEqual([token, token]);
-		expect(session.authenticated).toBe(true);
+		expect(second.root.querySelector(".app-layout")).not.toBeNull();
+		// The first window's dialog, and no other.
+		expect(document.querySelectorAll(".device-disconnected-dialog")).toHaveLength(1);
 	});
 });

@@ -309,6 +309,15 @@ describe("Settings: the menu", () => {
 		]);
 	});
 
+	it("opens the Devices page from the menu, in a browser too (#96)", async () => {
+		mountPanel({ category: "terminal" });
+		await open();
+		document.querySelector<HTMLElement>('[data-category-id="devices"]')?.click();
+		await vi.waitFor(() =>
+			expect(document.querySelector(".devices-category h3")?.textContent).toBe("Devices"),
+		);
+	});
+
 	/** The names of the groups a screen reader gives, with how many pages each holds. */
 	const named = () =>
 		[...document.querySelectorAll('.category-nav [role="group"]')].map((group) => [

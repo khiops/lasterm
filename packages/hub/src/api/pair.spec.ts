@@ -261,6 +261,7 @@ describe("POST /api/pair/verify", () => {
 			["a name", "Edge on Windows", "Edge on Windows"],
 			// 64 characters, 128 UTF-16 units.
 			["the longest name, in Unicode characters", "\u{1F600}".repeat(64), "\u{1F600}".repeat(64)],
+			["a name with spaces around", " Edge ", " Edge "],
 			["a blank name", "  ", "Paired from 127.0.0.1"],
 			["none", undefined, "Paired from 127.0.0.1"],
 		])("labels the pairing, given %s", async (_, name, label) => {

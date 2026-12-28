@@ -16,7 +16,7 @@ import {
 } from "@lasterm/shared";
 import type { FastifyInstance, LogLevel } from "fastify";
 import { Server as SshServer, utils as sshUtils } from "ssh2";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getBootAssetToken } from "./asset-token.js";
 import { createToken, revokeToken } from "./auth.js";
 import { FakeFilesAgent, sent } from "./files/agent-files.fixture.js";
@@ -40,6 +40,8 @@ import { getTestTls } from "./test-tls.fixture.js";
 const agentEnvironment = vi.hoisted(() => ({ env: {} as Record<string, string> }));
 /** The directory the mocked agent says its terminal is in, once spawned (#834). */
 const agentCwd = vi.hoisted(() => ({ dir: null as string | null }));
+/** What the hub asked of the mocked agents, by message type. */
+const agentAsked = vi.hoisted(() => [] as string[]);
 
 vi.mock("./session/ssh-agent.js", () => {
 	const { EventEmitter } = require("node:events");
@@ -53,6 +55,7 @@ vi.mock("./session/ssh-agent.js", () => {
 		};
 		start = vi.fn().mockResolvedValue(undefined);
 		send = vi.fn((msg: { type: string; requestId?: string; channelId?: string }) => {
+			agentAsked.push(msg.type);
 			if (msg.type === "SPAWN") {
 				const channelId = "01HZZZZZZZZZZZZZZZZZZZZZZY";
 				setImmediate(() => {
@@ -511,22 +514,30 @@ describe("a device disconnected from the list of devices (#96)", () => {
 		}).id;
 		const writer = await openWindow(browser.token, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
 		writer.ws.send(encodeMessage({ type: "SPAWN", hostId, cols: 80, rows: 24 } as ProtocolMessage));
-		await eventually(() => expect(writer.holder()).toBe(writer.clientId));
+		await eventually(() => expect(writer.holder()).toEqual(expect.any(String)));
+		expect(writer.holder()).toBe(writer.clientId);
 		const second = await openWindow(browser.token, "01ARZ3NDEKTSV4RRFFQ69G5FAW");
 		const bystander = await openWindow(other.token, "01ARZ3NDEKTSV4RRFFQ69G5FAX");
 		bystander.ws.send(encodeMessage({ type: "ATTACH", channelId: TERMINAL }));
 		await eventually(() => expect(bystander.holder()).toBe(writer.clientId));
 
+		// A window that is slow to answer the close.
+		writer.ws.pause();
+		agentAsked.length = 0;
+
 		expect((await disconnect(browser.id)).statusCode).toBe(200);
 
-		for (const window of [writer, second])
-			await eventually(() => expect(window.closed()).toEqual({ code: 1000, told: true }));
-		// Its lock is free to who asks, at once, on the terminal that still runs.
+		// Its lock is free to who asks, before its close ends, on the terminal that still runs.
 		bystander.ws.send(encodeMessage({ type: "WRITE_CLAIM", channelId: TERMINAL }));
 		await eventually(() => expect(bystander.holder()).toBe(bystander.clientId));
+		expect(writer.closed()).toBeNull();
+		writer.ws.resume();
+		for (const window of [writer, second])
+			await eventually(() => expect(window.closed()).toEqual({ code: 1000, told: true }));
 		expect(bystander.closed()).toBeNull();
 		expect(bystander.received.some((m) => m.type === "DISCONNECTED")).toBe(false);
-		expect(new MetaDAL(dbs.meta).getChannel(TERMINAL)?.status).not.toBe("dead");
+		expect(new MetaDAL(dbs.meta).getChannel(TERMINAL)?.status).toBe("live");
+		expect(agentAsked).toEqual([]);
 
 		// The same token signs in again, and finds its terminal.
 		const back = await openWindow(browser.token);
@@ -543,9 +554,12 @@ describe("a device disconnected from the list of devices (#96)", () => {
 		const browser = createToken(dbs.meta, { label: "browser", expiresAt: null });
 		const first = await openWindow(browser.token);
 		const second = await openWindow(browser.token);
-		vi.spyOn(SessionManager.prototype, "removeClient").mockImplementationOnce(() => {
-			throw new Error("the store is busy");
-		});
+		const removeClient = vi
+			.spyOn(SessionManager.prototype, "removeClient")
+			.mockImplementationOnce(() => {
+				throw new Error("the store is busy");
+			});
+		onTestFinished(() => removeClient.mockRestore());
 
 		expect((await disconnect(browser.id)).statusCode).toBe(200);
 

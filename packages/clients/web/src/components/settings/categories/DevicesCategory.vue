@@ -144,7 +144,7 @@ type Device = Credential & { name: string };
 /** The credential the desktop application holds: the hub's own, which cannot be removed. */
 const DESKTOP = "primary";
 const READ_EVERY_MS = 5_000;
-/** The desktop's relay has its own limit, 25 s; this one is the browser's. */
+/** The browser's limit. The desktop's relay ignores it and gives up by itself, after its own. */
 const ANSWER_WITHIN_MS = 27_000;
 
 const auth = useAuthStore();

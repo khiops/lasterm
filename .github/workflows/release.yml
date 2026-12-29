@@ -238,14 +238,14 @@ jobs:
             #
             # After a conversion, the next run's publish-release deletes every
             # asset the draft carries, then uploads this run's one at a time. A
-            # rebuild that fails during that step leaves a non-public draft
-            # holding part of the new set and none of the old. Inspect it; do
-            # not assume a shape.
+            # rebuild that fails before it publishes leaves a non-public
+            # draft whose assets can be old, new or missing. Inspect it; do not
+            # assume a shape.
             #
             # Cutting a new version leaves the published release exactly as it is.
             # If the tag also carries drafts, delete them first: a rebuild keeps a
-            # draft only when it targets this commit or is the tag's only draft,
-            # and refuses otherwise (#270).
+            # draft only when it targets this commit, or is the only draft of a
+            # tag that exists, and refuses otherwise (#270).
             #
             # A publication that GitHub applied while the CLI lost the response
             # lands here too, and this refuses it. The release is already complete;
@@ -257,8 +257,8 @@ jobs:
             echo "::error::To rebuild it instead: delete any other draft for the tag, run"
             echo "::error::'gh release edit $TAG_NAME --draft' — unavailable if the release is marked"
             echo "::error::immutable — and dispatch again. That removes it from public view at once, and a"
-            echo "::error::rebuild that fails while publishing leaves a draft holding part or all of the"
-            echo "::error::new assets and none of the old. Inspect it."
+            echo "::error::rebuild that fails before it publishes leaves a draft whose assets can be old,"
+            echo "::error::new or missing. Inspect it."
             echo "::error::If a previous run published this release and then reported failure, the"
             echo "::error::release is already complete: check its assets instead of re-running."
             exit 1
@@ -313,10 +313,10 @@ jobs:
       release: true
       msix: ${{ needs.matrix.outputs.msix == 'true' }}
 
-  # The only job that writes release assets. It installs nothing: the resolver
+  # The only job that writes release assets. It installs no project dependency: the resolver
   # runs under Node's own type stripping, and the rest is gh, jq and coreutils,
   # because this is the job holding a token that can replace what users download.
-  # GitHub's own attestation action is the one exception.
+  # GitHub's own attestation action signs the files at the end.
   publish-release:
     name: Publish Release
     needs: [matrix, create-release, build]

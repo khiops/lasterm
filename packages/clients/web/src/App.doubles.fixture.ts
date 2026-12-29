@@ -156,7 +156,7 @@ export class FakeHub {
 			};
 		},
 		close: (): void => {
-			this.connected = false;
+			if (this.connected) this.drop();
 		},
 		get isConnected(): boolean {
 			return hub().connected;

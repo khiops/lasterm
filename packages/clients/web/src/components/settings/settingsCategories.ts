@@ -31,6 +31,7 @@ export const ALL_CATEGORIES: CategoryDef[] = [
 	{ id: "elevation", group: "hosts", scopes: ["global"] },
 	{ id: "startup", group: "application", scopes: ["global"] },
 	{ id: "desktop", group: "application", scopes: ["global"], desktopOnly: true },
+	{ id: "devices", group: "application", scopes: ["global"] },
 	{ id: "confirmations", group: "application", scopes: ["global"] },
 	{ id: "logs", group: "application", scopes: ["global"] },
 ];

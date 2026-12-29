@@ -1,6 +1,6 @@
 import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useConfigStore } from "../stores/config.js";
 import { useHostsStore } from "../stores/hosts.js";
 import { useRecordingsStore } from "../stores/recordings.js";
@@ -8,6 +8,10 @@ import { useSessionStore } from "../stores/session.js";
 import { useToastStore } from "../stores/toast.js";
 import { initHubPort } from "../utils/hub-url.js";
 import { IPC_FALLBACK_RELOAD_KEY, resetIpcFallbackForTests } from "../utils/tauri-ipc-fallback.js";
+import {
+	markWindowDisconnected,
+	resetWindowDisconnectedForTests,
+} from "../utils/window-disconnected.js";
 import { createWsClient } from "./ws-client.js";
 
 const ipc = vi.hoisted(() => ({
@@ -826,6 +830,7 @@ describe("DesktopWsClient", () => {
 
 describe("DesktopWsClient — under the session store", () => {
 	afterEach(() => {
+		resetWindowDisconnectedForTests();
 		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
 		ipc.invoke.mockReset();
 		vi.useRealTimers();
@@ -834,7 +839,7 @@ describe("DesktopWsClient — under the session store", () => {
 
 	// Its connect() cancels the retry, which alone announced a reconnection: the other terminals
 	// stayed detached, and each message was handled twice from then on (#1466).
-	it("does the work of a reconnection once when a terminal connects before the retry", async () => {
+	it("does the work of a reconnection once when a terminal connects before the retry, and none once disconnected by someone", async () => {
 		vi.useFakeTimers();
 		let connects = 0;
 		// The hub's REST answers come on channels too: this one is the relay's.
@@ -886,6 +891,17 @@ describe("DesktopWsClient — under the session store", () => {
 			await vi.advanceTimersByTimeAsync(1000);
 			expect(sent).toEqual(["AUTH", "AUTH", "AUTH"]);
 			expect(session.reconnectCount).toBe(2);
+
+			// Someone disconnects this device (#96): told once, and dialed by nobody.
+			const disconnected = vi.fn();
+			session.wsClient.onDisconnect(disconnected);
+			relay?.(relayFrame(encodeMessage({ type: "DISCONNECTED" }), 2n));
+			relay?.({ event: "closed" });
+			expect(session.connected).toBe(false);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+			await expect(session.connect()).rejects.toThrow("disconnected");
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(connects).toBe(3);
 		} finally {
 			session.disconnect();
 		}
@@ -997,6 +1013,28 @@ describe("DesktopWsClient — Tauri's IPC fell back to postMessage (#822)", () =
 		expect(connects()).toBe(1);
 		expect(reload).toHaveBeenCalledTimes(1);
 		client.close();
+	});
+
+	it("does not reload for a send refused once someone disconnected this device (#96)", async () => {
+		onTestFinished(resetWindowDisconnectedForTests);
+		vi.useFakeTimers();
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		refuseEverySend();
+		const client = createWsClient();
+		onTestFinished(() => client.close());
+		await client.connect("ws://127.0.0.1:4100/ws");
+
+		client.send({ type: "AUTH", token: "t" });
+		markWindowDisconnected();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(ipc.invoke).toHaveBeenCalledWith(
+			"relay_hub_ws_send",
+			expect.anything(),
+			expect.anything(),
+		);
+		expect(reload).not.toHaveBeenCalled();
 	});
 
 	it("does not reload again when the reload before it brought no raw bytes through", async () => {

@@ -311,6 +311,14 @@ export function listTokens(db: Database): AuthTokenRecord[] {
 	return rows.map(rowToRecord);
 }
 
+/** Whether a credential has this id and was not removed. One that expired or was swept still counts. */
+export function hasUnrevokedToken(db: Database, id: string): boolean {
+	return (
+		db.prepare("SELECT 1 FROM auth_tokens WHERE id = ? AND revoked_at IS NULL").get(id) !==
+		undefined
+	);
+}
+
 /**
  * Revoke a token by ID.
  * Returns true if a token was found and revoked, false if not found or already revoked.

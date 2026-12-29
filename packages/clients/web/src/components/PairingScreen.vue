@@ -43,6 +43,7 @@
 import { computed, nextTick, ref, onMounted } from "vue";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
 import { type PairingFailure, pairingFailureText, pairingMessages as copy, readPairingFailure } from "../i18n/pairing-messages.js";
+import { browserName } from "../utils/browser-name.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { useAuthStore } from "../stores/auth.js";
@@ -104,10 +105,12 @@ async function handleSubmit(): Promise<void> {
 	authenticated.value = false;
 
 	try {
+		// What the list of devices calls this one (#96).
+		const name = browserName(language.locale);
 		const res = await hubFetch(`${hubBaseUrl()}/api/pair/verify`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ code: code.value }),
+			body: JSON.stringify({ code: code.value, ...(name !== null && { name }) }),
 		});
 
 		if (!res.ok) {

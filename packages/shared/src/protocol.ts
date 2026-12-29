@@ -602,6 +602,15 @@ export interface AuthFailMessage {
 	message: string;
 }
 
+/**
+ * Hub → UI: someone disconnected this device from the list of devices (#96). The hub closes the
+ * socket right after. The window says so, and does not connect again until someone asks it to:
+ * its credential still works.
+ */
+export interface DisconnectedMessage {
+	type: "DISCONNECTED";
+}
+
 /** UI → Hub: request to spawn a channel on a host */
 export interface UiSpawnMessage {
 	type: "SPAWN";
@@ -1410,6 +1419,7 @@ export type UiMessage =
 export type HubToUiMessage =
 	| AuthOkMessage
 	| AuthFailMessage
+	| DisconnectedMessage
 	| UiSpawnOkMessage
 	| UiAttachOkMessage
 	| ChannelSizeMessage
@@ -1488,6 +1498,7 @@ export type ProtocolMessage =
 	| AuthMessage
 	| AuthOkMessage
 	| AuthFailMessage
+	| DisconnectedMessage
 	| UiSpawnMessage
 	| UiSpawnOkMessage
 	| UiAttachMessage

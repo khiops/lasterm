@@ -1070,6 +1070,21 @@ the sockets it authenticated at once, without waiting for their next frame. Outp
 not re-checked, so an idle socket whose token merely expires keeps receiving it until the client
 sends a frame or disconnects.
 
+**DISCONNECTED.** Someone disconnected this device from the list of devices (#96):
+
+```typescript
+// Hub → UI (once authenticated)
+{ type: "DISCONNECTED" }
+```
+
+`POST /api/auth/tokens/:id/disconnect` sends it to every socket the token authenticated, releases
+what each holds, a write lock as for any window that leaves (§ 4.5), then closes it with `1000`
+(Normal Closure), reason `DISCONNECTED`. The token is not revoked and the terminals keep running. A
+client that receives it does not reconnect by itself: neither its retry, nor a terminal that opens,
+nor a page that would reload for an update. The web client says that the device was disconnected and
+offers "Reconnect", which loads the page again. A socket that ends without this message is a lost
+connection, dialed again as usual.
+
 A first frame that is not an object with a string `type` is answered as one that is not AUTH, and
 an AUTH whose `token` is not a string as an unknown token: `AUTH_FAIL` and the socket closed. If
 the hub fails while handling a frame, it closes that socket alone with `1011` (Internal Error),
@@ -3237,13 +3252,14 @@ hub drops its record; an interrupted one stays across restarts until it is resum
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
 | POST | `/api/pair` | ● | — → `{ code, expires_at }` (201); max 3 active codes, then 429 `RATE_LIMIT` |
-| POST | `/api/pair/verify` | ○ | `{ code }` → `{ token }`. 400 `INVALID_FORMAT`, 404 `CODE_NOT_FOUND`, 409 `CODE_USED`, 410 `CODE_EXPIRED`, 429 `RATE_LIMIT` for too many attempts from one address |
+| POST | `/api/pair/verify` | ○ | `{ code, name? }` → `{ token }`. `name`, what the browser calls itself ("Edge on Windows"), becomes the token's label, "Paired from" and the address without one or with a blank one; it is a string of at most 64 characters, otherwise 400 `INVALID_NAME`, and the code can still be used. 400 `INVALID_FORMAT`, 404 `CODE_NOT_FOUND`, 409 `CODE_USED`, 410 `CODE_EXPIRED`, 429 `RATE_LIMIT` for too many attempts from one address |
 
 #### Auth Tokens
 
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
-| GET | `/api/auth/tokens` | ● | `{ tokens }`, each `{ id, label, created_at, expires_at, revoked_at, swept_at, last_used_at }`; never the hash |
+| GET | `/api/auth/tokens` | ● | `{ tokens }`, each `{ id, label, created_at, expires_at, revoked_at, swept_at, last_used_at, windows, connected_since, current }`; never the hash. `windows` counts the WebSockets the token authenticated that are open now, `connected_since` is when the oldest of them authenticated, null without one, and `current` is true for the token of the request |
+| POST | `/api/auth/tokens/:id/disconnect` | ● | → `{ ok: true }`, also when the token has no open WebSocket, or 404 `TOKEN_NOT_FOUND` if unknown or revoked. Sends DISCONNECTED to the WebSockets the token authenticated and closes them (§ 4.1); the token is not revoked, and one that has expired gets 200 too. `primary` can be disconnected. Each 200 and 404 is recorded as `token.disconnect` (SECURITY.md § 7.1) |
 | DELETE | `/api/auth/tokens/:id` | ● | → `{ ok: true }`, or 404 `TOKEN_NOT_FOUND` if unknown or already revoked. Closes the WebSockets the token authenticated (`1008 AUTH_REVOKED`). `primary` answers 409 `PRIMARY_TOKEN_NOT_REVOCABLE` and closes nothing: it is retired by replacing `auth.json` (SECURITY.md § 2.1). Every answer is recorded as `token.revoke` (SECURITY.md § 7.1) |
 
 #### Recordings (#80)

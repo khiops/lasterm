@@ -1,31 +1,37 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { listTokens, PRIMARY_TOKEN_ID, revokeToken } from "../auth.js";
-import { type TokenRevocationOutcome, WITHHELD } from "../logging/security-log.js";
+import { hasUnrevokedToken, listTokens, PRIMARY_TOKEN_ID, revokeToken } from "../auth.js";
+import {
+	type TokenDisconnectionOutcome,
+	type TokenRevocationOutcome,
+	WITHHELD,
+} from "../logging/security-log.js";
 import type { Database } from "../storage/sqlite.js";
+import type { WsRoutes } from "../ws/ws-handler.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface TokenRouteOptions {
 	db: Database;
-	/**
-	 * Called once a token is revoked, to end what it already opened. Without it
-	 * a revoked token kept every WebSocket it had authenticated.
-	 */
-	onRevoked?: (tokenId: string) => void;
+	/** The WebSockets each token authenticated: listed here, and ended by a removal or a disconnection. */
+	sockets: Pick<
+		WsRoutes,
+		"closeSocketsForToken" | "connectionsByToken" | "disconnectSocketsForToken"
+	>;
 }
 
-interface RevokeParams {
+interface TokenParams {
 	id: string;
 }
 
 // ─── Route registration ───────────────────────────────────────────────────────
 
 export function registerTokenRoutes(server: FastifyInstance, opts: TokenRouteOptions): void {
-	const { db, onRevoked } = opts;
+	const { db, sockets } = opts;
 
 	// GET /api/auth/tokens — list all tokens (auth required via global hook)
-	server.get("/api/auth/tokens", async (_request: FastifyRequest, reply: FastifyReply) => {
+	server.get("/api/auth/tokens", async (request: FastifyRequest, reply: FastifyReply) => {
 		const records = listTokens(db);
+		const connections = sockets.connectionsByToken();
 
 		// Never expose token hashes — return safe metadata only
 		const tokens = records.map((r) => ({
@@ -36,6 +42,9 @@ export function registerTokenRoutes(server: FastifyInstance, opts: TokenRouteOpt
 			revoked_at: r.revokedAt,
 			swept_at: r.sweptAt,
 			last_used_at: r.lastUsedAt,
+			windows: connections.get(r.id)?.windows ?? 0,
+			connected_since: connections.get(r.id)?.since ?? null,
+			current: r.id === request.authTokenId,
 		}));
 
 		return reply.code(200).send({ tokens });
@@ -45,9 +54,9 @@ export function registerTokenRoutes(server: FastifyInstance, opts: TokenRouteOpt
 	//
 	// Every answer is a security event (SECURITY.md § 7.1), a refusal included:
 	// who ended which credential, or tried to (#522).
-	server.delete<{ Params: RevokeParams }>(
+	server.delete<{ Params: TokenParams }>(
 		"/api/auth/tokens/:id",
-		async (request: FastifyRequest<{ Params: RevokeParams }>, reply: FastifyReply) => {
+		async (request: FastifyRequest<{ Params: TokenParams }>, reply: FastifyReply) => {
 			const { id } = request.params;
 			const record = (outcome: TokenRevocationOutcome) =>
 				server.security.tokenRevocation({
@@ -88,7 +97,34 @@ export function registerTokenRoutes(server: FastifyInstance, opts: TokenRouteOpt
 
 			// Recorded before the sockets it closes, whose own records follow it.
 			record("revoked");
-			onRevoked?.(id);
+			sockets.closeSocketsForToken(id);
+			return reply.code(200).send({ ok: true });
+		},
+	);
+
+	// POST /api/auth/tokens/:id/disconnect — end a credential's connections, which can come back:
+	// the credential is not revoked (#96). The primary token's too, unlike its removal.
+	server.post<{ Params: TokenParams }>(
+		"/api/auth/tokens/:id/disconnect",
+		async (request: FastifyRequest<{ Params: TokenParams }>, reply: FastifyReply) => {
+			const { id } = request.params;
+			const record = (outcome: TokenDisconnectionOutcome) =>
+				server.security.tokenDisconnection({
+					tokenId: id,
+					byTokenId: request.authTokenId ?? WITHHELD,
+					sourceIp: request.ip,
+					outcome,
+				});
+
+			if (!hasUnrevokedToken(db, id)) {
+				record("not_found");
+				return reply.code(404).send({
+					error: { code: "TOKEN_NOT_FOUND", message: "Token not found or already revoked" },
+				});
+			}
+
+			record("disconnected");
+			sockets.disconnectSocketsForToken(id);
 			return reply.code(200).send({ ok: true });
 		},
 	);

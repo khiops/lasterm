@@ -96,6 +96,9 @@
 								<DesktopCategory
 									v-else-if="settingsStore.activeCategory === 'desktop'"
 								/>
+								<DevicesCategory
+									v-else-if="settingsStore.activeCategory === 'devices'"
+								/>
 								<ConfirmationsCategory
 									v-else-if="settingsStore.activeCategory === 'confirmations'"
 								/>
@@ -143,6 +146,7 @@ import DisplayLanguageSetting from './DisplayLanguageSetting.vue';
 import AgentManagerCategory from './categories/AgentManagerCategory.vue';
 import AppearanceCategory from './categories/AppearanceCategory.vue';
 import DesktopCategory from './categories/DesktopCategory.vue';
+import DevicesCategory from './categories/DevicesCategory.vue';
 import ConfirmationsCategory from './categories/ConfirmationsCategory.vue';
 import ElevationCategory from './categories/ElevationCategory.vue';
 import EnvironmentCategory from './categories/EnvironmentCategory.vue';

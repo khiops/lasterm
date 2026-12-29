@@ -244,6 +244,49 @@ describe("POST /api/pair/verify", () => {
 		expect(body.error.code).toBe("CODE_USED");
 	});
 
+	describe("with the name a browser gives itself (#96)", () => {
+		const issueCode = async () => {
+			const res = await server.inject({ method: "POST", url: "/api/pair", headers: authHeader() });
+			return res.json<{ code: string }>().code;
+		};
+		const verify = (payload: Record<string, unknown>) =>
+			server.inject({ method: "POST", url: "/api/pair/verify", payload });
+		const labels = () =>
+			dbs.meta
+				.prepare("SELECT label FROM auth_tokens WHERE id <> 'primary'")
+				.all()
+				.map((row) => (row as { label: string }).label);
+
+		it.each([
+			["a name", "Edge on Windows", "Edge on Windows"],
+			// 64 characters, 128 UTF-16 units.
+			["the longest name, in Unicode characters", "\u{1F600}".repeat(64), "\u{1F600}".repeat(64)],
+			["a name with spaces around", " Edge ", " Edge "],
+			["a blank name", "  ", "Paired from 127.0.0.1"],
+			["none", undefined, "Paired from 127.0.0.1"],
+		])("labels the pairing, given %s", async (_, name, label) => {
+			const res = await verify({ code: await issueCode(), ...(name !== undefined && { name }) });
+
+			expect(res.statusCode).toBe(200);
+			expect(labels()).toEqual([label]);
+		});
+
+		it.each([
+			["65 characters", "x".repeat(65)],
+			["a number", 42],
+			["null", null],
+		])("refuses %s, and the code still pairs", async (_, name) => {
+			const code = await issueCode();
+
+			const refused = await verify({ code, name });
+			expect(refused.statusCode).toBe(400);
+			expect(refused.json<{ error: { code: string } }>().error.code).toBe("INVALID_NAME");
+			expect(labels()).toEqual([]);
+
+			expect((await verify({ code })).statusCode).toBe(200);
+		});
+	});
+
 	it("returns 410 for an expired code", async () => {
 		const createRes = await server.inject({
 			method: "POST",

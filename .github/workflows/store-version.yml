@@ -2,11 +2,12 @@ name: Publish Microsoft Store version
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    # Asked for every hour, run by GitHub a few times a day. The desktop ignores
+    # a manifest older than 48 hours; the script renews it after 12.
+    - cron: '23 * * * *'
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: store-version-publication
@@ -17,6 +18,8 @@ jobs:
     if: github.repository == 'khiops/lasterm' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,11 +27,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - name: Confirm the published submission and update its public manifest
+      - name: Read the version the Store offers and update its public manifest
         env:
-          PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
-          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
-          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/store-version.ts

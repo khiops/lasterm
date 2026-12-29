@@ -119,10 +119,10 @@ is enabled. A failed Store job leaves the GitHub release published.
 Manager role in Partner Center, and an app already published and live. Set
 `STORE_PRODUCT_ID` only once #618's first manual submission is published and live.
 
-The **Publish Microsoft Store version** workflow is scheduled every 15 minutes and can be
-started manually from `main`. It reads the exact Partner Center submission and updates
-`store-version.json` on the `store-publication` branch after confirmation. The Windows desktop
-reads that public file for notices. The workflow does not modify the package or submission.
+The **Publish Microsoft Store version** workflow is scheduled every hour (GitHub runs it a few
+times a day) and can be started manually from `main`. It reads the version offered in the public
+Store catalog, without credentials, and updates `store-version.json` on the `store-publication`
+branch. The Windows desktop reads that public file for notices.
 
 | Configuration | Kind | Value |
 | --- | --- | --- |

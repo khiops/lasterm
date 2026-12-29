@@ -118,6 +118,14 @@ and a restart did not undo it (#515). It is retired by replacing `auth.json`, be
 to revoke is recorded as `token.revoke`, refused or not, naming the credential that asked (#522,
 #537).
 
+**Disconnecting a device:** `POST /api/auth/tokens/:id/disconnect` closes the sockets a token opened
+and does not revoke it, the primary one included (#96). It is not a barrier: whoever is at that
+device can choose "Reconnect" or open Lasterm there again. Removing the device, which revokes its
+token, is what keeps it out. Each 200 and 404 of the route is recorded as `token.disconnect`. Settings ›
+Devices lists the devices and does both. A browser's name there is the one it gave itself when it was
+paired, at most 64 characters shown as text, or the address it paired from: it helps to tell devices
+apart and proves nothing.
+
 **Token rotation:** there is none. No command replaces the token, and no broadcast tells connected
 clients to re-authenticate. Replacing it today means stopping the hub, removing `auth.json`, and
 starting again, which invalidates every browser pairing. The next start records the replacement as
@@ -766,6 +774,7 @@ names that client in a later `write_lock.force`. `tokenId` is the credential's r
 | Write-lock force | `write_lock.force` | `channelId`, `byClientId`, `fromClientId` | A force takes the lock from another client. Forcing a free lock, or one already held, takes nothing and is not recorded |
 | Token rotated | `token.rotate` | `tokenId` (`primary`) | The hub starts with a token in `auth.json` other than the one it last recorded: the replacement of § 2.1, or a substitution nobody asked for |
 | Token revocation | `token.revoke` | `tokenId` (the id the request named: `primary`, a pairing's ULID, `<withheld>` for anything else), `byTokenId` (the credential the request authenticated with, as the REST auth hook validated it: `primary` or a pairing's ULID, held to the same shapes; never the token. Every local client connects from 127.0.0.1, so `sourceIp` alone does not tell them apart), `sourceIp`, `outcome` (`revoked`; `not_found`, no such token or already revoked; `not_revocable`, the primary token) | An authenticated `DELETE /api/auth/tokens/:id` is answered: 200, 404 or 409 (§ 2.1). It comes before the `auth.failure` (`token_no_longer_valid`) of each socket the revocation closes |
+| Token disconnection | `token.disconnect` | `tokenId`, `byTokenId`, `sourceIp`, as for `token.revoke`; `outcome` (`disconnected`, whether or not the token had an open WebSocket; `not_found`, no such token or already revoked) | An authenticated `POST /api/auth/tokens/:id/disconnect` is answered: 200 or 404 (§ 2.1). The sockets it closes record no `auth.failure`: no credential was refused |
 
 Fastify's request log keeps its own auth lines on stdout (WARN on a failure, INFO on a WebSocket
 acceptance), which the desktop captures into `hub.log`. They are diagnostics beside this record,

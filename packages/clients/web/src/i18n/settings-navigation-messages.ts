@@ -54,6 +54,7 @@ export const settingsCategoryMessages = {
 		"桌面应用",
 		"デスクトップ",
 	],
+	devices: ["Devices", "Appareils", "Dispositivos", "Geräte", "Dispositivos", "设备", "デバイス"],
 	agents: ["Agents", "Agents", "Agentes", "Agenten", "Agentes", "代理", "エージェント"],
 	logs: ["Logs", "Journaux", "Registros", "Protokolle", "Logs", "日志", "ログ"],
 	profiles: ["Profiles", "Profils", "Perfiles", "Profile", "Perfis", "配置文件", "プロファイル"],

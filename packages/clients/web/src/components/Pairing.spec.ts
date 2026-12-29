@@ -1,5 +1,5 @@
 import { createPinia } from "pinia";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -108,4 +108,72 @@ it("keeps a generated code and its expiry intact when the language changes", asy
 	} finally {
 		await language.choose("system");
 	}
+});
+
+describe("the name a browser gives itself (#96)", () => {
+	const WINDOWS =
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)";
+	const MAC =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+	const SAFARI = `${MAC} Version/18.1 Safari/605.1.15`;
+	const IPHONE =
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+	const ANDROID = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko)";
+	const CHROME = "Chrome/143.0.0.0 Safari/537.36";
+	const LINUX = "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0";
+
+	/** What the pairing screen sends with the code, from a browser that says `userAgent`. */
+	async function sent(userAgent: string, touchPoints = 0, locale = "en-US"): Promise<unknown> {
+		vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
+		vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(touchPoints);
+		vi.mocked(hubFetch).mockResolvedValueOnce(new Response("{}", { status: 500 }));
+		const { language } = mount(PairingScreen);
+		try {
+			await language.choose(locale);
+			const input = root.querySelector<HTMLInputElement>(".code-input")!;
+			input.value = "00001234";
+			input.dispatchEvent(new Event("input"));
+			await nextTick();
+			root.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+			return JSON.parse(String(vi.mocked(hubFetch).mock.calls[0]?.[1]?.body));
+		} finally {
+			await language.choose("system");
+			vi.restoreAllMocks();
+		}
+	}
+
+	it.each([
+		["Edge on Windows", `${WINDOWS} ${CHROME} Edg/143.0.0.0`, 0],
+		["Chrome on Windows", `${WINDOWS} ${CHROME}`, 10],
+		["Opera on Windows", `${WINDOWS} ${CHROME} OPR/127.0.0.0`, 0],
+		["Edge on Android", `${ANDROID} Chrome/143.0.0.0 Mobile Safari/537.36 EdgA/143.0.0.0`, 5],
+		["Samsung Internet on Android", `${ANDROID} SamsungBrowser/29.0 ${CHROME}`, 5],
+		["Safari on macOS", SAFARI, 0],
+		["Safari on iPad", SAFARI, 5],
+		["Safari on iPhone", `${IPHONE} Version/18.1 Mobile/15E148 Safari/604.1`, 5],
+		["Chrome on iPhone", `${IPHONE} CriOS/143.0.0.0 Mobile/15E148 Safari/604.1`, 5],
+		["Firefox on Linux", LINUX, 0],
+		[
+			"Chrome on ChromeOS",
+			`Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) ${CHROME}`,
+			0,
+		],
+	])("sends %s", async (name, userAgent, touchPoints) => {
+		expect(await sent(userAgent, touchPoints)).toEqual({ code: "00001234", name });
+	});
+
+	it("sends it in the language shown", async () => {
+		expect(await sent(`${WINDOWS} ${CHROME} Edg/143.0.0.0`, 0, "fr")).toEqual({
+			code: "00001234",
+			name: "Edge sur Windows",
+		});
+	});
+
+	it.each([
+		["a browser that also says Chrome", `${WINDOWS} ${CHROME} Vivaldi/7.7`],
+		["a browser with no word of ours", `${WINDOWS} Lynx/2.9`],
+		["a system it does not know", LINUX.replace("X11; Linux x86_64", "Haiku")],
+	])("sends no name for %s", async (_, userAgent) => {
+		expect(await sent(userAgent)).toEqual({ code: "00001234" });
+	});
 });

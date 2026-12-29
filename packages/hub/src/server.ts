@@ -739,7 +739,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			});
 			registerTokenRoutes(server, {
 				db: options.dbManager.meta,
-				onRevoked: (tokenId) => wsRoutes.closeSocketsForToken(tokenId),
+				sockets: wsRoutes,
 			});
 		}
 		await registerUserFonts(server, configDir);

@@ -8,6 +8,7 @@ import { useHostsStore } from "../stores/hosts.js";
 import { useRecordingsStore } from "../stores/recordings.js";
 import { useSessionStore } from "../stores/session.js";
 import { useToastStore } from "../stores/toast.js";
+import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
 import { createWsClient } from "./ws-client.js";
 
 const HUB = "wss://hub.lasterm.test/ws";
@@ -26,7 +27,7 @@ class FakeSocket {
 	onopen: (() => void) | null = null;
 	onerror: (() => void) | null = null;
 	onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
-	onclose: (() => void) | null = null;
+	onclose: ((event: { code: number }) => void) | null = null;
 
 	constructor(readonly url: string) {
 		FakeSocket.dialed.push(this);
@@ -47,9 +48,9 @@ class FakeSocket {
 	}
 
 	/** The connection ended: dropped by the network, or its close went through. */
-	closed(): void {
+	closed(code = 1006): void {
 		this.readyState = FakeSocket.CLOSED;
-		this.onclose?.();
+		this.onclose?.({ code });
 	}
 
 	/** Nobody answered: an error, then the close, promises settling in between. */
@@ -57,7 +58,7 @@ class FakeSocket {
 		this.readyState = FakeSocket.CLOSED;
 		this.onerror?.();
 		await vi.advanceTimersByTimeAsync(0);
-		this.onclose?.();
+		this.onclose?.({ code: 1006 });
 		await vi.advanceTimersByTimeAsync(0);
 	}
 
@@ -92,6 +93,7 @@ describe("the browser's hub client", () => {
 
 	afterEach(() => {
 		client.close();
+		resetWindowDisconnectedForTests();
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
@@ -127,9 +129,12 @@ describe("the browser's hub client", () => {
 		expect(reconnected).not.toHaveBeenCalled();
 	});
 
-	it("reconnects by itself after a drop, once", async () => {
+	it.each([
+		["a drop", 1006],
+		["an ordinary close of the hub", 1000],
+	])("reconnects by itself after %s, once", async (_, code) => {
 		await connected();
-		socket(0).closed();
+		socket(0).closed(code);
 		expect(disconnected).toHaveBeenCalledTimes(1);
 		expect(vi.getTimerCount()).toBe(1);
 		await vi.advanceTimersByTimeAsync(999);
@@ -347,6 +352,29 @@ describe("the browser's hub client", () => {
 		} finally {
 			session.disconnect();
 		}
+	});
+
+	it("dials no more once someone disconnected this device, whoever asks (#96)", async () => {
+		setActivePinia(createPinia());
+		vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
+		const session = useSessionStore();
+		session.wsClient.onDisconnect(disconnected);
+		const first = session.connect();
+		socket(0).open();
+		await vi.advanceTimersByTimeAsync(0);
+		socket(0).receive("client-0");
+		await first;
+
+		const notice = encodeMessage({ type: "DISCONNECTED" }).slice().buffer;
+		socket(0).onmessage?.({ data: notice });
+		socket(0).closed();
+		expect(session.connected).toBe(false);
+		expect(disconnected).toHaveBeenCalledTimes(1);
+
+		// A terminal that opens asks for a connection.
+		await expect(session.connect()).rejects.toThrow("disconnected");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(FakeSocket.dialed).toHaveLength(1);
 	});
 
 	it("shares its dial with a listener that connects as soon as it hears of the drop", async () => {

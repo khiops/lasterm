@@ -16,7 +16,7 @@ import {
 } from "@lasterm/shared";
 import type { FastifyInstance, LogLevel } from "fastify";
 import { Server as SshServer, utils as sshUtils } from "ssh2";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getBootAssetToken } from "./asset-token.js";
 import { createToken, revokeToken } from "./auth.js";
 import { FakeFilesAgent, sent } from "./files/agent-files.fixture.js";
@@ -40,6 +40,8 @@ import { getTestTls } from "./test-tls.fixture.js";
 const agentEnvironment = vi.hoisted(() => ({ env: {} as Record<string, string> }));
 /** The directory the mocked agent says its terminal is in, once spawned (#834). */
 const agentCwd = vi.hoisted(() => ({ dir: null as string | null }));
+/** What the hub asked of the mocked agents, by message type. */
+const agentAsked = vi.hoisted(() => [] as string[]);
 
 vi.mock("./session/ssh-agent.js", () => {
 	const { EventEmitter } = require("node:events");
@@ -53,6 +55,7 @@ vi.mock("./session/ssh-agent.js", () => {
 		};
 		start = vi.fn().mockResolvedValue(undefined);
 		send = vi.fn((msg: { type: string; requestId?: string; channelId?: string }) => {
+			agentAsked.push(msg.type);
 			if (msg.type === "SPAWN") {
 				const channelId = "01HZZZZZZZZZZZZZZZZZZZZZZY";
 				setImmediate(() => {
@@ -471,6 +474,104 @@ describe("a token revocation is recorded, refused or not", () => {
 });
 
 // ─── Keystrokes ───────────────────────────────────────────────────────────────
+
+describe("a device disconnected from the list of devices (#96)", () => {
+	const TERMINAL = "01HZZZZZZZZZZZZZZZZZZZZZZY";
+
+	async function openWindow(token: string, windowId?: string) {
+		const ws = await openSocket(server);
+		const received: ProtocolMessage[] = [];
+		/** The close, once it came, and whether the notice came before it. */
+		let closed: { code: number; told: boolean } | null = null;
+		ws.on("message", (data: unknown) => {
+			received.push(decodeMessage(new Uint8Array(data as Buffer)));
+		});
+		ws.on("close", (code: number) => {
+			closed = { code, told: received.some((m) => m.type === "DISCONNECTED") };
+		});
+		ws.send(encodeMessage({ type: "AUTH", token, ...(windowId !== undefined && { windowId }) }));
+		await eventually(() => expect(received.some((m) => m.type === "STATE_SYNC")).toBe(true));
+		const clientId = received.flatMap((m) => (m.type === "AUTH_OK" ? [m.clientId] : []))[0];
+		const holder = () =>
+			received
+				.flatMap((m) => (m.type === "WRITE_LOCK" && m.channelId === TERMINAL ? [m.holder] : []))
+				.at(-1);
+		return { ws, received, clientId, holder, closed: () => closed };
+	}
+
+	const disconnect = (id: string) =>
+		server.inject({
+			method: "POST",
+			url: `/api/auth/tokens/${id}/disconnect`,
+			headers: { authorization: `Bearer ${PRIMARY_TOKEN}` },
+		});
+
+	it("tells and closes each of its windows, and leaves the others, its terminal and its pairing", async () => {
+		const browser = createToken(dbs.meta, { label: "browser", expiresAt: null });
+		const other = createToken(dbs.meta, { label: "another", expiresAt: null });
+		const hostId = new MetaDAL(dbs.meta).createHost({
+			type: "ssh",
+			label: "pi",
+			sshHost: "pi@pi.local",
+		}).id;
+		const writer = await openWindow(browser.token, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+		writer.ws.send(encodeMessage({ type: "SPAWN", hostId, cols: 80, rows: 24 } as ProtocolMessage));
+		await eventually(() => expect(writer.holder()).toEqual(expect.any(String)));
+		expect(writer.holder()).toBe(writer.clientId);
+		const second = await openWindow(browser.token, "01ARZ3NDEKTSV4RRFFQ69G5FAW");
+		const bystander = await openWindow(other.token, "01ARZ3NDEKTSV4RRFFQ69G5FAX");
+		bystander.ws.send(encodeMessage({ type: "ATTACH", channelId: TERMINAL }));
+		await eventually(() => expect(bystander.holder()).toBe(writer.clientId));
+
+		const asking = await openWindow(PRIMARY_TOKEN);
+		// A window that is slow to answer the close.
+		writer.ws.pause();
+		agentAsked.length = 0;
+
+		expect((await disconnect(browser.id)).statusCode).toBe(200);
+
+		// Its lock is free to who asks, before its close ends, on the terminal that still runs.
+		bystander.ws.send(encodeMessage({ type: "WRITE_CLAIM", channelId: TERMINAL }));
+		await eventually(() => expect(bystander.holder()).toBe(bystander.clientId));
+		expect(writer.closed()).toBeNull();
+		writer.ws.resume();
+		for (const window of [writer, second])
+			await eventually(() => expect(window.closed()).toEqual({ code: 1000, told: true }));
+		for (const window of [bystander, asking]) {
+			expect(window.closed()).toBeNull();
+			expect(window.received.some((m) => m.type === "DISCONNECTED")).toBe(false);
+		}
+		expect(new MetaDAL(dbs.meta).getChannel(TERMINAL)?.status).toBe("live");
+		expect(agentAsked).toEqual([]);
+
+		// The same token signs in again, and finds its terminal.
+		const back = await openWindow(browser.token);
+		const sync = back.received.find((m) => m.type === "STATE_SYNC");
+		expect(sync?.type === "STATE_SYNC" && sync.channels.map((c) => c.channelId)).toEqual([
+			TERMINAL,
+		]);
+		// A disconnection is not a refused credential.
+		expect(log.events("auth.failure")).toEqual([]);
+		for (const { ws } of [bystander, asking, back]) ws.terminate();
+	});
+
+	it("tells and closes the other windows when releasing the first one fails", async () => {
+		const browser = createToken(dbs.meta, { label: "browser", expiresAt: null });
+		const first = await openWindow(browser.token);
+		const second = await openWindow(browser.token);
+		const removeClient = vi
+			.spyOn(SessionManager.prototype, "removeClient")
+			.mockImplementationOnce(() => {
+				throw new Error("the store is busy");
+			});
+		onTestFinished(() => removeClient.mockRestore());
+
+		expect((await disconnect(browser.id)).statusCode).toBe(200);
+
+		for (const window of [first, second])
+			await eventually(() => expect(window.closed()).toEqual({ code: 1000, told: true }));
+	});
+});
 
 describe("keystrokes leave no trace in the logs", () => {
 	// Every keystroke is a frame. A line per frame at the default level, even one

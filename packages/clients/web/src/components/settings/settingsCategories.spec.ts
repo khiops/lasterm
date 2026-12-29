@@ -22,12 +22,12 @@ describe("settings category visibility", () => {
 			group.categories.map((cat) => cat.id),
 		]);
 
-	it("puts the seventeen pages under four groups, in this order (#1378)", () => {
+	it("puts the eighteen pages under four groups, in this order (#1378, #96)", () => {
 		expect(groups("global", true)).toEqual([
 			["display", ["appearance", "wallpaper", "tabs", "panes"]],
 			["terminal", ["terminal", "profiles", "environment", "channels", "search", "keybindings"]],
 			["hosts", ["transfer", "agents", "elevation"]],
-			["application", ["startup", "desktop", "confirmations", "logs"]],
+			["application", ["startup", "desktop", "devices", "confirmations", "logs"]],
 		]);
 	});
 
@@ -37,6 +37,16 @@ describe("settings category visibility", () => {
 			["terminal", ["terminal", "environment", "search"]],
 			["hosts", ["transfer"]],
 		]);
+	});
+
+	it("shows the devices in a browser too, under Application, at the global scope alone (#96)", () => {
+		expect(groups("global", false).at(-1)).toEqual([
+			"application",
+			["startup", "devices", "confirmations", "logs"],
+		]);
+		for (const scope of ["host", "channel"] as const)
+			for (const desktop of [true, false])
+				expect(groups(scope, desktop).flatMap(([, pages]) => pages)).not.toContain("devices");
 	});
 
 	it("hides the desktop category outside Tauri", () => {

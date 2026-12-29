@@ -14,6 +14,7 @@ import { terminalNotificationMessages } from "../i18n/terminal-notice-messages.j
 import { createWsClient } from "../services/ws-client.js";
 import { hubWsUrl } from "../utils/hub-url.js";
 import { isRuntimeCode, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
+import { markWindowDisconnected, windowDisconnected } from "../utils/window-disconnected.js";
 import { windowId } from "../utils/window-id.js";
 import { useAgentManagerStore } from "./agent-manager.js";
 import { useAgentVerifyStore } from "./agent-verify.js";
@@ -76,6 +77,9 @@ export const useSessionStore = defineStore("session", () => {
 	 * On AUTH_FAIL: sets authFailed flag and rejects.
 	 */
 	async function connect(): Promise<void> {
+		// Someone disconnected this device (#96): it connects again when the person here says so,
+		// which loads the page anew, not for a terminal that opens.
+		if (windowDisconnected.value) throw new Error("This device was disconnected");
 		// A caller arriving while the handshake is in flight waits for it. The hub
 		// closes any connection whose first message is not AUTH, so a pane that
 		// sent its ATTACH in between lost the connection and its own work with it:
@@ -217,6 +221,13 @@ export const useSessionStore = defineStore("session", () => {
 
 	/** Route the hub's messages to the stores. */
 	function _registerHandlers(): void {
+		// Marked first: what learns of the lost connection must not ask for another. Closed here
+		// too, before the hub does, so that the client does not dial again (#96).
+		wsClient.on("DISCONNECTED", () => {
+			markWindowDisconnected();
+			wsClient.close();
+		});
+
 		const writeLockStore = useWriteLockStore();
 		writeLockStore.setWsClient(wsClient);
 		_registerWriteLockHandlers(writeLockStore);

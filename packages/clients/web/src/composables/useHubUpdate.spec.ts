@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { nextTick, ref } from "vue";
 import { FakeContainer } from "../pwa/service-worker.fixture.js";
 import { createPageServiceWorker } from "../pwa/service-worker.js";
+import {
+	markWindowDisconnected,
+	resetWindowDisconnectedForTests,
+} from "../utils/window-disconnected.js";
 import { createHubUpdate, type HubUpdateOptions, RELOADED_FROM_KEY } from "./useHubUpdate.js";
 
 const PAGE_BUILD = "aaaaaaa";
@@ -57,6 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	for (const stop of stops.splice(0)) stop();
+	resetWindowDisconnectedForTests();
 	Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
 	setHidden(false);
 	vi.restoreAllMocks();
@@ -100,6 +105,17 @@ describe("a tab that outlived a hub upgrade (#560)", () => {
 
 		hide();
 		expect(reload).toHaveBeenCalledTimes(1);
+	});
+
+	it("never reloads by itself once someone disconnected this device (#96)", async () => {
+		const { reload } = page(NEWER_BUILD);
+		await settle();
+		markWindowDisconnected();
+
+		hide();
+		window.dispatchEvent(preloadError());
+
+		expect(reload).not.toHaveBeenCalled();
 	});
 
 	it("reloads when the banner's button is pressed", async () => {
@@ -326,6 +342,21 @@ describe("with the PWA's service worker in the path (#561)", () => {
 		const workerSignal = vi.fn(() => hubUpdate.signalUpdate());
 		return { reloadPage, serviceWorker, hubUpdate, workerSignal };
 	}
+
+	it("does not reload once the worker took over when someone disconnected this device meanwhile (#96)", async () => {
+		const container = new FakeContainer();
+		container.controlledBy(PAGE_BUILD);
+		container.withWaiting(NEWER_BUILD);
+		const { reloadPage, serviceWorker } = pwaPage(container);
+		await serviceWorker.register(vi.fn());
+
+		serviceWorker.reload();
+		markWindowDisconnected();
+		await vi.waitFor(() => expect(container.controller?.build).toBe(NEWER_BUILD));
+		await settle();
+
+		expect(reloadPage).not.toHaveBeenCalled();
+	});
 
 	it("a hidden tab fetches the hub's worker, lets it take over, then reloads", async () => {
 		setHidden(true);

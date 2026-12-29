@@ -7489,3 +7489,70 @@ describe("a tab's menu", () => {
 		});
 	});
 });
+
+describe("a device someone disconnected (#96)", () => {
+	it("says so over the window until Reconnect loads the page again", async () => {
+		const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+		onTestFinished(() => reload.mockRestore());
+		const { hub } = await mountWindow();
+		await press("/", { ctrl: true, code: "Slash" });
+		expect(dialogs()).toEqual(["Keyboard shortcuts"]);
+		hub.hear({ type: "DISCONNECTED" });
+		await settle();
+
+		const said = document.querySelector(".device-disconnected-dialog")?.textContent;
+		expect(said?.replace(/\s+/g, " ").trim()).toBe(
+			"This device was disconnectedSomeone disconnected it from Lasterm’s list of devices. Your terminals keep running on the computer.Reconnect",
+		);
+		expect(document.activeElement).toBe(button("Reconnect"));
+		await press("Escape");
+		expect(document.querySelector(".device-disconnected-dialog")).not.toBeNull();
+		expect(reload).not.toHaveBeenCalled();
+
+		await click("Reconnect");
+		expect(reload).toHaveBeenCalledTimes(1);
+		// The page is on its way out: it does not connect by itself.
+		expect(hub.frames("AUTH")).toHaveLength(1);
+	});
+
+	it("does not connect again for a terminal that opens", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1")],
+			ui: { tabs: { scope: "perHost" } },
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		hub.hear({ type: "DISCONNECTED" });
+		await settle();
+		const dialed = vi.fn(() => Promise.resolve());
+		hub.dialing = dialed;
+
+		await click("Open new terminal");
+
+		expect(tabs()).toHaveLength(2);
+		expect(dialed).not.toHaveBeenCalled();
+		expect(hub.frames("SPAWN")).toEqual([]);
+	});
+
+	it("leaves another window of the same browser able to connect", async () => {
+		const { hub } = await mountWindow();
+		hub.hear({ type: "DISCONNECTED" });
+		await settle();
+
+		// Another window is another page, with the browser's storage.
+		const storage = { ...localStorage };
+		vi.resetModules();
+		const another = await import("./App.fixture.js");
+		onTestFinished(() => another.unmountWindow());
+		// The mount puts a token of its own there: the one left is read before.
+		expect(storage.lasterm_token).toBe("a".repeat(64));
+		const second = await another.mountWindow({ storage });
+
+		// Both windows talk to the socket double of this file, whose hub is the first one.
+		const token = "a".repeat(64);
+		expect(hub.frames("AUTH").map((frame) => frame.token)).toEqual([token, token]);
+		expect(second.root.querySelector(".app-layout")).not.toBeNull();
+		// The first window's dialog, and no other.
+		expect(document.querySelectorAll(".device-disconnected-dialog")).toHaveLength(1);
+	});
+});

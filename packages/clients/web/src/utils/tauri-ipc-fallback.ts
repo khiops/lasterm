@@ -22,6 +22,8 @@
  * none happens either.
  */
 
+import { windowDisconnected } from "./window-disconnected.js";
+
 /** What native answers a raw-bytes command whose body reached it as JSON. */
 export const RAW_IPC_REFUSAL = "must use Tauri raw IPC bytes";
 
@@ -68,10 +70,12 @@ export function rawIpcWorked(): void {
 /**
  * Reload the page to get Tauri's custom protocol back. True when the page is
  * reloading; false when it will not, because the reload before it brought no
- * raw-bytes command through, or because nothing can record it. The caller then
+ * raw-bytes command through, because nothing can record it, or because someone
+ * disconnected this device (#96), which a reload would connect again. The caller then
  * stops retrying: nothing in this page can carry raw bytes any more.
  */
 export function reloadAfterIpcFallback(reason: string): boolean {
+	if (windowDisconnected.value) return false;
 	if (reloadRequested) return true;
 	const previous = readRecord();
 	if (previous !== null) {

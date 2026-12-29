@@ -8,6 +8,7 @@ import {
 	reloadAfterIpcFallback,
 	resetIpcFallbackForTests,
 } from "./tauri-ipc-fallback.js";
+import { markWindowDisconnected, resetWindowDisconnectedForTests } from "./window-disconnected.js";
 
 describe("Tauri's postMessage fallback (#822)", () => {
 	const reload = vi.fn();
@@ -24,8 +25,17 @@ describe("Tauri's postMessage fallback (#822)", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		resetIpcFallbackForTests();
+		resetWindowDisconnectedForTests();
 		window.sessionStorage.clear();
 		vi.restoreAllMocks();
+	});
+
+	// The page is loaded again by the person, and that load brings raw IPC back too.
+	it("does not reload a window whose device someone disconnected (#96)", () => {
+		markWindowDisconnected();
+		expect(reloadAfterIpcFallback("WebSocket input must use Tauri raw IPC bytes")).toBe(false);
+		expect(reload).not.toHaveBeenCalled();
+		expect(window.sessionStorage.getItem(IPC_FALLBACK_RELOAD_KEY)).toBeNull();
 	});
 
 	// Native builds both refusals from the words of ipc-contract.json, which its

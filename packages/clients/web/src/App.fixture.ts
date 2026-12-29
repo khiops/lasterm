@@ -22,6 +22,7 @@ import { useCommandPalette } from "./composables/useCommandPalette.js";
 import { useShortcutsOverlay } from "./composables/useShortcutsOverlay.js";
 import { useAuthStore } from "./stores/auth.js";
 import { useThemeStore } from "./stores/theme.js";
+import { resetWindowDisconnectedForTests } from "./utils/window-disconnected.js";
 
 export const HOST_A = "01HZZZZZZZZZZZZZZZZZZZZHA1";
 export const HOST_B = "01HZZZZZZZZZZZZZZZZZZZZHB2";
@@ -176,6 +177,7 @@ export async function unmountWindow(): Promise<void> {
 	} finally {
 		useCommandPalette().close();
 		useShortcutsOverlay().close();
+		resetWindowDisconnectedForTests();
 		app?.unmount();
 		app = null;
 		root?.remove();

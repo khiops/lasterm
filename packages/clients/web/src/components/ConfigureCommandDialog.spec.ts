@@ -44,11 +44,11 @@ function hubAnswering(error: { code: string; message: string }): void {
 	};
 }
 
-async function mountDialog() {
+async function mountDialog(channel: Channel = DEAD) {
 	const pinia = createPinia();
 	setActivePinia(pinia);
 	const channelsStore = useChannelsStore();
-	channelsStore.channels = [DEAD];
+	channelsStore.channels = [channel];
 	channelsStore.activeHostId = "host-pi";
 	vi.spyOn(channelsStore, "updateChannelConfig").mockResolvedValue(true);
 	const onApplied = vi.fn();
@@ -62,7 +62,7 @@ async function mountDialog() {
 		render: () =>
 			h(ConfigureCommandDialog, {
 				visible: visible.value,
-				channelId: DEAD.id,
+				channelId: channel.id,
 				onApplied,
 				onClose: closed,
 			}),
@@ -73,6 +73,15 @@ async function mountDialog() {
 	visible.value = true;
 	await nextTick();
 	return { onApplied, closed };
+}
+
+/** Fills a field as the person does. */
+async function fill(id: string, value: string): Promise<void> {
+	const field = document.body.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`);
+	if (field === null) throw new Error(`no field ${id}`);
+	field.value = value;
+	field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input"));
+	await nextTick();
 }
 
 /** The dialog is teleported to the body. */
@@ -132,6 +141,54 @@ describe("ConfigureCommandDialog's Apply & Restart (#815)", () => {
 		await applyAndRestart();
 
 		expect(shownError()).toBeNull();
+	});
+});
+
+describe("a terminal on its agent's default shell (#1497)", () => {
+	const { shell: _, ...ON_DEFAULT } = DEAD;
+
+	it.each([".btn-primary", ".btn-restart"])(
+		"saves its folder, arguments, icon and direct mode from %s, and leaves it on that shell",
+		async (button) => {
+			const { onApplied } = await mountDialog(ON_DEFAULT as Channel);
+			const channelsStore = useChannelsStore();
+			vi.spyOn(channelsStore, "restartChannel").mockResolvedValue(true);
+
+			await fill("command-args", "-l");
+			await fill("command-cwd", "/srv");
+			await fill("command-icon", "database");
+			document.body.querySelector<HTMLInputElement>(".configure-command .app-check input")?.click();
+			await nextTick();
+			document.body.querySelector<HTMLButtonElement>(`.configure-command ${button}`)?.click();
+
+			await vi.waitFor(() => expect(onApplied).toHaveBeenCalledOnce());
+			expect(channelsStore.updateChannelConfig).toHaveBeenCalledExactlyOnceWith("ch-dead", {
+				icon: "database",
+				shell: null,
+				args: ["-l"],
+				cwd: "/srv",
+				direct_process: true,
+			});
+		},
+	);
+
+	it("goes back to that shell when the program is emptied, spaces alone included", async () => {
+		const { onApplied } = await mountDialog();
+		await fill("command-program", "  ");
+		document.body.querySelector<HTMLButtonElement>(".configure-command .btn-primary")?.click();
+
+		await vi.waitFor(() => expect(onApplied).toHaveBeenCalledOnce());
+		expect(useChannelsStore().updateChannelConfig).toHaveBeenCalledWith(
+			"ch-dead",
+			expect.objectContaining({ shell: null }),
+		);
+	});
+
+	it("says what an empty program means, for the field itself", async () => {
+		await mountDialog(ON_DEFAULT as Channel);
+		const field = document.body.querySelector("#command-program");
+		const hint = document.getElementById(field?.getAttribute("aria-describedby") ?? "");
+		expect(hint?.textContent?.trim()).toBe("Leave empty to use the agent's default shell.");
 	});
 });
 

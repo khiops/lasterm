@@ -20,8 +20,9 @@
 						v-model="form.shell"
 						:readonly="loading"
 						class="field-input app-field"
-						placeholder="/bin/bash"
+						aria-describedby="command-program-hint"
 					/>
+					<p id="command-program-hint" class="field-hint text-soft">{{ t(copy.programHint) }}</p>
 				</div>
 
 				<div class="field">
@@ -72,7 +73,7 @@
 				<AppButton
 					size="large"
 					class="btn-restart"
-					:disabled="loading || !form.shell?.trim()"
+					:disabled="loading"
 					@click="onApplyRestart"
 				>
 					{{ t(copy.applyRestart) }}
@@ -81,7 +82,7 @@
 					size="large"
 					kind="main"
 					class="btn-primary"
-					:disabled="loading || !form.shell?.trim()"
+					:disabled="loading"
 					@click="onApply"
 				>
 					{{ t(copy.apply) }}
@@ -177,13 +178,18 @@ watch(
 	},
 );
 
+/** The program to save, or null for the agent's default shell: an empty field, or spaces alone. */
+function program(): string | null {
+	return form.value.shell.trim() === "" ? null : form.value.shell;
+}
+
 async function onApply(): Promise<void> {
 	const { channelId } = props;
 	const mine = opening;
 	if (!channelId) return;
 	await channelsStore.updateChannelConfig(channelId, {
 		icon: form.value.icon || null,
-		shell: form.value.shell || null,
+		shell: program(),
 		args: form.value.args,
 		cwd: form.value.cwd || null,
 		direct_process: form.value.directProcess,
@@ -202,7 +208,7 @@ async function onApplyRestart(): Promise<void> {
 	restartError.value = null;
 	const configOk = await channelsStore.updateChannelConfig(channelId, {
 		icon: form.value.icon || null,
-		shell: form.value.shell || null,
+		shell: program(),
 		args: form.value.args,
 		cwd: form.value.cwd || null,
 		direct_process: form.value.directProcess,
@@ -239,6 +245,10 @@ async function onApplyRestart(): Promise<void> {
 	display: grid;
 	gap: 5px;
 	font-size: 12px;
+}
+
+.field-hint {
+	margin: 0;
 }
 
 /* Why the restart failed, above the buttons that retry it, on a line of its own. */

@@ -11,6 +11,15 @@ export const configureCommandMessages = {
 		"コマンドを設定",
 	],
 	program: ["Program", "Programme", "Programa", "Programm", "Programa", "程序", "プログラム"],
+	programHint: [
+		"Leave empty to use the agent's default shell.",
+		"Laissez vide pour utiliser le shell par défaut de l’agent.",
+		"Déjalo vacío para usar la shell predeterminada del agente.",
+		"Leer lassen, um die Standard-Shell des Agenten zu verwenden.",
+		"Deixe vazio para usar o shell padrão do agente.",
+		"留空则使用代理的默认 Shell。",
+		"空欄にすると、エージェントの既定のシェルを使います。",
+	],
 	args: ["Arguments", "Arguments", "Argumentos", "Argumente", "Argumentos", "参数", "引数"],
 	cwd: [
 		"Working Directory",

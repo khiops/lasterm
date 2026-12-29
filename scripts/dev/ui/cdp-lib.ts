@@ -578,8 +578,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
  * - **A drop** follows if the page took the drag. If it refused, the drag leaves the page
  *   instead: Chromium would not deliver that drop, and the page, left in the drag, would keep
  *   its overlay. A real drag the page refuses also ends with a dragleave: at (0, 0) in WebView2
- *   on Windows when measured, where a mouse move right after it is what says that the files were
- *   let go (`useUploadDrop.ts`).
+ *   on Windows when measured. The page then infers from the next mouse move whether the files were
+ *   let go; `LET_GO_MS` and `sayIfLetGo` in `useUploadDrop.ts` say how, and where it can be wrong.
  * - **A hold** repeats the dragOver for its length, runs `inspect`, and leaves the page.
  *
  * Any failure once the drag has entered makes it leave the page too, so that the page is never

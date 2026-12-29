@@ -1022,6 +1022,7 @@ describe("DesktopWsClient — Tauri's IPC fell back to postMessage (#822)", () =
 		vi.spyOn(console, "warn").mockImplementation(() => undefined);
 		refuseEverySend();
 		const client = createWsClient();
+		onTestFinished(() => client.close());
 		await client.connect("ws://127.0.0.1:4100/ws");
 
 		client.send({ type: "AUTH", token: "t" });
@@ -1034,7 +1035,6 @@ describe("DesktopWsClient — Tauri's IPC fell back to postMessage (#822)", () =
 			expect.anything(),
 		);
 		expect(reload).not.toHaveBeenCalled();
-		client.close();
 	});
 
 	it("does not reload again when the reload before it brought no raw bytes through", async () => {

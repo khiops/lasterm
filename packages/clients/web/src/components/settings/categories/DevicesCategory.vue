@@ -416,14 +416,16 @@ async function act(action: Action, chosen: readonly Device[], targets = chosen):
 	const othersErrors = () => Object.entries(errors.value).filter(([id]) => !asked.has(id));
 	errors.value = Object.fromEntries(othersErrors());
 	for (const { id, name } of targets) {
-		let failure: string | null = null;
 		try {
-			failure = await action.send(id);
+			const failure = await action.send(id);
+			if (failure === null) acted.push(name);
+			else failures[id] = text(action.failed, { detail: failure });
 		} catch (error) {
-			failure = runtimeDiagnostic(error).detail ?? "";
+			// Without an answer, the hub may have done it all the same.
+			failures[id] = text(copy.unconfirmed, { detail: runtimeDiagnostic(error).detail ?? "" });
 		}
-		if (failure === null) acted.push(name);
-		else failures[id] = text(action.failed, { detail: failure });
+		// A reading asked for before would show this device as it was.
+		giveUpReading();
 	}
 	await keepingKeyboard(() => {
 		errors.value = { ...Object.fromEntries(othersErrors()), ...failures };

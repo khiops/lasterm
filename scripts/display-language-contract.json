@@ -328,6 +328,7 @@
 		"devicesMessages.tick": "{name}",
 		"devicesMessages.tickedOne": "{count}",
 		"devicesMessages.tickedOther": "{count}",
+		"devicesMessages.unconfirmed": "{detail}",
 		"devicesMessages.unnamed": "",
 		"devicesMessages.untickAll": ""
 	},

@@ -210,14 +210,21 @@ describe("Settings › Devices: the list", () => {
 		hub = [
 			connected("primary", "Primary"),
 			connected("edge", "Edge on Windows", { current: true }),
+			connected("same", "Primary"),
 		];
 		await mount();
 		expect(buttons(row("primary"))).toEqual(["Disconnect"]);
+		// Known by its id: a browser may bear any name. This one cannot choose itself.
+		expect(buttons(row("same"))).toEqual(["Disconnect", "Remove"]);
+		expect(row("edge")?.querySelector("input, button")).toBeNull();
 
 		await click("Disconnect", row("primary"));
 
 		expect(actions()).toEqual(["POST /primary/disconnect"]);
-		expect(rows()).toEqual(["Edge on Windows This window Connected since 01:40 PM"]);
+		expect(rows()).toEqual([
+			"Edge on Windows This window Connected since 01:40 PM",
+			"Primary Connected since 01:40 PM Disconnect Remove",
+		]);
 	});
 
 	it("shows a device that connects within 5 s", async () => {
@@ -340,6 +347,43 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		expect(buttons(bar())).toEqual([]);
 	});
 
+	it("disconnects the desktop app, not itself, from a browser", async () => {
+		hub = [
+			connected("primary", "Primary"),
+			connected("edge", "Edge on Windows", { current: true }),
+			connected("ipad", "Safari on iPad"),
+		];
+		await mount();
+
+		await click("Disconnect all the others");
+
+		expect(actions()).toEqual(["POST /primary/disconnect", "POST /ipad/disconnect"]);
+	});
+
+	it("shows no older reading while the next devices are still to come", async () => {
+		hub.push(connected("ipad", "Safari on iPad"));
+		await mount();
+		const before = list();
+		let late: (response: Response) => void = () => {};
+		reply("GET", () => new Promise((resolve) => (late = resolve)));
+		let ends: (response: Response) => void = () => {};
+		reply("POST /ipad/disconnect", () => new Promise((resolve) => (ends = resolve)));
+		// The reading under way when the disconnection starts, then one asked for after the first.
+		await flush(5_000);
+		await click("Disconnect all the others");
+		answers.delete("GET");
+		await flush(5_000);
+		const after = "Edge on Windows Last seen: January 1 Remove";
+		expect(rows()).toContain(after);
+
+		late(before);
+		await flush();
+
+		expect(rows()).toContain(after);
+		ends(json({ ok: true }));
+		await flush();
+	});
+
 	it("disconnects the ticked devices that are connected", async () => {
 		await mount();
 		await tick("edge");
@@ -374,10 +418,13 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		expect(words(dialog()?.querySelector("p"))).toBe(
 			"Edge on Windows and Firefox on Linux are disconnected at once. To come back, they will need a new code. Your terminals keep running.",
 		);
+		// Paired meanwhile: the list is read again at once.
+		hub.push(credential("ipad", "Safari on iPad"));
 		await click("Remove", dialog());
 
 		expect(actions()).toEqual(["DELETE /edge", "DELETE /firefox"]);
-		expect(rows()).toHaveLength(1);
+		expect(rows()).toHaveLength(2);
+		expect(row("ipad")).not.toBeNull();
 		expect(status()).toBe("Edge on Windows and Firefox on Linux: removed");
 		expect(dialog()).toBeNull();
 	});
@@ -395,13 +442,13 @@ describe("Settings › Devices: disconnecting and removing", () => {
 	});
 
 	it.each([
-		["the hub refuses", () => refusal(500, "the store is busy"), "the store is busy"],
+		["the hub refuses", () => refusal(500, "the store is busy"), "Not removed: the store is busy"],
 		[
 			"nothing answers",
 			() => Promise.reject(new Error("connection refused")),
-			"connection refused",
+			"Not confirmed: connection refused",
 		],
-	])("keeps a device ticked with the error when %s, and goes on", async (_, answer, detail) => {
+	])("keeps a device ticked with the error when %s, and goes on", async (_, answer, error) => {
 		await mount();
 		await tick("edge");
 		await tick("firefox");
@@ -411,7 +458,7 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		await click("Remove", dialog());
 
 		expect(actions()).toEqual(["DELETE /edge", "DELETE /firefox"]);
-		expect(alerts(row("edge"))).toEqual([`Not removed: ${detail}`]);
+		expect(alerts(row("edge"))).toEqual([error]);
 		expect(ticks()).toEqual(["edge"]);
 		expect(row("firefox")).toBeNull();
 
@@ -477,7 +524,7 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		await flush(27_000);
 
 		expect(actions()).toEqual(["POST /ipad/disconnect"]);
-		expect(alerts(row("edge"))).toEqual(["Not disconnected: no answer"]);
+		expect(alerts(row("edge"))).toEqual(["Not confirmed: no answer"]);
 	});
 
 	it.each([

@@ -237,6 +237,16 @@ export const devicesMessages = {
 		"未断开连接：{detail}",
 		"切断できませんでした：{detail}",
 	],
+	/** No answer came: it may have been done. */
+	unconfirmed: [
+		"Not confirmed: {detail}",
+		"Non confirmé : {detail}",
+		"Sin confirmar: {detail}",
+		"Nicht bestätigt: {detail}",
+		"Não confirmado: {detail}",
+		"未确认：{detail}",
+		"未確認：{detail}",
+	],
 	removeFailed: [
 		"Not removed: {detail}",
 		"Pas retiré : {detail}",

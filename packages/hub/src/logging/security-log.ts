@@ -248,7 +248,7 @@ export class SecurityLog {
 	}
 
 	/**
-	 * A request to end a credential's connections, which leaves the credential valid (#96):
+	 * A request to end a credential's connections, which leaves the credential as it is (#96):
 	 * `disconnected`, whether or not it had any; `not_found`, no token has that id or it was
 	 * revoked. The ids are held to the shapes `tokenRevocation` holds them to.
 	 */

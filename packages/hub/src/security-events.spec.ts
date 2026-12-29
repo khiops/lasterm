@@ -493,7 +493,9 @@ describe("a device disconnected from the list of devices (#96)", () => {
 		await eventually(() => expect(received.some((m) => m.type === "STATE_SYNC")).toBe(true));
 		const clientId = received.flatMap((m) => (m.type === "AUTH_OK" ? [m.clientId] : []))[0];
 		const holder = () =>
-			received.flatMap((m) => (m.type === "WRITE_LOCK" ? [m.holder] : [])).at(-1);
+			received
+				.flatMap((m) => (m.type === "WRITE_LOCK" && m.channelId === TERMINAL ? [m.holder] : []))
+				.at(-1);
 		return { ws, received, clientId, holder, closed: () => closed };
 	}
 
@@ -521,6 +523,7 @@ describe("a device disconnected from the list of devices (#96)", () => {
 		bystander.ws.send(encodeMessage({ type: "ATTACH", channelId: TERMINAL }));
 		await eventually(() => expect(bystander.holder()).toBe(writer.clientId));
 
+		const asking = await openWindow(PRIMARY_TOKEN);
 		// A window that is slow to answer the close.
 		writer.ws.pause();
 		agentAsked.length = 0;
@@ -534,8 +537,10 @@ describe("a device disconnected from the list of devices (#96)", () => {
 		writer.ws.resume();
 		for (const window of [writer, second])
 			await eventually(() => expect(window.closed()).toEqual({ code: 1000, told: true }));
-		expect(bystander.closed()).toBeNull();
-		expect(bystander.received.some((m) => m.type === "DISCONNECTED")).toBe(false);
+		for (const window of [bystander, asking]) {
+			expect(window.closed()).toBeNull();
+			expect(window.received.some((m) => m.type === "DISCONNECTED")).toBe(false);
+		}
 		expect(new MetaDAL(dbs.meta).getChannel(TERMINAL)?.status).toBe("live");
 		expect(agentAsked).toEqual([]);
 
@@ -547,7 +552,7 @@ describe("a device disconnected from the list of devices (#96)", () => {
 		]);
 		// A disconnection is not a refused credential.
 		expect(log.events("auth.failure")).toEqual([]);
-		for (const { ws } of [bystander, back]) ws.terminate();
+		for (const { ws } of [bystander, asking, back]) ws.terminate();
 	});
 
 	it("tells and closes the other windows when releasing the first one fails", async () => {

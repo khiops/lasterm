@@ -346,11 +346,13 @@ describe("with the PWA's service worker in the path (#561)", () => {
 	it("does not reload once the worker took over when someone disconnected this device meanwhile (#96)", async () => {
 		const container = new FakeContainer();
 		container.controlledBy(PAGE_BUILD);
-		const { reloadPage, serviceWorker, workerSignal } = pwaPage(container);
-		await serviceWorker.register(workerSignal);
+		container.withWaiting(NEWER_BUILD);
+		const { reloadPage, serviceWorker } = pwaPage(container);
+		await serviceWorker.register(vi.fn());
 
 		serviceWorker.reload();
 		markWindowDisconnected();
+		await vi.waitFor(() => expect(container.controller?.build).toBe(NEWER_BUILD));
 		await settle();
 
 		expect(reloadPage).not.toHaveBeenCalled();

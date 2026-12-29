@@ -191,21 +191,25 @@ describe("GET /api/auth/tokens, who is connected (#96)", () => {
 		const all = await listedBy(browser.token);
 		expect(all.get("primary")).toMatchObject({
 			windows: 1,
-			connected_since: expect.stringMatching(/^2026-01-05T12:00:0\d\.\d{3}Z$/),
+			connected_since: expect.stringMatching(/^2026-01-05T12:00:00\.\d{3}Z$/),
 			current: false,
 		});
 		expect(all.get(browser.id)).toMatchObject({
 			windows: 2,
-			connected_since: expect.stringMatching(/^2026-01-05T10:00:0\d\.\d{3}Z$/),
+			connected_since: expect.stringMatching(/^2026-01-05T10:00:00\.\d{3}Z$/),
 			current: true,
 		});
+		const byDesktop = [...(await listedBy(TEST_TOKEN)).values()];
+		expect(byDesktop.filter((entry) => entry.current).map((entry) => entry.id)).toEqual([
+			"primary",
+		]);
 		expect([...all.values()].reduce((total, entry) => total + entry.windows, 0)).toBe(3);
 
 		older.ws.terminate();
 		await vi.waitFor(async () =>
 			expect((await listedBy(TEST_TOKEN)).get(browser.id)).toMatchObject({
 				windows: 1,
-				connected_since: expect.stringMatching(/^2026-01-05T11:00:0\d\.\d{3}Z$/),
+				connected_since: expect.stringMatching(/^2026-01-05T11:00:00\.\d{3}Z$/),
 				current: false,
 			}),
 		);
@@ -222,12 +226,12 @@ describe("GET /api/auth/tokens, who is connected (#96)", () => {
 	});
 
 	it("still counts the idle window of a credential whose date has passed", async () => {
-		const { id, token } = createToken(dbs.meta, { label: "browser", expiresAt: null });
+		const expiresAt = new Date(Date.now() + 1_000).toISOString();
+		const { id, token } = createToken(dbs.meta, { label: "browser", expiresAt });
 		const window = await openWindow(token);
-		dbs.meta
-			.prepare("UPDATE auth_tokens SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?")
-			.run(id);
+		await new Promise((resolve) => setTimeout(resolve, 1_200));
 
+		expect(window.closedWith()).toBeNull();
 		expect((await listedBy(TEST_TOKEN)).get(id)?.windows).toBe(1);
 		window.ws.terminate();
 	});
@@ -278,14 +282,18 @@ describe("POST /api/auth/tokens/:id/disconnect (#96)", () => {
 	])("answers 404 for a device that is %s, and ends nothing", async (_, target) => {
 		const browser = createToken(dbs.meta, { label: "other", expiresAt: null });
 		const other = await openWindow(browser.token);
+		const asking = await openWindow(TEST_TOKEN);
 
 		const res = await disconnect(target());
 
 		expect(res.statusCode).toBe(404);
 		expect(res.json<{ error: { code: string } }>().error.code).toBe("TOKEN_NOT_FOUND");
-		expect((await listedBy(TEST_TOKEN)).get(browser.id)?.windows).toBe(1);
-		expect(other.received).not.toContain("DISCONNECTED");
-		other.ws.terminate();
+		const after = await listedBy(TEST_TOKEN);
+		expect([browser.id, "primary"].map((id) => after.get(id)?.windows)).toEqual([1, 1]);
+		for (const { ws, received } of [other, asking]) {
+			expect(received).not.toContain("DISCONNECTED");
+			ws.terminate();
+		}
 	});
 
 	it.each([

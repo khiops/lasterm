@@ -178,7 +178,7 @@ watch(
 	},
 );
 
-/** The program to save, or null for the agent's default shell: an empty field, or spaces alone. */
+/** The program to save, or null for the default shell: an empty field, or spaces alone. */
 function program(): string | null {
 	return form.value.shell.trim() === "" ? null : form.value.shell;
 }

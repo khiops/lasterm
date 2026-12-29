@@ -2513,6 +2513,31 @@ describe("SessionManager", () => {
 				expect(frame.loginShell).toBe(true);
 			});
 
+			// Its folder and arguments were set in Configure Command while its
+			// program stayed empty; the default profile has some of its own.
+			it("keeps the folder and arguments of one with no shell of its own (#1497)", async () => {
+				const hostId = await server("AD-configured");
+				const first = await sm.handleSpawn("c-shell", { type: "SPAWN", hostId, shell: CMD });
+				if (first === null) throw new Error("expected a terminal");
+				const sessionId = dal.getChannel(first)?.sessionId ?? "";
+				for (const id of ["set-ch", "unset-ch"])
+					dal.createChannel({ id, sessionId, status: "dead", cols: 80, rows: 24 });
+				dal.updateChannelConfig("set-ch", { args: ["-NoLogo"], cwd: "D:\\work" });
+				await reconnected(hostId);
+				const profileId = firstOfMenu(hostId)?.id;
+				if (profileId === undefined) throw new Error("expected a default profile");
+				dal.updateLaunchProfile(profileId, { args: ["-NoExit"], cwd: "C:\\profile" });
+
+				const set = await broughtBack(hostId, "set-ch");
+				expect([set.shell, set.args, set.cwd]).toEqual([SERVER_PWSH, ["-NoLogo"], "D:\\work"]);
+				const unset = await broughtBack(hostId, "unset-ch");
+				expect([unset.shell, unset.args, unset.cwd]).toEqual([
+					SERVER_PWSH,
+					["-NoExit"],
+					"C:\\profile",
+				]);
+			});
+
 			// What a new terminal on it starts: a shell its agent reported, not
 			// one found by its file name on the hub's own machine.
 			it("starts a new terminal in the PowerShell its agent reported", async () => {

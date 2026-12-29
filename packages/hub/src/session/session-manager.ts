@@ -2313,9 +2313,13 @@ export class SessionManager {
 					// it has of its own, as a restart sends them: its profile gives its
 					// environment, as the profile says it now.
 					if (profile !== ownProfile) {
+						// The host's default one, for a terminal with no shell of its
+						// own: what that terminal was given comes first (#1497).
+						const own = msg.launchProfileId === undefined ? reused : undefined;
+						const ownArgs = own?.args?.length ? own.args : undefined;
 						resolvedShell = msg.shell ?? profile.shell;
-						resolvedArgs = msg.args ?? profile.args ?? [];
-						resolvedCwd = msg.cwd ?? profile.cwd ?? resolvedCwd;
+						resolvedArgs = msg.args ?? ownArgs ?? profile.args ?? [];
+						resolvedCwd = msg.cwd ?? own?.cwd ?? profile.cwd ?? resolvedCwd;
 					}
 					resolvedEnv = { ...(profile.env ?? {}), ...(msg.env ?? {}) };
 					resolvedDirectProcess = msg.directProcess ?? profile.mode === "process";

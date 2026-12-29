@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick, ref } from "vue";
 import { useChannelsStore } from "../stores/channels.js";
+import { useDisplayLanguageStore } from "../stores/display-language.js";
 import { useSessionStore } from "../stores/session.js";
 import ConfigureCommandDialog from "./ConfigureCommandDialog.vue";
 
@@ -144,7 +145,7 @@ describe("ConfigureCommandDialog's Apply & Restart (#815)", () => {
 	});
 });
 
-describe("a terminal on its agent's default shell (#1497)", () => {
+describe("a terminal on the default shell (#1497)", () => {
 	const { shell: _, ...ON_DEFAULT } = DEAD;
 
 	it.each([".btn-primary", ".btn-restart"])(
@@ -184,12 +185,40 @@ describe("a terminal on its agent's default shell (#1497)", () => {
 		);
 	});
 
-	it("says what an empty program means, for the field itself", async () => {
-		await mountDialog(ON_DEFAULT as Channel);
-		const field = document.body.querySelector("#command-program");
-		const hint = document.getElementById(field?.getAttribute("aria-describedby") ?? "");
-		expect(hint?.textContent?.trim()).toBe("Leave empty to use the agent's default shell.");
+	it.each([
+		["command-cwd", "/srv", { cwd: "/srv" }],
+		["command-icon", "database", { icon: "database" }],
+	])("saves %s alone", async (id, value, changed) => {
+		const { onApplied } = await mountDialog(ON_DEFAULT as Channel);
+		await fill(id, value);
+		document.body.querySelector<HTMLButtonElement>(".configure-command .btn-primary")?.click();
+
+		await vi.waitFor(() => expect(onApplied).toHaveBeenCalledOnce());
+		expect(useChannelsStore().updateChannelConfig).toHaveBeenCalledExactlyOnceWith(
+			"ch-dead",
+			expect.objectContaining({ shell: null, ...changed }),
+		);
 	});
+
+	it.each([
+		["en-US", "Leave empty to use the default shell."],
+		["fr", "Laissez vide pour utiliser le shell par défaut."],
+		["es", "Déjalo vacío para usar la shell predeterminada."],
+		["de", "Leer lassen, um die Standard-Shell zu verwenden."],
+		["pt-BR", "Deixe vazio para usar o shell padrão."],
+		["zh-Hans", "留空则使用默认 Shell。"],
+		["ja", "空欄にすると、既定のシェルを使います。"],
+	] as const)(
+		"says what an empty program means, for the field itself, in %s",
+		async (locale, said) => {
+			await mountDialog(ON_DEFAULT as Channel);
+			useDisplayLanguageStore().choose(locale);
+			await nextTick();
+			const field = document.body.querySelector("#command-program");
+			const hint = document.getElementById(field?.getAttribute("aria-describedby") ?? "");
+			expect(hint?.textContent?.trim()).toBe(said);
+		},
+	);
 });
 
 it("offers Cancel, Apply & Restart, then Apply as its one main button", async () => {

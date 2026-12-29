@@ -4,7 +4,8 @@
  * reason shown, anything else left to the page's guard; the drop read inside its event.
  */
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type EffectScope, effectScope } from "vue";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useTransfersStore } from "../stores/transfers.js";
@@ -204,6 +205,147 @@ describe("a terminal pane as a drop target", () => {
 			origin: "terminal",
 			paneId: "p1",
 		});
+	});
+});
+
+// What Windows was seen to send (WebView2 159): the same leave at (0, 0), related to nothing,
+// whether the files are let go or carried away. Only after a release does the mouse move over the
+// page again, within a few milliseconds and no button held, even when the hand stays still.
+describe("a refused drag that ends (#1468)", () => {
+	let pane: HTMLElement;
+	let inside: HTMLElement;
+	let outside: HTMLElement;
+	/** The pane's component, as long as it is mounted. */
+	let mounted: EffectScope;
+
+	/** An event at `at` ms on the page's clock, as the browser stamps it. */
+	function send(
+		target: EventTarget,
+		type: string,
+		at: number,
+		init: MouseEventInit & { x?: number; y?: number } = {},
+	): void {
+		const { x = 0, y = 0, ...rest } = init;
+		const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, ...rest });
+		Object.defineProperty(event, "timeStamp", { value: at });
+		Object.defineProperty(event, "dataTransfer", {
+			value: { types: ["Files"], dropEffect: "copy", items: [] },
+		});
+		target.dispatchEvent(event);
+	}
+
+	const shown = () => useTransfersStore().refusal?.reason ?? null;
+
+	beforeEach(() => {
+		document.body.innerHTML = '<div id="pane"><i id="inside"></i></div><div id="outside"></div>';
+		pane = document.getElementById("pane") as HTMLElement;
+		inside = document.getElementById("inside") as HTMLElement;
+		outside = document.getElementById("outside") as HTMLElement;
+		vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(200, 60, 800, 600));
+		useTransfersStore().setTerminalSettings(C, {
+			drop: "off",
+			confirmDrop: true,
+			onConflict: "ask",
+			ended: false,
+		});
+		mounted = effectScope();
+		const drop = mounted.run(() => useUploadDrop(() => terminal));
+		if (drop === undefined) throw new Error("expected a drop target");
+		pane.addEventListener("dragenter", drop.onDragEnter);
+		pane.addEventListener("dragover", drop.onDragOver);
+		pane.addEventListener("dragleave", drop.onDragLeave);
+		send(inside, "dragenter", 1_000, { x: 400, y: 300 });
+		send(inside, "dragover", 1_050, { x: 400, y: 300 });
+	});
+
+	afterEach(() => mounted.stop());
+
+	it("says why once the files are let go", () => {
+		send(inside, "dragleave", 1_100);
+		expect(useTransfersStore().dropHover).toBeNull();
+		send(inside, "mousemove", 1_120, { x: 400, y: 300 });
+		expect(useTransfersStore().refusal).toMatchObject({
+			paneId: "p1",
+			channelId: C,
+			reason: "off",
+		});
+	});
+
+	it("says why for a leave that names the point, as other browsers may send", () => {
+		send(inside, "dragleave", 1_100, { x: 400, y: 300 });
+		expect(shown()).toBe("off");
+	});
+
+	it("says nothing for files carried out of the window, nor when the mouse comes back later", () => {
+		send(inside, "dragleave", 1_100);
+		expect(shown()).toBeNull();
+		send(inside, "mousemove", 3_000, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+	});
+
+	it("goes by the first mouse move alone, up to 100 ms after the leave", () => {
+		send(inside, "dragleave", 1_100);
+		send(outside, "mousemove", 1_120, { x: 900, y: 300 });
+		send(inside, "mousemove", 1_130, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+
+		send(inside, "dragenter", 2_000, { x: 400, y: 300 });
+		send(inside, "dragleave", 2_100);
+		send(inside, "mousemove", 2_201, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+
+		send(inside, "dragenter", 3_000, { x: 400, y: 300 });
+		send(inside, "dragleave", 3_100);
+		send(inside, "mousemove", 3_200, { x: 400, y: 300 });
+		expect(shown()).toBe("off");
+	});
+
+	it("says nothing for a leave that names a point outside the terminal", () => {
+		send(inside, "dragleave", 1_100, { x: 1_200, y: 300 });
+		expect(shown()).toBeNull();
+	});
+
+	it("says nothing for files carried out of a terminal that covers the page's corner", () => {
+		vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600));
+		send(inside, "dragleave", 1_100);
+		expect(shown()).toBeNull();
+	});
+
+	it("says nothing for files carried to another part of the page", () => {
+		send(inside, "dragleave", 1_100, { x: 400, y: 300, relatedTarget: outside });
+		send(outside, "mousemove", 1_120, { x: 900, y: 300 });
+		expect(shown()).toBeNull();
+	});
+
+	it("says nothing when the mouse is found elsewhere on the page, or still holds its button", () => {
+		send(inside, "dragleave", 1_100);
+		send(outside, "mousemove", 1_120, { x: 900, y: 300 });
+		expect(shown()).toBeNull();
+		send(inside, "dragenter", 2_000, { x: 400, y: 300 });
+		send(inside, "dragleave", 2_100);
+		send(inside, "mousemove", 2_120, { x: 400, y: 300, buttons: 1 });
+		expect(shown()).toBeNull();
+	});
+
+	// Escape ends the drag with the button still held: no move comes until it is released.
+	it("says nothing for a drag cancelled with Escape, the button released a moment later", () => {
+		send(inside, "dragleave", 1_100);
+		send(inside, "mousemove", 1_250, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+	});
+
+	it("says nothing once its pane is gone", () => {
+		send(inside, "dragleave", 1_100);
+		mounted.stop();
+		send(inside, "mousemove", 1_120, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+	});
+
+	it("goes by the drag that ended last", () => {
+		send(inside, "dragleave", 1_100);
+		send(inside, "dragenter", 1_150, { x: 400, y: 300 });
+		send(inside, "mousemove", 1_160, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
 	});
 });
 

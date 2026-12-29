@@ -6525,7 +6525,7 @@ fn cancel_running(download_id: &str, item_id: Option<&str>) -> Result<usize, Str
         .map_err(|_| "downloads poisoned".to_string())?;
     let mut count = 0;
     for ((download, item), job) in running.iter() {
-        if download == download_id && item_id.map_or(true, |wanted| wanted == item) {
+        if download == download_id && item_id.is_none_or(|wanted| wanted == item) {
             job.cancel.store(true, Ordering::SeqCst);
             count += 1;
         }
@@ -7478,13 +7478,6 @@ pub fn run() {
         .expect("error while running lasterm")
         .run(|_app, _event| {});
 }
-
-// The unit tests' binary, and only it, takes the manifest naming Common
-// Controls 6 that build.rs writes: without it, Windows refuses to load a
-// binary holding Tauri's app (build.rs, `write_test_manifest`).
-#[cfg(all(test, target_env = "msvc"))]
-#[link(name = "lasterm_test_manifest", kind = "dylib")]
-extern "C" {}
 
 #[cfg(test)]
 #[expect(

@@ -404,7 +404,7 @@ impl Download {
         let folder_there = item
             .plan
             .parent
-            .map_or(true, |parent| self.item(parent).state == State::Saved);
+            .is_none_or(|parent| self.item(parent).state == State::Saved);
         if item.state == State::Waiting && folder_there {
             self.ready.insert(index);
         } else {

@@ -1,3 +1,4 @@
+import { getCurrentScope, onScopeDispose } from "vue";
 import { message } from "../i18n/messages.js";
 import { transferErrorMessages } from "../i18n/transfer-error-messages.js";
 import { useAuthStore } from "../stores/auth.js";
@@ -29,10 +30,11 @@ export interface UploadDropSpec {
 }
 
 /**
- * How long after a drag's last leave the mouse still tells that the files were let go there.
- * Windows moves the mouse over the page as soon as the button is up: 24 ms at most when measured.
+ * How long after a drag's last leave a mouse move still tells that the files were let go there:
+ * it came 9 to 24 ms after the release when measured (Windows 11, WebView2 159). Kept short, since
+ * a drag cancelled with Escape gives the same move once the button is released and the mouse moves.
  */
-const LET_GO_MS = 300;
+const LET_GO_MS = 100;
 
 /**
  * A drop target for uploads (#837): a terminal pane's wrapper (PaneLayout.vue), the files
@@ -63,6 +65,7 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 	let decided: DropDecision = { kind: "ignore" };
 	/** Stops waiting for the mouse to say how a refused drag ended. */
 	let stopWaiting: (() => void) | null = null;
+	if (getCurrentScope()) onScopeDispose(() => stopWaiting?.());
 
 	function decide(event: DragEvent): DropDecision {
 		const s = spec();
@@ -161,9 +164,10 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 	}
 
 	/**
-	 * A refused drag left the page. WebView2 on Windows gives the same event, at (0, 0), whether the
-	 * files were let go or carried away; only after a release does the mouse move over the page at
-	 * once, with no button held, even when the hand stays still (#1468). The first move decides.
+	 * A refused drag left the page. WebView2 on Windows was seen to give the same event, at (0, 0),
+	 * whether the files were let go, carried away or the drag cancelled; only let go over the page
+	 * was it followed at once by a mouse move there, with no button held, even with the hand still
+	 * (#1468). The first move decides, by when it comes: see `LET_GO_MS`.
 	 */
 	function sayIfLetGo(element: HTMLElement, leftAt: number, say: () => void): void {
 		stopWaiting?.();
@@ -218,15 +222,17 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 		if (element !== null && decided.kind === "refuse" && related === null && channelId !== null) {
 			const { reason } = decided;
 			const say = () => transfers.noteRefusal(paneId, channelId, reason);
-			const rect = element.getBoundingClientRect();
 			if (event.clientX === 0 && event.clientY === 0) sayIfLetGo(element, event.timeStamp, say);
-			else if (
-				event.clientX >= rect.left &&
-				event.clientX <= rect.right &&
-				event.clientY >= rect.top &&
-				event.clientY <= rect.bottom
-			)
-				say();
+			else {
+				const rect = element.getBoundingClientRect();
+				if (
+					event.clientX >= rect.left &&
+					event.clientX <= rect.right &&
+					event.clientY >= rect.top &&
+					event.clientY <= rect.bottom
+				)
+					say();
+			}
 		}
 		if (ours()) transfers.setDropHover(null);
 		destination = null;

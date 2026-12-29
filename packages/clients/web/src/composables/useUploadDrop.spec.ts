@@ -4,7 +4,8 @@
  * reason shown, anything else left to the page's guard; the drop read inside its event.
  */
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type EffectScope, effectScope } from "vue";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
 import { useTransfersStore } from "../stores/transfers.js";
@@ -214,6 +215,8 @@ describe("a refused drag that ends (#1468)", () => {
 	let pane: HTMLElement;
 	let inside: HTMLElement;
 	let outside: HTMLElement;
+	/** The pane's component, as long as it is mounted. */
+	let mounted: EffectScope;
 
 	/** An event at `at` ms on the page's clock, as the browser stamps it. */
 	function send(
@@ -245,13 +248,17 @@ describe("a refused drag that ends (#1468)", () => {
 			onConflict: "ask",
 			ended: false,
 		});
-		const drop = useUploadDrop(() => terminal);
+		mounted = effectScope();
+		const drop = mounted.run(() => useUploadDrop(() => terminal));
+		if (drop === undefined) throw new Error("expected a drop target");
 		pane.addEventListener("dragenter", drop.onDragEnter);
 		pane.addEventListener("dragover", drop.onDragOver);
 		pane.addEventListener("dragleave", drop.onDragLeave);
 		send(inside, "dragenter", 1_000, { x: 400, y: 300 });
 		send(inside, "dragover", 1_050, { x: 400, y: 300 });
 	});
+
+	afterEach(() => mounted.stop());
 
 	it("says why once the files are let go", () => {
 		send(inside, "dragleave", 1_100);
@@ -298,6 +305,20 @@ describe("a refused drag that ends (#1468)", () => {
 		send(inside, "dragenter", 2_000, { x: 400, y: 300 });
 		send(inside, "dragleave", 2_100);
 		send(inside, "mousemove", 2_120, { x: 400, y: 300, buttons: 1 });
+		expect(shown()).toBeNull();
+	});
+
+	// Escape ends the drag with the button still held: no move comes until it is released.
+	it("says nothing for a drag cancelled with Escape, the button released a moment later", () => {
+		send(inside, "dragleave", 1_100);
+		send(inside, "mousemove", 1_250, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+	});
+
+	it("says nothing once its pane is gone", () => {
+		send(inside, "dragleave", 1_100);
+		mounted.stop();
+		send(inside, "mousemove", 1_120, { x: 400, y: 300 });
 		expect(shown()).toBeNull();
 	});
 

@@ -29,6 +29,12 @@ export interface UploadDropSpec {
 }
 
 /**
+ * How long after a drag's last leave the mouse still tells that the files were let go there.
+ * Windows moves the mouse over the page as soon as the button is up: 24 ms at most when measured.
+ */
+const LET_GO_MS = 300;
+
+/**
  * A drop target for uploads (#837): a terminal pane's wrapper (PaneLayout.vue), the files
  * panel's list, a folder row. Each handler says whether it took the event: `dragover` and `drop`
  * are prevented only for a drag it takes, so that the cursor tells the truth, a refused one gets
@@ -55,6 +61,8 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 	let resolved: { dir: string; origin: UploadTarget["origin"] } | null = null;
 	let destinationFor: string | null = null;
 	let decided: DropDecision = { kind: "ignore" };
+	/** Stops waiting for the mouse to say how a refused drag ended. */
+	let stopWaiting: (() => void) | null = null;
 
 	function decide(event: DragEvent): DropDecision {
 		const s = spec();
@@ -152,7 +160,31 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 		);
 	}
 
+	/**
+	 * A refused drag left the page. WebView2 on Windows gives the same event, at (0, 0), whether the
+	 * files were let go or carried away; only after a release does the mouse move over the page at
+	 * once, with no button held, even when the hand stays still (#1468). The first move decides.
+	 */
+	function sayIfLetGo(element: HTMLElement, leftAt: number, say: () => void): void {
+		stopWaiting?.();
+		const onMove = (move: MouseEvent) => {
+			stopWaiting?.();
+			if (
+				move.buttons === 0 &&
+				move.timeStamp - leftAt <= LET_GO_MS &&
+				element.contains(move.target as Node | null)
+			)
+				say();
+		};
+		window.addEventListener("mousemove", onMove, true);
+		stopWaiting = () => {
+			window.removeEventListener("mousemove", onMove, true);
+			stopWaiting = null;
+		};
+	}
+
 	function onDragEnter(event: DragEvent): boolean {
+		stopWaiting?.();
 		decided = decide(event);
 		if (decided.kind === "ignore") return false;
 		if (decided.kind === "take") {
@@ -182,16 +214,19 @@ export function useUploadDrop(spec: () => UploadDropSpec): {
 		const related = event.relatedTarget as Node | null;
 		if (element !== null && related !== null && element.contains(related)) return;
 		// A drag let go here without a drop: a refused one offers what would allow it.
-		if (element !== null && decided.kind === "refuse" && related === null) {
+		const { paneId, channelId } = spec();
+		if (element !== null && decided.kind === "refuse" && related === null && channelId !== null) {
+			const { reason } = decided;
+			const say = () => transfers.noteRefusal(paneId, channelId, reason);
 			const rect = element.getBoundingClientRect();
-			const inside =
+			if (event.clientX === 0 && event.clientY === 0) sayIfLetGo(element, event.timeStamp, say);
+			else if (
 				event.clientX >= rect.left &&
 				event.clientX <= rect.right &&
 				event.clientY >= rect.top &&
-				event.clientY <= rect.bottom;
-			const s = spec();
-			if (inside && s.channelId !== null)
-				transfers.noteRefusal(s.paneId, s.channelId, decided.reason);
+				event.clientY <= rect.bottom
+			)
+				say();
 		}
 		if (ours()) transfers.setDropHover(null);
 		destination = null;

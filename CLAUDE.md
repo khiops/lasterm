@@ -211,8 +211,9 @@ powershell -NoProfile -STA -File scripts\dev\ui\drag-file.ps1 -File <path> -X <c
 - A CDP drag enters the page directly, past the window's native drop handling. `drag-file.ps1`
   performs a real OLE drag from another window instead. Use it only for that native path (a drop
   from another app, the window's own drop handling), and for a drop the page refuses: a real one
-  ends with a dragleave at the point, which the app answers with its refusal note, while a CDP one
-  leaves the page outside it. It moves the user's mouse for a few seconds, then puts it back. Run it
+  ends with a dragleave at (0, 0), the same as a drag carried out of the window, then at once a
+  mouse move over the page, which the app answers with its refusal note (#1468); a CDP one leaves
+  the page, with no such move. It moves the user's mouse for a few seconds, then puts it back. Run it
   with `-SelfTest` first, before trusting a result it gives on the app; the self-test also prints
   which mouse events it saw as injected and which as physical.
 - `drag-file.ps1` starts only once the mouse has rested for 2 s, and cancels the drag, with no drop,

@@ -11,6 +11,15 @@ use rustls::{CertificateError, DigitallySignedStruct, Error, SignatureScheme};
 use std::sync::Arc;
 use webpki::EndEntityCert;
 
+/// The cryptography of the TLS connections between the desktop and its hub.
+///
+/// rustls deprecates its ring provider only because it has no post-quantum
+/// algorithm.
+#[allow(deprecated)]
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Verifies that the server certificate contains one exact SubjectPublicKeyInfo.
 #[derive(Debug)]
 pub struct SpkiPinVerifier {
@@ -23,7 +32,7 @@ impl SpkiPinVerifier {
     pub fn new(expected_spki: Vec<u8>) -> Self {
         Self {
             expected_spki,
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: crypto_provider(),
         }
     }
 }
@@ -90,7 +99,7 @@ impl ServerCertVerifier for SpkiPinVerifier {
     reason = "the tests build their fixtures by pathname, in temporary directories of their own"
 )]
 mod tests {
-    use super::SpkiPinVerifier;
+    use super::{crypto_provider, SpkiPinVerifier};
     use rcgen::{CertificateParams, KeyPair, PublicKeyData};
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
     use rustls::{ClientConfig, ServerConfig, ServerConnection, StreamOwned};
@@ -118,7 +127,9 @@ mod tests {
                 .expect("read loopback TLS server address");
             let (request_received_sender, request_received) = mpsc::channel();
             let thread = thread::spawn(move || {
-                let server_config = ServerConfig::builder()
+                let server_config = ServerConfig::builder_with_provider(crypto_provider())
+                    .with_safe_default_protocol_versions()
+                    .expect("ring supports the default TLS versions")
                     .with_no_client_auth()
                     .with_single_cert(
                         vec![certificate],
@@ -196,7 +207,9 @@ mod tests {
     }
 
     fn pinned_client(expected_spki: Vec<u8>) -> reqwest::blocking::Client {
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(SpkiPinVerifier::new(expected_spki)))
             .with_no_client_auth();

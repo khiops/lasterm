@@ -3688,12 +3688,16 @@ fn pinned_hub_tls_config(expected_spki: Vec<u8>) -> Result<rustls::ClientConfig,
     if expected_spki.is_empty() {
         return Err("desktop hub pin is empty".to_string());
     }
-    Ok(rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(tls_identity::SpkiPinVerifier::new(
-            expected_spki,
-        )))
-        .with_no_client_auth())
+    Ok(
+        rustls::ClientConfig::builder_with_provider(tls_identity::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(tls_identity::SpkiPinVerifier::new(
+                expected_spki,
+            )))
+            .with_no_client_auth(),
+    )
 }
 
 /// Reject malformed announcements before allocating a TLS client. This checks
@@ -6374,15 +6378,18 @@ enum DownloadTarget {
     },
 }
 
-/// The native save dialog for one file (#840 D1): where it goes, and what was there.
+/// The save dialog of a machine's logs, one ZIP: where it goes, and what was there.
 #[tauri::command]
 async fn pick_download_target(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     name: String,
 ) -> Result<DownloadTarget, String> {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
+    // Of the window, so that a click on it does not hide the dialog behind it.
     app.dialog()
         .file()
+        .set_parent(&window)
         .set_title(messages::SAVE_DOWNLOAD.text(native_locale(&app)))
         .set_file_name(&name)
         .save_file(move |file_path| {
@@ -6720,11 +6727,17 @@ fn open_logs_folder(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn pick_and_read_agent_file(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     kind: String,
 ) -> Result<Option<PickedAgentFile>, String> {
     let kind = AgentFileKind::try_from(kind.as_str())?;
     let locale = native_locale(&app);
-    let mut dialog = app.dialog().file().set_can_create_directories(false);
+    // Of the window, so that a click on it does not hide the dialog behind it.
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_can_create_directories(false);
 
     dialog = match kind {
         AgentFileKind::Binary => dialog
@@ -8320,13 +8333,16 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             let (received_http_request_sender, received_http_request) = std::sync::mpsc::channel();
             let thread = std::thread::spawn(move || {
-                let config = ServerConfig::builder()
-                    .with_no_client_auth()
-                    .with_single_cert(
-                        vec![certificate],
-                        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(private_key)),
-                    )
-                    .unwrap();
+                let config =
+                    ServerConfig::builder_with_provider(crate::tls_identity::crypto_provider())
+                        .with_safe_default_protocol_versions()
+                        .expect("ring supports the default TLS versions")
+                        .with_no_client_auth()
+                        .with_single_cert(
+                            vec![certificate],
+                            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(private_key)),
+                        )
+                        .unwrap();
                 let (socket, _) = listener.accept().unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(5)))
@@ -8520,13 +8536,16 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            let config = ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![certificate],
-                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(private_key)),
-                )
-                .unwrap();
+            let config =
+                ServerConfig::builder_with_provider(crate::tls_identity::crypto_provider())
+                    .with_safe_default_protocol_versions()
+                    .expect("ring supports the default TLS versions")
+                    .with_no_client_auth()
+                    .with_single_cert(
+                        vec![certificate],
+                        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(private_key)),
+                    )
+                    .unwrap();
             let Ok((socket, _)) = listener.accept() else {
                 return;
             };
@@ -12160,13 +12179,16 @@ mod tests {
             .unwrap()
             .der()
             .clone();
-        let config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![certificate],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pair.serialize_der())),
-            )
-            .unwrap();
+        let config =
+            rustls::ServerConfig::builder_with_provider(crate::tls_identity::crypto_provider())
+                .with_safe_default_protocol_versions()
+                .expect("ring supports the default TLS versions")
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![certificate],
+                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pair.serialize_der())),
+                )
+                .unwrap();
         let (socket, _) = listener.accept().unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))

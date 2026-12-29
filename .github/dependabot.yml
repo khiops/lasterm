@@ -27,6 +27,15 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    # The Windows bindings move together, by hand, once webview2-com exposes the
+    # same version (#1308). Security updates are not held back by this rule.
+    ignore:
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-core"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-sys"
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: cargo
     directory: /packages/clients/desktop/src-tauri
@@ -37,6 +46,15 @@ updates:
     groups:
       cargo-desktop:
         patterns: ["*"]
+    # The Windows bindings move together, by hand, once webview2-com exposes the
+    # same version (#1308). Security updates are not held back by this rule.
+    ignore:
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-core"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-sys"
+        update-types: ["version-update:semver-minor"]
 
   # No npm entry. Dependabot's npm updater supports pnpm up to v10
   # (dependabot-core#14794, open), and package.json pins pnpm@12.10.0 — pnpm 11

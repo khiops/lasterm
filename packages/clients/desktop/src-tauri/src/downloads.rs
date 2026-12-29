@@ -1418,9 +1418,12 @@ Connection: close
     }
 
     fn plain_client(idle: Duration) -> reqwest::Client {
-        let config = rustls::ClientConfig::builder()
-            .with_root_certificates(rustls::RootCertStore::empty())
-            .with_no_client_auth();
+        let config =
+            rustls::ClientConfig::builder_with_provider(crate::tls_identity::crypto_provider())
+                .with_safe_default_protocol_versions()
+                .expect("ring supports the default TLS versions")
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth();
         download_client(config, reqwest::redirect::Policy::none(), idle).unwrap()
     }
 

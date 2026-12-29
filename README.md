@@ -28,7 +28,7 @@
 winget install 9P82QRJ6VDWL --source msstore
 ```
 
-**Standalone hub.** GitHub releases publish a Windows hub and agent binaries for Windows and Linux. Extract the Windows zip as a unit so the hub can load its two native addons. You can build the hub on Linux from source. [GitHub releases](https://github.com/khiops/lasterm/releases) · [Development guide](DEVELOPMENT.md#production-build-single-executable)
+**Standalone hub.** GitHub releases publish a Windows hub and agent binaries for Windows and Linux. Extract the Windows zip as a unit so the hub can load its two native addons. You can build the hub on Linux from source. To check that a downloaded file comes from this repository's release workflow, run `gh attestation verify <file> --repo khiops/lasterm --signer-workflow khiops/lasterm/.github/workflows/release.yml` with the [GitHub CLI](https://cli.github.com); older releases carry no such proof. [GitHub releases](https://github.com/khiops/lasterm/releases) · [Development guide](DEVELOPMENT.md#production-build-single-executable)
 
 ## Documentation
 

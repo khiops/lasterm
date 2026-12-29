@@ -281,8 +281,27 @@ describe("a refused drag that ends (#1468)", () => {
 		expect(shown()).toBeNull();
 		send(inside, "mousemove", 3_000, { x: 400, y: 300 });
 		expect(shown()).toBeNull();
-		// That first move has settled it.
-		send(inside, "mousemove", 1_120, { x: 400, y: 300 });
+	});
+
+	it("goes by the first mouse move alone, up to 100 ms after the leave", () => {
+		send(inside, "dragleave", 1_100);
+		send(outside, "mousemove", 1_120, { x: 900, y: 300 });
+		send(inside, "mousemove", 1_130, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+
+		send(inside, "dragenter", 2_000, { x: 400, y: 300 });
+		send(inside, "dragleave", 2_100);
+		send(inside, "mousemove", 2_201, { x: 400, y: 300 });
+		expect(shown()).toBeNull();
+
+		send(inside, "dragenter", 3_000, { x: 400, y: 300 });
+		send(inside, "dragleave", 3_100);
+		send(inside, "mousemove", 3_200, { x: 400, y: 300 });
+		expect(shown()).toBe("off");
+	});
+
+	it("says nothing for a leave that names a point outside the terminal", () => {
+		send(inside, "dragleave", 1_100, { x: 1_200, y: 300 });
 		expect(shown()).toBeNull();
 	});
 

@@ -2520,9 +2520,11 @@ describe("SessionManager", () => {
 				const first = await sm.handleSpawn("c-shell", { type: "SPAWN", hostId, shell: CMD });
 				if (first === null) throw new Error("expected a terminal");
 				const sessionId = dal.getChannel(first)?.sessionId ?? "";
-				for (const id of ["set-ch", "unset-ch"])
+				for (const id of ["set-ch", "unset-ch", "args-ch", "cwd-ch"])
 					dal.createChannel({ id, sessionId, status: "dead", cols: 80, rows: 24 });
 				dal.updateChannelConfig("set-ch", { args: ["-NoLogo"], cwd: "D:\\work" });
+				dal.updateChannelConfig("args-ch", { args: ["-NoLogo"] });
+				dal.updateChannelConfig("cwd-ch", { cwd: "D:\\work" });
 				await reconnected(hostId);
 				const profileId = firstOfMenu(hostId)?.id;
 				if (profileId === undefined) throw new Error("expected a default profile");
@@ -2536,6 +2538,27 @@ describe("SessionManager", () => {
 					["-NoExit"],
 					"C:\\profile",
 				]);
+				const args = await broughtBack(hostId, "args-ch");
+				expect([args.args, args.cwd]).toEqual([["-NoLogo"], "C:\\profile"]);
+				const cwd = await broughtBack(hostId, "cwd-ch");
+				expect([cwd.args, cwd.cwd]).toEqual([["-NoExit"], "D:\\work"]);
+			});
+
+			// Its program was emptied in Configure Command: its agent starts its
+			// default shell, and the arguments saved with it were lost.
+			it("keeps the arguments of one started from a profile, its program emptied (#1497)", async () => {
+				const hostId = await server("AD-emptied");
+				const launchProfileId = firstOfMenu(hostId)?.id;
+				if (launchProfileId === undefined) throw new Error("expected a profile");
+				const id = await sm.handleSpawn("c-shell", { type: "SPAWN", hostId, launchProfileId });
+				if (id === null) throw new Error("expected a terminal");
+				dal.updateChannelConfig(id, { shell: null, args: ["-NoLogo"] });
+				bury(id);
+
+				const frame = await broughtBack(hostId, id);
+				expect(frame).not.toHaveProperty("shell");
+				expect(frame.args).toEqual(["-NoLogo"]);
+				expect(dal.getChannel(id)?.args).toEqual(["-NoLogo"]);
 			});
 
 			// What a new terminal on it starts: a shell its agent reported, not

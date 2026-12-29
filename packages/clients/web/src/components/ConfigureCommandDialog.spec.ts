@@ -163,6 +163,7 @@ describe("a terminal on the default shell (#1497)", () => {
 			document.body.querySelector<HTMLButtonElement>(`.configure-command ${button}`)?.click();
 
 			await vi.waitFor(() => expect(onApplied).toHaveBeenCalledOnce());
+			expect(channelsStore.restartChannel).toHaveBeenCalledTimes(button === ".btn-restart" ? 1 : 0);
 			expect(channelsStore.updateChannelConfig).toHaveBeenCalledExactlyOnceWith("ch-dead", {
 				icon: "database",
 				shell: null,
@@ -186,6 +187,7 @@ describe("a terminal on the default shell (#1497)", () => {
 	});
 
 	it.each([
+		["command-args", "-l", { args: ["-l"] }],
 		["command-cwd", "/srv", { cwd: "/srv" }],
 		["command-icon", "database", { icon: "database" }],
 	])("saves %s alone", async (id, value, changed) => {

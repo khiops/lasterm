@@ -2254,7 +2254,7 @@ export class SessionManager {
 				const ownShell =
 					msg.shell === undefined && msg.launchProfileId === undefined ? reused : undefined;
 				let resolvedShell = msg.shell ?? ownShell?.shell;
-				let resolvedArgs = msg.args ?? (ownShell?.shell !== undefined ? ownShell.args : []) ?? [];
+				let resolvedArgs = msg.args ?? ownShell?.args ?? [];
 				// The directory, in this order: the request's; the launch profile's,
 				// when the request names one (below), as for a new terminal; for a
 				// terminal brought back, the one it has of its own, as a restart
@@ -2315,11 +2315,10 @@ export class SessionManager {
 					if (profile !== ownProfile) {
 						// The host's default one, for a terminal with no shell of its
 						// own: what that terminal was given comes first (#1497).
-						const own = msg.launchProfileId === undefined ? reused : undefined;
-						const ownArgs = own?.args?.length ? own.args : undefined;
+						const ownArgs = ownShell?.args?.length ? ownShell.args : undefined;
 						resolvedShell = msg.shell ?? profile.shell;
 						resolvedArgs = msg.args ?? ownArgs ?? profile.args ?? [];
-						resolvedCwd = msg.cwd ?? own?.cwd ?? profile.cwd ?? resolvedCwd;
+						resolvedCwd = msg.cwd ?? ownShell?.cwd ?? profile.cwd ?? resolvedCwd;
 					}
 					resolvedEnv = { ...(profile.env ?? {}), ...(msg.env ?? {}) };
 					resolvedDirectProcess = msg.directProcess ?? profile.mode === "process";

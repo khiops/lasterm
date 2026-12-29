@@ -119,13 +119,14 @@ Settings › Environments before the first run: `main` as the only deployment br
 required reviewer. GitHub creates a missing environment without any rule, and then no
 job waits. With these two rules:
 
-- The job waits for its approval on the run's page. GitHub fails a job left 30 days
-  without an answer, and later releases may wait behind it.
+- The job waits for its approval on the run's page. Answer within a few days: later
+  releases may wait behind it, the package it submits is kept 30 days from its build,
+  and GitHub fails a job left 30 days without an answer.
 - Start a release for the Store from `main`: **Release Please**, or **Release**
   dispatched on `main` with the tag. A run of this job started by pushing a tag, or
-  dispatched from another ref, fails once the GitHub release is public, and neither
-  workflow can send that version again: submit its package in Partner Center, or
-  release a new version.
+  dispatched from another ref, fails once the GitHub release is public. Rerunning it
+  keeps its ref, and a new dispatch refuses a public release: submit the package in
+  Partner Center, or release a new version.
 
 [Microsoft Learn: Publish app updates to Microsoft Store with GitHub Actions](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
 (updated 2026-08-30) requires a free product, an Entra application holding the
@@ -171,7 +172,7 @@ Before rerunning a failed job, check the submission's status in Partner Center:
 it may be unchanged, a draft, or already in certification if the runner failed
 after the publish request reached Partner Center.
 
-Only one Store job runs at a time, and the next ones wait in order. The lock ends
+Only one Store job runs at a time, and up to 100 wait in order. The lock ends
 with the job, not with certification: a release whose job runs while the previous
 submission is still in certification may fail to submit; submit it from Partner
 Center once certification ends. Retrieval of the package the Store signs,

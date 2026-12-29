@@ -7,8 +7,8 @@ const PRODUCT = "9P82QRJ6VDWL";
 const FAMILY = "O2CSI.Lasterm_sx7tynvv0nmw4";
 // Public, no sign-in. It is read for the United States, and every client gets that answer.
 const CATALOG = `https://displaycatalog.mp.microsoft.com/v7.0/products/${PRODUCT}?market=US&languages=en-US`;
-// The desktop ignores a manifest older than 48 hours. Renewed after 12, it expires
-// only if no run of the 6-hour schedule succeeds in the next 36.
+// The desktop drops a manifest once it is 48 hours old. Renewing one from 12 hours on
+// leaves the 6-hour schedule room for late or missed runs.
 const RENEW_AFTER = 12 * 3_600_000;
 
 interface Manifest {
@@ -48,7 +48,9 @@ type CatalogProduct = {
 
 function isWords(value: unknown): value is string[] {
 	return (
-		Array.isArray(value) && value.length > 0 && value.every((word) => typeof word === "string")
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.every((word) => typeof word === "string" && word.trim() !== "")
 	);
 }
 

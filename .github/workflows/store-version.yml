@@ -2,8 +2,8 @@ name: Publish Microsoft Store version
 
 on:
   schedule:
-    # Every 6 hours. The desktop ignores a manifest older than 48 hours. The script
-    # renews it after 12, so it expires only if no run succeeds in the next 36.
+    # Every 6 hours. The desktop drops a manifest once it is 48 hours old, and the
+    # script renews one from 12 hours on, which leaves room for late or missed runs.
     - cron: '23 */6 * * *'
   workflow_dispatch:
 

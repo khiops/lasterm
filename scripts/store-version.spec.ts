@@ -190,6 +190,18 @@ describe("publishing the Store manifest", () => {
 			},
 		],
 		[
+			"an offer with a blank action",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Availabilities[1] = availability([" "]);
+			},
+		],
+		[
+			"an offer for no platform",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Availabilities[1] = availability(PUBLIC, []);
+			},
+		],
+		[
 			"an offer for a platform without a name",
 			(p) => {
 				Reflect.deleteProperty(

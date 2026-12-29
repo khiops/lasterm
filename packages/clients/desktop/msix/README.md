@@ -114,6 +114,13 @@ The release workflow's `store` job submits a release's unsigned MSIX after the
 GitHub release is public, when `STORE_PRODUCT_ID` is set and the frozen MSIX build
 is enabled. A failed Store job leaves the GitHub release published.
 
+The job runs in the `microsoft-store` environment, meant to accept deployments from
+`main` only and to wait for a reviewer. Approve or reject it from the run's page;
+GitHub fails a job left 30 days without an answer, and later releases may wait
+behind it. A release started from `main` qualifies, by **Release Please** or by
+dispatching **Release** there with the tag. A run started by pushing a tag, or
+dispatched from another ref, publishes the GitHub release and then fails at this job.
+
 [Microsoft Learn: Publish app updates to Microsoft Store with GitHub Actions](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
 (updated 2026-08-30) requires a free product, an Entra application holding the
 Manager role in Partner Center, and an app already published and live. Set
@@ -127,10 +134,14 @@ reads that public file for notices. The workflow does not modify the package or 
 | Configuration | Kind | Value |
 | --- | --- | --- |
 | `STORE_PRODUCT_ID` | Repository variable | Store product ID; enables automatic submission |
-| `PARTNER_CENTER_TENANT_ID` | Repository secret | Associated Entra tenant ID |
-| `PARTNER_CENTER_SELLER_ID` | Repository secret | Partner Center seller ID |
-| `PARTNER_CENTER_CLIENT_ID` | Repository secret | Entra application client ID |
-| `PARTNER_CENTER_CLIENT_SECRET` | Repository secret | Entra application client secret |
+| `PARTNER_CENTER_TENANT_ID` | `microsoft-store` secret | Associated Entra tenant ID |
+| `PARTNER_CENTER_SELLER_ID` | `microsoft-store` secret | Partner Center seller ID |
+| `PARTNER_CENTER_CLIENT_ID` | `microsoft-store` secret | Entra application client ID |
+| `PARTNER_CENTER_CLIENT_SECRET` | `microsoft-store` secret | Entra application client secret |
+
+The four secrets also work as repository secrets; one set in the environment wins.
+`STORE_PRODUCT_ID` stays a repository variable: GitHub reads it before the job enters
+the environment.
 
 Before it changes Partner Center, the job checks the package, the listing texts,
 the news files and the four secrets, and stops if any check fails. It

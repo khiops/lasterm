@@ -23,6 +23,9 @@ jobs:
   recover:
     if: github.repository == 'khiops/lasterm' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Every operation signs in to Partner Center, so each waits for the approval
+    # this environment asks for, preview and status included.
+    environment: microsoft-store
     timeout-minutes: 8
     concurrency:
       # Only writes share the release queue. Read-only runs cannot evict a queued release.

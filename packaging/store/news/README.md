@@ -52,6 +52,7 @@ without a leading `v` in the version. These fragments belong only to that
 release. Do not edit the draft in Partner Center while recovering through CI.
 Finish the recovery before starting or rerunning another Store release, and
 check that no other Store write is active or queued before using `submit`.
+Each run below waits for an approval in the `microsoft-store` environment.
 
 1. Check the original Store job completed the package upload. If the receipt has
    an ID, use it for the preview. Otherwise check the job's original attempt

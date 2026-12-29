@@ -505,14 +505,18 @@ jobs:
     needs: [matrix, publish-release]
     if: vars.STORE_PRODUCT_ID != '' && needs.matrix.outputs.msix == 'true'
     runs-on: windows-latest
-    # Not sized from a run: this job has never run (#618). Generous, so that a
-    # slow Partner Center upload is not cut halfway through a submission.
+    # Its protection rules decide who approves a submission and from which branch.
+    # Its secrets win over the repository's and over those a caller passes.
+    environment: microsoft-store
+    # Runs take a few minutes. Generous, so that a slow Partner Center upload is
+    # not cut halfway through a submission.
     timeout-minutes: 60
     permissions:
       contents: read
     # One Store job runs at a time. GitHub keeps one waiting job per group,
     # so a newer release's job replaces a waiting one. The lock ends with the
-    # job, not with certification.
+    # job, not with certification. Approve or reject one release's submission
+    # before the next: one left without an answer can hold the group.
     concurrency:
       group: microsoft-store-submission
       cancel-in-progress: false

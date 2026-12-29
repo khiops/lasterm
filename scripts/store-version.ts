@@ -5,10 +5,10 @@ const BRANCH = "store-publication";
 const FILE = "store-version.json";
 const PRODUCT = "9P82QRJ6VDWL";
 const FAMILY = "O2CSI.Lasterm_sx7tynvv0nmw4";
-// Public, no sign-in. The United States stand for every market Lasterm is sold in.
+// Public, no sign-in. It is read for the United States, and every client gets that answer.
 const CATALOG = `https://displaycatalog.mp.microsoft.com/v7.0/products/${PRODUCT}?market=US&languages=en-US`;
-// The desktop ignores a manifest older than 48 hours. Renewing after 12 leaves room for
-// several late or missed runs of the 6-hour schedule.
+// The desktop ignores a manifest older than 48 hours. Renewed after 12, it expires
+// only if no run of the 6-hour schedule succeeds in the next 36.
 const RENEW_AFTER = 12 * 3_600_000;
 
 interface Manifest {
@@ -46,6 +46,12 @@ type CatalogProduct = {
 	DisplaySkuAvailabilities?: CatalogSku[];
 };
 
+function isWords(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) && value.length > 0 && value.every((word) => typeof word === "string")
+	);
+}
+
 function publicVersion(product: CatalogProduct | undefined): string | null {
 	if (product?.ProductId !== PRODUCT || product.Properties?.PackageFamilyName !== FAMILY) {
 		throw new Error("The Store catalog did not identify Lasterm.");
@@ -57,11 +63,13 @@ function publicVersion(product: CatalogProduct | undefined): string | null {
 		throw new Error("The Store catalog does not say how Lasterm is offered.");
 	}
 	const offers = full.Availabilities.map(({ Actions, Conditions }) => {
-		const platforms = Conditions?.ClientConditions?.AllowedPlatforms;
-		if (!Array.isArray(Actions) || !Array.isArray(platforms)) {
+		const platforms = Conditions?.ClientConditions?.AllowedPlatforms?.map(
+			(platform) => platform.PlatformName,
+		);
+		if (!isWords(Actions) || !isWords(platforms)) {
 			throw new Error("The Store catalog does not say how Lasterm is offered.");
 		}
-		return { actions: Actions, platforms: platforms.map((platform) => platform.PlatformName) };
+		return { actions: Actions, platforms };
 	});
 	// A withdrawn product stays in the catalog without Purchase, a hidden one without Browse.
 	const offered = offers.some(

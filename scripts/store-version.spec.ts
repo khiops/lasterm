@@ -137,6 +137,7 @@ describe("publishing the Store manifest", () => {
 		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: null, checkedAt: NOW });
 		f.behavior.saved = { version: null, checkedAt: "2026-12-11T11:49:00Z" };
 		expect(await f.run()).toBe("unchanged");
+		expect(f.writes).toHaveLength(1);
 	});
 
 	it.each<[string, (product: ReturnType<typeof catalogProduct>) => void]>([
@@ -180,6 +181,22 @@ describe("publishing the Store manifest", () => {
 			"an offer without its platforms",
 			(p) => {
 				Reflect.deleteProperty(p.DisplaySkuAvailabilities[1]!.Availabilities[1]!, "Conditions");
+			},
+		],
+		[
+			"an offer with no action",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Availabilities[1] = availability([]);
+			},
+		],
+		[
+			"an offer for a platform without a name",
+			(p) => {
+				Reflect.deleteProperty(
+					p.DisplaySkuAvailabilities[1]!.Availabilities[1]!.Conditions.ClientConditions
+						.AllowedPlatforms[1]!,
+					"PlatformName",
+				);
 			},
 		],
 		[

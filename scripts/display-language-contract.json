@@ -239,6 +239,7 @@
 		"configureCommandMessages.log": "",
 		"configureCommandMessages.none": "",
 		"configureCommandMessages.program": "",
+		"configureCommandMessages.programHint": "",
 		"configureCommandMessages.saveFailed": "",
 		"configureCommandMessages.terminal": "",
 		"configureCommandMessages.title": ""

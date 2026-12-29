@@ -1299,7 +1299,8 @@ elevation and launch profile, so the next restart, from a window or the hub, sta
 the same. An environment the request names applies to that start only. A terminal with no profile,
 or whose profile was deleted, gets no profile's environment, and keeps its mode and elevation all
 the same; it starts the host's default profile only when neither the request nor the terminal names
-a shell.
+a shell, with the arguments and directory the terminal has of its own, if any, in place of the
+profile's (#1497).
 
 A SPAWN with `local_only: true` carries this computer's path, a folder File Explorer asked to
 open (#1236): the hub refuses it with `INVALID_INPUT` ("This folder can only open on this

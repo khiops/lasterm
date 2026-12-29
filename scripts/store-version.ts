@@ -5,10 +5,10 @@ const BRANCH = "store-publication";
 const FILE = "store-version.json";
 const PRODUCT = "9P82QRJ6VDWL";
 const FAMILY = "O2CSI.Lasterm_sx7tynvv0nmw4";
-// Public, no sign-in. The version is the same in every market: one is enough.
+// Public, no sign-in. The United States stand for every market Lasterm is sold in.
 const CATALOG = `https://displaycatalog.mp.microsoft.com/v7.0/products/${PRODUCT}?market=US&languages=en-US`;
-// The desktop ignores a manifest older than 48 hours, and GitHub has left up to 20 hours
-// between two scheduled runs: renewing after 12 hours keeps a margin.
+// The desktop ignores a manifest older than 48 hours. Renewing after 12 leaves room for
+// several late or missed runs of the 6-hour schedule.
 const RENEW_AFTER = 12 * 3_600_000;
 
 interface Manifest {
@@ -56,14 +56,19 @@ function publicVersion(product: CatalogProduct | undefined): string | null {
 	if (!full?.Availabilities?.length || others.length > 0) {
 		throw new Error("The Store catalog does not say how Lasterm is offered.");
 	}
+	const offers = full.Availabilities.map(({ Actions, Conditions }) => {
+		const platforms = Conditions?.ClientConditions?.AllowedPlatforms;
+		if (!Array.isArray(Actions) || !Array.isArray(platforms)) {
+			throw new Error("The Store catalog does not say how Lasterm is offered.");
+		}
+		return { actions: Actions, platforms: platforms.map((platform) => platform.PlatformName) };
+	});
 	// A withdrawn product stays in the catalog without Purchase, a hidden one without Browse.
-	const offered = full.Availabilities.some(
-		({ Actions, Conditions }) =>
-			Actions?.includes("Purchase") &&
-			Actions.includes("Browse") &&
-			Conditions?.ClientConditions?.AllowedPlatforms?.some(
-				(platform) => platform.PlatformName === "Windows.Desktop",
-			),
+	const offered = offers.some(
+		({ actions, platforms }) =>
+			actions.includes("Purchase") &&
+			actions.includes("Browse") &&
+			platforms.includes("Windows.Desktop"),
 	);
 	if (!offered) return null;
 	const packages = full.Sku?.Properties?.Packages ?? [];

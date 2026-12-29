@@ -14,21 +14,29 @@ function availability(actions: string[], platforms = ["Windows.Desktop", "Window
 	};
 }
 
-const LICENSE = availability(["License", "Details"]);
+const LICENSE = availability(["License", "Browse", "Details"]);
 const PUBLIC = ["Details", "Fulfill", "Purchase", "Browse", "Curate", "Redeem"];
 
 /** The fields read from the catalog, in the shape it answers for a public product. */
 function catalogProduct(fullName = "O2CSI.Lasterm_0.28.0.0_x64__sx7tynvv0nmw4") {
-	const sku = (SkuType: string, availabilities: ReturnType<typeof availability>[]) => ({
-		Sku: { SkuType, Properties: { Packages: [{ PackageFullName: fullName }] } },
+	const sku = (
+		SkuType: string,
+		PackageFullName: string,
+		availabilities: ReturnType<typeof availability>[],
+	) => ({
+		Sku: { SkuType, Properties: { Packages: [{ PackageFullName }] } },
 		Availabilities: availabilities,
 	});
 	return {
 		ProductId: "9P82QRJ6VDWL",
 		Properties: { PackageFamilyName: "O2CSI.Lasterm_sx7tynvv0nmw4" },
 		DisplaySkuAvailabilities: [
-			sku("full", [availability(PUBLIC), LICENSE]),
-			sku("trial", [availability(["Details", "License", "Fulfill"]), LICENSE]),
+			// Never read, whatever its place and its content.
+			sku("trial", "O2CSI.Lasterm_0.1.0.0_x64__sx7tynvv0nmw4", [availability(PUBLIC)]),
+			sku("full", fullName, [
+				LICENSE,
+				availability(PUBLIC, ["Windows.8828080", "Windows.Desktop"]),
+			]),
 		],
 	};
 }
@@ -71,9 +79,10 @@ function fixture(product = catalogProduct()) {
 				},
 			});
 		}
-		expect(url.origin + url.pathname).toBe(
-			"https://displaycatalog.mp.microsoft.com/v7.0/products/9P82QRJ6VDWL",
+		expect(url.href).toBe(
+			"https://displaycatalog.mp.microsoft.com/v7.0/products/9P82QRJ6VDWL?market=US&languages=en-US",
 		);
+		expect(init?.method ?? "GET").toBe("GET");
 		expect(new Headers(init?.headers).has("Authorization")).toBe(false);
 		return behavior.catalog();
 	});
@@ -105,6 +114,10 @@ describe("publishing the Store manifest", () => {
 		});
 		const commit = f.writes[1]!.variables.input;
 		expect(commit.expectedHeadOid).toBe(MAIN);
+		expect(commit.branch).toEqual({
+			repositoryNameWithOwner: "khiops/lasterm",
+			branchName: "store-publication",
+		});
 		expect(contents(commit)).toEqual({ version: "0.28.0", checkedAt: NOW });
 	});
 
@@ -115,13 +128,15 @@ describe("publishing the Store manifest", () => {
 		["offered on another platform only", availability(PUBLIC, ["Windows.Xbox"])],
 	])("publishes a withdrawal when the product is %s", async (_case, offer) => {
 		const product = catalogProduct();
-		product.DisplaySkuAvailabilities[0]!.Availabilities = [offer, LICENSE];
+		product.DisplaySkuAvailabilities[1]!.Availabilities = [offer, LICENSE];
 		const f = fixture(product);
 		f.behavior.haveBranch = true;
 		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-11T11:49:00Z" };
 		expect(await f.run()).toBe("published");
 		expect(f.writes).toHaveLength(1);
 		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: null, checkedAt: NOW });
+		f.behavior.saved = { version: null, checkedAt: "2026-12-11T11:49:00Z" };
+		expect(await f.run()).toBe("unchanged");
 	});
 
 	it.each<[string, (product: ReturnType<typeof catalogProduct>) => void]>([
@@ -140,31 +155,43 @@ describe("publishing the Store manifest", () => {
 		[
 			"no full product",
 			(p) => {
-				p.DisplaySkuAvailabilities.shift();
+				p.DisplaySkuAvailabilities.pop();
 			},
 		],
 		[
 			"two full products",
 			(p) => {
-				p.DisplaySkuAvailabilities.push(p.DisplaySkuAvailabilities[0]!);
+				p.DisplaySkuAvailabilities.push(p.DisplaySkuAvailabilities[1]!);
 			},
 		],
 		[
 			"no availability",
 			(p) => {
-				p.DisplaySkuAvailabilities[0]!.Availabilities = [];
+				p.DisplaySkuAvailabilities[1]!.Availabilities = [];
+			},
+		],
+		[
+			"an offer without its actions",
+			(p) => {
+				Reflect.deleteProperty(p.DisplaySkuAvailabilities[1]!.Availabilities[1]!, "Actions");
+			},
+		],
+		[
+			"an offer without its platforms",
+			(p) => {
+				Reflect.deleteProperty(p.DisplaySkuAvailabilities[1]!.Availabilities[1]!, "Conditions");
 			},
 		],
 		[
 			"no package",
 			(p) => {
-				p.DisplaySkuAvailabilities[0]!.Sku.Properties.Packages = [];
+				p.DisplaySkuAvailabilities[1]!.Sku.Properties.Packages = [];
 			},
 		],
 		[
 			"two packages",
 			(p) => {
-				p.DisplaySkuAvailabilities[0]!.Sku.Properties.Packages.push({
+				p.DisplaySkuAvailabilities[1]!.Sku.Properties.Packages.push({
 					PackageFullName: "O2CSI.Lasterm_0.27.3.0_x64__sx7tynvv0nmw4",
 				});
 			},
@@ -192,7 +219,15 @@ describe("publishing the Store manifest", () => {
 		const f = fixture();
 		f.behavior.catalog = () => Response.json({ code: "NotFound" }, { status: 404 });
 		await expect(f.run()).rejects.toThrow("Store catalog: HTTP 404");
+		f.behavior.catalog = () => Response.json({});
+		await expect(f.run()).rejects.toThrow("The Store catalog did not identify Lasterm");
 		expect(f.writes).toEqual([]);
+	});
+
+	it("publishes the version named by the package", async () => {
+		const f = fixture(catalogProduct("O2CSI.Lasterm_1.4.10.0_x64__sx7tynvv0nmw4"));
+		expect(await f.run()).toBe("published");
+		expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "1.4.10", checkedAt: NOW });
 	});
 
 	it("recovers a branch created before a failed write", async () => {

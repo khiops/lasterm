@@ -2,9 +2,9 @@ name: Publish Microsoft Store version
 
 on:
   schedule:
-    # Asked for every hour, run by GitHub a few times a day. The desktop ignores
-    # a manifest older than 48 hours; the script renews it after 12.
-    - cron: '23 * * * *'
+    # Every 6 hours. The desktop ignores a manifest older than 48 hours and the
+    # script renews it after 12, so several late or missed runs do no harm.
+    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 permissions: {}

@@ -257,8 +257,8 @@ jobs:
             echo "::error::To rebuild it instead: delete any other draft for the tag, run"
             echo "::error::'gh release edit $TAG_NAME --draft' — unavailable if the release is marked"
             echo "::error::immutable — and dispatch again. That removes it from public view at once, and a"
-            echo "::error::rebuild that fails while publishing leaves a draft holding part of the new"
-            echo "::error::assets and none of the old. Inspect it."
+            echo "::error::rebuild that fails while publishing leaves a draft holding part or all of the"
+            echo "::error::new assets and none of the old. Inspect it."
             echo "::error::If a previous run published this release and then reported failure, the"
             echo "::error::release is already complete: check its assets instead of re-running."
             exit 1
@@ -459,8 +459,10 @@ jobs:
           attach "_release/$SUMS" "$SUMS" < /dev/null
           echo "$SUMS" >> _release/expected.txt
           check_set _release/expected.txt
-      # Signs, for every file attached above, that this workflow published it from
-      # this run. Before publication, so a release is never public without it.
+      # Signs, for every file attached above, that it comes from this workflow and
+      # this run. The step below publishes only once this one succeeded. The commit
+      # it names is the run's, so a recovery dispatched on main names main's commit,
+      # not the tag's.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: _release/publish/*

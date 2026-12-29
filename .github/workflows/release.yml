@@ -512,7 +512,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-    # One Store job runs at a time, and up to 100 others keep their turn: by default
+    # One Store job runs at a time, and up to 100 others wait: by default
     # GitHub would cancel a waiting one for a newer one. The lock ends with the
     # job, not with certification. Approve or reject one submission before the
     # next: one left without an answer can hold the group.

@@ -316,7 +316,7 @@ jobs:
   # The only job that writes release assets. It installs no project dependency: the resolver
   # runs under Node's own type stripping, and the rest is gh, jq and coreutils,
   # because this is the job holding a token that can replace what users download.
-  # GitHub's own attestation action signs the files at the end.
+  # GitHub's own attestation action signs their build provenance before publication.
   publish-release:
     name: Publish Release
     needs: [matrix, create-release, build]

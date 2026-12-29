@@ -429,7 +429,7 @@ impl Live {
             let rested = self
                 .tries
                 .get(index)
-                .map_or(true, |tries| tries.not_before <= now);
+                .is_none_or(|tries| tries.not_before <= now);
             !self.runs.contains_key(index)
                 && rested
                 && (fetches || item.is_folder() || item.is_whole())
@@ -1028,7 +1028,7 @@ impl Engine {
             let right = from.is_some()
                 && response.content_range() == Some(wanted.as_str())
                 && etag == item.etag
-                && length.map_or(true, |length| length == total - item.kept);
+                && length.is_none_or(|length| length == total - item.kept);
             if !right {
                 return Err(self.vain(item.kept, None));
             }
@@ -1561,7 +1561,7 @@ impl Engine {
             download
                 .leftovers
                 .iter()
-                .filter(|left| only.map_or(true, |only| only == left.item))
+                .filter(|left| only.is_none_or(|only| only == left.item))
                 // Its thread still has the file open.
                 .filter(|left| !live.runs.contains_key(&left.item))
                 .filter_map(|left| {

@@ -6,7 +6,7 @@ authors = ["Lasterm contributors"]
 license = "AGPL-3.0-only"
 repository = "https://github.com/khiops/lasterm"
 edition = "2021"
-rust-version = "1.81"
+rust-version = "1.92"
 
 # A workspace of its own. Without this table, cargo looks for one in the
 # directories above, and from a checkout inside another, as a worktree under

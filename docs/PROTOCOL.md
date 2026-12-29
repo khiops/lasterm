@@ -1079,7 +1079,7 @@ sends a frame or disconnects.
 
 `POST /api/auth/tokens/:id/disconnect` sends it to every socket the token authenticated, releases
 what each holds, a write lock as for any window that leaves (§ 4.5), then closes it with `1000`
-(Normal Closure), reason `DISCONNECTED`. The token is left as it is and the terminals keep running. A
+(Normal Closure), reason `DISCONNECTED`. The token is not revoked and the terminals keep running. A
 client that receives it does not reconnect by itself: neither its retry, nor a terminal that opens,
 nor a page that would reload for an update. The web client says that the device was disconnected and
 offers "Reconnect", which loads the page again. A socket that ends without this message is a lost
@@ -3259,7 +3259,7 @@ hub drops its record; an interrupted one stays across restarts until it is resum
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
 | GET | `/api/auth/tokens` | ● | `{ tokens }`, each `{ id, label, created_at, expires_at, revoked_at, swept_at, last_used_at, windows, connected_since, current }`; never the hash. `windows` counts the WebSockets the token authenticated that are open now, `connected_since` is when the oldest of them authenticated, null without one, and `current` is true for the token of the request |
-| POST | `/api/auth/tokens/:id/disconnect` | ● | → `{ ok: true }`, also when the token has no open WebSocket, or 404 `TOKEN_NOT_FOUND` if unknown or revoked. Sends DISCONNECTED to the WebSockets the token authenticated and closes them (§ 4.1); the token is left as it is, so one that has expired gets 200 too. `primary` can be disconnected. Each 200 and 404 is recorded as `token.disconnect` (SECURITY.md § 7.1) |
+| POST | `/api/auth/tokens/:id/disconnect` | ● | → `{ ok: true }`, also when the token has no open WebSocket, or 404 `TOKEN_NOT_FOUND` if unknown or revoked. Sends DISCONNECTED to the WebSockets the token authenticated and closes them (§ 4.1); the token is not revoked, and one that has expired gets 200 too. `primary` can be disconnected. Each 200 and 404 is recorded as `token.disconnect` (SECURITY.md § 7.1) |
 | DELETE | `/api/auth/tokens/:id` | ● | → `{ ok: true }`, or 404 `TOKEN_NOT_FOUND` if unknown or already revoked. Closes the WebSockets the token authenticated (`1008 AUTH_REVOKED`). `primary` answers 409 `PRIMARY_TOKEN_NOT_REVOCABLE` and closes nothing: it is retired by replacing `auth.json` (SECURITY.md § 2.1). Every answer is recorded as `token.revoke` (SECURITY.md § 7.1) |
 
 #### Recordings (#80)

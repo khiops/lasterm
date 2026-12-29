@@ -103,7 +103,7 @@ export function registerTokenRoutes(server: FastifyInstance, opts: TokenRouteOpt
 	);
 
 	// POST /api/auth/tokens/:id/disconnect — end a credential's connections, which can come back:
-	// the credential is left as it is (#96). The primary token's too, unlike its removal.
+	// the credential is not revoked (#96). The primary token's too, unlike its removal.
 	server.post<{ Params: TokenParams }>(
 		"/api/auth/tokens/:id/disconnect",
 		async (request: FastifyRequest<{ Params: TokenParams }>, reply: FastifyReply) => {

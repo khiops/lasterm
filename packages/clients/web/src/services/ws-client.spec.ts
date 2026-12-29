@@ -27,7 +27,7 @@ class FakeSocket {
 	onopen: (() => void) | null = null;
 	onerror: (() => void) | null = null;
 	onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
-	onclose: (() => void) | null = null;
+	onclose: ((event: { code: number }) => void) | null = null;
 
 	constructor(readonly url: string) {
 		FakeSocket.dialed.push(this);
@@ -48,9 +48,9 @@ class FakeSocket {
 	}
 
 	/** The connection ended: dropped by the network, or its close went through. */
-	closed(): void {
+	closed(code = 1006): void {
 		this.readyState = FakeSocket.CLOSED;
-		this.onclose?.();
+		this.onclose?.({ code });
 	}
 
 	/** Nobody answered: an error, then the close, promises settling in between. */
@@ -58,7 +58,7 @@ class FakeSocket {
 		this.readyState = FakeSocket.CLOSED;
 		this.onerror?.();
 		await vi.advanceTimersByTimeAsync(0);
-		this.onclose?.();
+		this.onclose?.({ code: 1006 });
 		await vi.advanceTimersByTimeAsync(0);
 	}
 
@@ -129,9 +129,12 @@ describe("the browser's hub client", () => {
 		expect(reconnected).not.toHaveBeenCalled();
 	});
 
-	it("reconnects by itself after a drop, once", async () => {
+	it.each([
+		["a drop", 1006],
+		["an ordinary close of the hub", 1000],
+	])("reconnects by itself after %s, once", async (_, code) => {
 		await connected();
-		socket(0).closed();
+		socket(0).closed(code);
 		expect(disconnected).toHaveBeenCalledTimes(1);
 		expect(vi.getTimerCount()).toBe(1);
 		await vi.advanceTimersByTimeAsync(999);

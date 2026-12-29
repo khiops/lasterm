@@ -7515,6 +7515,25 @@ describe("a device someone disconnected (#96)", () => {
 		expect(hub.frames("AUTH")).toHaveLength(1);
 	});
 
+	it("does not connect again for a terminal that opens", async () => {
+		const { hub } = await mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1")],
+			ui: { tabs: { scope: "perHost" } },
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+		});
+		hub.hear({ type: "DISCONNECTED" });
+		await settle();
+		const dialed = vi.fn(() => Promise.resolve());
+		hub.dialing = dialed;
+
+		await click("Open new terminal");
+
+		expect(tabs()).toHaveLength(2);
+		expect(dialed).not.toHaveBeenCalled();
+		expect(hub.frames("SPAWN")).toEqual([]);
+	});
+
 	it("leaves another window of the same browser able to connect", async () => {
 		const { hub } = await mountWindow();
 		hub.hear({ type: "DISCONNECTED" });
@@ -7525,6 +7544,8 @@ describe("a device someone disconnected (#96)", () => {
 		vi.resetModules();
 		const another = await import("./App.fixture.js");
 		onTestFinished(() => another.unmountWindow());
+		// The mount puts a token of its own there: the one left is read before.
+		expect(storage.lasterm_token).toBe("a".repeat(64));
 		const second = await another.mountWindow({ storage });
 
 		// Both windows talk to the socket double of this file, whose hub is the first one.

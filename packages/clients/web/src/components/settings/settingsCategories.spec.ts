@@ -45,7 +45,8 @@ describe("settings category visibility", () => {
 			["startup", "devices", "confirmations", "logs"],
 		]);
 		for (const scope of ["host", "channel"] as const)
-			expect(groups(scope, true).flatMap(([, pages]) => pages)).not.toContain("devices");
+			for (const desktop of [true, false])
+				expect(groups(scope, desktop).flatMap(([, pages]) => pages)).not.toContain("devices");
 	});
 
 	it("hides the desktop category outside Tauri", () => {

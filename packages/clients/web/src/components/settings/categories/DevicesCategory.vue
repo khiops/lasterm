@@ -415,7 +415,9 @@ async function act(action: Action, chosen: readonly Device[], targets = chosen):
 	const asked = new Set(chosen.map(({ id }) => id));
 	const othersErrors = () => Object.entries(errors.value).filter(([id]) => !asked.has(id));
 	errors.value = Object.fromEntries(othersErrors());
-	for (const { id, name } of targets) {
+	for (const [index, { id, name }] of targets.entries()) {
+		// The hub answered for the one before: a reading asked for earlier may show it as it was.
+		if (index > 0) readAgain();
 		try {
 			const failure = await action.send(id);
 			if (failure === null) acted.push(name);
@@ -424,8 +426,6 @@ async function act(action: Action, chosen: readonly Device[], targets = chosen):
 			// Without an answer, the hub may have done it all the same.
 			failures[id] = text(copy.unconfirmed, { detail: runtimeDiagnostic(error).detail ?? "" });
 		}
-		// A reading asked for before would show this device as it was.
-		giveUpReading();
 	}
 	await keepingKeyboard(() => {
 		errors.value = { ...Object.fromEntries(othersErrors()), ...failures };

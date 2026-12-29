@@ -155,7 +155,7 @@ export interface WsRoutes {
 	closeSocketsForToken(tokenId: string): number;
 	/**
 	 * Say DISCONNECTED to each socket that authenticated with the token `tokenId`, release what it
-	 * holds and close it (#96). The token is left as it is.
+	 * holds and close it (#96). The token is not revoked.
 	 */
 	disconnectSocketsForToken(tokenId: string): void;
 	/** For each token with an authenticated socket: how many, and since when the oldest is (ISO). */

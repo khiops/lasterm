@@ -3,7 +3,7 @@
  * page is shown, and what is asked of the hub for one device, several, or all the others.
  */
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
@@ -51,6 +51,9 @@ function credential(id: string, label: string, fields: Partial<Wire> = {}): Wire
 }
 const connected = (id: string, label: string, fields: Partial<Wire> = {}) =>
 	credential(id, label, { windows: 1, connected_since: at(2026, 0, 10, 13, 40), ...fields });
+
+/** A request the hub has not answered yet. */
+type Held = { resolve: (response: Response) => void; reject: (error: Error) => void };
 
 /** What the hub holds, changed by the tests as another client would. */
 let hub: Wire[];
@@ -360,28 +363,42 @@ describe("Settings › Devices: disconnecting and removing", () => {
 		expect(actions()).toEqual(["POST /primary/disconnect", "POST /ipad/disconnect"]);
 	});
 
-	it("shows no older reading while the next devices are still to come", async () => {
-		hub.push(connected("ipad", "Safari on iPad"));
+	it.each([
+		["the answer", (end: Held) => end.resolve(json({ ok: true }))],
+		["the loss of the answer", (end: Held) => end.reject(new Error("connection lost"))],
+	])("shows a device as it is after %s, with the next still to come", async (_, finish) => {
+		hub.push(connected("ipad", "Safari on iPad"), connected("pixel", "Chrome on Android"));
 		await mount();
-		const before = list();
-		let late: (response: Response) => void = () => {};
-		reply("GET", () => new Promise((resolve) => (late = resolve)));
-		let ends: (response: Response) => void = () => {};
-		reply("POST /ipad/disconnect", () => new Promise((resolve) => (ends = resolve)));
-		// The reading under way when the disconnection starts, then one asked for after the first.
-		await flush(5_000);
+		const ends: Held[] = [];
+		const held = () => new Promise<Response>((resolve, reject) => ends.push({ resolve, reject }));
+		const lists: ((response: Response) => void)[] = [];
+		reply("POST /ipad/disconnect", held);
+		reply("POST /pixel/disconnect", held);
+		onTestFinished(() => {
+			for (const answered of lists) answered(list());
+			for (const end of ends) end.resolve(json({ ok: true }));
+		});
+
 		await click("Disconnect all the others");
-		answers.delete("GET");
+		expect(rows()).toContain("Edge on Windows Last seen: January 1 Remove");
+
+		// A reading asked for before the second one is done, answered after.
+		const before = list();
+		reply("GET", () => new Promise((resolve) => lists.push(resolve)));
 		await flush(5_000);
-		const after = "Edge on Windows Last seen: January 1 Remove";
+		expect(lists).toHaveLength(1);
+		answers.delete("GET");
+		hub = hub.map((one) =>
+			one.id === "ipad" ? { ...one, windows: 0, connected_since: null, last_used_at: PAST } : one,
+		);
+		if (ends[0]) finish(ends[0]);
+		await flush();
+		const after = "Safari on iPad Last seen: January 1 Remove";
 		expect(rows()).toContain(after);
-
-		late(before);
+		lists[0]?.(before);
 		await flush();
 
 		expect(rows()).toContain(after);
-		ends(json({ ok: true }));
-		await flush();
 	});
 
 	it("disconnects the ticked devices that are connected", async () => {
@@ -520,11 +537,14 @@ describe("Settings › Devices: disconnecting and removing", () => {
 				: answering?.(url, init),
 		);
 
-		await click("Disconnect all the others");
+		await tick("edge");
+		await tick("ipad");
+		await click("Disconnect");
 		await flush(27_000);
 
 		expect(actions()).toEqual(["POST /ipad/disconnect"]);
 		expect(alerts(row("edge"))).toEqual(["Not confirmed: no answer"]);
+		expect(ticks()).toEqual(["edge"]);
 	});
 
 	it.each([

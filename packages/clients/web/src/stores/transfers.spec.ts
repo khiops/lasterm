@@ -5,7 +5,7 @@
  * nothing and say so once; conflict answers saved for the upload's own host; a connection that
  * comes back joining what the window was sending.
  */
-import type { ProtocolMessage } from "@lasterm/shared";
+import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createApp } from "vue";
@@ -27,12 +27,14 @@ import {
 	type HandleLike,
 	rootFromDirectoryHandle,
 } from "../utils/upload-walk.js";
+import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
 import { useAuthStore } from "./auth.js";
 import { useChannelsStore } from "./channels.js";
 import { useConfigStore } from "./config.js";
 import { useDisplayLanguageStore } from "./display-language.js";
 import { useFilesPanelStore } from "./files-panel.js";
 import { useHostsStore } from "./hosts.js";
+import { useSessionStore } from "./session.js";
 import { useToastStore } from "./toast.js";
 import { type UploadTarget, useTransfersStore } from "./transfers.js";
 import { useWriteLockStore } from "./writelock.js";
@@ -539,6 +541,54 @@ describe("panes closing, and the connection coming back", () => {
 			expect(transfers().sendingHere).toBe(false);
 		},
 	);
+
+	it("no longer sends once someone disconnected this device (#96)", async () => {
+		onTestFinished(resetWindowDisconnectedForTests);
+		const wire = {
+			opened: null as { onmessage?: (e: unknown) => void; onclose?: (e: unknown) => void } | null,
+		};
+		const hear = (msg: Record<string, unknown>) =>
+			wire.opened?.onmessage?.({
+				data: encodeMessage(msg as unknown as ProtocolMessage).slice().buffer,
+			});
+		vi.stubGlobal(
+			"WebSocket",
+			class {
+				static readonly OPEN = 1;
+				readyState = 1;
+				onopen: (() => void) | null = null;
+				constructor() {
+					wire.opened = this as never;
+					queueMicrotask(() => this.onopen?.());
+				}
+				send(data: Uint8Array): void {
+					const msg = decodeMessage(data);
+					socket.sent.push(msg);
+					if (msg.type === "AUTH")
+						queueMicrotask(() => hear({ type: "AUTH_OK", clientId: "client-1" }));
+				}
+				close(): void {}
+			},
+		);
+		onTestFinished(() => void vi.unstubAllGlobals());
+		mocks.hubFetch.mockResolvedValue(new Response("{}"));
+		setActivePinia(createPinia());
+		useAuthStore().token = "a".repeat(64);
+		// The window's own session: it is what hands the hub's messages to the uploads.
+		const session = useSessionStore();
+		onTestFinished(() => session.disconnect());
+		await session.connect();
+		transfers().setSeamsForTests({ handles: handles.store, put: () => new Promise(() => {}) });
+		useChannelsStore().registerChannelHost(C1, HOST);
+		socket = { ...socket, hear };
+		await startPhotos();
+		expect(transfers().sendingHere).toBe(true);
+
+		hear({ type: "DISCONNECTED" });
+
+		expect(transfers().sendingHere).toBe(false);
+		expect(transfers().uploads[0]?.sender).toBe(false);
+	});
 
 	/** The connection dropped and came back: the start the window sent by itself. */
 	async function rejoined() {

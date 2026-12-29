@@ -225,15 +225,32 @@ describe("GET /api/auth/tokens, who is connected (#96)", () => {
 		stranger.terminate();
 	});
 
-	it("still counts the idle window of a credential whose date has passed", async () => {
-		const expiresAt = new Date(Date.now() + 1_000).toISOString();
-		const { id, token } = createToken(dbs.meta, { label: "browser", expiresAt });
+	it("still counts the idle window of a credential whose date has passed, and disconnects it", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime("2026-01-05T10:00:00.000Z");
+		const { id, token } = createToken(dbs.meta, {
+			label: "browser",
+			expiresAt: "2026-01-06T10:00:00.000Z",
+		});
+		// Signing in renews the date, for 90 days.
 		const window = await openWindow(token);
-		await new Promise((resolve) => setTimeout(resolve, 1_200));
+		vi.setSystemTime("2026-05-05T10:00:00.000Z");
 
+		const listed = (await listedBy(TEST_TOKEN)).get(id);
+		expect(listed).toMatchObject({
+			windows: 1,
+			expires_at: expect.stringMatching(/^2026-04-05T10:00:0/),
+		});
 		expect(window.closedWith()).toBeNull();
-		expect((await listedBy(TEST_TOKEN)).get(id)?.windows).toBe(1);
-		window.ws.terminate();
+
+		const res = await server.inject({
+			method: "POST",
+			url: `/api/auth/tokens/${id}/disconnect`,
+			headers: authHeader(),
+		});
+		expect(res.statusCode).toBe(200);
+		await vi.waitFor(() => expect(window.closedWith()).toBe(1000));
+		expect(window.received.at(-1)).toBe("DISCONNECTED");
 	});
 });
 

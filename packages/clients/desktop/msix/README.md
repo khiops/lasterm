@@ -114,12 +114,18 @@ The release workflow's `store` job submits a release's unsigned MSIX after the
 GitHub release is public, when `STORE_PRODUCT_ID` is set and the frozen MSIX build
 is enabled. A failed Store job leaves the GitHub release published.
 
-The job runs in the `microsoft-store` environment, meant to accept deployments from
-`main` only and to wait for a reviewer. Approve or reject it from the run's page;
-GitHub fails a job left 30 days without an answer, and later releases may wait
-behind it. A release started from `main` qualifies, by **Release Please** or by
-dispatching **Release** there with the tag. A run started by pushing a tag, or
-dispatched from another ref, publishes the GitHub release and then fails at this job.
+The job runs in the `microsoft-store` environment. Set it up under the repository's
+Settings › Environments before the first run: `main` as the only deployment branch, and a
+required reviewer. GitHub creates a missing environment without any rule, and then no
+job waits. With these two rules:
+
+- The job waits for its approval on the run's page. GitHub fails a job left 30 days
+  without an answer, and later releases may wait behind it.
+- Start a release for the Store from `main`: **Release Please**, or **Release**
+  dispatched on `main` with the tag. A run of this job started by pushing a tag, or
+  dispatched from another ref, fails once the GitHub release is public, and neither
+  workflow can send that version again: submit its package in Partner Center, or
+  release a new version.
 
 [Microsoft Learn: Publish app updates to Microsoft Store with GitHub Actions](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
 (updated 2026-08-30) requires a free product, an Entra application holding the
@@ -139,7 +145,8 @@ reads that public file for notices. The workflow does not modify the package or 
 | `PARTNER_CENTER_CLIENT_ID` | `microsoft-store` secret | Entra application client ID |
 | `PARTNER_CENTER_CLIENT_SECRET` | `microsoft-store` secret | Entra application client secret |
 
-The four secrets also work as repository secrets; one set in the environment wins.
+The four secrets are also read from the repository while the environment does not hold
+them; one set in the environment wins.
 `STORE_PRODUCT_ID` stays a repository variable: GitHub reads it before the job enters
 the environment.
 
@@ -164,9 +171,7 @@ Before rerunning a failed job, check the submission's status in Partner Center:
 it may be unchanged, a draft, or already in certification if the runner failed
 after the publish request reached Partner Center.
 
-Only one Store job runs at a time, and GitHub keeps one waiting job per
-concurrency group: when releases come faster than the job, a newer release's job
-replaces the one waiting, and that skipped release is not submitted. The lock ends
+Only one Store job runs at a time, and the next ones wait in order. The lock ends
 with the job, not with certification: a release whose job runs while the previous
 submission is still in certification may fail to submit; submit it from Partner
 Center once certification ends. Retrieval of the package the Store signs,

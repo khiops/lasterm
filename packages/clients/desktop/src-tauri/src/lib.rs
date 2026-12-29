@@ -6378,15 +6378,18 @@ enum DownloadTarget {
     },
 }
 
-/// The native save dialog for one file (#840 D1): where it goes, and what was there.
+/// The save dialog of a machine's logs, one ZIP: where it goes, and what was there.
 #[tauri::command]
 async fn pick_download_target(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     name: String,
 ) -> Result<DownloadTarget, String> {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
+    // Of the window, so that a click on it does not hide the dialog behind it.
     app.dialog()
         .file()
+        .set_parent(&window)
         .set_title(messages::SAVE_DOWNLOAD.text(native_locale(&app)))
         .set_file_name(&name)
         .save_file(move |file_path| {
@@ -6724,11 +6727,17 @@ fn open_logs_folder(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn pick_and_read_agent_file(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     kind: String,
 ) -> Result<Option<PickedAgentFile>, String> {
     let kind = AgentFileKind::try_from(kind.as_str())?;
     let locale = native_locale(&app);
-    let mut dialog = app.dialog().file().set_can_create_directories(false);
+    // Of the window, so that a click on it does not hide the dialog behind it.
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_can_create_directories(false);
 
     dialog = match kind {
         AgentFileKind::Binary => dialog

@@ -416,6 +416,29 @@ when it stays off although `config.toml` asks for detail (SPEC.md § 6.2). Times
 1970. A machine without a row is off. Two triggers delete the row of a host that is deleted, or that
 becomes a local one, whichever hub does it.
 
+### 3.12 auth_tokens
+
+```sql
+CREATE TABLE auth_tokens (
+  id           TEXT PRIMARY KEY,                         -- ULID; 'primary' for auth.json's token
+  token_hash   TEXT NOT NULL UNIQUE,                     -- SHA-256; the token itself is never stored
+  label        TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT,                                     -- NULL = never expires
+  revoked_at   TEXT,                                     -- removed by someone
+  last_used_at TEXT,
+  swept_at     TEXT,                                     -- ended by a start of the hub
+  trusted      INTEGER NOT NULL DEFAULT 0                -- "Trust this device" ticked at its pairing (#96)
+               CHECK (trusted IN (0, 1))
+);
+
+CREATE INDEX idx_auth_tokens_hash ON auth_tokens(token_hash);
+```
+
+Before the hub listens, each start sets `swept_at` on every row that has none, but for `primary` and
+the trusted ones. When `auth.json` holds another token than the one recorded, the trusted ones are
+swept too (SECURITY.md § 2.1). A hub from before this column sweeps them at any start.
+
 ## 4. Schema — spool.db
 
 ### 4.1 chunks

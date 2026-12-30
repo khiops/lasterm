@@ -195,9 +195,11 @@ shim is needed at all.
 
 Local daemon, single process, binds to 127.0.0.1.
 
+**Remote access (off by default, #96):** with `[access]` in `config.toml` (CONFIG_REFERENCE.md), a second listener serves the same application in plain HTTP on `127.0.0.1` and a fixed port, for what a private network or a proxy of this computer sends it. A request belongs to the listener whose socket it came by, which decides what it may do (SECURITY.md § 2.4). `RemoteAccess` (`remote-access.ts`) opens and closes it while the hub runs; whatever goes wrong with it leaves the first listener alone.
+
 **Responsibilities:**
 
-**HTTPS Server (single port, OS-assigned by default, configurable):**
+**HTTPS Server (one port, OS-assigned by default, configurable):**
 - REST API: CRUD for hosts, sessions, channels, launch profiles, config
 - WebSocket upgrade on `/ws` path
 - Static file serving for UI (production build). A file missing under `/assets/` is a 404, never the SPA's `index.html`; cache headers in § 3.4, "Installable PWA"
@@ -344,7 +346,7 @@ Local daemon, single process, binds to 127.0.0.1.
 - `lasterm config edit` — open config.toml in $EDITOR
 
 **Who may end a hub (#142).** A client that ends things (quit, stop) acts on the hub it **owns**, the one it launched, and never on a hub it only connected to, which is not its to end.
-- **Enforced by the hub:** `/api/quit` and `/api/shutdown` require a loopback connection and the owner token from `runtime.json`. Only a process of the hub's OS user, on the hub's machine, can read that file: the desktop that launched the hub, or `lasterm quit` / `lasterm stop`.
+- **Enforced by the hub:** `/api/quit` and `/api/shutdown` require a loopback connection that did not come through the remote access, and the owner token from `runtime.json`. Only a process of the hub's OS user, on the hub's machine, can read that file: the desktop that launched the hub, or `lasterm quit` / `lasterm stop`.
 - **Paired clients** (a browser, or a remote client) authenticate with a token that can drive the hub but never end it.
 - **The desktop's hub** also ends with the desktop, through `--exit-with-stdin` (#188).
 - **Once a client can drive a hub it did not launch (#193):** its close gesture for that hub is **Disconnect**, which ends nothing on the hub. **Quit** stays for the hub it owns, and the close dialog names which of the two applies.

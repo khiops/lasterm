@@ -1,13 +1,15 @@
 import { fileURLToPath } from "node:url";
-import { connectStore, type StoreCredentials } from "./store-draft.ts";
 
 const REPO = "khiops/lasterm";
 const BRANCH = "store-publication";
 const FILE = "store-version.json";
-const PACKAGE_NAME = "O2CSI.Lasterm";
-const FAMILY = `${PACKAGE_NAME}_sx7tynvv0nmw4`;
-const PUBLISHER = "CN=3DB35F84-A90B-410A-8375-06E93C7AB6C4";
-const DAY = 86_400_000;
+const PRODUCT = "9P82QRJ6VDWL";
+const FAMILY = "O2CSI.Lasterm_sx7tynvv0nmw4";
+// Public, no sign-in. It is read for the United States, and every client gets that answer.
+const CATALOG = `https://displaycatalog.mp.microsoft.com/v7.0/products/${PRODUCT}?market=US&languages=en-US`;
+// The desktop drops a manifest once it is 48 hours old. Renewing one from 12 hours on
+// leaves the 6-hour schedule room for late or missed runs.
+const RENEW_AFTER = 12 * 3_600_000;
 
 interface Manifest {
 	version: string | null;
@@ -31,109 +33,73 @@ function isDate(value: unknown): value is string {
 	);
 }
 
-type StoreApp = {
-	id: string;
-	packageFamilyName?: string | null;
-	packageIdentityName?: string;
-	publisherName?: string;
-	lastPublishedApplicationSubmission?: { id: string };
+type CatalogSku = {
+	Sku?: { SkuType?: string; Properties?: { Packages?: { PackageFullName?: string }[] } };
+	Availabilities?: {
+		Actions?: string[];
+		Conditions?: { ClientConditions?: { AllowedPlatforms?: { PlatformName?: string }[] } };
+	}[];
 };
-type StorePackage = {
-	fileName: string;
-	fileStatus: string;
-	version: string;
-	architecture: string;
-};
-type StoreSubmission = {
-	id: string;
-	status: string;
-	visibility: string;
-	applicationPackages: StorePackage[];
-	packageDeliveryOptions?: {
-		packageRollout?: { isPackageRollout?: boolean; packageRolloutStatus?: string } | null;
-	} | null;
+type CatalogProduct = {
+	ProductId?: string;
+	Properties?: { PackageFamilyName?: string };
+	DisplaySkuAvailabilities?: CatalogSku[];
 };
 
-function publishedPackage(submission: StoreSubmission): string | null {
-	const rollout = submission.packageDeliveryOptions?.packageRollout;
-	if (
-		submission.visibility === "Private" ||
-		submission.visibility === "Hidden" ||
-		rollout?.packageRolloutStatus === "PackageRolloutStopped"
-	) {
-		return null;
+function isWords(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.every((word) => typeof word === "string" && word.trim() !== "")
+	);
+}
+
+function publicVersion(product: CatalogProduct | undefined): string | null {
+	if (product?.ProductId !== PRODUCT || product.Properties?.PackageFamilyName !== FAMILY) {
+		throw new Error("The Store catalog did not identify Lasterm.");
 	}
-	if (submission.visibility !== "Public" || !Array.isArray(submission.applicationPackages)) {
-		throw new Error("The published Store submission has an unknown visibility or package list.");
+	const [full, ...others] = (product.DisplaySkuAvailabilities ?? []).filter(
+		(entry) => entry.Sku?.SkuType === "full",
+	);
+	if (!full?.Availabilities?.length || others.length > 0) {
+		throw new Error("The Store catalog does not say how Lasterm is offered.");
 	}
-	if (
-		rollout != null &&
-		rollout.packageRolloutStatus !== "PackageRolloutInProgress" &&
-		rollout.packageRolloutStatus !== "PackageRolloutComplete" &&
-		!(
-			rollout.isPackageRollout === false &&
-			rollout.packageRolloutStatus === "PackageRolloutNotStarted"
-		)
-	) {
-		throw new Error("The published Store submission has no confirmed active package rollout.");
-	}
-	const packages = submission.applicationPackages.filter((pack) => pack.fileStatus === "Uploaded");
-	const [pack] = packages;
-	const match =
-		typeof pack?.version === "string" ? /^(.+)\.(0|[1-9]\d{0,4})$/.exec(pack.version) : null;
-	const version = match?.[1];
-	if (
-		packages.length !== 1 ||
-		!pack ||
-		pack.architecture?.toLowerCase() !== "x64" ||
-		!isVersion(version) ||
-		Number(match?.[2]) > 65535 ||
-		pack.fileName !== `Lasterm_${version}.0_x64.msix`
-	) {
-		throw new Error("The published Store submission has no unambiguous production x64 package.");
+	const offers = full.Availabilities.map(({ Actions, Conditions }) => {
+		const platforms = Conditions?.ClientConditions?.AllowedPlatforms?.map(
+			(platform) => platform.PlatformName,
+		);
+		if (!isWords(Actions) || !isWords(platforms)) {
+			throw new Error("The Store catalog does not say how Lasterm is offered.");
+		}
+		return { actions: Actions, platforms };
+	});
+	// A withdrawn product stays in the catalog without Purchase, a hidden one without Browse.
+	const offered = offers.some(
+		({ actions, platforms }) =>
+			actions.includes("Purchase") &&
+			actions.includes("Browse") &&
+			platforms.includes("Windows.Desktop"),
+	);
+	if (!offered) return null;
+	const packages = full.Sku?.Properties?.Packages ?? [];
+	const version = /^O2CSI\.Lasterm_(.+)\.0_x64__sx7tynvv0nmw4$/.exec(
+		packages[0]?.PackageFullName ?? "",
+	)?.[1];
+	if (packages.length !== 1 || !isVersion(version)) {
+		throw new Error("The Store catalog has no unambiguous production x64 package.");
 	}
 	return version;
 }
 
-async function observeStore(
-	credentials: StoreCredentials,
-	fetcher: typeof fetch,
-	now: () => Date,
-): Promise<Manifest> {
-	const { api } = await connectStore(credentials, fetcher);
-	async function latestId() {
-		const app = await api<StoreApp>("");
-		const id = app.lastPublishedApplicationSubmission?.id;
-		// The package name and publisher together define the family when Partner Center omits it.
-		const matchesFamily =
-			app.packageFamilyName == null
-				? app.packageIdentityName === PACKAGE_NAME && app.publisherName === PUBLISHER
-				: app.packageFamilyName === FAMILY;
-		if (
-			app.id !== credentials.product ||
-			!matchesFamily ||
-			typeof id !== "string" ||
-			!/^[1-9][0-9]*$/.test(id)
-		) {
-			throw new Error("Partner Center did not identify a published Lasterm submission.");
-		}
-		return id;
-	}
-	const id = await latestId();
-	const path = `/submissions/${id}`;
-	const [detail, receipt] = await Promise.all([
-		api<StoreSubmission>(path),
-		api<{ status: string }>(`${path}/status`),
-	]);
-	if (detail.id !== id || detail.status !== "Published" || receipt.status !== "Published") {
-		throw new Error("The exact Store submission has not been confirmed Published.");
-	}
-	const version = publishedPackage(detail);
-	if ((await latestId()) !== id) {
-		throw new Error("The published Store submission changed during verification.");
-	}
+async function observeStore(fetcher: typeof fetch, now: () => Date): Promise<Manifest> {
+	const response = await fetcher(CATALOG, {
+		redirect: "error",
+		signal: AbortSignal.timeout(20_000),
+	});
+	if (!response.ok) throw new Error(`Store catalog: HTTP ${response.status}.`);
+	const { Product } = (await response.json()) as { Product?: CatalogProduct };
 	return {
-		version,
+		version: publicVersion(Product),
 		checkedAt: now()
 			.toISOString()
 			.replace(/\.\d{3}Z$/, "Z"),
@@ -143,7 +109,7 @@ async function observeStore(
 type Ref = { target: { oid: string; file: { type: string; object: { text: string } } | null } };
 
 export async function publishStoreVersion(
-	options: StoreCredentials & { githubToken: string; mainSha: string },
+	options: { githubToken: string; mainSha: string },
 	fetcher = fetch,
 	now = () => new Date(),
 ): Promise<"published" | "unchanged"> {
@@ -180,7 +146,7 @@ export async function publishStoreVersion(
 	`);
 	const { id: repositoryId, ref } = result.repository;
 	const target = ref?.target;
-	const candidate = await observeStore(options, fetcher, now);
+	const candidate = await observeStore(fetcher, now);
 	if (target?.file) {
 		if (target.file.type !== "blob" || typeof target.file.object?.text !== "string") {
 			throw new Error("The existing Store manifest is not a text file.");
@@ -194,7 +160,9 @@ export async function publishStoreVersion(
 			throw new Error("The existing Store manifest is invalid.");
 		}
 		const elapsed = Date.parse(candidate.checkedAt) - Date.parse(saved.checkedAt);
-		if (elapsed <= 0 || (saved.version === candidate.version && elapsed < DAY)) return "unchanged";
+		if (elapsed <= 0 || (saved.version === candidate.version && elapsed < RENEW_AFTER)) {
+			return "unchanged";
+		}
 	}
 	if (ref === null) {
 		await graphql(
@@ -229,10 +197,6 @@ export async function publishStoreVersion(
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const env = process.env;
 	publishStoreVersion({
-		product: env.PRODUCT_ID ?? "",
-		tenant: env.TENANT_ID ?? "",
-		client: env.CLIENT_ID ?? "",
-		secret: env.CLIENT_SECRET ?? "",
 		githubToken: env.GH_TOKEN ?? "",
 		mainSha: env.GITHUB_SHA ?? "",
 	})

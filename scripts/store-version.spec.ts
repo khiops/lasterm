@@ -3,64 +3,54 @@ import { publishStoreVersion } from "./store-version.ts";
 
 const MAIN = "a".repeat(40);
 const HEAD = "b".repeat(40);
-const ID = "1152921505702676817";
 const NOW = "2026-12-11T11:50:00Z";
-const partnerCenterApp = {
-	id: "9P82QRJ6VDWL",
-	packageIdentityName: "O2CSI.Lasterm",
-	publisherName: "CN=3DB35F84-A90B-410A-8375-06E93C7AB6C4",
-};
-const options = {
-	product: "9P82QRJ6VDWL",
-	tenant: "12345678-1234-1234-1234-123456789abc",
-	client: "test-client",
-	secret: "test-secret",
-	githubToken: "test-github-token",
-	mainSha: MAIN,
-};
 
-function fixture(
-	packageRollout: { isPackageRollout?: boolean; packageRolloutStatus?: string } | null = {
-		isPackageRollout: false,
-		packageRolloutStatus: "PackageRolloutNotStarted",
-	},
-	identity: {
-		id: string;
-		packageFamilyName?: string | null;
-		packageIdentityName?: string;
-		publisherName?: string | null;
-	} = { id: options.product, packageFamilyName: "O2CSI.Lasterm_sx7tynvv0nmw4" },
-) {
-	const app = {
-		...identity,
-		lastPublishedApplicationSubmission: { id: ID },
+function availability(actions: string[], platforms = ["Windows.Desktop", "Windows.8828080"]) {
+	return {
+		Actions: actions,
+		Conditions: {
+			ClientConditions: { AllowedPlatforms: platforms.map((PlatformName) => ({ PlatformName })) },
+		},
 	};
-	const pack = {
-		fileName: "Lasterm_0.28.0.0_x64.msix",
-		fileStatus: "Uploaded",
-		architecture: "X64",
-		version: "0.28.0.13",
+}
+
+const LICENSE = availability(["License", "Browse", "Details"]);
+const PUBLIC = ["Details", "Fulfill", "Purchase", "Browse", "Curate", "Redeem"];
+
+/** The fields read from the catalog, in the shape it answers for a public product. */
+function catalogProduct(fullName = "O2CSI.Lasterm_0.28.0.0_x64__sx7tynvv0nmw4") {
+	const sku = (
+		SkuType: string,
+		PackageFullName: string,
+		availabilities: ReturnType<typeof availability>[],
+	) => ({
+		Sku: { SkuType, Properties: { Packages: [{ PackageFullName }] } },
+		Availabilities: availabilities,
+	});
+	return {
+		ProductId: "9P82QRJ6VDWL",
+		Properties: { PackageFamilyName: "O2CSI.Lasterm_sx7tynvv0nmw4" },
+		DisplaySkuAvailabilities: [
+			// Never read, whatever its place and its content.
+			sku("trial", "O2CSI.Lasterm_0.1.0.0_x64__sx7tynvv0nmw4", [availability(PUBLIC)]),
+			sku("full", fullName, [
+				LICENSE,
+				availability(PUBLIC, ["Windows.8828080", "Windows.Desktop"]),
+			]),
+		],
 	};
-	const detail = {
-		id: ID,
-		status: "Published",
-		visibility: "Public",
-		applicationPackages: [pack],
-		packageDeliveryOptions: packageRollout === null ? {} : { packageRollout },
-	};
-	const calls: { path: string; method: string }[] = [];
+}
+
+function fixture(product = catalogProduct()) {
 	const writes: { query: string; variables: { input: Record<string, unknown> } }[] = [];
 	const behavior = {
-		status: "Published",
+		catalog: () => Response.json({ Product: product }),
 		haveBranch: false,
 		saved: null as { version: string | null; checkedAt: string } | null,
-		movePointer: false,
 		failCommit: false,
 	};
 	const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
 		const url = new URL(String(input));
-		if (url.hostname === "login.microsoftonline.com")
-			return Response.json({ access_token: "store-token" });
 		if (url.hostname === "api.github.com") {
 			const query = JSON.parse(String(init?.body)) as (typeof writes)[number];
 			if (query.query.includes("mutation")) {
@@ -89,23 +79,22 @@ function fixture(
 				},
 			});
 		}
-		expect(url.hostname).toBe("manage.devcenter.microsoft.com");
-		calls.push({ path: url.pathname, method: init?.method ?? "GET" });
-		if (url.pathname.endsWith("/status")) return Response.json({ status: behavior.status });
-		if (url.pathname.endsWith(`/submissions/${ID}`)) {
-			if (behavior.movePointer) app.lastPublishedApplicationSubmission.id = "1234";
-			return Response.json(detail);
-		}
-		expect(url.pathname).toBe(`/v1.0/my/applications/${options.product}`);
-		return Response.json(app);
+		expect(url.href).toBe(
+			"https://displaycatalog.mp.microsoft.com/v7.0/products/9P82QRJ6VDWL?market=US&languages=en-US",
+		);
+		expect(init?.method ?? "GET").toBe("GET");
+		expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+		return behavior.catalog();
 	});
 	return {
 		behavior,
-		detail,
-		pack,
-		calls,
 		writes,
-		run: () => publishStoreVersion(options, fetcher, () => new Date(NOW)),
+		run: () =>
+			publishStoreVersion(
+				{ githubToken: "test-github-token", mainSha: MAIN },
+				fetcher,
+				() => new Date(NOW),
+			),
 	};
 }
 
@@ -116,66 +105,162 @@ function contents(input: Record<string, unknown>) {
 }
 
 describe("publishing the Store manifest", () => {
-	it("confirms the exact package using read-only Store calls before bootstrapping", async () => {
+	it("publishes the version the public catalog offers, creating the branch first", async () => {
 		const f = fixture();
 		expect(await f.run()).toBe("published");
-		expect(f.calls.map(({ method }) => method)).toEqual(["GET", "GET", "GET", "GET"]);
-		expect(f.calls.filter(({ path }) => path.endsWith(`/${ID}/status`))).toHaveLength(1);
 		expect(f.writes[0]?.variables.input).toMatchObject({
 			name: "refs/heads/store-publication",
 			oid: MAIN,
 		});
 		const commit = f.writes[1]!.variables.input;
 		expect(commit.expectedHeadOid).toBe(MAIN);
+		expect(commit.branch).toEqual({
+			repositoryNameWithOwner: "khiops/lasterm",
+			branchName: "store-publication",
+		});
 		expect(contents(commit)).toEqual({ version: "0.28.0", checkedAt: NOW });
 	});
 
-	it("confirms the production app from its package name and publisher when the family is missing", async () => {
-		const f = fixture(undefined, partnerCenterApp);
-		f.pack.architecture = "x64";
-		f.pack.version = "0.28.0.0";
+	it.each([
+		["withdrawn from sale", availability(["Details", "Fulfill", "Redeem"])],
+		["shown but no longer on offer", availability(["License", "Browse", "Details"])],
+		["hidden from the Store", availability(["Details", "Fulfill", "Purchase", "Redeem"])],
+		["offered on another platform only", availability(PUBLIC, ["Windows.Xbox"])],
+	])("publishes a withdrawal when the product is %s", async (_case, offer) => {
+		const product = catalogProduct();
+		product.DisplaySkuAvailabilities[1]!.Availabilities = [offer, LICENSE];
+		const f = fixture(product);
+		f.behavior.haveBranch = true;
+		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-11T11:49:00Z" };
 		expect(await f.run()).toBe("published");
-		expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
+		expect(f.writes).toHaveLength(1);
+		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: null, checkedAt: NOW });
+		f.behavior.saved = { version: null, checkedAt: "2026-12-11T11:49:00Z" };
+		expect(await f.run()).toBe("unchanged");
+		expect(f.writes).toHaveLength(1);
 	});
 
-	it.each([
-		["wrong product", { id: "9NBLGGH4R315" }],
-		["wrong package name", { packageIdentityName: "Other.Package" }],
-		["wrong publisher", { publisherName: "CN=Other Publisher" }],
-		["missing publisher", { publisherName: null }],
-		["conflicting family", { packageFamilyName: "O2CSI.Lasterm_8wekyb3d8bbwe" }],
-	] as const)(
-		"refuses an application with a %s before reading its submission",
-		async (_case, identity) => {
-			const f = fixture(undefined, { ...partnerCenterApp, ...identity });
-			await expect(f.run()).rejects.toThrow(
-				"Partner Center did not identify a published Lasterm submission",
-			);
-			expect(f.calls).toEqual([{ method: "GET", path: "/v1.0/my/applications/9P82QRJ6VDWL" }]);
-			expect(f.writes).toEqual([]);
-		},
-	);
-
-	it.each([
-		"not published",
-		"wrong architecture",
-		"wrong version",
-		"moved pointer",
-		"ambiguous package",
-	] as const)("does not write for %s", async (kind) => {
-		const f = fixture();
-		if (kind === "not published") f.behavior.status = "Release";
-		if (kind === "wrong architecture") f.pack.architecture = "ARM64";
-		if (kind === "wrong version") f.pack.version = "0.29.0.0";
-		if (kind === "moved pointer") f.behavior.movePointer = true;
-		if (kind === "ambiguous package") f.detail.applicationPackages.push({ ...f.pack });
-		await expect(f.run()).rejects.toThrow();
+	it.each<[string, (product: ReturnType<typeof catalogProduct>) => void]>([
+		[
+			"another product",
+			(p) => {
+				p.ProductId = "9N0DX20HK701";
+			},
+		],
+		[
+			"another package family",
+			(p) => {
+				p.Properties.PackageFamilyName = "O2CSI.Lasterm_8wekyb3d8bbwe";
+			},
+		],
+		[
+			"no full product",
+			(p) => {
+				p.DisplaySkuAvailabilities.pop();
+			},
+		],
+		[
+			"two full products",
+			(p) => {
+				p.DisplaySkuAvailabilities.push(p.DisplaySkuAvailabilities[1]!);
+			},
+		],
+		[
+			"no availability",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Availabilities = [];
+			},
+		],
+		[
+			"an offer without its actions",
+			(p) => {
+				Reflect.deleteProperty(p.DisplaySkuAvailabilities[1]!.Availabilities[1]!, "Actions");
+			},
+		],
+		[
+			"an offer without its platforms",
+			(p) => {
+				Reflect.deleteProperty(p.DisplaySkuAvailabilities[1]!.Availabilities[1]!, "Conditions");
+			},
+		],
+		[
+			"an offer with no action",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Availabilities[1] = availability([]);
+			},
+		],
+		[
+			"an offer with a blank action",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Availabilities[1] = availability([" "]);
+			},
+		],
+		[
+			"an offer for no platform",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Availabilities[1] = availability(PUBLIC, []);
+			},
+		],
+		[
+			"an offer for a platform without a name",
+			(p) => {
+				Reflect.deleteProperty(
+					p.DisplaySkuAvailabilities[1]!.Availabilities[1]!.Conditions.ClientConditions
+						.AllowedPlatforms[1]!,
+					"PlatformName",
+				);
+			},
+		],
+		[
+			"no package",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Sku.Properties.Packages = [];
+			},
+		],
+		[
+			"two packages",
+			(p) => {
+				p.DisplaySkuAvailabilities[1]!.Sku.Properties.Packages.push({
+					PackageFullName: "O2CSI.Lasterm_0.27.3.0_x64__sx7tynvv0nmw4",
+				});
+			},
+		],
+	])("keeps the previous manifest when the catalog answers %s", async (_case, change) => {
+		const product = catalogProduct();
+		change(product);
+		const f = fixture(product);
+		await expect(f.run()).rejects.toThrow("The Store catalog");
 		expect(f.writes).toEqual([]);
 	});
 
-	it("recovers a branch created before a failed write and publishes a verified withdrawal", async () => {
+	it.each([
+		"O2CSI.Lasterm_0.28.0.0_arm64__sx7tynvv0nmw4",
+		"O2CSI.Lasterm_0.28.0.0_x64__8wekyb3d8bbwe",
+		"O2CSI.Lasterm_0.28.0.1_x64__sx7tynvv0nmw4",
+		"O2CSI.Lasterm_0.65536.0.0_x64__sx7tynvv0nmw4",
+	])("keeps the previous manifest for the package %s", async (fullName) => {
+		const f = fixture(catalogProduct(fullName));
+		await expect(f.run()).rejects.toThrow("no unambiguous production x64 package");
+		expect(f.writes).toEqual([]);
+	});
+
+	it("keeps the previous manifest when the catalog cannot answer", async () => {
 		const f = fixture();
-		f.detail.visibility = "Private";
+		f.behavior.catalog = () => Response.json({ code: "NotFound" }, { status: 404 });
+		await expect(f.run()).rejects.toThrow("Store catalog: HTTP 404");
+		f.behavior.catalog = () => Response.json({});
+		await expect(f.run()).rejects.toThrow("The Store catalog did not identify Lasterm");
+		expect(f.writes).toEqual([]);
+	});
+
+	it("publishes the version named by the package", async () => {
+		const f = fixture(catalogProduct("O2CSI.Lasterm_1.4.10.0_x64__sx7tynvv0nmw4"));
+		expect(await f.run()).toBe("published");
+		expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "1.4.10", checkedAt: NOW });
+	});
+
+	it("recovers a branch created before a failed write", async () => {
+		const f = fixture();
 		f.behavior.failCommit = true;
 		await expect(f.run()).rejects.toThrow("GitHub refused");
 		expect(f.writes).toHaveLength(2);
@@ -184,63 +269,16 @@ describe("publishing the Store manifest", () => {
 		expect(f.writes).toHaveLength(3);
 		const commit = f.writes[2]!.variables.input;
 		expect(commit.expectedHeadOid).toBe(HEAD);
-		expect(contents(commit)).toEqual({ version: null, checkedAt: NOW });
+		expect(contents(commit)).toEqual({ version: "0.28.0", checkedAt: NOW });
 	});
 
-	it("withdraws a public version when Partner Center has stopped its rollout", async () => {
-		const f = fixture({ isPackageRollout: true, packageRolloutStatus: "PackageRolloutStopped" });
-		f.behavior.haveBranch = true;
-		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-11T11:49:00Z" };
-		expect(await f.run()).toBe("published");
-		expect(f.writes).toHaveLength(1);
-		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: null, checkedAt: NOW });
-	});
-
-	it.each(["PackageRolloutInProgress", "PackageRolloutComplete"])(
-		"publishes a public version with rollout status %s",
-		async (status) => {
-			const f = fixture({
-				isPackageRollout: true,
-				packageRolloutStatus: status,
-			});
-			expect(await f.run()).toBe("published");
-			expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
-		},
-	);
-
-	it("publishes a public submission without rollout metadata", async () => {
-		const f = fixture(null);
-		expect(await f.run()).toBe("published");
-		expect(contents(f.writes[1]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
-	});
-
-	it.each([
-		[
-			"has not started",
-			{ isPackageRollout: true, packageRolloutStatus: "PackageRolloutNotStarted" },
-		],
-		["has an unknown status", { isPackageRollout: true, packageRolloutStatus: "Unknown" }],
-		["has no activation flag", { packageRolloutStatus: "PackageRolloutNotStarted" }],
-		["has no status", { isPackageRollout: true }],
-		[
-			"is disabled with an unknown status",
-			{ isPackageRollout: false, packageRolloutStatus: "Unknown" },
-		],
-	] as const)("keeps the previous manifest when the rollout %s", async (_case, rollout) => {
-		const f = fixture(rollout);
-		f.behavior.haveBranch = true;
-		f.behavior.saved = { version: "0.27.3", checkedAt: "2026-12-11T11:49:00Z" };
-		await expect(f.run()).rejects.toThrow("no confirmed active package rollout");
-		expect(f.writes).toEqual([]);
-	});
-
-	it("skips a recent match, renews an old match and accepts a confirmed rollback", async () => {
+	it("skips a match under 12 hours old, renews an older one and accepts a rollback", async () => {
 		const f = fixture();
 		f.behavior.haveBranch = true;
-		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-11T11:45:00Z" };
+		f.behavior.saved = { version: "0.28.0", checkedAt: "2026-12-10T23:50:01Z" };
 		expect(await f.run()).toBe("unchanged");
 		expect(f.writes).toEqual([]);
-		f.behavior.saved.checkedAt = "2026-12-10T11:45:00Z";
+		f.behavior.saved.checkedAt = "2026-12-10T23:50:00Z";
 		expect(await f.run()).toBe("published");
 		expect(contents(f.writes[0]!.variables.input)).toEqual({ version: "0.28.0", checkedAt: NOW });
 		f.behavior.saved = { version: "0.29.0", checkedAt: "2026-12-11T11:45:00Z" };

@@ -23,11 +23,15 @@ jobs:
   recover:
     if: github.repository == 'khiops/lasterm' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Every operation signs in to Partner Center, so preview and status follow the
+    # environment's rules like submit, an approval included when it asks for one.
+    environment: microsoft-store
     timeout-minutes: 8
     concurrency:
-      # Only writes share the release queue. Read-only runs cannot evict a queued release.
+      # Only writes share the release queue. Read-only runs do not wait behind a release.
       group: ${{ inputs.operation == 'submit' && 'microsoft-store-submission' || format('store-read-{0}', github.run_id) }}
       cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

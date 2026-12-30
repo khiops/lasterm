@@ -114,6 +114,20 @@ The release workflow's `store` job submits a release's unsigned MSIX after the
 GitHub release is public, when `STORE_PRODUCT_ID` is set and the frozen MSIX build
 is enabled. A failed Store job leaves the GitHub release published.
 
+The job runs in the `microsoft-store` environment. Set it up under the repository's
+Settings › Environments before the first run: `main` as the only deployment branch, and a
+required reviewer. GitHub creates a missing environment without any rule, and then no
+job waits. With these two rules:
+
+- The job waits for its approval on the run's page. Answer within a few days: later
+  releases may wait behind it, the run keeps the package it submits for 30 days at most,
+  and GitHub fails a job left 30 days without an answer.
+- Start a release for the Store from `main`: **Release Please**, or **Release**
+  dispatched on `main` with the tag. A run of this job started by pushing a tag, or
+  dispatched from another ref, fails once the GitHub release is public. Rerunning it
+  keeps its ref, and a new dispatch refuses a public release: submit the package in
+  Partner Center, or release a new version.
+
 [Microsoft Learn: Publish app updates to Microsoft Store with GitHub Actions](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-dev-cli/github-actions)
 (updated 2026-08-30) requires a free product, an Entra application holding the
 Manager role in Partner Center, and an app already published and live. Set
@@ -127,10 +141,15 @@ The Windows desktop reads that public file for notices.
 | Configuration | Kind | Value |
 | --- | --- | --- |
 | `STORE_PRODUCT_ID` | Repository variable | Store product ID; enables automatic submission |
-| `PARTNER_CENTER_TENANT_ID` | Repository secret | Associated Entra tenant ID |
-| `PARTNER_CENTER_SELLER_ID` | Repository secret | Partner Center seller ID |
-| `PARTNER_CENTER_CLIENT_ID` | Repository secret | Entra application client ID |
-| `PARTNER_CENTER_CLIENT_SECRET` | Repository secret | Entra application client secret |
+| `PARTNER_CENTER_TENANT_ID` | `microsoft-store` secret | Associated Entra tenant ID |
+| `PARTNER_CENTER_SELLER_ID` | `microsoft-store` secret | Partner Center seller ID |
+| `PARTNER_CENTER_CLIENT_ID` | `microsoft-store` secret | Entra application client ID |
+| `PARTNER_CENTER_CLIENT_SECRET` | `microsoft-store` secret | Entra application client secret |
+
+The four secrets are also read from the repository while the environment does not hold
+them; one set in the environment wins.
+`STORE_PRODUCT_ID` stays a repository variable: GitHub reads it before the job enters
+the environment.
 
 Before it changes Partner Center, the job checks the package, the listing texts,
 the news files and the four secrets, and stops if any check fails. It
@@ -153,9 +172,7 @@ Before rerunning a failed job, check the submission's status in Partner Center:
 it may be unchanged, a draft, or already in certification if the runner failed
 after the publish request reached Partner Center.
 
-Only one Store job runs at a time, and GitHub keeps one waiting job per
-concurrency group: when releases come faster than the job, a newer release's job
-replaces the one waiting, and that skipped release is not submitted. The lock ends
+Only one Store job runs at a time, and up to 100 others wait. The lock ends
 with the job, not with certification: a release whose job runs while the previous
 submission is still in certification may fail to submit; submit it from Partner
 Center once certification ends. Retrieval of the package the Store signs,

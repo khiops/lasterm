@@ -141,14 +141,14 @@ function statusOf(result: StoreStatus) {
 	throw new Error("Partner Center returned an unrecognized submission status.");
 }
 
-export interface StoreCredentials {
+interface StoreCredentials {
 	product: string;
 	tenant: string;
 	client: string;
 	secret: string;
 }
 
-export async function connectStore(
+async function connectStore(
 	{ product, tenant, client, secret }: StoreCredentials,
 	fetcher = fetch,
 ) {

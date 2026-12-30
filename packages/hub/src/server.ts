@@ -781,7 +781,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 				log: server.log,
 			});
 			remoteAccess = access;
-			// Once the private listener has its port. The hub is ready with the access tried once.
+			// Once the private listener has its port, so that it has it first. The start waits for no more:
+			// whoever asks for the state of the access gets it once it is known.
 			server.addHook("onListen", () => access.start());
 			// After the WebSocket plugin's own hook, which has asked its clients to leave.
 			server.addHook("preClose", () => access.stop());

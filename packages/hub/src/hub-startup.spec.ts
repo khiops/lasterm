@@ -1829,27 +1829,32 @@ describe("startHub and the remote access (#96)", () => {
 
 		it("takes nothing from a try that ends after a later change", async () => {
 			const hub = await start();
-			const port = await freePort();
+			const [port, laterPort] = [await freePort(), await freePort()];
+			const later = "https://later.example.com";
 			const listen = NetServer.prototype.listen;
-			let release: (() => void) | undefined;
-			vi.spyOn(NetServer.prototype, "listen").mockImplementationOnce(function (
+			const held: (() => void)[] = [];
+			vi.spyOn(NetServer.prototype, "listen").mockImplementation(function (
 				this: NetServer,
 				...args: unknown[]
 			) {
-				release = () => void Reflect.apply(listen, this, args);
+				held.push(() => void Reflect.apply(listen, this, args));
 				return this;
 			} as never);
 			const first = hub.save({ enabled: true, address: ADDRESS, port });
-			await vi.waitFor(() => expect(release).toBeDefined());
-			const second = hub.save({ enabled: false });
-			await vi.waitFor(() => expect(readFileSync(configFile, "utf8")).toContain("enabled = false"));
-			expect(await acceptsOrigin(hub)).toBe(false);
-			release?.();
-			for (const { body } of [await first, await second]) {
-				expect(body).toMatchObject({ enabled: false, state: "off" });
-			}
+			await vi.waitFor(() => expect(held).toHaveLength(1));
+			const second = hub.save({ enabled: true, address: later, port: laterPort });
+			await vi.waitFor(() => expect(readFileSync(configFile, "utf8")).toContain(later));
+			held[0]?.();
+			// The later change has its turn, and its port is not open yet.
+			await vi.waitFor(() => expect(held).toHaveLength(2));
 			expect(await served(port)).toBe(false);
-			expect(await acceptsOrigin(hub)).toBe(false);
+			for (const origin of [ADDRESS, later]) expect(await acceptsOrigin(hub, origin)).toBe(false);
+			held[1]?.();
+			for (const { body } of [await first, await second]) {
+				expect(body).toMatchObject({ address: later, port: laterPort, state: "open" });
+			}
+			expect(await acceptsOrigin(hub, later)).toBe(true);
+			expect(await acceptsOrigin(hub, ADDRESS)).toBe(false);
 		});
 
 		it("opens nothing for a try that was waiting when the hub stopped", async () => {
@@ -1859,8 +1864,9 @@ describe("startHub and the remote access (#96)", () => {
 			const hub = await start();
 			await hub.close();
 			await held.free();
+			const listen = vi.spyOn(NetServer.prototype, "listen");
 			await vi.advanceTimersByTimeAsync(2 * REMOTE_RETRY_MS);
-			expect(await served(held.port)).toBe(false);
+			expect(listen).not.toHaveBeenCalled();
 		});
 	});
 

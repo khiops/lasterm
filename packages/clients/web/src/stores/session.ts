@@ -12,7 +12,7 @@ import { message } from "../i18n/messages.js";
 import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import { terminalNotificationMessages } from "../i18n/terminal-notice-messages.js";
 import { createWsClient } from "../services/ws-client.js";
-import { hubWsUrl } from "../utils/hub-url.js";
+import { hubWsUrl, initAssetAccess } from "../utils/hub-url.js";
 import { isRuntimeCode, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
 import { markWindowDisconnected, windowDisconnected } from "../utils/window-disconnected.js";
 import { windowId } from "../utils/window-id.js";
@@ -189,6 +189,7 @@ export const useSessionStore = defineStore("session", () => {
 			await handshake;
 			if (overtaken()) return;
 			void useConfigStore().loadUiConfig();
+			void _refreshAssetAccess();
 			// What this window was sending, the hub interrupted when the socket went: the same
 			// trees again join those uploads (#837).
 			useTransfersStore().rejoin();
@@ -216,6 +217,18 @@ export const useSessionStore = defineStore("session", () => {
 			console.error("[session] Reconnect auth failed:", err);
 		} finally {
 			finishHostRefresh();
+		}
+	}
+
+	/**
+	 * The hub may have started again, with another key for its files: what shows the wallpaper
+	 * follows the key by itself, the fonts are declared again (#96).
+	 */
+	async function _refreshAssetAccess(): Promise<void> {
+		try {
+			if (await initAssetAccess(useAuthStore().token)) await useConfigStore().loadFonts();
+		} catch (err) {
+			console.warn("[session] failed to renew the access to the hub's files:", err);
 		}
 	}
 

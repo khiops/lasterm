@@ -170,7 +170,7 @@ describe("hub startup lock", { concurrent: false }, () => {
 						spki: "test-spki",
 					}),
 					openDatabases: () => databases as never,
-					sweepNonPrimaryTokens: () => undefined,
+					sweepEarlierPairings: () => undefined,
 					createServer: async () => server as never,
 					startServer: async () => "127.0.0.1:4100",
 					addStartupCorsOrigins: () => 4100,

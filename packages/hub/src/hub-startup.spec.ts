@@ -10,6 +10,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { type AddressInfo, Server as NetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
@@ -18,7 +19,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createToken,
-	sweepNonPrimaryTokens,
+	sweepEarlierPairings,
 	upsertPrimaryToken,
 	validateTokenRecord,
 } from "./auth.js";
@@ -27,6 +28,8 @@ import { buildDaemonSpawnPlan, DAEMON_LOG_ENV } from "./daemon-launch.js";
 import { STARTUP_UNWIND_TIMEOUT_MS, startHub } from "./hub-startup.js";
 import { SecurityLog } from "./logging/security-log.js";
 import { usePlatformDirs } from "./platform-dirs.fixture.js";
+import { ADDRESS, type AskOptions, askPort, freePort, holdPort } from "./remote-access.fixture.js";
+import { REMOTE_RETRY_MS } from "./remote-access.js";
 import { createServer } from "./server.fixture.js";
 import { type DatabaseManager, openDatabases, openTestDatabases } from "./storage/db.js";
 import { Database } from "./storage/sqlite.js";
@@ -146,9 +149,9 @@ describe("startHub token restart sweep", () => {
 				createOwnerToken: () => "owner-token",
 				resolveHubTlsIdentity: () => TEST_TLS_IDENTITY,
 				openDatabases: () => dbs,
-				sweepNonPrimaryTokens: (db) => {
+				sweepEarlierPairings: (db, token) => {
 					steps.push("sweep");
-					sweepNonPrimaryTokens(db);
+					sweepEarlierPairings(db, token);
 				},
 				createServer: async () => {
 					steps.push("create-server");
@@ -1436,5 +1439,562 @@ describe("startHub and the theme of a new installation", () => {
 		expect(warnings).toHaveLength(1);
 		expect(warnings[0]).toContain("lasterm-dark");
 		expect(warnings[0]).toContain("lasterm-light");
+	});
+});
+
+describe("startHub and the remote access (#96)", () => {
+	const TOKEN = "c".repeat(64);
+	const DAY_MS = 86_400_000;
+
+	let root: string;
+	let configFile: string;
+	let running: { close: () => Promise<void> }[];
+	beforeEach(() => {
+		root = makeTempDir("lasterm-access-");
+		mkdirSync(join(root, "config"), { mode: 0o700 });
+		configFile = join(root, "config", "config.toml");
+		running = [];
+	});
+	afterEach(async () => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
+		for (const hub of running.splice(0)) await hub.close();
+		await removeTempDir(root);
+	});
+
+	/** Start the hub on the same data each time, on its real listeners. */
+	async function start({ token = TOKEN, port }: { token?: string; port?: number } = {}) {
+		let databases: DatabaseManager | undefined;
+		let server: FastifyInstance | undefined;
+		await startHub(port === undefined ? {} : { port }, {
+			getStateDir: () => join(root, "state"),
+			getConfigDir: () => join(root, "config"),
+			acquireHubLock: () => null as never,
+			initAuth: () => token,
+			createOwnerToken: () => "owner-token",
+			resolveHubTlsIdentity: () => TEST_TLS_IDENTITY,
+			openDatabases: (dir) => {
+				databases = openDatabases(dir);
+				return databases;
+			},
+			createServer: async (given) => {
+				server = await createServer({
+					...given,
+					tls: getTestTls(),
+					logger: false,
+					skipShellDiscovery: true,
+				});
+				return server as never;
+			},
+			persistRuntime: () => undefined,
+			deleteRuntime: () => false,
+		});
+		const hub = server as FastifyInstance;
+		const dbs = databases as DatabaseManager;
+		const privatePort = (hub.server.address() as AddressInfo).port;
+		let closed = false;
+		const started = {
+			dbs,
+			privatePort,
+			ask: (method: string, path: string, options: AskOptions = {}) =>
+				askPort("private", privatePort, method, path, { token, ...options }),
+			access: async () => (await started.ask("GET", "/api/access")).body,
+			save: (body: object) => started.ask("PUT", "/api/access", { body }),
+			/** Whether the pairing `bearer` signs in, on the private listener. */
+			letsIn: async (bearer: string) =>
+				(await started.ask("GET", "/api/hosts", { token: bearer })).status === 200,
+			async pair(port: number | null, trust?: boolean): Promise<string> {
+				const { code } = (await started.ask("POST", "/api/pair")).body;
+				const body = { code, ...(trust !== undefined && { trust }) };
+				const paired = await (port === null
+					? started.ask("POST", "/api/pair/verify", { token: null, body })
+					: askPort("remote", port, "POST", "/api/pair/verify", { token: null, body }));
+				expect(paired.status, paired.text).toBe(200);
+				return paired.body.token;
+			},
+			async close() {
+				if (closed) return;
+				closed = true;
+				await hub.close();
+				await dbs.close();
+			},
+		};
+		running.push(started);
+		return started;
+	}
+
+	const section = (port: number, address = ADDRESS) =>
+		`[access]\nenabled = true\naddress = "${address}"\nport = ${port}\n`;
+	/** What answers on a port of the remote access: the hub, in clear, or nobody. */
+	const served = (port: number) =>
+		askPort("remote", port, "GET", "/api/health", { token: null }).then(
+			({ body }) => body?.status === "ok",
+			() => false,
+		);
+	const acceptsOrigin = async (hub: Awaited<ReturnType<typeof start>>, origin = ADDRESS) => {
+		const { headers } = await hub.ask("GET", "/api/health", { headers: { origin } });
+		return headers["access-control-allow-origin"] === origin;
+	};
+
+	describe("what a start opens", () => {
+		it("nothing without [access]: off, no address, port 4300", async () => {
+			const listening = vi.spyOn(NetServer.prototype, "listen");
+			const hub = await start();
+			expect(await hub.access()).toEqual({
+				enabled: false,
+				address: null,
+				port: 4300,
+				state: "off",
+				reason: null,
+				may_change: true,
+			});
+			expect(listening).toHaveBeenCalledTimes(1);
+		});
+
+		it("nothing in a development build when the installed application's file asks for it, and its own [access] alone counts", async () => {
+			vi.stubEnv("LASTERM_CHANNEL", "dev");
+			const restore = usePlatformDirs({
+				config: join(root, "roaming"),
+				state: join(root, "local"),
+			});
+			try {
+				const installed = join(root, "roaming", "lasterm");
+				mkdirSync(installed, { recursive: true });
+				const port = await freePort();
+				writeFileSync(join(installed, "config.toml"), `[tabs]\n\n${section(port)}`);
+
+				const hub = await start();
+				expect(await hub.access()).toMatchObject({ enabled: false, address: null, state: "off" });
+				expect(await served(port)).toBe(false);
+				await hub.close();
+
+				writeFileSync(configFile, "[access]\nenabled = true\n");
+				const own = await start();
+				expect(await own.access()).toMatchObject({
+					enabled: true,
+					address: null,
+					port: 4300,
+					state: "blocked",
+					reason: { code: "INVALID_SETTING", field: "address" },
+				});
+				expect(await served(port)).toBe(false);
+			} finally {
+				restore();
+			}
+		});
+
+		it("both listeners when it is on, the remote one in clear on 127.0.0.1 and its port", async () => {
+			const port = await freePort();
+			writeFileSync(configFile, section(port));
+			const listening = vi.spyOn(NetServer.prototype, "listen");
+			const hub = await start();
+			expect(await hub.access()).toMatchObject({
+				enabled: true,
+				address: ADDRESS,
+				port,
+				state: "open",
+			});
+			expect(await served(port)).toBe(true);
+			expect((await hub.ask("GET", "/api/health")).status).toBe(200);
+			expect(listening).toHaveBeenLastCalledWith({ host: "127.0.0.1", port }, expect.any(Function));
+			await expect(askPort("private", port, "GET", "/api/health")).rejects.toThrow();
+		});
+	});
+
+	describe("its settings", () => {
+		it("keeps what PUT writes across a restart, and the rest of the file, an appearance saved meanwhile included", async () => {
+			writeFileSync(configFile, "# mine\n[tabs]\n");
+			const port = await freePort();
+			const hub = await start();
+			const [saved, theme] = await Promise.all([
+				hub.save({ enabled: true, address: "HTTPS://Desk.Example.com:443/", port }),
+				hub.ask("PUT", "/api/config/appearance", { body: { theme: "nord" } }),
+			]);
+			const state = { enabled: true, address: ADDRESS, port, state: "open", reason: null };
+			expect(saved.body).toEqual({ ...state, may_change: true });
+			expect(theme.status).toBe(200);
+			const text = readFileSync(configFile, "utf8");
+			expect(text).toContain("# mine\n");
+			expect(TOML.parse(text)).toMatchObject({
+				access: { enabled: true, address: ADDRESS, port },
+				appearance: { theme: "nord" },
+			});
+			await hub.close();
+			expect(await served(port)).toBe(false);
+
+			const again = await start();
+			expect(await again.access()).toMatchObject(state);
+			expect(await served(port)).toBe(true);
+		});
+
+		it.each([
+			[
+				"in braces",
+				(port: number) => `access = { enabled = true, address = "${ADDRESS}", port = ${port} }\n`,
+			],
+			[
+				"with dotted keys",
+				(port: number) =>
+					`access.enabled = true\naccess.address = "${ADDRESS}"\naccess.port = ${port}\n`,
+			],
+			["over tables only", () => "[access.notes]\na = 1\n"],
+		])("changes a section written %s", async (_how, written) => {
+			writeFileSync(configFile, written(await freePort()));
+			const port = await freePort();
+			const hub = await start();
+			expect((await hub.save({ enabled: true, address: ADDRESS, port })).body).toMatchObject({
+				state: "open",
+				port,
+			});
+			expect(TOML.parse(readFileSync(configFile, "utf8")).access).toMatchObject({
+				enabled: true,
+				address: ADDRESS,
+				port,
+			});
+			expect(await served(port)).toBe(true);
+		});
+
+		it("refuses a wrong value, naming it, and changes neither the file nor the access", async () => {
+			const port = await freePort();
+			writeFileSync(configFile, section(port));
+			const hub = await start();
+			const refused = await hub.save({ enabled: true, address: "http://desk.example.com", port });
+			expect(refused.status).toBe(400);
+			expect(refused.body).toEqual({
+				error: "INVALID_ACCESS",
+				field: "address",
+				message: "The address must start with https://",
+			});
+			expect(readFileSync(configFile, "utf8")).toBe(section(port));
+			expect(await hub.access()).toMatchObject({ address: ADDRESS, state: "open" });
+			expect(await served(port)).toBe(true);
+		});
+
+		it("is blocked without an address, which serves this computer, and turns off from there", async () => {
+			writeFileSync(configFile, "[access]\nenabled = true\nport = 0\n");
+			const hub = await start();
+			expect(await hub.access()).toMatchObject({
+				address: null,
+				port: "0",
+				state: "blocked",
+				reason: { code: "INVALID_SETTING", field: "address" },
+			});
+			expect((await hub.ask("GET", "/api/hosts")).status).toBe(200);
+
+			expect((await hub.save({ enabled: false })).body).toMatchObject({
+				state: "off",
+				reason: null,
+			});
+			expect(TOML.parse(readFileSync(configFile, "utf8")).access).toEqual({
+				enabled: false,
+				port: 0,
+			});
+			await hub.close();
+			expect(await (await start()).access()).toMatchObject({ enabled: false, state: "off" });
+		});
+
+		it.each([
+			["access = false\n", "access"],
+			[`[access]\nenabled = "false"\naddress = "${ADDRESS}"\n`, "enabled"],
+			[`[access]\nenabled = true\naddress = "${ADDRESS}"\nport = 9007199254740993\n`, "port"],
+		])("is blocked by %j, named", async (text, field) => {
+			writeFileSync(configFile, text);
+			const hub = await start();
+			const access = await hub.access();
+			expect(access).toMatchObject({
+				state: "blocked",
+				reason: { code: "INVALID_SETTING", field },
+			});
+			if (field === "port") expect(access.port).toBe("9007199254740993");
+			if (field !== "access") return;
+			const refused = await hub.save({ enabled: false });
+			expect(refused.status).toBe(409);
+			expect(refused.body.error).toBe("CONFIG_FILE_DAMAGED");
+			expect(readFileSync(configFile, "utf8")).toBe(text);
+		});
+
+		it("refuses to save into a file that no longer parses, and leaves its bytes and the access", async () => {
+			const port = await freePort();
+			writeFileSync(configFile, section(port));
+			const hub = await start();
+			const damaged = `${section(port)}[tabs\n`;
+			writeFileSync(configFile, damaged);
+			for (const body of [{ enabled: false }, { enabled: true, address: ADDRESS, port }]) {
+				expect((await hub.save(body)).status).toBe(409);
+			}
+			expect(readFileSync(configFile, "utf8")).toBe(damaged);
+			expect(await hub.access()).toMatchObject({ enabled: true, state: "open" });
+			expect(await served(port)).toBe(true);
+		});
+
+		it("says a save that failed, and leaves the access as it was", async () => {
+			const port = await freePort();
+			writeFileSync(configFile, section(port));
+			const hub = await start();
+			fsHooks.publish = (path) => {
+				if (path === configFile) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+			};
+			try {
+				expect((await hub.save({ enabled: false })).status).toBe(500);
+			} finally {
+				fsHooks.publish = undefined;
+			}
+			expect(await hub.access()).toMatchObject({ enabled: true, state: "open" });
+			expect((await hub.save({ enabled: false })).body).toMatchObject({ state: "off" });
+		});
+	});
+
+	describe("a port that cannot be had", () => {
+		/** Only what the hub waits for by a timer: sockets keep their own time. */
+		const holdTime = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const nextTry = () => vi.advanceTimersByTimeAsync(REMOTE_RETRY_MS);
+
+		it("blocks the access, opens no other, and opens by itself once it is free", async () => {
+			const held = await holdPort();
+			writeFileSync(configFile, section(held.port));
+			holdTime();
+			const listening = vi.spyOn(NetServer.prototype, "listen");
+			const hub = await start();
+			expect(await hub.access()).toMatchObject({
+				state: "blocked",
+				reason: { code: "PORT_UNAVAILABLE" },
+			});
+			expect((await hub.ask("GET", "/api/hosts")).status).toBe(200);
+			expect(await acceptsOrigin(hub)).toBe(false);
+			await nextTry();
+			expect(await hub.access()).toMatchObject({ state: "blocked" });
+			expect(listening.mock.calls.slice(1).map(([options]) => options)).toEqual([
+				{ host: "127.0.0.1", port: held.port },
+				{ host: "127.0.0.1", port: held.port },
+			]);
+
+			await held.free();
+			await nextTry();
+			expect(await hub.access()).toMatchObject({ state: "open", reason: null });
+			expect(await served(held.port)).toBe(true);
+			expect(await acceptsOrigin(hub)).toBe(true);
+		});
+
+		it.each(["turned off", "given another port"])(
+			"is not tried again once the access is %s",
+			async (change) => {
+				const held = await holdPort();
+				writeFileSync(configFile, section(held.port));
+				holdTime();
+				const hub = await start();
+				const other = await freePort();
+				await hub.save(
+					change === "turned off"
+						? { enabled: false }
+						: { enabled: true, address: ADDRESS, port: other },
+				);
+				await held.free();
+				await nextTry();
+				expect((await hub.access()).state).toBe(change === "turned off" ? "off" : "open");
+				expect(await served(held.port)).toBe(false);
+				expect(await served(other)).toBe(change !== "turned off");
+			},
+		);
+
+		it("stays with the private listener when both are given the same", async () => {
+			const port = await freePort();
+			writeFileSync(configFile, section(port));
+			const hub = await start({ port });
+			expect(hub.privatePort).toBe(port);
+			expect(await hub.access()).toMatchObject({
+				state: "blocked",
+				reason: { code: "PORT_UNAVAILABLE" },
+			});
+		});
+	});
+
+	describe("changes that meet", () => {
+		it("ends as the last one written says: file, state and port", async () => {
+			const hub = await start();
+			const ports = [await freePort(), await freePort()] as const;
+			await Promise.all(
+				ports.map((port, i) =>
+					hub.save({ enabled: true, address: `https://desk${i}.example.com`, port }),
+				),
+			);
+			const written = TOML.parse(readFileSync(configFile, "utf8")).access as TOML.JsonMap;
+			expect(await hub.access()).toMatchObject({ ...written, state: "open" });
+			const last = ports.indexOf(written.port as number);
+			expect(await served(ports[last] as number)).toBe(true);
+			expect(await served(ports[1 - last] as number)).toBe(false);
+			expect(await acceptsOrigin(hub, `https://desk${last}.example.com`)).toBe(true);
+			expect(await acceptsOrigin(hub, `https://desk${1 - last}.example.com`)).toBe(false);
+		});
+
+		it("takes nothing from a try that ends after a later change", async () => {
+			const hub = await start();
+			const port = await freePort();
+			const listen = NetServer.prototype.listen;
+			let release: (() => void) | undefined;
+			vi.spyOn(NetServer.prototype, "listen").mockImplementationOnce(function (
+				this: NetServer,
+				...args: unknown[]
+			) {
+				release = () => void Reflect.apply(listen, this, args);
+				return this;
+			} as never);
+			const first = hub.save({ enabled: true, address: ADDRESS, port });
+			await vi.waitFor(() => expect(release).toBeDefined());
+			const second = hub.save({ enabled: false });
+			await vi.waitFor(() => expect(readFileSync(configFile, "utf8")).toContain("enabled = false"));
+			expect(await acceptsOrigin(hub)).toBe(false);
+			release?.();
+			for (const { body } of [await first, await second]) {
+				expect(body).toMatchObject({ enabled: false, state: "off" });
+			}
+			expect(await served(port)).toBe(false);
+			expect(await acceptsOrigin(hub)).toBe(false);
+		});
+
+		it("opens nothing for a try that was waiting when the hub stopped", async () => {
+			const held = await holdPort();
+			writeFileSync(configFile, section(held.port));
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			const hub = await start();
+			await hub.close();
+			await held.free();
+			await vi.advanceTimersByTimeAsync(2 * REMOTE_RETRY_MS);
+			expect(await served(held.port)).toBe(false);
+		});
+	});
+
+	describe("the devices it trusts", () => {
+		let port: number;
+		beforeEach(async () => {
+			port = await freePort();
+			writeFileSync(configFile, section(port));
+		});
+
+		/** The id of a pairing. */
+		async function idOf(hub: Awaited<ReturnType<typeof start>>, bearer: string): Promise<string> {
+			const { tokens } = (await hub.ask("GET", "/api/auth/tokens", { token: bearer })).body;
+			return tokens.find((token: { current: boolean }) => token.current).id;
+		}
+
+		it("lets the trusted one back in after a restart, alone, and says which it is", async () => {
+			const first = await start();
+			const trusted = await first.pair(port, true);
+			const plain = await first.pair(port);
+			const local = await first.pair(null);
+			const old = createToken(first.dbs.meta, { label: "before", expiresAt: null });
+			const { tokens } = (await first.ask("GET", "/api/auth/tokens")).body;
+			expect(tokens.filter((token: { trusted: boolean }) => token.trusted)).toHaveLength(1);
+			const id = await idOf(first, trusted);
+			await first.close();
+
+			const again = await start();
+			expect(await again.letsIn(trusted)).toBe(true);
+			for (const swept of [plain, local, old.token]) expect(await again.letsIn(swept)).toBe(false);
+			expect(await again.letsIn(TOKEN)).toBe(true);
+			const listed = (await again.ask("GET", "/api/auth/tokens")).body.tokens;
+			expect(
+				listed
+					.filter((token: { trusted: boolean }) => token.trusted)
+					.map((t: { id: string }) => t.id),
+			).toEqual([id]);
+			await again.close();
+
+			// The access taken out of the file: its pairing is one like another, on this computer too.
+			writeFileSync(configFile, "");
+			expect(await (await start()).letsIn(trusted)).toBe(true);
+		});
+
+		it("refuses it once unused for token_ttl_days, and still says it was trusted; a use moves its date", async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			const paired = Date.now();
+			const hub = await start();
+			const used = await hub.pair(port, true);
+			const idle = await hub.pair(port, true);
+			vi.setSystemTime(paired + 60 * DAY_MS);
+			expect(await hub.letsIn(used)).toBe(true);
+			vi.setSystemTime(paired + 91 * DAY_MS);
+			await hub.close();
+
+			const again = await start();
+			expect(await again.letsIn(idle)).toBe(false);
+			expect(await again.letsIn(used)).toBe(true);
+			const { tokens } = (await again.ask("GET", "/api/auth/tokens")).body;
+			expect(tokens.filter((token: { trusted: boolean }) => token.trusted)).toHaveLength(2);
+		});
+
+		it("gives no date with token_ttl_days = 0, and keeps each pairing as it was dated when that changes", async () => {
+			const auth = (days: number) => `${section(port)}\n[auth]\ntoken_ttl_days = ${days}\n`;
+			vi.useFakeTimers({ toFake: ["Date"] });
+			writeFileSync(configFile, auth(0));
+			const first = await start();
+			const endless = await first.pair(port, true);
+			const endlessId = await idOf(first, endless);
+			await first.close();
+
+			const dateOf = (hub: Awaited<ReturnType<typeof start>>, id: string) =>
+				(
+					hub.dbs.meta.prepare("SELECT expires_at FROM auth_tokens WHERE id = ?").get(id) as {
+						expires_at: string | null;
+					}
+				).expires_at;
+			writeFileSync(configFile, auth(90));
+			const second = await start();
+			vi.setSystemTime(Date.now() + DAY_MS);
+			expect(await second.letsIn(endless)).toBe(true);
+			expect(dateOf(second, endlessId)).toBeNull();
+			const dated = await second.pair(port, true);
+			const datedId = await idOf(second, dated);
+			const date = dateOf(second, datedId);
+			expect(date).toBe(new Date(Date.now() + 90 * DAY_MS).toISOString());
+			await second.close();
+
+			writeFileSync(configFile, auth(0));
+			const third = await start();
+			vi.setSystemTime(Date.now() + DAY_MS);
+			expect(await third.letsIn(dated)).toBe(true);
+			expect(dateOf(third, datedId)).toBe(date);
+		});
+
+		it("does not let in one removed while the access was off, once it is on, nor after a restart", async () => {
+			const hub = await start();
+			const lost = await hub.pair(port, true);
+			const id = await idOf(hub, lost);
+			await hub.save({ enabled: false });
+			expect((await hub.ask("DELETE", `/api/auth/tokens/${id}`)).status).toBeLessThan(300);
+			expect((await hub.save({ enabled: true, address: ADDRESS, port })).body.state).toBe("open");
+			const remotely = (bearer: string) =>
+				askPort("remote", port, "GET", "/api/hosts", { token: bearer }).then(
+					({ status }) => status,
+				);
+			expect(await remotely(lost)).toBe(401);
+			await hub.close();
+			await start();
+			expect(await remotely(lost)).toBe(401);
+		});
+
+		it("ends them all when auth.json is replaced, at each later start too, even one that failed after the sweep", async () => {
+			const first = await start();
+			const trusted = await first.pair(port, true);
+			await first.close();
+			await expect(
+				startHub(
+					{},
+					{
+						getStateDir: () => join(root, "state"),
+						getConfigDir: () => join(root, "config"),
+						acquireHubLock: () => null as never,
+						initAuth: () => "d".repeat(64),
+						createOwnerToken: () => "owner-token",
+						resolveHubTlsIdentity: () => TEST_TLS_IDENTITY,
+						createServer: async () => {
+							throw new Error("failed after the sweep");
+						},
+					},
+				),
+			).rejects.toThrow("failed after the sweep");
+			// Even back to the first file.
+			expect(await (await start()).letsIn(trusted)).toBe(false);
+		});
 	});
 });

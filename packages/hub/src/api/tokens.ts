@@ -5,6 +5,7 @@ import {
 	type TokenRevocationOutcome,
 	WITHHELD,
 } from "../logging/security-log.js";
+import { isRemoteRequest } from "../remote-access.js";
 import type { Database } from "../storage/sqlite.js";
 import type { WsRoutes } from "../ws/ws-handler.js";
 
@@ -45,6 +46,7 @@ export function registerTokenRoutes(server: FastifyInstance, opts: TokenRouteOpt
 			windows: connections.get(r.id)?.windows ?? 0,
 			connected_since: connections.get(r.id)?.since ?? null,
 			current: r.id === request.authTokenId,
+			trusted: r.trusted,
 		}));
 
 		return reply.code(200).send({ tokens });
@@ -115,6 +117,17 @@ export function registerTokenRoutes(server: FastifyInstance, opts: TokenRouteOpt
 					sourceIp: request.ip,
 					outcome,
 				});
+
+			// A lost device could otherwise cut the window its owner removes it from (#96).
+			if (id === PRIMARY_TOKEN_ID && isRemoteRequest(request)) {
+				record("not_allowed");
+				return reply.code(403).send({
+					error: {
+						code: "NOT_ALLOWED_REMOTELY",
+						message: "The desktop application is disconnected on its own computer only",
+					},
+				});
+			}
 
 			if (!hasUnrevokedToken(db, id)) {
 				record("not_found");

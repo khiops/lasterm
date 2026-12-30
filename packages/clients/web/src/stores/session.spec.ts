@@ -38,6 +38,8 @@ const wsHarness = vi.hoisted(() => ({
 	deferAuth: false,
 	/** The hub's REST base, for the tests that answer its requests; the others make none. */
 	hubBaseUrl: null as string | null,
+	/** The key of the hub's files: how many times it was asked for, and what the hub answers. */
+	assetAccess: { asked: 0, changed: false, fails: false },
 }));
 
 vi.mock("../utils/hub-url.js", () => ({
@@ -45,6 +47,11 @@ vi.mock("../utils/hub-url.js", () => ({
 	hubBaseUrl: () => {
 		if (wsHarness.hubBaseUrl === null) throw new Error("no REST request in this test");
 		return wsHarness.hubBaseUrl;
+	},
+	initAssetAccess: async () => {
+		wsHarness.assetAccess.asked++;
+		if (wsHarness.assetAccess.fails) throw new Error("no answer");
+		return wsHarness.assetAccess.changed;
 	},
 }));
 
@@ -340,6 +347,22 @@ describe("useSessionStore — reconnect", () => {
 		expect(resolved).toBe(true);
 		expect(ws?.connectCalls).toBe(1);
 		expect(wsHarness.instances).toHaveLength(1);
+	});
+
+	it.each([
+		["declares the fonts again when the hub gives another key", { changed: true, fails: false }, 1],
+		["leaves them when the key is the same", { changed: false, fails: false }, 0],
+		["leaves them when the hub gives none", { changed: false, fails: true }, 0],
+	])("asks for the key of the hub's files again, and %s (#96)", async (_what, answer, times) => {
+		wsHarness.assetAccess = { asked: 0, ...answer };
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const loadFonts = vi.spyOn(useConfigStore(), "loadFonts").mockResolvedValue();
+		await useSessionStore().connect();
+		expect(wsHarness.assetAccess.asked).toBe(0);
+		wsHarness.instances[0]?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(wsHarness.assetAccess.asked).toBe(1);
+		expect(loadFonts).toHaveBeenCalledTimes(times);
 	});
 });
 

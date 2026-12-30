@@ -8,8 +8,15 @@ import {
 	isValidUlid,
 } from "@lasterm/shared";
 import { decode } from "@msgpack/msgpack";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type RawSocket, until } from "../raw-socket.fixture.js";
+import { PRIMARY, type Side, startTestHub, type TestHub } from "../remote-access.fixture.js";
 import { HostUnreachableError } from "../session/host-reachability.js";
+import type { SharedSessionContext } from "../session/session-context.js";
+import { SessionManager } from "../session/session-manager.js";
+import { WriteLockManager } from "../session/write-lock.js";
+import { MetaDAL } from "../storage/meta.js";
+import { TransferService } from "../transfers/transfer-service.js";
 import { handleAttach as handleAttachMessage } from "./handlers/attach.js";
 import { handleAuthPromptResponse as handleAuthPromptResponseMessage } from "./handlers/auth-prompt-response.js";
 import { handleSpawn as handleSpawnMessage } from "./handlers/spawn.js";
@@ -326,6 +333,7 @@ describe("ws-handler AUTH_PROMPT_RESPONSE routing", () => {
 		return {
 			ctx: {
 				clientId: "client-1",
+				isGone: () => false,
 				client,
 				log: {} as never,
 				sessionManager,
@@ -614,6 +622,7 @@ describe("ws-handler ATTACH", () => {
 		const writeLockManager = { attach: vi.fn() };
 		const ctx = {
 			clientId: "client-1",
+			isGone: () => false,
 			client: { send: vi.fn() },
 			log: { debug: vi.fn(), error: vi.fn() } as never,
 			sessionManager: { handleAttach: vi.fn().mockResolvedValue(ok) } as never,
@@ -639,6 +648,7 @@ describe("ws-handler SPAWN: a host gone while the terminal started", () => {
 		const client = { send: vi.fn() };
 		const ctx = {
 			clientId: "client-1",
+			isGone: () => false,
 			client,
 			log: { debug: vi.fn(), error: vi.fn() } as never,
 			sessionManager: { handleSpawn: vi.fn().mockRejectedValue(err) } as never,
@@ -697,6 +707,7 @@ describe("ws-handler SPAWN: answered under its request id", () => {
 		const handleSpawn = vi.fn().mockReturnValue(outcome);
 		const ctx = {
 			clientId: "client-1",
+			isGone: () => false,
 			client,
 			log: { debug: vi.fn(), error: vi.fn() } as never,
 			sessionManager: { handleSpawn } as never,
@@ -771,5 +782,356 @@ describe("ws-handler SPAWN: answered under its request id", () => {
 
 		expect(sent()).toEqual([{ type: "ERROR", code: "INVALID_INPUT", message: "Invalid hostId" }]);
 		expect(sent()[0]).not.toHaveProperty("requestId");
+	});
+});
+
+describe("a window that comes back while its former connection is still there (#96)", () => {
+	const CHANNEL = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+	const W1 = "01HZZZZZZZZZZZZZZZZZZZZZW1";
+	const W2 = "01HZZZZZZZZZZZZZZZZZZZZZW2";
+
+	let hub: TestHub;
+	let token: string;
+	/** The windows whose terminal the agent answers for only once `answer` is called. */
+	let held: (() => void)[];
+	let holding: boolean;
+
+	beforeEach(async () => {
+		hub = await startTestHub();
+		token = await hub.pair();
+		held = [];
+		holding = false;
+		const answered = () =>
+			holding ? new Promise<void>((resolve) => held.push(resolve)) : Promise.resolve();
+		// The agent's part alone: the client then shows the terminal, if it is still there.
+		const show = (manager: SessionManager, clientId: string, channelId: string) => {
+			const { ctx } = manager as unknown as { ctx: SharedSessionContext };
+			ctx.clients.get(clientId)?.attachedChannels.add(channelId);
+		};
+		vi.spyOn(SessionManager.prototype, "getClientsForChannel").mockImplementation(function (
+			this: SessionManager,
+			channelId,
+		) {
+			const { ctx } = this as unknown as { ctx: SharedSessionContext };
+			return [...ctx.clients.values()].filter((client) => client.attachedChannels.has(channelId));
+		});
+		vi.spyOn(SessionManager.prototype, "handleAttach").mockImplementation(async function (
+			this: SessionManager,
+			clientId,
+			channelId,
+		) {
+			await answered();
+			show(this, clientId, channelId);
+			return true;
+		});
+		vi.spyOn(SessionManager.prototype, "handleSpawn").mockImplementation(async function (
+			this: SessionManager,
+			clientId,
+		) {
+			await answered();
+			show(this, clientId, CHANNEL);
+			return CHANNEL;
+		});
+	});
+	afterEach(async () => {
+		vi.restoreAllMocks();
+		await hub.close();
+	});
+
+	async function signIn(side: Side, windowId?: string, bearer = token) {
+		const socket = await hub.socket(side);
+		const id = await socket.authenticate(bearer, windowId);
+		return { socket, id };
+	}
+	type Window = Awaited<ReturnType<typeof signIn>>;
+	const holderSeenBy = ({ socket }: Window) =>
+		(
+			socket.messages.filter(({ type }) => type === "WRITE_LOCK").at(-1) as
+				| { holder: string | null }
+				| undefined
+		)?.holder;
+	async function attach(window: Window): Promise<void> {
+		window.socket.send({ type: "ATTACH", channelId: CHANNEL });
+		await until(() => holderSeenBy(window) !== undefined, "told who holds the lock");
+	}
+	const windowsListed = async () =>
+		(await hub.ask("private", "GET", "/api/auth/tokens")).body.tokens.find(
+			(listed: { trusted: boolean; id: string }) => listed.id !== "primary",
+		).windows;
+
+	it.each([
+		["remote", "remote"],
+		["remote", "private"],
+		["private", "remote"],
+	] as const)(
+		"ends the former one (%s then %s) without DISCONNECTED, and gives its lock to the new one",
+		async (before, after) => {
+			const first = await signIn(before, W1);
+			await attach(first);
+			expect(holderSeenBy(first)).toBe(first.id);
+
+			const second = await signIn(after, W1);
+			await until(() => first.socket.closeCode !== undefined, "the first closed");
+			expect([first.socket.closeCode, first.socket.closeReason]).toEqual([1000, "REPLACED"]);
+			expect(first.socket.types()).not.toContain("DISCONNECTED");
+			expect(await windowsListed()).toBe(1);
+			await attach(second);
+			expect(holderSeenBy(second)).toBe(second.id);
+		},
+	);
+
+	it("ends no other window of the device, no same window of another device, and none that gives no id", async () => {
+		const other = await hub.pair();
+		const windows = [
+			await signIn("remote", W1),
+			await signIn("remote", W2),
+			await signIn("remote", W1, other),
+			await signIn("remote"),
+			await signIn("remote"),
+			await signIn("remote", "not an id"),
+			await signIn("remote", "not an id"),
+		];
+		for (const { socket } of windows) await socket.ping();
+	});
+
+	it.each([
+		["start", { type: "SPAWN", hostId: "01ARZ3NDEKTSV4RRFFQ69G5FAV" }],
+		["show", { type: "ATTACH", channelId: CHANNEL }],
+	])(
+		"leaves the lock of a terminal the former one had asked to %s to the new one",
+		async (_what, request) => {
+			const first = await signIn("remote", W1);
+			holding = true;
+			first.socket.send(request);
+			await until(() => held.length === 1, "the agent was asked");
+			const second = await signIn("remote", W1);
+			holding = false;
+			for (const answer of held) answer();
+			await second.socket.ping();
+
+			await attach(second);
+			expect(holderSeenBy(second)).toBe(second.id);
+		},
+	);
+
+	it("signs the window in although a step of the former one's release fails, and does the others", async () => {
+		const first = await signIn("remote", W1);
+		await attach(first);
+		vi.spyOn(WriteLockManager.prototype, "onClientDisconnect").mockImplementationOnce(() => {
+			throw new Error("injected");
+		});
+		const removed = vi.spyOn(SessionManager.prototype, "removeClient");
+		await signIn("remote", W1);
+		await until(() => first.socket.closeCode !== undefined, "the first closed");
+		expect(removed).toHaveBeenCalledWith(first.id);
+		expect(await windowsListed()).toBe(1);
+	});
+
+	describe("its upload", () => {
+		let transferId: string;
+		let first: Window;
+		beforeEach(async () => {
+			const dal = new MetaDAL(hub.dbs.meta);
+			const [local] = dal.listLocalHosts();
+			const session = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+			dal.createSession({ id: session, hostId: local?.id as string, status: "active" });
+			dal.createChannel({ id: CHANNEL, sessionId: session, status: "live" });
+			first = await signIn("remote", W1);
+			await attach(first);
+			first.socket.send({
+				type: "TRANSFER_START",
+				requestId: "r1",
+				channelId: CHANNEL,
+				dir: hub.configDir,
+				items: [{ relPath: "a.bin", kind: "file", size: 5 }],
+				onConflict: "ask",
+			});
+			await until(() => first.socket.types().includes("TRANSFER_ACCEPTED"), "accepted");
+			const accepted = first.socket.messages.find(({ type }) => type === "TRANSFER_ACCEPTED");
+			({ transferId } = accepted as { transferId: string });
+		});
+
+		const resume = ({ socket }: Window) =>
+			socket.send({ type: "TRANSFER_RESUME", transferIds: [transferId] });
+		/** The state of the file in what the hub last told a window of it. */
+		const stateSeenBy = ({ socket }: Window) =>
+			socket.messages
+				.filter(({ type }) => type === "TRANSFER_PROGRESS")
+				.flatMap((message) => (message as unknown as { items: { state: string }[] }).items)
+				.at(-1)?.state;
+
+		it("may be resumed by the new one", async () => {
+			const second = await signIn("remote", W1);
+			await attach(second);
+			resume(second);
+			await until(() => stateSeenBy(second) === "sending", "sending");
+			expect(second.socket.types()).not.toContain("TRANSFER_ERROR");
+		});
+
+		it("is refused to the new one while the former one was taking it up, then resumed", async () => {
+			// What taking up does on the host, held: this computer's disk ends it too soon to meet.
+			const service = TransferService.prototype as unknown as {
+				backendOf: (...args: unknown[]) => Promise<unknown>;
+			};
+			const { backendOf } = service;
+			let release: (() => void) | undefined;
+			vi.spyOn(service, "backendOf").mockImplementationOnce(async function (
+				this: unknown,
+				...args: unknown[]
+			) {
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return Reflect.apply(backendOf, this, args);
+			});
+			// The connection before it left the upload interrupted; it takes it up again.
+			const taking = await signIn("remote", W1);
+			await attach(taking);
+			resume(taking);
+			await until(() => release !== undefined, "taking it up");
+
+			const second = await signIn("remote", W1);
+			await attach(second);
+			resume(second);
+			await until(() => second.socket.types().includes("TRANSFER_ERROR"), "refused");
+			expect(stateSeenBy(second)).not.toBe("sending");
+
+			release?.();
+			await until(() => {
+				resume(second);
+				return stateSeenBy(second) === "sending";
+			}, "sending");
+		});
+	});
+});
+
+describe("a connection of the remote access that no longer answers (#96)", () => {
+	const CHANNEL = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+	const SECOND = 1_000;
+	const DAY = 86_400 * SECOND;
+	let hub: TestHub;
+	let token: string;
+
+	beforeEach(async () => {
+		hub = await startTestHub();
+		token = await hub.pair();
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+	});
+	afterEach(async () => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		await hub.close();
+	});
+
+	/** Move the test's clock, and let what the hub then sends arrive. */
+	async function pass(ms: number): Promise<void> {
+		vi.advanceTimersByTime(ms);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	async function answered(socket: RawSocket): Promise<void> {
+		let heard = false;
+		for (const client of hub.server.websocketServer.clients) {
+			client.once("pong", () => {
+				heard = true;
+			});
+		}
+		socket.answer();
+		await until(() => heard, "the hub heard the answer");
+	}
+	const dates = () =>
+		hub.dbs.meta
+			.prepare("SELECT last_used_at, expires_at FROM auth_tokens WHERE id <> 'primary'")
+			.get();
+
+	it("is pinged 30 s and 60 s after its sign-in and dropped at 90 s, when its lock can be claimed", async () => {
+		const silent = await hub.socket("remote");
+		await pass(5 * SECOND);
+		await silent.authenticate(token, "01HZZZZZZZZZZZZZZZZZZZZZW1");
+		silent.send({ type: "WRITE_CLAIM", channelId: CHANNEL });
+		await pass(0);
+		const here = await hub.socket("private");
+		const mine = await here.authenticate(PRIMARY);
+		vi.spyOn(SessionManager.prototype, "getClientsForChannel").mockImplementation(function (
+			this: SessionManager,
+		) {
+			return [...(this as unknown as { ctx: SharedSessionContext }).ctx.clients.values()];
+		});
+		/** The holder that a claim of the lock from this computer leaves. */
+		const claim = async () => {
+			here.send({ type: "WRITE_CLAIM", channelId: CHANNEL });
+			await here.ping();
+			const last = here.messages.filter(({ type }) => type === "WRITE_LOCK").at(-1);
+			return (last as { holder: string } | undefined)?.holder;
+		};
+		expect(await claim()).not.toBe(mine);
+
+		await pass(29 * SECOND);
+		expect(silent.pings).toBe(0);
+		await pass(SECOND);
+		expect(silent.pings).toBe(1);
+		await pass(30 * SECOND);
+		expect(silent.pings).toBe(2);
+		await pass(29 * SECOND);
+		expect(silent.dropped).toBe(false);
+		await pass(SECOND);
+		await until(() => silent.dropped, "dropped at 90 s");
+		expect(silent.pings).toBe(2);
+		expect(silent.types()).not.toContain("DISCONNECTED");
+		expect(await claim()).toBe(mine);
+	});
+
+	it("is dropped 90 s after the last ping it answered", async () => {
+		const socket = await hub.socket("remote");
+		await socket.authenticate(token);
+		await pass(30 * SECOND);
+		await answered(socket);
+		await pass(30 * SECOND);
+		await answered(socket);
+		await pass(89 * SECOND);
+		expect(socket.dropped).toBe(false);
+		await pass(SECOND);
+		await until(() => socket.dropped, "dropped at 150 s");
+	});
+
+	it("stays while it answers, which is no use of its pairing, until it says something once its date passed", async () => {
+		const socket = await hub.socket("remote");
+		await socket.authenticate(token);
+		const before = dates();
+		for (let i = 0; i < 6; i++) {
+			await pass(30 * SECOND);
+			await answered(socket);
+		}
+		expect(dates()).toEqual(before);
+		hub.dbs.meta
+			.prepare("UPDATE auth_tokens SET expires_at = ? WHERE id <> 'primary'")
+			.run(new Date(Date.now() - DAY).toISOString());
+		for (let i = 0; i < 3; i++) {
+			await pass(30 * SECOND);
+			await answered(socket);
+		}
+		expect(socket.dropped).toBe(false);
+		socket.send({ type: "PING" });
+		await until(() => socket.closeCode !== undefined, "closed at its next message");
+		expect(socket.closeReason).toBe("AUTH_REVOKED");
+	});
+
+	it("stays while it only sends messages, which move the date of its pairing", async () => {
+		const socket = await hub.socket("remote");
+		await socket.authenticate(token);
+		const before = dates();
+		for (let i = 0; i < 6; i++) {
+			await pass(30 * SECOND);
+			await socket.ping();
+		}
+		expect(socket.pings).toBe(6);
+		expect(dates()).not.toEqual(before);
+	});
+
+	it("is never pinged on this computer's own listener", async () => {
+		const socket = await hub.socket("private");
+		await socket.authenticate(token);
+		await pass(300 * SECOND);
+		expect(socket.pings).toBe(0);
+		await socket.ping();
 	});
 });

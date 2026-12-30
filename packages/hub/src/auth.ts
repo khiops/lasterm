@@ -35,17 +35,19 @@ export interface AuthTokenRecord {
 	sweptAt: string | null;
 	/** ISO 8601 — set on each successful auth request (sliding window) */
 	lastUsedAt: string | null;
+	/** "Trust this device" was ticked when it was paired: it lasts across restarts (#96) */
+	trusted: boolean;
 }
 
 /**
  * The hub cannot safely start unless it has invalidated every browser-issued
- * credential from the preceding run.
+ * credential from the preceding run, but those of trusted devices.
  */
 export class TokenSweepError extends Error {
 	readonly code = "AUTH_TOKEN_SWEEP_FAILED";
 
 	constructor(cause: unknown) {
-		super("Unable to invalidate non-primary tokens before startup", { cause });
+		super("Unable to invalidate the pairings of earlier runs before startup", { cause });
 		this.name = "TokenSweepError";
 	}
 }
@@ -223,6 +225,7 @@ function rowToRecord(row: Record<string, unknown>): AuthTokenRecord {
 		revokedAt: (row.revoked_at as string | null) ?? null,
 		sweptAt: (row.swept_at as string | null) ?? null,
 		lastUsedAt: (row.last_used_at as string | null) ?? null,
+		trusted: row.trusted === 1,
 	};
 }
 
@@ -251,7 +254,7 @@ export function upsertPrimaryToken(db: Database, plaintextToken: string): void {
  */
 export function createToken(
 	db: Database,
-	opts: { label: string; expiresAt: string | null },
+	opts: { label: string; expiresAt: string | null; trusted?: boolean },
 ): { id: string; token: string } {
 	const id = generateId();
 	const token = randomBytes(32).toString("hex");
@@ -259,27 +262,36 @@ export function createToken(
 	const now = new Date().toISOString();
 
 	db.prepare(
-		`INSERT INTO auth_tokens (id, token_hash, label, created_at, expires_at, revoked_at, last_used_at)
-		 VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
-	).run(id, hash, opts.label, now, opts.expiresAt);
+		`INSERT INTO auth_tokens (id, token_hash, label, created_at, expires_at, revoked_at, last_used_at, trusted)
+		 VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)`,
+	).run(id, hash, opts.label, now, opts.expiresAt, opts.trusted === true ? 1 : 0);
 
 	return { id, token };
 }
 
 /**
- * Invalidate every credential except the durable auth.json token. `swept_at`
- * records the first restart that invalidated a token and is never rewritten.
+ * Invalidate every credential except the durable auth.json token and those of
+ * trusted devices (#96). `swept_at` records the first restart that invalidated
+ * a token and is never rewritten.
  *
- * This runs once during startup, before the listener is bound. The sentinel is
- * deliberately the entire allowlist: rows from an unknown future issuer are
- * invalidated too, rather than being accidentally allowed to survive a restart.
+ * With another auth.json than the last run's, the trusted ones end too: that is
+ * how every credential is retired at once (SECURITY.md § 2.1). The token
+ * recorded is read here and replaced later, by `upsertPrimaryToken`, so a start
+ * that stops in between leaves them ended.
+ *
+ * This runs once during startup, before a listener is bound. The two rows kept
+ * are positively marked: rows from an unknown future issuer are invalidated
+ * too, rather than being accidentally allowed to survive a restart.
  */
-export function sweepNonPrimaryTokens(db: Database): void {
+export function sweepEarlierPairings(db: Database, primaryToken: string): void {
 	try {
-		db.prepare("UPDATE auth_tokens SET swept_at = ? WHERE id <> ? AND swept_at IS NULL").run(
-			new Date().toISOString(),
-			PRIMARY_TOKEN_ID,
-		);
+		const recorded = db
+			.prepare("SELECT token_hash FROM auth_tokens WHERE id = ?")
+			.get(PRIMARY_TOKEN_ID) as { token_hash: string } | undefined;
+		const keepTrusted = recorded?.token_hash === hashToken(primaryToken);
+		db.prepare(
+			"UPDATE auth_tokens SET swept_at = ? WHERE id <> ? AND swept_at IS NULL AND NOT (trusted = 1 AND ? = 1)",
+		).run(new Date().toISOString(), PRIMARY_TOKEN_ID, keepTrusted ? 1 : 0);
 	} catch (cause) {
 		throw new TokenSweepError(cause);
 	}
@@ -485,6 +497,12 @@ export interface CredentialAuthority {
 	 * AUTH reads the same database.
 	 */
 	readonly primaryWithoutStore: "accept" | "refuse";
+	/**
+	 * Whether the credential came through the remote access, where auth.json's
+	 * token is one like any unknown one, and a store that cannot answer says so
+	 * of it too (#96).
+	 */
+	readonly remote: boolean;
 	readonly log: TokenStoreLog;
 }
 
@@ -499,6 +517,9 @@ export interface CredentialAuthority {
  * 3. there is no store: the primary token is valid, anything else is `invalid`,
  *    since no other credential can exist.
  *
+ * Through the remote access, the primary token is never valid: `invalid`, as an
+ * unknown one, or `unavailable` in case 2.
+ *
  * The primary token is compared in constant time (`tokensEqual`). The store's
  * own answer is reported to the outage log here, so no caller can forget to.
  */
@@ -508,7 +529,7 @@ export function judgeCredential(
 ): CredentialVerdict {
 	const tokenHash = "tokenHash" in credential ? credential.tokenHash : hashToken(credential.token);
 	const isPrimary = (): boolean => {
-		if (authority.primaryToken === null) return false;
+		if (authority.remote || authority.primaryToken === null) return false;
 		return "token" in credential
 			? tokensEqual(credential.token, authority.primaryToken)
 			: tokensEqual(credential.tokenHash, hashToken(authority.primaryToken));
@@ -528,6 +549,9 @@ export function judgeCredential(
 	}
 	reportTokenStore(store, validation, authority.log);
 	if (validation.status === "invalid") return validation;
+	if (authority.remote && validation.record.id === PRIMARY_TOKEN_ID) {
+		return { status: "invalid", reason: "unknown" };
+	}
 	return { status: "valid", tokenId: validation.record.id, record: validation.record };
 }
 

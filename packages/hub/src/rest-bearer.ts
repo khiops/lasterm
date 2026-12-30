@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { hashToken, judgeCredential, touchTokenBestEffort } from "./auth.js";
 import type { SecurityLog } from "./logging/security-log.js";
+import { isRemoteRequest } from "./remote-access.js";
 import type { Database } from "./storage/sqlite.js";
 
 declare module "fastify" {
@@ -15,6 +16,11 @@ declare module "fastify" {
 		 * routes, which judge their bearer themselves.
 		 */
 		authTokenId: string | null;
+		/**
+		 * Whether a check accepted what this request carries: a bearer, a download's ticket, the
+		 * asset token or the owner token. An unexpected failure tells its details only then (#96).
+		 */
+		credentialAccepted: boolean;
 	}
 }
 
@@ -92,6 +98,7 @@ export function createRestBearerCheck(
 				store: options.store,
 				primaryToken: options.primaryToken,
 				primaryWithoutStore: "accept",
+				remote: isRemoteRequest(request),
 				log,
 			},
 		);
@@ -124,6 +131,7 @@ export function createRestBearerCheck(
 		}
 
 		request.authTokenId = verdict.tokenId;
+		request.credentialAccepted = true;
 		if (verdict.record && options.store && options.ttlDays !== undefined) {
 			// Sliding-window expiry refresh + last_used_at update (best effort): the
 			// credential has been checked, and failing to record its use is not a

@@ -88,6 +88,7 @@ describe("the writer's files panel, kept by the hub (#838)", () => {
 			clientId: id,
 			tokenId: null,
 			client: ws,
+			isGone: () => false,
 			log: {} as never,
 			sessionManager: sm,
 			writeLockManager: locks,
@@ -253,6 +254,7 @@ describe("the writer's files panel, kept by the hub (#838)", () => {
 		const ctx = {
 			clientId: WRITER,
 			client: ws,
+			isGone: () => false,
 			sessionManager: sm,
 			writeLockManager: locks,
 		} as unknown as WsHandlerContext;

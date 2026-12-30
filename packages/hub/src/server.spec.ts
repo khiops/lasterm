@@ -1,14 +1,33 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
+import { connect as netConnect, type Socket } from "node:net";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createToken, revokeToken } from "./auth.js";
+import { createToken, PRIMARY_TOKEN_ID, revokeToken } from "./auth.js";
 import { type SecurityFields, SecurityLog } from "./logging/security-log.js";
+import { RawSocket } from "./raw-socket.fixture.js";
+import {
+	ADDRESS,
+	freePort,
+	holdPort,
+	OWNER,
+	PRIMARY,
+	type Side,
+	stalledDownload,
+	startTestHub,
+	type TestHub,
+} from "./remote-access.fixture.js";
 import { createServer, startServer } from "./server.fixture.js";
-import { addCorsOrigins, addStartupCorsOrigins } from "./server.js";
+import {
+	addCorsOrigins,
+	addStartupCorsOrigins,
+	CLOSE_DRAIN_MS,
+	type ServerOptions,
+} from "./server.js";
 import type { DatabaseManager } from "./storage/db.js";
 import { openTestDatabases } from "./storage/db.js";
+import { MetaDAL } from "./storage/meta.js";
 import { makeTempDir, removeTempDir } from "./temp-dir.fixture.js";
 import { getTestTls } from "./test-tls.fixture.js";
 import { type EmbeddedFile, registerEmbeddedWebUi } from "./web-ui-files.js";
@@ -988,5 +1007,462 @@ describe("Hub Server — listening", () => {
 		await expect(startServer(server)).rejects.toMatchObject({ code: "EACCES" });
 		expect(listen.mock.calls.map(([options]) => options)).toEqual([{ host: "127.0.0.1", port: 0 }]);
 		expect(info).not.toHaveBeenCalled();
+	});
+});
+
+describe("Hub Server — remote access (#96)", () => {
+	let hub: TestHub;
+	const sockets: Socket[] = [];
+
+	afterEach(async () => {
+		vi.restoreAllMocks();
+		for (const socket of sockets.splice(0)) socket.destroy();
+		await hub.close();
+	});
+
+	const SIDES = ["private", "remote"] as const;
+	const AS_OWNER = { "x-lasterm-owner": OWNER };
+	const agentChange = async (side: Side, origin: string) =>
+		hub.ask(side, "POST", "/api/agents/import", { headers: { origin } });
+	/** Whether a change of an agent asked from `origin` is let through, with that origin in the CORS header. */
+	async function takesOrigin(origin: string): Promise<boolean> {
+		const answer = await agentChange("private", origin);
+		const refused = answer.body?.error?.code === "ORIGIN_FORBIDDEN";
+		expect(answer.headers["access-control-allow-origin"]).toBe(refused ? undefined : origin);
+		return !refused;
+	}
+	/** A big file of this computer, and the path that downloads it: more than the sockets hold. */
+	function bigFile(): string {
+		const [local] = new MetaDAL(hub.dbs.meta).listLocalHosts();
+		const path = join(hub.configDir, "big.bin");
+		writeFileSync(path, Buffer.alloc(64 * 1024 * 1024, 1));
+		return `/api/hosts/${local?.id}/files/content?path=${encodeURIComponent(path)}`;
+	}
+	const tokensOf = async (side: Side, token?: string) =>
+		(await hub.ask(side, "GET", "/api/auth/tokens", token === undefined ? {} : { token })).body
+			.tokens as { id: string; current: boolean; label: string; windows: number }[];
+	const idOf = async (token: string) =>
+		(await tokensOf("private", token)).find(({ current }) => current)?.id as string;
+
+	describe("who it lets in", () => {
+		it("refuses the primary token as an unknown one, also while the store fails, which this computer still takes", async () => {
+			hub = await startTestHub();
+			const unknown = await hub.ask("remote", "GET", "/api/hosts", { token: "f".repeat(64) });
+			const primary = await hub.ask("remote", "GET", "/api/hosts");
+			expect(primary.status).toBe(401);
+			expect(primary.text).toBe(unknown.text);
+			expect((await hub.ask("private", "GET", "/api/hosts")).status).toBe(200);
+
+			const store = failTokenStore(hub.dbs);
+			const other = await hub.ask("remote", "GET", "/api/access", { token: "f".repeat(64) });
+			const failing = await hub.ask("remote", "GET", "/api/access");
+			expect(other.status).toBe(503);
+			expect([failing.status, failing.text]).toEqual([other.status, other.text]);
+			expect((await hub.ask("private", "GET", "/api/access")).status).toBe(200);
+			store.mockRestore();
+		});
+
+		it.each([
+			["private", "remote"],
+			["remote", "private"],
+		] as const)(
+			"pairs with a code asked on the %s listener and given on the %s one, for both",
+			async (asked, given) => {
+				hub = await startTestHub();
+				const first = await hub.pair();
+				const code = await hub.ask(asked, "POST", "/api/pair", { token: first });
+				expect(code.status).toBe(201);
+				const paired = await hub.ask(given, "POST", "/api/pair/verify", {
+					token: null,
+					body: { code: code.body.code },
+				});
+				expect(paired.status).toBe(200);
+				for (const side of SIDES) {
+					const answer = await hub.ask(side, "GET", "/api/hosts", { token: paired.body.token });
+					expect(answer.status).toBe(200);
+				}
+			},
+		);
+
+		it("counts the codes of both listeners together: a fourth is refused on either", async () => {
+			hub = await startTestHub();
+			const token = await hub.pair();
+			for (const side of ["private", "remote", "private"] as const) {
+				expect((await hub.ask(side, "POST", "/api/pair", { token })).status).toBe(201);
+			}
+			for (const side of SIDES) {
+				expect((await hub.ask(side, "POST", "/api/pair", { token })).status).toBe(429);
+			}
+		});
+
+		it("tells who may change the access by the listener, not by the credential", async () => {
+			hub = await startTestHub();
+			const token = await hub.pair();
+			const said = async (side: Side) =>
+				(await hub.ask(side, "GET", "/api/access", { token })).body.may_change;
+			expect([await said("private"), await said("remote")]).toEqual([true, false]);
+		});
+
+		it("gives a file, an archive and the logs by a pairing's link, and nothing by one of the primary token", async () => {
+			hub = await startTestHub();
+			const token = await hub.pair();
+			const [local] = new MetaDAL(hub.dbs.meta).listLocalHosts();
+			const files = `/api/hosts/${local?.id}/files`;
+			const path = join(hub.configDir, "report.txt");
+			writeFileSync(path, "the report");
+			mkdirSync(join(hub.configDir, "logs"));
+			writeFileSync(join(hub.configDir, "logs", "hub.jsonl"), "{}\n");
+			const plan = {
+				name: "all.zip",
+				entries: [{ source: path, dest: "report.txt", kind: "file" }],
+				skipped: [],
+			};
+			for (const [ticket, content, body] of [
+				[`${files}/content-ticket`, `${files}/content`, { path }],
+				[`${files}/archive-ticket`, `${files}/archive`, plan],
+				["/api/logs/machines/local/ticket", "/api/logs/machines/local/content", undefined],
+			] as const) {
+				const linkOf = async (bearer: string) => {
+					const given = await hub.ask("private", "POST", ticket, {
+						token: bearer,
+						...(body !== undefined && { body }),
+					});
+					expect(given.status, `${ticket}: ${given.text}`).toBe(200);
+					return `${content}?ticket=${given.body.ticket}`;
+				};
+				const paired = await hub.ask("remote", "GET", await linkOf(token), { token: null });
+				expect(paired.status, content).toBe(200);
+				const primary = await hub.ask("remote", "GET", await linkOf(PRIMARY), { token: null });
+				expect(primary.status, content).toBe(401);
+				const here = await hub.ask("private", "GET", await linkOf(PRIMARY), { token: null });
+				expect(here.status, content).toBe(200);
+			}
+		});
+
+		it("gives the health answer alone without a credential", async () => {
+			hub = await startTestHub();
+			mkdirSync(join(hub.configDir, "wallpapers"), { recursive: true });
+			writeFileSync(join(hub.configDir, "wallpapers", "Sea.png"), "fake-png");
+			const status = async (method: string, path: string) =>
+				(await hub.ask("remote", method, path, { token: null })).status;
+			expect(await status("GET", "/api/access")).toBe(401);
+			expect(await status("POST", "/api/pair")).toBe(401);
+			expect(await status("GET", "/api/auth/tokens")).toBe(401);
+			expect(await status("GET", "/public/wallpapers/Sea.png")).toBe(403);
+			expect(await status("GET", "/api/health")).toBe(200);
+		});
+
+		it("shows every device and disconnects another, but not the desktop application", async () => {
+			const security: SecurityFields[] = [];
+			hub = await startTestHub({
+				securityLog: new SecurityLog((_msg, fields) => security.push(fields)),
+			});
+			const token = await hub.pair();
+			const other = await hub.pair();
+			const desktop = await hub.socket("private");
+			await desktop.authenticate(PRIMARY);
+			const phone = await hub.socket("remote");
+			await phone.authenticate(other);
+			expect((await tokensOf("remote", token)).map(({ id }) => id).sort()).toEqual(
+				[PRIMARY_TOKEN_ID, await idOf(token), await idOf(other)].sort(),
+			);
+
+			const disconnect = (side: Side, id: string) =>
+				hub.ask(side, "POST", `/api/auth/tokens/${id}/disconnect`, { token });
+			expect((await disconnect("remote", await idOf(other))).status).toBeLessThan(300);
+			await vi.waitFor(() => expect(phone.types()).toContain("DISCONNECTED"));
+			const refused = await disconnect("remote", PRIMARY_TOKEN_ID);
+			expect(refused.status).toBe(403);
+			expect(refused.body.error.code).toBe("NOT_ALLOWED_REMOTELY");
+			expect(security).toContainEqual(
+				expect.objectContaining({ event: "token.disconnect", outcome: "not_allowed" }),
+			);
+			await desktop.ping();
+
+			expect((await disconnect("private", PRIMARY_TOKEN_ID)).status).toBeLessThan(300);
+			await vi.waitFor(() => expect(desktop.types()).toContain("DISCONNECTED"));
+		});
+	});
+
+	describe("what stays with this computer", () => {
+		const onShutdown = vi.fn();
+		const onQuit = vi.fn();
+		beforeEach(async () => {
+			onShutdown.mockReset();
+			onQuit.mockReset().mockResolvedValue({ ok: true, message: "", stdout: "", stderr: "" });
+			hub = await startTestHub({
+				onShutdown,
+				onQuit,
+				onQuitDelivered: () => undefined,
+			} as Partial<ServerOptions>);
+		});
+
+		it.each(["/api/quit", "/api/shutdown", "/%61pi/quit"])(
+			"%s ends nothing remotely, with or without its token",
+			async (path) => {
+				for (const headers of [AS_OWNER, {}]) {
+					const refused = await hub.ask("remote", "POST", path, { token: null, headers });
+					expect(refused.status).toBe(403);
+					expect(refused.body.error).toBe("NOT_ALLOWED_REMOTELY");
+				}
+				expect(onQuit).not.toHaveBeenCalled();
+				expect(onShutdown).not.toHaveBeenCalled();
+				expect((await hub.ask("private", "GET", "/api/health")).status).toBe(200);
+			},
+		);
+
+		it("quits and shuts down from this computer", async () => {
+			expect((await hub.ask("private", "POST", "/api/quit", { headers: AS_OWNER })).status).toBe(
+				200,
+			);
+			expect(onQuit).toHaveBeenCalledOnce();
+			const ended = await hub.ask("private", "POST", "/api/shutdown?force=1", {
+				headers: AS_OWNER,
+			});
+			expect(ended.status).toBeLessThan(300);
+			await vi.waitFor(() => expect(onShutdown).toHaveBeenCalledOnce());
+		});
+
+		it("changes the access from this computer alone, a refusal being no use of the pairing", async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				const token = await hub.pair();
+				const id = await idOf(token);
+				const lastUse = () =>
+					hub.dbs.meta
+						.prepare("SELECT expires_at, last_used_at FROM auth_tokens WHERE id = ?")
+						.get(id);
+				const before = lastUse();
+				const text = hub.configText();
+				vi.setSystemTime(Date.now() + 3_600_000);
+				for (const bearer of [token, null]) {
+					const refused = await hub.ask("remote", "PUT", "/api/access", {
+						token: bearer,
+						body: { enabled: false },
+					});
+					expect(refused.status).toBe(403);
+				}
+				expect(lastUse()).toEqual(before);
+				expect(hub.configText()).toBe(text);
+				expect((await hub.ask("private", "GET", "/api/access")).body.state).toBe("open");
+
+				const changed = await hub.ask("private", "PUT", "/api/access", {
+					token,
+					body: { enabled: false },
+				});
+				expect(changed.body).toMatchObject({ state: "off" });
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+	});
+
+	describe("a change of it", () => {
+		it.each(["turned off", "its port changed", "its address alone changed"])(
+			"ends every remote connection, without a word, and no private one: %s",
+			async (change) => {
+				hub = await startTestHub();
+				const token = await hub.pair();
+				const path = bigFile();
+				const downloads = {
+					remote: await stalledDownload("remote", hub.remotePort, path, { token }),
+					private: await stalledDownload("private", hub.privatePort, path, { token }),
+				};
+				const remote = await hub.socket("remote");
+				await remote.authenticate(token);
+				const here = await hub.socket("private");
+				await here.authenticate(token);
+
+				const port = change === "its port changed" ? await freePort() : hub.remotePort;
+				const saved = await hub.save(
+					change === "turned off"
+						? { enabled: false }
+						: {
+								enabled: true,
+								address: change.includes("address") ? `${ADDRESS}:8443` : ADDRESS,
+								port,
+							},
+				);
+				expect(saved.body.state).toBe(change === "turned off" ? "off" : "open");
+				await vi.waitFor(() => expect(remote.dropped).toBe(true));
+				expect(await downloads.remote.finish()).toBe(false);
+				expect(remote.types()).not.toContain("DISCONNECTED");
+				await here.ping();
+				expect(await downloads.private.finish()).toBe(true);
+
+				if (change === "turned off") {
+					// The port is anyone's again; then the same device comes back without a code.
+					await (await holdPort(hub.remotePort)).free();
+					await hub.save({ enabled: true, address: ADDRESS, port });
+				}
+				const back = await RawSocket.open(port, true);
+				await back.authenticate(token);
+				back.destroy();
+			},
+		);
+
+		it("ends a remote download within a second of the hub's stop, which waits for no client", async () => {
+			hub = await startTestHub();
+			const download = await stalledDownload("remote", hub.remotePort, bigFile(), {
+				token: await hub.pair(),
+			});
+			const started = performance.now();
+			await hub.server.close();
+			// Red without the bound: the client reads nothing more, and the close would never end.
+			expect(performance.now() - started).toBeLessThan(CLOSE_DRAIN_MS + 4_000);
+			expect(await download.finish()).toBe(false);
+		});
+	});
+
+	describe("its address, as an origin", () => {
+		it("is read as a browser reads it, and accepted while the access is open", async () => {
+			hub = await startTestHub({
+				config: (port) =>
+					`[access]\nenabled = true\naddress = "HTTPS://Desk.Example.com:443/"\nport = ${port}\n`,
+			});
+			expect((await hub.ask("private", "GET", "/api/access")).body.address).toBe(ADDRESS);
+			expect(await takesOrigin(ADDRESS)).toBe(true);
+			const token = await hub.pair();
+			const remotely = await hub.ask("remote", "POST", "/api/agents/import", {
+				token,
+				headers: { origin: ADDRESS },
+			});
+			expect(remotely.headers["access-control-allow-origin"]).toBe(ADDRESS);
+			expect(remotely.body?.error?.code).not.toBe("ORIGIN_FORBIDDEN");
+
+			const other = "https://other.example.com";
+			await hub.save({ enabled: true, address: other, port: hub.remotePort });
+			expect(await takesOrigin(other)).toBe(true);
+			expect(await takesOrigin(ADDRESS)).toBe(false);
+			await hub.save({ enabled: false });
+			expect(await takesOrigin(other)).toBe(false);
+		});
+
+		it("stays accepted without the access when cors_origins gives it, or when it is the private listener's own", async () => {
+			hub = await startTestHub({ corsOrigins: [ADDRESS] });
+			const own = `https://localhost:${hub.privatePort}`;
+			addStartupCorsOrigins(`https://127.0.0.1:${hub.privatePort}`);
+			await hub.save({ enabled: true, address: own, port: hub.remotePort });
+			expect(await takesOrigin(own)).toBe(true);
+			await hub.save({ enabled: true, address: ADDRESS, port: hub.remotePort });
+			expect(await takesOrigin(own)).toBe(true);
+			await hub.save({ enabled: false });
+			expect(await takesOrigin(ADDRESS)).toBe(true);
+			expect(await takesOrigin(own)).toBe(true);
+		});
+	});
+
+	it("refuses the 257th connection, before any has sent a word, and still signs a window in on this computer", async () => {
+		hub = await startTestHub();
+		const open = () =>
+			new Promise<{ closed: boolean }>((resolve, reject) => {
+				const state = { closed: false };
+				const socket = netConnect({ host: "127.0.0.1", port: hub.remotePort });
+				sockets.push(socket);
+				socket.on("close", () => {
+					state.closed = true;
+				});
+				socket.on("error", () => {});
+				socket.once("connect", () => resolve(state));
+				socket.once("error", reject);
+			});
+		const held: { closed: boolean }[] = [];
+		// A few at a time: more would be refused by the system, before the hub sees them.
+		while (held.length < 256) held.push(...(await Promise.all(Array.from({ length: 32 }, open))));
+		const more = await open().catch(() => ({ closed: true }));
+		await vi.waitFor(() => expect(more.closed).toBe(true));
+		expect(held.filter(({ closed }) => closed)).toEqual([]);
+		const window = await hub.socket("private");
+		await window.authenticate(PRIMARY);
+	});
+
+	describe("a failure nobody foresaw", () => {
+		const today = {
+			statusCode: 500,
+			error: "Internal Server Error",
+			message: "cannot open /home/ada/x",
+		};
+		const withheld =
+			'{"error":"INTERNAL_ERROR","message":"The hub could not complete this request."}';
+		const onQuit = vi.fn().mockRejectedValue(new Error(today.message));
+		beforeEach(async () => {
+			const fail = async () => {
+				throw new Error(today.message);
+			};
+			hub = await startTestHub({
+				onQuit,
+				onQuitDelivered: () => undefined,
+				prepare: (server: FastifyInstance) => {
+					// Fails past the check of what a request carries, before its route.
+					server.addHook("preHandler", async (request) => {
+						if (request.headers["x-probe-fail"] !== undefined) await fail();
+					});
+					server.get("/probe-open", fail);
+					server.get("/api/probe-checked", fail);
+					server.get("/public/wallpapers/probe/fail", fail);
+					server.post(
+						"/probe-body",
+						{ schema: { body: { type: "object", required: ["a"] } } },
+						async () => "ok",
+					);
+				},
+			} as never);
+		});
+
+		it("tells whoever no check accepted nothing of it, a pairing in the header or not", async () => {
+			const token = await hub.pair();
+			for (const side of SIDES) {
+				for (const bearer of [token, null]) {
+					const answer = await hub.ask(side, "GET", "/probe-open", { token: bearer });
+					expect([answer.status, answer.text]).toEqual([500, withheld]);
+				}
+			}
+		});
+
+		it("answers as before a pairing, the key of the resources and the owner token", async () => {
+			const token = await hub.pair();
+			expect((await hub.ask("remote", "GET", "/api/probe-checked", { token })).body).toEqual(today);
+			const { assetToken } = (await hub.ask("remote", "GET", "/api/assets/token", { token })).body;
+			const asset = await hub.ask(
+				"remote",
+				"GET",
+				`/public/wallpapers/probe/fail?asset_token=${assetToken}`,
+				{ token: null },
+			);
+			expect(asset.body).toEqual(today);
+			const quit = await hub.ask("private", "POST", "/api/quit", { headers: AS_OWNER });
+			expect(quit.body).toEqual(today);
+		});
+
+		it("answers as before a download link", async () => {
+			const token = await hub.pair();
+			const [local] = new MetaDAL(hub.dbs.meta).listLocalHosts();
+			const files = `/api/hosts/${local?.id}/files`;
+			const path = join(hub.configDir, "report.txt");
+			writeFileSync(path, "the report");
+			const { ticket } = (
+				await hub.ask("remote", "POST", `${files}/content-ticket`, { token, body: { path } })
+			).body;
+			const answer = await hub.ask("remote", "GET", `${files}/content?ticket=${ticket}`, {
+				token: null,
+				headers: { "x-probe-fail": "1" },
+			});
+			expect(answer.body).toEqual(today);
+		});
+
+		it("keeps the 400 of an invalid request", async () => {
+			const invalid = await hub.ask("remote", "POST", "/probe-body", { token: null, body: {} });
+			expect(invalid.status).toBe(400);
+			expect(invalid.body.message).toContain("required property 'a'");
+		});
+	});
+
+	it("sends no Strict-Transport-Security from either listener", async () => {
+		hub = await startTestHub();
+		for (const side of SIDES) {
+			const { headers } = await hub.ask(side, "GET", "/api/health");
+			expect(headers["x-content-type-options"]).toBe("nosniff");
+			expect(headers["strict-transport-security"]).toBeUndefined();
+		}
 	});
 });

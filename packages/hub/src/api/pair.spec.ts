@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ADDRESS, type Side, startTestHub, type TestHub } from "../remote-access.fixture.js";
 import { createServer } from "../server.fixture.js";
 import type { DatabaseManager } from "../storage/db.js";
 import { openDatabases, openTestDatabases } from "../storage/db.js";
@@ -449,5 +450,78 @@ describe("meta.db never holds a pairing code", () => {
 			await disk.close();
 			removeDataDir(dir);
 		}
+	});
+});
+
+describe("pairing through the remote access (#96)", () => {
+	let hub: TestHub;
+	afterEach(async () => {
+		vi.useRealTimers();
+		await hub.close();
+	});
+
+	const newCode = async () => (await hub.ask("private", "POST", "/api/pair")).body.code as string;
+	const give = (side: Side, code: string, rest: object = {}) =>
+		hub.ask(side, "POST", "/api/pair/verify", { token: null, body: { code, ...rest } });
+
+	it.each([
+		["private", true],
+		["remote", "true"],
+		["remote", 1],
+		["remote", null],
+	] as const)(
+		"refuses on the %s listener trust = %j, and the code still pairs",
+		async (side, trust) => {
+			hub = await startTestHub();
+			const code = await newCode();
+			const refused = await give(side, code, { trust });
+			expect(refused.status).toBe(400);
+			expect(refused.body).toEqual({
+				error: {
+					code: "INVALID_TRUST",
+					message: "trust must be true or false, and true only through the remote access",
+				},
+			});
+			expect((await give(side, code, { trust: false })).status).toBe(200);
+		},
+	);
+
+	it.each([30, 0])(
+		"says there how long a device is trusted (%i days), and nothing here",
+		async (days) => {
+			hub = await startTestHub({ authConfig: { tokenTtlDays: days } });
+			const health = async (side: Side) =>
+				(await hub.ask(side, "GET", "/api/health", { token: null })).body;
+			expect((await health("remote")).trust_days).toBe(days);
+			expect(await health("private")).not.toHaveProperty("trust_days");
+		},
+	);
+
+	it.each([
+		["remote", "private"],
+		["private", "remote"],
+	] as const)(
+		"counts the tries of the %s listener apart from those of the %s one",
+		async (tried, other) => {
+			hub = await startTestHub();
+			const code = await newCode();
+			const statuses: number[] = [];
+			for (let i = 0; i < 11; i++) statuses.push((await give(tried, "00000000")).status);
+			expect(statuses).toEqual([...Array(10).fill(404), 429]);
+			expect((await give(other, code)).status).toBe(200);
+		},
+	);
+
+	it("goes on counting after a change of the access, for two minutes from the first try", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		hub = await startTestHub();
+		const first = Date.now();
+		for (let i = 0; i < 10; i++) await give("remote", "00000000");
+		await hub.save({ enabled: false });
+		await hub.save({ enabled: true, address: ADDRESS, port: hub.remotePort });
+		vi.setSystemTime(first + 119_999);
+		expect((await give("remote", await newCode())).status).toBe(429);
+		vi.setSystemTime(first + 120_000);
+		expect((await give("remote", await newCode())).status).toBe(200);
 	});
 });

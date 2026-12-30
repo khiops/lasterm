@@ -1187,6 +1187,16 @@ export class ConfigResolver {
 		);
 	}
 
+	/** Write the given keys of `[access]` (#96), all in one write. */
+	saveAccess(update: Readonly<Record<string, unknown>>): void {
+		this.editConfigFile((toml) =>
+			Object.entries(update).reduce(
+				(text, [key, value]) => setTomlKey(text, "access", key, value),
+				toml,
+			),
+		);
+	}
+
 	/**
 	 * Rewrite config.toml through `change`, which receives its text ("" when
 	 * there is none), then reload. One write, however many keys it changes; none

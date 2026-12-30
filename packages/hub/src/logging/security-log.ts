@@ -36,7 +36,7 @@ const SSH_KEY_SIGNERS = ["agent", "file"] as const;
 const SSH_DISCONNECT_REASONS = ["closed_by_hub", "connection_lost"] as const;
 const PERMISSIONS_CHECKS = ["passed", "not_checked_on_windows"] as const;
 const TOKEN_REVOCATION_OUTCOMES = ["revoked", "not_found", "not_revocable"] as const;
-const TOKEN_DISCONNECTION_OUTCOMES = ["disconnected", "not_found"] as const;
+const TOKEN_DISCONNECTION_OUTCOMES = ["disconnected", "not_found", "not_allowed"] as const;
 
 export type SshDisconnectReason = (typeof SSH_DISCONNECT_REASONS)[number];
 /** Who signed for a key-auth connection: the SSH agent, which held the key, or its file (#876). */
@@ -250,7 +250,8 @@ export class SecurityLog {
 	/**
 	 * A request to end a credential's connections, which does not revoke it (#96):
 	 * `disconnected`, whether or not it had any; `not_found`, no token has that id or it was
-	 * revoked. The ids are held to the shapes `tokenRevocation` holds them to.
+	 * revoked; `not_allowed`, the desktop application asked for through the remote access. The ids
+	 * are held to the shapes `tokenRevocation` holds them to.
 	 */
 	tokenDisconnection(event: {
 		tokenId: string;

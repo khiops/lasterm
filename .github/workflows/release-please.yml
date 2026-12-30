@@ -13,14 +13,6 @@ permissions:
   contents: write
   pull-requests: write
 
-# Two runs of the action can discover the same merged release pull request and
-# both try to create its tag, draft and labels. release.yml serialises by tag,
-# which only starts once that mutation is over. One repository-wide group is the
-# right width: the tag is not known until the action has run.
-concurrency:
-  group: release-please
-  cancel-in-progress: false
-
 jobs:
   release-please:
     runs-on: ubuntu-latest
@@ -28,6 +20,14 @@ jobs:
     # creates tags and releases through the API (#741). The release build is
     # release.yml's, and its jobs carry their own timeouts.
     timeout-minutes: 10
+    # Two runs of the action can discover the same merged release pull request and
+    # both try to create its tag, draft and labels. release.yml serialises by tag,
+    # which only starts once that mutation is over. One repository-wide group is the
+    # right width: the tag is not known until the action has run. It covers this job
+    # only, so a release waiting for its Store approval does not hold later pushes.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
@@ -42,6 +42,12 @@ jobs:
   release-build:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    # The most any job of release.yml asks for: GitHub refuses the whole workflow
+    # when a called job asks for more than its caller grants.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}

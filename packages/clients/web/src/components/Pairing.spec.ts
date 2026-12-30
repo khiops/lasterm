@@ -237,6 +237,7 @@ describe("the box that trusts this device (#96)", () => {
 		expect(box()?.checked).toBe(false);
 		expect(label()).toBe(text);
 		expect(advice()).toMatch(/^It will reconnect without a code, even after Lasterm restarts\. /);
+		expect(advice()?.endsWith("This time starts again at each use.")).toBe(days > 0);
 	});
 
 	it("is not there, nor its advice, when the hub offers none", async () => {

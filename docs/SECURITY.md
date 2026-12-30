@@ -254,8 +254,9 @@ There:
   before any credential is looked at. The access is turned on, changed and turned off on this computer;
 - the desktop application cannot be disconnected. Everything else is as on this computer: **a paired
   device can do whatever the user can do in a terminal here**, and see and remove the other devices;
-- at most 256 connections are kept, counted as they are accepted, and a WebSocket from which nothing
-  came for 90 s after its sign-in or its last answer to a ping is dropped (PROTOCOL.md § 4.1).
+- at most 256 connections are kept, counted as they are accepted, and a WebSocket from which
+  nothing comes after two pings in a row, 30 s apart, is dropped 30 s after the second (PROTOCOL.md
+  § 4.1).
 
 The address is accepted as an origin while the access is open. Turning it off, or changing its port or
 its address, ends every connection it carried, downloads included, and leaves this computer's alone.

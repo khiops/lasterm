@@ -64,6 +64,15 @@ export const pairingMessages = {
 		"即使 Lasterm 重新启动，此设备也无需配对码即可重新连接。请仅在您自己的设备上勾选；如果其他人在运行 Lasterm 的计算机上拥有帐户，请勿勾选。",
 		"Lasterm の再起動後も、コードなしで再接続します。自分のデバイスでのみチェックしてください。Lasterm を実行しているコンピューターに他の人のアカウントがある場合は、チェックしないでください。",
 	],
+	trustRenewed: [
+		"This time starts again at each use.",
+		"Cette durée repart à chaque utilisation.",
+		"Este plazo vuelve a empezar con cada uso.",
+		"Diese Zeit beginnt mit jeder Nutzung neu.",
+		"Esse prazo recomeça a cada uso.",
+		"每次使用后，此期限都会重新计算。",
+		"この期間は、使用するたびに最初から数え直されます。",
+	],
 	verifying: [
 		"Verifying…",
 		"Vérification…",

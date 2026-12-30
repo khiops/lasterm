@@ -37,7 +37,10 @@
 						/>
 						{{ trustLabel }}
 					</label>
-					<p id="pairing-trust-advice" class="pairing-trust-advice">{{ text(copy.trustAdvice) }}</p>
+					<p id="pairing-trust-advice" class="pairing-trust-advice">
+						{{ text(copy.trustAdvice) }}
+						<template v-if="trustDays !== 0">{{ text(copy.trustRenewed) }}</template>
+					</p>
 				</div>
 
 				<p v-if="errorMsg" id="pairing-error" class="pairing-note text-error" role="alert">{{ errorMsg }}</p>

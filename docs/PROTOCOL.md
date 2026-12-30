@@ -1080,8 +1080,8 @@ AUTH that names no window, or not as a ULID, ends nothing.
 **Pings of the remote access.** The hub pings every WebSocket that signed in through the remote access
 (SECURITY.md § 2.4), 30 s after its sign-in and every 30 s from then on. When nothing at all came from
 it since the ping before the last, the hub drops the connection instead of pinging again, without a
-close frame: 90 s after the sign-in, or after the last ping it answered. An answer to a ping is not a
-use of the token. A browser answers by itself. WebSockets of the first listener are not pinged.
+close frame: 90 s after the sign-in when it never answered; otherwise between 60 and 90 s after what it
+sent last, an answer or a message. An answer to a ping is not a use of the token. A browser answers by itself. WebSockets of the first listener are not pinged.
 
 **DISCONNECTED.** Someone disconnected this device from the list of devices (#96):
 

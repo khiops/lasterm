@@ -17,7 +17,7 @@ import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { type Scope, useSettingsStore } from "../../../stores/settings.js";
 import { invalidateAsset, resetAssetHolderForTests } from "../../../utils/asset-holder.js";
-import { setHubPortForTests } from "../../../utils/hub-url.js";
+import { setAssetTokenForTests, setHubPortForTests } from "../../../utils/hub-url.js";
 import WallpaperCategory from "./WallpaperCategory.vue";
 
 let app: App | null = null;
@@ -79,7 +79,7 @@ beforeEach(() => {
 	});
 	mocks.hubFetch.mockReset();
 	mocks.hubFetch.mockImplementation(async (url, init) => {
-		const path = new URL(url).pathname;
+		const path = new URL(url, "http://hub").pathname;
 		if (path === "/api/wallpapers") return Response.json({ wallpapers: [...listed] });
 		if (init?.method === "DELETE") {
 			listed = listed.filter((name) => `/api/wallpapers/${encodeURIComponent(name)}` !== path);
@@ -290,5 +290,22 @@ describe("wallpaper thumbnails on the desktop (#194)", () => {
 		expect(fresh?.startsWith("blob:thumb/")).toBe(true);
 		expect(revoked).toHaveLength(1);
 		expect(revoked[0]).not.toBe(fresh);
+	});
+});
+
+describe("wallpaper thumbnails in a browser (#96)", () => {
+	it("take the new key once the hub has started again", async () => {
+		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+		setAssetTokenForTests("first");
+		await mount();
+		expect(
+			shown().map((src) => new URL(src, "http://hub").searchParams.get("asset_token")),
+		).toEqual(["first", "first"]);
+		setAssetTokenForTests("next");
+		await settle();
+		expect(
+			shown().map((src) => new URL(src, "http://hub").searchParams.get("asset_token")),
+		).toEqual(["next", "next"]);
+		setAssetTokenForTests(null);
 	});
 });

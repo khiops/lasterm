@@ -177,7 +177,7 @@ import { message } from "../../../i18n/messages.js";
 import { wallpaperEffects, wallpaperMessages } from "../../../i18n/settings-category-messages.js";
 import { settingsCategoryMessages } from "../../../i18n/settings-navigation-messages.js";
 import { type AssetHandle, acquireAsset, assetVersion } from "../../../utils/asset-holder.js";
-import { assetAccessReady, hubBaseUrl } from "../../../utils/hub-url.js";
+import { assetAccessReady, assetToken, hubBaseUrl } from "../../../utils/hub-url.js";
 import { firstTabbable } from "../../../utils/focusable.js";
 import { hubFetch } from "../../../utils/hub-fetch.js";
 import { useAuthStore } from "../../../stores/auth.js";
@@ -232,20 +232,22 @@ const runsInTauri = computed(() => isTauriRuntime());
 /**
  * One held thumbnail per listed wallpaper (#194), acquired in a watcher rather
  * than from render so a re-render never starts a second load. A thumbnail is
- * given back when its file leaves the list, when a same-name upload replaces
- * it, and when Settings closes.
+ * given back when its file leaves the list, when a same-name upload or another
+ * key of the hub's files replaces it, and when Settings closes.
  */
 const thumbnails = shallowReactive(new Map<string, AssetHandle>());
-/** The version each listed file is loaded at, or being loaded at. */
-const loadingVersion = new Map<string, number>();
+/** The version each listed file is loaded at, or being loaded at, and the key of its URL (#96). */
+const loadingVersion = new Map<string, string>();
 let unmounted = false;
 
-function thumbnailVersion(filename: string): number {
+function thumbnailVersion(filename: string): string {
+	let version = 0;
 	try {
-		return assetVersion("wallpapers", filename);
+		version = assetVersion("wallpapers", filename);
 	} catch {
-		return 0;
+		// A name no asset can have: its load fails by itself.
 	}
+	return `${version} ${assetToken.value ?? ""}`;
 }
 
 function dropThumbnail(filename: string): void {

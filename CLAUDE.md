@@ -82,8 +82,8 @@ unsigned MSIX as a run artifact for the Store (STORE-ONLY-DESKTOP in
 installs the same package, README.md), and the release workflow's `store` job, once
 `STORE_PRODUCT_ID` is set, submits a release that adds a Store news fragment and leaves one
 without as a Partner Center draft (`packages/clients/desktop/msix/README.md`,
-`packaging/store/news/README.md`); attaching the package the Store signs to
-the release and publishing it to winget's default source are planned (#619, #620). The
+`packaging/store/news/README.md`); published GitHub
+releases are immutable, so the package the Store signs is not attached to them. The
 desktop has no updater of its own: the Store updates it. The Store install reads the public
 Store version manifest for notices and opens the Store after the user confirms an update
 (STORE-UPDATE-NOTICE).

@@ -25,6 +25,8 @@ class FakeSocket {
 	readyState: number = FakeSocket.CONNECTING;
 	binaryType = "blob";
 	readonly sent: string[] = [];
+	/** The window its AUTH named. */
+	windowId: string | undefined;
 	onopen: (() => void) | null = null;
 	onerror: (() => void) | null = null;
 	onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
@@ -35,7 +37,9 @@ class FakeSocket {
 	}
 
 	send(data: Uint8Array): void {
-		this.sent.push(decodeMessage(data).type);
+		const message = decodeMessage(data);
+		this.sent.push(message.type);
+		if (message.type === "AUTH" && "windowId" in message) this.windowId = message.windowId;
 	}
 
 	/** Starts the close, as in a browser: its event comes later (`closed`). */
@@ -368,6 +372,27 @@ describe("the browser's hub client", () => {
 		} finally {
 			session.disconnect();
 		}
+	});
+
+	it("signs in as another window once another page took its place (#96)", async () => {
+		setActivePinia(createPinia());
+		vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
+		vi.spyOn(useConfigStore(), "loadUiConfig").mockResolvedValue();
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json([]));
+		const session = useSessionStore();
+		const first = session.connect();
+		socket(0).open();
+		await vi.advanceTimersByTimeAsync(0);
+		socket(0).receive("client-0");
+		await first;
+		socket(0).closed(1000, "REPLACED");
+		await vi.advanceTimersByTimeAsync(1000);
+		socket(1).open();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(socket(1).sent).toEqual(["AUTH"]);
+		expect(isValidUlid(socket(1).windowId)).toBe(true);
+		expect(socket(1).windowId).not.toBe(socket(0).windowId);
+		session.disconnect();
 	});
 
 	it("dials no more once someone disconnected this device, whoever asks (#96)", async () => {

@@ -383,10 +383,15 @@ describe("useSessionStore — reconnect", () => {
 	it("shows the wallpaper and declares the fonts with the key of the hub that started again (#96)", async () => {
 		let key = "first";
 		const file = { url: "/public/fonts/Mono.woff2", weight: 400, style: "normal" };
+		const system = {
+			family: "Code",
+			monospace: true,
+			files: [{ ...file, url: "/public/system-fonts/code.ttf", localNames: [] }],
+		};
 		const fetching = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
 			const { pathname } = new URL(String(url), "http://lasterm.test");
 			if (pathname === "/api/assets/token") return Response.json({ assetToken: key });
-			if (pathname === "/api/fonts/system") return Response.json([]);
+			if (pathname === "/api/fonts/system") return Response.json([system]);
 			if (pathname === "/api/fonts") return Response.json([{ family: "Mono", files: [file] }]);
 			return Response.json({}, { status: 404 });
 		});
@@ -395,12 +400,19 @@ describe("useSessionStore — reconnect", () => {
 		wsHarness.hubBaseUrl = "http://lasterm.test";
 		wsHarness.realAssetAccess = true;
 		const scope = effectScope();
+		const sheets = ["lasterm-fonts", "lasterm-system-fonts"];
+		// happy-dom loads no font.
+		Object.defineProperty(document, "fonts", {
+			configurable: true,
+			value: { load: async () => [] },
+		});
 		onTestFinished(() => {
 			scope.stop();
 			wsHarness.hubBaseUrl = null;
 			wsHarness.realAssetAccess = false;
 			clearAssetToken();
-			document.getElementById("lasterm-fonts")?.remove();
+			for (const id of sheets) document.getElementById(id)?.remove();
+			Reflect.deleteProperty(document, "fonts");
 			fetching.mockRestore();
 		});
 		await initAssetAccess("test-token");
@@ -410,11 +422,14 @@ describe("useSessionStore — reconnect", () => {
 		);
 		const shown = () => [
 			wallpaper?.wallpaperStyle.value?.backgroundImage,
-			/url\("[^"]*"\)/.exec(document.getElementById("lasterm-fonts")?.textContent ?? "")?.[0],
+			...sheets.map(
+				(id) => /url\("[^"]*"\)/.exec(document.getElementById(id)?.textContent ?? "")?.[0],
+			),
 		];
 		const withKey = (key: string) => [
 			`url("/public/wallpapers/sea.png?asset_token=${key}")`,
 			`url("/public/fonts/Mono.woff2?asset_token=${key}")`,
+			`url("/public/system-fonts/code.ttf?asset_token=${key}")`,
 		];
 		await vi.advanceTimersByTimeAsync(0);
 		expect(shown()).toEqual(withKey("first"));

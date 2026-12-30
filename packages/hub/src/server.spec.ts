@@ -1176,7 +1176,7 @@ describe("Hub Server — remote access (#96)", () => {
 				securityLog: new SecurityLog((_msg, fields) => security.push(fields)),
 			});
 			const token = await hub.pair();
-			const other = await hub.pair();
+			const other = await hub.pair({ given: "private" });
 			const desktop = await hub.socket("private");
 			await desktop.authenticate(PRIMARY);
 			const phone = await hub.socket("remote");

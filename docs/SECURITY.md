@@ -286,8 +286,9 @@ name.
 
 1. On the computer, turn the remote access off: every remote device is cut at once. Today that is
    `enabled = false` under `[access]` in `config.toml`, then a restart of Lasterm. `PUT /api/access`
-   does it without a restart, unless it answers 409: the file is damaged, and the access stays
-   open. Then stop Lasterm, repair the file with `enabled = false`, and start it again.
+   does it without a restart when it answers with the state `off`. After any other answer, such as the
+   409 of a damaged file, the access may still be open: stop Lasterm, write `enabled = false` in the
+   file, repairing it if need be, and start it again.
 2. In Settings › Devices, remove the lost device, and any other you do not know: it may have paired
    some. A removed pairing is refused at once and after any restart, trusted or not.
 3. Turn the access on again.

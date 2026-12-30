@@ -1072,11 +1072,12 @@ sends a frame or disconnects.
 
 **One connection per window.** An AUTH may name its window (`window_id`, § 4.5). When a window signs in,
 the hub ends the connection that the same token and the same window had before, on either listener: it
-releases what that one held, then closes it with `1000`, reason `REPLACED`, without DISCONNECTED. A page
-that still receives it shares its id with another page: it draws a new one before it connects again. The
+releases what that one held, then closes it with `1000`, reason `REPLACED`, without DISCONNECTED. The
 window thus finds its write locks kept for it, and may resume its uploads; one that the former
 connection was itself taking up at that moment is refused with `NOT_THE_SENDER` until that ends. An
-AUTH that names no window, or not as a ULID, ends nothing.
+AUTH that names no window, or not as a ULID, ends nothing. A page that receives `REPLACED` on the
+connection it uses shared its id with another page, which now has the locks: it draws a new id, and
+signs in as another window.
 
 **Pings of the remote access.** The hub pings every WebSocket that signed in through the remote access
 (SECURITY.md § 2.4), 30 s after its sign-in and every 30 s from then on. When nothing at all came from

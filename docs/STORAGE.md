@@ -839,6 +839,7 @@ them. `spool.db` was not squashed: it still has its one migration.
 | `030-channel-end-id.sql` | Adds `channels.end_id`, NULL for every channel already stored (#932): the ULID the hub gives each end of a terminal, sent with CHANNEL_STATE `dead` and CHANNEL_DEAD so a window can tell an end it showed from a newer one. An end recorded before it has none. A hub before #932 reads the channels table with SELECT * and maps named fields, so it ignores the column, and leaves an earlier end's id in a row it restarts and ends. |
 | `031-ssh-port-rules.sql` | Adds empty tables for saved local forwarding rules and authorized host routes (#1265). Existing hosts and sessions remain intact. Older hubs can still delete a host, and its rules and route authority are deleted by the schema. |
 | `034-log-detail.sql` | Adds `log_detail_machines` (§ 3.11), empty, and the two triggers that delete a host's row (#1339). A hub before #1339, run again on the database, never reads the table; the triggers still delete the row of a host it deletes or converts. |
+| `035-trusted-pairings.sql` | Adds `auth_tokens.trusted` (§ 3.12), 0 for every device already paired (#96). A hub before #96 ignores the column: its start ends every pairing, trusted ones included. |
 
 ## 10. Backup & Restore
 

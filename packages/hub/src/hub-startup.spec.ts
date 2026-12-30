@@ -29,7 +29,6 @@ import { STARTUP_UNWIND_TIMEOUT_MS, startHub } from "./hub-startup.js";
 import { SecurityLog } from "./logging/security-log.js";
 import { usePlatformDirs } from "./platform-dirs.fixture.js";
 import { ADDRESS, type AskOptions, askPort, freePort, holdPort } from "./remote-access.fixture.js";
-import { REMOTE_RETRY_MS } from "./remote-access.js";
 import { createServer } from "./server.fixture.js";
 import { type DatabaseManager, openDatabases, openTestDatabases } from "./storage/db.js";
 import { Database } from "./storage/sqlite.js";
@@ -1449,19 +1448,50 @@ describe("startHub and the remote access (#96)", () => {
 	let root: string;
 	let configFile: string;
 	let running: { close: () => Promise<void> }[];
+	let taken: { free: () => Promise<void> }[];
+	/** The openings of a port that wait for the test, each played once at most. */
+	let openings: (() => void)[];
 	beforeEach(() => {
 		root = makeTempDir("lasterm-access-");
 		mkdirSync(join(root, "config"), { mode: 0o700 });
 		configFile = join(root, "config", "config.toml");
 		running = [];
+		taken = [];
+		openings = [];
 	});
 	afterEach(async () => {
 		vi.useRealTimers();
 		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
+		fsHooks.publish = undefined;
+		// What a failed test left waiting or held, before the hubs that wait for it.
+		for (const open of openings) open();
 		for (const hub of running.splice(0)) await hub.close();
+		for (const port of taken) await port.free();
 		await removeTempDir(root);
 	});
+
+	async function takePort() {
+		const port = await holdPort();
+		taken.push(port);
+		return port;
+	}
+
+	/** From now on, a port opens only once the test plays its opening. */
+	function holdOpenings(): void {
+		const listen = NetServer.prototype.listen;
+		vi.spyOn(NetServer.prototype, "listen").mockImplementation(function (
+			this: NetServer,
+			...args: unknown[]
+		) {
+			let played = false;
+			openings.push(() => {
+				if (!played) Reflect.apply(listen, this, args);
+				played = true;
+			});
+			return this;
+		} as never);
+	}
 
 	/** Start the hub on the same data each time, on its real listeners. */
 	async function start({ token = TOKEN, port }: { token?: string; port?: number } = {}) {
@@ -1534,7 +1564,11 @@ describe("startHub and the remote access (#96)", () => {
 		);
 	const acceptsOrigin = async (hub: Awaited<ReturnType<typeof start>>, origin = ADDRESS) => {
 		const { headers } = await hub.ask("GET", "/api/health", { headers: { origin } });
-		return headers["access-control-allow-origin"] === origin;
+		const accepted = headers["access-control-allow-origin"] === origin;
+		// A change of an agent is judged apart from that header: it says the same.
+		const change = await hub.ask("POST", "/api/agents/import", { headers: { origin } });
+		expect(change.body.error.code).toBe(accepted ? "BAD_MULTIPART" : "ORIGIN_FORBIDDEN");
+		return accepted;
 	};
 
 	describe("what a start opens", () => {
@@ -1708,10 +1742,16 @@ describe("startHub and the remote access (#96)", () => {
 			});
 			if (field === "port") expect(access.port).toBe("9007199254740993");
 			if (field !== "access") return;
-			const refused = await hub.save({ enabled: false });
-			expect(refused.status).toBe(409);
-			expect(refused.body.error).toBe("CONFIG_FILE_DAMAGED");
-			expect(readFileSync(configFile, "utf8")).toBe(text);
+			for (const body of [
+				{ enabled: false },
+				{ enabled: true, address: ADDRESS, port: await freePort() },
+			]) {
+				const refused = await hub.save(body);
+				expect(refused.status).toBe(409);
+				expect(refused.body.error).toBe("CONFIG_FILE_DAMAGED");
+				expect(readFileSync(configFile, "utf8")).toBe(text);
+				expect(await hub.access()).toEqual(access);
+			}
 		});
 
 		it("refuses to save into a file that no longer parses, and leaves its bytes and the access", async () => {
@@ -1748,10 +1788,10 @@ describe("startHub and the remote access (#96)", () => {
 	describe("a port that cannot be had", () => {
 		/** Only what the hub waits for by a timer: sockets keep their own time. */
 		const holdTime = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-		const nextTry = () => vi.advanceTimersByTimeAsync(REMOTE_RETRY_MS);
+		const nextTry = () => vi.advanceTimersByTimeAsync(60_000);
 
 		it("blocks the access, opens no other, and opens by itself once it is free", async () => {
-			const held = await holdPort();
+			const held = await takePort();
 			writeFileSync(configFile, section(held.port));
 			holdTime();
 			const listening = vi.spyOn(NetServer.prototype, "listen");
@@ -1762,7 +1802,9 @@ describe("startHub and the remote access (#96)", () => {
 			});
 			expect((await hub.ask("GET", "/api/hosts")).status).toBe(200);
 			expect(await acceptsOrigin(hub)).toBe(false);
-			await nextTry();
+			await vi.advanceTimersByTimeAsync(59_999);
+			expect(listening).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(1);
 			expect(await hub.access()).toMatchObject({ state: "blocked" });
 			expect(listening.mock.calls.slice(1).map(([options]) => options)).toEqual([
 				{ host: "127.0.0.1", port: held.port },
@@ -1779,7 +1821,7 @@ describe("startHub and the remote access (#96)", () => {
 		it.each(["turned off", "given another port"])(
 			"is not tried again once the access is %s",
 			async (change) => {
-				const held = await holdPort();
+				const held = await takePort();
 				writeFileSync(configFile, section(held.port));
 				holdTime();
 				const hub = await start();
@@ -1813,11 +1855,18 @@ describe("startHub and the remote access (#96)", () => {
 		it("ends as the last one written says: file, state and port", async () => {
 			const hub = await start();
 			const ports = [await freePort(), await freePort()] as const;
-			await Promise.all(
+			let writes = 0;
+			fsHooks.publish = (path) => {
+				if (path === configFile) writes++;
+			};
+			const answers = await Promise.all(
 				ports.map((port, i) =>
 					hub.save({ enabled: true, address: `https://desk${i}.example.com`, port }),
 				),
 			);
+			expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+			// Neither is dropped.
+			expect(writes).toBe(2);
 			const written = TOML.parse(readFileSync(configFile, "utf8")).access as TOML.JsonMap;
 			expect(await hub.access()).toMatchObject({ ...written, state: "open" });
 			const last = ports.indexOf(written.port as number);
@@ -1831,25 +1880,17 @@ describe("startHub and the remote access (#96)", () => {
 			const hub = await start();
 			const [port, laterPort] = [await freePort(), await freePort()];
 			const later = "https://later.example.com";
-			const listen = NetServer.prototype.listen;
-			const held: (() => void)[] = [];
-			vi.spyOn(NetServer.prototype, "listen").mockImplementation(function (
-				this: NetServer,
-				...args: unknown[]
-			) {
-				held.push(() => void Reflect.apply(listen, this, args));
-				return this;
-			} as never);
+			holdOpenings();
 			const first = hub.save({ enabled: true, address: ADDRESS, port });
-			await vi.waitFor(() => expect(held).toHaveLength(1));
+			await vi.waitFor(() => expect(openings).toHaveLength(1));
 			const second = hub.save({ enabled: true, address: later, port: laterPort });
 			await vi.waitFor(() => expect(readFileSync(configFile, "utf8")).toContain(later));
-			held[0]?.();
+			openings[0]?.();
 			// The later change has its turn, and its port is not open yet.
-			await vi.waitFor(() => expect(held).toHaveLength(2));
+			await vi.waitFor(() => expect(openings).toHaveLength(2));
 			expect(await served(port)).toBe(false);
 			for (const origin of [ADDRESS, later]) expect(await acceptsOrigin(hub, origin)).toBe(false);
-			held[1]?.();
+			openings[1]?.();
 			for (const { body } of [await first, await second]) {
 				expect(body).toMatchObject({ address: later, port: laterPort, state: "open" });
 			}
@@ -1857,15 +1898,45 @@ describe("startHub and the remote access (#96)", () => {
 			expect(await acceptsOrigin(hub, ADDRESS)).toBe(false);
 		});
 
+		it.each(["has the port", "is refused it"])(
+			"takes nothing from a try made by itself that %s after a later change",
+			async (outcome) => {
+				const held = await takePort();
+				writeFileSync(configFile, section(held.port));
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				const hub = await start();
+				expect(await hub.access()).toMatchObject({ state: "blocked" });
+				const later = { address: "https://later.example.com", port: await freePort() };
+				holdOpenings();
+				await vi.advanceTimersByTimeAsync(60_000);
+				expect(openings).toHaveLength(1);
+				vi.useRealTimers();
+
+				const saved = hub.save({ enabled: true, ...later });
+				await vi.waitFor(() => expect(readFileSync(configFile, "utf8")).toContain(later.address));
+				if (outcome === "has the port") await held.free();
+				openings[0]?.();
+				await vi.waitFor(() => expect(openings).toHaveLength(2));
+				for (const origin of [ADDRESS, later.address]) {
+					expect(await acceptsOrigin(hub, origin)).toBe(false);
+				}
+				openings[1]?.();
+				expect((await saved).body).toMatchObject({ ...later, state: "open", reason: null });
+				expect(await hub.access()).toMatchObject({ ...later, state: "open", reason: null });
+				expect(await served(held.port)).toBe(false);
+				expect(await served(later.port)).toBe(true);
+			},
+		);
+
 		it("opens nothing for a try that was waiting when the hub stopped", async () => {
-			const held = await holdPort();
+			const held = await takePort();
 			writeFileSync(configFile, section(held.port));
 			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 			const hub = await start();
 			await hub.close();
 			await held.free();
 			const listen = vi.spyOn(NetServer.prototype, "listen");
-			await vi.advanceTimersByTimeAsync(2 * REMOTE_RETRY_MS);
+			await vi.advanceTimersByTimeAsync(120_000);
 			expect(listen).not.toHaveBeenCalled();
 		});
 	});
@@ -1912,14 +1983,15 @@ describe("startHub and the remote access (#96)", () => {
 		});
 
 		it("refuses it once unused for token_ttl_days, and still says it was trusted; a use moves its date", async () => {
+			writeFileSync(configFile, `${section(port)}\n[auth]\ntoken_ttl_days = 30\n`);
 			vi.useFakeTimers({ toFake: ["Date"] });
 			const paired = Date.now();
 			const hub = await start();
 			const used = await hub.pair(port, true);
 			const idle = await hub.pair(port, true);
-			vi.setSystemTime(paired + 60 * DAY_MS);
+			vi.setSystemTime(paired + 29 * DAY_MS);
 			expect(await hub.letsIn(used)).toBe(true);
-			vi.setSystemTime(paired + 91 * DAY_MS);
+			vi.setSystemTime(paired + 31 * DAY_MS);
 			await hub.close();
 
 			const again = await start();
@@ -1936,6 +2008,8 @@ describe("startHub and the remote access (#96)", () => {
 			const first = await start();
 			const endless = await first.pair(port, true);
 			const endlessId = await idOf(first, endless);
+			const { tokens } = (await first.ask("GET", "/api/auth/tokens")).body;
+			expect(tokens.find(({ id }: { id: string }) => id === endlessId).expires_at).toBeNull();
 			await first.close();
 
 			const dateOf = (hub: Awaited<ReturnType<typeof start>>, id: string) =>
@@ -1977,6 +2051,17 @@ describe("startHub and the remote access (#96)", () => {
 			await hub.close();
 			await start();
 			expect(await remotely(lost)).toBe(401);
+		});
+
+		it("ends them all when auth.json is replaced, and serves with the new one", async () => {
+			const first = await start();
+			const trusted = await first.pair(port, true);
+			await first.close();
+			const replaced = "d".repeat(64);
+			const again = await start({ token: replaced });
+			expect(await again.letsIn(replaced)).toBe(true);
+			expect(await again.letsIn(trusted)).toBe(false);
+			expect(await again.letsIn(TOKEN)).toBe(false);
 		});
 
 		it("ends them all when auth.json is replaced, at each later start too, even one that failed after the sweep", async () => {

@@ -19,12 +19,7 @@ import {
 	type TestHub,
 } from "./remote-access.fixture.js";
 import { createServer, startServer } from "./server.fixture.js";
-import {
-	addCorsOrigins,
-	addStartupCorsOrigins,
-	CLOSE_DRAIN_MS,
-	type ServerOptions,
-} from "./server.js";
+import { addCorsOrigins, addStartupCorsOrigins, type ServerOptions } from "./server.js";
 import type { DatabaseManager } from "./storage/db.js";
 import { openTestDatabases } from "./storage/db.js";
 import { MetaDAL } from "./storage/meta.js";
@@ -1027,7 +1022,9 @@ describe("Hub Server — remote access (#96)", () => {
 	/** Whether a change of an agent asked from `origin` is let through, with that origin in the CORS header. */
 	async function takesOrigin(origin: string): Promise<boolean> {
 		const answer = await agentChange("private", origin);
-		const refused = answer.body?.error?.code === "ORIGIN_FORBIDDEN";
+		const refused = answer.status === 403;
+		// Let through, it reaches the route, which finds no file in it.
+		expect(answer.body.error.code).toBe(refused ? "ORIGIN_FORBIDDEN" : "BAD_MULTIPART");
 		expect(answer.headers["access-control-allow-origin"]).toBe(refused ? undefined : origin);
 		return !refused;
 	}
@@ -1117,10 +1114,15 @@ describe("Hub Server — remote access (#96)", () => {
 				entries: [{ source: path, dest: "report.txt", kind: "file" }],
 				skipped: [],
 			};
-			for (const [ticket, content, body] of [
-				[`${files}/content-ticket`, `${files}/content`, { path }],
-				[`${files}/archive-ticket`, `${files}/archive`, plan],
-				["/api/logs/machines/local/ticket", "/api/logs/machines/local/content", undefined],
+			for (const [ticket, content, body, holds] of [
+				[`${files}/content-ticket`, `${files}/content`, { path }, /^the report$/],
+				[`${files}/archive-ticket`, `${files}/archive`, plan, /^PK.*report\.txt/s],
+				[
+					"/api/logs/machines/local/ticket",
+					"/api/logs/machines/local/content",
+					undefined,
+					/^PK.*hub\.jsonl/s,
+				],
 			] as const) {
 				const linkOf = async (bearer: string) => {
 					const given = await hub.ask("private", "POST", ticket, {
@@ -1132,6 +1134,7 @@ describe("Hub Server — remote access (#96)", () => {
 				};
 				const paired = await hub.ask("remote", "GET", await linkOf(token), { token: null });
 				expect(paired.status, content).toBe(200);
+				expect(paired.text, content).toMatch(holds);
 				const primary = await hub.ask("remote", "GET", await linkOf(PRIMARY), { token: null });
 				expect(primary.status, content).toBe(401);
 				const here = await hub.ask("private", "GET", await linkOf(PRIMARY), { token: null });
@@ -1306,10 +1309,25 @@ describe("Hub Server — remote access (#96)", () => {
 			const download = await stalledDownload("remote", hub.remotePort, bigFile(), {
 				token: await hub.pair(),
 			});
-			const started = performance.now();
-			await hub.server.close();
-			// Red without the bound: the client reads nothing more, and the close would never end.
-			expect(performance.now() - started).toBeLessThan(CLOSE_DRAIN_MS + 4_000);
+			// The hub's second passes only when told: the client reads nothing more, and nothing else ends.
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			try {
+				let closed = false;
+				const closing = hub.server.close().then(() => {
+					closed = true;
+				});
+				const turns = async () => {
+					for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+				};
+				await turns();
+				await vi.advanceTimersByTimeAsync(999);
+				await turns();
+				expect(closed).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				await closing;
+			} finally {
+				vi.useRealTimers();
+			}
 			expect(await download.finish()).toBe(false);
 		});
 	});
@@ -1328,7 +1346,7 @@ describe("Hub Server — remote access (#96)", () => {
 				headers: { origin: ADDRESS },
 			});
 			expect(remotely.headers["access-control-allow-origin"]).toBe(ADDRESS);
-			expect(remotely.body?.error?.code).not.toBe("ORIGIN_FORBIDDEN");
+			expect(remotely.body.error.code).toBe("BAD_MULTIPART");
 
 			const other = "https://other.example.com";
 			await hub.save({ enabled: true, address: other, port: hub.remotePort });
@@ -1421,7 +1439,8 @@ describe("Hub Server — remote access (#96)", () => {
 
 		it("answers as before a pairing, the key of the resources and the owner token", async () => {
 			const token = await hub.pair();
-			expect((await hub.ask("remote", "GET", "/api/probe-checked", { token })).body).toEqual(today);
+			const checked = await hub.ask("remote", "GET", "/api/probe-checked", { token });
+			expect([checked.status, checked.body]).toEqual([500, today]);
 			const { assetToken } = (await hub.ask("remote", "GET", "/api/assets/token", { token })).body;
 			const asset = await hub.ask(
 				"remote",
@@ -1447,7 +1466,7 @@ describe("Hub Server — remote access (#96)", () => {
 				token: null,
 				headers: { "x-probe-fail": "1" },
 			});
-			expect(answer.body).toEqual(today);
+			expect([answer.status, answer.body]).toEqual([500, today]);
 		});
 
 		it("keeps the 400 of an invalid request", async () => {

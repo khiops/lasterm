@@ -863,6 +863,7 @@ describe("a window that comes back while its former connection is still there (#
 		["remote", "remote"],
 		["remote", "private"],
 		["private", "remote"],
+		["private", "private"],
 	] as const)(
 		"ends the former one (%s then %s) without DISCONNECTED, and gives its lock to the new one",
 		async (before, after) => {
@@ -1041,7 +1042,7 @@ describe("a connection of the remote access that no longer answers (#96)", () =>
 	const dates = () =>
 		hub.dbs.meta
 			.prepare("SELECT last_used_at, expires_at FROM auth_tokens WHERE id <> 'primary'")
-			.get();
+			.get() as { last_used_at: string; expires_at: string };
 
 	it("is pinged 30 s and 60 s after its sign-in and dropped at 90 s, when its lock can be claimed", async () => {
 		const silent = await hub.socket("remote");
@@ -1124,7 +1125,7 @@ describe("a connection of the remote access that no longer answers (#96)", () =>
 			await socket.ping();
 		}
 		expect(socket.pings).toBe(6);
-		expect(dates()).not.toEqual(before);
+		expect(Date.parse(dates().expires_at)).toBeGreaterThan(Date.parse(before.expires_at));
 	});
 
 	it("is never pinged on this computer's own listener", async () => {

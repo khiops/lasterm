@@ -237,6 +237,11 @@ describe("the box that trusts this device (#96)", () => {
 		expect(box()?.checked).toBe(false);
 		expect(label()).toBe(text);
 		expect(advice()).toMatch(/^It will reconnect without a code, even after Lasterm restarts\. /);
+		expect(advice()).toContain("not if other people have an account on the computer");
+		const under = box()?.compareDocumentPosition(
+			document.getElementById("pairing-trust-advice") as HTMLElement,
+		);
+		expect(under).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		expect(advice()?.endsWith("This time starts again at each use.")).toBe(days > 0);
 	});
 

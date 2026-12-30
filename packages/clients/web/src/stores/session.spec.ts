@@ -1,7 +1,15 @@
-import { type AuthMessage, type Channel, isValidUlid, type ProtocolMessage } from "@lasterm/shared";
+import {
+	type AuthMessage,
+	type Channel,
+	DEFAULT_PROFILE,
+	isValidUlid,
+	type ProtocolMessage,
+} from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { nextTick } from "vue";
+import { effectScope, nextTick, ref } from "vue";
+import { useWallpaper } from "../composables/useWallpaper.js";
+import { clearAssetToken, initAssetAccess } from "../utils/hub-url.js";
 import { factsFromAttachOk, factsFromRefusal, paneCover } from "../utils/pane-cover.js";
 import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
 import { windowId } from "../utils/window-id.js";
@@ -40,20 +48,27 @@ const wsHarness = vi.hoisted(() => ({
 	hubBaseUrl: null as string | null,
 	/** The key of the hub's files: how many times it was asked for, and what the hub answers. */
 	assetAccess: { asked: 0, changed: false, fails: false },
+	/** Ask the hub for that key for real, through `fetch`. */
+	realAssetAccess: false,
 }));
 
-vi.mock("../utils/hub-url.js", () => ({
-	hubWsUrl: () => "ws://lasterm.test",
-	hubBaseUrl: () => {
-		if (wsHarness.hubBaseUrl === null) throw new Error("no REST request in this test");
-		return wsHarness.hubBaseUrl;
-	},
-	initAssetAccess: async () => {
-		wsHarness.assetAccess.asked++;
-		if (wsHarness.assetAccess.fails) throw new Error("no answer");
-		return wsHarness.assetAccess.changed;
-	},
-}));
+vi.mock("../utils/hub-url.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../utils/hub-url.js")>();
+	return {
+		...actual,
+		hubWsUrl: () => "ws://lasterm.test",
+		hubBaseUrl: () => {
+			if (wsHarness.hubBaseUrl === null) throw new Error("no REST request in this test");
+			return wsHarness.hubBaseUrl;
+		},
+		initAssetAccess: async (token: string | null) => {
+			if (wsHarness.realAssetAccess) return actual.initAssetAccess(token);
+			wsHarness.assetAccess.asked++;
+			if (wsHarness.assetAccess.fails) throw new Error("no answer");
+			return wsHarness.assetAccess.changed;
+		},
+	};
+});
 
 vi.mock("../services/ws-client.js", () => {
 	class MockWsClient {
@@ -363,6 +378,50 @@ describe("useSessionStore — reconnect", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(wsHarness.assetAccess.asked).toBe(1);
 		expect(loadFonts).toHaveBeenCalledTimes(times);
+	});
+
+	it("shows the wallpaper and declares the fonts with the key of the hub that started again (#96)", async () => {
+		let key = "first";
+		const file = { url: "/public/fonts/Mono.woff2", weight: 400, style: "normal" };
+		const fetching = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+			const { pathname } = new URL(String(url), "http://lasterm.test");
+			if (pathname === "/api/assets/token") return Response.json({ assetToken: key });
+			if (pathname === "/api/fonts") return Response.json([{ family: "Mono", files: [file] }]);
+			return Response.json({}, { status: 404 });
+		});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		wsHarness.hubBaseUrl = "http://lasterm.test";
+		wsHarness.realAssetAccess = true;
+		const scope = effectScope();
+		onTestFinished(() => {
+			scope.stop();
+			wsHarness.hubBaseUrl = null;
+			wsHarness.realAssetAccess = false;
+			clearAssetToken();
+			document.getElementById("lasterm-fonts")?.remove();
+			fetching.mockRestore();
+		});
+		await initAssetAccess("test-token");
+		await useConfigStore().loadFonts();
+		const wallpaper = scope.run(() =>
+			useWallpaper(ref({ ...DEFAULT_PROFILE, wallpaper: "sea.png" })),
+		);
+		const shown = () => [
+			wallpaper?.wallpaperStyle.value?.backgroundImage,
+			document.getElementById("lasterm-fonts")?.textContent,
+		];
+		await vi.advanceTimersByTimeAsync(0);
+		for (const text of shown()) expect(text).toContain("asset_token=first");
+
+		await useSessionStore().connect();
+		key = "next";
+		wsHarness.instances[0]?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		for (const text of shown()) {
+			expect(text).toContain("asset_token=next");
+			expect(text).not.toContain("asset_token=first");
+		}
 	});
 });
 

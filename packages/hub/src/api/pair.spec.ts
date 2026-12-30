@@ -516,7 +516,10 @@ describe("pairing through the remote access (#96)", () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		hub = await startTestHub();
 		const first = Date.now();
-		for (let i = 0; i < 10; i++) await give("remote", "00000000");
+		for (let i = 0; i < 10; i++) {
+			vi.setSystemTime(first + i * 1_000);
+			await give("remote", "00000000");
+		}
 		await hub.save({ enabled: false });
 		await hub.save({ enabled: true, address: ADDRESS, port: hub.remotePort });
 		vi.setSystemTime(first + 119_999);

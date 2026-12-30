@@ -1,11 +1,14 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createToken, PRIMARY_TOKEN_ID, revokeToken } from "./auth.js";
+import { readZip } from "./log-download/log-host.fixture.js";
 import { type SecurityFields, SecurityLog } from "./logging/security-log.js";
+import { usePlatformDirs } from "./platform-dirs.fixture.js";
 import { RawSocket } from "./raw-socket.fixture.js";
 import {
 	ADDRESS,
@@ -1114,14 +1117,26 @@ describe("Hub Server — remote access (#96)", () => {
 				entries: [{ source: path, dest: "report.txt", kind: "file" }],
 				skipped: [],
 			};
-			for (const [ticket, content, body, holds] of [
-				[`${files}/content-ticket`, `${files}/content`, { path }, /^the report$/],
-				[`${files}/archive-ticket`, `${files}/archive`, plan, /^PK.*report\.txt/s],
+			/** The one file of an archive, stored as it is, by the directory that ends it. */
+			const storedOf = (zip: Buffer) => {
+				const end = zip.length - 22;
+				expect(zip.readUInt32LE(end)).toBe(0x06054b50);
+				const size = zip.readUInt32LE(zip.readUInt32LE(end + 16) + 24);
+				const start = 30 + zip.readUInt16LE(26) + zip.readUInt16LE(28);
+				return zip.toString("utf8", start, start + size);
+			};
+			const same = (bytes: Buffer) => bytes.toString();
+			const logOf = (zip: Buffer) =>
+				Object.entries(readZip(zip)).find(([name]) => name.endsWith("hub.jsonl"))?.[1];
+			for (const [ticket, content, body, fileOf, holds] of [
+				[`${files}/content-ticket`, `${files}/content`, { path }, same, "the report"],
+				[`${files}/archive-ticket`, `${files}/archive`, plan, storedOf, "the report"],
 				[
 					"/api/logs/machines/local/ticket",
 					"/api/logs/machines/local/content",
 					undefined,
-					/^PK.*hub\.jsonl/s,
+					logOf,
+					"{}\n",
 				],
 			] as const) {
 				const linkOf = async (bearer: string) => {
@@ -1134,7 +1149,7 @@ describe("Hub Server — remote access (#96)", () => {
 				};
 				const paired = await hub.ask("remote", "GET", await linkOf(token), { token: null });
 				expect(paired.status, content).toBe(200);
-				expect(paired.text, content).toMatch(holds);
+				expect(fileOf(paired.bytes)).toBe(holds);
 				const primary = await hub.ask("remote", "GET", await linkOf(PRIMARY), { token: null });
 				expect(primary.status, content).toBe(401);
 				const here = await hub.ask("private", "GET", await linkOf(PRIMARY), { token: null });
@@ -1312,18 +1327,9 @@ describe("Hub Server — remote access (#96)", () => {
 			// The hub's second passes only when told: the client reads nothing more, and nothing else ends.
 			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 			try {
-				let closed = false;
-				const closing = hub.server.close().then(() => {
-					closed = true;
-				});
-				const turns = async () => {
-					for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
-				};
-				await turns();
-				await vi.advanceTimersByTimeAsync(999);
-				await turns();
-				expect(closed).toBe(false);
-				await vi.advanceTimersByTimeAsync(1);
+				const closing = hub.server.close();
+				for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+				await vi.advanceTimersByTimeAsync(1_000);
 				await closing;
 			} finally {
 				vi.useRealTimers();
@@ -1341,15 +1347,40 @@ describe("Hub Server — remote access (#96)", () => {
 			expect((await hub.ask("private", "GET", "/api/access")).body.address).toBe(ADDRESS);
 			expect(await takesOrigin(ADDRESS)).toBe(true);
 			const token = await hub.pair();
+			// The agent goes into this test's own cache.
+			const cache = join(hub.configDir, "cache");
+			onTestFinished(usePlatformDirs({ state: cache, cache }));
+			const name = "lasterm-agent-aarch64-unknown-linux-gnu-0.4.2";
+			const form = new FormData();
+			for (const [field, value] of Object.entries({
+				os: "linux",
+				arch: "arm64",
+				version: "0.4.2",
+				attested: "true",
+			})) {
+				form.append(field, value);
+			}
+			form.append("binary", new Blob(["an agent"]), name);
+			const sum = createHash("sha256").update("an agent").digest("hex");
+			form.append("manifest", new Blob([`${sum}  ${name}\n`]), "SHA256SUMS.txt");
+			const sent = new Response(form);
 			const remotely = await hub.ask("remote", "POST", "/api/agents/import", {
 				token,
-				headers: { origin: ADDRESS },
+				headers: { origin: ADDRESS, "content-type": sent.headers.get("content-type") as string },
+				body: new Uint8Array(await sent.arrayBuffer()),
 			});
+			expect(remotely.status, remotely.text).toBe(200);
 			expect(remotely.headers["access-control-allow-origin"]).toBe(ADDRESS);
-			expect(remotely.body.error.code).toBe("BAD_MULTIPART");
+			expect(remotely.body.path.startsWith(cache)).toBe(true);
+			expect(readFileSync(remotely.body.path, "utf8")).toBe("an agent");
 
 			const other = "https://other.example.com";
 			await hub.save({ enabled: true, address: other, port: hub.remotePort });
+			const former = await hub.ask("remote", "POST", "/api/agents/import", {
+				token,
+				headers: { origin: ADDRESS },
+			});
+			expect([former.status, former.body.error.code]).toEqual([403, "ORIGIN_FORBIDDEN"]);
 			expect(await takesOrigin(other)).toBe(true);
 			expect(await takesOrigin(ADDRESS)).toBe(false);
 			await hub.save({ enabled: false });

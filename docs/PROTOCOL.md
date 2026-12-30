@@ -1072,7 +1072,8 @@ sends a frame or disconnects.
 
 **One connection per window.** An AUTH may name its window (`window_id`, § 4.5). When a window signs in,
 the hub ends the connection that the same token and the same window had before, on either listener: it
-releases what that one held, then closes it with `1000`, reason `REPLACED`, without DISCONNECTED. The
+releases what that one held, then closes it with `1000`, reason `REPLACED`, without DISCONNECTED. A page
+that still receives it shares its id with another page: it draws a new one before it connects again. The
 window thus finds its write locks kept for it, and may resume its uploads; one that the former
 connection was itself taking up at that moment is refused with `NOT_THE_SENDER` until that ends. An
 AUTH that names no window, or not as a ULID, ends nothing.

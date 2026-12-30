@@ -28,6 +28,7 @@ import { buildDaemonSpawnPlan, DAEMON_LOG_ENV } from "./daemon-launch.js";
 import { STARTUP_UNWIND_TIMEOUT_MS, startHub } from "./hub-startup.js";
 import { SecurityLog } from "./logging/security-log.js";
 import { usePlatformDirs } from "./platform-dirs.fixture.js";
+import { RawSocket, until } from "./raw-socket.fixture.js";
 import { ADDRESS, type AskOptions, askPort, freePort, holdPort } from "./remote-access.fixture.js";
 import { createServer } from "./server.fixture.js";
 import { type DatabaseManager, openDatabases, openTestDatabases } from "./storage/db.js";
@@ -1532,8 +1533,19 @@ describe("startHub and the remote access (#96)", () => {
 			access: async () => (await started.ask("GET", "/api/access")).body,
 			save: (body: object) => started.ask("PUT", "/api/access", { body }),
 			/** Whether the pairing `bearer` signs in, on the private listener. */
-			letsIn: async (bearer: string) =>
-				(await started.ask("GET", "/api/hosts", { token: bearer })).status === 200,
+			async letsIn(bearer: string) {
+				const answered = (await started.ask("GET", "/api/hosts", { token: bearer })).status === 200;
+				// A window signs in by its socket: the same answer.
+				const window = await RawSocket.open(privatePort);
+				window.send({ type: "AUTH", token: bearer });
+				await until(
+					() => window.dropped || window.closeCode !== undefined || window.types().length > 0,
+					"answered",
+				);
+				expect(window.types().includes("AUTH_OK")).toBe(answered);
+				window.destroy();
+				return answered;
+			},
 			async pair(port: number | null, trust?: boolean): Promise<string> {
 				const { code } = (await started.ask("POST", "/api/pair")).body;
 				const body = { code, ...(trust !== undefined && { trust }) };
@@ -1989,16 +2001,18 @@ describe("startHub and the remote access (#96)", () => {
 			const hub = await start();
 			const used = await hub.pair(port, true);
 			const idle = await hub.pair(port, true);
+			const ids = [await idOf(hub, used), await idOf(hub, idle)];
 			vi.setSystemTime(paired + 29 * DAY_MS);
 			expect(await hub.letsIn(used)).toBe(true);
-			vi.setSystemTime(paired + 31 * DAY_MS);
+			vi.setSystemTime(paired + 30 * DAY_MS + 60_000);
 			await hub.close();
 
 			const again = await start();
 			expect(await again.letsIn(idle)).toBe(false);
 			expect(await again.letsIn(used)).toBe(true);
 			const { tokens } = (await again.ask("GET", "/api/auth/tokens")).body;
-			expect(tokens.filter((token: { trusted: boolean }) => token.trusted)).toHaveLength(2);
+			const trusted = tokens.filter((token: { trusted: boolean }) => token.trusted);
+			expect(trusted.map(({ id }: { id: string }) => id).sort()).toEqual(ids.sort());
 		});
 
 		it("gives no date with token_ttl_days = 0, and keeps each pairing as it was dated when that changes", async () => {
@@ -2023,10 +2037,11 @@ describe("startHub and the remote access (#96)", () => {
 			vi.setSystemTime(Date.now() + DAY_MS);
 			expect(await second.letsIn(endless)).toBe(true);
 			expect(dateOf(second, endlessId)).toBeNull();
+			vi.setSystemTime("2100-01-01T00:00:00.000Z");
 			const dated = await second.pair(port, true);
 			const datedId = await idOf(second, dated);
 			const date = dateOf(second, datedId);
-			expect(date).toBe(new Date(Date.now() + 90 * DAY_MS).toISOString());
+			expect(date).toBe("2100-04-01T00:00:00.000Z");
 			await second.close();
 
 			writeFileSync(configFile, auth(0));

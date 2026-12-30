@@ -31,6 +31,15 @@ export function windowId(): string {
 	return id;
 }
 
+/**
+ * The hub gave this window's connection to another page of the same id, as a tab duplicated once
+ * it had left Lasterm: this page takes an id of its own, or each would end the other's connection
+ * in turn (#96).
+ */
+export function renewWindowId(): void {
+	if (current !== null) current = generateId();
+}
+
 /** The page is going, perhaps to load again: leave the id for the next one. */
 function keep(): void {
 	if (current === null) return;

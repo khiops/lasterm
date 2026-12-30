@@ -1,6 +1,6 @@
 // The browser's client, alone and under the session store. `desktop-ws-client.spec.ts` drives the desktop's over Tauri's IPC, and
 // `stores/session.spec.ts` replaces the client altogether: neither runs this one.
-import { decodeMessage, encodeMessage } from "@lasterm/shared";
+import { decodeMessage, encodeMessage, isValidUlid } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConfigStore } from "../stores/config.js";
@@ -9,6 +9,7 @@ import { useRecordingsStore } from "../stores/recordings.js";
 import { useSessionStore } from "../stores/session.js";
 import { useToastStore } from "../stores/toast.js";
 import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
+import { windowId } from "../utils/window-id.js";
 import { createWsClient } from "./ws-client.js";
 
 const HUB = "wss://hub.lasterm.test/ws";
@@ -27,7 +28,7 @@ class FakeSocket {
 	onopen: (() => void) | null = null;
 	onerror: (() => void) | null = null;
 	onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
-	onclose: ((event: { code: number }) => void) | null = null;
+	onclose: ((event: { code: number; reason: string }) => void) | null = null;
 
 	constructor(readonly url: string) {
 		FakeSocket.dialed.push(this);
@@ -48,9 +49,9 @@ class FakeSocket {
 	}
 
 	/** The connection ended: dropped by the network, or its close went through. */
-	closed(code = 1006): void {
+	closed(code = 1006, reason = ""): void {
 		this.readyState = FakeSocket.CLOSED;
-		this.onclose?.({ code });
+		this.onclose?.({ code, reason });
 	}
 
 	/** Nobody answered: an error, then the close, promises settling in between. */
@@ -58,7 +59,7 @@ class FakeSocket {
 		this.readyState = FakeSocket.CLOSED;
 		this.onerror?.();
 		await vi.advanceTimersByTimeAsync(0);
-		this.onclose?.({ code: 1006 });
+		this.onclose?.({ code: 1006, reason: "" });
 		await vi.advanceTimersByTimeAsync(0);
 	}
 
@@ -147,6 +148,21 @@ describe("the browser's hub client", () => {
 		expect(client.isConnected).toBe(true);
 		expect(reconnected).toHaveBeenCalledTimes(1);
 		expect(FakeSocket.dialed).toHaveLength(2);
+	});
+
+	it("takes an id of its own once another page came with this one's, and at no other close (#96)", async () => {
+		await connected();
+		const shared = windowId();
+		socket(0).closed(1000);
+		expect(windowId()).toBe(shared);
+		await vi.advanceTimersByTimeAsync(1000);
+		socket(1).open();
+		socket(1).closed(1000, "REPLACED");
+		const own = windowId();
+		expect(own).not.toBe(shared);
+		expect(isValidUlid(own)).toBe(true);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(FakeSocket.dialed).toHaveLength(3);
 	});
 
 	it("keeps one retry pending while the hub stays away, at the growing delays", async () => {

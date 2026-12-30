@@ -44,6 +44,7 @@ export async function freePort(): Promise<number> {
 export interface AskOptions {
 	/** The bearer; the primary token by default, none with null. */
 	readonly token?: string | null;
+	/** Bytes are sent as they are, anything else as JSON. */
 	readonly body?: unknown;
 	readonly headers?: OutgoingHttpHeaders;
 }
@@ -52,6 +53,7 @@ export interface Answer {
 	readonly status: number;
 	readonly headers: IncomingMessage["headers"];
 	readonly text: string;
+	readonly bytes: Buffer;
 	/** The body, read as JSON. */
 	// biome-ignore lint/suspicious/noExplicitAny: each test reads the shape it expects
 	readonly body: any;
@@ -83,7 +85,7 @@ function send(
 			? httpRequest(options, answered)
 			: httpsRequest({ ...options, rejectUnauthorized: false }, answered);
 	request.on("error", failed);
-	request.end(body === undefined ? undefined : JSON.stringify(body));
+	request.end(body === undefined || body instanceof Uint8Array ? body : JSON.stringify(body));
 }
 
 /** Ask a listener, and read its whole answer. */
@@ -106,14 +108,21 @@ export function askPort(
 				response.on("data", (chunk: Buffer) => chunks.push(chunk));
 				response.on("error", reject);
 				response.on("end", () => {
-					const text = Buffer.concat(chunks).toString();
+					const bytes = Buffer.concat(chunks);
+					const text = bytes.toString();
 					let body: unknown;
 					try {
 						body = JSON.parse(text);
 					} catch {
 						body = undefined;
 					}
-					resolve({ status: response.statusCode ?? 0, headers: response.headers, text, body });
+					resolve({
+						status: response.statusCode ?? 0,
+						headers: response.headers,
+						text,
+						bytes,
+						body,
+					});
 				});
 			},
 			reject,

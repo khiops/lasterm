@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AuthPromptResponseMessage, ProtocolMessage } from "@lasterm/shared";
 import {
 	decodeMessage,
@@ -8,7 +10,7 @@ import {
 	isValidUlid,
 } from "@lasterm/shared";
 import { decode } from "@msgpack/msgpack";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type RawSocket, until } from "../raw-socket.fixture.js";
 import { PRIMARY, type Side, startTestHub, type TestHub } from "../remote-access.fixture.js";
 import { HostUnreachableError } from "../session/host-reachability.js";
@@ -950,7 +952,29 @@ describe("a window that comes back while its former connection is still there (#
 			await until(() => first.socket.types().includes("TRANSFER_ACCEPTED"), "accepted");
 			const accepted = first.socket.messages.find(({ type }) => type === "TRANSFER_ACCEPTED");
 			({ transferId } = accepted as { transferId: string });
+			expect(await send(first, 0, "abc")).toEqual([200, 3]);
 		});
+
+		/** Send a piece of the file: the answer, and how much of it the host then holds. */
+		const send = async ({ id }: Window, offset: number, bytes: string) => {
+			const { status, body } = await hub.ask(
+				"remote",
+				"PUT",
+				`/api/transfers/${transferId}/items/0?offset=${offset}`,
+				{
+					token,
+					headers: { "content-type": "application/octet-stream", "x-lasterm-client-id": id },
+					body: Buffer.from(bytes),
+				},
+			);
+			return [status, body.acked];
+		};
+		/** What is left goes after the bytes the host kept, and the file is whole. */
+		const finish = async (window: Window) => {
+			expect(await send(window, 3, "de")).toEqual([200, 5]);
+			await until(() => existsSync(join(hub.configDir, "a.bin")), "placed");
+			expect(readFileSync(join(hub.configDir, "a.bin"), "utf8")).toBe("abcde");
+		};
 
 		const resume = ({ socket }: Window) =>
 			socket.send({ type: "TRANSFER_RESUME", transferIds: [transferId] });
@@ -967,6 +991,7 @@ describe("a window that comes back while its former connection is still there (#
 			resume(second);
 			await until(() => stateSeenBy(second) === "sending", "sending");
 			expect(second.socket.types()).not.toContain("TRANSFER_ERROR");
+			await finish(second);
 		});
 
 		it("is refused to the new one while the former one was taking it up, then resumed", async () => {
@@ -982,6 +1007,7 @@ describe("a window that comes back while its former connection is still there (#
 			) {
 				await new Promise<void>((resolve) => {
 					release = resolve;
+					onTestFinished(() => resolve());
 				});
 				return Reflect.apply(backendOf, this, args);
 			});
@@ -1002,6 +1028,7 @@ describe("a window that comes back while its former connection is still there (#
 				resume(second);
 				return stateSeenBy(second) === "sending";
 			}, "sending");
+			await finish(second);
 		});
 	});
 });
@@ -1064,13 +1091,18 @@ describe("a connection of the remote access that no longer answers (#96)", () =>
 			const last = here.messages.filter(({ type }) => type === "WRITE_LOCK").at(-1);
 			return (last as { holder: string } | undefined)?.holder;
 		};
-		expect(await claim()).not.toBe(mine);
+		await claim();
+		// Asked of the one that holds it, so it does.
+		await until(() => silent.types().includes("WRITE_REQUEST"), "asked for its lock");
+		expect(silent.messages.at(-1)).toMatchObject({ type: "WRITE_REQUEST", fromClientId: mine });
 
 		await pass(29 * SECOND);
 		expect(silent.pings).toBe(0);
 		await pass(SECOND);
 		expect(silent.pings).toBe(1);
-		await pass(30 * SECOND);
+		await pass(29 * SECOND);
+		expect(silent.pings).toBe(1);
+		await pass(SECOND);
 		expect(silent.pings).toBe(2);
 		await pass(29 * SECOND);
 		expect(silent.dropped).toBe(false);

@@ -65,7 +65,7 @@ Other device ──── HTTPS ──── private network or proxy ───�
 |-------|--------|------------|
 | Malicious local process | Same machine, different user | Can attempt TLS connections to the loopback hub |
 | Malicious local process | Same user | Can read auth.json, DB files |
-| Network attacker | On same LAN | Cannot reach 127.0.0.1 (loopback only). With the remote access on, reaches what the proxy publishes: the pairing screen, and nothing else without a pairing |
+| Network attacker | On same LAN | Cannot reach 127.0.0.1 (loopback only). With the remote access on, reaches what the proxy publishes: without a pairing, the pairing screen with its files, the health answer and the try of a code; and what a link made by a paired device opens (§ 2.4) |
 | Holder of a lost paired device | Its pairing | Everything the user can do in a terminal, until the pairing is removed (§ 2.5) |
 | Compromised remote | Agent's SSH user | Can send crafted protocol messages |
 
@@ -285,7 +285,9 @@ name.
 ### 2.5 A lost or stolen device
 
 1. On the computer, turn the remote access off: every remote device is cut at once. Today that is
-   `enabled = false` under `[access]` in `config.toml`, then a restart of Lasterm.
+   `enabled = false` under `[access]` in `config.toml`, then a restart of Lasterm. `PUT /api/access`
+   does it without a restart, unless it answers 409: the file is damaged, and the access stays
+   open. Then stop Lasterm, repair the file with `enabled = false`, and start it again.
 2. In Settings › Devices, remove the lost device, and any other you do not know: it may have paired
    some. A removed pairing is refused at once and after any restart, trusted or not.
 3. Turn the access on again.

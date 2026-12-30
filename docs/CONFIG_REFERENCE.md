@@ -351,6 +351,8 @@ and why it is closed (PROTOCOL.md § 6).
 
 With Tailscale on both devices and HTTPS enabled in its console, `tailscale serve --bg 4300` prints
 the address to write here. Another proxy forwards to `http://127.0.0.1:4300`, WebSockets included.
+Take the port out of the proxy while the access is off, and the former port when it changes: another
+account of this computer could listen on it (SECURITY.md § 2.4).
 
 ---
 

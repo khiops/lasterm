@@ -12,7 +12,8 @@ const SILENCE_MS = 5 * 60_000;
  * the name of the file nor the test that failed in it before.
  */
 export default class SilentRunReporter implements Reporter {
-	private readonly unfinished = new Map<TestModule, string>();
+	/** By id: the module queued and the one that ends are two objects. */
+	private readonly unfinished = new Map<string, { module: TestModule; last: string }>();
 	private timer: NodeJS.Timeout | undefined;
 
 	constructor(private readonly silenceMs = SILENCE_MS) {}
@@ -37,18 +38,18 @@ export default class SilentRunReporter implements Reporter {
 	}
 	onTestModuleEnd(module: TestModule): void {
 		this.timer?.refresh();
-		this.unfinished.delete(module);
+		this.unfinished.delete(module.id);
 	}
 
 	private heard(module: TestModule, what: string): void {
 		this.timer?.refresh();
-		this.unfinished.set(module, what);
+		this.unfinished.set(module.id, { module, last: what });
 	}
 
 	private giveUp(): void {
 		const lines = [`No test reported anything for ${this.silenceMs / 1_000} s: the run is ended.`];
 		if (this.unfinished.size === 0) lines.push("Every file that started has ended.");
-		for (const [module, last] of this.unfinished) {
+		for (const { module, last } of this.unfinished.values()) {
 			lines.push(`${module.project.name} ${module.relativeModuleId} has not ended. Last: ${last}`);
 			for (const test of module.children.allTests("failed")) {
 				const errors = test.result().errors ?? [];

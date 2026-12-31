@@ -18,11 +18,15 @@ function run(silenceMs: number, spec: string) {
 	folder = mkdtempSync(join(root, "node_modules", ".silent-run-"));
 	writeFileSync(join(folder, "one.spec.ts"), `import { expect, it } from "vitest";\n${spec}`);
 	writeFileSync(
+		join(folder, "other.spec.ts"),
+		`import { it } from "vitest";\nit("ends", () => {});`,
+	);
+	writeFileSync(
 		join(folder, "vitest.config.ts"),
 		`import SilentRunReporter from ${JSON.stringify(join(root, "scripts", "vitest-silent-run.ts"))};
 export default { test: {
 	name: "sample",
-	include: ["one.spec.ts"],
+	include: ["*.spec.ts"],
 	exclude: [],
 	reporters: ["default", new SilentRunReporter(${silenceMs})],
 } };`,
@@ -47,6 +51,8 @@ it("goes quiet", async () => {
 	expect(stderr).toContain("No test reported anything for 4 s: the run is ended.");
 	expect(stderr).toContain('sample one.spec.ts has not ended. Last: started "goes quiet"');
 	expect(stderr).toContain('failed: "fails": one is not two');
+	// Mutation caught: a file that ended still listed, as it was queued.
+	expect(stderr.match(/has not ended/g)).toHaveLength(1);
 	expect(status).toBe(1);
 });
 

@@ -280,6 +280,12 @@ export interface SharedSessionContext {
 	quitState: "RUNNING" | "QUITTING";
 	/** Incremented synchronously with quitState so async revival work can fence itself. */
 	quitEpoch: number;
+	/**
+	 * Set for good when the hub stops, a quit's teardown or not (#1415). Its
+	 * agents' connections end because it closes them, and meta.db closes next:
+	 * no session is closed from then on, so the next hub finds its terminals.
+	 */
+	stopping: boolean;
 	/** hostId → AgentConnection */
 	agents: CommitProtectedMap<string, AgentConnection>;
 	/** hostId → SessionState */

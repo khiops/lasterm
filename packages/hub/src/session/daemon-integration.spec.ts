@@ -459,6 +459,37 @@ describe("the hub's detailed logging", () => {
 		return channelId;
 	}
 
+	// #1415. Mutation caught: the hub's own close of its agent taken for a loss,
+	// which connected again to the daemon from a hub that had stopped.
+	describe("a hub that stops", () => {
+		const sessionStatus = ({ home, hostId }: Bench) =>
+			home.dal.listSessions(hostId).map(({ status }) => status);
+
+		it("does not connect to its agent again", async () => {
+			const it = await local();
+			await it.hub.stop();
+			expect(it.agent.closed).toBe(true);
+			expect(it.end.agents).toHaveLength(1);
+		});
+
+		// Mutation caught: that failure closing the session, on a database already
+		// closed in a real stop, or else losing its terminals for the next hub.
+		it("leaves its session as it is when a reconnection under way fails", async () => {
+			const it = await local();
+			// The daemon takes the next connection and never says what it holds.
+			it.end.options = { answer: ({ type }) => type === "AUTH" };
+			it.drop();
+			await until("the reconnection", () => it.end.agents.length === 2);
+			const again = it.end.agents[1] as FakeAgent;
+			await until("its question", () => again.got.some(({ type }) => type === "AUTH"));
+			await it.hub.stop();
+			again.send({ type: "CHANNEL_STATE_END", otherOwnerChannels: 0 } as ProtocolMessage);
+			await until("its end", () => again.closed);
+			await pause(50);
+			expect(sessionStatus(it)).toEqual(["disconnected"]);
+		});
+	});
+
 	describe("output is counted, not listed", () => {
 		beforeEach(() => setClock(ON_AT));
 

@@ -1399,8 +1399,11 @@ export class ChannelLifecycleManager {
 	 * `endReason` is for a caller closing it on purpose: its terminals' ends
 	 * then say so (#580). Without one, the session is closing under the hub (its
 	 * agent went, its connection failed), and those ends are the host's.
+	 *
+	 * Nothing once the hub stops: see `stopping`.
 	 */
 	closeSession(hostId: string, sessionId: string, endReason?: ChannelEndReason): void {
+		if (this.ctx.stopping) return;
 		this.clearElevationForSession(sessionId);
 
 		// Cancel any pending reconnect timer for this host

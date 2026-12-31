@@ -12,8 +12,8 @@ declare const quitFenceBrand: unique symbol;
 export type QuitFence = number & { readonly [quitFenceBrand]: true };
 
 /**
- * Deterministic refusal returned by all local revival operations once a quit begins, or
- * once the hub that stops closes its sessions (`stopping`).
+ * The fence's refusal, once a quit begins or once the hub that stops closes its
+ * sessions (`stopping`). A caller may turn it into an answer of its own.
  */
 export class HubQuittingError extends Error {
 	readonly code = "HUB_QUITTING" as const;

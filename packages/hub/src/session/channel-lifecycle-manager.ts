@@ -1292,8 +1292,9 @@ export class ChannelLifecycleManager {
 		rows: number,
 		directProcess?: boolean,
 	): void {
-		// A SPAWN_OK received after quit must never recreate channel state.
-		captureQuitFence(this.ctx);
+		// A SPAWN_OK received after quit must never recreate channel state. One received
+		// while a hub plainly stops does: the daemon keeps that terminal (`stopping`).
+		if (this.ctx.quitState === "QUITTING") throw new HubQuittingError();
 		this.pendingInventoryEnds.delete(channelId);
 		const clients = ch?.clients ?? new Set<string>();
 		const channelIdChanged = channelId !== previousChannelId;

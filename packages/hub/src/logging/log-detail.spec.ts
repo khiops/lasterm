@@ -362,7 +362,7 @@ describe("when it ends (A9)", () => {
 		]);
 		vi.setSystemTime("2026-12-24T03:00:00.000Z");
 		expect((await hub.machine(host.id)).on).toBe(false);
-		expect(home.lines().length).toBe(before);
+		expect((await hub.lines()).length).toBe(before);
 	});
 
 	it("turned on again keeps the end it had, alone or with every machine", async () => {
@@ -457,8 +457,7 @@ describe("a host that is deleted, converted or duplicated (A9g)", () => {
 		await until("the wish", () => agent.wishes().length === 2);
 		const change = await hub.request("PUT", `/api/hosts/${host.id}`, { type: "local" });
 		expect(change.statusCode).toBe(200);
-		await settle();
-		const before = home.lines().length;
+		const before = (await hub.lines()).length;
 
 		// One that is listed, and one that is counted until This computer is off.
 		agent.send({
@@ -470,8 +469,8 @@ describe("a host that is deleted, converted or duplicated (A9g)", () => {
 		agent.output(channelId, "still here");
 		await until("its output", () => window.heard.some(({ type }) => type === "OUTPUT"));
 		await hub.turn("local", false);
+		expect((await hub.lines()).slice(before)).toEqual([]);
 		await settle();
-		expect(home.lines().slice(before)).toEqual([]);
 		expect(rows(home).map((row) => (row as { machine_id: string }).machine_id)).toEqual(["local"]);
 		expect(agent.wishes()).toHaveLength(2);
 		expect(agent.closed).toBe(false);
@@ -559,7 +558,7 @@ describe("a state that cannot be stored (A9h)", () => {
 		agent.output(channelId, "after its end");
 		await until("the output", () => window.heard.some(({ type }) => type === "OUTPUT"));
 		await until("off", () => agent.wishes().at(-1)?.level === "off");
-		expect(home.lines()).toHaveLength(before);
+		expect(await hub.lines()).toHaveLength(before);
 		expect(await hub.machine(host.id)).toMatchObject({ on: false, state: "ended", date: ENDS_AT });
 		expect(rows(home)).toEqual([expect.objectContaining({ ends_at: Date.parse(ENDS_AT) })]);
 		heal();

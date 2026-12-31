@@ -31,6 +31,7 @@ import { type DatabaseManager, openTestDatabases } from "../storage/db.js";
 import { MetaDAL } from "../storage/meta.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
 import { getTestTls } from "../test-tls.fixture.js";
+import { DetailFiles } from "./detail-files.js";
 import type { HubLogger } from "./hub-logger.js";
 import type { LoggingState, MachineLogging } from "./log-detail.js";
 
@@ -258,6 +259,14 @@ export async function sshHost(options: AgentOptions = {}): Promise<SshHost> {
 
 // ─── The hub ─────────────────────────────────────────────────────────────────
 
+/** The writers of the detail that had a line, of every hub of the spec file. */
+const writers = new Set<DetailFiles>();
+const { write } = DetailFiles.prototype;
+DetailFiles.prototype.write = function (this: DetailFiles, line: string): void {
+	writers.add(this);
+	write.call(this, line);
+};
+
 export type DetailLine = Record<string, unknown> & { msg: string };
 
 export interface Window {
@@ -464,10 +473,14 @@ export class TestHub {
 		await pause(50);
 	}
 
-	/** Wait until what was logged so far is in the files. */
+	/**
+	 * Every line of the detail, once those logged so far are in the files. A
+	 * message's line is logged before the hub acts on it: what a window heard,
+	 * or an answer said, is in them.
+	 */
 	async lines(count = 1): Promise<DetailLine[]> {
 		await until(`${count} lines of detail`, () => this.home.lines().length >= count);
-		await pause(50);
+		for (const files of writers) await files.flush(10_000);
 		return this.home.lines();
 	}
 }

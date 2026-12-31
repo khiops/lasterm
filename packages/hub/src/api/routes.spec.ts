@@ -1581,7 +1581,7 @@ describe("purging a dead channel's output (#786)", () => {
 		// 300 ms before the fix; a stretch now deletes what fits in 25 ms.
 		expect(loop.mostRows).toBeLessThan(rows / 4);
 		// The GC's slice budget is 25 ms, which a stretch can pass by one step;
-		// the rest is room for a loaded machine.
+		// the rest is room for a slow machine. Processor time, so not for a busy one.
 		expect(loop.longestMs).toBeLessThan(150);
 	});
 

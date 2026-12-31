@@ -3192,7 +3192,10 @@ mod retry_and_cancel {
                 .reply("docs/x", [Reply::Refuse(403, "PATH_FORBIDDEN")]);
             bench.hub.reply("docs/y", [Reply::Hold(0)]);
             let id = bench.start(&["docs/", "docs/x", "docs/y"]);
-            bench.until("its failure", |bench| bench.items(&id)[1] == "failed");
+            // Its request too: cancelled before it, the held answer would wait for its retry.
+            bench.until("its failure, and the other's request", |bench| {
+                bench.items(&id)[1] == "failed" && bench.hub.open() == ["docs/y"]
+            });
             let stopped = Some(vec![2]);
             bench.order(&id, Order::Cancel { items: stopped });
             bench.until_status(&id, Status::Ended);

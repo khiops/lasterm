@@ -41,19 +41,27 @@ export function countChunks(spool: Database, channelId: string): number {
 }
 
 /**
- * Watch the event loop: the longest stretch between two turns, and the most
- * rows SQLite changed in the spool within one stretch.
+ * Watch the event loop: the stretch between two turns that worked longest, and
+ * the most rows SQLite changed in the spool within one stretch.
+ *
+ * A stretch is measured in this thread's processor time, not by the clock: what
+ * holds the loop here computes, and a busy machine that gives the thread no
+ * processor for a while makes no stretch longer (#1464).
  */
 export function watchEventLoop(spool: Database) {
 	const changes = () => (spool.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
-	let last = performance.now();
+	const worked = () => {
+		const { user, system } = process.threadCpuUsage();
+		return (user + system) / 1_000;
+	};
+	let last = worked();
 	let lastChanges = changes();
 	let longestMs = 0;
 	let mostRows = 0;
 	let turns = 0;
 	let watching = true;
 	const sample = () => {
-		const now = performance.now();
+		const now = worked();
 		const c = changes();
 		longestMs = Math.max(longestMs, now - last);
 		mostRows = Math.max(mostRows, c - lastChanges);

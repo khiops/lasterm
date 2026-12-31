@@ -19,6 +19,7 @@ import {
 	type Window,
 } from "../logging/log-detail.fixture.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
+import { AgentConnectionManager } from "./agent-connection-manager.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { getTestSocketPath } from "./test-socket-path.js";
 
@@ -464,7 +465,13 @@ describe("the hub's detailed logging", () => {
 	describe("a hub that stops", () => {
 		it("does not connect to its agent again", async () => {
 			const it = await local();
+			// Called as the hub hears the close, before anything it awaits.
+			const attaching = vi.spyOn(
+				AgentConnectionManager.prototype as unknown as { attachDaemon: () => Promise<unknown> },
+				"attachDaemon",
+			);
 			await it.hub.stop();
+			expect(attaching).not.toHaveBeenCalled();
 			await until("the close of its connection", () => it.agent.closed);
 			expect(it.end.agents).toHaveLength(1);
 		});
@@ -476,6 +483,7 @@ describe("the hub's detailed logging", () => {
 			// The daemon takes the next connection and never says what it holds.
 			it.end.options = { answer: ({ type }) => type === "AUTH" };
 			it.drop();
+			const listed = vi.spyOn(LastermAgent.prototype, "waitForChannelState");
 			await until("the reconnection", () => it.end.agents.length === 2);
 			const again = it.end.agents[1] as FakeAgent;
 			await until("its question", () => again.got.some(({ type }) => type === "AUTH"));
@@ -488,6 +496,8 @@ describe("the hub's detailed logging", () => {
 				alive: true,
 			} as ProtocolMessage);
 			again.send({ type: "CHANNEL_STATE_END", otherOwnerChannels: 0 } as ProtocolMessage);
+			// The hub has the list, and refuses it: not a list that never came.
+			expect(await listed.mock.results.at(-1)?.value).toHaveLength(1);
 			await until("its end", () => again.closed);
 			await pause(50);
 			const [session] = it.home.dal.listSessions(it.hostId);

@@ -937,8 +937,8 @@ export class SessionManager {
 	}
 
 	async shutdown(): Promise<void> {
-		// First: the close of an agent below reads as its loss. No reconnection
-		// starts from here on, and one under way is not adopted.
+		// First: the close of an agent below reads as its loss. No attempt to
+		// reconnect begins from here on; one under way may still dial, and is not adopted.
 		this.ctx.stopping = true;
 		this.lifecycle.stopInventoryEndRetries();
 		this.downloads.shutdown();

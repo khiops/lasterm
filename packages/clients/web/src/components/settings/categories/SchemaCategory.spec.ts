@@ -30,6 +30,7 @@ afterEach(() => {
 	app?.unmount();
 	app = null;
 	root?.remove();
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 	document.documentElement.removeAttribute("lang");
@@ -79,7 +80,9 @@ function mount(
 	Object.assign(shown.terminal.global, global);
 	settingsStore.cascade = shown;
 	const update = vi.spyOn(settingsStore, "updateSetting");
-	if (!real) update.mockResolvedValue();
+	// The real one saves after a delay, which can end after the file and its page.
+	if (real) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	else update.mockResolvedValue();
 	root = document.createElement("div");
 	document.body.appendChild(root);
 	app = createApp(SchemaCategory, { category, scope, hostName: "build-box" });

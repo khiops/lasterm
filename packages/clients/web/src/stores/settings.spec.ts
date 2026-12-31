@@ -391,6 +391,8 @@ describe("useSettingsStore", () => {
 
 	describe("updateSetting", () => {
 		it("applies optimistic update immediately", async () => {
+			// The save starts after a delay, which can end after the file and its page.
+			vi.useFakeTimers();
 			const store = useSettingsStore();
 			store.cascade = makeCascade();
 
@@ -400,6 +402,8 @@ describe("useSettingsStore", () => {
 			// Optimistic update should be immediate
 			expect(store.getValue("global", "terminal", "fontSize")).toBe(20);
 			expect(store.getResolved("terminal", "fontSize")).toBe(20);
+
+			vi.useRealTimers();
 		});
 
 		it("marks key dirty and shows toast on API failure", async () => {
@@ -587,6 +591,7 @@ describe("useSettingsStore", () => {
 
 	describe("resetSetting", () => {
 		it("sends null value to remove override", async () => {
+			vi.useFakeTimers();
 			const store = useSettingsStore();
 			store.cascade = makeCascade();
 
@@ -595,6 +600,8 @@ describe("useSettingsStore", () => {
 
 			// Optimistic: fontSize should be removed from host layer
 			expect(store.getValue("host", "terminal", "fontSize")).toBeUndefined();
+
+			vi.useRealTimers();
 		});
 	});
 });

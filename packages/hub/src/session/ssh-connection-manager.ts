@@ -583,9 +583,9 @@ export class SshConnectionManager {
 		attemptIndex: number,
 		startTime: number,
 	): void {
-		// This can be called directly from an agent "close" listener. A quit refusal
-		// is normal control flow there, not an exception escaping the listener.
-		if (this.ctx.quitState === "QUITTING") return;
+		// This can be called directly from an agent "close" listener. The refusal of a quit
+		// or a stop is normal control flow there, not an exception escaping the listener.
+		if (this.ctx.stopping || this.ctx.quitState === "QUITTING") return;
 		// Its user disconnected it: nothing brings it back but them (#648).
 		if (this.ctx.userDisconnectedHosts.has(hostId)) return;
 		if (this.ctx.stoppingAgents.has(hostId)) {

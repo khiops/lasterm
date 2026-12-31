@@ -1,5 +1,8 @@
 import type { SharedSessionContext } from "./session-context.js";
 
+/** A quit and a plain stop of the hub both end what the fence lets through. */
+type FencedContext = Pick<SharedSessionContext, "quitState" | "quitEpoch" | "stopping">;
+
 declare const quitFenceBrand: unique symbol;
 
 /**
@@ -9,7 +12,7 @@ declare const quitFenceBrand: unique symbol;
  */
 export type QuitFence = number & { readonly [quitFenceBrand]: true };
 
-/** Deterministic refusal returned by all local revival operations after quit begins. */
+/** Deterministic refusal returned by all local revival operations after a quit or a stop begins. */
 export class HubQuittingError extends Error {
 	readonly code = "HUB_QUITTING" as const;
 
@@ -20,24 +23,16 @@ export class HubQuittingError extends Error {
 }
 
 /** Capture the hub generation at an operation boundary. */
-export function captureQuitFence(
-	ctx: Pick<SharedSessionContext, "quitState" | "quitEpoch">,
-): QuitFence {
-	if (ctx.quitState === "QUITTING") throw new HubQuittingError();
+export function captureQuitFence(ctx: FencedContext): QuitFence {
+	if (ctx.stopping || ctx.quitState === "QUITTING") throw new HubQuittingError();
 	return ctx.quitEpoch as QuitFence;
 }
 
 /** Revalidate immediately before an irreversible action or state commit. */
-export function assertQuitFence(
-	ctx: Pick<SharedSessionContext, "quitState" | "quitEpoch">,
-	epoch: QuitFence,
-): void {
-	if (ctx.quitState === "QUITTING" || ctx.quitEpoch !== epoch) throw new HubQuittingError();
+export function assertQuitFence(ctx: FencedContext, epoch: QuitFence): void {
+	if (!isQuitFenceCurrent(ctx, epoch)) throw new HubQuittingError();
 }
 
-export function isQuitFenceCurrent(
-	ctx: Pick<SharedSessionContext, "quitState" | "quitEpoch">,
-	epoch: QuitFence,
-): boolean {
-	return ctx.quitState !== "QUITTING" && ctx.quitEpoch === epoch;
+export function isQuitFenceCurrent(ctx: FencedContext, epoch: QuitFence): boolean {
+	return !ctx.stopping && ctx.quitState !== "QUITTING" && ctx.quitEpoch === epoch;
 }

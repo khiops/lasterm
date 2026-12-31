@@ -937,11 +937,9 @@ export class SessionManager {
 	}
 
 	async shutdown(): Promise<void> {
-		// Latched first: the close of an agent below reads as its loss, and a
-		// reconnection, that one or one under way, would outlive this hub.
+		// First: the close of an agent below reads as its loss. No reconnection
+		// starts from here on, and one under way is not adopted.
 		this.ctx.stopping = true;
-		this.ctx.quitState = "QUITTING";
-		this.ctx.quitEpoch++;
 		this.lifecycle.stopInventoryEndRetries();
 		this.downloads.shutdown();
 		// Abort all in-flight acquisitions before awaiting agent close so no

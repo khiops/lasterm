@@ -462,19 +462,16 @@ describe("the hub's detailed logging", () => {
 	// #1415. Mutation caught: the hub's own close of its agent taken for a loss,
 	// which connected again to the daemon from a hub that had stopped.
 	describe("a hub that stops", () => {
-		const sessionStatus = ({ home, hostId }: Bench) =>
-			home.dal.listSessions(hostId).map(({ status }) => status);
-
 		it("does not connect to its agent again", async () => {
 			const it = await local();
 			await it.hub.stop();
-			expect(it.agent.closed).toBe(true);
+			await until("the close of its connection", () => it.agent.closed);
 			expect(it.end.agents).toHaveLength(1);
 		});
 
 		// Mutation caught: that failure closing the session, on a database already
 		// closed in a real stop, or else losing its terminals for the next hub.
-		it("leaves its session as it is when a reconnection under way fails", async () => {
+		it("leaves its session and terminals as they are when a reconnection under way fails", async () => {
 			const it = await local();
 			// The daemon takes the next connection and never says what it holds.
 			it.end.options = { answer: ({ type }) => type === "AUTH" };
@@ -483,10 +480,21 @@ describe("the hub's detailed logging", () => {
 			const again = it.end.agents[1] as FakeAgent;
 			await until("its question", () => again.got.some(({ type }) => type === "AUTH"));
 			await it.hub.stop();
+			again.send({
+				type: "AGENT_CHANNEL_STATE",
+				channelId: generateId(),
+				title: "sh",
+				pid: 7,
+				alive: true,
+			} as ProtocolMessage);
 			again.send({ type: "CHANNEL_STATE_END", otherOwnerChannels: 0 } as ProtocolMessage);
 			await until("its end", () => again.closed);
 			await pause(50);
-			expect(sessionStatus(it)).toEqual(["disconnected"]);
+			const [session] = it.home.dal.listSessions(it.hostId);
+			expect(session?.status).toBe("disconnected");
+			expect(it.home.dal.listChannels(session?.id).map(({ status }) => status)).toEqual(["orphan"]);
+			// Nor is what the daemon holds, unknown to a hub that forgot its own, ended.
+			expect(again.got.filter(({ type }) => type === "DESTROY")).toEqual([]);
 		});
 	});
 

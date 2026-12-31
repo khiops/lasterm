@@ -283,7 +283,9 @@ export interface SharedSessionContext {
 	/**
 	 * Set for good when the hub stops, a quit's teardown or not (#1415). Its
 	 * agents' connections end because it closes them, and meta.db closes next:
-	 * no session is closed from then on, so the next hub finds its terminals.
+	 * from then on nothing is started or reconnected, and no session is closed,
+	 * so the next hub finds its terminals. Apart from `quitState`: without a
+	 * quit, the terminals of a daemon run on, and their ends are not the hub's.
 	 */
 	stopping: boolean;
 	/** hostId → AgentConnection */

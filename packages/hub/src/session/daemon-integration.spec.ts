@@ -19,6 +19,7 @@ import {
 	type Window,
 } from "../logging/log-detail.fixture.js";
 import { makeTempDir, removeTempDir } from "../temp-dir.fixture.js";
+import { AgentConnectionManager } from "./agent-connection-manager.js";
 import { LastermAgent } from "./lasterm-agent.js";
 import { getTestSocketPath } from "./test-socket-path.js";
 
@@ -458,6 +459,54 @@ describe("the hub's detailed logging", () => {
 		);
 		return channelId;
 	}
+
+	// #1415. Mutation caught: the hub's own close of its agent taken for a loss,
+	// which connected again to the daemon from a hub that had stopped.
+	describe("a hub that stops", () => {
+		it("does not connect to its agent again", async () => {
+			const it = await local();
+			// Called as the hub hears the close, before anything it awaits.
+			const attaching = vi.spyOn(
+				AgentConnectionManager.prototype as unknown as { attachDaemon: () => Promise<unknown> },
+				"attachDaemon",
+			);
+			await it.hub.stop();
+			expect(attaching).not.toHaveBeenCalled();
+			await until("the close of its connection", () => it.agent.closed);
+			expect(it.end.agents).toHaveLength(1);
+		});
+
+		// Mutation caught: that failure closing the session, on a database already
+		// closed in a real stop, or else losing its terminals for the next hub.
+		it("leaves its session and terminals as they are when a reconnection under way fails", async () => {
+			const it = await local();
+			// The daemon takes the next connection and never says what it holds.
+			it.end.options = { answer: ({ type }) => type === "AUTH" };
+			it.drop();
+			const listed = vi.spyOn(LastermAgent.prototype, "waitForChannelState");
+			await until("the reconnection", () => it.end.agents.length === 2);
+			const again = it.end.agents[1] as FakeAgent;
+			await until("its question", () => again.got.some(({ type }) => type === "AUTH"));
+			await it.hub.stop();
+			again.send({
+				type: "AGENT_CHANNEL_STATE",
+				channelId: generateId(),
+				title: "sh",
+				pid: 7,
+				alive: true,
+			} as ProtocolMessage);
+			again.send({ type: "CHANNEL_STATE_END", otherOwnerChannels: 0 } as ProtocolMessage);
+			// The hub has the list, and refuses it: not a list that never came.
+			expect(await listed.mock.results.at(-1)?.value).toHaveLength(1);
+			await until("its end", () => again.closed);
+			await pause(50);
+			const [session] = it.home.dal.listSessions(it.hostId);
+			expect(session?.status).toBe("disconnected");
+			expect(it.home.dal.listChannels(session?.id).map(({ status }) => status)).toEqual(["orphan"]);
+			// Nor is what the daemon holds, unknown to a hub that forgot its own, ended.
+			expect(again.got.filter(({ type }) => type === "DESTROY")).toEqual([]);
+		});
+	});
 
 	describe("output is counted, not listed", () => {
 		beforeEach(() => setClock(ON_AT));

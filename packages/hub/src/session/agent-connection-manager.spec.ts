@@ -550,10 +550,12 @@ socket_path = '\\.\pipe\x'
 });
 
 describe("AgentConnectionManager quit refusal", () => {
-	it("keeps an SSH close listener synchronous and non-throwing after the quit latch", () => {
+	it.each([
+		["the quit latch", { quitState: "QUITTING", quitEpoch: 1 }],
+		["a plain stop", { stopping: true }],
+	] as const)("keeps an SSH close listener synchronous and non-throwing after %s", (_, latch) => {
 		const { ctx, broadcaster, lifecycle, manager } = makeHarness();
-		ctx.quitState = "QUITTING";
-		ctx.quitEpoch = 1;
+		Object.assign(ctx, latch);
 		(ctx.metaDal as unknown as { getHost: (hostId: string) => unknown }).getHost = vi.fn(() => ({
 			type: "ssh",
 		}));

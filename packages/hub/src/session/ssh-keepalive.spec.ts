@@ -347,6 +347,7 @@ describe("a host that stops answering, without closing, is lost (#607)", {
 			socketForwardingRefusals: new Map(),
 			quitState: "RUNNING",
 			quitEpoch: 0,
+			stopping: false,
 			metaDal: { getHost: () => host, updateSessionStatus: vi.fn() },
 			security: new SecurityLog((_message, fields) => records.push(fields)),
 			hubLogger: null,

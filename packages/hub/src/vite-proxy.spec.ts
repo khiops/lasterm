@@ -6,7 +6,7 @@ import * as http from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFailed } from "vitest";
 import { platformDirEnv } from "./platform-dirs.fixture.js";
 import { makeTempDir, removeTempDir } from "./temp-dir.fixture.js";
 
@@ -40,15 +40,19 @@ describe("Vite development proxy", () => {
 	});
 
 	it("uses the newly published hub port for HTTP and WebSocket requests after a hub restart", async () => {
+		// Vite answers 502 to any failure of its request to the hub, and says which on its
+		// own output (#1451).
+		const output: string[] = [];
+		onTestFailed(() => console.error(output.join("")));
 		stateRoot = makeTempDir("lasterm-vite-proxy-");
 		const vitePort = await reservePort();
 		const firstHubPort = await reservePort();
 		const secondHubPort = await reservePort();
 		expect(secondHubPort).not.toBe(firstHubPort);
 
-		hub = startHub(stateRoot, firstHubPort);
+		hub = startHub(stateRoot, firstHubPort, output);
 		await waitForRuntime(stateRoot, firstHubPort);
-		vite = startVite(stateRoot, vitePort);
+		vite = startVite(stateRoot, vitePort, output);
 		await waitForHttp(`http://127.0.0.1:${vitePort}/api/health`);
 
 		await expect(proxyHealth(vitePort)).resolves.toMatchObject({ status: "ok" });
@@ -62,7 +66,7 @@ describe("Vite development proxy", () => {
 		// overwrites it, which waitForRuntime below waits for.
 		if (process.platform !== "win32") await waitForRuntimeRemoval(stateRoot);
 
-		hub = startHub(stateRoot, secondHubPort);
+		hub = startHub(stateRoot, secondHubPort, output);
 		await waitForRuntime(stateRoot, secondHubPort);
 		await expect(proxyHealth(vitePort)).resolves.toMatchObject({ status: "ok" });
 		await expect(proxyStatus(vitePort, "/public/not-present")).resolves.toBe(404);
@@ -79,8 +83,8 @@ describe("Vite development proxy", () => {
  * CLI, and the hub keeps the state directory's files open until it notices,
  * which under load outlasted the cleanup's retries (EPERM).
  */
-function startHub(stateDirectory: string, port: number): ChildProcess {
-	return spawn(
+function startHub(stateDirectory: string, port: number, output: string[]): ChildProcess {
+	const hub = spawn(
 		process.execPath,
 		[
 			"--import",
@@ -95,13 +99,15 @@ function startHub(stateDirectory: string, port: number): ChildProcess {
 				LASTERM_OPEN: "0",
 				LASTERM_PORT: String(port),
 			},
-			stdio: "ignore",
+			stdio: ["ignore", "pipe", "pipe"],
 		},
 	);
+	keepOutput("hub", hub, output);
+	return hub;
 }
 
-function startVite(stateDirectory: string, port: number): ChildProcess {
-	return spawn(
+function startVite(stateDirectory: string, port: number, output: string[]): ChildProcess {
+	const vite = spawn(
 		process.execPath,
 		[
 			join(webDirectory, "node_modules", "vite", "bin", "vite.js"),
@@ -117,9 +123,20 @@ function startVite(stateDirectory: string, port: number): ChildProcess {
 				...process.env,
 				...platformDirEnv({ state: stateDirectory, config: join(stateDirectory, "config") }),
 			},
-			stdio: "ignore",
+			stdio: ["ignore", "pipe", "pipe"],
 		},
 	);
+	keepOutput("Vite", vite, output);
+	return vite;
+}
+
+/** Add what the process prints to `output`, with its name and the time. */
+function keepOutput(name: string, child: ChildProcess, output: string[]): void {
+	for (const stream of [child.stdout, child.stderr]) {
+		stream?.on("data", (data: Buffer) => {
+			output.push(`[${new Date().toISOString()} ${name}] ${data}`);
+		});
+	}
 }
 
 async function reservePort(): Promise<number> {

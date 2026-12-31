@@ -1,6 +1,7 @@
 import vue from "@vitejs/plugin-vue";
 import { playwright } from "@vitest/browser-playwright";
 import { configDefaults, defineConfig } from "vitest/config";
+import SilentRunReporter from "./scripts/vitest-silent-run.js";
 
 /**
  * The stylesheets a web spec gets: a component's own style block, and any
@@ -15,6 +16,11 @@ export default defineConfig({
 		// A failing browser spec's screenshot, kept out of the sources. Vitest reads this
 		// for every project from the root config only.
 		attachmentsDir: "target/vitest/attachments",
+		// In CI, a run that goes quiet ends and says what it waits for. Elsewhere it may be
+		// a debugger's pause.
+		reporters: process.env.CI
+			? [...configDefaults.reporters, new SilentRunReporter()]
+			: configDefaults.reporters,
 		projects: [
 			{
 				test: {

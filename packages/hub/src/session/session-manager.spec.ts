@@ -11732,6 +11732,10 @@ describe("SessionManager — an end the hub caused says so (#580)", () => {
 		const ends = endsOf(heard, channelId);
 		expect(ends).toEqual([expect.objectContaining({ status: "dead", exitCode: 7 })]);
 		expect(ends[0]).not.toHaveProperty("endReason");
+		// And for the next hub.
+		const row = new MetaDAL(dbManager.meta).getChannel(channelId);
+		expect(row).toMatchObject({ status: "dead", exitCode: 7 });
+		expect(row?.endReason ?? null).toBeNull();
 	});
 
 	// Mutation caught: its confirmation discarded, as in a quit: the next hub ends a

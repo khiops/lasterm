@@ -492,6 +492,7 @@ export class SessionManager {
 		const ctx: SharedSessionContext = {
 			quitState: "RUNNING",
 			quitEpoch: 0,
+			stopping: false,
 			agents,
 			sessions,
 			commits: {
@@ -936,6 +937,9 @@ export class SessionManager {
 	}
 
 	async shutdown(): Promise<void> {
+		// First: the close of an agent below reads as its loss. From here on it
+		// opens no connection; an attempt under way may still dial, and is not adopted.
+		this.ctx.stopping = true;
 		this.lifecycle.stopInventoryEndRetries();
 		this.downloads.shutdown();
 		// Abort all in-flight acquisitions before awaiting agent close so no

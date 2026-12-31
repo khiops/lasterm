@@ -1,5 +1,7 @@
 import type { SharedSessionContext } from "./session-context.js";
 
+type FencedContext = Pick<SharedSessionContext, "quitState" | "quitEpoch" | "stopping">;
+
 declare const quitFenceBrand: unique symbol;
 
 /**
@@ -9,7 +11,10 @@ declare const quitFenceBrand: unique symbol;
  */
 export type QuitFence = number & { readonly [quitFenceBrand]: true };
 
-/** Deterministic refusal returned by all local revival operations after quit begins. */
+/**
+ * The fence's refusal, once a quit begins or once the hub that stops closes its
+ * sessions (`stopping`). A caller may turn it into an answer of its own.
+ */
 export class HubQuittingError extends Error {
 	readonly code = "HUB_QUITTING" as const;
 
@@ -20,21 +25,20 @@ export class HubQuittingError extends Error {
 }
 
 /** Capture the hub generation at an operation boundary. */
-export function captureQuitFence(
-	ctx: Pick<SharedSessionContext, "quitState" | "quitEpoch">,
-): QuitFence {
-	if (ctx.quitState === "QUITTING") throw new HubQuittingError();
+export function captureQuitFence(ctx: FencedContext): QuitFence {
+	if (ctx.stopping || ctx.quitState === "QUITTING") throw new HubQuittingError();
 	return ctx.quitEpoch as QuitFence;
 }
 
 /** Revalidate immediately before an irreversible action or state commit. */
-export function assertQuitFence(
-	ctx: Pick<SharedSessionContext, "quitState" | "quitEpoch">,
-	epoch: QuitFence,
-): void {
-	if (ctx.quitState === "QUITTING" || ctx.quitEpoch !== epoch) throw new HubQuittingError();
+export function assertQuitFence(ctx: FencedContext, epoch: QuitFence): void {
+	if (ctx.stopping || !isQuitFenceCurrent(ctx, epoch)) throw new HubQuittingError();
 }
 
+/**
+ * Whether no quit began since. A plain stop does not count: the daemon keeps a terminal
+ * whose start it confirms meanwhile, and the next hub needs its record.
+ */
 export function isQuitFenceCurrent(
 	ctx: Pick<SharedSessionContext, "quitState" | "quitEpoch">,
 	epoch: QuitFence,

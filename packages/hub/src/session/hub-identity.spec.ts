@@ -24,7 +24,7 @@ import { getTestTls } from "../test-tls.fixture.js";
 import { SessionManager } from "./session-manager.js";
 import { getTestSocketPath } from "./test-socket-path.js";
 
-const daemonSocket = vi.hoisted(() => ({ path: "", gone: false }));
+const daemonSocket = vi.hoisted(() => ({ path: "" }));
 
 // The hub launches the local daemon from a binary; here the daemon is the fake
 // below, already listening, and connecting is all that is left to do.
@@ -35,9 +35,6 @@ vi.mock("./agent-launcher.js", () => ({
 		_binary: unknown,
 		log: unknown,
 	) => {
-		// A hub whose connection closes dials again; once a test is over there
-		// is nothing to reach.
-		if (daemonSocket.gone) throw new Error("the fake daemon is gone");
 		const { LastermAgent } = await import("./lasterm-agent.js");
 		return LastermAgent.connectLocal(daemonSocket.path, log as never);
 	},
@@ -135,7 +132,6 @@ describe("the hub's identity on the local daemon (#127)", () => {
 
 	beforeEach(() => {
 		daemonSocket.path = getTestSocketPath();
-		daemonSocket.gone = false;
 		dbs = openTestDatabases();
 		logsDir = makeTempDir("lasterm-hub-identity-");
 		// Everything the hub writes, down to trace: a key that reached any line
@@ -263,7 +259,6 @@ describe("the hub's identity on the local daemon (#127)", () => {
 describe("the hub key, from the server's options to the daemon (#127)", () => {
 	it("reaches the daemon in the AUTH of the connection the server opens at startup", async () => {
 		daemonSocket.path = getTestSocketPath();
-		daemonSocket.gone = false;
 		const dbs = openTestDatabases();
 		const meta = new MetaDAL(dbs.meta);
 		const hostId = meta.createHost({ type: "local", label: "local" }).id;
@@ -290,15 +285,8 @@ describe("the hub key, from the server's options to the daemon (#127)", () => {
 			await waitForFrame(daemon, (m) => m.type === "AUTH");
 			expect(daemon.received[0]).toEqual({ type: "AUTH", token: PRIMARY_TOKEN, hubKey: HUB_KEY });
 		} finally {
-			// Closing the server closes its connection, which a hub not quitting
-			// reads as a daemon lost: the redial it makes finds nothing, and the
-			// session it then closes is written before the databases go.
-			daemonSocket.gone = true;
 			await server.close();
 			await stopFakeDaemon(daemon);
-			await vi.waitFor(() =>
-				expect(meta.getSession("01K5ZC00000000000000SESS20")?.status).toBe("closed"),
-			);
 			dbs.close();
 		}
 	});

@@ -309,8 +309,8 @@ catalogs:
       specifier: ~9.30.1
       version: 9.30.1
     ws:
-      specifier: ^8.22.2
-      version: 8.23.1
+      specifier: ^8.23.4
+      version: 8.23.4
 
 overrides:
   shell-quote@<1.8.4: '>=1.8.4 <2.0.0'
@@ -414,7 +414,7 @@ importers:
         version: 9.30.1(supports-color@8.1.1)
       ws:
         specifier: 'catalog:'
-        version: 8.23.1
+        version: 8.23.4
 
   packages/clients/web:
     dependencies:
@@ -3498,6 +3498,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   y18n@5.0.8:
     resolution: {integrity: sha512-0pfFzegeDWJHJIAmTLRP2DwHjdF5s7jo9tuztdQxAhINCdvS+3nGINqPd00AphqJR/0LhANUS6/+7SCb98YOfA==}
     engines: {node: '>=10'}
@@ -6460,7 +6472,7 @@ snapshots:
       deepmerge-ts: 7.1.6
       https-proxy-agent: 7.0.6(supports-color@8.1.1)
       undici: 6.29.1
-      ws: 8.23.1
+      ws: 8.23.4
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -6545,6 +6557,8 @@ snapshots:
   wrappy@1.0.2: {}
 
   ws@8.23.1: {}
+
+  ws@8.23.4: {}
 
   y18n@5.0.8: {}
 

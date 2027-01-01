@@ -985,16 +985,32 @@ describe("TerminalPane recovery", () => {
 		// Not taken up: what is typed beside the error goes nowhere, until Retry brings it back.
 		terminal().input("beside the error");
 		expect(inputs()).toEqual([]);
+		// Lost again beside the error: said again.
+		session.connected = false;
+		await settle();
+		expect(covered()).toBe(true);
+		session.connected = true;
+		await settle();
+		expect(covered()).toBe(false);
 		button("Retry")?.click();
 		await settle();
 		expect(covered()).toBe(true);
+		terminal().input("before the answer");
+		expect(inputs()).toEqual([]);
 		attachOk(T, "LIVE");
 		await settle();
 		terminal().input("after");
 		expect(inputs()).toEqual(["after"]);
 		await reconnects();
+		attachOk(T, "REMEMBERED", { cached: true });
+		await settle();
+		expect(banner()).not.toBeNull();
+		expect(covered()).toBe(false);
+		await reconnects();
 		hear({ type: "ERROR", code: "CHANNEL_NOT_FOUND", message: "No such terminal.", channelId: T });
 		await settle();
+		expect(root.querySelector(".exit-overlay--gone")).not.toBeNull();
+		expect(errorBox()).toBeNull();
 		expect(covered()).toBe(false);
 		await reconnects();
 		refuse(T);
@@ -5394,6 +5410,23 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 		const joined = new TextDecoder().decode(Uint8Array.from(chunks().flatMap((c) => [...c.data])));
 		expect(joined).toBe(text);
 		expect(inputs()).toEqual([]);
+	});
+
+	it("starts no paste before a lost connection's terminal is taken up again (#1562)", async () => {
+		await streaming();
+		const session = useSessionStore();
+		session.connected = false;
+		await settle();
+		session.connected = true;
+		session.reconnectCount++;
+		await settle();
+		paste("under");
+		expect(order()).toEqual([]);
+		attachOk(T, "LIVE", { adaptsInput: true, streamsPaste: true });
+		await settle();
+		expect(order()).toEqual([]);
+		paste("after");
+		expect(order()).toEqual(["PASTE 0"]);
 	});
 
 	it("WB2: strips the markers and turns line ends into CR before chunking, even across a chunk boundary", async () => {

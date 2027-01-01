@@ -597,16 +597,22 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		expect(fetchHosts).toHaveBeenCalledTimes(1);
 	});
 
-	it("announces each reconnection before it reads the hosts again, and ends that read at a drop", async () => {
+	it("announces each reconnection before it reads the hosts again, and goes no further after a drop", async () => {
 		const { sessionStore, fetchHosts } = connectedStore();
 		await sessionStore.connect();
 		const ws = wsHarness.instances[0];
 		let read: () => void = () => undefined;
-		fetchHosts.mockImplementationOnce(() => new Promise<void>((resolve) => (read = resolve)));
+		let announced = -1;
+		fetchHosts.mockImplementationOnce(() => {
+			announced = sessionStore.reconnectCount;
+			return new Promise<void>((resolve) => (read = resolve));
+		});
 		ws?.emitDisconnect();
 		await sessionStore.connect();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(sessionStore.refreshingHostsAfterReconnect).toBe(true);
+		// The panes wait for no read (#1562).
+		expect(announced).toBe(1);
 
 		ws?.emitDisconnect();
 		expect(sessionStore.refreshingHostsAfterReconnect).toBe(false);
@@ -614,7 +620,6 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		read();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(hubChanged).not.toHaveBeenCalled();
-		// The panes did not wait for that read (#1562).
 		expect(sessionStore.reconnectCount).toBe(1);
 
 		ws?.emitReconnect();

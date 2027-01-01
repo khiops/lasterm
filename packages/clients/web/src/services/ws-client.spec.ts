@@ -640,6 +640,33 @@ describe("the browser's hub client", () => {
 			expect(disconnected).toHaveBeenCalledTimes(2);
 		});
 
+		it("keeps a connection whose output comes after something typed, which stays in doubt", async () => {
+			await signedIn();
+			socket(0).answers = false;
+			type("a");
+			await vi.advanceTimersByTimeAsync(10_000);
+			socket(0).bring(output);
+			// 16 s after the key, and on to the two waits of the next PING.
+			await vi.advanceTimersByTimeAsync(19_999);
+			expect(disconnected).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(disconnected.mock.calls).toEqual([[true]]);
+		});
+
+		it("waits longer on a wake as well, on a slow link", async () => {
+			await signedIn();
+			socket(0).answers = false;
+			await vi.advanceTimersByTimeAsync(31_000);
+			socket(1).open();
+			await vi.advanceTimersByTimeAsync(0);
+			socket(1).receive("client-1");
+			show("visible");
+			await vi.advanceTimersByTimeAsync(11_999);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(disconnected).toHaveBeenCalledTimes(2);
+		});
+
 		it("takes an answer that comes in the second wait", async () => {
 			await signedIn();
 			socket(0).answers = false;
@@ -873,8 +900,9 @@ describe("the browser's hub client", () => {
 				socket(1).open();
 				await vi.advanceTimersByTimeAsync(9999);
 				expect(refused).not.toHaveBeenCalled();
-				await vi.advanceTimersByTimeAsync(2001);
+				await vi.advanceTimersByTimeAsync(1);
 				expect(refused.mock.calls).toEqual([["AUTH timeout — no response after 10s"]]);
+				await vi.advanceTimersByTimeAsync(2000);
 				expect(store.authenticated).toBe(false);
 				socket(1).receive("client-1");
 				await vi.advanceTimersByTimeAsync(0);

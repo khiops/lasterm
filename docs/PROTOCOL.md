@@ -1653,15 +1653,17 @@ socket up and reconnects, as after any loss. An AUTH starts the same waits. Each
 way doubles the waits, up to eight times, until a PONG comes, so that one long message on a slow link
 does not end every connection. A retry that has not connected within 15 s gives way to the next one.
 
-So on a connection whose last PING was answered, a silent loss is noticed at most 30 s after it, and at
-most 16 s after the first INPUT when no message of the hub, sent before the loss, comes after it, when
-the page's timers run on time and nothing is still leaving; a browser slows the timers of a hidden page.
-Keys held behind a paste being sent are no INPUT yet: they go with the paste (§ 3.21). After a socket
-given up, and until a PONG, the longer waits apply. What is typed in between may be lost. An INPUT sent
-before a PING that was answered did reach the hub; when the connection is lost with one that has no such
-proof, the page says that it may not have arrived, and never sends it again. What a terminal sends by
-itself (focus, mouse, answers to a program) is left out where its bytes are not those of a key, and so
-is a connection the page closes on purpose.
+So, on a connection whose last PING was answered, a silent loss is noticed at most 30 s after it, and at
+most 16 s after the first key sent as INPUT. Later than that, when something starts the waits anew (a
+message the hub sent before the loss, a wake, something still leaving), when the browser slows the
+timers of a hidden page, and after a socket given up, until a PONG. Keys typed while a paste is being
+sent are sent after it, and dropped when the connection is lost before (§ 4.21).
+
+What is typed between the loss and its detection may be lost. An INPUT sent before a PING that was
+answered did reach the hub; when the connection is lost with one that has no such proof, the page says
+that it may not have arrived, and never sends it again. What a terminal sends by itself (focus, mouse,
+answers to a program) is left out where its bytes are not those of a key, and so is a connection the
+page closes on purpose.
 
 The desktop application, whose hub runs on the same computer, sends no PING.
 

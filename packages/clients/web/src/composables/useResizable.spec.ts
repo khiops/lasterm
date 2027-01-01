@@ -53,7 +53,8 @@ describe("useResizable", () => {
 		r.onMouseDown(new MouseEvent("mousedown", { clientX: 200, bubbles: true }));
 		fireMouseEvent("mousemove", 200);
 		fireMouseEvent("mouseup", 200);
-		expect(ended).toEqual([400]);
+		expect(r.width.value).toBe(400);
+		expect(ended).toEqual([]);
 	});
 
 	it("clamps to minWidth", () => {

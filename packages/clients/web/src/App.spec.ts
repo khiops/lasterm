@@ -7729,9 +7729,14 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 
 		it("writes the fact its gesture changes, and no other", async () => {
 			await open();
+			toggle()?.click();
+			await settle();
+			expect(kept()).toEqual(["true", null]);
+			toggle()?.click();
+			await settle();
 			await click("Fold the terminal list");
 			expect(shown()).toEqual(RAIL_ALONE);
-			expect(kept()).toEqual([null, "true"]);
+			expect(kept()).toEqual(["false", "true"]);
 			// Another window hid both meanwhile: this one's pin must not undo it.
 			localStorage.setItem(HIDDEN, "true");
 			host(HOST_A)?.click();
@@ -7819,9 +7824,10 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			["the window turns compact", () => resizeTo(500), () => resizeTo(1024)],
 		])("is undone when %s during the drag", async (_, interrupt, undo) => {
 			const { hub } = await open({ ui: { layout: { sidebarWidth: 260 } } });
-			await drag(1, 308, 100);
+			// Released there, it would be kept.
+			await drag(1, 308, 348);
 			await interrupt();
-			await release(100);
+			await release(348);
 			await undo();
 			expect(shown()).toEqual(BOTH);
 			expect(listWidth()).toBe("260px");
@@ -7829,19 +7835,25 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			expect(document.body.style.cursor).toBe("");
 		});
 
-		it("leaves the rail's columns when the panels are hidden while its edge is dragged", async () => {
-			const { hub } = await open();
-			const railWidth = () =>
-				document.querySelector<HTMLElement>(".app-layout")?.style.getPropertyValue("--rail-w");
-			const before = railWidth();
-			await drag(0, 48, 200);
-			expect(railWidth()).not.toBe(before);
-			await chord();
-			await release(200);
-			await chord();
-			expect(railWidth()).toBe(before);
-			expect(sentLayouts(hub)).toEqual([]);
-		});
+		it.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+			["the panels are hidden", () => chord(), () => chord()],
+			["the window turns compact", () => resizeTo(500), () => resizeTo(1024)],
+		])(
+			"leaves the rail's columns when %s while its edge is dragged",
+			async (_, interrupt, undo) => {
+				const { hub } = await open();
+				const railWidth = () =>
+					document.querySelector<HTMLElement>(".app-layout")?.style.getPropertyValue("--rail-w");
+				const before = railWidth();
+				await drag(0, 48, 200);
+				expect(railWidth()).not.toBe(before);
+				await interrupt();
+				await release(200);
+				await undo();
+				expect(railWidth()).toBe(before);
+				expect(sentLayouts(hub)).toEqual([]);
+			},
+		);
 
 		// At 600 px beside a 48 px rail, the 400 px list is drawn 352 px wide.
 		it("is dragged from where it is drawn, in a window too narrow for it", async () => {
@@ -7859,6 +7871,18 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			await settle();
 			await click("Keep the terminal list open");
 			expect(listWidth()).toBe("400px");
+		});
+
+		// The 0 of an earlier version, which other browsers still start from.
+		it("is not sent for an edge pressed and released in place", async () => {
+			const { hub } = await open({
+				ui: { layout: { sidebarWidth: 0 } },
+				storage: { [FOLDED]: "false" },
+			});
+			await drag(1, 248, 248);
+			await release(248);
+			expect(listWidth()).toBe("200px");
+			expect(sentLayouts(hub)).toEqual([]);
 		});
 
 		it("goes back to its default on a double-click of its edge", async () => {
@@ -7916,6 +7940,17 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			await act();
 			await settle();
 			expect(shown()).toEqual(RAIL_ALONE);
+		});
+
+		it("stays for a click in the name being changed", async () => {
+			await openFloating();
+			await menuEntry("T2", "Rename");
+			const input = list()?.querySelector<HTMLElement>(".channel-rename-input");
+			input?.click();
+			await settle();
+			expect(shown()).toEqual(LIST_FLOATING);
+			expect(document.activeElement).toBe(input);
+			expect(tabShown()).toBe("T1");
 		});
 
 		it("closes on Restart, chosen in a row's menu", async () => {
@@ -8405,7 +8440,7 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			await settle();
 			expect(shown()).toEqual(LIST_FLOATING);
 			await press("F6", { ctrl: true });
-			expect(zoneWithKeyboard()).toBe("sidebar");
+			expect(document.activeElement).toBe(list()?.querySelector("button"));
 		});
 
 		it("go between the rail and the list only, over a compact window", async () => {
@@ -8418,6 +8453,14 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			await press("2", { ctrl: true, alt: true, code: "Digit2" });
 			expect(shown()).toEqual(NEITHER);
 			expect(tabShown()).toBe("T2");
+		});
+
+		it("close the panels and give the files panel over the tab chosen the keyboard", async () => {
+			await openCompact({ storage: { "lasterm:files:open": "true" } });
+			await press("2", { ctrl: true, alt: true, code: "Digit2" });
+			expect(shown()).toEqual(NEITHER);
+			expect(tabShown()).toBe("T2");
+			expect(zoneWithKeyboard()).toBe("files");
 		});
 
 		it("close the panels and give the files panel the keyboard, open already or not", async () => {

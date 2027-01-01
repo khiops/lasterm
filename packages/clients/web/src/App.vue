@@ -2675,7 +2675,8 @@ function switchTab(target: TabSwitch): void {
 	const index = tabSwitchIndex(target);
 	if (index === null) return;
 	layout.setActiveTab(index);
-	void nextTick(focusActivePane);
+	// Under the files panel, no terminal takes the keyboard.
+	void nextTick(() => (filesCoverPanes.value ? windowPlace()?.focus() : focusActivePane()));
 }
 
 /** Alt+arrow: the focus goes to the pane on that side; nothing at the tab's edge. */
@@ -3922,6 +3923,7 @@ body,
 .app-layout.app-layout--compact .sidebar-list .app-button,
 .app-layout.app-layout--compact .sidebar-footer .app-button,
 .app-layout.app-layout--compact .host-rail .rail-load-error-retry {
+	min-width: 44px;
 	min-height: 44px;
 }
 

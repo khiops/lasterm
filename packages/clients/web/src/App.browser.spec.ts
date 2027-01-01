@@ -2711,7 +2711,16 @@ describe("the host rail and the terminal list", () => {
 		expect(small(controls)).toEqual([]);
 	});
 
-	it("leave the panes 200 px in a window of 600 px", async () => {
+	it("offer a finger the button that loads the hosts again", async () => {
+		await page.viewport(390, 844);
+		await open({ answers: { "GET /api/hosts": () => new Response("{}", { status: 500 }) } });
+		await pressOn(toggle());
+		const { width, height } = box(`${rail} .rail-load-error-retry`);
+		expect(width).toBeGreaterThanOrEqual(44);
+		expect(height).toBeGreaterThanOrEqual(44);
+	});
+
+	it("leave the main area 200 px in a window of 600 px", async () => {
 		await page.viewport(600, 800);
 		const { hub } = await open({
 			ui: { layout: { sidebarWidth: 400, hostRailColumns: 5, hostRailBadgeSize: "large" } },

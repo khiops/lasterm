@@ -10,6 +10,7 @@ export interface ResizeOptions {
 	/** Released under this width, it folds instead: `onCollapse` is told, and its width stays. */
 	collapseThreshold?: number;
 	onCollapse?: () => void;
+	/** Told of a width the drag changed: an edge pressed and released in place changes none. */
 	onResizeEnd?: (width: number) => void;
 	/**
 	 * Which way a drag widens it: 1 (the default) when its edge is on its right, -1 when on its
@@ -66,8 +67,9 @@ export function useResizable(options: ResizeOptions): {
 			return;
 		}
 		stop();
+		const moved = width.value !== widthBefore;
 		widthBefore = null;
-		options.onResizeEnd?.(width.value);
+		if (moved) options.onResizeEnd?.(width.value);
 	}
 
 	function onMouseDown(e: MouseEvent): void {

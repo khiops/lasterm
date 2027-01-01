@@ -2797,7 +2797,7 @@ function togglePanels(): void {
 		beforePanels = before instanceof HTMLElement && before !== document.body ? before : null;
 		void nextTick(() => {
 			if (topModalDialog() === null)
-				(zoneItem('sidebar') ?? zoneItem('rail') ?? zoneEntry('sidebar'))?.focus();
+				(zoneItem('sidebar') ?? zoneItem('rail') ?? zoneEntry('sidebar') ?? zoneEntry('rail'))?.focus();
 		});
 	} else if (had) void nextTick(() => giveLostKeyboardBack(null));
 }
@@ -2818,7 +2818,7 @@ function closePanelsFloat(keyboard: 'back' | 'leave'): void {
 	const before = compactWindow.value ? (beforePanels ?? panelsButton()) : zoneEntry('rail');
 	const active = document.activeElement;
 	// In the palette too: it closes with its row, and gives the keyboard back to what opened it.
-	const had = keyboardInPanels() || active === document.body || active === panelsButton() ||
+	const had = keyboardInPanels() || active === document.body ||
 		active?.closest('[aria-modal="true"]') != null;
 	beforePanels = null;
 	sidePanels.closeFloating();
@@ -2843,7 +2843,11 @@ watch(filesPanelShown, (shown) => {
 
 /** A press beside a floating list closes it, and does what it does as well. */
 function onMainPressed(): void {
-	if (panelsFloat.value === 'list') closePanelsFloat('leave');
+	if (panelsFloat.value !== 'list') return;
+	const had = keyboardInPanels();
+	closePanelsFloat('leave');
+	// Nothing takes the keyboard on a press that lands on no control.
+	if (had) window.addEventListener('pointerup', () => giveLostKeyboardBack(null), { once: true });
 }
 
 /** So does the keyboard, taken there. */

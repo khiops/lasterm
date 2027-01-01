@@ -7738,6 +7738,14 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			await settle();
 			await click("Keep the terminal list open");
 			expect(kept()).toEqual(["true", "false"]);
+			// Nor does its button undo a fold made there.
+			localStorage.setItem(FOLDED, "true");
+			toggle()?.click();
+			await settle();
+			expect(kept()).toEqual(["true", "true"]);
+			toggle()?.click();
+			await settle();
+			expect(kept()).toEqual(["false", "true"]);
 		});
 
 		it("still works where nothing can be written", async () => {
@@ -7752,7 +7760,13 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 		});
 
 		it("neither follows nor writes it in a compact window", async () => {
-			await openCompact({ storage: { [FOLDED]: "false" } });
+			window.innerWidth = 390;
+			await open({ storage: { [FOLDED]: "false" } });
+			const set = vi.spyOn(Storage.prototype, "setItem");
+			onTestFinished(() => set.mockRestore());
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(LIST_FLOATING);
 			await press("Escape");
 			expect(shown()).toEqual(NEITHER);
 			toggle()?.click();
@@ -7761,6 +7775,7 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			await settle();
 			expect(shown()).toEqual(NEITHER);
 			expect(kept()).toEqual([null, "false"]);
+			expect(set.mock.calls.filter(([key]) => key === HIDDEN || key === FOLDED)).toEqual([]);
 			await resizeTo(1024);
 			expect(shown()).toEqual(BOTH);
 		});
@@ -8032,6 +8047,7 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 		it("stay when Esc closes a menu over them", async () => {
 			await openCompact();
 			await rightClick(row("T2"));
+			expect(document.querySelector("[data-app-menu]")).not.toBeNull();
 			await press("Escape");
 			expect(document.querySelector("[data-app-menu]")).toBeNull();
 			expect(shown()).toEqual(LIST_FLOATING);
@@ -8138,6 +8154,8 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			await settle();
 			expect(dot()).toBeNull();
 			list()?.querySelector<HTMLElement>(".group-header")?.click();
+			await settle();
+			expect(row("T2")).toBeNull();
 			await marked("T2");
 			expect(dot()).not.toBeNull();
 		});
@@ -8309,6 +8327,28 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			},
 		);
 
+		it("goes to their first control, when no host is there", async () => {
+			window.innerWidth = 390;
+			await open({ hosts: [], channels: [], layout: { tabs: [] } });
+			await chord();
+			expect(shown()).toEqual(LIST_FLOATING);
+			expect(document.activeElement?.closest(".host-rail, .channel-sidebar")).not.toBeNull();
+		});
+
+		it("goes to the files panel for a terminal chosen with Enter under it, maximized", async () => {
+			await openFloating();
+			focusPane("P1");
+			await press("E", { ctrl: true, shift: true });
+			await click("Maximize the files panel");
+			host(HOST_A)?.click();
+			await settle();
+			row("T2")?.focus();
+			await press("Enter");
+			await settle(20);
+			expect(tabShown()).toBe("T2");
+			expect(zoneWithKeyboard()).toBe("files");
+		});
+
 		it("goes to the files panel for a terminal chosen with Enter under a sheet", async () => {
 			window.innerWidth = 390;
 			await open({ storage: { "lasterm:files:open": "true" } });
@@ -8336,7 +8376,8 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			focusPane("P1");
 			await press("E", { ctrl: true, shift: true });
 			focusPane("P1");
-			expect(new Set(await walk(6))).toEqual(new Set(["files", "tabs", "pane"]));
+			// The files panel has two stops.
+			expect(await walk(6)).toEqual(["files", "files", "tabs", "pane", "files", "files"]);
 		});
 
 		it("stop at the button when there is no tab", async () => {
@@ -8461,6 +8502,9 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 		expect(toggle()?.getAttribute("aria-label")).toBe(
 			"Afficher la barre latérale, nouvelle activité",
 		);
+		useNotificationStore().clearChannel("T2");
+		await settle();
+		expect(toggle()?.getAttribute("aria-label")).toBe("Afficher la barre latérale");
 		await resizeTo(390);
 		toggle()?.click();
 		await settle();

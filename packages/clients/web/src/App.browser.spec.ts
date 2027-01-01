@@ -2717,9 +2717,23 @@ describe("the host rail and the terminal list", () => {
 			ui: { layout: { sidebarWidth: 400, hostRailColumns: 5, hostRailBadgeSize: "large" } },
 		});
 		expect(width(main)).toBeGreaterThanOrEqual(200);
+		expect(width(list)).toBe(144);
 		await page.viewport(1400, 800);
 		await vi.waitFor(() => expect(width(list)).toBe(400));
 		expect(hub.calls("PUT", "/api/config/ui")).toEqual([]);
+	});
+
+	it("give the keyboard to the terminal on a click that lands on no control", async () => {
+		await open({ storage: { "lasterm:panels:list-folded": "true" } });
+		await pressOn(host());
+		expect(document.activeElement).toBe(host());
+		const bar = box(".tab-bar");
+		await userEvent.click(document.querySelector(".terminal-main") as HTMLElement, {
+			position: { x: bar.right - box(main).left - 40, y: 16 },
+		});
+		await still();
+		expect(width(list)).toBe(0);
+		expect(document.activeElement?.closest("[data-pane-id]")).not.toBeNull();
 	});
 
 	it("give the keyboard back to the terminal on a click beside them, in a compact window", async () => {

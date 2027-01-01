@@ -41,6 +41,21 @@ describe("useResizable", () => {
 		fireMouseEvent("mouseup", 160);
 	});
 
+	it("keeps a width wider than it is drawn when the pointer does not move sideways", () => {
+		const ended: number[] = [];
+		const r = useResizable({
+			initialWidth: 400,
+			minWidth: 140,
+			maxWidth: 600,
+			drawnWidth: () => 144,
+			onResizeEnd: (width) => ended.push(width),
+		});
+		r.onMouseDown(new MouseEvent("mousedown", { clientX: 200, bubbles: true }));
+		fireMouseEvent("mousemove", 200);
+		fireMouseEvent("mouseup", 200);
+		expect(ended).toEqual([400]);
+	});
+
 	it("clamps to minWidth", () => {
 		const r = useResizable({ initialWidth: 200, minWidth: 140, maxWidth: 400 });
 		const e = new MouseEvent("mousedown", { clientX: 200, bubbles: true });

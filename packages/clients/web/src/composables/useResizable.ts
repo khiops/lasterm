@@ -41,7 +41,8 @@ export function useResizable(options: ResizeOptions): {
 		const delta = (e.clientX - startX) * (options.grows?.() ?? 1);
 		const newWidth = startWidth + delta;
 		collapses = options.collapseThreshold !== undefined && newWidth < options.collapseThreshold;
-		width.value = clamp(newWidth);
+		// Back where the drag started, or never moved: its own width, which may be wider than drawn.
+		width.value = delta === 0 && widthBefore !== null ? widthBefore : clamp(newWidth);
 	}
 
 	function stop(): void {

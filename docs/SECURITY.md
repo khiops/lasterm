@@ -267,7 +267,7 @@ no other port.
 **Trusting a device.** The pairing screen offers there, unticked, to trust the device for
 `[auth] token_ttl_days` (90 by default) without use, or until it is removed when that is 0. Such a
 pairing outlives a restart of Lasterm. A sign-in, a request or a message of an open window counts as a
-use; a download link and an answer to a ping do not.
+use; a download link, an answer to a ping and a page's own PING do not.
 
 Two pieces of advice follow from who may hold the port while Lasterm does not (stopped, the access off
 or blocked, the port changed). Another account of this computer can then listen on it, and the proxy

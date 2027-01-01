@@ -467,6 +467,7 @@
 				class="panels-veil"
 				tabindex="-1"
 				:aria-label="copy(appMessages.hidePanels)"
+				@mousedown.prevent
 				@click="closePanelsFloat('back')"
 			></button>
 			</div>
@@ -703,7 +704,7 @@ const sidebarResize = useResizable({
 	maxWidth: 400,
 	drawnWidth: () => listWidth.value,
 	collapseThreshold: 80,
-	onCollapse: () => sidePanels.setListFolded(true),
+	onCollapse: () => onFoldList(true, null),
 	onResizeEnd: (width) => saveLayout({ sidebarWidth: width }),
 });
 
@@ -1241,6 +1242,7 @@ commandPalette.onShowChannel.value = (channelId: string) => {
 };
 commandPalette.onSpawnProfile.value = () => closePanelsFloat('leave');
 commandPalette.onOpenHost.value = (hostId: string) => {
+	closePanelsFloat('leave');
 	const tabId = openPendingTab(hostId);
 	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId, tabId);
 };
@@ -2252,6 +2254,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	) {
 		event.preventDefault();
 		event.stopPropagation();
+		// Held since a text field or a menu had it: the press was theirs.
+		if (event.repeat) return;
 		heldActionKeys.add(event.key);
 		closePanelsFloat('back');
 		return;
@@ -2306,7 +2310,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		// The Nth profile of this host's menu, as the dropdown lists it — not
 		// the Nth of every profile, which on Windows launched a Linux shell.
 		event.preventDefault();
-		closePanelsFloat('leave');
+		closePanelsFloat('back');
 		void profilesStore.spawnNthHostProfile(profile);
 		return;
 	}
@@ -2556,6 +2560,14 @@ function focusActivePane(): boolean {
 	return target !== null;
 }
 
+/** The one item of a zone that takes Tab, its roving tabindex: a tab, a host, a terminal's row. */
+function zoneItem(zone: FocusZone): HTMLElement | null {
+	const item = document.querySelector<HTMLElement>(
+		`[data-focus-zone="${zone}"] [data-zone-item][tabindex="0"]`,
+	);
+	return item !== null && isTabbable(item) ? item : null;
+}
+
 /**
  * The element F6 lands on in a zone, or null for a zone hidden or with nothing to focus. The
  * files panel's is in its first part going forward, its last going back (`step`).
@@ -2570,9 +2582,8 @@ function zoneEntry(zone: FocusZone, step: 1 | -1 = 1): HTMLElement | null {
 	const el = document.querySelector<HTMLElement>(`[data-focus-zone="${zone}"]`);
 	// A zone folded away (`display: none`) is passed over.
 	if (el === null || !isRendered(el)) return null;
-	// The one item of the zone that takes Tab: its roving tabindex.
-	const item = el.querySelector<HTMLElement>('[data-zone-item][tabindex="0"]');
-	if (item !== null && isTabbable(item)) return item;
+	const item = zoneItem(zone);
+	if (item !== null) return item;
 	// The button beside the tabs, without a tab; a floating list without a row, its first control.
 	const first = zone === 'tabs' ? !compactPanelsOpen.value : panelsFloat.value !== 'none';
 	return first ? firstTabbable(el) : null;
@@ -2787,16 +2798,16 @@ function togglePanels(): void {
 		beforePanels = before instanceof HTMLElement && before !== document.body ? before : null;
 		void nextTick(() => {
 			if (topModalDialog() === null)
-				(zoneEntry('sidebar') ?? zoneEntry('rail') ?? firstTabbable(document.body))?.focus();
+				(zoneItem('sidebar') ?? zoneItem('rail') ?? zoneEntry('sidebar'))?.focus();
 		});
 	} else if (had) void nextTick(() => giveLostKeyboardBack(null));
 }
 
-/** The list's own button: the arrow folds it, the pin docks it again. */
-function onFoldList(folded: boolean): void {
+/** The list's own button: the arrow folds it, the pin docks it again. Its edge, dragged shut, folds it too. */
+function onFoldList(folded: boolean, keyboardTo: HTMLElement | null = zoneEntry('rail')): void {
 	const had = keyboardInPanels();
 	sidePanels.setListFolded(folded);
-	if (had && folded) void nextTick(() => giveLostKeyboardBack(zoneEntry('rail')));
+	if (had && folded) void nextTick(() => giveLostKeyboardBack(keyboardTo));
 }
 
 /**
@@ -3864,7 +3875,8 @@ body,
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.app-layout > .floating-panel {
+	.app-layout > .floating-panel,
+	.app-layout:not(.app-layout--compact) > .channel-sidebar.floating-panel {
 		animation: none;
 	}
 }

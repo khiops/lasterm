@@ -7984,6 +7984,7 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 				async () => list()?.querySelector<HTMLElement>(".sidebar-header__new-btn")?.click(),
 			],
 			["a profile's shortcut", () => press("1", { ctrl: true, shift: true })],
+			["a host chosen in the palette, which opens a terminal", () => runPaletteRow("bravo")],
 			["the veil", async () => veil()?.click()],
 			["Esc", () => press("Escape")],
 			["the chord", () => chord()],
@@ -8162,7 +8163,9 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 		});
 
 		it("goes with a terminal deleted here, or on another host by another window", async () => {
-			const { hub } = await openFolded();
+			const { hub } = await openFolded({
+				channels: [live("T1"), { ...live("T2"), status: "dead" }, live("B1", HOST_B)],
+			});
 			await marked("B1");
 			expect(dot()).not.toBeNull();
 			hub.channels = hub.channels.filter((c) => c.id !== "B1");
@@ -8208,6 +8211,48 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			expect(document.activeElement).toBe(row("T1"));
 			await press("Escape");
 			expect(document.activeElement).toBe(toggle());
+		});
+
+		it("goes to the selected host, when its list has no row", async () => {
+			await openCompact({ channels: [live("T1")] });
+			host(HOST_B)?.click();
+			await settle();
+			await press("Escape");
+			toggle()?.click();
+			await settle();
+			expect(row("T1")).toBeNull();
+			expect(document.activeElement).toBe(host(HOST_B));
+		});
+
+		it("goes to the pane when the edge of the list that had it is dragged shut", async () => {
+			await open();
+			row("T1")?.focus();
+			await drag(1, 248, 40);
+			await release(40);
+			expect(shown()).toEqual(RAIL_ALONE);
+			expect(paneWithKeyboard()).toBe("P1");
+		});
+
+		it("goes back when a profile's shortcut starts nothing", async () => {
+			window.innerWidth = 390;
+			await open();
+			const input = focusPane("P1");
+			await chord();
+			await press("9", { ctrl: true, shift: true });
+			expect(shown()).toEqual(NEITHER);
+			expect(document.activeElement).toBe(input);
+		});
+
+		it("stays in the floating list while the Esc that ended a rename is held", async () => {
+			await openFloating();
+			await menuEntry("T2", "Rename");
+			expect(list()?.querySelector("input")).toBe(document.activeElement);
+			await press("Escape");
+			await press("Escape", { repeat: true });
+			expect(shown()).toEqual(LIST_FLOATING);
+			await press("Escape", { phase: "keyup" });
+			await press("Escape");
+			expect(shown()).toEqual(RAIL_ALONE);
 		});
 
 		it("goes back to the terminal on Esc, when the chord opened them from it", async () => {

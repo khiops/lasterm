@@ -4,7 +4,7 @@
  * browser.
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 
 vi.mock("./services/ws-client.js", () =>
 	import("./App.doubles.fixture.js").then((m) => m.wsClientModule),
@@ -2720,6 +2720,34 @@ describe("the host rail and the terminal list", () => {
 		await page.viewport(1400, 800);
 		await vi.waitFor(() => expect(width(list)).toBe(400));
 		expect(hub.calls("PUT", "/api/config/ui")).toEqual([]);
+	});
+
+	it("give the keyboard back to the terminal on a click beside them, in a compact window", async () => {
+		await page.viewport(390, 800);
+		await open();
+		const had = focusPane("P1");
+		await userEvent.keyboard("{Control>}{Shift>}B{/Shift}{/Control}");
+		await still();
+		expect(document.activeElement).not.toBe(had);
+		await userEvent.click(document.querySelector(".panels-veil") as HTMLElement, {
+			position: { x: 370, y: 300 },
+		});
+		await still();
+		expect(width(list)).toBe(0);
+		expect(document.activeElement).toBe(had);
+	});
+
+	it("appear at once under reduced motion", async () => {
+		await cdp().send("Emulation.setEmulatedMedia", {
+			features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+		});
+		onTestFinished(async () => {
+			await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+		});
+		await open({ storage: { "lasterm:panels:list-folded": "true" } });
+		host().click();
+		await settle(1);
+		expect(getComputedStyle(document.querySelector(list) as Element).animationName).toBe("none");
 	});
 
 	it("slide in, in less than 200 ms", async () => {

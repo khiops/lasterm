@@ -1641,8 +1641,24 @@ from `channels` has ended or is unknown.
 { type: "PONG" }
 ```
 
-The hub answers a PING with a PONG. No client sends one on a timer today, and the hub closes no
-socket for a missing one.
+The hub answers a PING with a PONG, in the order of the frames it receives, and closes no socket for a
+missing one. A PING is checked against the token like any frame, and is not a use of it.
+
+**In a browser**, the page sends one to learn whether the hub still answers, since a network can go
+away without closing the socket (#1562): every 15 s once the hub has answered its AUTH; 1 s after
+something is typed; and when the page is shown again or the network comes back. Any message of the hub
+is an answer. Without one for two waits of 7.5 s in a row (3 s when the page is shown again or the
+network comes back), and with nothing leaving of what it still had to send, the page gives the
+socket up and reconnects, as after any loss. An AUTH starts the same waits. Each socket given up this
+way doubles the waits, up to eight times, until a PONG comes, so that one long message on a slow link
+does not end every connection. A retry that has not connected within 15 s gives way to the next one.
+
+So a silent loss is noticed at most 30 s after it, and at most 16 s after the first thing typed, when
+the page's timers run on time; a browser slows those of a hidden page. What is typed in between may be
+lost. An INPUT sent before a PING that was answered did reach the hub; when the connection ends with
+one that has no such proof, the page says that it may not have arrived, and never sends it again.
+
+The desktop application, whose hub runs on the same computer, sends no PING.
 
 ### 4.9 HOST_VERIFY (SSH Fingerprint)
 

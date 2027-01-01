@@ -1,6 +1,6 @@
 // The browser's client, alone and under the session store. `desktop-ws-client.spec.ts` drives the desktop's over Tauri's IPC, and
 // `stores/session.spec.ts` replaces the client altogether: neither runs this one.
-import { decodeMessage, encodeMessage, isValidUlid } from "@lasterm/shared";
+import { decodeMessage, encodeMessage, isValidUlid, type ProtocolMessage } from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConfigStore } from "../stores/config.js";
@@ -24,7 +24,10 @@ class FakeSocket {
 
 	readyState: number = FakeSocket.CONNECTING;
 	binaryType = "blob";
+	bufferedAmount = 0;
 	readonly sent: string[] = [];
+	/** The hub answers each PING, in order; a network that went silent brings nothing. */
+	answers = false;
 	/** The window its AUTH named. */
 	windowId: string | undefined;
 	onopen: (() => void) | null = null;
@@ -40,6 +43,7 @@ class FakeSocket {
 		const message = decodeMessage(data);
 		this.sent.push(message.type);
 		if (message.type === "AUTH" && "windowId" in message) this.windowId = message.windowId;
+		if (message.type === "PING" && this.answers) this.bring({ type: "PONG" });
 	}
 
 	/** Starts the close, as in a browser: its event comes later (`closed`). */
@@ -68,7 +72,11 @@ class FakeSocket {
 	}
 
 	receive(clientId: string): void {
-		this.onmessage?.({ data: encodeMessage({ type: "AUTH_OK", clientId }).slice().buffer });
+		this.bring({ type: "AUTH_OK", clientId });
+	}
+
+	bring(message: ProtocolMessage): void {
+		this.onmessage?.({ data: encodeMessage(message).slice().buffer });
 	}
 }
 
@@ -116,7 +124,8 @@ describe("the browser's hub client", () => {
 		await vi.advanceTimersByTimeAsync(500);
 
 		const asked = client.connect(HUB);
-		expect(vi.getTimerCount()).toBe(0);
+		// No retry is left: the one timer bounds this dial.
+		expect(vi.getTimerCount()).toBe(1);
 		// Past the retry's time while this dial is still unanswered.
 		await vi.advanceTimersByTimeAsync(5000);
 		socket(1).open();
@@ -435,6 +444,284 @@ describe("the browser's hub client", () => {
 		await Promise.all(asked);
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(FakeSocket.dialed).toHaveLength(3);
+	});
+
+	describe("when the network goes away without closing the socket (#1562)", () => {
+		const CHANNEL = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
+		const output: ProtocolMessage = {
+			type: "OUTPUT",
+			channelId: CHANNEL,
+			seq: 1,
+			data: new Uint8Array([97]),
+			ts: "2027-01-01T00:00:00.000Z",
+		};
+		const type = (text: string) =>
+			client.send({ type: "INPUT", channelId: CHANNEL, data: new TextEncoder().encode(text) });
+		const pings = (index: number) => socket(index).sent.filter((sent) => sent === "PING").length;
+		const show = (state: "hidden" | "visible") => {
+			vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+			document.dispatchEvent(new Event("visibilitychange"));
+		};
+
+		/** Connected and signed in, with a hub that answers. */
+		async function signedIn(): Promise<void> {
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			await connected();
+			client.send({ type: "AUTH", token: "t" });
+			socket(0).answers = true;
+			socket(0).receive("client-0");
+		}
+
+		it("gives the socket up within 30 s with nothing typed, and reconnects", async () => {
+			await signedIn();
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(pings(0)).toBe(1);
+			socket(0).answers = false;
+			await vi.advanceTimersByTimeAsync(29_999);
+			expect(client.isConnected).toBe(true);
+			expect(disconnected).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(client.isConnected).toBe(false);
+			expect(disconnected.mock.calls).toEqual([[false]]);
+			expect(socket(0).readyState).toBe(FakeSocket.CLOSING);
+
+			await vi.advanceTimersByTimeAsync(1000);
+			socket(1).open();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(reconnected).toHaveBeenCalledTimes(1);
+			// The old socket's end, when the network brings it at last, changes nothing.
+			socket(0).closed();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(client.isConnected).toBe(true);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+		});
+
+		it("gives it up 16 s after something typed, says it is in doubt, and never sends it again", async () => {
+			await signedIn();
+			socket(0).answers = false;
+			type("ls\r");
+			await vi.advanceTimersByTimeAsync(500);
+			type("pwd\r");
+			await vi.advanceTimersByTimeAsync(15_499);
+			expect(disconnected).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(disconnected.mock.calls).toEqual([[true]]);
+			expect(() => type("late")).toThrow("not connected");
+
+			await vi.advanceTimersByTimeAsync(1000);
+			socket(1).open();
+			await vi.advanceTimersByTimeAsync(0);
+			client.send({ type: "AUTH", token: "t" });
+			socket(1).answers = true;
+			socket(1).receive("client-1");
+			expect(socket(0).sent.filter((sent) => sent === "INPUT")).toHaveLength(2);
+			expect(socket(1).sent).not.toContain("INPUT");
+			// Nothing was typed on this one, which has answered no PING yet.
+			socket(1).closed();
+			expect(disconnected.mock.calls).toEqual([[true], [false]]);
+		});
+
+		it("says nothing is in doubt once the hub answered after it, and tells what came later apart", async () => {
+			await signedIn();
+			type("ls\r");
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(pings(0)).toBe(1);
+			socket(0).closed();
+			expect(disconnected.mock.calls).toEqual([[false]]);
+
+			await vi.advanceTimersByTimeAsync(1000);
+			socket(1).open();
+			await vi.advanceTimersByTimeAsync(0);
+			socket(1).receive("client-1");
+			type("a");
+			await vi.advanceTimersByTimeAsync(1000);
+			type("b");
+			// The answer to the PING sent before "b": it proves "a" alone.
+			socket(1).bring({ type: "PONG" });
+			// So does any output, whenever it was sent.
+			socket(1).bring(output);
+			socket(1).closed();
+			expect(disconnected.mock.calls).toEqual([[false], [true]]);
+		});
+
+		it.each([
+			["the focus", "\u001b[O", false],
+			["a mouse event", "\u001b[<0;10;5M", false],
+			["the cursor's position", "\u001b[24;80R", false],
+			["a colour", "\u001b]11;rgb:0000/0000/0000\u001b\\", false],
+			["an arrow key", "\u001b[A", true],
+			["Alt+]", "\u001b]", true],
+			["Shift+F3", "\u001b[1;2R", true],
+			["a pasted text", "\u001b[200~ls\u001b[201~", true],
+		])("takes %s for what it is: typed or sent by the terminal itself", async (_, data, typed) => {
+			await signedIn();
+			socket(0).answers = false;
+			type(data);
+			socket(0).closed();
+			expect(disconnected.mock.calls).toEqual([[typed]]);
+		});
+
+		it("keeps a connection on which anything comes, whatever the answers' delay", async () => {
+			await signedIn();
+			socket(0).answers = false;
+			for (let second = 0; second < 300; second += 7) {
+				await vi.advanceTimersByTimeAsync(7000);
+				socket(0).bring(output);
+			}
+			expect(disconnected).not.toHaveBeenCalled();
+		});
+
+		it("keeps a connection on which a long message still leaves", async () => {
+			await signedIn();
+			socket(0).answers = false;
+			socket(0).bufferedAmount = 1_000_000;
+			for (let second = 0; second < 120; second++) {
+				await vi.advanceTimersByTimeAsync(1000);
+				socket(0).bufferedAmount -= 8000;
+			}
+			expect(disconnected).not.toHaveBeenCalled();
+			// It leaves no more.
+			await vi.advanceTimersByTimeAsync(22_500);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+		});
+
+		it("leaves the hub a whole wait after a timer that fired late", async () => {
+			await signedIn();
+			socket(0).answers = false;
+			await vi.advanceTimersByTimeAsync(15_000);
+			// Asleep with the wait under way: it ends at the wake, before the network brings anything.
+			await vi.advanceTimersByTimeAsync(7500);
+			expect(pings(0)).toBe(2);
+			await vi.advanceTimersByTimeAsync(7000);
+			socket(0).bring({ type: "PONG" });
+			socket(0).answers = true;
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(disconnected).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			["the page is shown again", () => show("visible")],
+			["the page comes back from the cache", () => window.dispatchEvent(new Event("pageshow"))],
+			["the network comes back", () => window.dispatchEvent(new Event("online"))],
+		])("asks at once when %s, and gives up after 6 s", async (_, wake) => {
+			await signedIn();
+			socket(0).answers = false;
+			// A wait of the usual length is under way: the short one takes its place.
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(pings(0)).toBe(1);
+			wake();
+			expect(pings(0)).toBe(2);
+			await vi.advanceTimersByTimeAsync(5999);
+			expect(disconnected).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+		});
+
+		it("keeps the connection when the page is shown again and the hub answers", async () => {
+			await signedIn();
+			show("hidden");
+			expect(pings(0)).toBe(0);
+			show("visible");
+			expect(pings(0)).toBe(1);
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(disconnected).not.toHaveBeenCalled();
+		});
+
+		it("dials the retry at once when the network comes back, and only one", async () => {
+			await signedIn();
+			socket(0).closed();
+			window.dispatchEvent(new Event("online"));
+			window.dispatchEvent(new Event("online"));
+			expect(FakeSocket.dialed).toHaveLength(2);
+			socket(1).open();
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(reconnected).toHaveBeenCalledTimes(1);
+			expect(FakeSocket.dialed).toHaveLength(2);
+		});
+
+		it("gives up a retry that nobody answers after 15 s, for the next one", async () => {
+			await signedIn();
+			socket(0).closed();
+			await vi.advanceTimersByTimeAsync(1000);
+			await vi.advanceTimersByTimeAsync(14_999);
+			expect(socket(1).readyState).toBe(FakeSocket.CONNECTING);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(socket(1).readyState).toBe(FakeSocket.CLOSING);
+			await vi.advanceTimersByTimeAsync(2000);
+			socket(2).open();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(client.isConnected).toBe(true);
+			expect(reconnected).toHaveBeenCalledTimes(1);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+		});
+
+		it("asks nothing before the hub answered the sign-in, and gives that up too", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			await connected();
+			client.send({ type: "AUTH", token: "t" });
+			show("visible");
+			await vi.advanceTimersByTimeAsync(14_999);
+			expect(socket(0).sent).toEqual(["AUTH"]);
+			expect(disconnected).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+		});
+
+		it("waits longer on each next connection until the hub answers one, for a slow link", async () => {
+			await signedIn();
+			socket(0).answers = false;
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1000);
+			socket(1).open();
+			await vi.advanceTimersByTimeAsync(0);
+			// Signed in, then one message that takes long to come.
+			socket(1).receive("client-1");
+			await vi.advanceTimersByTimeAsync(15_000 + 29_999);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+			socket(1).bring({ type: "PONG" });
+			// An answer: the usual waits again.
+			await vi.advanceTimersByTimeAsync(1 + 15_000);
+			expect(disconnected).toHaveBeenCalledTimes(2);
+		});
+
+		it("asks nothing more once closed on purpose", async () => {
+			await signedIn();
+			type("ls\r");
+			client.close();
+			expect(disconnected.mock.calls).toEqual([[false]]);
+			expect(vi.getTimerCount()).toBe(0);
+			show("visible");
+			window.dispatchEvent(new Event("online"));
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(pings(0)).toBe(0);
+			expect(FakeSocket.dialed).toHaveLength(1);
+		});
+
+		it("covers the terminals and says what was typed may be lost, until the person closes it", async () => {
+			setActivePinia(createPinia());
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			vi.spyOn(useRecordingsStore(), "refresh").mockResolvedValue();
+			const session = useSessionStore();
+			const first = session.connect();
+			socket(0).open();
+			await vi.advanceTimersByTimeAsync(0);
+			socket(0).receive("client-0");
+			await first;
+			expect(session.connected).toBe(true);
+			session.wsClient.send({ type: "INPUT", channelId: CHANNEL, data: new Uint8Array([97]) });
+			await vi.advanceTimersByTimeAsync(16_000);
+			// What a pane's "Reconnecting" cover follows.
+			expect(session.connected).toBe(false);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(useToastStore().messages).toMatchObject([
+				{
+					level: "warning",
+					text: "The connection was lost. What you typed last may not have reached the terminal: check before typing it again.",
+				},
+			]);
+			session.disconnect();
+		});
 	});
 
 	it("reconnects even when a listener fails", async () => {

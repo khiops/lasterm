@@ -10,7 +10,10 @@ import { markRaw, ref, watch } from "vue";
 import { showSimpleNotification } from "../composables/useDesktopNotifications.js";
 import { message } from "../i18n/messages.js";
 import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
-import { terminalNotificationMessages } from "../i18n/terminal-notice-messages.js";
+import {
+	terminalNoticeMessages,
+	terminalNotificationMessages,
+} from "../i18n/terminal-notice-messages.js";
 import { createWsClient } from "../services/ws-client.js";
 import { hubWsUrl, initAssetAccess } from "../utils/hub-url.js";
 import { isRuntimeCode, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
@@ -75,6 +78,7 @@ export const useSessionStore = defineStore("session", () => {
 	let _authPromise: Promise<void> | null = null;
 	/** The latest handshake: the only one that acts on the hub's answer. */
 	let _latestHandshake = 0;
+	let _inputInDoubtToast: number | null = null;
 
 	/**
 	 * Connect to hub WebSocket, send AUTH, then wait for AUTH_OK or AUTH_FAIL.
@@ -134,8 +138,9 @@ export const useSessionStore = defineStore("session", () => {
 
 		// Install lifecycle truth before any authentication or setup can fail.
 		// Desktop transport errors and clean closes both mean no live session.
-		_unsubs.disconnect = wsClient.onDisconnect(() => {
+		_unsubs.disconnect = wsClient.onDisconnect((inputInDoubt) => {
 			connected.value = false;
+			if (inputInDoubt) _sayInputInDoubt();
 			authenticated.value = false;
 			_abandonRefresh();
 			useKeybindingsStore().disconnected();
@@ -158,6 +163,21 @@ export const useSessionStore = defineStore("session", () => {
 
 		// Authenticate immediately after connecting
 		await _authenticate();
+	}
+
+	/**
+	 * Something typed just before the connection was lost may not have arrived, and nothing sends
+	 * it again: said until the person closes it, once whatever the number of losses (#1562).
+	 */
+	function _sayInputInDoubt(): void {
+		const toasts = useToastStore();
+		const language = useDisplayLanguageStore();
+		if (_inputInDoubtToast !== null) toasts.dismiss(_inputInDoubtToast);
+		_inputInDoubtToast = toasts.show(
+			"warning",
+			() => message(language.locale, terminalNoticeMessages.inputInDoubt),
+			null,
+		);
 	}
 
 	/**

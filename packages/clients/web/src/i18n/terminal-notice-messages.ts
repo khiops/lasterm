@@ -70,6 +70,15 @@ export const terminalNoticeMessages = {
 		"您输入的内容已被丢弃：此终端当前不接受输入",
 		"入力内容は破棄されました。この端末は入力を受け付けていません",
 	],
+	inputInDoubt: [
+		"The connection was lost. What you typed last may not have reached the terminal: check before typing it again.",
+		"La connexion a été perdue. Votre dernière saisie n’est peut-être pas arrivée au terminal : vérifiez avant de la retaper.",
+		"Se perdió la conexión. Es posible que lo último que escribiste no haya llegado al terminal: compruébalo antes de volver a escribirlo.",
+		"Die Verbindung wurde unterbrochen. Ihre letzte Eingabe ist vielleicht nicht im Terminal angekommen: Prüfen Sie das, bevor Sie sie wiederholen.",
+		"A conexão foi perdida. O que você digitou por último pode não ter chegado ao terminal: verifique antes de digitar de novo.",
+		"连接已断开。您最后输入的内容可能没有到达终端：重新输入前请先检查。",
+		"接続が切れました。最後に入力した内容が端末に届いていない可能性があります。再入力する前に確認してください。",
+	],
 	outputDropped: [
 		"output between this screen and now was dropped",
 		"la sortie produite entre cet écran et maintenant a été perdue",

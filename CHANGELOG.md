@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.33.0](https://github.com/khiops/lasterm/compare/v0.32.0...v0.33.0) (2027-01-01)
+
+
+### Features
+
+* **web:** hide the host rail and the terminal list with a button ([#1564](https://github.com/khiops/lasterm/issues/1564)) ([f01cc59](https://github.com/khiops/lasterm/commit/f01cc5909ae18361b24363b6d18207da6af37fe3)), refs [#1560](https://github.com/khiops/lasterm/issues/1560)
+* **web:** remote access in the settings page Devices ([#1561](https://github.com/khiops/lasterm/issues/1561)) ([6a78957](https://github.com/khiops/lasterm/commit/6a7895749d566541c006de54ca22be7d858913be))
+
+
+### Bug Fixes
+
+* **web:** notice a connection that went silent, and say what may be lost ([#1563](https://github.com/khiops/lasterm/issues/1563)) ([1deece0](https://github.com/khiops/lasterm/commit/1deece0cff9340f0da95779b13cd06d9ec7656b3)), refs [#1562](https://github.com/khiops/lasterm/issues/1562)
+
+
+### Documentation
+
+* **store:** announce in the next release what 0.32.0 did not ([#1568](https://github.com/khiops/lasterm/issues/1568)) ([9315d8b](https://github.com/khiops/lasterm/commit/9315d8b4a8927de5d5a735f856040dd6e04fd66f))
+
 ## [0.32.0](https://github.com/khiops/lasterm/compare/v0.31.2...v0.32.0) (2027-01-01)
 
 

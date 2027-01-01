@@ -295,8 +295,8 @@ name.
 
 Restarting Lasterm alone is not enough: a trusted pairing outlives it. The lost device cannot
 disconnect the desktop application meanwhile. It can disconnect a browser window of this computer:
-without the desktop application, start by stopping Lasterm, writing `enabled = false` under `[access]`
-in `config.toml` and starting it again, then go on with step 2.
+without the desktop application, turn the access off in the file at once, as step 1 says for a damaged
+`config.toml`, then go on with step 2.
 
 This holds against someone who picks the device up and uses the page. Someone who worked in its
 terminals acted as this account: they could read `auth.json`, and what they started or changed stays. Then

@@ -60,23 +60,21 @@ const root = ref<HTMLElement | null>(null);
 
 /** What the other device opens, while the remote access is open (#96). Without it, the code alone. */
 const address = ref<string | null>(null);
-let addressKnown = false;
-let giveUpAddress: AbortController;
+let addressRead: AbortController | null = null;
 let closed = false;
 async function readAddress(): Promise<void> {
-	giveUpAddress = new AbortController();
-	try {
-		const access = await readRemoteAccess(giveUpAddress);
-		if (access.state === "open") address.value = access.address;
-		addressKnown = true;
-	} catch {
-		// Read once more when a code is asked for.
-	}
+	addressRead?.abort();
+	const mine = new AbortController();
+	addressRead = mine;
+	const access = await readRemoteAccess(mine);
+	// The desktop's relay ends no request: an older answer never replaces a newer one.
+	if (addressRead === mine) address.value = access.state === "open" ? access.address : null;
 }
-const addressRead = readAddress();
+// Read again with each code: one that fails here says so then.
+readAddress().catch(() => {});
 onUnmounted(() => {
 	closed = true;
-	giveUpAddress.abort();
+	addressRead?.abort();
 });
 
 const loading = ref(false);
@@ -124,9 +122,8 @@ async function generate(): Promise<void> {
 	clearCountdown();
 
 	try {
-		// The code never shows before the address and its advice.
-		await addressRead;
-		if (!addressKnown && !closed) await readAddress();
+		// The access may have changed since, and the code never shows before its address and advice.
+		await readAddress();
 		if (closed) return;
 		const res = await hubFetch(`${hubBaseUrl()}/api/pair`, {
 			method: "POST",

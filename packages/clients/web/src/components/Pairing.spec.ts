@@ -1,5 +1,5 @@
 import { createPinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -332,6 +332,7 @@ describe("the dialog that gives a code", () => {
 		access = { state: "open", address: "https://desk.example.ts.net" };
 		let give: () => void = () => {};
 		accessHeld = new Promise((resolve) => (give = resolve));
+		onTestFinished(() => give());
 		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
 		mount(PairingCodeGenerator);
 		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
@@ -343,16 +344,39 @@ describe("the dialog that gives a code", () => {
 		expect(address()).not.toBeNull();
 	});
 
-	it("reads the address again when it could not be read at first", async () => {
+	it("gives no code while the remote access cannot be read, and says why", async () => {
 		access = null;
 		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
 		mount(PairingCodeGenerator);
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await vi.waitFor(() => expect(root.textContent).toContain("The hub answered 503."));
+		expect(root.querySelector(".code-value")).toBeNull();
+	});
+
+	it("takes the address away once the access is closed", async () => {
 		access = { state: "open", address: "https://desk.example.ts.net" };
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		await vi.waitFor(() => expect(address()).not.toBeNull());
+		access = { state: "off", address: "https://desk.example.ts.net" };
 		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
 		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
-		expect(address()).not.toBeNull();
+		expect(address()).toBeNull();
 	});
+
+	it.each([null, { state: "blocked", address: "https://desk.example.ts.net" }])(
+		"reads the access again with the code: %j at first",
+		async (first) => {
+			access = first;
+			answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+			mount(PairingCodeGenerator);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			access = { state: "open", address: "https://desk.example.ts.net" };
+			root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+			await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+			expect(address()).not.toBeNull();
+		},
+	);
 
 	it("gives the keyboard to the code's copy button, not to the address's", async () => {
 		access = { state: "open", address: "https://desk.example.ts.net" };

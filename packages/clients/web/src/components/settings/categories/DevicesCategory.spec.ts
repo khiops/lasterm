@@ -835,6 +835,18 @@ describe("Settings › Devices: the remote access", () => {
 		},
 	);
 
+	it("sends what is typed over the settings of an open access", async () => {
+		access = open();
+		await mount();
+		await click("Change", section());
+		await type("port", "05000");
+		await type("address", "https://new.example.com");
+		await submit();
+		expect(changes).toEqual([{ enabled: true, address: "https://new.example.com", port: 5000 }]);
+		expect(state()).toBe("Open, port 5000 on this computer");
+		expect(words(section().querySelector("code"))).toBe("https://new.example.com");
+	});
+
 	it("turns off with enabled alone, and shows the state answered", async () => {
 		access = open();
 		await mount();
@@ -911,15 +923,16 @@ describe("Settings › Devices: the remote access", () => {
 			for (const give of gets) give(json(access));
 		});
 		await flush(5_000);
-		// None is asked for until the answer: it could only say what was before.
-		expect(gets).toHaveLength(0);
+		const askedBefore = gets.length;
 
 		put.give(json(open({ enabled: false, state: "off" })));
+		await flush();
+		for (const give of gets.slice(0, askedBefore)) give(json(open()));
 		await flush();
 
 		expect(state()).toBe("Off");
 		// The one asked for since is heard.
-		expect(gets).toHaveLength(1);
+		expect(gets).toHaveLength(askedBefore + 1);
 		gets.at(-1)?.(json(open({ port: 4999 })));
 		await flush();
 		expect(state()).toBe("Open, port 4999 on this computer");
@@ -993,18 +1006,20 @@ describe("Settings › Devices: the remote access", () => {
 		);
 		expect(said()).toContain("It must let WebSockets through too.");
 		expect(said()).toContain(
-			"If other people have an account on this computer, do not choose to trust a device when you pair it",
+			"If other people have an account on this computer, do not choose to trust a device when you pair it: whenever Lasterm is not using the port that the proxy sends to, they could pass themselves off as Lasterm. Whatever you choose, take the port out of the proxy while the access is off.",
 		);
+		expect(said()).toContain("must be ready for it first: names, HTTPS and rights.");
 	});
 
 	it("does not say that a text changed since was copied", async () => {
 		let copied: () => void = () => {};
-		const writeText = () => new Promise<void>((resolve) => (copied = resolve));
+		const writeText = vi.fn(() => new Promise<void>((resolve) => (copied = resolve)));
 		vi.stubGlobal("navigator", { clipboard: { writeText } });
 		onTestFinished(() => void vi.unstubAllGlobals());
 		await mount();
 		await click("Turn on…", section());
 		await click("Copy", section());
+		expect(writeText.mock.calls).toEqual([["tailscale serve --bg 4300"]]);
 		await type("port", "4567");
 		copied();
 		await flush();
@@ -1089,6 +1104,10 @@ describe("Settings › Devices: the remote access", () => {
 		await mount();
 		await click("Change", section());
 		expect(notes("port")).toBe("");
+		// The same one, written otherwise.
+		await type("port", "04300");
+		expect(notes("port")).toBe("");
+		expect(words(section().querySelector("code"))).toBe("tailscale serve --bg 4300");
 		await type("port", "4301");
 		expect(notes("port")).toBe(
 			"The proxy must follow: send it to the new port, or run the command below again, and take port 4300 out of it.",
@@ -1108,10 +1127,14 @@ describe("Settings › Devices: the remote access", () => {
 			const reason = now === "blocked" ? { code: "PORT_UNAVAILABLE", message: "EADDRINUSE" } : null;
 			access = open({ may_change: false, state: now, reason });
 			await mount();
-			if (now === "open") {
-				expect(state()).toBe("Open");
-				expect(words(section().querySelector("code"))).toBe(ADDRESS);
-			}
+			expect(state()).toBe(
+				{
+					open: "Open",
+					off: "Off",
+					blocked: "Closed: port 4300 cannot be used (EADDRINUSE)",
+				}[now],
+			);
+			if (now !== "off") expect(words(section().querySelector("code"))).toBe(ADDRESS);
 			expect(said()).toContain(
 				"You are on a paired device. To change the access or turn it off, open Lasterm on the computer where it runs.",
 			);

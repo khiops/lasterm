@@ -33,7 +33,7 @@
 					<p v-if="failure?.kind === 'port'" class="remote-error text-error" role="alert">
 						{{ text(copy.portRefused, { detail: failure.detail }) }}
 					</p>
-					<p v-if="access.address !== null && port !== String(access.port)" class="note">
+					<p v-if="access.address !== null && String(typedPort) !== String(access.port)" class="note">
 						{{ text(copy.portChanged, { port: access.port }) }}
 					</p>
 				</div>
@@ -189,10 +189,14 @@ const whatToDo = computed(() => {
 /** What the person types; null while the form is closed. */
 const draft = ref<{ port: string; address: string } | null>(null);
 const port = computed(() => draft.value?.port.trim() ?? "");
+/** The number typed, written as a number is; anything else as typed. */
+const typedPort = computed(() => (/^\d+$/.test(port.value) ? Number(port.value) : port.value));
 /** What is typed is a port: nothing else goes in a command to copy. */
-const isPort = computed(() => /^[1-9]\d{0,4}$/.test(port.value) && Number(port.value) <= 65535);
-const tailscaleCommand = computed(() => `tailscale serve --bg ${port.value}`);
-const localAddress = computed(() => `http://127.0.0.1:${port.value}`);
+const isPort = computed(
+	() => typeof typedPort.value === "number" && typedPort.value >= 1 && typedPort.value <= 65535,
+);
+const tailscaleCommand = computed(() => `tailscale serve --bg ${typedPort.value}`);
+const localAddress = computed(() => `http://127.0.0.1:${typedPort.value}`);
 const addressChanged = computed(() => {
 	const kept = props.access?.address ?? null;
 	return kept !== null && draft.value !== null && originOf(draft.value.address) !== originOf(kept);
@@ -269,7 +273,7 @@ async function submit(): Promise<void> {
 		enabled: true,
 		address: draft.value.address.trim(),
 		// Anything else is sent as typed: the hub says what is wrong with it.
-		port: /^\d+$/.test(port.value) ? Number(port.value) : port.value,
+		port: typedPort.value,
 	});
 	const refused = failure.value?.kind;
 	if (made) hideForm();

@@ -923,6 +923,68 @@ describe("TerminalPane recovery", () => {
 		expect(covered()).toBe(false);
 	});
 
+	it("sends nothing typed under that cover, then or later (#1562)", async () => {
+		await openLive();
+		writer();
+		const session = useSessionStore();
+		session.connected = false;
+		await settle();
+		session.connected = true;
+		await settle();
+		terminal().input("under");
+		session.reconnectCount++;
+		await settle();
+		terminal().input("under");
+		attachOk(T, "LIVE");
+		await settle();
+		expect(inputsTo()).toEqual([]);
+		terminal().input("after");
+		expect(inputsTo()).toEqual([T]);
+	});
+
+	it("is covered no more once its terminal is refused, or not answered for (#1562)", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		await openLive();
+		const covered = () => root.querySelector(".reconnecting-overlay") !== null;
+		const session = useSessionStore();
+		const reconnects = async () => {
+			session.connected = false;
+			await settle();
+			session.connected = true;
+			session.reconnectCount++;
+			await settle();
+			expect(covered()).toBe(true);
+		};
+		await reconnects();
+		await vi.advanceTimersByTimeAsync(12_000);
+		await settle();
+		expect(errorBox()?.textContent).toContain("ATTACH timeout");
+		expect(covered()).toBe(false);
+		await reconnects();
+		refuse(T);
+		await settle();
+		expect(card()).not.toBeNull();
+		expect(covered()).toBe(false);
+	});
+
+	it("stays covered for the terminal it was given while it took up another (#1562)", async () => {
+		const channel = ref(T);
+		await openLive({ channel });
+		const covered = () => root.querySelector(".reconnecting-overlay") !== null;
+		const session = useSessionStore();
+		session.connected = false;
+		await settle();
+		session.connected = true;
+		session.reconnectCount++;
+		await settle();
+		channel.value = U;
+		await settle();
+		expect(covered()).toBe(true);
+		attachOk(U, "U-LIVE");
+		await settle();
+		expect(covered()).toBe(false);
+	});
+
 	// A spawn may have reached the hub with only its answer lost: sending it
 	// again would leave a second terminal nobody asked for.
 	it("never sends a spawn lost with its socket again", async () => {

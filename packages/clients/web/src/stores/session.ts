@@ -188,9 +188,11 @@ export const useSessionStore = defineStore("session", () => {
 		connected.value = true;
 		authenticated.value = false;
 		useKeybindingsStore().disconnected();
-		const handshake = _authenticate();
-		void _refreshAfterReconnect(handshake);
-		return handshake;
+		const answered = _sendAuth();
+		// An answer later than a caller waits still signs this window in, and every pane needs
+		// what follows it: no other connection would come to bring it (#1562).
+		void _refreshAfterReconnect(answered);
+		return _authenticate(answered);
 	}
 
 	/**
@@ -317,15 +319,18 @@ export const useSessionStore = defineStore("session", () => {
 	}
 
 	/**
-	 * Send AUTH and wait for AUTH_OK or AUTH_FAIL.
-	 * Resolves on success, rejects on failure.
-	 */
-	/**
 	 * Authenticate the socket now open, and publish the attempt so a caller
 	 * arriving mid-handshake joins it instead of dialing a second socket.
+	 * Callers wait 10 s at most.
 	 */
-	function _authenticate(): Promise<void> {
-		const attempt = _sendAuth();
+	function _authenticate(answered = _sendAuth()): Promise<void> {
+		const attempt = new Promise<void>((resolve, reject) => {
+			const timer = setTimeout(
+				() => reject(new Error("AUTH timeout — no response after 10s")),
+				10_000,
+			);
+			answered.finally(() => clearTimeout(timer)).then(resolve, reject);
+		});
 		_authPromise = attempt;
 		const forget = () => {
 			if (_authPromise === attempt) _authPromise = null;
@@ -334,6 +339,7 @@ export const useSessionStore = defineStore("session", () => {
 		return attempt;
 	}
 
+	/** Send AUTH and wait, with no limit, for AUTH_OK (resolves) or AUTH_FAIL (rejects). */
 	function _sendAuth(): Promise<void> {
 		const authStore = useAuthStore();
 
@@ -342,16 +348,10 @@ export const useSessionStore = defineStore("session", () => {
 			// one's answer, which its own handshake acts on, settles that caller too.
 			const handshake = ++_latestHandshake;
 			const settled = () => {
-				clearTimeout(timer);
 				unsubOk();
 				unsubFail();
 				return handshake === _latestHandshake;
 			};
-			const timer = setTimeout(() => {
-				settled();
-				reject(new Error("AUTH timeout — no response after 10s"));
-			}, 10_000);
-
 			const unsubOk = wsClient.on("AUTH_OK", (msg) => {
 				if (msg.type === "AUTH_OK") {
 					if (settled()) {

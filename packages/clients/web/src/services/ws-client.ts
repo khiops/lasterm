@@ -86,6 +86,8 @@ export class WsClient implements IWsClient {
 	private pingTimer: ReturnType<typeof setInterval> | null = null;
 	/** The wait for an answer under way; any message ends it. */
 	private answerTimer: ReturnType<typeof setTimeout> | null = null;
+	/** That wait is the short one of a wake: another wake leaves it its end. */
+	private waking = false;
 	private missed = 0;
 	/** What was left to send when the wait began: less of it since is an answer too. */
 	private buffered = 0;
@@ -246,6 +248,7 @@ export class WsClient implements IWsClient {
 	private _heard(): void {
 		if (this.answerTimer !== null) clearTimeout(this.answerTimer);
 		this.answerTimer = null;
+		this.waking = false;
 		this.missed = 0;
 	}
 
@@ -263,6 +266,7 @@ export class WsClient implements IWsClient {
 		this.answerTimer = this.confirmTimer = this.pingTimer = null;
 		const inputInDoubt = this.typed > this.received;
 		this.missed = this.typed = this.received = 0;
+		this.waking = false;
 		this.pings = [];
 		return inputInDoubt;
 	}
@@ -278,8 +282,9 @@ export class WsClient implements IWsClient {
 		if (this.reconnectTimer !== null) {
 			this._cancelReconnect();
 			void this._retry();
-		} else if (this.isConnected && this.pingTimer !== null) {
+		} else if (this.isConnected && this.pingTimer !== null && !this.waking) {
 			this._awaitAnswer(PING_WAKE_ANSWER_MS);
+			this.waking = true;
 			this._ping();
 		}
 	}

@@ -703,12 +703,19 @@ const isWriter = computed(() => {
 	return chId ? writeLockStore.isWriter(chId) : false;
 });
 
+/**
+ * The connection was lost, and the hub has not answered for this terminal on the one that
+ * followed. The pane stays covered meanwhile, and sends nothing typed (#1562).
+ */
+const behind = ref(false);
+let losses = 0;
+
 // The writer also decides the terminal's size: its pane's fit is the PTY's,
 // and every other pane draws the terminal at that size (#831).
 watch(
 	isWriter,
 	(writerNow) => {
-		canWrite.value = writerNow;
+		canWrite.value = writerNow && !behind.value;
 		setDecidesSize(writerNow);
 	},
 	{ immediate: true },
@@ -795,13 +802,6 @@ const prefs = computed(() => endedPrefs(configStore.uiConfig.panes, resolvedProf
  * is acted on. See `reactToEnd`.
  */
 const endWatch = createEndWatch(() => performance.now());
-
-/**
- * The connection was lost, and the pane has not asked for its terminal again on the one that
- * followed. Nothing typed meanwhile is sent, so the pane stays covered (#1562).
- */
-const behind = ref(false);
-let losses = 0;
 
 // What the pane hears after its socket went is not live, whatever it says.
 // Synchronous, so that no report arriving on the next socket is read first.
@@ -924,6 +924,8 @@ async function attachAndCover(
 	opts?: { preserveContent?: boolean; replaceIfLive?: boolean; keepScreenIfEnded?: boolean },
 ): Promise<AttachResult | null> {
 	let result: AttachResult;
+	const seen = losses;
+	let superseded = false;
 	const keeps = opts?.preserveContent === true || opts?.keepScreenIfEnded === true;
 	try {
 		result = await reattachChannel(chId, {
@@ -942,7 +944,8 @@ async function attachAndCover(
 		const code = refusal.code;
 		// Asked for another terminal since, or not showing this one any more: the
 		// answer is not about this pane, and nothing is to be done with it (#929).
-		if (code === ATTACH_SUPERSEDED) return null;
+		superseded = code === ATTACH_SUPERSEDED;
+		if (superseded) return null;
 		// Reaching the host and not finding the terminal there is an answer, not
 		// a failure to connect: dropping it left the pane saying "Not connected"
 		// over a terminal that had ended (#556).
@@ -975,6 +978,10 @@ async function attachAndCover(
 		}
 		takeAnswer(chId, facts);
 		return null;
+	} finally {
+		// Taken up, ended or failed, which the pane then says. Another attach under way, or
+		// a connection lost since, leaves the cover to the one that follows.
+		if (!superseded && seen === losses && sessionStore.connected) behind.value = false;
 	}
 	// A cached answer over a kept screen leaves it: it still holds that end.
 	if (!(result.cached === true && opts?.preserveContent === true)) screenEndId = null;
@@ -1202,6 +1209,14 @@ const exitMessage = computed(() => {
 watch(isDead, (dead) => {
 	if (dead) canWrite.value = false;
 });
+
+watch(
+	behind,
+	(now) => {
+		canWrite.value = !now && isWriter.value && !isDead.value;
+	},
+	{ flush: 'sync' },
+);
 
 // ---------------------------------------------------------------------------
 // Lifecycle: init terminal + attach/reattach channel
@@ -1490,9 +1505,9 @@ watch(
 watch(
 	() => sessionStore.reconnectCount,
 	async () => {
-		const seen = losses;
+		// Nothing to take up again: what the pane shows instead says so.
+		if (!ready.value || effectiveChannelId.value === null) behind.value = false;
 		await takeUpAgain();
-		if (seen === losses) behind.value = false;
 	},
 );
 
@@ -1630,7 +1645,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 	// when the channel died. If isWriter never changed (write-lock
 	// persists across restart for same channel ID), the isWriter
 	// watcher won't re-fire, so we must restore explicitly.
-	canWrite.value = isWriter.value;
+	canWrite.value = isWriter.value && !behind.value;
 }
 
 function onConfigure(): void {

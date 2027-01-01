@@ -1525,8 +1525,8 @@ describe("the dialog of the pairing code", () => {
 	it("takes the keyboard, keeps it, and gives it back on Escape", async () => {
 		await oneTerminal();
 		focusPane("P1");
-		await runPaletteRow("Generate Pairing Code");
-		expect(dialogs()).toEqual(["Pair Another Device"]);
+		await runPaletteRow("Pair a device");
+		expect(dialogs()).toEqual(["Pair a device"]);
 		expect(card()?.getAttribute("aria-modal")).toBe("true");
 		// Under the notice that the hub has stopped, at 10001.
 		expect(getComputedStyle(card()?.parentElement as Element).zIndex).toBe("2000");
@@ -1541,10 +1541,29 @@ describe("the dialog of the pairing code", () => {
 		expect(paneWithKeyboard()).toBe("P1");
 	});
 
+	it("opens over Settings from the page Devices, and gives its button the keyboard back", async () => {
+		await oneTerminal();
+		await press(",", { ctrl: true });
+		await userEvent.click(document.querySelector('[data-category-id="devices"]') as Element);
+		await settle();
+		const pair = document.querySelector('.devices-category [data-control="pair"]');
+		await userEvent.click(pair as Element);
+		await settle();
+		expect(holdsKeyboard()).toBe(true);
+		expect(elementShownAt(card()?.querySelector(".gen-btn") ?? null)?.closest(".gen-btn")).not.toBe(
+			null,
+		);
+		await userEvent.keyboard("{Escape}");
+		await settle();
+		expect(card()).toBeNull();
+		expect(document.querySelector(".settings-panel")).not.toBeNull();
+		expect(document.activeElement).toBe(pair);
+	});
+
 	it("gives it back when closed by a press beside it", async () => {
 		await oneTerminal();
 		focusPane("P1");
-		await runPaletteRow("Generate Pairing Code");
+		await runPaletteRow("Pair a device");
 		await userEvent.click(card()?.parentElement as Element, { position: { x: 5, y: 5 } });
 		await settle();
 		expect(card()).toBeNull();
@@ -1569,7 +1588,7 @@ describe("the dialog of the pairing code", () => {
 			},
 		});
 		focusPane("P1");
-		await runPaletteRow("Generate Pairing Code");
+		await runPaletteRow("Pair a device");
 		const generate = card()?.querySelector<HTMLElement>(".gen-btn");
 		generate?.focus();
 		await userEvent.keyboard("{Enter}");
@@ -1607,7 +1626,7 @@ describe("the dialog of the pairing code", () => {
 	it("stops the settings' shortcut, and has the keyboard back after the shortcuts' help", async () => {
 		await oneTerminal();
 		focusPane("P1");
-		await runPaletteRow("Generate Pairing Code");
+		await runPaletteRow("Pair a device");
 		const had = document.activeElement;
 
 		await press(",", { ctrl: true });
@@ -2239,7 +2258,7 @@ describe("the keyboard, once what had it is gone", () => {
 		},
 	);
 
-	it.each(["Add Host", "Generate Pairing Code", "Keyboard Shortcuts", "Settings"])(
+	it.each(["Add Host", "Pair a device", "Keyboard Shortcuts", "Settings"])(
 		"is in the files panel that fills the tab after %s is closed",
 		async (row) => {
 			await oneTerminal();

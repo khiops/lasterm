@@ -1,6 +1,7 @@
 /**
- * Settings › Devices (#96): who the page lists and what each row says, the list followed while the
- * page is shown, and what is asked of the hub for one device, several, or all the others.
+ * Settings › Devices (#96): the remote access and what is asked of the hub to change it; who the
+ * page lists and what each row says, the list followed while the page is shown, and what is asked
+ * of the hub for one device, several, or all the others.
  */
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -29,6 +30,17 @@ interface Wire {
 	windows: number;
 	connected_since: string | null;
 	current: boolean;
+	trusted: boolean;
+}
+
+/** The remote access as the hub writes it on the wire. */
+interface WireAccess {
+	enabled: boolean | string;
+	address: string | null;
+	port: number | string;
+	state: string;
+	reason: object | null;
+	may_change: boolean;
 }
 
 const at = (...date: [number, number, number, number, number]) => new Date(...date).toISOString();
@@ -46,6 +58,7 @@ function credential(id: string, label: string, fields: Partial<Wire> = {}): Wire
 		windows: 0,
 		connected_since: null,
 		current: false,
+		trusted: false,
 		...fields,
 	};
 }
@@ -60,6 +73,10 @@ let hub: Wire[];
 /** Answers a test sets for one request, by "METHOD path"; the hub's own otherwise. */
 let answers: Map<string, () => Response | Promise<Response>>;
 let requests: string[];
+/** The remote access the hub holds, and the changes asked of it. */
+let access: WireAccess;
+let changes: unknown[];
+let pairDevice: ReturnType<typeof vi.fn<() => void>>;
 const TOKEN = "page-token";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const list = () => json({ tokens: hub });
@@ -80,11 +97,14 @@ const rows = () =>
 	[...root.querySelectorAll("li")].map((el) => {
 		const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
 		const said: string[] = [];
-		while (texts.nextNode()) said.push(texts.currentNode.textContent?.trim() ?? "");
+		while (texts.nextNode())
+			// How long the pairing lasts has its own test.
+			if (texts.currentNode.parentElement?.closest('[data-part="pairing"]') === null)
+				said.push(texts.currentNode.textContent?.trim() ?? "");
 		return said.filter((part) => part !== "").join(" ");
 	});
 const row = (id: string) => root.querySelector<HTMLElement>(`li[data-device="${id}"]`);
-const status = () => words(root.querySelector('[role="status"]'));
+const status = () => words(bar()?.querySelector('[role="status"]'));
 const alerts = (within: Element | null = root) =>
 	[...(within?.querySelectorAll('[role="alert"]') ?? [])].map(words);
 const buttons = (within: ParentNode | null | undefined) =>
@@ -121,7 +141,7 @@ async function mount() {
 	useSessionStore().authenticated = true;
 	root = document.createElement("div");
 	document.body.appendChild(root);
-	app = createApp({ render: () => h(DevicesCategory) });
+	app = createApp({ render: () => h(DevicesCategory, { onPairDevice: pairDevice }) });
 	app.use(pinia);
 	app.mount(root);
 	await flush();
@@ -137,9 +157,30 @@ beforeEach(() => {
 	];
 	answers = new Map();
 	requests = [];
+	access = {
+		enabled: false,
+		address: null,
+		port: 4300,
+		state: "off",
+		reason: null,
+		may_change: true,
+	};
+	changes = [];
+	pairDevice = vi.fn();
 	mocks.hubFetch.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
 		if (new Headers(init?.headers).get("Authorization") !== `Bearer ${TOKEN}`)
 			return refusal(401, "no token");
+		if (url === "https://hub.test/api/access") {
+			const method = init?.method ?? "GET";
+			if (method === "PUT") changes.push(JSON.parse(String(init?.body)));
+			const answer = answers.get(`${method} access`);
+			if (answer) return answer();
+			if (method === "PUT") {
+				const asked = changes.at(-1) as Partial<WireAccess>;
+				access = { ...access, ...asked, state: asked.enabled ? "open" : "off", reason: null };
+			}
+			return json(access);
+		}
 		const path = url.replace("https://hub.test/api/auth/tokens", "");
 		const request = `${init?.method ?? "GET"} ${path}`.trim();
 		requests.push(request);
@@ -636,5 +677,368 @@ describe("Settings › Devices: the keyboard", () => {
 
 		expect(buttons(bar())).toEqual(["Disconnect all the others"]);
 		expect(document.activeElement).toBe(root.querySelector(".devices-category"));
+	});
+});
+
+describe("Settings › Devices: the remote access", () => {
+	const ADDRESS = "https://desk.example.ts.net";
+	const section = () => root.querySelector<HTMLElement>(".remote-access") as HTMLElement;
+	const state = () => words(section().querySelector('[role="status"]'));
+	const said = () => words(section());
+	const field = (name: string) =>
+		section().querySelector<HTMLInputElement>(`input[data-control="${name}"]`) as HTMLInputElement;
+	const notes = (name: string) =>
+		words(document.getElementById(field(name).getAttribute("aria-describedby") ?? ""));
+	const open = (fields: Partial<WireAccess> = {}): WireAccess => ({
+		enabled: true,
+		address: ADDRESS,
+		port: 4300,
+		state: "open",
+		reason: null,
+		may_change: true,
+		...fields,
+	});
+	async function type(name: string, value: string) {
+		field(name).value = value;
+		field(name).dispatchEvent(new Event("input"));
+		await flush();
+	}
+	async function submit() {
+		section()
+			.querySelector("form")
+			?.dispatchEvent(new Event("submit", { cancelable: true }));
+		await flush();
+	}
+	/** An answer given when the test says so. */
+	function later() {
+		let give: (response: Response) => void = () => {};
+		const answer = () => new Promise<Response>((resolve) => (give = resolve));
+		onTestFinished(() => give(json(access)));
+		return { answer, give: (response: Response) => give(response) };
+	}
+
+	it("comes first, off, and says what a paired device can do before the button", async () => {
+		await mount();
+
+		expect(words(root.querySelector("h3"))).toBe("Remote access");
+		expect(state()).toBe("Off");
+		const risk =
+			"A paired device can do everything on this computer that you can do in a terminal: run commands, read and change your files, connect to your hosts. Pair only devices of your own.";
+		expect(said()).toContain(risk);
+		const button = section().querySelector('[data-control="turn-on"]') as Element;
+		const before = [...section().querySelectorAll("p")].find((one) => words(one) === risk);
+		expect(before?.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		// Never turned on: no proxy has the port.
+		expect(said()).not.toContain("proxy");
+	});
+
+	it("says to take the port out of the proxy while it is off with an address", async () => {
+		access = { ...access, address: ADDRESS, port: 4567 };
+		await mount();
+		expect(said()).toContain("While it is off, take port 4567 out of the proxy too.");
+	});
+
+	it("shows it open, with its address to copy", async () => {
+		const writeText = vi.fn(async () => {});
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
+		onTestFinished(() => void vi.unstubAllGlobals());
+		access = open({ port: 4567 });
+		await mount();
+
+		expect(state()).toBe("Open, port 4567 on this computer");
+		expect(words(section().querySelector("code"))).toBe(ADDRESS);
+		expect(buttons(section())).toEqual(["Copy", "Change", "Turn off"]);
+		await click("Copy", section());
+		expect(writeText.mock.calls).toEqual([[ADDRESS]]);
+		expect(buttons(section())[0]).toBe("Copied!");
+	});
+
+	it.each([
+		[
+			{ code: "PORT_UNAVAILABLE", message: "EADDRINUSE" },
+			"Closed: port 4300 cannot be used (EADDRINUSE)",
+			"Close the program that holds this port",
+		],
+		[
+			{ code: "INVALID_SETTING", field: "address", message: "no path" },
+			"Closed: “address” is wrong in config.toml (no path)",
+			"Choose “Change” to correct it.",
+		],
+		[
+			{ code: "INVALID_SETTING", field: "access", message: "not a section" },
+			"Closed: “access” is wrong in config.toml (not a section)",
+			"Repair config.toml, then restart Lasterm.",
+		],
+	])("says why it is blocked, and what to do: %o", async (reason, why, what) => {
+		access = open({ state: "blocked", reason });
+		await mount();
+		expect(state()).toBe(why);
+		expect(said()).toContain(what);
+	});
+
+	it("passes from blocked to open by itself", async () => {
+		const reason = { code: "PORT_UNAVAILABLE", message: "EADDRINUSE" };
+		access = open({ state: "blocked", reason });
+		await mount();
+		access = open();
+		await flush(5_000);
+		expect(state()).toBe("Open, port 4300 on this computer");
+	});
+
+	it.each([
+		["open", null, "Open, port 5000 on this computer"],
+		[
+			"blocked",
+			{ code: "PORT_UNAVAILABLE", message: "EADDRINUSE" },
+			"Closed: port 5000 cannot be used (EADDRINUSE)",
+		],
+	])(
+		"sends the three settings, and shows the state answered: %s",
+		async (answered, reason, shown) => {
+			await mount();
+			const put = later();
+			reply("PUT access", put.answer);
+			await click("Turn on…", section());
+			await type("port", "5000");
+			await type("address", ` ${ADDRESS} `);
+			await submit();
+			expect(changes).toEqual([{ enabled: true, address: ADDRESS, port: 5000 }]);
+			// Nothing is open until the hub says so.
+			expect(said()).not.toContain("Open, port");
+			expect(section().querySelector("form")).not.toBeNull();
+			await submit();
+			expect(changes).toHaveLength(1);
+
+			access = open({ port: 5000, state: answered, reason });
+			put.give(json(access));
+			await flush();
+
+			expect(state()).toBe(shown);
+			expect(section().querySelector("form")).toBeNull();
+			expect(document.activeElement).toBe(section().querySelector('[data-control="change"]'));
+		},
+	);
+
+	it("turns off with enabled alone, and shows the state answered", async () => {
+		access = open();
+		await mount();
+		const put = later();
+		reply("PUT access", put.answer);
+
+		await click("Turn off", section());
+		expect(changes).toEqual([{ enabled: false }]);
+		expect(state()).toBe("Open, port 4300 on this computer");
+		access = open({ enabled: false, state: "off" });
+		put.give(json(access));
+		await flush();
+
+		expect(state()).toBe("Off");
+		expect(document.activeElement).toBe(section().querySelector('[data-control="turn-on"]'));
+	});
+
+	it("lets no open asked for before Turn off replace its answer", async () => {
+		access = open();
+		await mount();
+		const early = later();
+		reply("GET access", early.answer);
+		await flush(5_000);
+		answers.delete("GET access");
+
+		await click("Turn off", section());
+		expect(state()).toBe("Off");
+		early.give(json(open()));
+		await flush();
+
+		expect(state()).toBe("Off");
+	});
+
+	it("lets no open asked for before the answer to Turn off replace it", async () => {
+		access = open();
+		await mount();
+		const put = later();
+		reply("PUT access", put.answer);
+		await click("Turn off", section());
+		const gets: ((response: Response) => void)[] = [];
+		reply("GET access", () => new Promise((resolve) => gets.push(resolve)));
+		onTestFinished(() => {
+			for (const give of gets) give(json(access));
+		});
+		await flush(5_000);
+		const askedBefore = gets.length;
+
+		put.give(json(open({ enabled: false, state: "off" })));
+		await flush();
+		for (const give of gets.slice(0, askedBefore)) give(json(open()));
+		await flush();
+
+		expect(state()).toBe("Off");
+		// The one asked for since is heard.
+		expect(gets).toHaveLength(askedBefore + 1);
+		gets.at(-1)?.(json(open({ port: 4999 })));
+		await flush();
+		expect(state()).toBe("Open, port 4999 on this computer");
+	});
+
+	it.each(["Turn off", "Save"])("says to repair a damaged file: %s", async (action) => {
+		access = open();
+		await mount();
+		reply("PUT access", () => json({ error: "CONFIG_FILE_DAMAGED", message: "line 3" }, 409));
+		if (action === "Save") {
+			await click("Change", section());
+			await submit();
+		} else await click(action, section());
+
+		expect(alerts(section())).toEqual([
+			"Nothing was changed: config.toml is damaged. Repair the file, then try again.",
+		]);
+		if (action === "Save") await click("Cancel", section());
+		expect(state()).toBe("Open, port 4300 on this computer");
+	});
+
+	it("reads what the hub did when a change gets no answer", async () => {
+		access = open();
+		await mount();
+		reply("PUT access", () => {
+			access = open({ enabled: false, state: "off" });
+			return Promise.reject(new Error("connection lost"));
+		});
+		await click("Turn off", section());
+		expect(alerts(section())).toEqual(["Not confirmed: connection lost"]);
+		expect(state()).toBe("Off");
+	});
+
+	it("says why the access could not be read", async () => {
+		reply("GET access", () => refusal(503, "the file is busy"));
+		await mount();
+		expect(alerts(section())).toEqual(["The remote access could not be read: the file is busy"]);
+		expect(buttons(section())).toEqual([]);
+	});
+
+	it("gives both helps the port typed, and what each needs", async () => {
+		await mount();
+		await click("Turn on…", section());
+		const commands = () => [...section().querySelectorAll("code")].map(words);
+		expect(commands()).toEqual(["tailscale serve --bg 4300", "http://127.0.0.1:4300"]);
+		await type("port", "4567");
+		expect(commands()).toEqual(["tailscale serve --bg 4567", "http://127.0.0.1:4567"]);
+
+		expect(said()).toContain("needed on this computer and on your device");
+		expect(section().querySelector("a")?.href).toBe(
+			"https://tailscale.com/docs/features/tailscale-serve",
+		);
+		expect(said()).toContain("It must let WebSockets through too.");
+		expect(said()).toContain(
+			"If other people have an account on this computer, do not choose to trust a device when you pair it",
+		);
+	});
+
+	it("takes an address that is not Tailscale's", async () => {
+		await mount();
+		await click("Turn on…", section());
+		await type("address", "https://terminals.example.com:8443");
+		await submit();
+		expect(changes).toEqual([
+			{ enabled: true, address: "https://terminals.example.com:8443", port: 4300 },
+		]);
+		expect(state()).toBe("Open, port 4300 on this computer");
+	});
+
+	it.each([
+		["address", "http://desk", "The address must start with https://", "Give an address that"],
+		["port", "abc", "The port must be a whole number", "Give a whole number from 1 to 65535"],
+	])("shows why the hub refused the %s, at its field", async (name, typed, message, rule) => {
+		await mount();
+		reply("PUT access", () => json({ error: "INVALID_ACCESS", field: name, message }, 400));
+		await click("Turn on…", section());
+		await type(name, typed);
+		await submit();
+
+		expect(changes).toEqual([{ enabled: true, address: "", port: 4300, [name]: typed }]);
+		expect(notes(name)).toContain(rule);
+		expect(notes(name)).toContain(`(${message})`);
+		expect(field(name).getAttribute("aria-invalid")).toBe("true");
+		expect(document.activeElement).toBe(field(name));
+		expect(alerts(section())).toHaveLength(1);
+	});
+
+	it("says what a change of address means once a device is paired", async () => {
+		const sentence =
+			"A device not yet paired at the new address will be asked for a code there. The former address still opens your terminals for as long as a proxy leads it to Lasterm.";
+		access = open();
+		await mount();
+		await click("Change", section());
+		// The same one, written otherwise.
+		await type("address", `${ADDRESS.toUpperCase()}/`);
+		expect(notes("address")).toBe("");
+		await type("address", "https://new.example.com");
+		expect(notes("address")).toBe(sentence);
+
+		hub = hub.filter((one) => one.id === "primary");
+		await flush(5_000);
+		expect(notes("address")).toBe("");
+		// What is typed stays through a reading.
+		expect(field("address").value).toBe("https://new.example.com");
+	});
+
+	it("says that the proxy must follow a change of port", async () => {
+		access = open();
+		await mount();
+		await click("Change", section());
+		expect(notes("port")).toBe("");
+		await type("port", "4301");
+		expect(notes("port")).toBe(
+			"The proxy must follow: send it to the new port, or run the command below again, and take port 4300 out of it.",
+		);
+	});
+
+	it("only shows the access on a device that came through it", async () => {
+		access = open({ may_change: false });
+		await mount();
+		expect(state()).toBe("Open");
+		expect(words(section().querySelector("code"))).toBe(ADDRESS);
+		expect(said()).toContain(
+			"You are on a paired device. To change the access or turn it off, open Lasterm on the computer where it runs.",
+		);
+		expect(buttons(section())).toEqual([]);
+	});
+
+	it("leaves the desktop app alone on such a device", async () => {
+		access = open({ may_change: false });
+		hub = [
+			connected("primary", "Primary"),
+			connected("edge", "Edge on Windows"),
+			connected("ipad", "Safari on iPad", { current: true }),
+		];
+		await mount();
+		expect(row("primary")).not.toBeNull();
+		expect(row("primary")?.querySelector("input, button")).toBeNull();
+
+		await click("Disconnect all the others");
+
+		expect(actions()).toEqual(["POST /edge/disconnect"]);
+	});
+
+	it("says how long each pairing lasts, and nothing of the desktop app's", async () => {
+		const pairing = (id: string) => words(row(id)?.querySelector('[data-part="pairing"]'));
+		hub.push(
+			credential("dated", "Safari on iPad", { trusted: true, expires_at: at(2026, 2, 29, 12, 0) }),
+			credential("endless", "Safari on iPhone", { trusted: true }),
+			credential("untrusted", "Chrome on Android", { expires_at: at(2026, 2, 29, 12, 0) }),
+		);
+		await mount();
+		expect(["primary", "dated", "endless", "untrusted"].map(pairing)).toEqual([
+			null,
+			"Trusted until March 29",
+			"Trusted until you remove it",
+			"Until Lasterm restarts",
+		]);
+	});
+
+	it.each(["off", "open", "blocked"])("offers to pair a device while it is %s", async (now) => {
+		const reason = now === "blocked" ? { code: "PORT_UNAVAILABLE", message: "EADDRINUSE" } : null;
+		access = open({ state: now, reason });
+		await mount();
+		await click("Pair a device", root.querySelector(".devices-category"));
+		expect(pairDevice).toHaveBeenCalledOnce();
 	});
 });

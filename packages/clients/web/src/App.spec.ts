@@ -7556,3 +7556,77 @@ describe("a device someone disconnected (#96)", () => {
 		expect(document.querySelectorAll(".device-disconnected-dialog")).toHaveLength(1);
 	});
 });
+
+describe("pairing a device (#96)", () => {
+	const paired = (id: string, label: string) => ({
+		id,
+		label,
+		created_at: "2026-01-02T09:00:00Z",
+		expires_at: null,
+		revoked_at: null,
+		swept_at: null,
+		last_used_at: null,
+		windows: 0,
+		connected_since: null,
+		current: false,
+		trusted: false,
+	});
+	const access = (state: string) => ({
+		enabled: state === "open",
+		address: "https://desk.example.ts.net",
+		port: 4300,
+		state,
+		reason: null,
+		may_change: true,
+	});
+	const card = () => document.querySelector(".pairing-gen-card");
+	const shownAddress = () => card()?.querySelector(".device-address code")?.textContent ?? null;
+	async function openDevices() {
+		await press(",", { ctrl: true });
+		await click("Devices", document.querySelector(".settings-panel") as Element);
+		await settle();
+	}
+
+	it("gives the address and the code from the page Devices, which then lists the device", async () => {
+		const tokens = [paired("edge", "Edge on Windows")];
+		await oneTerminalWith({
+			"GET /api/access": () => json(access("open")),
+			"GET /api/auth/tokens": () => json({ tokens }),
+			"POST /api/pair": () => json({ code: "12345678" }, 201),
+		});
+		await openDevices();
+		await click("Pair a device", document.querySelector(".devices-category") as Element);
+		await settle();
+		expect(dialogs()).toContain("Pair a device");
+		expect(shownAddress()).toBe("https://desk.example.ts.net");
+		await click("Generate Pairing Code", card() as Element);
+		await vi.waitFor(() =>
+			expect(card()?.querySelector(".code-value")?.textContent).toBe("12345678"),
+		);
+
+		tokens.push(paired("ipad", "Safari on iPad"));
+		await vi.waitFor(
+			() => expect(document.querySelector('li[data-device="ipad"]')).not.toBeNull(),
+			7_000,
+		);
+	}, 15_000);
+
+	it.each([
+		["open", "https://desk.example.ts.net"],
+		["off", null],
+	])("opens the same dialog from the palette while the access is %s", async (state, address) => {
+		await oneTerminalWith({ "GET /api/access": () => json(access(state)) });
+		await runPaletteRow("Pair a device");
+		await settle();
+		expect(dialogs()).toEqual(["Pair a device"]);
+		expect(shownAddress()).toBe(address);
+	});
+
+	function oneTerminalWith(answers: WindowSetup["answers"] & object) {
+		return mountWindow({
+			channels: [live("T1")],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1"), activePane: "P1" }] },
+			answers,
+		});
+	}
+});

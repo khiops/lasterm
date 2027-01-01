@@ -98,6 +98,7 @@
 								/>
 								<DevicesCategory
 									v-else-if="settingsStore.activeCategory === 'devices'"
+									@pair-device="emit('pairDevice')"
 								/>
 								<ConfirmationsCategory
 									v-else-if="settingsStore.activeCategory === 'confirmations'"
@@ -169,6 +170,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
 	close: [];
+	/** The dialog that gives a pairing code is the window's own. */
+	pairDevice: [];
 }>();
 
 const settingsStore = useSettingsStore();

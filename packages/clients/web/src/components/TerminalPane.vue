@@ -164,8 +164,8 @@
 				<AppButton size="small" @click="onReconnectClicked">{{ copyLanguage(terminalMessages.reconnect) }}</AppButton>
 			</div>
 
-			<!-- Reconnecting overlay — shown when WS drops after terminal was initialized -->
-			<div v-if="ready && !sessionStore.connected" class="reconnecting-overlay">
+			<!-- Reconnecting overlay — shown when WS drops after terminal was initialized, until the terminal takes input again -->
+			<div v-if="ready && (!sessionStore.connected || behind)" class="reconnecting-overlay">
 				<span class="reconnecting-text surface-float">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
 			</div>
 
@@ -796,12 +796,22 @@ const prefs = computed(() => endedPrefs(configStore.uiConfig.panes, resolvedProf
  */
 const endWatch = createEndWatch(() => performance.now());
 
+/**
+ * The connection was lost, and the pane has not asked for its terminal again on the one that
+ * followed. Nothing typed meanwhile is sent, so the pane stays covered (#1562).
+ */
+const behind = ref(false);
+let losses = 0;
+
 // What the pane hears after its socket went is not live, whatever it says.
 // Synchronous, so that no report arriving on the next socket is read first.
 watch(
 	() => sessionStore.connected,
 	(connected) => {
-		if (!connected) endWatch.lost();
+		if (connected) return;
+		losses++;
+		behind.value = true;
+		endWatch.lost();
 	},
 	{ flush: 'sync' },
 );
@@ -1480,37 +1490,43 @@ watch(
 watch(
 	() => sessionStore.reconnectCount,
 	async () => {
-		// A pane that failed to open never became ready: the connection coming
-		// back is its chance to try again, which is what left it stuck before.
-		// One whose password or passphrase was not given waits for its Connect:
-		// trying again would ask again, unasked (#875).
-		if (!ready.value) {
-			if (notConnected.value !== null) return;
-			// A spawn the page before this one owed starts on a click only, also
-			// after a Retry that failed: it may have left a terminal (#992).
-			if (holdsSpawn.value && spawnFor !== null && channelsStore.pendingSpawnRestored(spawnFor)) {
-				if (error.value === null) reconnectedWhileOpening = true;
-				return;
-			}
-			if (error.value !== null) await onRetry();
-			// Still opening: the attempt in flight speaks to a socket that is
-			// gone, so let it fail and try again then.
-			else reconnectedWhileOpening = true;
-			return;
-		}
-		if (effectiveChannelId.value) {
-			const chId = effectiveChannelId.value;
-			try {
-				error.value = null;
-				// Over an ending it watched, the screen holds more than the hub
-				// keeps: it stays as it is if the hub says it still ended (#927).
-				await attachAndCover(chId, endSeenLiveOf === chId ? { keepScreenIfEnded: true } : undefined);
-			} catch (err) {
-				error.value = runtimeDiagnostic(err);
-			}
-		}
+		const seen = losses;
+		await takeUpAgain();
+		if (seen === losses) behind.value = false;
 	},
 );
+
+async function takeUpAgain(): Promise<void> {
+	// A pane that failed to open never became ready: the connection coming
+	// back is its chance to try again, which is what left it stuck before.
+	// One whose password or passphrase was not given waits for its Connect:
+	// trying again would ask again, unasked (#875).
+	if (!ready.value) {
+		if (notConnected.value !== null) return;
+		// A spawn the page before this one owed starts on a click only, also
+		// after a Retry that failed: it may have left a terminal (#992).
+		if (holdsSpawn.value && spawnFor !== null && channelsStore.pendingSpawnRestored(spawnFor)) {
+			if (error.value === null) reconnectedWhileOpening = true;
+			return;
+		}
+		if (error.value !== null) await onRetry();
+		// Still opening: the attempt in flight speaks to a socket that is
+		// gone, so let it fail and try again then.
+		else reconnectedWhileOpening = true;
+		return;
+	}
+	if (effectiveChannelId.value) {
+		const chId = effectiveChannelId.value;
+		try {
+			error.value = null;
+			// Over an ending it watched, the screen holds more than the hub
+			// keeps: it stays as it is if the hub says it still ended (#927).
+			await attachAndCover(chId, endSeenLiveOf === chId ? { keepScreenIfEnded: true } : undefined);
+		} catch (err) {
+			error.value = runtimeDiagnostic(err);
+		}
+	}
+}
 
 // Re-apply profile when the per-terminal resolved profile updates.
 // useResolvedProfile fetches /api/config/cascade?host_id=X&channel_id=Y and

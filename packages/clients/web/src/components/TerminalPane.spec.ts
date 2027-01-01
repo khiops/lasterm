@@ -891,6 +891,38 @@ describe("TerminalPane recovery", () => {
 		expect(errorBox()).toBeNull();
 	});
 
+	// What is typed before the terminal is taken up again goes nowhere.
+	it("stays covered after a lost connection until its terminal is taken up again (#1562)", async () => {
+		await openLive();
+		const covered = () => root.querySelector(".reconnecting-overlay") !== null;
+		const session = useSessionStore();
+		expect(covered()).toBe(false);
+
+		session.connected = false;
+		await settle();
+		expect(covered()).toBe(true);
+		session.connected = true;
+		await settle();
+		expect(covered()).toBe(true);
+		session.reconnectCount++;
+		await settle();
+		expect(attaches()).toHaveLength(2);
+		expect(covered()).toBe(true);
+
+		// Lost again before the answer, which then takes up nothing.
+		session.connected = false;
+		attachOk(T, "LATE");
+		await settle();
+		session.connected = true;
+		await settle();
+		expect(covered()).toBe(true);
+		session.reconnectCount++;
+		await settle();
+		attachOk(T, "LIVE");
+		await settle();
+		expect(covered()).toBe(false);
+	});
+
 	// A spawn may have reached the hub with only its answer lost: sending it
 	// again would leave a second terminal nobody asked for.
 	it("never sends a spawn lost with its socket again", async () => {

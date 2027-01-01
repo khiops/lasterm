@@ -891,6 +891,152 @@ describe("TerminalPane recovery", () => {
 		expect(errorBox()).toBeNull();
 	});
 
+	// What is typed before the terminal is taken up again goes nowhere.
+	it("stays covered after a lost connection until its terminal is taken up again (#1562)", async () => {
+		await openLive();
+		const covered = () => root.querySelector(".reconnecting-overlay") !== null;
+		const session = useSessionStore();
+		expect(covered()).toBe(false);
+
+		session.connected = false;
+		await settle();
+		expect(covered()).toBe(true);
+		session.connected = true;
+		await settle();
+		expect(covered()).toBe(true);
+		session.reconnectCount++;
+		await settle();
+		expect(attaches()).toHaveLength(2);
+		expect(covered()).toBe(true);
+
+		// Lost again before the answer, which then takes up nothing.
+		session.connected = false;
+		attachOk(T, "LATE");
+		await settle();
+		session.connected = true;
+		await settle();
+		expect(covered()).toBe(true);
+		session.reconnectCount++;
+		await settle();
+		attachOk(T, "LIVE");
+		await settle();
+		expect(covered()).toBe(false);
+	});
+
+	it("sends nothing typed under that cover, then or later (#1562)", async () => {
+		await openLive();
+		writer();
+		await settle();
+		terminal().input("before");
+		const session = useSessionStore();
+		session.connected = false;
+		await settle();
+		session.connected = true;
+		await settle();
+		terminal().input("under");
+		terminal().textarea.dispatchEvent(
+			Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+				clipboardData: { getData: () => "pasted under" },
+			}),
+		);
+		session.reconnectCount++;
+		await settle();
+		terminal().input("under");
+		attachOk(T, "LIVE");
+		await settle();
+		terminal().input("after");
+		expect(inputs()).toEqual(["before", "after"]);
+	});
+
+	it("gives no right to type to a window without the lock, once taken up again (#1562)", async () => {
+		await openLive();
+		useWriteLockStore().handleWriteLock(T, "another window");
+		const session = useSessionStore();
+		session.connected = false;
+		await settle();
+		session.connected = true;
+		session.reconnectCount++;
+		await settle();
+		attachOk(T, "LIVE");
+		await settle();
+		terminal().input("after");
+		expect(inputs()).toEqual([]);
+	});
+
+	it("is covered no more once its terminal is refused, or not answered for (#1562)", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		await openLive();
+		writer();
+		const covered = () => root.querySelector(".reconnecting-overlay") !== null;
+		const session = useSessionStore();
+		const reconnects = async () => {
+			session.connected = false;
+			await settle();
+			session.connected = true;
+			session.reconnectCount++;
+			await settle();
+			expect(covered()).toBe(true);
+		};
+		await reconnects();
+		await vi.advanceTimersByTimeAsync(12_000);
+		await settle();
+		expect(errorBox()?.textContent).toContain("ATTACH timeout");
+		expect(covered()).toBe(false);
+		// Not taken up: what is typed beside the error goes nowhere, until Retry brings it back.
+		terminal().input("beside the error");
+		expect(inputs()).toEqual([]);
+		// Lost again beside the error: said again.
+		session.connected = false;
+		await settle();
+		expect(covered()).toBe(true);
+		session.connected = true;
+		await settle();
+		expect(covered()).toBe(false);
+		button("Retry")?.click();
+		await settle();
+		expect(covered()).toBe(true);
+		terminal().input("before the answer");
+		expect(inputs()).toEqual([]);
+		attachOk(T, "LIVE");
+		await settle();
+		terminal().input("after");
+		expect(inputs()).toEqual(["after"]);
+		await reconnects();
+		attachOk(T, "REMEMBERED", { cached: true });
+		await settle();
+		expect(banner()).not.toBeNull();
+		expect(covered()).toBe(false);
+		await reconnects();
+		hear({ type: "ERROR", code: "CHANNEL_NOT_FOUND", message: "No such terminal.", channelId: T });
+		await settle();
+		expect(root.querySelector(".exit-overlay--gone")).not.toBeNull();
+		expect(errorBox()).toBeNull();
+		expect(covered()).toBe(false);
+		await reconnects();
+		refuse(T);
+		await settle();
+		expect(card()).not.toBeNull();
+		expect(covered()).toBe(false);
+	});
+
+	it("stays covered for the terminal it was given while it took up another (#1562)", async () => {
+		const channel = ref(T);
+		await openLive({ channel });
+		const covered = () => root.querySelector(".reconnecting-overlay") !== null;
+		const session = useSessionStore();
+		session.connected = false;
+		await settle();
+		session.connected = true;
+		session.reconnectCount++;
+		await settle();
+		channel.value = U;
+		await settle();
+		expect(covered()).toBe(true);
+		attachOk(U, "U-LIVE");
+		await settle();
+		expect(covered()).toBe(false);
+	});
+
 	// A spawn may have reached the hub with only its answer lost: sending it
 	// again would leave a second terminal nobody asked for.
 	it("never sends a spawn lost with its socket again", async () => {
@@ -5264,6 +5410,23 @@ describe("TerminalPane streaming a paste (#1014)", () => {
 		const joined = new TextDecoder().decode(Uint8Array.from(chunks().flatMap((c) => [...c.data])));
 		expect(joined).toBe(text);
 		expect(inputs()).toEqual([]);
+	});
+
+	it("starts no paste before a lost connection's terminal is taken up again (#1562)", async () => {
+		await streaming();
+		const session = useSessionStore();
+		session.connected = false;
+		await settle();
+		session.connected = true;
+		session.reconnectCount++;
+		await settle();
+		paste("under");
+		expect(order()).toEqual([]);
+		attachOk(T, "LIVE", { adaptsInput: true, streamsPaste: true });
+		await settle();
+		expect(order()).toEqual([]);
+		paste("after");
+		expect(order()).toEqual(["PASTE 0"]);
 	});
 
 	it("WB2: strips the markers and turns line ends into CR before chunking, even across a chunk boundary", async () => {

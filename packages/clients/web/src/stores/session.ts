@@ -10,7 +10,10 @@ import { markRaw, ref, watch } from "vue";
 import { showSimpleNotification } from "../composables/useDesktopNotifications.js";
 import { message } from "../i18n/messages.js";
 import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
-import { terminalNotificationMessages } from "../i18n/terminal-notice-messages.js";
+import {
+	terminalNoticeMessages,
+	terminalNotificationMessages,
+} from "../i18n/terminal-notice-messages.js";
 import { createWsClient } from "../services/ws-client.js";
 import { hubWsUrl, initAssetAccess } from "../utils/hub-url.js";
 import { isRuntimeCode, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
@@ -75,6 +78,7 @@ export const useSessionStore = defineStore("session", () => {
 	let _authPromise: Promise<void> | null = null;
 	/** The latest handshake: the only one that acts on the hub's answer. */
 	let _latestHandshake = 0;
+	let _inputInDoubtToast: number | null = null;
 
 	/**
 	 * Connect to hub WebSocket, send AUTH, then wait for AUTH_OK or AUTH_FAIL.
@@ -134,8 +138,9 @@ export const useSessionStore = defineStore("session", () => {
 
 		// Install lifecycle truth before any authentication or setup can fail.
 		// Desktop transport errors and clean closes both mean no live session.
-		_unsubs.disconnect = wsClient.onDisconnect(() => {
+		_unsubs.disconnect = wsClient.onDisconnect((inputInDoubt) => {
 			connected.value = false;
+			if (inputInDoubt) _sayInputInDoubt();
 			authenticated.value = false;
 			_abandonRefresh();
 			useKeybindingsStore().disconnected();
@@ -161,6 +166,21 @@ export const useSessionStore = defineStore("session", () => {
 	}
 
 	/**
+	 * Something typed just before the connection was lost may not have arrived, and nothing sends
+	 * it again: said until the person closes it, once whatever the number of losses (#1562).
+	 */
+	function _sayInputInDoubt(): void {
+		const toasts = useToastStore();
+		const language = useDisplayLanguageStore();
+		if (_inputInDoubtToast !== null) toasts.dismiss(_inputInDoubtToast);
+		_inputInDoubtToast = toasts.show(
+			"warning",
+			() => message(language.locale, terminalNoticeMessages.inputInDoubt),
+			null,
+		);
+	}
+
+	/**
 	 * A connection made after a drop, by the client's retry or by a caller: authenticate it, then
 	 * read again what was missed. Settles with the handshake, which is all a caller waits for.
 	 */
@@ -168,9 +188,11 @@ export const useSessionStore = defineStore("session", () => {
 		connected.value = true;
 		authenticated.value = false;
 		useKeybindingsStore().disconnected();
-		const handshake = _authenticate();
-		void _refreshAfterReconnect(handshake);
-		return handshake;
+		const answered = _sendAuth();
+		// An answer later than a caller waits still signs this window in, and every pane needs
+		// what follows it: no other connection would come to bring it (#1562).
+		void _refreshAfterReconnect(answered);
+		return _authenticate(answered);
 	}
 
 	/**
@@ -193,6 +215,9 @@ export const useSessionStore = defineStore("session", () => {
 		try {
 			await handshake;
 			if (overtaken()) return;
+			// Before the reads below: after a network change, one can wait for minutes on a
+			// connection of the browser's that is gone, and every pane is covered until then (#1562).
+			reconnectCount.value++;
 			void useConfigStore().loadUiConfig();
 			void _refreshAssetAccess(revision);
 			// What this window was sending, the hub interrupted when the socket went: the same
@@ -217,7 +242,6 @@ export const useSessionStore = defineStore("session", () => {
 			for (const ch of channelsStore.channels) {
 				if (ch.id !== channelsStore.selectedChannelId) notifStore.setActivity(ch.id);
 			}
-			reconnectCount.value++;
 		} catch (err) {
 			console.error("[session] Reconnect auth failed:", err);
 		} finally {
@@ -297,15 +321,18 @@ export const useSessionStore = defineStore("session", () => {
 	}
 
 	/**
-	 * Send AUTH and wait for AUTH_OK or AUTH_FAIL.
-	 * Resolves on success, rejects on failure.
-	 */
-	/**
 	 * Authenticate the socket now open, and publish the attempt so a caller
 	 * arriving mid-handshake joins it instead of dialing a second socket.
+	 * Callers wait 10 s at most.
 	 */
-	function _authenticate(): Promise<void> {
-		const attempt = _sendAuth();
+	function _authenticate(answered = _sendAuth()): Promise<void> {
+		const attempt = new Promise<void>((resolve, reject) => {
+			const timer = setTimeout(
+				() => reject(new Error("AUTH timeout — no response after 10s")),
+				10_000,
+			);
+			answered.finally(() => clearTimeout(timer)).then(resolve, reject);
+		});
 		_authPromise = attempt;
 		const forget = () => {
 			if (_authPromise === attempt) _authPromise = null;
@@ -314,6 +341,7 @@ export const useSessionStore = defineStore("session", () => {
 		return attempt;
 	}
 
+	/** Send AUTH and wait, with no limit, for AUTH_OK (resolves) or AUTH_FAIL (rejects). */
 	function _sendAuth(): Promise<void> {
 		const authStore = useAuthStore();
 
@@ -322,16 +350,10 @@ export const useSessionStore = defineStore("session", () => {
 			// one's answer, which its own handshake acts on, settles that caller too.
 			const handshake = ++_latestHandshake;
 			const settled = () => {
-				clearTimeout(timer);
 				unsubOk();
 				unsubFail();
 				return handshake === _latestHandshake;
 			};
-			const timer = setTimeout(() => {
-				settled();
-				reject(new Error("AUTH timeout — no response after 10s"));
-			}, 10_000);
-
 			const unsubOk = wsClient.on("AUTH_OK", (msg) => {
 				if (msg.type === "AUTH_OK") {
 					if (settled()) {

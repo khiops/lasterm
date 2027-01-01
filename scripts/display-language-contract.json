@@ -1829,6 +1829,7 @@
 		"endedPaneMessages.shellExitedCode": "{code}",
 		"terminalNoticeMessages.clipboardUnreadable": "",
 		"terminalNoticeMessages.inputDropped": "",
+		"terminalNoticeMessages.inputInDoubt": "",
 		"terminalNoticeMessages.outputDropped": "",
 		"terminalNoticeMessages.outputTooLong": "",
 		"terminalNoticeMessages.pasteInProgress": "",

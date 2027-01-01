@@ -452,11 +452,12 @@ export async function registerWsRoutes(
 		// store that cannot answer ends it with Try Again Later, as it would have
 		// refused the AUTH, and the client reconnects when it can. An outage is
 		// not a refusal of this client, so it is not in the security log.
-		const stillValid = (held: HeldCredential): boolean => {
+		// `used`: whether the frame counts as a use of the token.
+		const stillValid = (held: HeldCredential, used: boolean): boolean => {
 			const validation = judgeSocketCredential({ tokenHash: held.tokenHash }, held.store, remote);
 			if (validation.status === "valid") {
 				const now = Date.now();
-				if (now - held.touchedAt >= SOCKET_TOKEN_TOUCH_INTERVAL_MS) {
+				if (used && now - held.touchedAt >= SOCKET_TOKEN_TOUCH_INTERVAL_MS) {
 					held.touchedAt = now;
 					touchTokenBestEffort(held.store, held.id, ttlDays ?? 90, server.log);
 				}
@@ -655,8 +656,10 @@ export async function registerWsRoutes(
 				// The check is one indexed read, INPUT dominates the traffic either way,
 				// and the frames that merely answer a prompt can still trust a host key
 				// or an agent binary. A frame type added later is covered without anyone
-				// having to remember it.
-				if (credential !== null && !stillValid(credential)) return;
+				// having to remember it. A page left open sends PINGs by itself, which
+				// must not keep a token alive that nobody uses (#1562).
+				const used = !(isProtocolFrame(msg) && msg.type === "PING");
+				if (credential !== null && !stillValid(credential, used)) return;
 
 				// Checked after the credential, so a revoked token's frame still ends its
 				// socket rather than being answered.

@@ -9,7 +9,13 @@ export const PORT_RANGE_START = 4100;
 export const PORT_RANGE_END = 4199;
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 export const HEARTBEAT_MISS_LIMIT = 3;
-export const PING_INTERVAL_MS = 30_000;
+/** How often a browser page asks the hub, with a PING, whether it still answers (#1562). */
+export const PING_INTERVAL_MS = 15_000;
+/** How long one wait for an answer lasts. */
+export const PING_ANSWER_MS = 7_500;
+/** The same when the page is shown again, or the network comes back. */
+export const PING_WAKE_ANSWER_MS = 3_000;
+/** How many waits in a row end without an answer before the connection is given up. */
 export const PING_MISS_LIMIT = 2;
 export const OUTPUT_BATCH_MS = 16;
 export const OUTPUT_BATCH_BYTES = 4096;

@@ -695,6 +695,43 @@ describe("configurable application shortcuts", () => {
 		expect(readConfigToml()).not.toContain('"palette.open"');
 	});
 
+	// #1560: `panels.toggle` leaves its default chord to an action that already had it.
+	it("edits shortcuts around an action that took the panels' chord, and writes nothing of theirs", async () => {
+		const read = async () =>
+			(await server.inject({ url: "/api/config/ui" })).json().keybindings.overrides;
+		const save = async (id: string, value: string | null) =>
+			(
+				await server.inject({
+					method: "PUT",
+					url: "/api/config/keybindings",
+					payload: { id, value },
+				})
+			).statusCode;
+		writeFileSync(
+			join(configDir, "config.toml"),
+			'[keybindings]\n"tab.new" = "ctrl+shift+b"\n"tab.next" = "none"\n',
+		);
+		expect(await save("palette.open", "ctrl+shift+y")).toBe(200);
+		expect(await read()).toEqual({
+			"tab.new": "ctrl+shift+b",
+			"tab.next": "none",
+			"palette.open": "ctrl+shift+y",
+			"panels.toggle": "none",
+		});
+		expect(await save("tab.new", null)).toBe(200);
+		expect(await read()).toEqual({ "tab.next": "none", "palette.open": "ctrl+shift+y" });
+		expect(readConfigToml()).not.toContain("panels.toggle");
+
+		expect(await save("panels.toggle", "none")).toBe(200);
+		expect(await save("tab.new", "ctrl+shift+b")).toBe(200);
+		expect(await save("tab.new", null)).toBe(200);
+		expect(await read()).toEqual({
+			"tab.next": "none",
+			"palette.open": "ctrl+shift+y",
+			"panels.toggle": "none",
+		});
+	});
+
 	it("serializes shortcut contenders and leaves a warm published map alone if the file no longer parses", async () => {
 		const read = async () => (await server.inject({ url: "/api/config/ui" })).json().keybindings;
 		const save = (id: string, value: string) =>

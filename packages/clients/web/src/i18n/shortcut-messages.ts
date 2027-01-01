@@ -273,6 +273,15 @@ export const shortcutRowMessages = {
 		"文件面板",
 		"ファイルパネル",
 	],
+	"panels.toggle": [
+		"Sidebar",
+		"Barre latérale",
+		"Barra lateral",
+		"Seitenleiste",
+		"Barra lateral",
+		"侧栏",
+		"サイドバー",
+	],
 	"area:rail": [
 		"Host rail",
 		"Barre des hôtes",

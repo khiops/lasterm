@@ -1,6 +1,24 @@
 import type { LocalizedMessage } from "./messages.js";
 
 export const terminalNavigationMessages = {
+	foldList: [
+		"Fold the terminal list",
+		"Replier la liste des terminaux",
+		"Plegar la lista de terminales",
+		"Terminalliste einklappen",
+		"Recolher a lista de terminais",
+		"收起终端列表",
+		"ターミナル一覧をたたむ",
+	],
+	keepListOpen: [
+		"Keep the terminal list open",
+		"Garder la liste des terminaux ouverte",
+		"Mantener abierta la lista de terminales",
+		"Terminalliste geöffnet lassen",
+		"Manter a lista de terminais aberta",
+		"保持终端列表打开",
+		"ターミナル一覧を開いたままにする",
+	],
 	resetDynamic: [
 		"Reset Title to Dynamic",
 		"Rétablir le titre dynamique",

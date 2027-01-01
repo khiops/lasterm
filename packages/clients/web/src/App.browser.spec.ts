@@ -2583,3 +2583,226 @@ describe("the keyboard, once what had it is gone", () => {
 		);
 	});
 });
+
+// The host rail and the terminal list, which a button hides, and which float over the panes once
+// folded, or in a compact window (#1560). What opens and closes them is tested in App.spec.ts;
+// here, where they sit, and that what floats resizes nothing.
+describe("the host rail and the terminal list", () => {
+	const rail = ".app-layout > .host-rail";
+	const list = ".app-layout > .channel-sidebar";
+	const main = ".terminal-main";
+	const toggle = () => document.querySelector<HTMLElement>(".panels-button button") as HTMLElement;
+	const host = () =>
+		document.querySelector<HTMLElement>(".host-rail [data-host-id]") as HTMLElement;
+	const width = (selector: string) => box(selector).width;
+	const open = (setup: Parameters<typeof mountWindow>[0] = {}) =>
+		mountWindow({
+			channels: [live("T1"), live("T2"), { ...live("T3"), status: "dead" }],
+			layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] },
+			...setup,
+		});
+	/** Once what slides in is in place. */
+	async function still(): Promise<void> {
+		await settle();
+		await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined)));
+	}
+	async function pressOn(el: HTMLElement): Promise<void> {
+		await userEvent.click(el);
+		await still();
+	}
+
+	it("give the tabs and the panes their place when hidden, and take it back", async () => {
+		await open({ ui: { layout: { sidebarWidth: 260 } } });
+		const before = placeOf(box(main));
+		expect([width(rail), width(list), box(main).left]).toEqual([48, 260, 308]);
+
+		await pressOn(toggle());
+		expect([width(rail), width(list)]).toEqual([0, 0]);
+		expect([box(main).left, width(main)]).toEqual([0, 1400]);
+
+		await pressOn(toggle());
+		expect(placeOf(box(main))).toEqual(before);
+	});
+
+	it("keep their button in sight beside tabs scrolled to their end", async () => {
+		const ids = Array.from({ length: 30 }, (_, i) => i + 1);
+		await open({
+			channels: ids.map((n) => live(`T${n}`)),
+			layout: { tabs: ids.map((n) => ({ id: `TAB${n}`, root: term(`T${n}`, `P${n}`) })) },
+		});
+		const bar = document.querySelector(".tab-bar") as HTMLElement;
+		bar.scrollLeft = bar.scrollWidth;
+		await settle();
+		expect(bar.scrollLeft).toBeGreaterThan(0);
+		expect(box(".panels-button").right).toBeLessThanOrEqual(box(".tab-bar").left);
+		await pressOn(toggle());
+		expect(box(main).left).toBe(0);
+	});
+
+	it("show a folded list over the panes, which it resizes only once pinned", async () => {
+		await open({
+			ui: { layout: { sidebarWidth: 260 } },
+			storage: { "lasterm:panels:list-folded": "true" },
+		});
+		const folded = placeOf(box(main));
+		expect(box(main).left).toBe(48);
+
+		await pressOn(host());
+		expect(placeOf(box(list))).toEqual([48, 32, 260, box(".app-layout").height - 32]);
+		expect(placeOf(box(main))).toEqual(folded);
+		// Over the panes, and under the row of the tabs.
+		const at = (x: number, y: number) => document.elementFromPoint(x, y);
+		expect(at(100, box(".app-layout").top + 200)?.closest(".channel-sidebar")).not.toBeNull();
+		expect(at(box(main).left + 12, box(main).top + 16)?.closest(".panels-button")).not.toBeNull();
+
+		await pressOn(button("Keep the terminal list open") as HTMLElement);
+		expect([box(main).left, width(main)]).toEqual([308, 1400 - 308]);
+	});
+
+	it("float over the files panel", async () => {
+		await open({
+			storage: { "lasterm:panels:list-folded": "true", "lasterm:files:open": "true" },
+			ui: { transfer: { panelSide: "left" } },
+		});
+		const files = box("#files-panel");
+		await pressOn(host());
+		const covered = box(list);
+		expect(covered.right).toBeGreaterThan(files.left + 20);
+		const there = document.elementFromPoint(files.left + 10, files.top + 40);
+		expect(there?.closest(".channel-sidebar")).not.toBeNull();
+	});
+
+	it.each([390, 320])("float together in a window %i px wide, and resize nothing", async (wide) => {
+		await page.viewport(wide, 844);
+		await open();
+		const before = placeOf(box(main));
+		expect(before.slice(0, 3)).toEqual([0, box(".app-layout").top, wide]);
+
+		await pressOn(toggle());
+		expect(placeOf(box(main))).toEqual(before);
+		expect(width(rail)).toBe(56);
+		expect(box(list).left).toBe(56);
+		expect(box(list).top).toBe(box(".top-bar").bottom);
+		expect(wide - box(list).right).toBeGreaterThanOrEqual(48);
+		expect(document.querySelectorAll(".app-layout > .resize-handle")).toHaveLength(0);
+
+		// The strip beside them, tapped.
+		await userEvent.click(document.querySelector(".panels-veil") as HTMLElement, {
+			position: { x: wide - 20, y: 400 },
+		});
+		await still();
+		expect(width(rail)).toBe(0);
+		expect(placeOf(box(main))).toEqual(before);
+	});
+
+	it("are large enough for a finger in a compact window", async () => {
+		await page.viewport(390, 844);
+		await open({
+			hosts: [
+				{ id: HOST_A, label: "alpha", type: "local" },
+				{ id: HOST_B, label: "bravo", type: "ssh", host_group_id: "G1" },
+			],
+			hostGroups: [{ id: "G1", name: "Servers" }],
+			ui: { layout: { hostRailBadgeSize: "small", hostRailColumns: 3 } },
+		});
+		const size = (el: Element) => {
+			const { width, height } = el.getBoundingClientRect();
+			return [el.className, Math.min(44, Math.round(width)), Math.min(44, Math.round(height))];
+		};
+		const small = (els: Element[]) =>
+			els.map(size).filter(([, width, height]) => width !== 44 || height !== 44);
+		expect(small([toggle(), document.querySelector(".tab-bar__add--main") as Element])).toEqual([]);
+		expect(box(".top-bar").height).toBe(44);
+
+		await pressOn(toggle());
+		const controls = [
+			...document.querySelectorAll(
+				[rail, list]
+					.flatMap((panel) => [
+						`${panel} button`,
+						`${panel} [role="button"]`,
+						`${panel} [tabindex]`,
+					])
+					.join(", "),
+			),
+		].filter((el) => el.getBoundingClientRect().width > 0);
+		expect(controls.length).toBeGreaterThan(8);
+		expect(small(controls)).toEqual([]);
+	});
+
+	it("offer a finger the button that loads the hosts again", async () => {
+		await page.viewport(390, 844);
+		await open({ answers: { "GET /api/hosts": () => new Response("{}", { status: 500 }) } });
+		await pressOn(toggle());
+		const { width, height } = box(`${rail} .rail-load-error-retry`);
+		expect(width).toBeGreaterThanOrEqual(44);
+		expect(height).toBeGreaterThanOrEqual(44);
+	});
+
+	it("leave the main area 200 px in a window of 600 px", async () => {
+		await page.viewport(600, 800);
+		const { hub } = await open({
+			ui: { layout: { sidebarWidth: 400, hostRailColumns: 5, hostRailBadgeSize: "large" } },
+		});
+		expect(width(main)).toBeGreaterThanOrEqual(200);
+		expect(width(list)).toBe(144);
+		await page.viewport(1400, 800);
+		await vi.waitFor(() => expect(width(list)).toBe(400));
+		expect(hub.calls("PUT", "/api/config/ui")).toEqual([]);
+	});
+
+	it("give the keyboard to the terminal on a click that lands on no control", async () => {
+		await open({ storage: { "lasterm:panels:list-folded": "true" } });
+		await pressOn(host());
+		expect(document.activeElement).toBe(host());
+		const bar = box(".tab-bar");
+		await userEvent.click(document.querySelector(".terminal-main") as HTMLElement, {
+			position: { x: bar.right - box(main).left - 40, y: 16 },
+		});
+		await still();
+		expect(width(list)).toBe(0);
+		expect(document.activeElement?.closest("[data-pane-id]")).not.toBeNull();
+	});
+
+	it("give the keyboard back to the terminal on a click beside them, in a compact window", async () => {
+		await page.viewport(390, 800);
+		await open();
+		const had = focusPane("P1");
+		await userEvent.keyboard("{Control>}{Shift>}B{/Shift}{/Control}");
+		await still();
+		expect(document.activeElement).not.toBe(had);
+		await userEvent.click(document.querySelector(".panels-veil") as HTMLElement, {
+			position: { x: 370, y: 300 },
+		});
+		await still();
+		expect(width(list)).toBe(0);
+		expect(document.activeElement).toBe(had);
+	});
+
+	// Its rules made to apply here, rather than emulated: that reaches the page's other spec files.
+	it("appear at once under reduced motion", async () => {
+		await open({ storage: { "lasterm:panels:list-folded": "true" } });
+		const reduced = [...document.styleSheets]
+			.flatMap((sheet) => [...sheet.cssRules])
+			.filter((rule) => rule instanceof CSSMediaRule)
+			.filter((rule) => rule.conditionText === "(prefers-reduced-motion: reduce)");
+		for (const rule of reduced) rule.media.mediaText = "all";
+		onTestFinished(() => {
+			for (const rule of reduced) rule.media.mediaText = "(prefers-reduced-motion: reduce)";
+		});
+		host().click();
+		await settle(1);
+		expect(getComputedStyle(document.querySelector(list) as Element).animationName).toBe("none");
+	});
+
+	it("slide in, in less than 200 ms", async () => {
+		await open({ storage: { "lasterm:panels:list-folded": "true" } });
+		host().click();
+		await settle(1);
+		const style = getComputedStyle(document.querySelector(list) as Element);
+		expect(style.animationName).not.toBe("none");
+		expect(Number.parseFloat(style.animationDuration)).toBeGreaterThan(0);
+		expect(Number.parseFloat(style.animationDuration)).toBeLessThan(0.2);
+		expect(style.opacity).toBe("1");
+	});
+});

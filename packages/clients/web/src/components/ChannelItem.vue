@@ -22,6 +22,7 @@
 			@keydown.enter="commitRename"
 			@keydown.escape="cancelRename"
 			@blur="commitRename"
+			@click.stop
 		/>
 		<span v-else class="channel-item__label" @dblclick="startRename">{{ displayLabel }}</span>
 		<span v-if="channel.isWelcome" class="channel-item__welcome-star" :title="t('welcomeTab')">&#x2605;</span>

@@ -1428,6 +1428,16 @@ replaced it (e65e3fa), and the config store fetches it in `loadProfile()`, after
 
 ---
 
+## SIDE-PANELS — Hiding the host rail and the terminal list (#1560, 2027-01-01)
+
+- Hidden or folded is kept by each browser, one `localStorage` key a fact, not in `[layout]`: a shared value would let a phone fold the desktop's panels, and one key for both facts would let two windows undo each other's.
+- What floats is out of the grid's columns: opening it must send no terminal a new size, which would redraw a full-screen program on every look at the list.
+- A narrow window floats both panels over a veil, and the panes behind are `inert`; a wide one floats the folded list with no veil, so a press on a pane works at once.
+- In a compact window a tapped terminal leaves the keyboard on the button: focusing the terminal would bring up the phone's keyboard over it.
+- `panels.toggle` (Ctrl+Shift+B) yields to a config that already gave its chord to another action, where a conflict would set aside the user's whole table. Only this action: the general rule still reports a conflict.
+
+---
+
 ## issue-80 — Session recording, export-first (2026-11-22)
 
 - A recording is kept by the hub only until it is saved or discarded: Stop saves the asciicast v3 file through the save dialog, then deletes the hub's copy. A recording ended any other way waits in Recordings, never deleted silently (the user's choice). Where the browser has no save dialog, the download keeps the copy until Discard.

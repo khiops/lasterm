@@ -239,10 +239,11 @@ nothing, so the one minute is all there is to protect.
 
 ### 2.4 Remote access
 
-Off by default. With `[access]` in `config.toml` (CONFIG_REFERENCE.md), the hub also listens, in plain
-HTTP, on `127.0.0.1` and the port given there, for what a private network (Tailscale, for example) or
-a proxy of this computer sends it. That program gives the devices HTTPS, under the address written in
-`[access]`. The hub obtains no certificate and opens nothing to the network by itself.
+Off by default. Turned on in Settings › Devices, or with `[access]` in `config.toml`
+(CONFIG_REFERENCE.md), it makes the hub also listen, in plain HTTP, on `127.0.0.1` and the port given
+there, for what a private network (Tailscale, for example) or a proxy of this computer sends it. That
+program gives the devices HTTPS, under the address written in `[access]`. The hub obtains no
+certificate and opens nothing to the network by itself.
 
 **What comes through it is told by the socket that listener accepted**, never by an address or a
 header: a proxy makes every request look local, and every device appears as `127.0.0.1` in the logs.
@@ -284,18 +285,18 @@ name.
 
 ### 2.5 A lost or stolen device
 
-1. On the computer, turn the remote access off: every remote device is cut at once. Today that is
-   `enabled = false` under `[access]` in `config.toml`, then a restart of Lasterm. `PUT /api/access`
-   does it without a restart when it answers with the state `off`. After any other answer, such as the
-   409 of a damaged file, the access may still be open: stop Lasterm, write `enabled = false` in the
-   file, repairing it if need be, and start it again.
+1. On the computer, choose "Turn off" in Settings › Devices › Remote access: every remote device is
+   cut at once. Go on only once the page says "Off". Otherwise, as when `config.toml` is damaged, the
+   access may still be open: stop Lasterm, write `enabled = false` under `[access]` in the file,
+   repairing it if need be, and start it again.
 2. In Settings › Devices, remove the lost device, and any other you do not know: it may have paired
    some. A removed pairing is refused at once and after any restart, trusted or not.
 3. Turn the access on again.
 
 Restarting Lasterm alone is not enough: a trusted pairing outlives it. The lost device cannot
-disconnect the desktop application meanwhile. It can disconnect a browser window of this computer, so
-without the desktop application, do step 1 first.
+disconnect the desktop application meanwhile. It can disconnect a browser window of this computer:
+without the desktop application, turn the access off in the file at once, as step 1 says for a damaged
+`config.toml`, then go on with step 2.
 
 This holds against someone who picks the device up and uses the page. Someone who worked in its
 terminals acted as this account: they could read `auth.json`, and what they started or changed stays. Then

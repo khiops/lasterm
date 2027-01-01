@@ -33,6 +33,7 @@
 			:visible="showSettings"
 			:desktop-version="desktopVersion"
 			@close="showSettings = false"
+			@pair-device="showPairingGenerator = true"
 		/>
 
 		<HubExitedModal :code="hubExitCode" />

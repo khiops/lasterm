@@ -1,5 +1,5 @@
 import { createPinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -13,14 +13,24 @@ vi.mock("../utils/hub-fetch.js", () => ({ hubFetch: vi.fn() }));
 let health: object | null = {};
 /** Its answers to the other requests, in order. */
 let answers: Response[] = [];
+/** The remote access, which the dialog that gives a code reads on its own. */
+let access: object | null = {};
+/** What its answer waits for. */
+let accessHeld: Promise<void> | null = null;
 
 beforeEach(() => {
 	health = {};
 	answers = [];
+	access = { state: "off", address: null };
+	accessHeld = null;
 	vi.mocked(hubFetch).mockImplementation(async (url) => {
 		if (String(url).endsWith("/api/health")) {
 			if (health === null) throw new TypeError("Failed to fetch");
 			return Response.json({ status: "ok", ...health });
+		}
+		if (String(url).endsWith("/api/access")) {
+			await accessHeld;
+			return access === null ? new Response(null, { status: 503 }) : Response.json(access);
 		}
 		const answer = answers.shift();
 		if (answer === undefined) throw new Error(`not expected: ${url}`);
@@ -28,9 +38,9 @@ beforeEach(() => {
 	});
 });
 
-/** The requests made, those for /api/health aside. */
+/** The requests made, those for /api/health and /api/access aside. */
 const requests = () =>
-	vi.mocked(hubFetch).mock.calls.filter(([url]) => !String(url).endsWith("/api/health"));
+	vi.mocked(hubFetch).mock.calls.filter(([url]) => !/\/api\/(health|access)$/.test(String(url)));
 
 let app: App | null = null;
 let root: HTMLElement;
@@ -127,7 +137,7 @@ it("keeps a generated code and its expiry intact when the language changes", asy
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect(root.querySelector(".code-display")).toBeNull();
 		expect(root.querySelector<HTMLButtonElement>(".gen-btn")?.disabled).toBe(false);
-		expect(vi.mocked(hubFetch)).toHaveBeenCalledOnce();
+		expect(requests()).toHaveLength(1);
 	} finally {
 		await language.choose("system");
 	}
@@ -284,5 +294,108 @@ describe("the box that trusts this device (#96)", () => {
 		await submit();
 		await vi.waitFor(() => expect(box()).toBeNull());
 		expect(await submit()).not.toHaveProperty("trust");
+	});
+});
+
+it("says where to find a code, and the command of a computer without a screen", async () => {
+	mount(PairingScreen);
+	const said = [...root.querySelectorAll(".pairing-subtitle")].map((one) =>
+		one.textContent?.replace(/\s+/g, " ").trim(),
+	);
+	expect(said).toEqual([
+		"On the computer where Lasterm runs, open Settings, Devices, then “Pair a device”. Enter the code shown there.",
+		"If it has no screen, run the command “pair” of the program that runs there, for example: ./lasterm-hub pair",
+	]);
+});
+
+describe("the dialog that gives a code", () => {
+	const address = () => root.querySelector(".device-address");
+
+	it("shows the address and the advice before the code while the remote access is open", async () => {
+		access = { state: "open", address: "https://desk.example.ts.net" };
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		await vi.waitFor(() => expect(address()).not.toBeNull());
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+
+		expect(address()?.querySelector("code")?.textContent).toBe("https://desk.example.ts.net");
+		expect(address()?.textContent).toContain(
+			"If the browser warns about the certificate, stop there.",
+		);
+		expect(address()?.compareDocumentPosition(root.querySelector(".code-value") as Element)).toBe(
+			Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+	});
+
+	it("waits for the address before it gives the code", async () => {
+		access = { state: "open", address: "https://desk.example.ts.net" };
+		let give: () => void = () => {};
+		accessHeld = new Promise((resolve) => (give = resolve));
+		onTestFinished(() => give());
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(root.querySelector(".code-value")).toBeNull();
+
+		give();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+		expect(address()).not.toBeNull();
+	});
+
+	it("gives no code while the remote access cannot be read, and says why", async () => {
+		access = null;
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await vi.waitFor(() => expect(root.textContent).toContain("The hub answered 503."));
+		expect(root.querySelector(".code-value")).toBeNull();
+	});
+
+	it("takes the address away once the access is closed", async () => {
+		access = { state: "open", address: "https://desk.example.ts.net" };
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		await vi.waitFor(() => expect(address()).not.toBeNull());
+		access = { state: "off", address: "https://desk.example.ts.net" };
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+		expect(address()).toBeNull();
+	});
+
+	it.each([null, { state: "blocked", address: "https://desk.example.ts.net" }])(
+		"reads the access again with the code: %j at first",
+		async (first) => {
+			access = first;
+			answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+			mount(PairingCodeGenerator);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			access = { state: "open", address: "https://desk.example.ts.net" };
+			root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+			await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+			expect(address()).not.toBeNull();
+		},
+	);
+
+	it("gives the keyboard to the code's copy button, not to the address's", async () => {
+		access = { state: "open", address: "https://desk.example.ts.net" };
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		await vi.waitFor(() => expect(address()).not.toBeNull());
+		const generate = root.querySelector<HTMLButtonElement>(".gen-btn");
+		generate?.focus();
+		generate?.click();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+		await vi.waitFor(() => expect(document.activeElement).toBe(root.querySelector(".copy-btn")));
+	});
+
+	it.each(["off", "blocked"])("gives the code alone while it is %s", async (state) => {
+		access = { state, address: "https://desk.example.ts.net" };
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")?.textContent).toBe("00428670"));
+		expect(address()).toBeNull();
 	});
 });

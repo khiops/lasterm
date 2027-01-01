@@ -28,12 +28,14 @@ watch(
 );
 
 async function copy(): Promise<void> {
+	const { text } = props;
 	try {
-		await navigator.clipboard.writeText(props.text);
+		await navigator.clipboard.writeText(text);
 	} catch {
 		// No clipboard: the text stays on screen, to be selected.
 		return;
 	}
+	if (text !== props.text) return;
 	copied.value = true;
 	clearTimeout(timer);
 	timer = setTimeout(() => {

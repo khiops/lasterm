@@ -1381,6 +1381,7 @@ describe("Hub Server — remote access (#96)", () => {
 				headers: { origin: ADDRESS },
 			});
 			expect([former.status, former.body.error.code]).toEqual([403, "ORIGIN_FORBIDDEN"]);
+			expect(former.headers["access-control-allow-origin"]).toBeUndefined();
 			expect(await takesOrigin(other)).toBe(true);
 			expect(await takesOrigin(ADDRESS)).toBe(false);
 			await hub.save({ enabled: false });

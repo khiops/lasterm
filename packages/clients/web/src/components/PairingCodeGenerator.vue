@@ -60,14 +60,24 @@ const root = ref<HTMLElement | null>(null);
 
 /** What the other device opens, while the remote access is open (#96). Without it, the code alone. */
 const address = ref<string | null>(null);
-const giveUpAddress = new AbortController();
-void readRemoteAccess(giveUpAddress).then(
-	(access) => {
+let addressKnown = false;
+let giveUpAddress: AbortController;
+let closed = false;
+async function readAddress(): Promise<void> {
+	giveUpAddress = new AbortController();
+	try {
+		const access = await readRemoteAccess(giveUpAddress);
 		if (access.state === "open") address.value = access.address;
-	},
-	() => {},
-);
-onUnmounted(() => giveUpAddress.abort());
+		addressKnown = true;
+	} catch {
+		// Read once more when a code is asked for.
+	}
+}
+const addressRead = readAddress();
+onUnmounted(() => {
+	closed = true;
+	giveUpAddress.abort();
+});
 
 const loading = ref(false);
 const activeCode = ref<string | null>(null);
@@ -114,6 +124,10 @@ async function generate(): Promise<void> {
 	clearCountdown();
 
 	try {
+		// The code never shows before the address and its advice.
+		await addressRead;
+		if (!addressKnown && !closed) await readAddress();
+		if (closed) return;
 		const res = await hubFetch(`${hubBaseUrl()}/api/pair`, {
 			method: "POST",
 			headers: {

@@ -3,7 +3,7 @@
 		<RemoteAccessSection
 			:access="access"
 			:read-error="accessError"
-			:paired="devices?.some((device) => device.id !== DESKTOP) ?? false"
+			:paired="devices?.some((device) => device.id !== DESKTOP) ?? true"
 			:save="saveAccess"
 		/>
 		<section ref="rootEl" class="devices-category surface-card" tabindex="-1" :aria-labelledby="titleId">

@@ -41,7 +41,7 @@
 
 			<div class="remote-field">
 				<span>{{ text(copy.withTailscale) }}</span>
-				<div class="remote-copied">
+				<div v-if="isPort" class="remote-copied">
 					<code>{{ tailscaleCommand }}</code>
 					<CopyButton :text="tailscaleCommand" :label="text(copy.copyCommand)" />
 				</div>
@@ -55,7 +55,7 @@
 
 			<div class="remote-field">
 				<span>{{ text(copy.withProxy) }}</span>
-				<div class="remote-copied">
+				<div v-if="isPort" class="remote-copied">
 					<code>{{ localAddress }}</code>
 					<CopyButton :text="localAddress" :label="text(copy.copyLocalAddress)" />
 				</div>
@@ -117,7 +117,7 @@
 						{{ text(copy.turnOnAsk) }}
 					</AppButton>
 					<template v-else>
-						<CopyButton v-if="access.address !== null" :text="access.address" :label="text(copy.copyAddress)" />
+						<CopyButton v-if="access.address !== null && access.state === 'open'" :text="access.address" :label="text(copy.copyAddress)" />
 						<AppButton data-control="change" :aria-disabled="saving || undefined" @click="openForm">
 							{{ text(copy.change) }}
 						</AppButton>
@@ -153,7 +153,7 @@ import CopyButton from "../CopyButton.vue";
 const props = defineProps<{
 	access: RemoteAccess | null;
 	readError: string | null;
-	/** A browser is paired, which a change of address concerns. */
+	/** A browser is paired, or may be: the list is not read yet. A change of address concerns it. */
 	paired: boolean;
 	save: (update: RemoteAccessUpdate) => Promise<RemoteAccessFailure | null>;
 }>();
@@ -189,6 +189,8 @@ const whatToDo = computed(() => {
 /** What the person types; null while the form is closed. */
 const draft = ref<{ port: string; address: string } | null>(null);
 const port = computed(() => draft.value?.port.trim() ?? "");
+/** What is typed is a port: nothing else goes in a command to copy. */
+const isPort = computed(() => /^[1-9]\d{0,4}$/.test(port.value) && Number(port.value) <= 65535);
 const tailscaleCommand = computed(() => `tailscale serve --bg ${port.value}`);
 const localAddress = computed(() => `http://127.0.0.1:${port.value}`);
 const addressChanged = computed(() => {
@@ -234,39 +236,53 @@ function openForm(): void {
 
 function closeForm(): void {
 	if (saving.value) return;
+	hideForm();
+	void focusControl("change", "turn-on");
+}
+
+function hideForm(): void {
 	failure.value = null;
 	draft.value = null;
-	void focusControl("change", "turn-on");
 }
 
 /** The buttons then do nothing, but keep the keyboard, which a disabled one loses. */
 const saving = ref(false);
 
-/** True once the change is made. */
-async function send(update: RemoteAccessUpdate): Promise<boolean> {
+/** True once the change is made. `holdsKeyboard` says whether the person is still here. */
+async function send(update: RemoteAccessUpdate): Promise<{ made: boolean; holdsKeyboard: boolean }> {
 	failure.value = null;
 	saving.value = true;
 	failure.value = await props.save(update);
 	saving.value = false;
-	return failure.value === null;
+	const active = document.activeElement;
+	return {
+		made: failure.value === null,
+		// On nothing in particular counts too: Safari does not focus the button clicked.
+		holdsKeyboard:
+			active === null || active === document.body || rootEl.value?.contains(active) === true,
+	};
 }
 
 async function submit(): Promise<void> {
 	if (saving.value || draft.value === null) return;
-	const sent = await send({
+	const { made, holdsKeyboard } = await send({
 		enabled: true,
 		address: draft.value.address.trim(),
 		// Anything else is sent as typed: the hub says what is wrong with it.
 		port: /^\d+$/.test(port.value) ? Number(port.value) : port.value,
 	});
-	if (sent) closeForm();
-	else if (failure.value?.kind === "port" || failure.value?.kind === "address")
-		void focusControl(failure.value.kind);
+	const refused = failure.value?.kind;
+	if (made) hideForm();
+	// Elsewhere by then, in the dialog that gives a code for one: the keyboard stays there.
+	if (!holdsKeyboard) return;
+	if (made) void focusControl("change", "turn-on");
+	else if (refused === "port" || refused === "address") void focusControl(refused);
 }
 
 async function turnOff(): Promise<void> {
 	if (saving.value) return;
-	if (await send({ enabled: false })) void focusControl("turn-on");
+	const { made, holdsKeyboard } = await send({ enabled: false });
+	if (made && holdsKeyboard) void focusControl("turn-on");
 }
 </script>
 

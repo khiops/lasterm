@@ -14,18 +14,24 @@ let health: object | null = {};
 /** Its answers to the other requests, in order. */
 let answers: Response[] = [];
 /** The remote access, which the dialog that gives a code reads on its own. */
-let access: object = {};
+let access: object | null = {};
+/** What its answer waits for. */
+let accessHeld: Promise<void> | null = null;
 
 beforeEach(() => {
 	health = {};
 	answers = [];
 	access = { state: "off", address: null };
+	accessHeld = null;
 	vi.mocked(hubFetch).mockImplementation(async (url) => {
 		if (String(url).endsWith("/api/health")) {
 			if (health === null) throw new TypeError("Failed to fetch");
 			return Response.json({ status: "ok", ...health });
 		}
-		if (String(url).endsWith("/api/access")) return Response.json(access);
+		if (String(url).endsWith("/api/access")) {
+			await accessHeld;
+			return access === null ? new Response(null, { status: 503 }) : Response.json(access);
+		}
 		const answer = answers.shift();
 		if (answer === undefined) throw new Error(`not expected: ${url}`);
 		return answer;
@@ -320,6 +326,32 @@ describe("the dialog that gives a code", () => {
 		expect(address()?.compareDocumentPosition(root.querySelector(".code-value") as Element)).toBe(
 			Node.DOCUMENT_POSITION_FOLLOWING,
 		);
+	});
+
+	it("waits for the address before it gives the code", async () => {
+		access = { state: "open", address: "https://desk.example.ts.net" };
+		let give: () => void = () => {};
+		accessHeld = new Promise((resolve) => (give = resolve));
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(root.querySelector(".code-value")).toBeNull();
+
+		give();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+		expect(address()).not.toBeNull();
+	});
+
+	it("reads the address again when it could not be read at first", async () => {
+		access = null;
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		access = { state: "open", address: "https://desk.example.ts.net" };
+		root.querySelector<HTMLButtonElement>(".gen-btn")?.click();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+		expect(address()).not.toBeNull();
 	});
 
 	it("gives the keyboard to the code's copy button, not to the address's", async () => {

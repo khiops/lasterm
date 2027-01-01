@@ -757,11 +757,21 @@ describe("Settings › Devices: the remote access", () => {
 		[
 			{ code: "PORT_UNAVAILABLE", message: "EADDRINUSE" },
 			"Closed: port 4300 cannot be used (EADDRINUSE)",
-			"Close the program that holds this port",
+			"Lasterm tries again every minute: free the port if a program holds it.",
 		],
 		[
 			{ code: "INVALID_SETTING", field: "address", message: "no path" },
 			"Closed: “address” is wrong in config.toml (no path)",
+			"Choose “Change” to correct it.",
+		],
+		[
+			{ code: "INVALID_SETTING", field: "enabled", message: "not a boolean" },
+			"Closed: “enabled” is wrong in config.toml (not a boolean)",
+			"Choose “Change” to correct it.",
+		],
+		[
+			{ code: "INVALID_SETTING", field: "port", message: "not a port" },
+			"Closed: “port” is wrong in config.toml (not a port)",
 			"Choose “Change” to correct it.",
 		],
 		[
@@ -774,6 +784,8 @@ describe("Settings › Devices: the remote access", () => {
 		await mount();
 		expect(state()).toBe(why);
 		expect(said()).toContain(what);
+		// Nothing answers at the address, or the hub refuses it: not one to copy.
+		expect(buttons(section())).not.toContain("Copy");
 	});
 
 	it("passes from blocked to open by itself", async () => {
@@ -812,6 +824,8 @@ describe("Settings › Devices: the remote access", () => {
 			expect(changes).toHaveLength(1);
 
 			access = open({ port: 5000, state: answered, reason });
+			// The answer itself says it: the next reading may be long to come.
+			reply("GET access", later().answer);
 			put.give(json(access));
 			await flush();
 
@@ -838,12 +852,43 @@ describe("Settings › Devices: the remote access", () => {
 		expect(document.activeElement).toBe(section().querySelector('[data-control="turn-on"]'));
 	});
 
+	it.each(["Turn off", "Save", "Save, refused"])(
+		"leaves the keyboard where it went before the answer: %s",
+		async (action) => {
+			access = open();
+			await mount();
+			const put = later();
+			reply("PUT access", put.answer);
+			if (action === "Turn off") await click("Turn off", section());
+			else {
+				await click("Change", section());
+				await submit();
+			}
+			const elsewhere = [...root.querySelectorAll("button")].find(
+				(one) => words(one) === "Pair a device",
+			);
+			elsewhere?.focus();
+			expect(document.activeElement).toBe(elsewhere);
+
+			put.give(
+				action === "Save, refused"
+					? json({ error: "INVALID_ACCESS", field: "address", message: "no" }, 400)
+					: json(action === "Save" ? access : open({ enabled: false, state: "off" })),
+			);
+			await flush();
+
+			expect(document.activeElement).toBe(elsewhere);
+		},
+	);
+
 	it("lets no open asked for before Turn off replace its answer", async () => {
 		access = open();
 		await mount();
 		const early = later();
-		reply("GET access", early.answer);
+		const asked = vi.fn(early.answer);
+		reply("GET access", asked);
 		await flush(5_000);
+		expect(asked).toHaveBeenCalledOnce();
 		answers.delete("GET access");
 
 		await click("Turn off", section());
@@ -866,16 +911,15 @@ describe("Settings › Devices: the remote access", () => {
 			for (const give of gets) give(json(access));
 		});
 		await flush(5_000);
-		const askedBefore = gets.length;
+		// None is asked for until the answer: it could only say what was before.
+		expect(gets).toHaveLength(0);
 
 		put.give(json(open({ enabled: false, state: "off" })));
-		await flush();
-		for (const give of gets.slice(0, askedBefore)) give(json(open()));
 		await flush();
 
 		expect(state()).toBe("Off");
 		// The one asked for since is heard.
-		expect(gets).toHaveLength(askedBefore + 1);
+		expect(gets).toHaveLength(1);
 		gets.at(-1)?.(json(open({ port: 4999 })));
 		await flush();
 		expect(state()).toBe("Open, port 4999 on this computer");
@@ -953,6 +997,36 @@ describe("Settings › Devices: the remote access", () => {
 		);
 	});
 
+	it("does not say that a text changed since was copied", async () => {
+		let copied: () => void = () => {};
+		const writeText = () => new Promise<void>((resolve) => (copied = resolve));
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
+		onTestFinished(() => void vi.unstubAllGlobals());
+		await mount();
+		await click("Turn on…", section());
+		await click("Copy", section());
+		await type("port", "4567");
+		copied();
+		await flush();
+		expect(buttons(section())[0]).toBe("Copy");
+	});
+
+	it.each(["", "0", "65536", "43 00", "4300/x"])(
+		"gives no command to copy for what is not a port: %j",
+		async (typed) => {
+			await mount();
+			await click("Turn on…", section());
+			await type("port", typed);
+			expect(section().querySelectorAll("code")).toHaveLength(0);
+			expect(buttons(section())).not.toContain("Copy");
+			await type("port", "65535");
+			expect([...section().querySelectorAll("code")].map(words)).toEqual([
+				"tailscale serve --bg 65535",
+				"http://127.0.0.1:65535",
+			]);
+		},
+	);
+
 	it("takes an address that is not Tailscale's", async () => {
 		await mount();
 		await click("Turn on…", section());
@@ -1001,6 +1075,15 @@ describe("Settings › Devices: the remote access", () => {
 		expect(field("address").value).toBe("https://new.example.com");
 	});
 
+	it("says what a change of address means while the list of devices is not read", async () => {
+		access = open();
+		reply("GET", later().answer);
+		await mount();
+		await click("Change", section());
+		await type("address", "https://new.example.com");
+		expect(notes("address")).toContain("The former address still opens your terminals");
+	});
+
 	it("says that the proxy must follow a change of port", async () => {
 		access = open();
 		await mount();
@@ -1019,16 +1102,22 @@ describe("Settings › Devices: the remote access", () => {
 		expect(notes("port")).toBe("");
 	});
 
-	it("only shows the access on a device that came through it", async () => {
-		access = open({ may_change: false });
-		await mount();
-		expect(state()).toBe("Open");
-		expect(words(section().querySelector("code"))).toBe(ADDRESS);
-		expect(said()).toContain(
-			"You are on a paired device. To change the access or turn it off, open Lasterm on the computer where it runs.",
-		);
-		expect(buttons(section())).toEqual([]);
-	});
+	it.each(["open", "off", "blocked"])(
+		"only shows the access on a device that came through it: %s",
+		async (now) => {
+			const reason = now === "blocked" ? { code: "PORT_UNAVAILABLE", message: "EADDRINUSE" } : null;
+			access = open({ may_change: false, state: now, reason });
+			await mount();
+			if (now === "open") {
+				expect(state()).toBe("Open");
+				expect(words(section().querySelector("code"))).toBe(ADDRESS);
+			}
+			expect(said()).toContain(
+				"You are on a paired device. To change the access or turn it off, open Lasterm on the computer where it runs.",
+			);
+			expect(buttons(section())).toEqual([]);
+		},
+	);
 
 	it("leaves the desktop app alone on such a device", async () => {
 		access = open({ may_change: false });
@@ -1054,6 +1143,7 @@ describe("Settings › Devices: the remote access", () => {
 			credential("untrusted", "Chrome on Android", { expires_at: at(2026, 2, 29, 12, 0) }),
 		);
 		await mount();
+		expect(row("primary")).not.toBeNull();
 		expect(["primary", "dated", "endless", "untrusted"].map(pairing)).toEqual([
 			null,
 			"Trusted until March 29",

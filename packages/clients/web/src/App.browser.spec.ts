@@ -1550,9 +1550,9 @@ describe("the dialog of the pairing code", () => {
 		await userEvent.click(pair as Element);
 		await settle();
 		expect(holdsKeyboard()).toBe(true);
-		expect(elementShownAt(card()?.querySelector(".gen-btn") ?? null)?.closest(".gen-btn")).not.toBe(
-			null,
-		);
+		const generate = card()?.querySelector(".gen-btn") ?? null;
+		expect(generate).not.toBeNull();
+		expect(elementShownAt(generate)?.closest(".gen-btn")).toBe(generate);
 		await userEvent.keyboard("{Escape}");
 		await settle();
 		expect(card()).toBeNull();

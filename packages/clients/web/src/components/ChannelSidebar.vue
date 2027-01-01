@@ -1,5 +1,5 @@
 <template>
-	<div class="channel-sidebar" data-focus-zone="sidebar">
+	<div class="channel-sidebar" role="region" :aria-label="hostLabel" data-focus-zone="sidebar">
 		<!-- Header: host label + new channel button -->
 		<div class="sidebar-header">
 			<span class="sidebar-header__label" :title="hostLabel">{{ hostLabel }}</span>

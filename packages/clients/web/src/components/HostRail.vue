@@ -88,6 +88,7 @@
 							<span
 								v-else
 								class="badge-initials"
+								aria-hidden="true"
 								>{{
 									host.iconType === 'emoji' && host.iconValue
 										? host.iconValue

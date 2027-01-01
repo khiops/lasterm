@@ -2249,7 +2249,6 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		!event.metaKey &&
 		!event.shiftKey &&
 		!isTextField(event.target) &&
-		!ownsEscape(event.target) &&
 		dialog === null
 	) {
 		event.preventDefault();
@@ -2843,15 +2842,12 @@ watch(filesPanelShown, (shown) => {
 });
 
 /** A press beside a floating list closes it, and does what it does as well. */
-function onMainPressed(event: Event): void {
-	if (panelsFloat.value !== 'list') return;
-	if (event.target instanceof Element && event.target.closest('.panels-button')) return;
-	closePanelsFloat('leave');
+function onMainPressed(): void {
+	if (panelsFloat.value === 'list') closePanelsFloat('leave');
 }
 
 /** So does the keyboard, taken there. */
-function onMainFocused(event: FocusEvent): void {
-	if (event.target instanceof Element && event.target.closest('.panels-button')) return;
+function onMainFocused(): void {
 	if (panelsFloat.value === 'list') closePanelsFloat('leave');
 }
 

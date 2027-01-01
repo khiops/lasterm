@@ -4,7 +4,7 @@
  * browser.
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { cdp, page, userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 vi.mock("./services/ws-client.js", () =>
 	import("./App.doubles.fixture.js").then((m) => m.wsClientModule),
@@ -2737,14 +2737,17 @@ describe("the host rail and the terminal list", () => {
 		expect(document.activeElement).toBe(had);
 	});
 
+	// Its rules made to apply here, rather than emulated: that reaches the page's other spec files.
 	it("appear at once under reduced motion", async () => {
-		await cdp().send("Emulation.setEmulatedMedia", {
-			features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-		});
-		onTestFinished(async () => {
-			await cdp().send("Emulation.setEmulatedMedia", { features: [] });
-		});
 		await open({ storage: { "lasterm:panels:list-folded": "true" } });
+		const reduced = [...document.styleSheets]
+			.flatMap((sheet) => [...sheet.cssRules])
+			.filter((rule) => rule instanceof CSSMediaRule)
+			.filter((rule) => rule.conditionText === "(prefers-reduced-motion: reduce)");
+		for (const rule of reduced) rule.media.mediaText = "all";
+		onTestFinished(() => {
+			for (const rule of reduced) rule.media.mediaText = "(prefers-reduced-motion: reduce)";
+		});
 		host().click();
 		await settle(1);
 		expect(getComputedStyle(document.querySelector(list) as Element).animationName).toBe("none");

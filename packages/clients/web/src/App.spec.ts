@@ -7699,7 +7699,7 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 		it("hides once for a chord held down", async () => {
 			await open();
 			await chord();
-			await chord({ repeat: true });
+			// An odd count: an even one would end where it started.
 			await chord({ repeat: true });
 			expect(shown()).toEqual(NEITHER);
 		});
@@ -7876,7 +7876,13 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 
 		it("stays folded for a host chosen in the palette", async () => {
 			await openFolded();
-			await runPaletteRow("bravo");
+			await press("P", { ctrl: true, shift: true });
+			// Chosen without a terminal, which would close what floats.
+			[...document.querySelectorAll<HTMLElement>(".palette-item")]
+				.find((item) => item.textContent?.includes("bravo"))
+				?.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+			await settle();
+			expect(useHostsStore().selectedHostId).toBe(BRAVO.id);
 			expect(shown()).toEqual(RAIL_ALONE);
 		});
 
@@ -8061,6 +8067,8 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			expect(shown()).toEqual(LIST_FLOATING);
 			for (let i = 0; i < 6; i++) await press("Tab");
 			expect(dialog?.contains(document.activeElement)).toBe(true);
+			// Not its text field, whose Esc is its own in any case.
+			dialog?.querySelector<HTMLElement>("button")?.focus();
 			await press("Escape");
 			await settle();
 			expect(dialogs()).toEqual([]);
@@ -8466,5 +8474,14 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 		focusPane("P1");
 		await press("F6", { ctrl: true });
 		expect(document.querySelector(".zone-key-hints")).not.toBeNull();
+	});
+
+	it("shows no line of key hints for the panels of a compact window", async () => {
+		await openCompact();
+		await press("F6", { ctrl: true });
+		expect(
+			document.activeElement?.closest("[data-focus-zone='rail'], [data-focus-zone='sidebar']"),
+		).not.toBeNull();
+		expect(document.querySelector(".zone-key-hints")).toBeNull();
 	});
 });

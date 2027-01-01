@@ -11720,6 +11720,66 @@ describe("SessionManager — an end the hub caused says so (#580)", () => {
 		]);
 	});
 
+	// Without a quit, the daemon and its terminals run on. Mutation caught: a stop
+	// that enters the quit's state (#1415).
+	it("a hub that stops leaves a terminal's end its own", async () => {
+		const { channelId, heard, agent } = await liveTerminal();
+
+		const stopped = sm.shutdown();
+		agent.emit("message", { type: "CHANNEL_EXIT", channelId, exitCode: 7 });
+		await stopped;
+
+		const ends = endsOf(heard, channelId);
+		expect(ends).toEqual([expect.objectContaining({ status: "dead", exitCode: 7 })]);
+		expect(ends[0]).not.toHaveProperty("endReason");
+		// And for the next hub.
+		const row = new MetaDAL(dbManager.meta).getChannel(channelId);
+		expect(row).toMatchObject({ status: "dead", exitCode: 7 });
+		expect(row?.endReason ?? null).toBeNull();
+	});
+
+	// Mutation caught: its confirmation discarded, as in a quit: the next hub ends a
+	// terminal it has no record of.
+	it("a hub that stops records a terminal whose start is confirmed meanwhile", async () => {
+		const { agent } = await liveTerminal();
+		nextLocalSpawnUnanswered = true;
+		const starting = sm.handleSpawn("c-other-window", { type: "SPAWN", hostId: "local" });
+		const asked = () =>
+			mockLocalAgents
+				.at(-1)
+				?.send.mock.calls.map(([message]) => message as AgentSpawnMessage)
+				.filter(({ type }) => type === "SPAWN") ?? [];
+		await vi.waitFor(() => expect(asked()).toHaveLength(2));
+
+		const stopped = sm.shutdown();
+		const requestId = asked()[1]?.requestId;
+		agent.emit("message", { type: "SPAWN_OK", requestId, channelId: "ch-late" });
+		await Promise.all([starting, stopped]);
+
+		expect(new MetaDAL(dbManager.meta).getChannel("ch-late")?.status).toBe("live");
+	});
+
+	// Mutation caught: the restart refused as it is confirmed, its terminal left dead,
+	// which the next hub ends.
+	it("a hub that stops records a terminal whose restart is confirmed meanwhile", async () => {
+		const { channelId, agent } = await liveTerminal();
+		agent.emit("message", { type: "CHANNEL_EXIT", channelId, exitCode: 0 });
+		nextLocalSpawnUnanswered = true;
+		const restarting = sm.restartChannel(channelId);
+		const asked = () =>
+			mockLocalAgents
+				.at(-1)
+				?.send.mock.calls.map(([message]) => message as AgentSpawnMessage)
+				.filter((message) => message.type === "SPAWN" && message.channelId === channelId) ?? [];
+		await vi.waitFor(() => expect(asked()).toHaveLength(1));
+
+		const stopped = sm.shutdown();
+		agent.emit("message", { type: "SPAWN_OK", requestId: asked()[0]?.requestId, channelId });
+		await Promise.all([restarting, stopped]);
+
+		expect(new MetaDAL(dbManager.meta).getChannel(channelId)?.status).toBe("live");
+	});
+
 	// Or the agent goes before a terminal's own end was heard: the session
 	// closes, as the quit refuses to reconnect, and ends it with the rest.
 	it("a quit says so of the terminals it ends by stopping their agent", async () => {

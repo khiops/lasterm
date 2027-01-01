@@ -8463,6 +8463,21 @@ describe("the host rail and the terminal list, hidden, folded or floating", () =
 			expect(zoneWithKeyboard()).toBe("files");
 		});
 
+		it("leave the keyboard where it is in a files panel over the panes", async () => {
+			await open();
+			focusPane("P1");
+			await press("E", { ctrl: true, shift: true });
+			await click("Maximize the files panel");
+			const first = document.activeElement;
+			const other = [
+				...document.querySelectorAll<HTMLElement>('[data-focus-zone="files"] button'),
+			].find((el) => el !== first && !el.hasAttribute("disabled"));
+			other?.focus();
+			expect(document.activeElement).toBe(other);
+			await press("1", { ctrl: true, alt: true, code: "Digit1" });
+			expect(document.activeElement).toBe(other);
+		});
+
 		it("close the panels and give the files panel the keyboard, open already or not", async () => {
 			await openCompact();
 			await press("E", { ctrl: true, shift: true });

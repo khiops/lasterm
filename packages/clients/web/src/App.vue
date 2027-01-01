@@ -2676,8 +2676,8 @@ function switchTab(target: TabSwitch): void {
 	const index = tabSwitchIndex(target);
 	if (index === null) return;
 	layout.setActiveTab(index);
-	// Under the files panel, no terminal takes the keyboard.
-	void nextTick(() => (filesCoverPanes.value ? windowPlace()?.focus() : focusActivePane()));
+	// Under the files panel, no terminal takes the keyboard: it stays where it is, if it can.
+	void nextTick(() => (filesCoverPanes.value ? giveLostKeyboardBack(null) : focusActivePane()));
 }
 
 /** Alt+arrow: the focus goes to the pane on that side; nothing at the tab's edge. */

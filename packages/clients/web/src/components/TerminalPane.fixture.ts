@@ -27,6 +27,8 @@ import {
 
 /** One terminal the pane made, as the stand-in for xterm keeps it. */
 export interface StandInTerminal {
+	/** Data typed into it, as if by the user. */
+	input(data: string): void;
 	cols: number;
 	rows: number;
 	options: Record<string, unknown>;

@@ -1148,12 +1148,25 @@ describe("a connection of the remote access that no longer answers (#96)", () =>
 		expect(socket.closeReason).toBe("AUTH_REVOKED");
 	});
 
+	it("stays while it only asks whether the hub answers, which is no use of its pairing either (#1562)", async () => {
+		const socket = await hub.socket("remote");
+		await socket.authenticate(token);
+		const before = dates();
+		for (let i = 0; i < 12; i++) {
+			await pass(15 * SECOND);
+			await socket.ping();
+		}
+		expect(socket.dropped).toBe(false);
+		expect(dates()).toEqual(before);
+	});
+
 	it("stays while it only sends messages, which move the date of its pairing", async () => {
 		const socket = await hub.socket("remote");
 		await socket.authenticate(token);
 		const before = dates();
 		for (let i = 0; i < 6; i++) {
 			await pass(30 * SECOND);
+			socket.send({ type: "WRITE_RELEASE", channelId: CHANNEL });
 			await socket.ping();
 		}
 		expect(socket.pings).toBe(6);

@@ -597,16 +597,22 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		expect(fetchHosts).toHaveBeenCalledTimes(1);
 	});
 
-	it("announces no reconnection when the connection drops while it reads the hosts again", async () => {
+	it("announces each reconnection before it reads the hosts again, and goes no further after a drop", async () => {
 		const { sessionStore, fetchHosts } = connectedStore();
 		await sessionStore.connect();
 		const ws = wsHarness.instances[0];
 		let read: () => void = () => undefined;
-		fetchHosts.mockImplementationOnce(() => new Promise<void>((resolve) => (read = resolve)));
+		let announced = -1;
+		fetchHosts.mockImplementationOnce(() => {
+			announced = sessionStore.reconnectCount;
+			return new Promise<void>((resolve) => (read = resolve));
+		});
 		ws?.emitDisconnect();
 		await sessionStore.connect();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(sessionStore.refreshingHostsAfterReconnect).toBe(true);
+		// The panes wait for no read (#1562).
+		expect(announced).toBe(1);
 
 		ws?.emitDisconnect();
 		expect(sessionStore.refreshingHostsAfterReconnect).toBe(false);
@@ -614,11 +620,11 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		read();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(hubChanged).not.toHaveBeenCalled();
-		expect(sessionStore.reconnectCount).toBe(0);
+		expect(sessionStore.reconnectCount).toBe(1);
 
 		ws?.emitReconnect();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(sessionStore.reconnectCount).toBe(1);
+		expect(sessionStore.reconnectCount).toBe(2);
 	});
 
 	it("tells its caller when the hub refuses it", async () => {
@@ -691,7 +697,7 @@ describe("useSessionStore — connect() after a drop, before the retry", () => {
 		reads[1]?.();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(sessionStore.refreshingHostsAfterReconnect).toBe(false);
-		expect(sessionStore.reconnectCount).toBe(1);
+		expect(sessionStore.reconnectCount).toBe(2);
 	});
 
 	it("handles each message once after pairing again, which disconnects first", async () => {

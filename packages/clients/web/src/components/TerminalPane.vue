@@ -164,8 +164,8 @@
 				<AppButton size="small" @click="onReconnectClicked">{{ copyLanguage(terminalMessages.reconnect) }}</AppButton>
 			</div>
 
-			<!-- Reconnecting overlay — shown when WS drops after terminal was initialized -->
-			<div v-if="ready && !sessionStore.connected" class="reconnecting-overlay">
+			<!-- Reconnecting overlay — shown when WS drops after terminal was initialized, until the terminal takes input again, or an error says it was not taken up -->
+			<div v-if="ready && (!sessionStore.connected || (behind && !error))" class="reconnecting-overlay">
 				<span class="reconnecting-text surface-float">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
 			</div>
 
@@ -703,12 +703,20 @@ const isWriter = computed(() => {
 	return chId ? writeLockStore.isWriter(chId) : false;
 });
 
+/**
+ * The connection was lost, and the hub has not answered for this terminal on the one that
+ * followed. The pane sends nothing typed meanwhile, and stays covered, unless an error
+ * says that it was not taken up, with Retry (#1562).
+ */
+const behind = ref(false);
+let losses = 0;
+
 // The writer also decides the terminal's size: its pane's fit is the PTY's,
 // and every other pane draws the terminal at that size (#831).
 watch(
 	isWriter,
 	(writerNow) => {
-		canWrite.value = writerNow;
+		canWrite.value = writerNow && !behind.value;
 		setDecidesSize(writerNow);
 	},
 	{ immediate: true },
@@ -801,7 +809,10 @@ const endWatch = createEndWatch(() => performance.now());
 watch(
 	() => sessionStore.connected,
 	(connected) => {
-		if (!connected) endWatch.lost();
+		if (connected) return;
+		losses++;
+		behind.value = true;
+		endWatch.lost();
 	},
 	{ flush: 'sync' },
 );
@@ -914,6 +925,11 @@ async function attachAndCover(
 	opts?: { preserveContent?: boolean; replaceIfLive?: boolean; keepScreenIfEnded?: boolean },
 ): Promise<AttachResult | null> {
 	let result: AttachResult;
+	const seen = losses;
+	/** The hub answered for this terminal, on the connection there is now. */
+	const caughtUp = () => {
+		if (seen === losses && sessionStore.connected) behind.value = false;
+	};
 	const keeps = opts?.preserveContent === true || opts?.keepScreenIfEnded === true;
 	try {
 		result = await reattachChannel(chId, {
@@ -964,8 +980,10 @@ async function attachAndCover(
 			});
 		}
 		takeAnswer(chId, facts);
+		caughtUp();
 		return null;
 	}
+	caughtUp();
 	// A cached answer over a kept screen leaves it: it still holds that end.
 	if (!(result.cached === true && opts?.preserveContent === true)) screenEndId = null;
 	takeAnswer(chId, factsFromAttachOk(result.cached));
@@ -1192,6 +1210,14 @@ const exitMessage = computed(() => {
 watch(isDead, (dead) => {
 	if (dead) canWrite.value = false;
 });
+
+watch(
+	behind,
+	(now) => {
+		canWrite.value = !now && isWriter.value && !isDead.value;
+	},
+	{ flush: 'sync' },
+);
 
 // ---------------------------------------------------------------------------
 // Lifecycle: init terminal + attach/reattach channel
@@ -1480,37 +1506,43 @@ watch(
 watch(
 	() => sessionStore.reconnectCount,
 	async () => {
-		// A pane that failed to open never became ready: the connection coming
-		// back is its chance to try again, which is what left it stuck before.
-		// One whose password or passphrase was not given waits for its Connect:
-		// trying again would ask again, unasked (#875).
-		if (!ready.value) {
-			if (notConnected.value !== null) return;
-			// A spawn the page before this one owed starts on a click only, also
-			// after a Retry that failed: it may have left a terminal (#992).
-			if (holdsSpawn.value && spawnFor !== null && channelsStore.pendingSpawnRestored(spawnFor)) {
-				if (error.value === null) reconnectedWhileOpening = true;
-				return;
-			}
-			if (error.value !== null) await onRetry();
-			// Still opening: the attempt in flight speaks to a socket that is
-			// gone, so let it fail and try again then.
-			else reconnectedWhileOpening = true;
-			return;
-		}
-		if (effectiveChannelId.value) {
-			const chId = effectiveChannelId.value;
-			try {
-				error.value = null;
-				// Over an ending it watched, the screen holds more than the hub
-				// keeps: it stays as it is if the hub says it still ended (#927).
-				await attachAndCover(chId, endSeenLiveOf === chId ? { keepScreenIfEnded: true } : undefined);
-			} catch (err) {
-				error.value = runtimeDiagnostic(err);
-			}
-		}
+		// Nothing to take up again: what the pane shows instead says so.
+		if (!ready.value || effectiveChannelId.value === null) behind.value = false;
+		await takeUpAgain();
 	},
 );
+
+async function takeUpAgain(): Promise<void> {
+	// A pane that failed to open never became ready: the connection coming
+	// back is its chance to try again, which is what left it stuck before.
+	// One whose password or passphrase was not given waits for its Connect:
+	// trying again would ask again, unasked (#875).
+	if (!ready.value) {
+		if (notConnected.value !== null) return;
+		// A spawn the page before this one owed starts on a click only, also
+		// after a Retry that failed: it may have left a terminal (#992).
+		if (holdsSpawn.value && spawnFor !== null && channelsStore.pendingSpawnRestored(spawnFor)) {
+			if (error.value === null) reconnectedWhileOpening = true;
+			return;
+		}
+		if (error.value !== null) await onRetry();
+		// Still opening: the attempt in flight speaks to a socket that is
+		// gone, so let it fail and try again then.
+		else reconnectedWhileOpening = true;
+		return;
+	}
+	if (effectiveChannelId.value) {
+		const chId = effectiveChannelId.value;
+		try {
+			error.value = null;
+			// Over an ending it watched, the screen holds more than the hub
+			// keeps: it stays as it is if the hub says it still ended (#927).
+			await attachAndCover(chId, endSeenLiveOf === chId ? { keepScreenIfEnded: true } : undefined);
+		} catch (err) {
+			error.value = runtimeDiagnostic(err);
+		}
+	}
+}
 
 // Re-apply profile when the per-terminal resolved profile updates.
 // useResolvedProfile fetches /api/config/cascade?host_id=X&channel_id=Y and
@@ -1614,7 +1646,7 @@ async function onRestart(opts?: { automatic?: boolean; bySetting?: boolean }): P
 	// when the channel died. If isWriter never changed (write-lock
 	// persists across restart for same channel ID), the isWriter
 	// watcher won't re-fire, so we must restore explicitly.
-	canWrite.value = isWriter.value;
+	canWrite.value = isWriter.value && !behind.value;
 }
 
 function onConfigure(): void {

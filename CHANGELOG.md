@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.32.0](https://github.com/khiops/lasterm/compare/v0.31.2...v0.32.0) (2027-01-01)
+
+
+### Features
+
+* **hub:** reach Lasterm from another device through a private network or a proxy ([#1547](https://github.com/khiops/lasterm/issues/1547)) ([cdbe9b8](https://github.com/khiops/lasterm/commit/cdbe9b8414053d2459fd0b6c8c4af32c0d6d19a8))
+* list the connected devices, and disconnect or remove them ([#1530](https://github.com/khiops/lasterm/issues/1530)) ([fa22df7](https://github.com/khiops/lasterm/commit/fa22df7591e506dcc31ef2b57590057e94c26a76))
+
+
+### Bug Fixes
+
+* **deps:** update minimatch to a patched version ([#1545](https://github.com/khiops/lasterm/issues/1545)) ([1d4d291](https://github.com/khiops/lasterm/commit/1d4d291d731f41e1c170c3b3e6133bcc587d4336))
+* **desktop:** keep the logs and agent file dialogs in front of the window ([#1538](https://github.com/khiops/lasterm/issues/1538)) ([33f37e8](https://github.com/khiops/lasterm/commit/33f37e87c23ba958bd6166dbff534d7c6788866b)), refs [#1448](https://github.com/khiops/lasterm/issues/1448)
+* **hub:** leave the agent alone once the hub stops ([#1549](https://github.com/khiops/lasterm/issues/1549)) ([562c986](https://github.com/khiops/lasterm/commit/562c98688a27cfa5813bb5c94339256f93bda7c5)), refs [#1415](https://github.com/khiops/lasterm/issues/1415)
+* save the command settings of a terminal on the default shell ([#1540](https://github.com/khiops/lasterm/issues/1540)) ([d83a91c](https://github.com/khiops/lasterm/commit/d83a91c3fc7b81f85790154a2e996f4a63215e47)), refs [#1497](https://github.com/khiops/lasterm/issues/1497)
+* **web:** say why files let go on a terminal are refused ([#1539](https://github.com/khiops/lasterm/issues/1539)) ([4d9d38d](https://github.com/khiops/lasterm/commit/4d9d38d54f472549433337a0b5b544b4997b86ed)), refs [#1468](https://github.com/khiops/lasterm/issues/1468)
+
+
+### Tests
+
+* list only the files that a silent run waits for ([#1555](https://github.com/khiops/lasterm/issues/1555)) ([21f4704](https://github.com/khiops/lasterm/commit/21f47046ff8240ca6b5db93d5bb6718af839e689)), refs [#1478](https://github.com/khiops/lasterm/issues/1478)
+* say what a silent run waits for, and why the Vite proxy failed ([#1551](https://github.com/khiops/lasterm/issues/1551)) ([14783c7](https://github.com/khiops/lasterm/commit/14783c7231c2989ebf70aaa6d6f20d0901a4ff58)), refs [#1478](https://github.com/khiops/lasterm/issues/1478)
+* wait for what three unsteady tests depend on ([#1550](https://github.com/khiops/lasterm/issues/1550)) ([d9ef5e2](https://github.com/khiops/lasterm/commit/d9ef5e25e1d23d217e4e17a35a0ac7ea4121c60b)), refs [#1508](https://github.com/khiops/lasterm/issues/1508) [#1464](https://github.com/khiops/lasterm/issues/1464) [#1548](https://github.com/khiops/lasterm/issues/1548)
+* **web:** leave no setting to save after the tests ([#1553](https://github.com/khiops/lasterm/issues/1553)) ([93f2524](https://github.com/khiops/lasterm/commit/93f25244a69873d44aee7b55c1f60c063d96e944)), refs [#1552](https://github.com/khiops/lasterm/issues/1552)
+
+
+### Documentation
+
+* published releases are immutable ([#1546](https://github.com/khiops/lasterm/issues/1546)) ([1a82331](https://github.com/khiops/lasterm/commit/1a823315844ea9cdcdc6f59c86c82eb30cf09ba1))
+
+
+### CI/CD
+
+* attach build provenance to release files ([#1543](https://github.com/khiops/lasterm/issues/1543)) ([a6396b2](https://github.com/khiops/lasterm/commit/a6396b23f7bc7718d38a529272695638fdac8d35))
+* read the published Store version from the public catalog ([#1542](https://github.com/khiops/lasterm/issues/1542)) ([90a387b](https://github.com/khiops/lasterm/commit/90a387bdfb742837ce0b2c74af3eb034085ea315))
+* run Microsoft Store jobs in a protected environment ([#1544](https://github.com/khiops/lasterm/issues/1544)) ([94dc827](https://github.com/khiops/lasterm/commit/94dc8272741a042022c501772f22e345acb89d20))
+
 ## [0.31.2](https://github.com/khiops/lasterm/compare/v0.31.1...v0.31.2) (2026-12-27)
 
 

@@ -5,8 +5,12 @@ export interface ResizeOptions {
 	minWidth: number;
 	/** A function is read at each drag, for a maximum that follows the window. */
 	maxWidth: number | (() => number);
-	/** Width below which the panel collapses to 0 (optional) */
+	/** The width it is drawn at, where a drag starts, when the window lacks room for its own. */
+	drawnWidth?: () => number;
+	/** Released under this width, it folds instead: `onCollapse` is told, and its width stays. */
 	collapseThreshold?: number;
+	onCollapse?: () => void;
+	/** Told of a width the drag changed: an edge pressed and released in place changes none. */
 	onResizeEnd?: (width: number) => void;
 	/**
 	 * Which way a drag widens it: 1 (the default) when its edge is on its right, -1 when on its
@@ -17,12 +21,12 @@ export interface ResizeOptions {
 
 export function useResizable(options: ResizeOptions): {
 	width: Ref<number>;
-	collapsed: Ref<boolean>;
 	onMouseDown: (e: MouseEvent) => void;
+	/** Undo the drag under way, if any: its edge goes before it is released. */
+	cancel: () => void;
 	reset: () => void;
 } {
 	const width = ref(options.initialWidth);
-	const collapsed = ref(false);
 
 	const maxOf = (): number =>
 		typeof options.maxWidth === "function" ? options.maxWidth() : options.maxWidth;
@@ -30,32 +34,50 @@ export function useResizable(options: ResizeOptions): {
 
 	let startX = 0;
 	let startWidth = 0;
+	/** The width to go back to, while an edge is dragged. */
+	let widthBefore: number | null = null;
+	let collapses = false;
 
 	function onMouseMove(e: MouseEvent): void {
 		const delta = (e.clientX - startX) * (options.grows?.() ?? 1);
 		const newWidth = startWidth + delta;
-
-		if (options.collapseThreshold !== undefined && newWidth < options.collapseThreshold) {
-			collapsed.value = true;
-			width.value = 0;
-		} else {
-			collapsed.value = false;
-			width.value = clamp(newWidth);
-		}
+		collapses = options.collapseThreshold !== undefined && newWidth < options.collapseThreshold;
+		// Back where the drag started, or never moved: its own width, which may be wider than drawn.
+		width.value = delta === 0 && widthBefore !== null ? widthBefore : clamp(newWidth);
 	}
 
-	function onMouseUp(): void {
+	function stop(): void {
 		document.removeEventListener("mousemove", onMouseMove);
 		document.removeEventListener("mouseup", onMouseUp);
 		document.body.style.userSelect = "";
 		document.body.style.cursor = "";
-		options.onResizeEnd?.(width.value);
+	}
+
+	function cancel(): void {
+		if (widthBefore === null) return;
+		stop();
+		width.value = widthBefore;
+		widthBefore = null;
+	}
+
+	function onMouseUp(): void {
+		if (collapses) {
+			cancel();
+			options.onCollapse?.();
+			return;
+		}
+		stop();
+		const moved = width.value !== widthBefore;
+		widthBefore = null;
+		if (moved) options.onResizeEnd?.(width.value);
 	}
 
 	function onMouseDown(e: MouseEvent): void {
 		e.preventDefault();
 		startX = e.clientX;
-		startWidth = collapsed.value ? options.initialWidth : clamp(width.value);
+		startWidth = options.drawnWidth?.() ?? clamp(width.value);
+		widthBefore = width.value;
+		collapses = false;
 		document.addEventListener("mousemove", onMouseMove);
 		document.addEventListener("mouseup", onMouseUp);
 		document.body.style.userSelect = "none";
@@ -64,8 +86,7 @@ export function useResizable(options: ResizeOptions): {
 
 	function reset(): void {
 		width.value = options.initialWidth;
-		collapsed.value = false;
 	}
 
-	return { width, collapsed, onMouseDown, reset };
+	return { width, onMouseDown, cancel, reset };
 }

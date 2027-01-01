@@ -209,4 +209,5 @@ export const APP_SHORTCUT_NAMES: Readonly<Record<AppActionId, string>> = {
 	"zone.next": "Next Area (rail, list, tabs, pane)",
 	"zone.previous": "Previous Area",
 	"files.toggle": "Files Panel",
+	"panels.toggle": "Sidebar",
 };

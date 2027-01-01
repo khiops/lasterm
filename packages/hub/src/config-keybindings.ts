@@ -97,15 +97,31 @@ function inheritedTable(): Record<string, unknown> {
 	}
 }
 
+/**
+ * `panels.toggle` came with a default chord that a config may already give to another action
+ * (#1560). That one keeps it: an action the config says nothing of then has no chord, where a
+ * conflict would put aside every shortcut of the table. Nothing is written, so the default is
+ * back once the chord is free.
+ */
+function yieldPanelsChord(table: object): object {
+	if (Object.hasOwn(table, "panels.toggle")) return table;
+	const chord = shortcutValue(APP_SHORTCUTS["panels.toggle"]);
+	const taken = Object.values(table).some((value) => {
+		const parsed = typeof value === "string" ? parseShortcut(value) : undefined;
+		return parsed !== undefined && "chord" in parsed && parsed.value === chord;
+	});
+	return taken ? { ...table, "panels.toggle": "none" } : table;
+}
+
 function validateMap(
 	input: object,
 	source: string,
 	activeCandidate?: ShortcutOverrides,
 ): ShortcutOverrides {
-	const result = validateShortcutOverrides(input);
+	const result = validateShortcutOverrides(yieldPanelsChord(input));
 	if ("issue" in result) {
 		if (result.issue.kind === "conflict" && activeCandidate) {
-			const active = validateShortcutOverrides(activeCandidate);
+			const active = validateShortcutOverrides(yieldPanelsChord(activeCandidate));
 			if (!("issue" in active) || !isDeepStrictEqual(result.issue, active.issue)) {
 				source = "Config file (staged changes)";
 			}

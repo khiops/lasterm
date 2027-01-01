@@ -18,10 +18,9 @@ describe("useResizable", () => {
 		fireMouseEvent("mouseup", 0);
 	});
 
-	it("initializes with given width and not collapsed", () => {
+	it("initializes with given width", () => {
 		const r = useResizable({ initialWidth: 200, minWidth: 140, maxWidth: 400 });
 		expect(r.width.value).toBe(200);
-		expect(r.collapsed.value).toBe(false);
 	});
 
 	it("expands width on drag right", () => {
@@ -40,6 +39,22 @@ describe("useResizable", () => {
 		fireMouseEvent("mousemove", 160);
 		expect(r.width.value).toBe(160);
 		fireMouseEvent("mouseup", 160);
+	});
+
+	it("keeps a width wider than it is drawn when the pointer does not move sideways", () => {
+		const ended: number[] = [];
+		const r = useResizable({
+			initialWidth: 400,
+			minWidth: 140,
+			maxWidth: 600,
+			drawnWidth: () => 144,
+			onResizeEnd: (width) => ended.push(width),
+		});
+		r.onMouseDown(new MouseEvent("mousedown", { clientX: 200, bubbles: true }));
+		fireMouseEvent("mousemove", 200);
+		fireMouseEvent("mouseup", 200);
+		expect(r.width.value).toBe(400);
+		expect(ended).toEqual([]);
 	});
 
 	it("clamps to minWidth", () => {
@@ -81,41 +96,55 @@ describe("useResizable", () => {
 		fireMouseEvent("mouseup", 190);
 	});
 
-	it("collapses when below collapseThreshold", () => {
+	it("folds when released under collapseThreshold, and keeps the width it had", () => {
+		const onCollapse = vi.fn();
+		const onResizeEnd = vi.fn();
 		const r = useResizable({
 			initialWidth: 200,
 			minWidth: 140,
 			maxWidth: 400,
 			collapseThreshold: 80,
+			onCollapse,
+			onResizeEnd,
 		});
-		const e = new MouseEvent("mousedown", { clientX: 200, bubbles: true });
-		r.onMouseDown(e);
-		fireMouseEvent("mousemove", 60); // newWidth = 200 + (60 - 200) = 60 < 80 → collapse
-		expect(r.collapsed.value).toBe(true);
-		expect(r.width.value).toBe(0);
-		fireMouseEvent("mouseup", 60);
+		r.width.value = 260;
+		r.onMouseDown(new MouseEvent("mousedown", { clientX: 260, bubbles: true }));
+		fireMouseEvent("mousemove", 79);
+		expect(onCollapse).not.toHaveBeenCalled();
+		expect(r.width.value).toBe(140);
+		fireMouseEvent("mouseup", 79);
+		expect(onCollapse).toHaveBeenCalledOnce();
+		expect(onResizeEnd).not.toHaveBeenCalled();
+		expect(r.width.value).toBe(260);
 	});
 
-	it("un-collapses when dragged back above threshold", () => {
+	it("does not fold when dragged back over collapseThreshold", () => {
+		const onCollapse = vi.fn();
 		const r = useResizable({
 			initialWidth: 200,
 			minWidth: 140,
 			maxWidth: 400,
 			collapseThreshold: 80,
+			onCollapse,
 		});
-		const e = new MouseEvent("mousedown", { clientX: 200, bubbles: true });
-		r.onMouseDown(e);
-		fireMouseEvent("mousemove", 60); // collapse
-		expect(r.collapsed.value).toBe(true);
-		fireMouseEvent("mouseup", 60);
-
-		// New drag from current startWidth = initialWidth (200) since collapsed
-		const e2 = new MouseEvent("mousedown", { clientX: 60, bubbles: true });
-		r.onMouseDown(e2);
-		fireMouseEvent("mousemove", 220); // startWidth=200, delta=160 → 360 > 80 → un-collapse
-		expect(r.collapsed.value).toBe(false);
-		expect(r.width.value).toBe(360);
+		r.onMouseDown(new MouseEvent("mousedown", { clientX: 200, bubbles: true }));
+		fireMouseEvent("mousemove", 60);
+		fireMouseEvent("mousemove", 220);
 		fireMouseEvent("mouseup", 220);
+		expect(onCollapse).not.toHaveBeenCalled();
+		expect(r.width.value).toBe(220);
+	});
+
+	it("undoes a drag cancelled before its release", () => {
+		const onResizeEnd = vi.fn();
+		const r = useResizable({ initialWidth: 200, minWidth: 140, maxWidth: 400, onResizeEnd });
+		r.onMouseDown(new MouseEvent("mousedown", { clientX: 200, bubbles: true }));
+		fireMouseEvent("mousemove", 300);
+		r.cancel();
+		expect(r.width.value).toBe(200);
+		expect(document.body.style.cursor).toBe("");
+		fireMouseEvent("mouseup", 300);
+		expect(onResizeEnd).not.toHaveBeenCalled();
 	});
 
 	it("calls onResizeEnd with final width on mouseup", () => {
@@ -140,22 +169,11 @@ describe("useResizable", () => {
 		expect(document.body.style.cursor).toBe("");
 	});
 
-	it("reset restores initialWidth and collapsed=false", () => {
-		const r = useResizable({
-			initialWidth: 200,
-			minWidth: 140,
-			maxWidth: 400,
-			collapseThreshold: 80,
-		});
-		const e = new MouseEvent("mousedown", { clientX: 200, bubbles: true });
-		r.onMouseDown(e);
-		fireMouseEvent("mousemove", 60);
-		fireMouseEvent("mouseup", 60);
-		expect(r.collapsed.value).toBe(true);
-
+	it("reset restores initialWidth", () => {
+		const r = useResizable({ initialWidth: 200, minWidth: 140, maxWidth: 400 });
+		r.width.value = 300;
 		r.reset();
 		expect(r.width.value).toBe(200);
-		expect(r.collapsed.value).toBe(false);
 	});
 
 	it("does not process moves after mouseup (listeners removed)", () => {

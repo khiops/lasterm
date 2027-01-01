@@ -73,6 +73,7 @@ describe("the table of the app's shortcuts", () => {
 			"zone.next",
 			"zone.previous",
 			"files.toggle",
+			"panels.toggle",
 		]);
 	});
 
@@ -99,6 +100,7 @@ describe("the table of the app's shortcuts", () => {
 			"Ctrl+F6",
 			"Ctrl+Shift+F6",
 			"Ctrl+Shift+E",
+			"Ctrl+Shift+B",
 		]);
 	});
 

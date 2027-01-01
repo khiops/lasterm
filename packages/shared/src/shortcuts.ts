@@ -50,7 +50,8 @@ export type AppActionId =
 	| "pane.resizeDown"
 	| "zone.next"
 	| "zone.previous"
-	| "files.toggle";
+	| "files.toggle"
+	| "panels.toggle";
 
 const CTRL_ALT = { ctrl: true, alt: true, shift: false } as const;
 const ALT = { ctrl: false, alt: true, shift: false } as const;
@@ -106,6 +107,9 @@ export const APP_SHORTCUTS: Readonly<Record<AppActionId, Chord>> = {
 	// the panel with the keyboard in it, and closes it back to the pane. Windows Terminal leaves
 	// it free, and a shell loses nothing Ctrl+E (end of line) does not give it.
 	"files.toggle": { ctrl: true, alt: false, shift: true, key: "E" },
+	// The host rail and the terminal list together (#1560). An editor's Ctrl+B, with Shift: Ctrl+B
+	// is the shell's own.
+	"panels.toggle": { ctrl: true, alt: false, shift: true, key: "B" },
 };
 
 const PHYSICAL_KEYS: Readonly<Record<string, { key: string; code: string }>> = {

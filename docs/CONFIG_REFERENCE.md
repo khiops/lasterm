@@ -151,7 +151,7 @@ Whether matches are marked in the scrollbar is `[terminal] scrollbar_markers`, w
 |-----|------|---------|-------------|
 | host_rail_columns | integer (1–5) | `1` | Host rail columns. More than one makes the rail a grid, filled left to right, then down |
 | host_rail_badge_size | `"small"` \| `"medium"` \| `"large"` | `"medium"` | Host rail badge size: 28, 36 or 44 px. Set in *Settings › Appearance › Host rail*, global only |
-| sidebar_width | number | `200` | Channel sidebar width in pixels (0 = collapsed) |
+| sidebar_width | number | `200` | Terminal list width in pixels. `0` starts it folded, in a browser where it was neither folded nor pinned yet; pinned, it is then 200 px wide. Whether the list is folded, or hidden with the host rail, is kept by each browser, not here |
 | transfer_panel_width | integer (240–4096) | `300` | The files panel's width in pixels, as its edge was last dragged; shown no wider than half of the area the panes and the panel share, and kept as saved; anything else leaves the default |
 | files_columns | string | `"size,modified,mode,owner"` | The columns the files panel lists after Name, comma-separated, in that order; `""` shows Name only. A narrow panel still drops some. A name it does not know, a repeat or another order leaves the default |
 | files_size_width | integer (40–400) | `52` | The files panel's Size column, in pixels, as its header edge was last dragged; anything else leaves the default |
@@ -188,6 +188,8 @@ The shortcuts overlay opens with Ctrl+/ by default and lists the active chords.
 ### `[keybindings]`
 
 In **Settings → Global → Keybindings**, record a new chord, disable it, or reset it to its default. Saved changes reach updated windows on the same hub immediately, including when a terminal is open. An older client picks up the changes after its normal update and reload. The operating system or browser may intercept some combinations before Lasterm receives them.
+
+Where Ctrl+Shift+B is already given to another action and `panels.toggle` is absent, the other action keeps it and `panels.toggle` has no chord.
 
 To edit `config.toml` directly, use quoted, case-sensitive action IDs. Dev inherits IDs omitted from its overlay from the shared Store config. An ID absent from the effective configuration uses its default. Set an action to `"none"` to release its chord to the focused control or terminal.
 

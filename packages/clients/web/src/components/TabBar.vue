@@ -4,7 +4,6 @@
 		class="tab-bar surface-ground"
 		role="tablist"
 		:aria-label="t('openTerminals')"
-		data-focus-zone="tabs"
 		@focusout="onTabsFocusOut"
 		@wheel.prevent="onWheel"
 		@dragover.prevent="onTabBarDragOver"

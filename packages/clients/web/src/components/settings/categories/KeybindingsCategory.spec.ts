@@ -113,6 +113,7 @@ describe("Settings › Keybindings", () => {
 		"pane.resizeUp": ["Panes", "Resize Up"],
 		"pane.resizeDown": ["Panes", "Resize Down"],
 		"files.toggle": ["Files", "Files Panel"],
+		"panels.toggle": ["General", "Sidebar"],
 	};
 
 	it("shows every shortcut of the table, with the keys the table gives it", () => {

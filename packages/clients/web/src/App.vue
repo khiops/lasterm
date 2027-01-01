@@ -266,11 +266,15 @@
 			</TransitionGroup>
 
 			<!-- Main layout — only shown when authenticated and WS ready -->
-			<div class="app-layout" :style="layoutStyle">
+			<div class="app-layout" :class="{ 'app-layout--compact': compactWindow }" :style="layoutStyle">
 			<HostRail
+				v-show="sidePanels.railShown.value"
 				class="host-rail"
-				:columns="railResize.columns.value"
-				:badge-size="railBadgeSize"
+				:class="{ 'floating-panel': panelsFloat === 'both' }"
+				:data-keeps-keyboard="panelsFloat === 'none' ? undefined : ''"
+				:columns="compactWindow ? 1 : railResize.columns.value"
+				:badge-size="compactWindow ? 'large' : railBadgeSize"
+				@activate-host="sidePanels.floatList()"
 				@toggle-settings="showSettings = !showSettings"
 				@toggle-palette="commandPalette.toggle()"
 				@add-host="showHostModal = true"
@@ -283,6 +287,7 @@
 			/>
 			<!-- Resize handle after host rail: it snaps to whole columns -->
 			<div
+				v-if="sidePanels.railDocked.value"
 				class="resize-handle"
 				role="separator"
 				aria-orientation="vertical"
@@ -292,12 +297,17 @@
 				@dblclick="railResize.reset"
 			/>
 			<ChannelSidebar
-				v-show="!sidebarResize.collapsed.value"
+				v-show="sidePanels.listShown.value"
 				class="channel-sidebar"
-				@select-channel="onSelectChannel"
-				@open-channel="onOpenChannelFromList"
-				@open-new-tab="onSidebarOpenNewTab"
-				@open-current-tab="onSidebarOpenCurrentTab"
+				:class="{ 'floating-panel': panelsFloat !== 'none' }"
+				:data-keeps-keyboard="panelsFloat === 'none' ? undefined : ''"
+				:fold="compactWindow ? null : panelsFloat === 'none' ? 'docked' : 'floating'"
+				@fold="onFoldList"
+				@select-channel="onListRowPressed"
+				@open-channel="onListRowEntered"
+				@open-new-tab="(id) => showTerminalFromPanels(() => onSidebarOpenNewTab(id))"
+				@open-current-tab="(id) => showTerminalFromPanels(() => onSidebarOpenCurrentTab(id))"
+				@restart-channel="(id) => showTerminalFromPanels(() => void channelsStore.restartChannel(id))"
 				@configure-command="onConfigureCommand"
 				@set-welcome="onSetWelcome"
 				@sidebar-context-menu="onSidebarContextMenu"
@@ -305,19 +315,40 @@
 				@purge-dead="onPurgeDead"
 				@delete-channel="onDeleteChannel"
 				@kill-channel="onKillChannel"
-				@new-channel="onAddTab"
+				@new-channel="showTerminalFromPanels(onAddTab)"
 			/>
 			<!-- Resize handle after channel sidebar -->
 			<div
+				v-if="sidePanels.listDocked.value"
 				class="resize-handle"
-				:style="{ left: (railResize.width.value + (sidebarResize.collapsed.value ? 0 : sidebarResize.width.value)) + 'px' }"
+				:style="{ left: (railResize.width.value + listWidth) + 'px' }"
 				@mousedown="sidebarResize.onMouseDown"
 				@dblclick="sidebarResize.reset"
 			/>
 
 			<!-- Terminal main: tab bar + recursive pane layout -->
-			<div class="terminal-main">
+			<div class="terminal-main" @pointerdown.capture="onMainPressed" @focusin="onMainFocused">
+				<!-- The button is beside the tabs, never scrolled with them, and above the veil: it closes
+				     what it opened (#1560). -->
+				<div class="top-bar surface-ground" data-focus-zone="tabs">
+				<div class="panels-button">
+					<AppButton
+						kind="quiet"
+						size="small"
+						icon
+						class="panels-button__control"
+						:label="panelsLabel"
+						:title="shortcutLabel('panels.toggle') ? `${panelsLabel} (${shortcutLabel('panels.toggle')})` : panelsLabel"
+						:data-keeps-keyboard="panelsButtonKeepsKeyboard ? '' : undefined"
+						@click="togglePanels"
+						@blur="panelsButtonKeepsKeyboard = false"
+					>
+						<AppIcon name="sidebar" />
+						<span v-if="hiddenActivity" class="panels-button__dot" aria-hidden="true"></span>
+					</AppButton>
+				</div>
 				<TabBar
+					:inert="compactPanelsOpen"
 					:tabs="layout.tabs.value"
 					:active-tab-index="layout.activeTabIndex.value"
 					:get-tab-label="layout.getTabLabel"
@@ -337,11 +368,13 @@
 					@reorder-tab="layout.reorderTab"
 					@configure-command="onConfigureCommand"
 				/>
+				</div>
 				<!-- The panes, and beside them the files panel (#836): docked, it narrows every pane
 				     of the tab; floating or as a sheet, it covers them and resizes nothing. -->
 				<div
 					ref="terminalBody"
 					class="terminal-body"
+					:inert="compactPanelsOpen"
 					:class="{ 'terminal-body--files-left': filesPanelSide === 'left' }"
 				>
 				<div class="pane-area" data-focus-zone="pane" :inert="filesFillsTab">
@@ -410,6 +443,7 @@
 						@keydown="onFilesWidthKey"
 					/>
 					<FilesPanel
+						:data-keeps-keyboard="filesForm === 'sheet' ? '' : undefined"
 						:form="filesFillsTab ? 'sheet' : filesForm"
 						:side="filesPanelSide"
 						:width="filesPanelWidth"
@@ -425,7 +459,16 @@
 			</div>
 			<!-- The keys of the rail, the list or the tab bar while the keyboard is in one of
 			     them: under the rail and the list, never over a terminal (#639). -->
-			<KeyHintStrip class="zone-key-hints surface-ground" :resolve="windowKeyHints" />
+			<KeyHintStrip v-if="sidePanels.railDocked.value" class="zone-key-hints surface-ground" :resolve="windowKeyHints" />
+			<!-- Over all the rest while the panels float in a compact window: a press closes them. -->
+			<button
+				v-if="compactPanelsOpen"
+				type="button"
+				class="panels-veil"
+				tabindex="-1"
+				:aria-label="copy(appMessages.hidePanels)"
+				@click="closePanelsFloat('back')"
+			></button>
 			</div>
 		</template>
 	</div>
@@ -438,6 +481,7 @@ import {
 	DEFAULT_LAYOUT_CONFIG,
 	DEFAULT_TRANSFER_PANEL_WIDTH,
 	generateId,
+	hostRailWidth,
 	isHostRailBadgeSize,
 	isHostRailColumns,
 	isTransferPanelWidth,
@@ -448,6 +492,7 @@ import { computed, nextTick, onMounted, onUnmounted, provide, ref, toRef, watch 
 import AgentBinaryVerify from './components/AgentBinaryVerify.vue';
 import AgentDeployFailed from './components/AgentDeployFailed.vue';
 import AppButton from './components/AppButton.vue';
+import AppIcon from './components/AppIcon.vue';
 import AuthPromptDialog from './components/AuthPromptDialog.vue';
 import BatchImportModal from './components/BatchImportModal.vue';
 import ChannelSidebar from './components/ChannelSidebar.vue';
@@ -514,6 +559,9 @@ import { MULTI_PANE_SEARCH_KEY, useMultiPaneSearch } from './composables/useMult
 import { usePaneBox } from './composables/usePaneBox.js';
 import { findFirstLeafPaneId, isAutomaticallyClosable, MAX_PANE_COUNT, type PaneNode } from './composables/usePaneTree.js';
 import { useResizable } from './composables/useResizable.js';
+import { useSidePanels } from './composables/useSidePanels.js';
+import { useKeyboardFocus } from './composables/useKeyboardFocus.js';
+import { compactListWidth, wideListWidth } from './utils/side-panels.js';
 import { useShortcutsOverlay } from './composables/useShortcutsOverlay.js';
 import { useTabTitle } from './composables/useTabTitle.js';
 import {
@@ -541,6 +589,7 @@ import { useDownloadsStore } from './stores/downloads.js';
 import { useFilesPanelStore } from './stores/files-panel.js';
 import { useHostVerifyStore } from './stores/host-verify.js';
 import { useKeybindingsStore } from './stores/keybindings.js';
+import { useNotificationStore } from './stores/notifications.js';
 import { useHostsStore } from './stores/hosts.js';
 import { useProfilesStore } from './stores/profiles.js';
 import { useSessionStore } from './stores/session.js';
@@ -582,6 +631,7 @@ import {
 	paneMoveOf,
 	readShortcutsFrom,
 	runsInModalDialog,
+	shortcutLabel,
 	tabNumberOf,
 } from './utils/app-shortcuts.js';
 import {
@@ -639,6 +689,8 @@ const railColumns = computed(() => {
 	const columns = configStore.uiConfig.layout?.hostRailColumns;
 	return isHostRailColumns(columns) ? columns : DEFAULT_LAYOUT_CONFIG.hostRailColumns;
 });
+/** In a compact window the rail is one column of badges a finger can press, whatever is set. */
+const COMPACT_RAIL_WIDTH = hostRailWidth(1, 'large');
 const railResize = useHostRailResize({
 	columns: railColumns,
 	badgeSize: railBadgeSize,
@@ -649,9 +701,39 @@ const sidebarResize = useResizable({
 	initialWidth: 200,
 	minWidth: 140,
 	maxWidth: 400,
+	drawnWidth: () => listWidth.value,
 	collapseThreshold: 80,
+	onCollapse: () => sidePanels.setListFolded(true),
 	onResizeEnd: (width) => saveLayout({ sidebarWidth: width }),
 });
+
+// The window's width, which the form of the side panels and of the files panel depends on.
+const windowWidth = ref(typeof window === 'undefined' ? 1024 : window.innerWidth);
+function onWindowResize(): void {
+	windowWidth.value = window.innerWidth;
+}
+
+/** `sidebar_width = 0`, from when the list was folded for every device: this browser's default. */
+const listFoldedByConfig = ref(false);
+const sidePanels = useSidePanels({ windowWidth, foldedByDefault: listFoldedByConfig });
+const compactWindow = sidePanels.compact;
+const panelsFloat = sidePanels.floating;
+const compactPanelsOpen = computed(() => panelsFloat.value === 'both');
+const listWidth = computed(() =>
+	compactWindow.value
+		? compactListWidth(windowWidth.value, COMPACT_RAIL_WIDTH)
+		: wideListWidth(sidebarResize.width.value, windowWidth.value, railResize.width.value),
+);
+
+// An edge that goes while it is dragged takes its drag with it.
+watch(
+	[sidePanels.railDocked, sidePanels.listDocked],
+	([rail, list]) => {
+		if (!rail) railResize.cancel();
+		if (!list) sidebarResize.cancel();
+	},
+	{ flush: 'sync' },
+);
 
 // Apply the persisted sidebar width once the config loads (after auth).
 watch(
@@ -660,20 +742,25 @@ watch(
 		if (!layout) return;
 		const sw = layout.sidebarWidth;
 		if (sw === 0) {
-			sidebarResize.collapsed.value = true;
-			sidebarResize.width.value = 0;
+			listFoldedByConfig.value = true;
 		} else if (sw > 0) {
-			sidebarResize.collapsed.value = false;
 			sidebarResize.width.value = sw;
 		}
 	},
 	{ once: true },
 );
 
-const layoutStyle = computed(() => ({
-	'--rail-w': `${railResize.width.value}px`,
-	'--sidebar-w': `${sidebarResize.collapsed.value ? 0 : sidebarResize.width.value}px`,
-}));
+const layoutStyle = computed(() => {
+	const railWidth = compactWindow.value ? COMPACT_RAIL_WIDTH : railResize.width.value;
+	return {
+		// The columns, which only docked panels take.
+		'--rail-w': `${sidePanels.railDocked.value ? railWidth : 0}px`,
+		'--sidebar-w': `${sidePanels.listDocked.value ? listWidth.value : 0}px`,
+		// Where what floats is placed.
+		'--float-rail-w': `${railWidth}px`,
+		'--float-list-w': `${listWidth.value}px`,
+	};
+});
 const hostsStore = useHostsStore();
 const channelsStore = useChannelsStore();
 const themeStore = useThemeStore();
@@ -752,10 +839,10 @@ provide(
 	DISPLAYED_CHANNELS_KEY,
 	computed(() => displayedChannelIds(layout.layouts.value)),
 );
-provide(
-	CHANNELS_ON_SCREEN_KEY,
-	computed(() => channelsOnScreen(layout.layouts.value, layout.activeTab.value?.id ?? null)),
+const shownChannels = computed(() =>
+	channelsOnScreen(layout.layouts.value, layout.activeTab.value?.id ?? null),
 );
+provide(CHANNELS_ON_SCREEN_KEY, shownChannels);
 
 // ─── The files panel (#836) ──────────────────────────────────────────────────
 
@@ -769,13 +856,9 @@ const filesPanelSide = computed<'left' | 'right'>(() =>
 	configStore.uiConfig.transfer?.panelSide === 'left' ? 'left' : 'right',
 );
 
-// The window's width, and the terminal area's, which the panel's form depends on.
-const windowWidth = ref(typeof window === 'undefined' ? 1024 : window.innerWidth);
+// The terminal area's width, which the panel's form depends on.
 const terminalBody = ref<HTMLElement | null>(null);
 const terminalBodyWidth = ref(0);
-function onWindowResize(): void {
-	windowWidth.value = window.innerWidth;
-}
 watch(terminalBody, (el, _before, onCleanup) => {
 	if (el === null || typeof ResizeObserver === 'undefined') return;
 	terminalBodyWidth.value = el.clientWidth;
@@ -1121,7 +1204,7 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 			showBatchImport.value = true;
 			break;
 		case 'action:toggle-sidebar':
-			sidebarResize.collapsed.value = !sidebarResize.collapsed.value;
+			runAppAction('panels.toggle');
 			break;
 		case 'action:pairing-code':
 			showPairingGenerator.value = true;
@@ -1131,6 +1214,7 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 			break;
 		// "Files: Show panel": on the focused terminal, with the keyboard in it (#836).
 		case 'action:files-show':
+			closePanelsFloat('leave');
 			filesPanel.openFor(null, { keyboard: true });
 			break;
 		// "Files: Upload to this terminal's directory…": the picker, without a drag (#837).
@@ -1151,7 +1235,11 @@ commandPalette.onExternalAction.value = (actionId: string) => {
 // Enter on a host in the palette: a new tab with a terminal on it (#625). With
 // the bar showing one host's tabs, that host comes into view with it.
 // A terminal chosen in the palette is shown as one chosen in the sidebar is.
-commandPalette.onShowChannel.value = (channelId: string) => onOpenChannelFromList(channelId);
+commandPalette.onShowChannel.value = (channelId: string) => {
+	closePanelsFloat('leave');
+	onOpenChannelFromList(channelId);
+};
+commandPalette.onSpawnProfile.value = () => closePanelsFloat('leave');
 commandPalette.onOpenHost.value = (hostId: string) => {
 	const tabId = openPendingTab(hostId);
 	if (configStore.uiConfig.tabs?.scope === 'perHost') bringIntoViewWithTab(hostId, tabId);
@@ -2067,7 +2155,12 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 	const allowedInDialog = candidates.filter(({ id }) =>
 		sshPortsHost.value === undefined && (dialog === null || runsInModalDialog(id, own) ||
 			(settingsOwnKeyboard && inside && (id === 'zone.next' || id === 'zone.previous'))));
-	const allowed = allowedInDialog.filter(({ id }) => shortcutHasTarget(id, pane));
+	// A pane's shortcut does nothing under the panels of a compact window: it could delete an ended
+	// terminal nobody sees (#1560).
+	const coveredPaneKey = compactPanelsOpen.value && dialog === null &&
+		candidates.some((match) => match.id.startsWith('pane.') && isDefaultShortcut(match));
+	const allowed = allowedInDialog.filter(({ id }) =>
+		!(compactPanelsOpen.value && id.startsWith('pane.')) && shortcutHasTarget(id, pane));
 	const loneMatch = allowedInDialog.length === 1 ? allowedInDialog[0] : undefined;
 	const shortcut = allowed.length === 1 ? allowed[0] ?? null : null;
 	// A lone built-in arrow still stays out of the shell at the pane edge.
@@ -2075,7 +2168,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		paneMoveOf(loneMatch.id) !== null && isDefaultShortcut(loneMatch);
 	// Preserve the existing modal fence for built-in chords. A remapped editing
 	// key stays with the focused control when its app action cannot run there.
-	const blocked = builtInPaneKey || (allowedInDialog.length === 0 && candidates.some((match) =>
+	const blocked = builtInPaneKey || coveredPaneKey || (allowedInDialog.length === 0 && candidates.some((match) =>
 		portsOwnKeyboard || !inside || isDefaultShortcut(match)));
 	const context = [dialog, event.target, layout.activeTab.value?.id, pane?.leaf.id];
 	if (event.repeat) {
@@ -2142,6 +2235,28 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		return;
 	}
 
+	if (compactPanelsOpen.value && dialog === null && trapTabInPanels(event)) return;
+
+	// Esc closes the side panels that float, before anything under them has it (#1560); held down, it
+	// does nothing more.
+	if (
+		event.key === 'Escape' &&
+		panelsFloat.value !== 'none' &&
+		!event.ctrlKey &&
+		!event.altKey &&
+		!event.metaKey &&
+		!event.shiftKey &&
+		!isTextField(event.target) &&
+		!ownsEscape(event.target) &&
+		dialog === null
+	) {
+		event.preventDefault();
+		event.stopPropagation();
+		heldActionKeys.add(event.key);
+		closePanelsFloat('back');
+		return;
+	}
+
 	// Esc brings the panes back from a maximized files panel, the keyboard to the pane (#1208). A
 	// text field, a question that Esc cancels and a dialog keep theirs.
 	if (
@@ -2191,6 +2306,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 		// The Nth profile of this host's menu, as the dropdown lists it — not
 		// the Nth of every profile, which on Windows launched a Linux shell.
 		event.preventDefault();
+		closePanelsFloat('leave');
 		void profilesStore.spawnNthHostProfile(profile);
 		return;
 	}
@@ -2224,6 +2340,8 @@ function runShortcut(event: KeyboardEvent, id: AppActionId, settingsOwnKeyboard:
 		return;
 	}
 	event.stopPropagation();
+	// Held down, the chord hides or shows the panels once.
+	if (id === 'panels.toggle' && event.repeat) return;
 	runAppAction(id);
 }
 
@@ -2276,6 +2394,7 @@ watch(showSettings, (open) => {
  */
 function runAppAction(action: AppActionId): void {
 	const tabSwitch = shortcutTabSwitch(action);
+	if (tabSwitch !== null || action === 'tab.new') closePanelsFloat('leave');
 	if (tabSwitch !== null) {
 		switchTab(tabSwitch);
 		return;
@@ -2317,7 +2436,14 @@ function runAppAction(action: AppActionId): void {
 			cycleFocusZone(-1);
 			break;
 		case 'files.toggle':
-			toggleFilesPanel();
+			// Under the panels of a compact window, it is opened or comes back to the keyboard.
+			if (compactPanelsOpen.value) {
+				closePanelsFloat('leave');
+				filesPanel.openFor(null, { keyboard: true });
+			} else toggleFilesPanel();
+			break;
+		case 'panels.toggle':
+			togglePanels();
 			break;
 	}
 }
@@ -2396,13 +2522,18 @@ function activePaneTarget(): HTMLElement | null {
 	return paneFocusTarget(pane.leaf.id);
 }
 
+/** The files panel covers every pane of the tab: maximized, or a sheet. */
+const filesCoverPanes = computed(
+	() => filesFillsTab.value || (filesPanelShown.value && filesForm.value === 'sheet'),
+);
+
 /**
  * The window's own place for the keyboard, when what had it is gone (#1398): the focused pane, or
- * the files panel when it fills the tab, the panes under it being inert; without a terminal, the
+ * the files panel when it covers the panes; without a terminal, the
  * pairing code, or else the window's first control.
  */
 function windowPlace(): HTMLElement | null {
-	const place = filesFillsTab.value ? filesZoneEntry(1) : activePaneTarget();
+	const place = filesCoverPanes.value ? filesZoneEntry(1) : activePaneTarget();
 	if (place !== null && isFocusable(place)) return place;
 	const code = document.querySelector<HTMLElement>('.code-input');
 	return code !== null && isFocusable(code) ? code : firstTabbable(document.body);
@@ -2430,14 +2561,21 @@ function focusActivePane(): boolean {
  * files panel's is in its first part going forward, its last going back (`step`).
  */
 function zoneEntry(zone: FocusZone, step: 1 | -1 = 1): HTMLElement | null {
-	if (zone === 'pane') return activePaneTarget();
+	if (zone === 'pane') {
+		const target = activePaneTarget();
+		// Inert under a maximized files panel, or under the side panels of a compact window.
+		return target !== null && isFocusable(target) ? target : null;
+	}
 	if (zone === 'files') return filesZoneEntry(step);
 	const el = document.querySelector<HTMLElement>(`[data-focus-zone="${zone}"]`);
 	// A zone folded away (`display: none`) is passed over.
 	if (el === null || !isRendered(el)) return null;
 	// The one item of the zone that takes Tab: its roving tabindex.
 	const item = el.querySelector<HTMLElement>('[data-zone-item][tabindex="0"]');
-	return item !== null && isTabbable(item) ? item : null;
+	if (item !== null && isTabbable(item)) return item;
+	// The button beside the tabs, without a tab; a floating list without a row, its first control.
+	const first = zone === 'tabs' ? !compactPanelsOpen.value : panelsFloat.value !== 'none';
+	return first ? firstTabbable(el) : null;
 }
 
 /**
@@ -2581,7 +2719,183 @@ function onOpenChannelFromList(channelId: string): void {
 			(candidate) => candidate.node.type === 'terminal' && candidate.node.channelId === channelId,
 		);
 		if (leaf !== undefined) focusPane(tab.id, leaf.id);
+		// Under the files panel, no terminal takes it.
+		if (filesCoverPanes.value) windowPlace()?.focus();
 	});
+}
+
+// ─── The side panels: hidden, folded, floating (#1560) ───────────────────────
+
+const panelsNotifications = useNotificationStore();
+/** A terminal that is not on screen has something new, and the list that would say it is not shown. */
+const hiddenActivity = computed(() => {
+	if (sidePanels.listShown.value) return false;
+	const marked = [
+		...[...panelsNotifications.activityDots].filter(([, marked]) => marked).map(([id]) => id),
+		...[...panelsNotifications.bellCounts].filter(([, count]) => count > 0).map(([id]) => id),
+	];
+	return marked.some(
+		(id) =>
+			!shownChannels.value.has(id) &&
+			// Marks outlive a deleted terminal: only one the window still knows counts.
+			channelsStore.channelHostMap.has(id) &&
+			(channelsStore.channelIndex.has(id) || channelsStore.channels.some((c) => c.id === id)),
+	);
+});
+
+const panelsLabel = computed(() => {
+	const shown = sidePanels.railShown.value;
+	if (hiddenActivity.value)
+		return copy(shown ? appMessages.hidePanelsActivity : appMessages.showPanelsActivity);
+	return copy(shown ? appMessages.hidePanels : appMessages.showPanels);
+});
+
+const SIDE_PANELS = '.app-layout > .host-rail, .app-layout > .channel-sidebar';
+const lastInput = useKeyboardFocus();
+
+function keyboardInPanels(): boolean {
+	return document.activeElement?.closest(SIDE_PANELS) != null;
+}
+
+function panelsButton(): HTMLElement | null {
+	return document.querySelector<HTMLElement>('.panels-button button');
+}
+
+/** What had the keyboard when the panels opened over a compact window. */
+let beforePanels: HTMLElement | null = null;
+/** What had it when the palette opened, which is gone once its row has run. */
+let beforePalette: Element | null = null;
+watch(
+	commandPalette.isOpen,
+	(open) => {
+		if (open) beforePalette = document.activeElement;
+	},
+	{ flush: 'sync' },
+);
+
+/** The button, its chord and the palette's row. */
+function togglePanels(): void {
+	if (compactPanelsOpen.value) {
+		closePanelsFloat('back');
+		return;
+	}
+	const had = keyboardInPanels();
+	const active = document.activeElement;
+	sidePanels.toggle();
+	if (compactPanelsOpen.value) {
+		const before = active?.closest('[aria-modal="true"]') ? beforePalette : active;
+		beforePanels = before instanceof HTMLElement && before !== document.body ? before : null;
+		void nextTick(() => {
+			if (topModalDialog() === null)
+				(zoneEntry('sidebar') ?? zoneEntry('rail') ?? firstTabbable(document.body))?.focus();
+		});
+	} else if (had) void nextTick(() => giveLostKeyboardBack(null));
+}
+
+/** The list's own button: the arrow folds it, the pin docks it again. */
+function onFoldList(folded: boolean): void {
+	const had = keyboardInPanels();
+	sidePanels.setListFolded(folded);
+	if (had && folded) void nextTick(() => giveLostKeyboardBack(zoneEntry('rail')));
+}
+
+/**
+ * Close what floats, if anything does. The keyboard, when it was in there, goes `back` to what it
+ * came from, or is left to the caller, which has a place for it.
+ */
+function closePanelsFloat(keyboard: 'back' | 'leave'): void {
+	if (panelsFloat.value === 'none') return;
+	const before = compactWindow.value ? (beforePanels ?? panelsButton()) : zoneEntry('rail');
+	const active = document.activeElement;
+	// In the palette too: it closes with its row, and gives the keyboard back to what opened it.
+	const had = keyboardInPanels() || active === document.body || active === panelsButton() ||
+		active?.closest('[aria-modal="true"]') != null;
+	beforePanels = null;
+	sidePanels.closeFloating();
+	if (keyboard === 'back' && had)
+		void nextTick(() => giveLostKeyboardBack(before, panelsButton));
+}
+
+// The window changed form, and what floated has closed.
+watch(
+	compactWindow,
+	() => {
+		beforePanels = null;
+		if (keyboardInPanels()) void nextTick(() => giveLostKeyboardBack(null));
+	},
+	{ flush: 'sync' },
+);
+
+// The files panel opened, by a drag or by the writer's: it is not to open behind the veil.
+watch(filesPanelShown, (shown) => {
+	if (shown && compactPanelsOpen.value) closePanelsFloat('back');
+});
+
+/** A press beside a floating list closes it, and does what it does as well. */
+function onMainPressed(event: Event): void {
+	if (panelsFloat.value !== 'list') return;
+	if (event.target instanceof Element && event.target.closest('.panels-button')) return;
+	closePanelsFloat('leave');
+}
+
+/** So does the keyboard, taken there. */
+function onMainFocused(event: FocusEvent): void {
+	if (event.target instanceof Element && event.target.closest('.panels-button')) return;
+	if (panelsFloat.value === 'list') closePanelsFloat('leave');
+}
+
+/** In a compact window, Tab goes round the open panels and the button that closes them. */
+function trapTabInPanels(event: KeyboardEvent): boolean {
+	if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return false;
+	const stops = [
+		...[...document.querySelectorAll(SIDE_PANELS)].flatMap((panel) => tabbables(panel)),
+		panelsButton(),
+	].filter((el) => el !== null);
+	const at = stops.findIndex((el) => el === document.activeElement);
+	const edge = event.shiftKey ? 0 : stops.length - 1;
+	if (at === -1 ? keyboardInPanels() : at !== edge) return false;
+	event.preventDefault();
+	stops.at(event.shiftKey ? -1 : 0)?.focus();
+	return true;
+}
+
+/** A terminal was asked for by a finger: the keyboard waits on the button, or a phone's comes up. */
+function keepKeyboardOnButton(): void {
+	panelsButtonKeepsKeyboard.value = true;
+	panelsButton()?.focus();
+}
+const panelsButtonKeepsKeyboard = ref(false);
+
+function onListRowPressed(channelId: string): void {
+	if (panelsFloat.value === 'none') {
+		onSelectChannel(channelId);
+		return;
+	}
+	closePanelsFloat('leave');
+	if (compactWindow.value) {
+		keepKeyboardOnButton();
+		onSelectChannel(channelId);
+	} else onOpenChannelFromList(channelId);
+}
+
+function onListRowEntered(channelId: string): void {
+	closePanelsFloat('leave');
+	onOpenChannelFromList(channelId);
+}
+
+/** Another command of the list that shows a terminal: what floats closes as it starts. */
+function showTerminalFromPanels(show: () => void): void {
+	const floated = panelsFloat.value !== 'none';
+	const byKeyboard = lastInput.value !== null;
+	closePanelsFloat('leave');
+	if (floated && compactWindow.value && !byKeyboard) keepKeyboardOnButton();
+	show();
+	// Its pane takes the keyboard by itself once its terminal is there; until then, the window's place.
+	if (floated && (!compactWindow.value || byKeyboard))
+		void nextTick(() => {
+			if (!filesCoverPanes.value) focusActivePane();
+			giveLostKeyboardBack(null);
+		});
 }
 
 /**
@@ -3424,6 +3738,9 @@ body,
 	   the columns answer with their defaults. Declared for the linter (#936). */
 	--rail-w: initial;
 	--sidebar-w: initial;
+	--float-rail-w: initial;
+	--float-list-w: initial;
+	--top-bar-h: 32px;
 	display: grid;
 	grid-template-columns: var(--rail-w, 48px) var(--sidebar-w, 200px) 1fr;
 	/* The second row is the key hints' (#639), under the rail and the list only: the terminals
@@ -3457,6 +3774,143 @@ body,
 	grid-row: 2;
 	min-width: 0;
 	background: rgba(var(--nt-ground-rgb), var(--nt-sidebar-alpha));
+}
+
+/* The button that hides the side panels, and the tabs beside it (#1560). What floats starts under
+   this row, so that the button stays in sight. */
+.top-bar {
+	flex: none;
+	display: flex;
+	height: var(--top-bar-h);
+	background: rgba(var(--nt-ground-rgb), var(--nt-tab-bar-alpha));
+}
+
+.top-bar > .tab-bar {
+	flex: 1;
+	min-width: 0;
+	background: transparent;
+}
+
+.panels-button {
+	flex: none;
+	display: flex;
+	align-items: center;
+	padding: 0 4px;
+}
+
+.panels-button .panels-button__control {
+	position: relative;
+}
+
+.panels-button__dot {
+	position: absolute;
+	top: 1px;
+	right: 1px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--nt-blue);
+	box-shadow: 0 0 0 2px var(--nt-ground);
+}
+
+@media (forced-colors: active) {
+	.panels-button__dot {
+		background: Highlight;
+	}
+}
+
+/* Out of the columns: it covers what is beside it and resizes nothing. Over every layer of the
+   panes and of the files panel. */
+.app-layout > .floating-panel {
+	position: absolute;
+	grid-area: auto;
+	z-index: 110;
+	top: var(--top-bar-h);
+	bottom: 0;
+	left: 0;
+	width: var(--float-rail-w);
+	height: auto;
+	background: var(--nt-ground);
+	animation: floating-panels-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.app-layout > .channel-sidebar.floating-panel {
+	left: var(--float-rail-w);
+	width: var(--float-list-w);
+	border-right: 1px solid var(--nt-border);
+	box-shadow: var(--nt-shadow);
+}
+
+/* Both slide in from the window's edge; the list alone, from the rail's, without crossing it. */
+.app-layout:not(.app-layout--compact) > .channel-sidebar.floating-panel {
+	animation-name: floating-list-in;
+}
+
+@keyframes floating-panels-in {
+	from {
+		transform: translateX(calc(-1 * (var(--float-rail-w) + var(--float-list-w))));
+	}
+}
+
+@keyframes floating-list-in {
+	from {
+		transform: translateX(-100%);
+		clip-path: inset(0 -40px 0 100%);
+	}
+	to {
+		transform: none;
+		clip-path: inset(0 -40px 0 0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.app-layout > .floating-panel {
+		animation: none;
+	}
+}
+
+.panels-veil {
+	position: absolute;
+	inset: 0;
+	z-index: 105;
+	padding: 0;
+	border: 0;
+	background: var(--nt-overlay);
+}
+
+/* A compact window: everything of the panels, and the button, is large enough for a finger. */
+.app-layout.app-layout--compact {
+	--top-bar-h: 44px;
+}
+
+.app-layout--compact .panels-button {
+	position: relative;
+	z-index: 106;
+	padding: 0;
+	background: var(--nt-ground);
+}
+
+.app-layout.app-layout--compact .panels-button .panels-button__control,
+.app-layout.app-layout--compact .sidebar-header .app-button,
+.app-layout.app-layout--compact .tab-bar__add-group .app-button,
+.app-layout.app-layout--compact .sidebar-list .app-button--icon,
+.app-layout.app-layout--compact .sidebar-footer .app-button--icon {
+	width: 44px;
+	height: 44px;
+}
+
+.app-layout.app-layout--compact .panels-button__dot {
+	top: 9px;
+	right: 9px;
+}
+
+.app-layout.app-layout--compact .channel-sidebar .channel-item,
+.app-layout.app-layout--compact .channel-sidebar .group-header,
+.app-layout.app-layout--compact .host-rail .group-header,
+.app-layout.app-layout--compact .sidebar-list .app-button,
+.app-layout.app-layout--compact .sidebar-footer .app-button,
+.app-layout.app-layout--compact .host-rail .rail-load-error-retry {
+	min-height: 44px;
 }
 
 .resize-handle {

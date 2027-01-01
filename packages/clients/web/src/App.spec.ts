@@ -122,9 +122,11 @@ import {
 	type WindowSetup,
 } from "./App.fixture.js";
 import { WALLPAPER_FADE_MS } from "./composables/useWallpaper.js";
+import { useChannelsStore } from "./stores/channels.js";
 import { useDownloadsStore } from "./stores/downloads.js";
 import { useHostVerifyStore } from "./stores/host-verify.js";
 import { useHostsStore } from "./stores/hosts.js";
+import { useNotificationStore } from "./stores/notifications.js";
 import { useProfilesStore } from "./stores/profiles.js";
 import { useSettingsStore } from "./stores/settings.js";
 import { useThemeStore } from "./stores/theme.js";
@@ -2187,6 +2189,14 @@ describe("each action of the shortcut table, on its chord", () => {
 			expect(document.getElementById("files-panel")).not.toBeNull();
 			expect(zoneWithKeyboard()).toBe("files");
 		},
+		"panels.toggle": async () => {
+			await oneTerminal();
+			focusPane("P1");
+			await press("B", { ctrl: true, shift: true });
+			const hidden = (panel: string) =>
+				document.querySelector<HTMLElement>(panel)?.style.display === "none";
+			expect([hidden(".host-rail"), hidden(".channel-sidebar")]).toEqual([true, true]);
+		},
 	};
 
 	it("has a scenario for every action of the table", () => {
@@ -2909,7 +2919,7 @@ describe("the files panel in the window", () => {
 		const row = panel()?.parentElement;
 		expect(row?.classList.contains("terminal-body")).toBe(true);
 		expect(row?.querySelector(":scope > .pane-area")).not.toBeNull();
-		expect(row?.previousElementSibling?.classList.contains("tab-bar")).toBe(true);
+		expect(row?.previousElementSibling?.querySelector(":scope > .tab-bar")).not.toBeNull();
 	});
 
 	it("opens on Ctrl+Shift+E with the keyboard in its Files part", async () => {
@@ -7554,5 +7564,862 @@ describe("a device someone disconnected (#96)", () => {
 		expect(second.root.querySelector(".app-layout")).not.toBeNull();
 		// The first window's dialog, and no other.
 		expect(document.querySelectorAll(".device-disconnected-dialog")).toHaveLength(1);
+	});
+});
+
+// The button that hides the host rail and the terminal list, the arrow that folds the list alone,
+// and what floats (#1560). The form itself is tested in utils/side-panels.spec.ts; places and
+// sizes, in App.browser.spec.ts.
+describe("the host rail and the terminal list, hidden, folded or floating", () => {
+	const HIDDEN = "lasterm:panels:hidden";
+	const FOLDED = "lasterm:panels:list-folded";
+	const rail = () => document.querySelector<HTMLElement>(".host-rail");
+	const list = () => document.querySelector<HTMLElement>(".channel-sidebar");
+	const host = (id: string) => rail()?.querySelector<HTMLElement>(`[data-host-id="${id}"]`);
+	const row = (id: string) => list()?.querySelector<HTMLElement>(`[data-channel-id="${id}"]`);
+	const toggle = () => document.querySelector<HTMLElement>(".panels-button button");
+	const dot = () => document.querySelector(".panels-button__dot");
+	const veil = () => document.querySelector<HTMLElement>(".panels-veil");
+	/** What the window shows: which panels, and whether the list floats. */
+	const shown = () => ({
+		rail: rail()?.style.display !== "none",
+		list:
+			list()?.style.display === "none"
+				? "no"
+				: list()?.classList.contains("floating-panel")
+					? "floating"
+					: "docked",
+	});
+	const BOTH = { rail: true, list: "docked" };
+	const NEITHER = { rail: false, list: "no" };
+	const RAIL_ALONE = { rail: true, list: "no" };
+	const LIST_FLOATING = { rail: true, list: "floating" };
+	const chord = (mods = {}) => press("B", { ctrl: true, shift: true, ...mods });
+	const kept = () => [localStorage.getItem(HIDDEN), localStorage.getItem(FOLDED)];
+
+	async function resizeTo(width: number): Promise<void> {
+		window.innerWidth = width;
+		window.dispatchEvent(new Event("resize"));
+		await settle();
+	}
+	afterEach(() => {
+		window.innerWidth = 1024;
+	});
+
+	/** Two tabs on alpha, T1 in front, and a terminal of bravo. */
+	function open(setup: WindowSetup = {}) {
+		return mountWindow({
+			hosts: [ALPHA, BRAVO],
+			channels: [live("T1"), live("T2"), live("B1", HOST_B)],
+			layout: {
+				tabs: [
+					{ id: "TAB1", root: term("T1", "P1") },
+					{ id: "TAB2", root: term("T2", "P2") },
+				],
+			},
+			...setup,
+		});
+	}
+	const openFolded = (setup: WindowSetup = {}) =>
+		open({ ...setup, storage: { [FOLDED]: "true", ...setup.storage } });
+	/** The list folded, then shown over the panes by its host, which has the keyboard. */
+	async function openFloating(setup: WindowSetup = {}) {
+		const mounted = await openFolded(setup);
+		host(HOST_A)?.focus();
+		host(HOST_A)?.click();
+		await settle();
+		expect(shown()).toEqual(LIST_FLOATING);
+		return mounted;
+	}
+	/** A phone's window, its panels opened by the button. */
+	async function openCompact(setup: WindowSetup = {}) {
+		window.innerWidth = 390;
+		const mounted = await open(setup);
+		toggle()?.focus();
+		toggle()?.click();
+		await settle();
+		expect(shown()).toEqual(LIST_FLOATING);
+		return mounted;
+	}
+	async function menuEntry(id: string, name: string): Promise<void> {
+		await rightClick(row(id));
+		await click(name, document.querySelector("[data-app-menu]") ?? undefined);
+		await settle();
+	}
+	/** Open the dialog of a new group, from the list's own menu. */
+	async function addGroup(): Promise<void> {
+		await rightClick(list()?.querySelector(".sidebar-list"));
+		await click("Add new group");
+		await settle();
+	}
+	/** Press the edge of the rail (0) or of the list (1), and move it. */
+	async function drag(edge: number, from: number, to: number): Promise<void> {
+		document
+			.querySelectorAll(".app-layout > .resize-handle")
+			[edge]?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: from }));
+		document.dispatchEvent(new MouseEvent("mousemove", { clientX: to }));
+		await settle();
+	}
+	async function release(at: number): Promise<void> {
+		document.dispatchEvent(new MouseEvent("mouseup", { clientX: at }));
+		await settle();
+	}
+	const listWidth = () =>
+		document.querySelector<HTMLElement>(".app-layout")?.style.getPropertyValue("--sidebar-w");
+	const sentLayouts = (hub: FakeHub) =>
+		hub
+			.calls("PUT", "/api/config/ui")
+			.map((call) => (call.body as { layout?: unknown }).layout)
+			.filter((value) => value !== undefined);
+
+	describe("hiding both", () => {
+		it.each<[string, () => Promise<unknown>]>([
+			["its button", async () => toggle()?.click()],
+			["its chord", () => chord()],
+			["the palette's row", () => runPaletteRow("Toggle Sidebar")],
+		])("hides both and brings both back, by %s", async (_, act) => {
+			await open();
+			expect(shown()).toEqual(BOTH);
+			await act();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+			await act();
+			await settle();
+			expect(shown()).toEqual(BOTH);
+		});
+
+		it("works with no tab open", async () => {
+			await open({ layout: undefined as never, hosts: [BRAVO], channels: [] });
+			expect(tabs()).toEqual([]);
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+		});
+
+		it("hides once for a chord held down", async () => {
+			await open();
+			await chord();
+			await chord({ repeat: true });
+			await chord({ repeat: true });
+			expect(shown()).toEqual(NEITHER);
+		});
+
+		// Wrong: one "shown" fact for both.
+		it("brings back the rail with the list still folded", async () => {
+			await openFolded();
+			expect(shown()).toEqual(RAIL_ALONE);
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(RAIL_ALONE);
+		});
+	});
+
+	describe("what the browser keeps", () => {
+		it.each([
+			["hidden", { [HIDDEN]: "true" }, NEITHER],
+			["folded", { [FOLDED]: "true" }, RAIL_ALONE],
+			["a value it does not know", { [HIDDEN]: "yes", [FOLDED]: "1" }, BOTH],
+		])("starts from %s", async (_, storage, expected) => {
+			await open({ storage });
+			expect(shown()).toEqual(expected);
+		});
+
+		it("writes the fact its gesture changes, and no other", async () => {
+			await open();
+			await click("Fold the terminal list");
+			expect(shown()).toEqual(RAIL_ALONE);
+			expect(kept()).toEqual([null, "true"]);
+			// Another window hid both meanwhile: this one's pin must not undo it.
+			localStorage.setItem(HIDDEN, "true");
+			host(HOST_A)?.click();
+			await settle();
+			await click("Keep the terminal list open");
+			expect(kept()).toEqual(["true", "false"]);
+		});
+
+		it("still works where nothing can be written", async () => {
+			await open();
+			const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+				throw new Error("full");
+			});
+			onTestFinished(() => set.mockRestore());
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+		});
+
+		it("neither follows nor writes it in a compact window", async () => {
+			await openCompact({ storage: { [FOLDED]: "false" } });
+			await press("Escape");
+			expect(shown()).toEqual(NEITHER);
+			toggle()?.click();
+			await settle();
+			row("T2")?.click();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+			expect(kept()).toEqual([null, "false"]);
+			await resizeTo(1024);
+			expect(shown()).toEqual(BOTH);
+		});
+
+		it("stays hidden in a compact window made wide, when it was kept hidden", async () => {
+			window.innerWidth = 390;
+			await open({ storage: { [HIDDEN]: "true" } });
+			expect(shown()).toEqual(NEITHER);
+			await resizeTo(1024);
+			expect(shown()).toEqual(NEITHER);
+		});
+	});
+
+	describe("the list's width", () => {
+		it.each([
+			["0, with nothing kept", 0, {}, "no", "0px"],
+			["0, with an unknown value kept", 0, { [FOLDED]: "?" }, "no", "0px"],
+			["0, kept docked", 0, { [FOLDED]: "false" }, "docked", "200px"],
+			["260, with nothing kept", 260, {}, "docked", "260px"],
+		])("is read from %s", async (_, sidebarWidth, storage, state, width) => {
+			await open({ ui: { layout: { sidebarWidth } }, storage: storage as Record<string, string> });
+			expect(shown().list).toBe(state);
+			expect(listWidth()).toBe(width);
+		});
+
+		it("is kept when its edge is dragged shut, which the hub is not told", async () => {
+			const { hub } = await open({ ui: { layout: { sidebarWidth: 260 } } });
+			await drag(1, 308, 100);
+			expect(shown()).toEqual(BOTH);
+			await release(100);
+			expect(shown()).toEqual(RAIL_ALONE);
+			expect(sentLayouts(hub)).toEqual([]);
+			host(HOST_A)?.click();
+			await settle();
+			await click("Keep the terminal list open");
+			expect(listWidth()).toBe("260px");
+		});
+
+		it.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+			["the panels are hidden", () => chord(), () => chord()],
+			["the window turns compact", () => resizeTo(500), () => resizeTo(1024)],
+		])("is undone when %s during the drag", async (_, interrupt, undo) => {
+			const { hub } = await open({ ui: { layout: { sidebarWidth: 260 } } });
+			await drag(1, 308, 100);
+			await interrupt();
+			await release(100);
+			await undo();
+			expect(shown()).toEqual(BOTH);
+			expect(listWidth()).toBe("260px");
+			expect(sentLayouts(hub)).toEqual([]);
+			expect(document.body.style.cursor).toBe("");
+		});
+
+		it("leaves the rail's columns when the panels are hidden while its edge is dragged", async () => {
+			const { hub } = await open();
+			const railWidth = () =>
+				document.querySelector<HTMLElement>(".app-layout")?.style.getPropertyValue("--rail-w");
+			const before = railWidth();
+			await drag(0, 48, 200);
+			expect(railWidth()).not.toBe(before);
+			await chord();
+			await release(200);
+			await chord();
+			expect(railWidth()).toBe(before);
+			expect(sentLayouts(hub)).toEqual([]);
+		});
+
+		// At 600 px beside a 48 px rail, the 400 px list is drawn 352 px wide.
+		it("is dragged from where it is drawn, in a window too narrow for it", async () => {
+			window.innerWidth = 600;
+			const { hub } = await open({ ui: { layout: { sidebarWidth: 400 } } });
+			expect(listWidth()).toBe("352px");
+			await drag(1, 400, 390);
+			expect(listWidth()).toBe("342px");
+			document.dispatchEvent(new MouseEvent("mousemove", { clientX: 120 }));
+			await release(120);
+			expect(shown()).toEqual(RAIL_ALONE);
+			expect(sentLayouts(hub)).toEqual([]);
+			await resizeTo(1400);
+			host(HOST_A)?.click();
+			await settle();
+			await click("Keep the terminal list open");
+			expect(listWidth()).toBe("400px");
+		});
+
+		it("goes back to its default on a double-click of its edge", async () => {
+			await open({ ui: { layout: { sidebarWidth: 260 } } });
+			document
+				.querySelectorAll(".app-layout > .resize-handle")[1]
+				?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+			await settle();
+			expect(listWidth()).toBe("200px");
+		});
+	});
+
+	describe("a folded list, shown over the panes", () => {
+		it.each<[string, (id: string) => Promise<unknown>]>([
+			["a click", async (id) => host(id)?.click()],
+			["Enter", (id) => press("Enter", {}, host(id))],
+			["Space", (id) => press(" ", {}, host(id))],
+		])("shows the terminals of a host chosen by %s", async (_, choose) => {
+			await openFolded();
+			await choose(HOST_B);
+			await settle();
+			expect(shown()).toEqual(LIST_FLOATING);
+			expect(row("B1")).not.toBeNull();
+		});
+
+		it("shows those of the host already selected", async () => {
+			await openFloating();
+			expect(row("T1")).not.toBeNull();
+		});
+
+		it("stays folded for a host chosen in the palette", async () => {
+			await openFolded();
+			await runPaletteRow("bravo");
+			expect(shown()).toEqual(RAIL_ALONE);
+		});
+
+		it.each<[string, () => Promise<unknown>]>([
+			["a row clicked", async () => row("T2")?.click()],
+			["Open in New Tab", () => menuEntry("T2", "Open in New Tab")],
+			["Open in Current Tab", () => menuEntry("T2", "Open in Current Tab")],
+			[
+				"a new terminal",
+				async () => list()?.querySelector<HTMLElement>(".sidebar-header__new-btn")?.click(),
+			],
+			["the keyboard moved to the pane", async () => focusPane("P1")],
+			["Esc", () => press("Escape")],
+		])("closes on %s", async (_, act) => {
+			await openFloating();
+			await act();
+			await settle();
+			expect(shown()).toEqual(RAIL_ALONE);
+		});
+
+		it("closes on Restart, chosen in a row's menu", async () => {
+			await openFloating({ channels: [live("T1"), ended("T2")] });
+			await menuEntry("T2", "Restart");
+			expect(shown()).toEqual(RAIL_ALONE);
+		});
+
+		it("closes on a press on another tab, which comes to the front", async () => {
+			await openFloating();
+			const tab = document.querySelectorAll<HTMLElement>('.tab-bar [role="tab"]')[1];
+			tab?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+			tab?.click();
+			await settle();
+			expect(shown()).toEqual(RAIL_ALONE);
+			expect(tabShown()).toBe("T2");
+		});
+
+		it("stays for another host, a menu and a dialog", async () => {
+			await openFloating();
+			host(HOST_B)?.click();
+			await settle();
+			expect(shown()).toEqual(LIST_FLOATING);
+			await rightClick(row("B1"));
+			expect(document.querySelector("[data-app-menu]")).not.toBeNull();
+			expect(shown()).toEqual(LIST_FLOATING);
+			await press("Escape");
+			expect(shown()).toEqual(LIST_FLOATING);
+			await addGroup();
+			expect(dialogs()).toHaveLength(1);
+			expect(shown()).toEqual(LIST_FLOATING);
+		});
+
+		// Wrong: the pane's own way of taking the keyboard left as it was.
+		it("stays, the keyboard in the rail, when the host's startup terminal comes to the front", async () => {
+			await openFolded({
+				channels: [live("T1"), live("T2"), { ...live("B1", HOST_B), welcome: true }],
+			});
+			host(HOST_B)?.focus();
+			host(HOST_B)?.click();
+			await settle(20);
+			expect(tabShown()).toBe("B1");
+			expect(shown()).toEqual(LIST_FLOATING);
+			expect(document.activeElement).toBe(host(HOST_B));
+		});
+
+		it("is hidden with the rail by the button, which then brings back the rail alone", async () => {
+			await openFloating();
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(RAIL_ALONE);
+		});
+
+		it("is docked by its pin, which is then the arrow and keeps the keyboard", async () => {
+			await openFloating();
+			const pin = button("Keep the terminal list open");
+			pin?.focus();
+			pin?.click();
+			await settle();
+			expect(shown()).toEqual(BOTH);
+			expect(document.activeElement).toBe(pin);
+			expect(pin?.getAttribute("aria-label")).toBe("Fold the terminal list");
+			pin?.click();
+			await settle();
+			expect(shown()).toEqual(RAIL_ALONE);
+			expect(document.activeElement).toBe(host(HOST_A));
+		});
+	});
+
+	describe("the panels of a compact window", () => {
+		it("have neither an arrow nor an edge to drag", async () => {
+			await openCompact();
+			expect(document.querySelector(".sidebar-header__fold-btn")).toBeNull();
+			expect(document.querySelectorAll(".app-layout > .resize-handle")).toHaveLength(0);
+		});
+
+		it.each<[string, () => Promise<unknown>]>([
+			["the button", async () => toggle()?.click()],
+			["a row tapped", async () => row("T2")?.click()],
+			["Open in New Tab", () => menuEntry("T2", "Open in New Tab")],
+			["Open in Current Tab", () => menuEntry("T2", "Open in Current Tab")],
+			[
+				"a new terminal",
+				async () => list()?.querySelector<HTMLElement>(".sidebar-header__new-btn")?.click(),
+			],
+			["a profile's shortcut", () => press("1", { ctrl: true, shift: true })],
+			["the veil", async () => veil()?.click()],
+			["Esc", () => press("Escape")],
+			["the chord", () => chord()],
+			[
+				"files dragged into the window, whose panel opens",
+				async () => {
+					const event = new DragEvent("dragenter", { bubbles: true });
+					Object.defineProperty(event, "dataTransfer", {
+						value: { types: ["Files"], files: [], items: [] },
+					});
+					window.dispatchEvent(event);
+				},
+			],
+		])("close on %s", async (_, act) => {
+			await openCompact();
+			expect(veil()).not.toBeNull();
+			await act();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+			expect(veil()).toBeNull();
+			expect(document.querySelector<HTMLElement>(".terminal-body")?.inert).toBe(false);
+		});
+
+		it("close when the window widens", async () => {
+			await openCompact({ storage: { [FOLDED]: "true" } });
+			await resizeTo(1024);
+			expect(shown()).toEqual(RAIL_ALONE);
+			expect(veil()).toBeNull();
+		});
+
+		it("stay for a host, whose terminals they show", async () => {
+			await openCompact();
+			host(HOST_B)?.click();
+			await settle();
+			expect(shown()).toEqual(LIST_FLOATING);
+			expect(row("B1")).not.toBeNull();
+		});
+
+		it("stay when Esc closes a menu over them", async () => {
+			await openCompact();
+			await rightClick(row("T2"));
+			await press("Escape");
+			expect(document.querySelector("[data-app-menu]")).toBeNull();
+			expect(shown()).toEqual(LIST_FLOATING);
+			// Held on, it still has its one owner.
+			await press("Escape", { repeat: true });
+			expect(shown()).toEqual(LIST_FLOATING);
+		});
+
+		it("take one Esc to close, held down or not, and leave the next to the program", async () => {
+			await openCompact();
+			focusPane("P1");
+			row("T1")?.focus();
+			const reached: string[] = [];
+			pane("P1")?.addEventListener("keydown", (event) => reached.push(event.key));
+			await press("Escape");
+			expect(shown()).toEqual(NEITHER);
+			focusPane("P1");
+			await press("Escape", { repeat: true });
+			expect(reached).toEqual([]);
+			await press("Escape", { phase: "keyup" });
+			await press("Escape");
+			expect(reached).toEqual(["Escape"]);
+		});
+
+		it("leave a dialog opened from the list its keys, and get the keyboard back from it", async () => {
+			await openCompact();
+			const had = row("T1");
+			had?.focus();
+			await addGroup();
+			const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+			expect(dialog?.contains(document.activeElement)).toBe(true);
+			await chord();
+			expect(shown()).toEqual(LIST_FLOATING);
+			for (let i = 0; i < 6; i++) await press("Tab");
+			expect(dialog?.contains(document.activeElement)).toBe(true);
+			await press("Escape");
+			await settle();
+			expect(dialogs()).toEqual([]);
+			expect(shown()).toEqual(LIST_FLOATING);
+			expect(document.activeElement).toBe(had);
+		});
+
+		it("leave the keyboard to the pane when a dialog ends in a window widened meanwhile", async () => {
+			await openCompact({ storage: { [FOLDED]: "true" } });
+			row("T1")?.focus();
+			await addGroup();
+			await resizeTo(1024);
+			await press("Escape");
+			await settle();
+			expect(dialogs()).toEqual([]);
+			expect(paneWithKeyboard()).toBe("P1");
+		});
+
+		it("keep Tab between them and the button", async () => {
+			await openCompact();
+			const firstStop = rail()?.querySelector<HTMLElement>('[tabindex="0"], button');
+			toggle()?.focus();
+			await press("Tab");
+			expect(document.activeElement).toBe(firstStop);
+			await press("Tab", { shift: true });
+			expect(document.activeElement).toBe(toggle());
+		});
+	});
+
+	describe("the dot for a terminal out of sight", () => {
+		const marked = async (id: string, kind: "activity" | "bell" = "activity") => {
+			const store = useNotificationStore();
+			if (kind === "bell") store.incrementBellCount(id);
+			else store.setActivity(id);
+			await settle();
+		};
+
+		it("shows, and the button's name says it, while both are hidden", async () => {
+			await open({ storage: { [HIDDEN]: "true" } });
+			expect(toggle()?.getAttribute("aria-label")).toBe("Show the sidebar");
+			await marked("T2");
+			expect(dot()).not.toBeNull();
+			expect(toggle()?.getAttribute("aria-label")).toBe("Show the sidebar, new activity");
+		});
+
+		it("shows for a bell, with the list folded", async () => {
+			await openFolded();
+			await marked("T2", "bell");
+			expect(dot()).not.toBeNull();
+		});
+
+		it("shows in a compact window until the panels open", async () => {
+			window.innerWidth = 390;
+			await open();
+			await marked("T2");
+			expect(dot()).not.toBeNull();
+			toggle()?.click();
+			await settle();
+			expect(dot()).toBeNull();
+		});
+
+		it("shows for a terminal of another host, and of a folded group", async () => {
+			await openFolded();
+			await marked("B1");
+			expect(dot()).not.toBeNull();
+			useNotificationStore().clearChannel("B1");
+			await settle();
+			expect(dot()).toBeNull();
+			list()?.querySelector<HTMLElement>(".group-header")?.click();
+			await marked("T2");
+			expect(dot()).not.toBeNull();
+		});
+
+		it("does not show while the list does, docked or floating", async () => {
+			await open();
+			await marked("T2");
+			expect(dot()).toBeNull();
+			await click("Fold the terminal list");
+			expect(dot()).not.toBeNull();
+			host(HOST_A)?.click();
+			await settle();
+			expect(dot()).toBeNull();
+		});
+
+		// Wrong: marks filtered by the terminal selected.
+		it("does not show for a pane on screen that is not the active one", async () => {
+			await openFolded({
+				layout: {
+					tabs: [
+						{
+							id: "TAB1",
+							root: split("vertical", term("T1", "P1"), term("T2", "P2")),
+							activePane: "P1",
+						},
+					],
+				},
+			});
+			await marked("T2");
+			expect(dot()).toBeNull();
+		});
+
+		it("goes with a terminal deleted here, or on another host by another window", async () => {
+			const { hub } = await openFolded();
+			await marked("B1");
+			expect(dot()).not.toBeNull();
+			hub.channels = hub.channels.filter((c) => c.id !== "B1");
+			await useChannelsStore().fetchChannelIndex();
+			await settle();
+			expect(dot()).toBeNull();
+
+			await marked("T2");
+			expect(dot()).not.toBeNull();
+			await useChannelsStore().deleteChannel("T2");
+			await settle();
+			expect(dot()).toBeNull();
+		});
+	});
+
+	describe("the keyboard", () => {
+		it("goes to the pane when the list that had it is hidden", async () => {
+			await open();
+			row("T1")?.focus();
+			await chord();
+			expect(paneWithKeyboard()).toBe("P1");
+		});
+
+		it("goes to the files panel instead, when that fills the tab", async () => {
+			await open();
+			focusPane("P1");
+			await press("E", { ctrl: true, shift: true });
+			await click("Maximize the files panel");
+			row("T1")?.focus();
+			await chord();
+			expect(zoneWithKeyboard()).toBe("files");
+		});
+
+		it("goes back to the host on Esc in the floating list", async () => {
+			await openFloating();
+			row("T2")?.focus();
+			await press("Escape");
+			expect(document.activeElement).toBe(host(HOST_A));
+		});
+
+		it("goes to the selected row of the panels opened by the button, and back on Esc", async () => {
+			await openCompact();
+			expect(document.activeElement).toBe(row("T1"));
+			await press("Escape");
+			expect(document.activeElement).toBe(toggle());
+		});
+
+		it("goes back to the terminal on Esc, when the chord opened them from it", async () => {
+			window.innerWidth = 390;
+			await open();
+			const input = focusPane("P1");
+			await chord();
+			expect(document.activeElement).toBe(row("T1"));
+			await press("Escape");
+			expect(document.activeElement).toBe(input);
+		});
+
+		it("goes back to the terminal, when the palette's row opened and closed them", async () => {
+			window.innerWidth = 390;
+			await open();
+			focusPane("P1");
+			await runPaletteRow("Toggle Sidebar");
+			expect(shown()).toEqual(LIST_FLOATING);
+			expect(document.activeElement).toBe(row("T1"));
+			await runPaletteRow("Toggle Sidebar");
+			expect(shown()).toEqual(NEITHER);
+			expect(paneWithKeyboard()).toBe("P1");
+		});
+
+		it("waits on the button for a terminal tapped, once its terminal is up too", async () => {
+			window.innerWidth = 390;
+			await open({ layout: { tabs: [{ id: "TAB1", root: term("T1", "P1") }] } });
+			focusPane("P1");
+			await chord();
+			row("T2")?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+			row("T2")?.click();
+			await settle(20);
+			expect(tabShown()).toBe("T2");
+			expect(document.activeElement).toBe(toggle());
+		});
+
+		it.each(["wide", "compact"])(
+			"goes to the pane of a terminal chosen with Enter, %s",
+			async (form) => {
+				await (form === "wide" ? openFloating() : openCompact());
+				row("T2")?.focus();
+				await press("Enter");
+				await settle(20);
+				expect(tabShown()).toBe("T2");
+				expect(paneWithKeyboard()).toBe("P2");
+			},
+		);
+
+		it("goes to the files panel for a terminal chosen with Enter under a sheet", async () => {
+			window.innerWidth = 390;
+			await open({ storage: { "lasterm:files:open": "true" } });
+			toggle()?.click();
+			await settle();
+			row("T2")?.focus();
+			await press("Enter");
+			await settle(20);
+			expect(zoneWithKeyboard()).toBe("files");
+		});
+	});
+
+	describe("the shortcuts", () => {
+		const walk = async (steps: number) => {
+			const zones: Array<string | null> = [];
+			for (let i = 0; i < steps; i++) {
+				await press("F6", { ctrl: true });
+				zones.push(zoneWithKeyboard());
+			}
+			return zones;
+		};
+
+		it("go from zone to zone past what is hidden", async () => {
+			await open({ storage: { [HIDDEN]: "true" } });
+			focusPane("P1");
+			await press("E", { ctrl: true, shift: true });
+			focusPane("P1");
+			expect(new Set(await walk(6))).toEqual(new Set(["files", "tabs", "pane"]));
+		});
+
+		it("stop at the button when there is no tab", async () => {
+			await open({
+				hosts: [BRAVO],
+				channels: [],
+				layout: { tabs: [] },
+				storage: { [HIDDEN]: "true" },
+			});
+			document.querySelector<HTMLElement>(".pane-area button")?.focus();
+			expect(zoneWithKeyboard()).toBe("pane");
+			await press("F6", { ctrl: true });
+			expect(document.activeElement).toBe(toggle());
+		});
+
+		it("stop in a floating list, on its first control when it has no row", async () => {
+			await openFloating();
+			await press("F6", { ctrl: true });
+			expect(zoneWithKeyboard()).toBe("sidebar");
+			await unmountWindow();
+
+			await openFolded({ channels: [live("T1")] });
+			host(HOST_B)?.focus();
+			host(HOST_B)?.click();
+			await settle();
+			expect(shown()).toEqual(LIST_FLOATING);
+			await press("F6", { ctrl: true });
+			expect(zoneWithKeyboard()).toBe("sidebar");
+		});
+
+		it("go between the rail and the list only, over a compact window", async () => {
+			await openCompact();
+			expect(await walk(4)).toEqual(["rail", "sidebar", "rail", "sidebar"]);
+		});
+
+		it("close the panels and change tab, over a compact window", async () => {
+			await openCompact();
+			await press("2", { ctrl: true, alt: true, code: "Digit2" });
+			expect(shown()).toEqual(NEITHER);
+			expect(tabShown()).toBe("T2");
+		});
+
+		it("close the panels and give the files panel the keyboard, open already or not", async () => {
+			await openCompact();
+			await press("E", { ctrl: true, shift: true });
+			expect(shown()).toEqual(NEITHER);
+			expect(zoneWithKeyboard()).toBe("files");
+			await chord();
+			expect(shown()).toEqual(LIST_FLOATING);
+			await press("E", { ctrl: true, shift: true });
+			expect(shown()).toEqual(NEITHER);
+			expect(zoneWithKeyboard()).toBe("files");
+		});
+
+		it("close no pane under the panels of a compact window", async () => {
+			window.innerWidth = 390;
+			const { hub } = await open({ channels: [ended("T1"), live("T2")] });
+			(await cardIn("P1")).focus();
+			await chord();
+			await press("W", { ctrl: true, shift: true });
+			expect(panesShown()).toEqual(["P1"]);
+			expect(deleted(hub)).toEqual([]);
+			await press("Escape");
+			(await cardIn("P1")).focus();
+			await press("W", { ctrl: true, shift: true });
+			await vi.waitFor(() => expect(deleted(hub)).toEqual(["T1"]));
+			expect(panesShown()).toEqual(["P2"]);
+		});
+
+		it("follow the chord assigned, which the button's tooltip names", async () => {
+			await open({
+				ui: { keybindings: { overrides: { "panels.toggle": "ctrl+shift+y" }, diagnostic: null } },
+			});
+			expect(toggle()?.title).toBe("Hide the sidebar (Ctrl+Shift+Y)");
+			await chord();
+			expect(shown()).toEqual(BOTH);
+			await press("Y", { ctrl: true, shift: true });
+			expect(shown()).toEqual(NEITHER);
+		});
+
+		it("leave the button alone when its chord is disabled", async () => {
+			await open({
+				ui: { keybindings: { overrides: { "panels.toggle": "none" }, diagnostic: null } },
+			});
+			expect(toggle()?.title).toBe("Hide the sidebar");
+			await chord();
+			expect(shown()).toEqual(BOTH);
+		});
+
+		// The table the hub publishes for a user who already gave Ctrl+Shift+B to another action.
+		it("leave the chord to the action the user gave it", async () => {
+			await open({
+				ui: {
+					keybindings: {
+						overrides: { "tab.new": "ctrl+shift+b", "panels.toggle": "none" },
+						diagnostic: null,
+					},
+				},
+			});
+			await chord();
+			expect(tabs()).toHaveLength(3);
+			expect(shown()).toEqual(BOTH);
+			toggle()?.click();
+			await settle();
+			expect(shown()).toEqual(NEITHER);
+		});
+	});
+
+	it("says its names in the window's language", async () => {
+		await openFloating();
+		await useDisplayLanguageStore().choose("fr");
+		await settle();
+		expect(toggle()?.getAttribute("aria-label")).toBe("Masquer la barre latérale");
+		const pin = list()?.querySelector(".sidebar-header__fold-btn");
+		expect(pin?.getAttribute("aria-label")).toBe("Garder la liste des terminaux ouverte");
+		(pin as HTMLElement).click();
+		await settle();
+		expect(pin?.getAttribute("aria-label")).toBe("Replier la liste des terminaux");
+		useNotificationStore().setActivity("T2");
+		toggle()?.click();
+		await settle();
+		expect(toggle()?.getAttribute("aria-label")).toBe(
+			"Afficher la barre latérale, nouvelle activité",
+		);
+		await resizeTo(390);
+		toggle()?.click();
+		await settle();
+		expect(veil()?.getAttribute("aria-label")).toBe("Masquer la barre latérale");
+	});
+
+	it("shows the line of key hints under docked panels only", async () => {
+		await open({ storage: { [HIDDEN]: "true" } });
+		expect(document.querySelector(".zone-key-hints")).toBeNull();
+		await chord();
+		focusPane("P1");
+		await press("F6", { ctrl: true });
+		expect(document.querySelector(".zone-key-hints")).not.toBeNull();
 	});
 });

@@ -272,7 +272,7 @@ function inArea(id: string, label: LocalizedMessage, keys: string[], english = l
 const keybindingGroups = computed<KeybindingGroup[]>(() => [
 	{
 		name: "General",
-		bindings: [fromTable("palette.open"), fromTable("settings.open"), fromTable("help.shortcuts")],
+		bindings: [fromTable("palette.open"), fromTable("settings.open"), fromTable("help.shortcuts"), fromTable("panels.toggle")],
 	},
 	{
 		name: "Focus",

@@ -27,6 +27,8 @@ export function useHostRailResize(options: HostRailResizeOptions): {
 	width: ComputedRef<number>;
 	columns: ComputedRef<number>;
 	onMouseDown: (e: MouseEvent) => void;
+	/** Undo the drag under way, if any: its edge goes before it is released. */
+	cancel: () => void;
 	reset: () => void;
 } {
 	/** The columns chosen, until the config says otherwise. */
@@ -65,13 +67,18 @@ export function useHostRailResize(options: HostRailResizeOptions): {
 		);
 	}
 
-	function onMouseUp(): void {
+	function cancel(): void {
+		if (dragWidth.value === null) return;
 		document.removeEventListener("mousemove", onMouseMove);
 		document.removeEventListener("mouseup", onMouseUp);
 		document.body.style.userSelect = "";
 		document.body.style.cursor = "";
-		const released = dragWidth.value;
 		dragWidth.value = null;
+	}
+
+	function onMouseUp(): void {
+		const released = dragWidth.value;
+		cancel();
 		if (released !== null) choose(nearestHostRailColumns(released, options.badgeSize.value));
 	}
 
@@ -91,5 +98,5 @@ export function useHostRailResize(options: HostRailResizeOptions): {
 		choose(1);
 	}
 
-	return { width, columns, onMouseDown, reset };
+	return { width, columns, onMouseDown, cancel, reset };
 }

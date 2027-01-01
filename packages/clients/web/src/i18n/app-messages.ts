@@ -1,6 +1,42 @@
 import type { LocalizedMessage } from "./messages.js";
 
 export const appMessages = {
+	hidePanels: [
+		"Hide the sidebar",
+		"Masquer la barre latérale",
+		"Ocultar la barra lateral",
+		"Seitenleiste ausblenden",
+		"Ocultar a barra lateral",
+		"隐藏侧栏",
+		"サイドバーを隠す",
+	],
+	hidePanelsActivity: [
+		"Hide the sidebar, new activity",
+		"Masquer la barre latérale, nouvelle activité",
+		"Ocultar la barra lateral, nueva actividad",
+		"Seitenleiste ausblenden, neue Aktivität",
+		"Ocultar a barra lateral, nova atividade",
+		"隐藏侧栏，有新活动",
+		"サイドバーを隠す、新しいアクティビティあり",
+	],
+	showPanels: [
+		"Show the sidebar",
+		"Afficher la barre latérale",
+		"Mostrar la barra lateral",
+		"Seitenleiste einblenden",
+		"Mostrar a barra lateral",
+		"显示侧栏",
+		"サイドバーを表示",
+	],
+	showPanelsActivity: [
+		"Show the sidebar, new activity",
+		"Afficher la barre latérale, nouvelle activité",
+		"Mostrar la barra lateral, nueva actividad",
+		"Seitenleiste einblenden, neue Aktivität",
+		"Mostrar a barra lateral, nova atividade",
+		"显示侧栏，有新活动",
+		"サイドバーを表示、新しいアクティビティあり",
+	],
 	startAgentQuestion: [
 		"Start a new Lasterm agent?",
 		"Démarrer un nouvel agent Lasterm ?",

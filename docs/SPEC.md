@@ -458,6 +458,20 @@ Vue 3 SPA built with Vite. Served by hub in production, dev server in developmen
 | Channel sidebar | ~200px | Channels grouped by user-defined categories, collapsible |
 | Main area | Remaining | Tab bar + split terminal panes |
 
+**Hiding the rail and the list (#1560).** A button left of the tabs, always in sight, hides both and
+brings back what was shown; the arrow in the list's header folds the list alone. Each browser keeps
+these two facts in its own `localStorage`, never in the hub's config, so a phone does not fold the
+desktop's panels; only `sidebar_width` is the hub's.
+
+| Window | Docked | Floating |
+|--------|--------|----------|
+| Wide | The rail, and the list unless folded, each in its column | A folded list, over the panes, while a host chosen in the rail is looked at; its pin docks it again |
+| Compact: under 600 px wide, or a phone whichever way it is held | Nothing | Both, over a veil, once the button is pressed; controls are at least 44 px |
+
+What floats starts below the tab bar and resizes no terminal. It closes when it has shown a terminal,
+on a press beside it and on Esc. While the list is not shown, a dot on the button says that a terminal
+not on screen has new activity or rang its bell.
+
 **Components:**
 - `HostRail` — host badges in one column, or a grid once its edge is dragged wider; click to select, right-click for settings
 - `ChannelSidebar` — channels for selected host, grouped, drag-reorder
@@ -492,7 +506,8 @@ the app's actions, from the table; it shows for the keyboard only, is hidden fro
 Settings › Appearance turns it off (`[keyboard] key_hints`). Ctrl+/ opens by default an overlay listing every
 shortcut of the table and the keys inside each area, from the same source, with a search field; the
 palette's Keyboard Shortcuts row and Settings › Keybindings open it too (decisions.md KEYBOARD-NAV).
-The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default.
+The Files Panel shortcut is `files.toggle`, Ctrl+Shift+E by default. Ctrl+Shift+B, `panels.toggle`, does
+what the button of the rail and the list does.
 
 **Files panel (#836, part of #721).**
 - **Place.** One per window, below the tab bar beside the panes, on `[transfer] panel_side` (right by

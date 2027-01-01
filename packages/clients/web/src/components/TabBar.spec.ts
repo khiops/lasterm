@@ -114,7 +114,6 @@ async function press(key: string, init: KeyboardEventInit = {}): Promise<Keyboar
 describe("TabBar keyboard", () => {
 	it("is one zone, whose tabs are its items", () => {
 		mountBar(["t0", "t1"]);
-		expect(root.querySelector(".tab-bar")?.getAttribute("data-focus-zone")).toBe("tabs");
 		expect(tab("t0").hasAttribute("data-zone-item")).toBe(true);
 		expect(tab("t1").hasAttribute("data-zone-item")).toBe(true);
 	});

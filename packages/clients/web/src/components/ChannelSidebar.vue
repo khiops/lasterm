@@ -26,6 +26,19 @@
 			>
 				<AppIcon name="plus" />
 			</AppButton>
+			<!-- Folds the list alone; floating, docks it again (#1560). The same button, so that the
+			     keyboard stays on it. -->
+			<AppButton
+				v-if="fold !== null"
+				kind="quiet"
+				size="small"
+				icon
+				class="sidebar-header__fold-btn"
+				:label="t(fold === 'docked' ? 'foldList' : 'keepListOpen')"
+				@click="emit('fold', fold === 'docked')"
+			>
+				<AppIcon :name="fold === 'docked' ? 'fold' : 'pin'" />
+			</AppButton>
 		</div>
 
 		<!-- Channel list, grouped -->
@@ -177,7 +190,15 @@ import AppIcon from "./AppIcon.vue";
 import ChannelGroupHeader from "./ChannelGroupHeader.vue";
 import ChannelItem from "./ChannelItem.vue";
 
+withDefaults(defineProps<{
+	/** How the list shows, for its fold button; null where it cannot be folded alone. */
+	fold?: "docked" | "floating" | null;
+}>(), { fold: null });
+
 const emit = defineEmits<{
+	/** Fold the list, or dock it again. */
+	fold: [folded: boolean];
+	"restart-channel": [channelId: string];
 	"select-channel": [channelId: string];
 	"open-new-tab": [channelId: string];
 	"open-current-tab": [channelId: string];
@@ -405,7 +426,7 @@ function onRenameChannel(channelId: string, title: string): void {
 }
 
 function onRestartChannel(channelId: string): void {
-	channelsStore.restartChannel(channelId);
+	emit("restart-channel", channelId);
 }
 
 /** Killing is irreversible: the window asks first (see App.vue onKillChannel). */

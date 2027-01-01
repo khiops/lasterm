@@ -3074,6 +3074,37 @@ describe("ConfigResolver on the dev channel (#1084)", () => {
 		},
 	);
 
+	// #1560: the chord `panels.toggle` came with may already be another action's.
+	describe("a config that gives Ctrl+Shift+B to another action", () => {
+		const taken = '[keybindings]\n"tab.new" = "Ctrl+Shift+B"\n"tab.next" = "none"\n';
+
+		it("keeps it, and every other shortcut, leaving the panels without one", () => {
+			put(shared, taken);
+			expect(load().keybindings).toEqual({
+				overrides: { "tab.new": "ctrl+shift+b", "tab.next": "none", "panels.toggle": "none" },
+				diagnostic: null,
+			});
+			expect(readFileSync(shared, "utf8")).toBe(taken);
+		});
+
+		it("takes the overlay's over the shared file", () => {
+			put(shared, taken);
+			put(overlay, '[keybindings]\n"tab.new" = "ctrl+shift+y"\n');
+			expect(load().keybindings).toEqual({
+				overrides: { "tab.new": "ctrl+shift+y", "tab.next": "none" },
+				diagnostic: null,
+			});
+		});
+
+		it("is still told of a conflict it wrote itself", () => {
+			put(shared, `${taken}"panels.toggle" = "ctrl+shift+b"\n`);
+			const { overrides, diagnostic } = load().keybindings;
+			expect(overrides).toEqual({});
+			expect(JSON.stringify(diagnostic)).toContain("panels.toggle");
+			expect(JSON.stringify(diagnostic)).toContain("tab.new");
+		});
+	});
+
 	it("removes a Dev reset over a shared default so later shared changes can be inherited", () => {
 		put(shared, '[keybindings]\n"palette.open" = "Ctrl+Shift+P"\n');
 		put(overlay, '[keybindings]\n"palette.open" = "ctrl+shift+j"\n');

@@ -2221,8 +2221,9 @@ watch(
 	([active, present]) => {
 		if (!active || !present) return;
 		void nextTick(() => {
-			// Its tab took the place of one closed from the tab bar: the keyboard stays there.
-			if (document.activeElement?.matches('[data-keeps-keyboard]') === true) return;
+			// Its tab took the place of one closed from the tab bar, or came to the front while a
+			// panel covers it (#1560): the keyboard stays there.
+			if (document.activeElement?.closest('[data-keeps-keyboard]')) return;
 			// Over a terminal that has ended, the keyboard goes to the overlay's card.
 			focusPaneKeyboard();
 		});

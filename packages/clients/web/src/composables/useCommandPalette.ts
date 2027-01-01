@@ -211,6 +211,8 @@ const onExternalAction = ref<((actionId: string) => void) | null>(null);
 // the layout that holds the tabs is App.vue's.
 const onOpenHost = ref<((hostId: string) => void) | null>(null);
 const onShowChannel = ref<((channelId: string) => void) | null>(null);
+/** Told before a profile chosen here opens its terminal. */
+const onSpawnProfile = ref<(() => void) | null>(null);
 
 // ─── Composable ───────────────────────────────────────────────────────────────
 
@@ -389,6 +391,7 @@ export function useCommandPalette() {
 					label: t(copy.sidebar),
 					type: "action",
 					icon: "sidebar",
+					shortcut: shortcutLabel("panels.toggle"),
 				},
 				// The files panel, on the focused terminal (#836).
 				{
@@ -557,6 +560,7 @@ export function useCommandPalette() {
 
 			case "profile": {
 				const profileId = item.payload as string;
+				onSpawnProfile.value?.();
 				profilesStore.spawnFromProfile(profileId);
 				break;
 			}
@@ -622,6 +626,7 @@ export function useCommandPalette() {
 		onExternalAction,
 		onOpenHost,
 		onShowChannel,
+		onSpawnProfile,
 		open,
 		close,
 		toggle,

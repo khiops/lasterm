@@ -51,7 +51,7 @@
 						:aria-pressed="host.id === hostsStore.selectedHostId"
 						:tabindex="host.id === rovingHostId ? 0 : -1"
 						data-zone-item
-						@click="hostsStore.selectHost(host.id)"
+						@click="activateHost(host.id)"
 						@focus="keyboardHostId = host.id"
 						@keydown="onBadgeKeydown($event, host.id)"
 						@contextmenu.prevent="
@@ -323,6 +323,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
 	"toggle-settings": [];
+	/** A host activated here, the one already selected included. */
+	"activate-host": [];
 	"toggle-palette": [];
 	"add-host": [];
 	"open-recordings": [];
@@ -444,11 +446,16 @@ const rovingHostId = computed(() => {
 	return ids[0] ?? null;
 });
 
+function activateHost(hostId: string): void {
+	hostsStore.selectHost(hostId);
+	emit("activate-host");
+}
+
 function onBadgeKeydown(event: KeyboardEvent, hostId: string): void {
 	if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
 	if (event.key === "Enter" || event.key === " ") {
 		event.preventDefault();
-		hostsStore.selectHost(hostId);
+		activateHost(hostId);
 		return;
 	}
 	const next = gridMove(hostGrid.value, hostId, event.key);

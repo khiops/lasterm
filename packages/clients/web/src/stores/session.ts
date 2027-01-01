@@ -215,6 +215,9 @@ export const useSessionStore = defineStore("session", () => {
 		try {
 			await handshake;
 			if (overtaken()) return;
+			// Before the reads below: after a network change, one can wait for minutes on a
+			// connection of the browser's that is gone, and every pane is covered until then (#1562).
+			reconnectCount.value++;
 			void useConfigStore().loadUiConfig();
 			void _refreshAssetAccess(revision);
 			// What this window was sending, the hub interrupted when the socket went: the same
@@ -239,7 +242,6 @@ export const useSessionStore = defineStore("session", () => {
 			for (const ch of channelsStore.channels) {
 				if (ch.id !== channelsStore.selectedChannelId) notifStore.setActivity(ch.id);
 			}
-			reconnectCount.value++;
 		} catch (err) {
 			console.error("[session] Reconnect auth failed:", err);
 		} finally {

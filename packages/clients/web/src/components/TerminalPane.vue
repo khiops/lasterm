@@ -164,8 +164,8 @@
 				<AppButton size="small" @click="onReconnectClicked">{{ copyLanguage(terminalMessages.reconnect) }}</AppButton>
 			</div>
 
-			<!-- Reconnecting overlay — shown when WS drops after terminal was initialized, until the terminal takes input again -->
-			<div v-if="ready && (!sessionStore.connected || behind)" class="reconnecting-overlay">
+			<!-- Reconnecting overlay — shown when WS drops after terminal was initialized, until the terminal takes input again, or an error says it was not taken up -->
+			<div v-if="ready && (!sessionStore.connected || (behind && !error))" class="reconnecting-overlay">
 				<span class="reconnecting-text surface-float">{{ copyLanguage(terminalMessages.reconnecting) }}<span class="reconnecting-dots" /></span>
 			</div>
 
@@ -705,7 +705,8 @@ const isWriter = computed(() => {
 
 /**
  * The connection was lost, and the hub has not answered for this terminal on the one that
- * followed. The pane stays covered meanwhile, and sends nothing typed (#1562).
+ * followed. The pane sends nothing typed meanwhile, and stays covered, unless an error
+ * says that it was not taken up, with Retry (#1562).
  */
 const behind = ref(false);
 let losses = 0;
@@ -925,7 +926,10 @@ async function attachAndCover(
 ): Promise<AttachResult | null> {
 	let result: AttachResult;
 	const seen = losses;
-	let superseded = false;
+	/** The hub answered for this terminal, on the connection there is now. */
+	const caughtUp = () => {
+		if (seen === losses && sessionStore.connected) behind.value = false;
+	};
 	const keeps = opts?.preserveContent === true || opts?.keepScreenIfEnded === true;
 	try {
 		result = await reattachChannel(chId, {
@@ -944,8 +948,7 @@ async function attachAndCover(
 		const code = refusal.code;
 		// Asked for another terminal since, or not showing this one any more: the
 		// answer is not about this pane, and nothing is to be done with it (#929).
-		superseded = code === ATTACH_SUPERSEDED;
-		if (superseded) return null;
+		if (code === ATTACH_SUPERSEDED) return null;
 		// Reaching the host and not finding the terminal there is an answer, not
 		// a failure to connect: dropping it left the pane saying "Not connected"
 		// over a terminal that had ended (#556).
@@ -977,12 +980,10 @@ async function attachAndCover(
 			});
 		}
 		takeAnswer(chId, facts);
+		caughtUp();
 		return null;
-	} finally {
-		// Taken up, ended or failed, which the pane then says. Another attach under way, or
-		// a connection lost since, leaves the cover to the one that follows.
-		if (!superseded && seen === losses && sessionStore.connected) behind.value = false;
 	}
+	caughtUp();
 	// A cached answer over a kept screen leaves it: it still holds that end.
 	if (!(result.cached === true && opts?.preserveContent === true)) screenEndId = null;
 	takeAnswer(chId, factsFromAttachOk(result.cached));

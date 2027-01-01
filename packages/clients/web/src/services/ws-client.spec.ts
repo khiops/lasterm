@@ -539,7 +539,7 @@ describe("the browser's hub client", () => {
 			type("b");
 			// The answer to the PING sent before "b": it proves "a" alone.
 			socket(1).bring({ type: "PONG" });
-			// So does any output, whenever it was sent.
+			// Output shows a live connection, and proves nothing of what was typed.
 			socket(1).bring(output);
 			socket(1).closed();
 			expect(disconnected.mock.calls).toEqual([[false], [true]]);
@@ -557,12 +557,28 @@ describe("the browser's hub client", () => {
 			socket(2).bring({ type: "PONG" });
 			socket(2).closed();
 			expect(disconnected.mock.calls).toEqual([[false], [true], [true]]);
+
+			// And both answers.
+			await vi.advanceTimersByTimeAsync(1000);
+			socket(3).open();
+			await vi.advanceTimersByTimeAsync(0);
+			socket(3).receive("client-3");
+			type("a");
+			await vi.advanceTimersByTimeAsync(1000);
+			type("b");
+			await vi.advanceTimersByTimeAsync(1000);
+			socket(3).bring({ type: "PONG" });
+			socket(3).bring({ type: "PONG" });
+			socket(3).closed();
+			expect(disconnected.mock.calls.at(-1)).toEqual([false]);
 		});
 
 		it.each([
 			["the focus lost", "\u001b[O", false],
 			["the focus taken", "\u001b[I", false],
 			["a mouse event", "\u001b[<0;10;5M", false],
+			["a mouse button let go", "\u001b[<0;10;5m", false],
+			["its state", "\u001b[0n", false],
 			["a mouse event in the old form", "\u001b[M !!", false],
 			["its attributes", "\u001b[?1;2c", false],
 			["a mode", "\u001b[?2004;1$y", false],
@@ -573,6 +589,8 @@ describe("the browser's hub client", () => {
 			["an arrow key", "\u001b[A", true],
 			["Alt+]", "\u001b]", true],
 			["Shift+F3, or the cursor at the same place", "\u001b[1;2R", true],
+			["Ctrl+F3", "\u001b[1;5R", true],
+			["Shift+Ctrl+Alt+F3", "\u001b[1;8R", true],
 			["a pasted text", "\u001b[200~ls\u001b[201~", true],
 		])("counts %s as typed, or as sent by the terminal itself", async (_, data, typed) => {
 			await signedIn();
@@ -672,14 +690,19 @@ describe("the browser's hub client", () => {
 			show("visible");
 			expect(pings(0)).toBe(1);
 			await vi.advanceTimersByTimeAsync(10_000);
+			show("visible");
+			expect(pings(0)).toBe(2);
 			expect(disconnected).not.toHaveBeenCalled();
 		});
 
-		it("dials the retry at once when the network comes back, and only one", async () => {
+		it.each([
+			["the network comes back", () => window.dispatchEvent(new Event("online"))],
+			["the page is shown again", () => show("visible")],
+		])("dials the retry at once when %s, and only one", async (_, wake) => {
 			await signedIn();
 			socket(0).closed();
-			window.dispatchEvent(new Event("online"));
-			window.dispatchEvent(new Event("online"));
+			wake();
+			wake();
 			expect(FakeSocket.dialed).toHaveLength(2);
 			socket(1).open();
 			await vi.advanceTimersByTimeAsync(5000);
@@ -748,9 +771,15 @@ describe("the browser's hub client", () => {
 			socket(1).receive("client-1");
 			await vi.advanceTimersByTimeAsync(15_000 + 29_999);
 			expect(disconnected).toHaveBeenCalledTimes(1);
+			// As long for a wake, which was 6 s.
+			show("visible");
+			await vi.advanceTimersByTimeAsync(11_999);
+			expect(disconnected).toHaveBeenCalledTimes(1);
 			socket(1).bring({ type: "PONG" });
-			// An answer: the usual waits again.
-			await vi.advanceTimersByTimeAsync(1 + 15_000);
+			// An answer: the usual waits again, from the next PING, 60 s after the sign-in.
+			await vi.advanceTimersByTimeAsync(3002 + 14_999);
+			expect(disconnected).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1);
 			expect(disconnected).toHaveBeenCalledTimes(2);
 		});
 
@@ -839,15 +868,38 @@ describe("the browser's hub client", () => {
 			const store = await session();
 			try {
 				socket(0).closed();
-				const asked = expect(store.connect()).rejects.toThrow("AUTH timeout");
+				const refused = vi.fn();
+				store.connect().catch((err: Error) => refused(err.message));
 				socket(1).open();
-				await vi.advanceTimersByTimeAsync(12_000);
-				await asked;
+				await vi.advanceTimersByTimeAsync(9999);
+				expect(refused).not.toHaveBeenCalled();
+				await vi.advanceTimersByTimeAsync(2001);
+				expect(refused.mock.calls).toEqual([["AUTH timeout — no response after 10s"]]);
 				expect(store.authenticated).toBe(false);
 				socket(1).receive("client-1");
 				await vi.advanceTimersByTimeAsync(0);
 				expect(store.authenticated).toBe(true);
 				expect(store.reconnectCount).toBe(1);
+				// Nothing was typed: nothing to warn of.
+				expect(useToastStore().messages).toEqual([]);
+
+				// The same on the client's own retry, and a late refusal.
+				socket(1).closed();
+				await vi.advanceTimersByTimeAsync(1000);
+				socket(2).open();
+				await vi.advanceTimersByTimeAsync(12_000);
+				socket(2).receive("client-2");
+				await vi.advanceTimersByTimeAsync(0);
+				expect(store.reconnectCount).toBe(2);
+				socket(2).closed();
+				await vi.advanceTimersByTimeAsync(1000);
+				socket(3).open();
+				await vi.advanceTimersByTimeAsync(12_000);
+				vi.spyOn(console, "error").mockImplementation(() => undefined);
+				socket(3).bring({ type: "AUTH_FAIL", message: "no" });
+				await vi.advanceTimersByTimeAsync(0);
+				expect(store.authFailed).toBe(true);
+				expect(store.reconnectCount).toBe(2);
 			} finally {
 				store.disconnect();
 			}

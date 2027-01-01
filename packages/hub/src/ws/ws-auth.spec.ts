@@ -418,6 +418,9 @@ describe("WebSocket authentication against the token store", () => {
 			// Past the interval the socket's activity counts as use again, and slides
 			// the expiry as a REST request would.
 			vi.setSystemTime(start + 61_000);
+			// A PING then leaves it to the frame that follows.
+			await ping(ws, observed);
+			expect(lastUsedAt(paired.id)).toBe(authenticatedAt);
 			await use();
 			expect(Date.parse(lastUsedAt(paired.id) ?? "")).toBeGreaterThanOrEqual(start + 61_000);
 		});

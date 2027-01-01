@@ -5,7 +5,7 @@ import {
 	checkConfigDirectoryPermissions,
 	createOwnerOnlyDirectory,
 	initAuth,
-	sweepNonPrimaryTokens,
+	sweepEarlierPairings,
 } from "./auth.js";
 import {
 	deleteRuntime,
@@ -77,7 +77,7 @@ export interface HubStartupDependencies {
 	readonly loadHubKey: typeof loadHubKey;
 	readonly createOwnerToken: typeof createOwnerToken;
 	readonly openDatabases: typeof openDatabases;
-	readonly sweepNonPrimaryTokens: typeof sweepNonPrimaryTokens;
+	readonly sweepEarlierPairings: typeof sweepEarlierPairings;
 	readonly loadTlsConfig: typeof loadTlsConfig;
 	readonly resolveHubTlsIdentity: typeof resolveHubTlsIdentity;
 	readonly createServer: typeof createServer;
@@ -99,7 +99,7 @@ const defaultDependencies: HubStartupDependencies = {
 	loadHubKey,
 	createOwnerToken,
 	openDatabases,
-	sweepNonPrimaryTokens,
+	sweepEarlierPairings,
 	loadTlsConfig,
 	resolveHubTlsIdentity,
 	createServer,
@@ -213,8 +213,9 @@ export async function startHub(
 		const databases = dependencies.openDatabases(stateDir);
 		dbManager = databases;
 		// This must commit before createServer() can construct a listener, so a
-		// browser token from the previous hub run is never valid while serving.
-		dependencies.sweepNonPrimaryTokens(databases.meta);
+		// browser token from the previous hub run is never valid while serving,
+		// unless its device is trusted (#96).
+		dependencies.sweepEarlierPairings(databases.meta, authToken);
 		const quit = createQuitLifecycle(() => {
 			if (!server || !runtime) throw new Error("hub shutdown requested before startup completed");
 			return {

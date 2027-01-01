@@ -2,7 +2,7 @@ import type { TerminalProfile } from "@lasterm/shared";
 import type { CSSProperties } from "vue";
 import { computed, onScopeDispose, type Ref, shallowRef, watch } from "vue";
 import { type AssetHandle, acquireAsset, assetVersion } from "../utils/asset-holder.js";
-import { assetAccessReady } from "../utils/hub-url.js";
+import { assetAccessReady, assetToken } from "../utils/hub-url.js";
 import { cssString } from "../utils/system-fonts.js";
 
 /** How long a window-wallpaper layer fades in or out; `App.vue` applies it inline. */
@@ -70,6 +70,8 @@ export function useWallpaper(profile: Ref<TerminalProfile>) {
 			() => profile.value.wallpaper,
 			assetAccessReady,
 			() => versionOf(profile.value.wallpaper ?? ""),
+			// Another key: the URL on screen no longer opens (#96).
+			assetToken,
 		],
 		([wallpaper, ready]) => {
 			if (!wallpaper) {

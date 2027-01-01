@@ -13,7 +13,8 @@ export function handleAttach(msg: UiAttachMessage, ctx: WsHandlerContext): void 
 	sessionManager
 		.handleAttach(clientId, msg.channelId)
 		.then((ok) => {
-			if (ok) {
+			// The window left meanwhile: its next connection takes the lock when it attaches (#96).
+			if (ok && !ctx.isGone()) {
 				writeLockManager.attach(msg.channelId, clientId);
 			}
 		})

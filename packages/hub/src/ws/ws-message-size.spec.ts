@@ -7,11 +7,11 @@
  */
 
 import type { AddressInfo } from "node:net";
-import { connect as tlsConnect } from "node:tls";
-import { decodeMessage, encodeMessage, type ProtocolMessage } from "@lasterm/shared";
+import { encodeMessage, type ProtocolMessage } from "@lasterm/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type SecurityFields, SecurityLog } from "../logging/security-log.js";
+import { BINARY, header, PING, RawSocket } from "../raw-socket.fixture.js";
 import { createServer } from "../server.fixture.js";
 import type { DatabaseManager } from "../storage/db.js";
 import { openTestDatabases } from "../storage/db.js";
@@ -21,128 +21,14 @@ const TEST_TOKEN = "a".repeat(64);
 const WINDOW_ID = "01HZZZZZZZZZZZZZZZZZZZZZW1";
 const CHANNEL_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
-const BINARY = 0x82;
-const CLOSE = 0x88;
 /** The first fragment of a binary message, and a later one that does not end it. */
 const FRAGMENT = 0x02;
 const CONTINUATION = 0x00;
 const LAST_FRAGMENT = 0x80;
 
-const PING = 0x89;
-const PONG = 0x8a;
-
-/** The header of a masked client frame of `length` bytes; its mask is zero, so the payload goes as it is. */
-function header(length: number, opcode = BINARY): Buffer {
-	const size = length < 126 ? 2 : length < 65_536 ? 4 : 10;
-	const head = Buffer.alloc(size + 4);
-	head[0] = opcode;
-	head[1] = 0x80 | (size === 2 ? length : size === 4 ? 126 : 127);
-	if (size === 4) head.writeUInt16BE(length, 2);
-	if (size === 10) head.writeBigUInt64BE(BigInt(length), 2);
-	return head;
-}
-
 /** A whole frame of `length` bytes that hold no message. */
 function frame(length: number, opcode: number): Buffer {
 	return Buffer.concat([header(length, opcode), Buffer.alloc(length, 0xc1)]);
-}
-
-/** A WebSocket client that writes its frames itself, and may leave one unfinished. */
-class Client {
-	readonly messages: ProtocolMessage[] = [];
-	/** The code of the hub's close frame; null for one without a code, undefined until one comes. */
-	closeCode: number | null | undefined;
-	closeReason = "";
-	/** How many of its WebSocket pings the hub answered. */
-	pongs = 0;
-	/** The connection itself has ended. */
-	dropped = false;
-	private buffer = Buffer.alloc(0);
-
-	private constructor(private readonly tls: ReturnType<typeof tlsConnect>) {
-		tls.on("data", (chunk: Buffer) => this.read(chunk));
-		tls.on("close", () => {
-			this.dropped = true;
-		});
-		// The hub may drop the connection while this client still writes.
-		tls.on("error", () => {});
-	}
-
-	static async open(server: FastifyInstance): Promise<Client> {
-		const { port } = server.server.address() as AddressInfo;
-		const tls = tlsConnect({ host: "127.0.0.1", port, rejectUnauthorized: false });
-		tls.write(
-			`GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString("base64")}\r\n\r\n`,
-		);
-		await new Promise<void>((resolve, reject) => {
-			tls.once("error", reject);
-			tls.once("data", (answer: Buffer) => {
-				tls.off("error", reject);
-				if (answer.toString().startsWith("HTTP/1.1 101")) resolve();
-				else {
-					tls.destroy();
-					reject(new Error(answer.toString()));
-				}
-			});
-		});
-		return new Client(tls);
-	}
-
-	write(bytes: Uint8Array): void {
-		this.tls.write(bytes);
-	}
-
-	send(message: object): void {
-		const payload = encodeMessage(message as ProtocolMessage);
-		this.write(header(payload.byteLength));
-		this.write(payload);
-	}
-
-	types(): string[] {
-		return this.messages.map((message) => message.type);
-	}
-
-	async authenticate(): Promise<void> {
-		this.send({ type: "AUTH", token: TEST_TOKEN, windowId: WINDOW_ID });
-		await vi.waitFor(() => expect(this.types()).toContain("AUTH_OK"));
-	}
-
-	async ping(): Promise<void> {
-		const pongs = this.types().filter((type) => type === "PONG").length;
-		this.send({ type: "PING" });
-		await vi.waitFor(() =>
-			expect(this.types().filter((type) => type === "PONG")).toHaveLength(pongs + 1),
-		);
-	}
-
-	destroy(): void {
-		this.tls.destroy();
-	}
-
-	private read(chunk: Buffer): void {
-		this.buffer = Buffer.concat([this.buffer, chunk]);
-		while (this.buffer.length >= 2) {
-			const short = (this.buffer[1] as number) & 0x7f;
-			const start = short === 126 ? 4 : short === 127 ? 10 : 2;
-			if (this.buffer.length < start) return;
-			const length =
-				short === 126
-					? this.buffer.readUInt16BE(2)
-					: short === 127
-						? Number(this.buffer.readBigUInt64BE(2))
-						: short;
-			if (this.buffer.length < start + length) return;
-			const opcode = this.buffer[0];
-			const payload = this.buffer.subarray(start, start + length);
-			this.buffer = this.buffer.subarray(start + length);
-			if (opcode === BINARY) this.messages.push(decodeMessage(new Uint8Array(payload)));
-			if (opcode === PONG) this.pongs++;
-			if (opcode === CLOSE) {
-				this.closeCode = length >= 2 ? payload.readUInt16BE(0) : null;
-				this.closeReason = payload.subarray(2).toString();
-			}
-		}
-	}
 }
 
 /** An AUTH the hub would accept but for its size: exactly `size` bytes once encoded. */
@@ -160,7 +46,7 @@ describe("the size of the messages the hub reads", () => {
 	let dbs: DatabaseManager;
 	let server: FastifyInstance;
 	let security: SecurityFields[];
-	let clients: Client[];
+	let clients: RawSocket[];
 
 	beforeEach(async () => {
 		dbs = openTestDatabases();
@@ -186,8 +72,8 @@ describe("the size of the messages the hub reads", () => {
 		}
 	});
 
-	async function open(): Promise<Client> {
-		const client = await Client.open(server);
+	async function open(): Promise<RawSocket> {
+		const client = await RawSocket.open((server.server.address() as AddressInfo).port);
 		clients.push(client);
 		return client;
 	}
@@ -202,7 +88,7 @@ describe("the size of the messages the hub reads", () => {
 	// Mutation caught: a limit at or below what an AUTH may weigh, or `>=`.
 	it("accepts an AUTH as a window sends it, and one of exactly 4 KiB", async () => {
 		const ordinary = await open();
-		await ordinary.authenticate();
+		await ordinary.authenticate(TEST_TOKEN, WINDOW_ID);
 		await ordinary.ping();
 
 		const largest = await open();
@@ -218,11 +104,11 @@ describe("the size of the messages the hub reads", () => {
 	// Mutations caught: no limit; the length judged after the message is decoded;
 	// each fragment judged on its own.
 	it.each([
-		["an AUTH", (client: Client) => client.send(authOfSize(4097))],
-		["no message", (client: Client) => client.write(frame(4097, BINARY))],
+		["an AUTH", (client: RawSocket) => client.send(authOfSize(4097))],
+		["no message", (client: RawSocket) => client.write(frame(4097, BINARY))],
 		[
 			"no message, in two fragments",
-			(client: Client) => {
+			(client: RawSocket) => {
 				client.write(frame(4000, FRAGMENT));
 				client.write(frame(97, LAST_FRAGMENT));
 			},
@@ -231,7 +117,7 @@ describe("the size of the messages the hub reads", () => {
 		"closes a socket whose first message is over 4 KiB without reading it, and answers its other clients (%s)",
 		async (_what, send) => {
 			const other = await open();
-			await other.authenticate();
+			await other.authenticate(TEST_TOKEN, WINDOW_ID);
 			const refused = await open();
 
 			send(refused);
@@ -249,7 +135,7 @@ describe("the size of the messages the hub reads", () => {
 	// judging only messages that arrived whole, which leaves the hub gathering.
 	it("lets a connection send 64 KiB before AUTH, and drops it at the next byte without an answer", async () => {
 		const other = await open();
-		await other.authenticate();
+		await other.authenticate(TEST_TOKEN, WINDOW_ID);
 		const endless = await open();
 
 		endless.write(frame(30_000, FRAGMENT));
@@ -298,7 +184,7 @@ describe("the size of the messages the hub reads", () => {
 	// it (the agent's 10 MB, say), or the limits before AUTH still holding.
 	it("reads the list of a very large upload", { timeout: 30_000 }, async () => {
 		const client = await open();
-		await client.authenticate();
+		await client.authenticate(TEST_TOKEN, WINDOW_ID);
 		const start = {
 			type: "TRANSFER_START",
 			requestId: WINDOW_ID,
@@ -323,9 +209,10 @@ describe("the size of the messages the hub reads", () => {
 	// Mutation caught: no limit (`maxPayload: 0`), or a higher one.
 	it("closes only the socket whose message is over 100 MiB", async () => {
 		const other = await open();
-		await other.authenticate();
+		await other.authenticate(TEST_TOKEN, WINDOW_ID);
 		const client = await open();
-		await client.authenticate();
+		// Another window: the same one would end the first by signing in (#96).
+		await client.authenticate(TEST_TOKEN);
 
 		client.write(header(104_857_601));
 

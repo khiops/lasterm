@@ -62,7 +62,8 @@ export function handleSpawn(msg: UiSpawnMessage, ctx: WsHandlerContext): void {
 		.handleSpawn(clientId, msg)
 		.then((channelId) => {
 			log.debug({ channelId }, "spawn-handler: handleSpawn returned");
-			if (channelId) {
+			// The window left meanwhile: its next connection takes the lock when it attaches (#96).
+			if (channelId && !ctx.isGone()) {
 				writeLockManager.attach(channelId, clientId);
 			}
 		})

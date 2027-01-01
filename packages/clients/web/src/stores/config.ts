@@ -198,29 +198,7 @@ export const useConfigStore = defineStore("config", () => {
 	 */
 	async function loadFonts(): Promise<void> {
 		try {
-			const authStore = useAuthStore();
-			const response = await hubFetch(`${hubBaseUrl()}/api/fonts`, {
-				...(authStore.token ? { headers: { Authorization: `Bearer ${authStore.token}` } } : {}),
-			});
-			if (!response.ok) throw new Error(`HTTP ${response.status}`);
-			const fontList: FontFamily[] = await response.json();
-			fonts.value = fontList;
-			await injectFontFaces(fontList);
-
-			// Force-load fonts so canvas-based xterm.js can use them.
-			// document.fonts.load() triggers actual download; without this,
-			// @font-face with font-display:swap stays "unloaded" until DOM text uses it.
-			const loadPromises: Promise<FontFace[]>[] = [];
-			for (const family of fontList) {
-				for (const file of family.files) {
-					loadPromises.push(
-						document.fonts.load(
-							`${file.weight} ${file.style === "italic" ? "italic " : ""}14px "${family.family}"`,
-						),
-					);
-				}
-			}
-			await Promise.allSettled(loadPromises);
+			await loadOwnFonts();
 		} catch (err) {
 			console.warn("[config] failed to load fonts:", err);
 		}
@@ -229,6 +207,38 @@ export const useConfigStore = defineStore("config", () => {
 		if (!isTauriRuntime()) {
 			loadSystemFonts().catch((err) => console.warn("[config] failed to load system fonts:", err));
 		}
+	}
+
+	/** Declare both kinds of fonts again, under the hub's new key (#96); fails when either cannot be read. */
+	async function refreshFonts(): Promise<void> {
+		await loadOwnFonts();
+		if (!isTauriRuntime()) await loadSystemFonts();
+	}
+
+	async function loadOwnFonts(): Promise<void> {
+		const authStore = useAuthStore();
+		const response = await hubFetch(`${hubBaseUrl()}/api/fonts`, {
+			...(authStore.token ? { headers: { Authorization: `Bearer ${authStore.token}` } } : {}),
+		});
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const fontList: FontFamily[] = await response.json();
+		fonts.value = fontList;
+		await injectFontFaces(fontList);
+
+		// Force-load fonts so canvas-based xterm.js can use them.
+		// document.fonts.load() triggers actual download; without this,
+		// @font-face with font-display:swap stays "unloaded" until DOM text uses it.
+		const loadPromises: Promise<FontFace[]>[] = [];
+		for (const family of fontList) {
+			for (const file of family.files) {
+				loadPromises.push(
+					document.fonts.load(
+						`${file.weight} ${file.style === "italic" ? "italic " : ""}14px "${family.family}"`,
+					),
+				);
+			}
+		}
+		await Promise.allSettled(loadPromises);
 	}
 
 	/**
@@ -484,6 +494,7 @@ export const useConfigStore = defineStore("config", () => {
 		uiConfigLoaded,
 		loadFonts,
 		loadSystemFonts,
+		refreshFonts,
 		loadProfile,
 		loadUiConfig,
 		saveUiSettings,

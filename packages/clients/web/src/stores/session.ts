@@ -12,7 +12,7 @@ import { message } from "../i18n/messages.js";
 import { runtimeErrorMessages } from "../i18n/runtime-error-messages.js";
 import { terminalNotificationMessages } from "../i18n/terminal-notice-messages.js";
 import { createWsClient } from "../services/ws-client.js";
-import { hubWsUrl } from "../utils/hub-url.js";
+import { hubWsUrl, initAssetAccess } from "../utils/hub-url.js";
 import { isRuntimeCode, runtimeErrorText, runtimeException } from "../utils/runtime-error.js";
 import { markWindowDisconnected, windowDisconnected } from "../utils/window-disconnected.js";
 import { windowId } from "../utils/window-id.js";
@@ -34,6 +34,9 @@ import { useThemeStore } from "./theme.js";
 import { useToastStore } from "./toast.js";
 import { useTransfersStore } from "./transfers.js";
 import { useWriteLockStore } from "./writelock.js";
+
+/** How long after a failure the key of the hub's files, or its fonts, are asked for again. */
+const ASSET_RETRY_MS = 5_000;
 
 export const useSessionStore = defineStore("session", () => {
 	// markRaw: prevent Pinia/Vue from making the client reactive,
@@ -57,6 +60,8 @@ export const useSessionStore = defineStore("session", () => {
 	const explorerProfilesRevision = ref(0);
 	const refreshingHostsAfterReconnect = ref(false);
 	let newestHostRefresh = 0;
+	/** The hub gave another key, under which the fonts are not declared yet. */
+	let fontsKeepFormerKey = false;
 	/** Lifecycle unsubscribers — called in disconnect() to clean up. */
 	const _unsubs: { disconnect: (() => void) | null; reconnect: (() => void) | null } = {
 		disconnect: null,
@@ -189,6 +194,7 @@ export const useSessionStore = defineStore("session", () => {
 			await handshake;
 			if (overtaken()) return;
 			void useConfigStore().loadUiConfig();
+			void _refreshAssetAccess(revision);
 			// What this window was sending, the hub interrupted when the socket went: the same
 			// trees again join those uploads (#837).
 			useTransfersStore().rejoin();
@@ -216,6 +222,25 @@ export const useSessionStore = defineStore("session", () => {
 			console.error("[session] Reconnect auth failed:", err);
 		} finally {
 			finishHostRefresh();
+		}
+	}
+
+	/**
+	 * A hub that started again gives its files another key: ask for it, and declare the fonts under
+	 * it. The wallpaper follows the key by itself. What fails is tried again while this connection
+	 * lasts, then by the one that follows (#96).
+	 */
+	async function _refreshAssetAccess(revision: number): Promise<void> {
+		const overtaken = () => revision !== newestHostRefresh;
+		if (overtaken()) return;
+		try {
+			if (await initAssetAccess(useAuthStore().token)) fontsKeepFormerKey = true;
+			if (!fontsKeepFormerKey) return;
+			await useConfigStore().refreshFonts();
+			if (!overtaken()) fontsKeepFormerKey = false;
+		} catch (err) {
+			console.warn("[session] failed to renew the access to the hub's files:", err);
+			if (!overtaken()) setTimeout(() => void _refreshAssetAccess(revision), ASSET_RETRY_MS);
 		}
 	}
 

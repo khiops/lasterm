@@ -31,6 +31,7 @@ import {
 	judgeCredential,
 	touchTokenBestEffort,
 } from "../auth.js";
+import { isRemoteRequest } from "../remote-access.js";
 import type { SessionManager, WsClient } from "../session/session-manager.js";
 import { WriteLockManager } from "../session/write-lock.js";
 import type { Database } from "../storage/sqlite.js";
@@ -79,6 +80,14 @@ export const WS_CLOSE_NORMAL = 1000;
  * alone, and the client may reconnect; one client's frame never stops the hub.
  */
 export const WS_CLOSE_INTERNAL_ERROR = 1011;
+
+/**
+ * How often a socket of the remote access is pinged, from its sign-in on (#96). One from which
+ * nothing came since the ping before the last is dropped instead of pinged a third time: a tablet
+ * that sleeps says no goodbye.
+ */
+export const WS_REMOTE_PING_INTERVAL_MS = 30_000;
+const WS_REMOTE_UNANSWERED_PINGS = 2;
 
 /** RFC 6455 "Message Too Big", as the WebSocket library closes for its own limit. */
 export const WS_CLOSE_MESSAGE_TOO_BIG = 1009;
@@ -231,11 +240,13 @@ export async function registerWsRoutes(
 	const judgeSocketCredential = (
 		credential: { readonly token: string } | { readonly tokenHash: string },
 		store: Database,
+		remote: boolean,
 	): SocketVerdict => {
 		const authority: CredentialAuthority = {
 			store,
 			primaryToken: authToken ?? null,
 			primaryWithoutStore: "refuse",
+			remote,
 			log: server.log,
 		};
 		const verdict = judgeCredential(credential, authority);
@@ -277,15 +288,38 @@ export async function registerWsRoutes(
 		string,
 		{
 			readonly tokenId: string;
+			/** The window its AUTH named; null when it named none. */
+			readonly windowId: string | null;
 			readonly since: string;
 			readonly refuse: (status: InvalidTokenReason) => void;
 			readonly disconnect: () => void;
+			/** Its window signed in again on another socket. */
+			readonly replace: () => void;
 		}
 	>();
+
+	/**
+	 * End the sockets a window had before the one it signs in on (#96): it left them, whether or not
+	 * their end was seen. What they held is released first, so that the window finds its write locks
+	 * kept for it and may resume its uploads. They are not told DISCONNECTED, which is for a person's
+	 * choice.
+	 */
+	const replaceSocketsOf = (tokenId: string, windowId: string): void => {
+		for (const entry of [...tokenSockets.values()]) {
+			if (entry.tokenId !== tokenId || entry.windowId !== windowId) continue;
+			try {
+				entry.replace();
+			} catch (err) {
+				// Closed all the same (end() closes in a finally); the window still signs in.
+				server.log.error({ err, tokenId }, "ws: releasing a window's former socket failed");
+			}
+		}
+	};
 
 	server.get("/ws", { websocket: true }, (socket, req) => {
 		const clientId = generateId();
 		const sourceIp = req.ip;
+		const remote = isRemoteRequest(req);
 		let authenticated = !authToken; // skip auth gate when no token configured
 		let credential: HeldCredential | null = null;
 		// Set once the hub has decided to end this socket: it acts on nothing the
@@ -322,12 +356,16 @@ export async function registerWsRoutes(
 			sessionManager.addClient(client);
 		}
 
+		// Follows a remote socket from its sign-in (#96).
+		let heartbeat: NodeJS.Timeout | null = null;
+
 		// Detach the client from everything it holds. Several paths end a socket,
 		// and the error event is followed by close, so this runs once.
 		const release = () => {
 			if (released) return;
 			released = true;
 			clearTimeout(authTimeout ?? undefined);
+			clearInterval(heartbeat ?? undefined);
 			clientSendRegistry.delete(clientId);
 			tokenSockets.delete(clientId);
 			if (authenticated) {
@@ -387,13 +425,35 @@ export async function registerWsRoutes(
 			}
 		};
 
+		// Drop a remote socket that no longer answers. Anything it sends counts, a part of a message
+		// too; none of it is a use of its credential.
+		const watchRemote = () => {
+			let unanswered = 0;
+			req.raw.socket.on("data", () => {
+				unanswered = 0;
+			});
+			heartbeat = setInterval(() => {
+				if (unanswered < WS_REMOTE_UNANSWERED_PINGS) {
+					unanswered++;
+					socket.ping();
+					return;
+				}
+				server.log.info({ clientId }, "ws: dropped a remote connection that no longer answers");
+				ending = true;
+				// Not a close handshake, which nobody is there to answer.
+				socket.terminate();
+				releaseEnded();
+			}, WS_REMOTE_PING_INTERVAL_MS);
+			heartbeat.unref();
+		};
+
 		// Ask the store again about the token this socket authenticated with. A
 		// token that no longer validates ends the socket with a policy close; a
 		// store that cannot answer ends it with Try Again Later, as it would have
 		// refused the AUTH, and the client reconnects when it can. An outage is
 		// not a refusal of this client, so it is not in the security log.
 		const stillValid = (held: HeldCredential): boolean => {
-			const validation = judgeSocketCredential({ tokenHash: held.tokenHash }, held.store);
+			const validation = judgeSocketCredential({ tokenHash: held.tokenHash }, held.store, remote);
 			if (validation.status === "valid") {
 				const now = Date.now();
 				if (now - held.touchedAt >= SOCKET_TOKEN_TOUCH_INTERVAL_MS) {
@@ -519,7 +579,7 @@ export async function registerWsRoutes(
 						return;
 					}
 					// DB-backed validation: checks expiry and revocation status
-					const validation = judgeSocketCredential({ token: authMsg.token }, db);
+					const validation = judgeSocketCredential({ token: authMsg.token }, db, remote);
 					if (validation.status === "unavailable") {
 						// No AUTH_FAIL: a client treats that as a verdict on its token and
 						// asks to pair again. Closing with Try Again Later lets it keep the
@@ -558,20 +618,23 @@ export async function registerWsRoutes(
 						touchedAt: Date.now(),
 					};
 					const tokenId = validation.record.id;
+					const windowId = isValidUlid(authMsg.windowId) ? authMsg.windowId : null;
+					if (windowId !== null) replaceSocketsOf(tokenId, windowId);
 					tokenSockets.set(clientId, {
 						tokenId,
+						windowId,
 						since: new Date().toISOString(),
 						refuse: (status) => refuse(tokenId, status),
 						disconnect,
+						replace: () => end(WS_CLOSE_NORMAL, "REPLACED"),
 					});
 					clearTimeout(authTimeout ?? undefined);
 					// The window this socket belongs to, under its token: a write lock's
 					// holder coming back from a reload or a drop is recognised by it
 					// (#846). A client that names none, or names it wrongly, is still
 					// accepted; its locks are handed on at once when it leaves.
-					if (isValidUlid(authMsg.windowId)) {
-						writeLockManager.identify(clientId, { tokenId, windowId: authMsg.windowId });
-					}
+					if (windowId !== null) writeLockManager.identify(clientId, { tokenId, windowId });
+					if (remote) watchRemote();
 					sessionManager.addClient(client);
 					server.log.info({ clientId }, "ws-auth: accepted");
 					server.security.authSucceeded({
@@ -611,6 +674,7 @@ export async function registerWsRoutes(
 					clientId,
 					tokenId: credential?.id ?? null,
 					client,
+					isGone: () => released,
 					log: server.log,
 					sessionManager,
 					writeLockManager,

@@ -333,11 +333,34 @@ A host can choose its own method in its settings, which wins over these.
 
 ---
 
+### [access] — Remote Access
+
+Reaching Lasterm from another device, through a private network such as Tailscale or a proxy that runs
+on this computer (#96). Read SECURITY.md § 2.4 before turning it on: a paired device can do everything
+you can do in a terminal here.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| enabled | boolean | `false` | `true` opens the second listener. With `false` the two others are not judged |
+| address | string | — | What the devices open, e.g. `"https://desk.example.com"`: `https`, a name rather than an IP address, a port if it is not 443, and no path, user, query or fragment. Needed when `enabled` is true |
+| port | number | `4300` | Where the hub listens, in plain HTTP on `127.0.0.1`, from 1 to 65535: what the private network or the proxy forwards to. The hub never takes another; one that is taken is tried again every minute |
+
+The file is read at the hub's start. A wrong value leaves the access closed, and the hub starts. A
+development build reads this section from its own `config.toml` only. `GET /api/access` says the state
+and why it is closed (PROTOCOL.md § 6).
+
+With Tailscale on both devices and HTTPS enabled in its console, `tailscale serve --bg 4300` prints
+the address to write here. Another proxy forwards to `http://127.0.0.1:4300`, WebSockets included.
+Take the port out of the proxy while the access is off, and the former port when it changes: another
+account of this computer could listen on it (SECURITY.md § 2.4).
+
+---
+
 ### [auth] — Paired Browsers
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| token_ttl_days | number | `90` | Days a token issued by pairing stays valid after its last use; 0 never expires. Every hub start sweeps those tokens anyway, so a pairing lasts one hub run at most (SECURITY.md § 4.2). The primary token in `auth.json` does not expire |
+| token_ttl_days | number | `90` | Days a token issued by pairing stays valid after its last use; 0 never expires, for the pairings made while it is 0. Every hub start ends those tokens anyway, so a pairing lasts one hub run at most, unless its device was trusted when it paired (SECURITY.md § 2.4). The primary token in `auth.json` does not expire |
 
 ---
 

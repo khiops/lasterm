@@ -18,6 +18,8 @@ export interface WsHandlerContext {
 	/** The token this socket authenticated with; null on a hub without auth. */
 	tokenId: string | null;
 	client: WsClient;
+	/** Whether the socket ended and released what it held: what is answered later holds nothing for it. */
+	isGone: () => boolean;
 	log: FastifyBaseLogger;
 	sessionManager: SessionManager;
 	writeLockManager: WriteLockManager;

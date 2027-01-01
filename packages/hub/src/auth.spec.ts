@@ -21,7 +21,7 @@ import {
 	PRIMARY_TOKEN_ID,
 	reportTokenStore,
 	revokeToken,
-	sweepNonPrimaryTokens,
+	sweepEarlierPairings,
 	TokenSweepError,
 	touchToken,
 	upsertPrimaryToken,
@@ -477,14 +477,15 @@ describe("reportTokenStore", () => {
 	});
 });
 
-describe("sweepNonPrimaryTokens", () => {
+describe("sweepEarlierPairings", () => {
+	const primaryToken = randomBytes(32).toString("hex");
+
 	it("keeps only the primary token valid across a restart", () => {
 		const db = makeDb();
-		const primaryToken = randomBytes(32).toString("hex");
 		upsertPrimaryToken(db, primaryToken);
 		const pairing = createToken(db, { label: "browser", expiresAt: null });
 
-		sweepNonPrimaryTokens(db);
+		sweepEarlierPairings(db, primaryToken);
 
 		const primary = validateTokenRecord(db, primaryToken);
 		expect(primary.status === "valid" && primary.record.id).toBe(PRIMARY_TOKEN_ID);
@@ -493,7 +494,6 @@ describe("sweepNonPrimaryTokens", () => {
 
 	it("sweeps every non-primary id, including an unrecognised future row", () => {
 		const db = makeDb();
-		const primaryToken = randomBytes(32).toString("hex");
 		upsertPrimaryToken(db, primaryToken);
 		const futureToken = randomBytes(32).toString("hex");
 		const now = new Date().toISOString();
@@ -503,7 +503,7 @@ describe("sweepNonPrimaryTokens", () => {
 			 VALUES (?, ?, ?, ?, NULL, NULL, NULL)`,
 		).run("future-issuer-token", hashToken(futureToken), "future", now);
 
-		sweepNonPrimaryTokens(db);
+		sweepEarlierPairings(db, primaryToken);
 
 		const row = db
 			.prepare("SELECT swept_at FROM auth_tokens WHERE id = ?")
@@ -518,7 +518,7 @@ describe("sweepNonPrimaryTokens", () => {
 		vi.useFakeTimers();
 		try {
 			vi.setSystemTime(new Date("2026-08-01T09:00:00.000Z"));
-			sweepNonPrimaryTokens(db);
+			sweepEarlierPairings(db, primaryToken);
 			const firstSweep = (
 				db.prepare("SELECT swept_at FROM auth_tokens WHERE id = ?").get(id) as {
 					swept_at: string;
@@ -526,7 +526,7 @@ describe("sweepNonPrimaryTokens", () => {
 			).swept_at;
 
 			vi.setSystemTime(new Date("2026-08-02T09:00:00.000Z"));
-			sweepNonPrimaryTokens(db);
+			sweepEarlierPairings(db, primaryToken);
 			expect(
 				(
 					db.prepare("SELECT swept_at FROM auth_tokens WHERE id = ?").get(id) as {
@@ -544,7 +544,7 @@ describe("sweepNonPrimaryTokens", () => {
 		const { id } = createToken(db, { label: "operator-revoked", expiresAt: null });
 		revokeToken(db, id);
 
-		sweepNonPrimaryTokens(db);
+		sweepEarlierPairings(db, primaryToken);
 
 		const token = listTokens(db).find((record) => record.id === id);
 		expect(token?.revokedAt).not.toBeNull();
@@ -554,13 +554,13 @@ describe("sweepNonPrimaryTokens", () => {
 	it("fails closed when auth_tokens is absent", () => {
 		const db = new Database(":memory:");
 
-		expect(() => sweepNonPrimaryTokens(db)).toThrow(TokenSweepError);
+		expect(() => sweepEarlierPairings(db, primaryToken)).toThrow(TokenSweepError);
 		try {
-			sweepNonPrimaryTokens(db);
+			sweepEarlierPairings(db, primaryToken);
 		} catch (error) {
 			expect(error).toMatchObject({
 				code: "AUTH_TOKEN_SWEEP_FAILED",
-				message: "Unable to invalidate non-primary tokens before startup",
+				message: "Unable to invalidate the pairings of earlier runs before startup",
 			});
 		}
 	});
@@ -577,14 +577,14 @@ describe("sweepNonPrimaryTokens", () => {
 			last_used_at TEXT
 		)`);
 
-		expect(() => sweepNonPrimaryTokens(db)).toThrow(TokenSweepError);
+		expect(() => sweepEarlierPairings(db, primaryToken)).toThrow(TokenSweepError);
 	});
 
 	it("fails closed when the database is unreadable", () => {
 		const db = makeDb();
 		db.close();
 
-		expect(() => sweepNonPrimaryTokens(db)).toThrow(TokenSweepError);
+		expect(() => sweepEarlierPairings(db, primaryToken)).toThrow(TokenSweepError);
 	});
 });
 

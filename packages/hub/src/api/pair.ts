@@ -3,6 +3,7 @@ import { generateId } from "@lasterm/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createToken } from "../auth.js";
 import type { AuthConfig } from "../config.js";
+import { isRemoteRequest } from "../remote-access.js";
 import type { MetaDAL } from "../storage/meta.js";
 import type { Database } from "../storage/sqlite.js";
 
@@ -19,6 +20,7 @@ export interface PairRouteOptions {
 interface VerifyBody {
 	code?: unknown;
 	name?: unknown;
+	trust?: unknown;
 }
 
 // ─── Constants ─────────────────────────────────────────────────────────────────────────────
@@ -27,6 +29,11 @@ const VERIFY_WINDOW_MS = 60_000;
 const VERIFY_MAX = 10;
 /** The longest name a browser may give itself, in Unicode characters. */
 const NAME_MAX = 64;
+/**
+ * What the tries made through the remote access are counted under, whichever device makes them: a
+ * proxy hides their addresses, and they must not use up the tries of this computer (#96).
+ */
+const REMOTE_TRIES = "remote-access";
 
 // ─── Hashing ────────────────────────────────────────────────────────────────────────────────
 
@@ -102,6 +109,7 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 						code: { type: "string", pattern: "^\\d{8}$" },
 						// Judged below: declared a string here, a number would be turned into one.
 						name: {},
+						trust: {},
 					},
 					additionalProperties: false,
 				},
@@ -109,9 +117,12 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 		},
 		async (request: FastifyRequest<{ Body: VerifyBody }>, reply: FastifyReply) => {
 			const clientIp = request.ip ?? "unknown";
+			const remote = isRemoteRequest(request);
 
-			// DB-backed per-IP rate limit with exponential backoff after 5 attempts.
-			if (!metaDal.checkAndIncrementPairRate(clientIp, VERIFY_MAX, VERIFY_WINDOW_MS)) {
+			// DB-backed rate limit, per address or for the whole remote access, with
+			// exponential backoff after 5 attempts.
+			const triedBy = remote ? REMOTE_TRIES : clientIp;
+			if (!metaDal.checkAndIncrementPairRate(triedBy, VERIFY_MAX, VERIFY_WINDOW_MS)) {
 				server.security.authFailed({ via: "pair", sourceIp: clientIp, reason: "rate_limited" });
 				return reply.code(429).send({
 					error: { code: "RATE_LIMIT", message: "Too many verification attempts" },
@@ -138,6 +149,18 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 					error: {
 						code: "INVALID_NAME",
 						message: `Name must be text of at most ${NAME_MAX} characters`,
+					},
+				});
+			}
+
+			// Before the code is looked up, too: trust is offered by the remote access alone.
+			const { trust } = request.body;
+			if ((trust !== undefined && typeof trust !== "boolean") || (trust === true && !remote)) {
+				server.security.authFailed({ via: "pair", sourceIp: clientIp, reason: "invalid_format" });
+				return reply.code(400).send({
+					error: {
+						code: "INVALID_TRUST",
+						message: "trust must be true or false, and true only through the remote access",
 					},
 				});
 			}
@@ -178,6 +201,7 @@ export function registerPairRoutes(server: FastifyInstance, opts: PairRouteOptio
 			const { id: tokenId, token } = createToken(db, {
 				label: name?.trim() ? name : `Paired from ${clientIp}`,
 				expiresAt: tokenExpiresAt,
+				trusted: trust === true,
 			});
 			server.security.pairingCodeVerified({ pairingId: row.id, tokenId, sourceIp: clientIp });
 

@@ -1,5 +1,5 @@
 import { createPinia } from "pinia";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp, h, nextTick } from "vue";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -8,6 +8,29 @@ import PairingCodeGenerator from "./PairingCodeGenerator.vue";
 import PairingScreen from "./PairingScreen.vue";
 
 vi.mock("../utils/hub-fetch.js", () => ({ hubFetch: vi.fn() }));
+
+/** What the hub answers /api/health, which the pairing screen asks on its own; null: no answer. */
+let health: object | null = {};
+/** Its answers to the other requests, in order. */
+let answers: Response[] = [];
+
+beforeEach(() => {
+	health = {};
+	answers = [];
+	vi.mocked(hubFetch).mockImplementation(async (url) => {
+		if (String(url).endsWith("/api/health")) {
+			if (health === null) throw new TypeError("Failed to fetch");
+			return Response.json({ status: "ok", ...health });
+		}
+		const answer = answers.shift();
+		if (answer === undefined) throw new Error(`not expected: ${url}`);
+		return answer;
+	});
+});
+
+/** The requests made, those for /api/health aside. */
+const requests = () =>
+	vi.mocked(hubFetch).mock.calls.filter(([url]) => !String(url).endsWith("/api/health"));
 
 let app: App | null = null;
 let root: HTMLElement;
@@ -36,7 +59,7 @@ afterEach(() => {
 });
 
 it("translates a recognized refusal while preserving its raw pairing diagnostic and submitted code", async () => {
-	vi.mocked(hubFetch).mockResolvedValueOnce(
+	answers.push(
 		Response.json(
 			{
 				error: { code: "CODE_EXPIRED", message: "<detail> pairing record {code}" },
@@ -65,9 +88,9 @@ it("translates a recognized refusal while preserving its raw pairing diagnostic 
 			"Le code a expiré (CODE_EXPIRED) : <detail> pairing record {code}",
 		);
 		expect(root.querySelector("[role='alert'] detail")).toBeNull();
-		expect(vi.mocked(hubFetch)).toHaveBeenCalledOnce();
-		expect(vi.mocked(hubFetch).mock.calls[0]?.[0]).toMatch(/\/api\/pair\/verify$/);
-		expect(vi.mocked(hubFetch).mock.calls[0]?.[1]?.body).toBe('{"code":"00001234"}');
+		expect(requests()).toHaveLength(1);
+		expect(requests()[0]?.[0]).toMatch(/\/api\/pair\/verify$/);
+		expect(requests()[0]?.[1]?.body).toBe('{"code":"00001234"}');
 		expect(auth.token).toBeNull();
 		expect(onAuthenticated).not.toHaveBeenCalled();
 	} finally {
@@ -79,7 +102,7 @@ it("keeps a generated code and its expiry intact when the language changes", asy
 	vi.useFakeTimers();
 	const now = new Date("2025-03-04T12:00:00Z");
 	vi.setSystemTime(now);
-	vi.mocked(hubFetch).mockResolvedValueOnce(
+	answers.push(
 		Response.json(
 			{
 				code: "00428670",
@@ -126,7 +149,7 @@ describe("the name a browser gives itself (#96)", () => {
 	async function sent(userAgent: string, touchPoints = 0, locale = "en-US"): Promise<unknown> {
 		vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
 		vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(touchPoints);
-		vi.mocked(hubFetch).mockResolvedValueOnce(new Response("{}", { status: 500 }));
+		answers.push(new Response("{}", { status: 500 }));
 		const { language } = mount(PairingScreen);
 		try {
 			await language.choose(locale);
@@ -135,7 +158,7 @@ describe("the name a browser gives itself (#96)", () => {
 			input.dispatchEvent(new Event("input"));
 			await nextTick();
 			root.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
-			return JSON.parse(String(vi.mocked(hubFetch).mock.calls[0]?.[1]?.body));
+			return JSON.parse(String(requests()[0]?.[1]?.body));
 		} finally {
 			await language.choose("system");
 			vi.restoreAllMocks();
@@ -175,5 +198,91 @@ describe("the name a browser gives itself (#96)", () => {
 		["a system it does not know", LINUX.replace("X11; Linux x86_64", "Haiku")],
 	])("sends no name for %s", async (_, userAgent) => {
 		expect(await sent(userAgent)).toEqual({ code: "00001234" });
+	});
+});
+
+describe("the box that trusts this device (#96)", () => {
+	const box = () => root.querySelector<HTMLInputElement>(".pairing-trust input[type='checkbox']");
+	const label = () => root.querySelector(".pairing-trust label")?.textContent?.trim();
+	const advice = () =>
+		document.getElementById(box()?.getAttribute("aria-describedby") ?? "")?.textContent?.trim();
+	const offered = () => vi.waitFor(() => expect(box()).not.toBeNull());
+	const healthAsked = () =>
+		vi.mocked(hubFetch).mock.calls.filter(([url]) => String(url).endsWith("/api/health")).length;
+
+	/** Submit a code that the hub refuses, and give what was sent with it. */
+	async function submit(): Promise<unknown> {
+		answers.push(
+			Response.json({ error: { code: "CODE_EXPIRED", message: "expired" } }, { status: 410 }),
+		);
+		const input = root.querySelector<HTMLInputElement>(".code-input")!;
+		input.value = "00001234";
+		input.dispatchEvent(new Event("input"));
+		await nextTick();
+		root.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+		const before = healthAsked();
+		await vi.waitFor(() => expect(healthAsked()).toBe(before + 1));
+		await nextTick();
+		return JSON.parse(String(requests().at(-1)?.[1]?.body));
+	}
+
+	it.each([
+		[90, "Trust this device for 90 days"],
+		[1, "Trust this device for 1 day"],
+		[0, "Trust this device until it is removed"],
+	])("is there, not ticked, with its advice, when the hub offers %i days", async (days, text) => {
+		health = { trust_days: days };
+		mount(PairingScreen);
+		await offered();
+		expect(box()?.checked).toBe(false);
+		expect(label()).toBe(text);
+		expect(advice()).toMatch(/^It will reconnect without a code, even after Lasterm restarts\. /);
+		expect(advice()).toContain("not if other people have an account on the computer");
+		const under = box()?.compareDocumentPosition(
+			document.getElementById("pairing-trust-advice") as HTMLElement,
+		);
+		expect(under).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(advice()?.endsWith("This time starts again at each use.")).toBe(days > 0);
+	});
+
+	it("is not there, nor its advice, when the hub offers none", async () => {
+		mount(PairingScreen);
+		await vi.waitFor(() => expect(healthAsked()).toBe(1));
+		await nextTick();
+		await nextTick();
+		expect(root.querySelector(".pairing-trust")).toBeNull();
+		expect(root.textContent).not.toContain("It will reconnect without a code");
+	});
+
+	it("is sent only when it is ticked", async () => {
+		health = { trust_days: 90 };
+		mount(PairingScreen);
+		await offered();
+		expect(await submit()).not.toHaveProperty("trust");
+		box()?.click();
+		expect(await submit()).toMatchObject({ code: "00001234", trust: true });
+	});
+
+	it("comes once the hub answers, and is ticked no longer when its offer changed", async () => {
+		vi.useFakeTimers();
+		health = null;
+		mount(PairingScreen);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(box()).toBeNull();
+		health = { trust_days: 90 };
+		await vi.advanceTimersByTimeAsync(3_000);
+		vi.useRealTimers();
+		await offered();
+		box()?.click();
+		await nextTick();
+
+		health = { trust_days: 30 };
+		await submit();
+		await vi.waitFor(() => expect(label()).toBe("Trust this device for 30 days"));
+		expect(box()?.checked).toBe(false);
+		health = {};
+		await submit();
+		await vi.waitFor(() => expect(box()).toBeNull());
+		expect(await submit()).not.toHaveProperty("trust");
 	});
 });

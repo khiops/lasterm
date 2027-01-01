@@ -416,6 +416,29 @@ when it stays off although `config.toml` asks for detail (SPEC.md § 6.2). Times
 1970. A machine without a row is off. Two triggers delete the row of a host that is deleted, or that
 becomes a local one, whichever hub does it.
 
+### 3.12 auth_tokens
+
+```sql
+CREATE TABLE auth_tokens (
+  id           TEXT PRIMARY KEY,                         -- ULID; 'primary' for auth.json's token
+  token_hash   TEXT NOT NULL UNIQUE,                     -- SHA-256; the token itself is never stored
+  label        TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT,                                     -- NULL = never expires
+  revoked_at   TEXT,                                     -- removed by someone
+  last_used_at TEXT,
+  swept_at     TEXT,                                     -- ended by a start of the hub
+  trusted      INTEGER NOT NULL DEFAULT 0                -- "Trust this device" ticked at its pairing (#96)
+               CHECK (trusted IN (0, 1))
+);
+
+CREATE INDEX idx_auth_tokens_hash ON auth_tokens(token_hash);
+```
+
+Before the hub listens, each start sets `swept_at` on every row that has none, but for `primary` and
+the trusted ones. When `auth.json` holds another token than the one recorded, the trusted ones are
+swept too (SECURITY.md § 2.1). A hub from before this column sweeps them at any start.
+
 ## 4. Schema — spool.db
 
 ### 4.1 chunks
@@ -816,6 +839,7 @@ them. `spool.db` was not squashed: it still has its one migration.
 | `030-channel-end-id.sql` | Adds `channels.end_id`, NULL for every channel already stored (#932): the ULID the hub gives each end of a terminal, sent with CHANNEL_STATE `dead` and CHANNEL_DEAD so a window can tell an end it showed from a newer one. An end recorded before it has none. A hub before #932 reads the channels table with SELECT * and maps named fields, so it ignores the column, and leaves an earlier end's id in a row it restarts and ends. |
 | `031-ssh-port-rules.sql` | Adds empty tables for saved local forwarding rules and authorized host routes (#1265). Existing hosts and sessions remain intact. Older hubs can still delete a host, and its rules and route authority are deleted by the schema. |
 | `034-log-detail.sql` | Adds `log_detail_machines` (§ 3.11), empty, and the two triggers that delete a host's row (#1339). A hub before #1339, run again on the database, never reads the table; the triggers still delete the row of a host it deletes or converts. |
+| `035-trusted-pairings.sql` | Adds `auth_tokens.trusted` (§ 3.12), 0 for every device already paired (#96). A hub before #96 ignores the column: its start ends every pairing, trusted ones included. |
 
 ## 10. Backup & Restore
 

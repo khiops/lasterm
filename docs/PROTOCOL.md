@@ -1070,6 +1070,21 @@ the sockets it authenticated at once, without waiting for their next frame. Outp
 not re-checked, so an idle socket whose token merely expires keeps receiving it until the client
 sends a frame or disconnects.
 
+**One connection per window.** An AUTH may name its window (`window_id`, § 4.5). When a window signs in,
+the hub ends the connection that the same token and the same window had before, on either listener: it
+releases what that one held, then closes it with `1000`, reason `REPLACED`, without DISCONNECTED. The
+window thus finds its write locks kept for it, and may resume its uploads; one that the former
+connection was itself taking up at that moment is refused with `NOT_THE_SENDER` until that ends. An
+AUTH that names no window, or not as a ULID, ends nothing. A page that receives `REPLACED` on the
+connection it uses shared its id with another page, which now has the locks: it draws a new id, and
+signs in as another window.
+
+**Pings of the remote access.** The hub pings every WebSocket that signed in through the remote access
+(SECURITY.md § 2.4), 30 s after its sign-in and every 30 s from then on. When nothing at all came from
+it since the ping before the last, the hub drops the connection instead of pinging again, without a
+close frame: 90 s after the sign-in when it never answered; otherwise between 60 and 90 s after what it
+sent last, an answer or a message. An answer to a ping is not a use of the token. A browser answers by itself. WebSockets of the first listener are not pinged.
+
 **DISCONNECTED.** Someone disconnected this device from the list of devices (#96):
 
 ```typescript
@@ -2552,7 +2567,9 @@ Had A not come back within 10 s, B would have received `WRITE_LOCK {B}` instead.
 
 ## 6. REST API
 
-Base: `https://127.0.0.1:<port>/api`, the port `runtime.json` records (SPEC.md § 7)
+Base: `https://127.0.0.1:<port>/api`, the port `runtime.json` records (SPEC.md § 7). While the remote
+access is open, also the address given in `[access]`; "remotely" below is a request that came that way
+(SECURITY.md § 2.4)
 Auth: `Authorization: Bearer <token>` (except `/health`).
 
 A bearer that is missing or malformed answers `401 AUTH_REQUIRED`, and one that is unknown,
@@ -2560,8 +2577,14 @@ revoked, swept or expired answers `401 AUTH_INVALID`. A bearer the hub cannot ch
 token store cannot be read answers `503 AUTH_UNAVAILABLE`: the request is still refused, but the
 token was not judged, and the client should keep it and retry. The primary token (`auth.json`) is
 the exception: it never expires and cannot be revoked, so the hub accepts it without the store,
-compared with the value it holds. The header is exactly `Bearer <token>`; anything else is
+compared with the value it holds. Remotely it is not: there it is one more unknown token. The header is exactly `Bearer <token>`; anything else is
 malformed.
+
+An unexpected failure answers 500. A request whose credential was accepted reads what failed; any
+other reads only `{ "error": "INTERNAL_ERROR", "message": "The hub could not complete this request." }`.
+
+Remotely, `POST /api/quit`, `POST /api/shutdown` and `PUT /api/access` answer 403
+`{ "error": "NOT_ALLOWED_REMOTELY", "message" }`, before any credential is looked at.
 
 ### Pagination
 
@@ -2592,9 +2615,9 @@ Auth column: `●` = `Authorization: Bearer <token>` required, `○` = unauthent
 
 | Method | Path | Auth | Response |
 |--------|------|------|----------|
-| GET | `/api/health` | ○ | `{ status, version, build }` |
+| GET | `/api/health` | ○ | `{ status, version, build }`, and remotely `trust_days`: how many days without use a device paired with `trust` stays paired, 0 for no end |
 
-The route is unauthenticated, and the hub is planned to listen beyond loopback (#96, #193), so it
+The route is unauthenticated, and other devices reach it through the remote access (#96), so it
 reports no process details: no uptime, pid or start time. A local caller that wants the start time
 reads `started_at` from `runtime.json`, as `lasterm status` does.
 
@@ -2606,7 +2629,8 @@ reads `started_at` from `runtime.json`, as `lasterm status` does.
 | POST | `/api/quit` | owner | Stops the local agent first, and its terminals end, then the hub. The desktop's **Quit completely**, `lasterm quit` |
 
 Only the hub's owner may end it (#142, SPEC.md § 3.3): both routes take the owner token and a
-loopback connection. The bearer token is neither needed nor enough, so a paired client can drive
+loopback connection, and never answer through the remote access, whose requests all look loopback: 403
+`NOT_ALLOWED_REMOTELY` before anything else is checked. The bearer token is neither needed nor enough, so a paired client can drive
 the hub but never end it.
 
 - `X-Lasterm-Owner` (required): `ownerToken` from `runtime.json`, which the hub draws anew at each
@@ -3248,19 +3272,26 @@ hub drops its record; an interrupted one stays across restarts until it is resum
 | POST | `/api/agents/prune` | ● | `{ version? }` → `{ removed }`; Origin guard |
 | POST | `/api/agents/import` | ● | multipart fields `os`, `arch`, `version`, `attested`, `force?` before files `binary`, `manifest` → `{ path, version, verified }`; Origin guard |
 
+#### Remote access (#96)
+
+| Method | Path | Auth | Body / Notes |
+|--------|------|------|--------------|
+| GET | `/api/access` | ● | `{ enabled, address, port, state, reason, may_change }`. The three settings of `[access]`: a right value as the hub keeps it, a wrong one as text, an absent one as its default (`address` is then null). `state` is `off`, `open` (the hub listens; nothing says that a proxy leads there) or `blocked`, `reason` then being `{ code: "INVALID_SETTING", field, message }` (`field` is `enabled`, `address`, `port`, or `access` when that is not a section) or `{ code: "PORT_UNAVAILABLE", message }`; null otherwise. `may_change` is false remotely |
+| PUT | `/api/access` | ● | `{ enabled: true, address, port }`, or `{ enabled: false }`, which leaves the address and the port as they are → the answer of GET, once the change is applied. A refused value answers 400 `{ error: "INVALID_ACCESS", field, message }` and changes nothing; a `config.toml` that cannot be read, or whose `access` is not a section, 409 `{ error: "CONFIG_FILE_DAMAGED", message }`. A change ends every connection the access carried, WebSockets without DISCONNECTED. 403 remotely |
+
 #### Pairing
 
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
 | POST | `/api/pair` | ● | — → `{ code, expires_at }` (201); max 3 active codes, then 429 `RATE_LIMIT` |
-| POST | `/api/pair/verify` | ○ | `{ code, name? }` → `{ token }`. `name`, what the browser calls itself ("Edge on Windows"), becomes the token's label, "Paired from" and the address without one or with a blank one; it is a string of at most 64 characters, otherwise 400 `INVALID_NAME`, and the code can still be used. 400 `INVALID_FORMAT`, 404 `CODE_NOT_FOUND`, 409 `CODE_USED`, 410 `CODE_EXPIRED`, 429 `RATE_LIMIT` for too many attempts from one address |
+| POST | `/api/pair/verify` | ○ | `{ code, name?, trust? }` → `{ token }`. `name`, what the browser calls itself ("Edge on Windows"), becomes the token's label, "Paired from" and the address without one or with a blank one; it is a string of at most 64 characters, otherwise 400 `INVALID_NAME`, and the code can still be used. `trust: true`, taken remotely only, makes the pairing outlive the hub's restarts (SECURITY.md § 2.4); there and here, anything but a boolean, and here `true`, answers 400 `INVALID_TRUST`, and the code can still be used. 400 `INVALID_FORMAT`, 404 `CODE_NOT_FOUND`, 409 `CODE_USED`, 410 `CODE_EXPIRED`, 429 `RATE_LIMIT` for too many attempts from one address, or through the remote access as a whole |
 
 #### Auth Tokens
 
 | Method | Path | Auth | Body / Notes |
 |--------|------|------|--------------|
-| GET | `/api/auth/tokens` | ● | `{ tokens }`, each `{ id, label, created_at, expires_at, revoked_at, swept_at, last_used_at, windows, connected_since, current }`; never the hash. `windows` counts the WebSockets the token authenticated that are open now, `connected_since` is when the oldest of them authenticated, null without one, and `current` is true for the token of the request |
-| POST | `/api/auth/tokens/:id/disconnect` | ● | → `{ ok: true }`, also when the token has no open WebSocket, or 404 `TOKEN_NOT_FOUND` if unknown or revoked. Sends DISCONNECTED to the WebSockets the token authenticated and closes them (§ 4.1); the token is not revoked, and one that has expired gets 200 too. `primary` can be disconnected. Each 200 and 404 is recorded as `token.disconnect` (SECURITY.md § 7.1) |
+| GET | `/api/auth/tokens` | ● | `{ tokens }`, each `{ id, label, created_at, expires_at, revoked_at, swept_at, last_used_at, windows, connected_since, current, trusted }`; never the hash. `trusted` is true for a pairing made with `trust`, whether or not it still works. `windows` counts the WebSockets the token authenticated that are open now, `connected_since` is when the oldest of them authenticated, null without one, and `current` is true for the token of the request |
+| POST | `/api/auth/tokens/:id/disconnect` | ● | → `{ ok: true }`, also when the token has no open WebSocket, or 404 `TOKEN_NOT_FOUND` if unknown or revoked. Sends DISCONNECTED to the WebSockets the token authenticated and closes them (§ 4.1); the token is not revoked, and one that has expired gets 200 too. `primary` can be disconnected, but not remotely: 403 `NOT_ALLOWED_REMOTELY`. Each 200, 403 and 404 is recorded as `token.disconnect` (SECURITY.md § 7.1) |
 | DELETE | `/api/auth/tokens/:id` | ● | → `{ ok: true }`, or 404 `TOKEN_NOT_FOUND` if unknown or already revoked. Closes the WebSockets the token authenticated (`1008 AUTH_REVOKED`). `primary` answers 409 `PRIMARY_TOKEN_NOT_REVOCABLE` and closes nothing: it is retired by replacing `auth.json` (SECURITY.md § 2.1). Every answer is recorded as `token.revoke` (SECURITY.md § 7.1) |
 
 #### Recordings (#80)

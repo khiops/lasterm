@@ -15,13 +15,19 @@ export { isTauriRuntime } from "./tauri-runtime.js";
 import { isTauriRuntime } from "./tauri-runtime.js";
 
 let _cachedPort: number | null = null;
-let _assetToken: string | null = null;
+const _assetToken = ref<string | null>(null);
+let _latestAssetTokenRequest = 0;
 const _hubPortReady = ref(false);
 const _assetTokenReady = ref(false);
 const ASSET_TOKEN_QUERY_PARAM = "asset_token";
 
 export const hubPortReady = readonly(_hubPortReady);
 export const assetTokenReady = readonly(_assetTokenReady);
+/**
+ * The key a browser signs its asset URLs with, null before it has one. The hub draws another at
+ * each start, so whoever shows a signed URL follows it.
+ */
+export const assetToken = readonly(_assetToken);
 
 /**
  * Whether a consumer may acquire an asset now (#194). The desktop relays an
@@ -106,10 +112,13 @@ export async function initHubPort(): Promise<void> {
 /**
  * Called once authenticated. A browser page loads the asset token it signs its
  * asset URLs with; the desktop never asks for it, since it relays every asset
- * with its bearer (#194).
+ * with its bearer (#194). Asked again after a reconnection, whose hub may have
+ * started anew (#96): only the latest request counts, whenever it is answered.
+ * Resolves to whether the token changed.
  */
-export async function initAssetAccess(authToken: string | null): Promise<void> {
-	if (isTauriRuntime()) return;
+export async function initAssetAccess(authToken: string | null): Promise<boolean> {
+	if (isTauriRuntime()) return false;
+	const request = ++_latestAssetTokenRequest;
 	const response = await hubFetch(`${hubBaseUrl()}/api/assets/token`, {
 		...(authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : {}),
 	});
@@ -119,17 +128,20 @@ export async function initAssetAccess(authToken: string | null): Promise<void> {
 	const body = (await response.json()) as { assetToken?: string; token?: string };
 	const token = body.assetToken ?? body.token ?? null;
 	if (!token) throw new Error("Asset token response missing token");
-	_assetToken = token;
+	if (request !== _latestAssetTokenRequest) return false;
+	const changed = _assetToken.value !== token;
+	_assetToken.value = token;
 	_assetTokenReady.value = true;
+	return changed;
 }
 
 export function clearAssetToken(): void {
-	_assetToken = null;
+	_assetToken.value = null;
 	_assetTokenReady.value = false;
 }
 
 export function setAssetTokenForTests(token: string | null): void {
-	_assetToken = token;
+	_assetToken.value = token;
 	_assetTokenReady.value = token !== null;
 }
 
@@ -160,8 +172,8 @@ export function publicAssetUrl(
 	const url = new URL(pathOrUrl, base);
 
 	// The desktop relays the path with its bearer and never holds the token.
-	if (_assetToken && !isTauriRuntime()) {
-		url.searchParams.set(ASSET_TOKEN_QUERY_PARAM, _assetToken);
+	if (_assetToken.value && !isTauriRuntime()) {
+		url.searchParams.set(ASSET_TOKEN_QUERY_PARAM, _assetToken.value);
 	}
 	if (extraParams) {
 		for (const [key, value] of Object.entries(extraParams)) {

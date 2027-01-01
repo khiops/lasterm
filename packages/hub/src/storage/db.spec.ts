@@ -61,12 +61,12 @@ describe("openTestDatabases", () => {
 		expect(fk).toBe(1);
 	});
 
-	it("meta.db: schema_version is 34 after migration", () => {
+	it("meta.db: schema_version is 35 after migration", () => {
 		dbs = openTestDatabases();
 		const row = dbs.meta.prepare("SELECT MAX(version) as v FROM schema_version").get() as {
 			v: number;
 		};
-		expect(row.v).toBe(34);
+		expect(row.v).toBe(35);
 	});
 
 	it("spool.db: schema_version is 2 after migration", () => {
@@ -126,7 +126,7 @@ describe("openTestDatabases", () => {
 		expect(table?.name).toBe("chunks");
 	});
 
-	it("migration runner is idempotent (running twice produces same schema_version = 34)", () => {
+	it("migration runner is idempotent (running twice produces same schema_version = 35)", () => {
 		// First open
 		const dbs1 = openTestDatabases();
 		const v1 = (
@@ -141,8 +141,8 @@ describe("openTestDatabases", () => {
 		).v;
 		dbs2.close();
 
-		expect(v1).toBe(34);
-		expect(v2).toBe(34);
+		expect(v1).toBe(35);
+		expect(v2).toBe(35);
 	});
 
 	it("close() closes memory databases synchronously and returns a promise", async () => {
@@ -385,6 +385,7 @@ describe("meta.db and its baseline", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		expect(tables(dbs.meta)).toEqual([
 			"auth_tokens",
@@ -480,6 +481,8 @@ describe("meta.db and its baseline", () => {
 			CREATE TABLE channels (
 				id TEXT PRIMARY KEY, status TEXT, created_at TEXT NOT NULL, end_reason TEXT
 			);
+			CREATE TABLE auth_tokens (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE);
+			INSERT INTO auth_tokens VALUES ('T1', 'paired before');
 		`);
 		before.close();
 
@@ -500,8 +503,10 @@ describe("meta.db and its baseline", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		expect(tables(dbs.meta)).toEqual([
+			"auth_tokens",
 			"channels",
 			"host_launch_profiles",
 			"hosts",
@@ -517,6 +522,10 @@ describe("meta.db and its baseline", () => {
 			"workspaces",
 		]);
 		expect(columns(dbs.meta, "launch_profiles")).toEqual(["id", "name", "report_directory"]);
+		// Migration 035: no device paired before it is a trusted one (#96).
+		expect(dbs.meta.prepare("SELECT id, trusted FROM auth_tokens").all()).toEqual([
+			{ id: "T1", trusted: 0 },
+		]);
 		// Migration 030 adds its column to the channels a database of then holds (#932).
 		expect(columns(dbs.meta, "channels")).toEqual([
 			"id",
@@ -658,6 +667,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		// What a connection reads, and compares with fingerprintOf(key) as it is.
 		expect(dal.getHostFingerprint("T", routeOf("T"))).toBe(fingerprintOf(target));
@@ -700,6 +710,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		expect(pins(dbs.meta)).toEqual([]);
 	});
@@ -727,6 +738,7 @@ describe("meta.db migration 022: SSH pins without padding", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		expect(pins(dbs.meta)).toEqual(migrated);
 
@@ -819,6 +831,7 @@ describe("meta.db migration 023: the agent's default shell in a column of its ow
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		const row = (
 			id: string,
@@ -874,6 +887,7 @@ describe("meta.db migration 023: the agent's default shell in a column of its ow
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		expect(shells(dbs.meta)).toEqual(chosen);
 	});
@@ -959,6 +973,7 @@ describe("meta.db migration 024: a launch profile override says whether the user
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		expect(overrides(dbs.meta)).toEqual([
 			{
@@ -1053,6 +1068,7 @@ describe("meta.db migration 025: a launch profile can have its PowerShell report
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		expect(
 			dbs.meta.prepare("SELECT id, report_directory, updated_at FROM launch_profiles").all(),
@@ -1244,6 +1260,7 @@ describe("meta.db migration 026: the uploads' tables", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		const after = contents(dbs.meta);
 		expect(Object.keys(after).filter((table) => !(table in before))).toEqual([
@@ -1258,9 +1275,11 @@ describe("meta.db migration 026: the uploads' tables", () => {
 		// Migrations 028 and 029, which run after it, add columns to hosts, NULL in
 		// every row (#1034, #1047): what 026 left is the rest.
 		// Migration 030 adds a column to channels, NULL in every row (#932).
+		// Migration 035 adds one to auth_tokens, which has no row here (#96).
 		const laterColumns: Record<string, string[]> = {
 			hosts: ["connect_timeout_seconds", "ssh_proxy_user", "ssh_proxy_port"],
 			channels: ["end_id"],
+			auth_tokens: ["trusted"],
 		};
 		for (const [table, added] of Object.entries(laterColumns)) {
 			const was = after[table] as { columns: string[]; rows: Array<Record<string, unknown>> };
@@ -1370,6 +1389,7 @@ describe("meta.db migration 026: the uploads' tables", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		const meta = new MetaDAL(dbs.meta);
 		expect(meta.getHost("H")?.label).toBe("pi");
@@ -1451,6 +1471,7 @@ describe("meta.db migration 027", () => {
 			{ version: 32 },
 			{ version: 33 },
 			{ version: 34 },
+			{ version: 35 },
 		]);
 		const methods = ["agent", "key", "agent", "agent", "password", "agent", null];
 		expect(hosts(dbs.meta)).toEqual(

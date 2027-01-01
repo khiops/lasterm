@@ -1,7 +1,15 @@
-import { type AuthMessage, type Channel, isValidUlid, type ProtocolMessage } from "@lasterm/shared";
+import {
+	type AuthMessage,
+	type Channel,
+	DEFAULT_PROFILE,
+	isValidUlid,
+	type ProtocolMessage,
+} from "@lasterm/shared";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { nextTick } from "vue";
+import { effectScope, nextTick, ref } from "vue";
+import { useWallpaper } from "../composables/useWallpaper.js";
+import { clearAssetToken, initAssetAccess } from "../utils/hub-url.js";
 import { factsFromAttachOk, factsFromRefusal, paneCover } from "../utils/pane-cover.js";
 import { resetWindowDisconnectedForTests } from "../utils/window-disconnected.js";
 import { windowId } from "../utils/window-id.js";
@@ -38,15 +46,29 @@ const wsHarness = vi.hoisted(() => ({
 	deferAuth: false,
 	/** The hub's REST base, for the tests that answer its requests; the others make none. */
 	hubBaseUrl: null as string | null,
+	/** The key of the hub's files: how many times it was asked for, and what the hub answers. */
+	assetAccess: { asked: 0, changed: false, fails: false },
+	/** Ask the hub for that key for real, through `fetch`. */
+	realAssetAccess: false,
 }));
 
-vi.mock("../utils/hub-url.js", () => ({
-	hubWsUrl: () => "ws://lasterm.test",
-	hubBaseUrl: () => {
-		if (wsHarness.hubBaseUrl === null) throw new Error("no REST request in this test");
-		return wsHarness.hubBaseUrl;
-	},
-}));
+vi.mock("../utils/hub-url.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../utils/hub-url.js")>();
+	return {
+		...actual,
+		hubWsUrl: () => "ws://lasterm.test",
+		hubBaseUrl: () => {
+			if (wsHarness.hubBaseUrl === null) throw new Error("no REST request in this test");
+			return wsHarness.hubBaseUrl;
+		},
+		initAssetAccess: async (token: string | null) => {
+			if (wsHarness.realAssetAccess) return actual.initAssetAccess(token);
+			wsHarness.assetAccess.asked++;
+			if (wsHarness.assetAccess.fails) throw new Error("no answer");
+			return wsHarness.assetAccess.changed;
+		},
+	};
+});
 
 vi.mock("../services/ws-client.js", () => {
 	class MockWsClient {
@@ -340,6 +362,114 @@ describe("useSessionStore — reconnect", () => {
 		expect(resolved).toBe(true);
 		expect(ws?.connectCalls).toBe(1);
 		expect(wsHarness.instances).toHaveLength(1);
+	});
+
+	it.each([
+		["declares the fonts again when the hub gives another key", { changed: true, fails: false }, 1],
+		["leaves them when the key is the same", { changed: false, fails: false }, 0],
+		["leaves them when the hub gives none", { changed: false, fails: true }, 0],
+	])("asks for the key of the hub's files again, and %s (#96)", async (_what, answer, times) => {
+		wsHarness.assetAccess = { asked: 0, ...answer };
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const refreshFonts = vi.spyOn(useConfigStore(), "refreshFonts").mockResolvedValue();
+		await useSessionStore().connect();
+		expect(wsHarness.assetAccess.asked).toBe(0);
+		wsHarness.instances[0]?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(wsHarness.assetAccess.asked).toBe(1);
+		expect(refreshFonts).toHaveBeenCalledTimes(times);
+	});
+
+	it("shows the wallpaper and declares the fonts with the key of the hub that started again (#96)", async () => {
+		let key = "first";
+		const file = { url: "/public/fonts/Mono.woff2", weight: 400, style: "normal" };
+		const system = {
+			family: "Code",
+			monospace: true,
+			files: [{ ...file, url: "/public/system-fonts/code.ttf", localNames: [] }],
+		};
+		const fetching = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+			const { pathname } = new URL(String(url), "http://lasterm.test");
+			if (pathname === "/api/assets/token") return Response.json({ assetToken: key });
+			if (pathname === "/api/fonts/system") return Response.json([system]);
+			if (pathname === "/api/fonts") return Response.json([{ family: "Mono", files: [file] }]);
+			return Response.json({}, { status: 404 });
+		});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		wsHarness.hubBaseUrl = "http://lasterm.test";
+		wsHarness.realAssetAccess = true;
+		const scope = effectScope();
+		const sheets = ["lasterm-fonts", "lasterm-system-fonts"];
+		// happy-dom loads no font.
+		Object.defineProperty(document, "fonts", {
+			configurable: true,
+			value: { load: async () => [] },
+		});
+		onTestFinished(() => {
+			scope.stop();
+			wsHarness.hubBaseUrl = null;
+			wsHarness.realAssetAccess = false;
+			clearAssetToken();
+			for (const id of sheets) document.getElementById(id)?.remove();
+			Reflect.deleteProperty(document, "fonts");
+			fetching.mockRestore();
+		});
+		await initAssetAccess("test-token");
+		await useConfigStore().loadFonts();
+		const wallpaper = scope.run(() =>
+			useWallpaper(ref({ ...DEFAULT_PROFILE, wallpaper: "sea.png" })),
+		);
+		const shown = () => [
+			wallpaper?.wallpaperStyle.value?.backgroundImage,
+			...sheets.map(
+				(id) => /url\("[^"]*"\)/.exec(document.getElementById(id)?.textContent ?? "")?.[0],
+			),
+		];
+		const withKey = (key: string) => [
+			`url("/public/wallpapers/sea.png?asset_token=${key}")`,
+			`url("/public/fonts/Mono.woff2?asset_token=${key}")`,
+			`url("/public/system-fonts/code.ttf?asset_token=${key}")`,
+		];
+		await vi.advanceTimersByTimeAsync(0);
+		expect(shown()).toEqual(withKey("first"));
+
+		await useSessionStore().connect();
+		key = "next";
+		wsHarness.instances[0]?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(shown()).toEqual(withKey("next"));
+	});
+
+	it("asks again for the key, then for the fonts, until it has both, and no more once the connection is gone (#96)", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		wsHarness.assetAccess = { asked: 0, changed: false, fails: true };
+		const refreshFonts = vi
+			.spyOn(useConfigStore(), "refreshFonts")
+			.mockRejectedValueOnce(new Error("HTTP 502"))
+			.mockResolvedValue();
+		await useSessionStore().connect();
+		const [ws] = wsHarness.instances;
+		ws?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(wsHarness.assetAccess.asked).toBe(1);
+		wsHarness.assetAccess = { asked: 0, changed: true, fails: false };
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect([wsHarness.assetAccess.asked, refreshFonts.mock.calls.length]).toEqual([1, 1]);
+		// The key is known by now, and the fonts still have the former one.
+		wsHarness.assetAccess.changed = false;
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect([wsHarness.assetAccess.asked, refreshFonts.mock.calls.length]).toEqual([2, 2]);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect([wsHarness.assetAccess.asked, refreshFonts.mock.calls.length]).toEqual([2, 2]);
+
+		wsHarness.assetAccess.fails = true;
+		ws?.emitReconnect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(wsHarness.assetAccess.asked).toBe(3);
+		ws?.emitDisconnect();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(wsHarness.assetAccess.asked).toBe(3);
 	});
 });
 

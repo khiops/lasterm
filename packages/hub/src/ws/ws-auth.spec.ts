@@ -9,6 +9,8 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createToken, PRIMARY_TOKEN_ID, revokeToken } from "../auth.js";
 import { type SecurityFields, SecurityLog } from "../logging/security-log.js";
+import { until } from "../raw-socket.fixture.js";
+import { PRIMARY, startTestHub, type TestHub } from "../remote-access.fixture.js";
 import { createServer } from "../server.fixture.js";
 import type { SharedSessionContext } from "../session/session-context.js";
 import { SessionManager } from "../session/session-manager.js";
@@ -803,5 +805,51 @@ describe("WebSocket authentication against the token store", () => {
 				hubDbs.close();
 			}
 		});
+	});
+});
+
+describe("WebSocket authentication on each listener (#96)", () => {
+	let hub: TestHub;
+	beforeEach(async () => {
+		hub = await startTestHub();
+	});
+	afterEach(async () => {
+		vi.restoreAllMocks();
+		await hub.close();
+	});
+
+	it("refuses the primary token through the remote access as an unknown one, and takes it on this computer", async () => {
+		const answers: unknown[] = [];
+		for (const token of [PRIMARY, "f".repeat(64)]) {
+			const socket = await hub.socket("remote");
+			socket.send({ type: "AUTH", token });
+			await until(() => socket.closeCode !== undefined, "ended");
+			answers.push([socket.messages, socket.closeCode, socket.closeReason]);
+		}
+		expect(answers[0]).toEqual(answers[1]);
+		expect((answers[0] as unknown[][])[0]).toEqual([
+			expect.objectContaining({ type: "AUTH_FAIL" }),
+		]);
+		await (await hub.socket("private")).authenticate(PRIMARY);
+	});
+
+	it("gives it the answer of any other credential while the store fails", async () => {
+		const token = await hub.pair();
+		failTokenStore(hub.dbs);
+		for (const given of [PRIMARY, token]) {
+			const socket = await hub.socket("remote");
+			socket.send({ type: "AUTH", token: given });
+			await until(() => socket.closeCode !== undefined, "ended");
+			expect([socket.messages, socket.closeCode]).toEqual([[], WS_CLOSE_TRY_AGAIN_LATER]);
+		}
+	});
+
+	it("takes a pairing on both, whichever it was made on", async () => {
+		for (const given of ["private", "remote"] as const) {
+			const token = await hub.pair({ given });
+			for (const side of ["private", "remote"] as const) {
+				await (await hub.socket(side)).authenticate(token);
+			}
+		}
 	});
 });

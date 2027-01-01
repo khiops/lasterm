@@ -160,4 +160,21 @@ describe("asset access at startup (#194)", () => {
 		expect(new Headers(init?.headers).get("authorization")).toBe("Bearer bearer-1");
 		expect(assetAccessReady.value).toBe(true);
 	});
+
+	it("keeps the key of the latest request when an earlier one is answered after it (#96)", async () => {
+		const answer: ((token: string) => void)[] = [];
+		fetchSpy.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					answer.push((assetToken) => resolve(Response.json({ assetToken })));
+				}),
+		);
+		const earlier = initAssetAccess("bearer-1");
+		const latest = initAssetAccess("bearer-1");
+		answer[1]?.("current");
+		expect(await latest).toBe(true);
+		answer[0]?.("former");
+		expect(await earlier).toBe(false);
+		expect(publicAssetUrl("/public/fonts/a.ttf")).toContain("asset_token=current");
+	});
 });

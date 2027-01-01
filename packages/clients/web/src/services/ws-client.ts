@@ -1,6 +1,7 @@
 import type { ProtocolMessage } from "@lasterm/shared";
 import { decodeMessage, encodeMessage } from "@lasterm/shared";
 import { isTauriRuntime } from "../utils/tauri-runtime.js";
+import { renewWindowId } from "../utils/window-id.js";
 import { DesktopWsClient } from "./desktop-ws-client.js";
 
 type MessageListener = (msg: ProtocolMessage) => void;
@@ -96,8 +97,9 @@ export class WsClient implements IWsClient {
 			opened();
 		};
 		// A refused dial ends here too, after its error event.
-		ws.onclose = () => {
+		ws.onclose = (event) => {
 			if (this.ws !== ws) return;
+			if (event.reason === "REPLACED") renewWindowId();
 			const wasOpen = this.dial === null;
 			this.ws = null;
 			this.dial = null;

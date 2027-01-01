@@ -1,3 +1,4 @@
+import type { Server as HttpServer } from "node:http";
 import type { Server as HttpsServer } from "node:https";
 import * as path from "node:path";
 import cors from "@fastify/cors";
@@ -6,6 +7,7 @@ import websocket from "@fastify/websocket";
 import { DEFAULT_TRANSFER_CONFIG, MAX_WALLPAPER_SIZE } from "@lasterm/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import Fastify from "fastify";
+import { registerAccessRoutes } from "./api/access.js";
 import { registerAgentRoutes } from "./api/agents.js";
 import { registerChannelRoutes } from "./api/channels.js";
 import { registerConfigRoutes } from "./api/config.js";
@@ -64,6 +66,7 @@ import {
 	serverLoggerOptions,
 } from "./logging/request-log.js";
 import { SecurityLog } from "./logging/security-log.js";
+import { isRemoteRequest, RemoteAccess } from "./remote-access.js";
 import { createRestBearerCheck } from "./rest-bearer.js";
 import { registerSeaStaticServing } from "./sea-static-server.js";
 import { SessionManager } from "./session/session-manager.js";
@@ -214,10 +217,11 @@ export interface StartServerOptions {
 }
 
 export async function createServer(options: ServerOptions): Promise<FastifyInstance> {
+	// Fastify's per-request lines, held to the levels CLAUDE.md allows (#512).
+	const logController = new HubLogController();
 	const server = Fastify<HttpsServer>({
 		logger: serverLoggerOptions(options.logger ?? true),
-		// Fastify's per-request lines, held to the levels CLAUDE.md allows (#512).
-		logController: new HubLogController(),
+		logController,
 		https: options.tls,
 	}) as unknown as FastifyInstance;
 	server.decorate(
@@ -226,13 +230,17 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 	);
 	server.decorateRequest("authTokenId", null);
 	server.decorateRequest("downloadGrant", null);
+	server.decorateRequest("credentialAccepted", false);
+	withholdUnexpectedFailures(server, logController);
 	// Download tickets (#840), and how a ticket's route names its host, set
 	// once the host files are built below.
 	const downloadTickets = new DownloadTickets();
 	let ticketHostOf:
 		| ((param: "id" | "hostId" | "machineId", value: string) => string | null)
 		| null = null;
-	endWhatOutlastsTheClose(server);
+	// The second listener (#96), made below: a server built without databases, or without auth, has none.
+	let remoteAccess: RemoteAccess | null = null;
+	endWhatOutlastsTheClose(server, () => remoteAccess?.destroyConnections());
 
 	// Helmet — sets security-related HTTP response headers
 	await server.register(fastifyHelmet, {
@@ -249,6 +257,9 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			},
 		},
 		crossOriginEmbedderPolicy: false,
+		// Ignored by browsers on 127.0.0.1; under a proxy's name, it would force HTTPS on every other
+		// port of that name for a year (#96).
+		strictTransportSecurity: false,
 	});
 
 	// A served asset opens to the asset token, which a browser page puts in the
@@ -260,7 +271,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 		// the pathname a catch-all would answer.
 		const { routePath, pathname } = requestPaths(request);
 		if (!isProtectedPublicAssetPath(routePath) && !isProtectedPublicAssetPath(pathname)) return;
-		if (requestHasValidAssetToken(request)) return;
+		if (requestHasValidAssetToken(request)) {
+			request.credentialAccepted = true;
+			return;
+		}
 		if (options?.authToken && request.headers.authorization !== undefined) return;
 
 		return reply.code(403).send({
@@ -276,6 +290,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 	// Origins are validated against:
 	//   1. _corsAllowedOrigins — exact strings (Tauri + localhost:actualPort injected after listen)
 	//   2. compiledCorsRegexps — regexp patterns from user config.toml [server] cors_origins
+	//   3. the remote access's address, while it is open (#96)
 	// SEC-020: No wildcard localhost origins in defaults. Exact port origins are injected
 	//          by addStartupCorsOrigins() after startServer() returns the actual port.
 	const configDir = options?.configDir ?? getConfigDir();
@@ -302,7 +317,9 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 	}
 	const compiledCorsRegexps = corsOriginsToRegexps(wildcardPatterns);
 	const isCorsOriginAllowed = (origin: string): boolean =>
-		_corsAllowedOrigins.has(origin) || matchCorsOrigin(origin, compiledCorsRegexps);
+		_corsAllowedOrigins.has(origin) ||
+		matchCorsOrigin(origin, compiledCorsRegexps) ||
+		remoteAccess?.acceptsOrigin(origin) === true;
 
 	await server.register(cors, {
 		origin: (origin, cb) => {
@@ -335,6 +352,19 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			"X-Lasterm-Client-Id",
 		],
 		credentials: true,
+	});
+
+	// Ending the hub and changing the remote access stay with this computer (#96): refused through
+	// the remote access before any credential is looked at, and by the route that would run, however
+	// its path is written.
+	server.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {
+		if (!isRemoteRequest(request)) return;
+		const route = `${request.method} ${request.routeOptions.url}`;
+		if (!PRIVATE_ROUTES.includes(route)) return;
+		return reply.code(403).send({
+			error: "NOT_ALLOWED_REMOTELY",
+			message: "Only accepted on the computer where the hub runs",
+		});
 	});
 
 	server.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {
@@ -427,7 +457,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 						typeof grant.tokenHash === "string"
 							? judgeCredential(
 									{ tokenHash: grant.tokenHash },
-									{ store: db, primaryToken, primaryWithoutStore: "accept", log: server.log },
+									{
+										store: db,
+										primaryToken,
+										primaryWithoutStore: "accept",
+										remote: isRemoteRequest(request),
+										log: server.log,
+									},
 								)
 							: null;
 					if (verdict?.status === "unavailable") {
@@ -438,6 +474,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 					}
 					if (verdict?.status !== "invalid") {
 						request.downloadGrant = grant;
+						request.credentialAccepted = true;
 						return;
 					}
 				}
@@ -467,8 +504,14 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 	}
 
 	// Health endpoint — unauthenticated, always available for debugging
-	server.get("/api/health", async () => {
-		return { status: "ok", version: HUB_VERSION, build: BUILD_HASH };
+	server.get("/api/health", async (request) => {
+		return {
+			status: "ok",
+			version: HUB_VERSION,
+			build: BUILD_HASH,
+			// A device that comes this way may be trusted, for that long without use; 0 is no end (#96).
+			...(isRemoteRequest(request) && { trust_days: authConfig.tokenTtlDays }),
+		};
 	});
 	registerReleasePublicationRoute(server);
 
@@ -732,6 +775,18 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			activeSessionManager.broadcastToAllClients(message);
 		});
 		if (options.authToken) {
+			const access = new RemoteAccess({
+				application: server.server as unknown as HttpServer,
+				configDir,
+				log: server.log,
+			});
+			remoteAccess = access;
+			// Once the private listener has its port, so that it has it first. The start waits for no more:
+			// whoever asks for the state of the access gets it once it is known.
+			server.addHook("onListen", () => access.start());
+			// After the WebSocket plugin's own hook, which has asked its clients to leave.
+			server.addHook("preClose", () => access.stop());
+			registerAccessRoutes(server, { access, config: configResolver, configDir });
 			registerPairRoutes(server, {
 				authConfig: authConfig,
 				db: options.dbManager.meta,
@@ -771,6 +826,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			sendLoopbackRequired(reply);
 			return;
 		}
+		request.credentialAccepted = true;
 
 		const url = new URL(request.url, "http://localhost");
 		const force = url.searchParams.get("force") === "1";
@@ -801,6 +857,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 			sendLoopbackRequired(reply);
 			return;
 		}
+		request.credentialAccepted = true;
 		if (!options?.onQuit) return sendQuitUnavailable(reply);
 
 		const url = new URL(request.url, "http://localhost");
@@ -866,16 +923,18 @@ export const CLOSE_DRAIN_MS = 1_000;
  * stops arriving, as a desktop's does while it quits, or a window's socket
  * whose client reads nothing, held a quitting hub past its teardown bound, so
  * that it exited 1 (#872). Past `CLOSE_DRAIN_MS`, what remains is ended: the
- * HTTP connections destroyed, the WebSockets terminated. Each window's uploads
+ * HTTP connections destroyed, those of the remote access too (#96), the
+ * WebSockets terminated. Each window's uploads
  * are then interrupted where the host's bytes end, as when a window leaves,
  * and the `onClose` hooks that follow save them.
  */
-function endWhatOutlastsTheClose(server: FastifyInstance): void {
+function endWhatOutlastsTheClose(server: FastifyInstance, destroyRemote: () => void): void {
 	let drain: NodeJS.Timeout | null = null;
 	server.addHook("preClose", (done) => {
 		drain = setTimeout(() => {
 			drain = null;
 			server.server.closeAllConnections();
+			destroyRemote();
 			// Absent on a server built without databases: it has no WebSocket route.
 			const sockets = (server as { websocketServer?: FastifyInstance["websocketServer"] })
 				.websocketServer;
@@ -890,6 +949,38 @@ function endWhatOutlastsTheClose(server: FastifyInstance): void {
 		done();
 	});
 }
+
+/**
+ * A failure the code did not foresee names what failed: a path, a table. Whoever no check accepted
+ * is told only that there was one (#96). Everyone else gets Fastify's own answer, as does a request
+ * refused with a 4xx, and the log has the same line either way.
+ */
+function withholdUnexpectedFailures(
+	server: FastifyInstance,
+	logController: HubLogController,
+): void {
+	server.setErrorHandler(
+		(error: Error & { statusCode?: number; status?: number }, request, reply) => {
+			const status =
+				reply.statusCode === 200 ? (error.statusCode ?? error.status ?? 500) : reply.statusCode;
+			// Sent again, it reaches Fastify's own handler.
+			if (request.credentialAccepted || (status >= 400 && status < 500)) return reply.send(error);
+			reply.code(500);
+			logController.defaultErrorLog(error, request, reply);
+			return reply.send({
+				error: "INTERNAL_ERROR",
+				message: "The hub could not complete this request.",
+			});
+		},
+	);
+}
+
+/** What the remote access never does, whatever the credential (#96). */
+const PRIVATE_ROUTES: readonly string[] = [
+	"POST /api/shutdown",
+	"POST /api/quit",
+	"PUT /api/access",
+];
 
 function getHeaderValue(value: string | string[] | undefined): string | undefined {
 	return Array.isArray(value) ? value[0] : value;

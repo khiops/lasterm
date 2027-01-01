@@ -2,7 +2,7 @@
 
 > Version: 0.1.0 (MVP)
 > Status: draft
-> Last updated: 2026-11-07
+> Last updated: 2026-12-30
 
 ## 1. Threat Model
 
@@ -39,6 +39,14 @@
 └────────────────────────────────────────────────────────────┘
 ```
 
+With the remote access on (§ 2.4), a second listener takes what a private network or a proxy of the
+user's machine sends it:
+
+```
+Other device ──── HTTPS ──── private network or proxy ──── HTTP ──── Hub daemon
+ (browser)                   (user's machine)                        127.0.0.1:4300
+```
+
 ### 1.2 Trust Boundaries
 
 | Boundary | Trust level | Notes |
@@ -48,7 +56,8 @@
 | Browser ↔ Hub (localhost) | Medium | Any local process can connect |
 | Hub ↔ Remote (SSH) | High | SSH provides encryption + auth |
 | Agent ↔ PTY | High | Same user on remote machine |
-| Browser ↔ Internet | N/A | Hub never exposed to internet |
+| Other device ↔ Hub (remote access, off by default) | Low until paired | A program of this machine, a private network or a proxy, brings it to the hub's second listener; `auth.json`'s token is refused there (§ 2.4) |
+| Browser ↔ Internet | N/A | The hub listens on `127.0.0.1` alone. Publishing the remote access's address on the Internet is the proxy's doing, and is not advised |
 
 ### 1.3 Threat Actors
 
@@ -56,7 +65,8 @@
 |-------|--------|------------|
 | Malicious local process | Same machine, different user | Can attempt TLS connections to the loopback hub |
 | Malicious local process | Same user | Can read auth.json, DB files |
-| Network attacker | On same LAN | Cannot reach 127.0.0.1 (loopback only) |
+| Network attacker | On same LAN | Cannot reach 127.0.0.1 (loopback only). With the remote access on, reaches what the proxy publishes: without a pairing, the pairing screen with its files, the health answer and the try of a code; and what a link made by a paired device opens (§ 2.4) |
+| Holder of a lost paired device | Its pairing | Everything the user can do in a terminal, until the pairing is removed (§ 2.5) |
 | Compromised remote | Agent's SSH user | Can send crafted protocol messages |
 
 ### 1.4 Threat Matrix
@@ -71,7 +81,8 @@
 | SSH credential theft | Read key files | HIGH — remote access | LOW (requires same user) | Use ssh-agent, never store passwords |
 | DoS via large frames | Agent sends huge output | LOW — hub OOM | LOW | 10 MB frame limit (`MAX_FRAME_SIZE`): a frame past it, or one that does not decode, closes that agent's connection and no other (#763). There is no backpressure: the hub never pauses an agent's stream (§ 4.3) |
 | DoS via large WebSocket messages | Local process connects to the hub | MEDIUM — hub unavailable, no access to content | LOW | Before AUTH succeeds, a message over 4 KiB is not decoded and closes its socket, and a connection still unauthenticated after a read that brings it over 64 KiB is dropped. At any time, a message over 100 MiB closes its own socket (PROTOCOL.md § 4.1) |
-| Multi-device token sharing | Token copied insecurely | MEDIUM | MEDIUM | For a browser on this machine, `lasterm pair` issues an 8-digit code valid for 60 seconds and usable once. No other device can pair yet (#193) |
+| Multi-device token sharing | Token copied insecurely | MEDIUM | MEDIUM | For a browser on this machine, `lasterm pair` issues an 8-digit code valid for 60 seconds and usable once. Another device pairs the same way through the remote access (§ 2.4) |
+| Takeover of the remote access's port | Another account of this machine listens on it while the hub does not, and the proxy still sends devices there | HIGH — a trusted device that reconnects hands it a pairing that opens the terminals | LOW on a machine with one account | Do not trust devices on a machine others have an account on, and take the port out of the proxy while the access is off (§ 2.4) |
 | Pairing code disclosure | Read `meta.db`, its WAL or a copy of it while a code is live, without reading the hub's memory | HIGH — the code is redeemed for a token | LOW | `meta.db` holds a keyed hash of the code, never the code, under a key that exists only in the hub's memory for one run (§ 2.3) |
 | Hub TLS key disclosure | Read `hub-tls-key.pem` | HIGH — the holder can impersonate the hub to every pinning client | LOW (requires same user) | chmod 600. **No supported rotation exists yet (#193)**, and clearing a client's pin revokes nothing. **The invariant: never clear a pin while the compromised key can still be served** — do that and the client pins the compromised identity again. Until then, stop the hub first, then replace the key at its source: delete `hub-tls-key.pem` and `hub-tls-generated-cert.pem` for a generated identity, or replace the configured pair for an operator-supplied one — deleting the generated files does nothing when a certificate is configured, since the hub reloads the same key. Start the hub, confirm the recorded fingerprint changed, and only then clear each client's pin and let it re-pin on a first contact you are watching. Every browser exception must be accepted again |
 | Protected file substitution | Any process able to rewrite a directory on the path to `auth.json`, `runtime.json`, the pinned-key store or the TLS key | HIGH — a substituted `runtime.json` or pin store points a client at a stranger's hub; a substituted `auth.json` supplies a token of the attacker's choosing | LOW | On Unix, every directory component is opened relative to the one above it, from the filesystem root, without following links, and the file is judged on the descriptor it is then read through. On Windows, ancestors and pathname-based publication remain unprotected — see § 4.4. |
@@ -119,16 +130,17 @@ to revoke is recorded as `token.revoke`, refused or not, naming the credential t
 #537).
 
 **Disconnecting a device:** `POST /api/auth/tokens/:id/disconnect` closes the sockets a token opened
-and does not revoke it, the primary one included (#96). It is not a barrier: whoever is at that
+and does not revoke it, the primary one included (#96), except through the remote access, which
+answers `403 NOT_ALLOWED_REMOTELY` for that one (§ 2.5). It is not a barrier: whoever is at that
 device can choose "Reconnect" or open Lasterm there again. Removing the device, which revokes its
-token, is what keeps it out. Each 200 and 404 of the route is recorded as `token.disconnect`. Settings ›
+token, is what keeps it out. Each 200, 403 and 404 of the route is recorded as `token.disconnect`. Settings ›
 Devices lists the devices and does both. A browser's name there is the one it gave itself when it was
 paired, at most 64 characters shown as text, or the address it paired from: it helps to tell devices
 apart and proves nothing.
 
 **Token rotation:** there is none. No command replaces the token, and no broadcast tells connected
 clients to re-authenticate. Replacing it today means stopping the hub, removing `auth.json`, and
-starting again, which invalidates every browser pairing. The next start records the replacement as
+starting again, which invalidates every pairing, those of trusted devices (§ 2.4) included. The next start records the replacement as
 `token.rotate` (§ 7.1). No issue tracks a token rotation; replacing the TLS key is part of **#193**.
 
 ### 2.2 Startup Security Check
@@ -194,8 +206,11 @@ Device A (has token):
   Enter this code on the other device.
 ```
 
-Remote-device pairing is not delivered (#193). The hub remains
-loopback-only; do not open a LAN port or direct another device to a hub URL.
+The other device is a browser of this machine, or one that opens the remote access's address
+(§ 2.4). The hub itself listens on `127.0.0.1` alone: do not open a LAN port for it.
+
+A pairing ends with the hub's run: the next start invalidates it. The exception is a device paired
+through the remote access with the box "Trust this device" ticked, whose pairing outlives restarts.
 
 **How a code is stored.** `meta.db` holds an HMAC-SHA-256 of each code, never the code, and
 verification looks a code up by that value, as the token store does with a token's hash (#521). The
@@ -219,8 +234,73 @@ does (#200).
 It does nothing against a process running as the same user, which can read `auth.json`, whose token
 already opens everything a pairing would, or the hub's memory. It does not change what bounds a guess
 at the verification endpoint either: 8 digits, 60 seconds, one use, three codes at once and ten
-attempts a minute from an address (§ 6). And a code that has expired or been redeemed is worth
+attempts a minute from an address, or from the whole remote access (§ 6). And a code that has expired or been redeemed is worth
 nothing, so the one minute is all there is to protect.
+
+### 2.4 Remote access
+
+Off by default. With `[access]` in `config.toml` (CONFIG_REFERENCE.md), the hub also listens, in plain
+HTTP, on `127.0.0.1` and the port given there, for what a private network (Tailscale, for example) or
+a proxy of this computer sends it. That program gives the devices HTTPS, under the address written in
+`[access]`. The hub obtains no certificate and opens nothing to the network by itself.
+
+**What comes through it is told by the socket that listener accepted**, never by an address or a
+header: a proxy makes every request look local, and every device appears as `127.0.0.1` in the logs.
+There:
+
+- the token of `auth.json` is refused as an unknown one is, and so is a download link made with it.
+  A pairing is accepted on both listeners, wherever it was made;
+- `POST /api/quit`, `POST /api/shutdown` and `PUT /api/access` answer `403 NOT_ALLOWED_REMOTELY`
+  before any credential is looked at. The access is turned on, changed and turned off on this computer;
+- the desktop application cannot be disconnected. Everything else is as on this computer: **a paired
+  device can do whatever the user can do in a terminal here**, and see and remove the other devices;
+- at most 256 connections are kept, counted as they are accepted, and a WebSocket from which
+  nothing comes after two pings in a row, 30 s apart, is dropped 30 s after the second (PROTOCOL.md
+  § 4.1).
+
+The address is accepted as an origin while the access is open. Turning it off, or changing its port or
+its address, ends every connection it carried, downloads included, and leaves this computer's alone.
+A port that cannot be had blocks the access, which says so and tries again every minute; the hub takes
+no other port.
+
+**Trusting a device.** The pairing screen offers there, unticked, to trust the device for
+`[auth] token_ttl_days` (90 by default) without use, or until it is removed when that is 0. Such a
+pairing outlives a restart of Lasterm. A sign-in, a request or a message of an open window counts as a
+use; a download link and an answer to a ping do not.
+
+Two pieces of advice follow from who may hold the port while Lasterm does not (stopped, the access off
+or blocked, the port changed). Another account of this computer can then listen on it, and the proxy
+sends it the devices under the trusted name; one that reconnects gives it its pairing.
+
+- **If other people have an account on this computer, do not trust devices.** Without trust, a pairing
+  taken this way is dead at Lasterm's next start.
+- **Take the port out of the proxy while the access is off, and the former port when it changes**,
+  whether devices are trusted or not.
+
+A failure the hub did not foresee names what failed. Whoever no check accepted is told only
+`INTERNAL_ERROR`; the log has the details. The hub sends no `Strict-Transport-Security`: browsers
+ignore it on `127.0.0.1`, and under the proxy's name it would force HTTPS on every other port of that
+name.
+
+### 2.5 A lost or stolen device
+
+1. On the computer, turn the remote access off: every remote device is cut at once. Today that is
+   `enabled = false` under `[access]` in `config.toml`, then a restart of Lasterm. `PUT /api/access`
+   does it without a restart when it answers with the state `off`. After any other answer, such as the
+   409 of a damaged file, the access may still be open: stop Lasterm, write `enabled = false` in the
+   file, repairing it if need be, and start it again.
+2. In Settings › Devices, remove the lost device, and any other you do not know: it may have paired
+   some. A removed pairing is refused at once and after any restart, trusted or not.
+3. Turn the access on again.
+
+Restarting Lasterm alone is not enough: a trusted pairing outlives it. The lost device cannot
+disconnect the desktop application meanwhile. It can disconnect a browser window of this computer, so
+without the desktop application, do step 1 first.
+
+This holds against someone who picks the device up and uses the page. Someone who worked in its
+terminals acted as this account: they could read `auth.json`, and what they started or changed stays. Then
+also replace `auth.json` (§ 2.1), which ends every pairing, and look for what they left: neither the
+removal nor a new `auth.json` undoes it.
 
 ## 3. SSH Security
 
@@ -535,13 +615,14 @@ EXPLORER-OPEN-IN in `docs/decisions.md` holds the whole contract.
 | Path | Encryption | Notes |
 |------|-----------|-------|
 | Desktop, CLI, dev proxy ↔ Hub | TLS, key-pinned | The peer key must match `runtime.json`'s recorded SPKI. This is **key** identity, not certificate identity: these clients accept when the handshake proves possession of that key and refuse otherwise, with chain, expiry, hostname and trust roots taking no part. An expired certificate over the pinned key connects |
-| Browser ↔ Hub | TLS, **not pinned** | A browser applies its own trust decision — its root store, or an exception the user accepted for the hub's self-signed certificate. It does not read `runtime.json` and does not check the recorded key, so a certificate the browser trusts for another reason is accepted. What bounds the exposure there is that a browser pairing does not outlive the hub run it was made against |
+| Browser ↔ Hub | TLS, **not pinned** | A browser applies its own trust decision — its root store, or an exception the user accepted for the hub's self-signed certificate. It does not read `runtime.json` and does not check the recorded key, so a certificate the browser trusts for another reason is accepted. What bounds the exposure there is that a browser pairing does not outlive the hub run it was made against, unless its device is trusted (§ 2.4), which only the remote access offers |
+| Other device ↔ proxy | HTTPS, the proxy's | Its certificate and its name are the proxy's own; the hub takes no part in it (§ 2.4) |
+| Proxy ↔ Hub (remote access) | None (HTTP) | On this computer's loopback only |
 | Hub ↔ Agent (daemon) | None (UDS) | Kernel-only IPC, same user, no network transit |
 | Hub ↔ Agent (SSH) | SSH, with ssh2's default ciphers | The hub sets no `algorithms`, so the cipher is negotiated from ssh2's defaults: AES-GCM (128, 256), AES-CTR (128, 192, 256) and ChaCha20-Poly1305 |
 
-**Note:** the hub binds `127.0.0.1` today, which is the default of the local launch rather than the
-design — pairing exists so a client can reach a hub across a network, and #96 covers hardening that
-binding. A configured certificate is used as supplied; otherwise the hub generates its own key **once** and
+**Note:** both of the hub's listeners bind `127.0.0.1`. A client on another machine reaches the hub
+through the remote access (§ 2.4); a listener that the network reaches directly is not built (#96). A configured certificate is used as supplied; otherwise the hub generates its own key **once** and
 keeps it, and **reuses a stored leaf over that key while it can still serve, reissuing over the same
 key when it cannot**. The key is what stays fixed; the leaf is not. A new leaf is signed when the
 stored one is absent, unreadable, belonging to another key, expired or within seven days of it,
@@ -733,8 +814,9 @@ All incoming messages (from agent or UI) must be validated:
 
 | Endpoint / Action | Limit | Window |
 |-------------------|-------|--------|
-| POST /api/pair/verify | 10 attempts per address | 1 minute |
-| POST /api/pair | 3 active codes | — |
+| POST /api/pair/verify | 10 attempts per address, and 10 for the whole remote access, whichever device makes them | 1 minute |
+| POST /api/pair | 3 active codes, whichever listener asked | — |
+| Connections through the remote access | 256 at once | — |
 | BELL relayed to clients | 10 per channel | 1 second |
 | NOTIFICATION relayed to clients | 5 per channel | 1 second |
 
@@ -774,7 +856,7 @@ names that client in a later `write_lock.force`. `tokenId` is the credential's r
 | Write-lock force | `write_lock.force` | `channelId`, `byClientId`, `fromClientId` | A force takes the lock from another client. Forcing a free lock, or one already held, takes nothing and is not recorded |
 | Token rotated | `token.rotate` | `tokenId` (`primary`) | The hub starts with a token in `auth.json` other than the one it last recorded: the replacement of § 2.1, or a substitution nobody asked for |
 | Token revocation | `token.revoke` | `tokenId` (the id the request named: `primary`, a pairing's ULID, `<withheld>` for anything else), `byTokenId` (the credential the request authenticated with, as the REST auth hook validated it: `primary` or a pairing's ULID, held to the same shapes; never the token. Every local client connects from 127.0.0.1, so `sourceIp` alone does not tell them apart), `sourceIp`, `outcome` (`revoked`; `not_found`, no such token or already revoked; `not_revocable`, the primary token) | An authenticated `DELETE /api/auth/tokens/:id` is answered: 200, 404 or 409 (§ 2.1). It comes before the `auth.failure` (`token_no_longer_valid`) of each socket the revocation closes |
-| Token disconnection | `token.disconnect` | `tokenId`, `byTokenId`, `sourceIp`, as for `token.revoke`; `outcome` (`disconnected`, whether or not the token had an open WebSocket; `not_found`, no such token or already revoked) | An authenticated `POST /api/auth/tokens/:id/disconnect` is answered: 200 or 404 (§ 2.1). The sockets it closes record no `auth.failure`: no credential was refused |
+| Token disconnection | `token.disconnect` | `tokenId`, `byTokenId`, `sourceIp`, as for `token.revoke`; `outcome` (`disconnected`, whether or not the token had an open WebSocket; `not_found`, no such token or already revoked; `not_allowed`, the desktop application asked for through the remote access) | An authenticated `POST /api/auth/tokens/:id/disconnect` is answered: 200, 403 or 404 (§ 2.1). The sockets it closes record no `auth.failure`: no credential was refused |
 
 Fastify's request log keeps its own auth lines on stdout (WARN on a failure, INFO on a WebSocket
 acceptance), which the desktop captures into `hub.log`. They are diagnostics beside this record,
@@ -852,10 +934,14 @@ should know:
 
 ```
 Security notes:
-  • Hub listens on 127.0.0.1 only (not exposed to network)
+  • Hub listens on 127.0.0.1 only; the remote access, off by default, takes what a private
+    network or a proxy of this computer sends it
+  • A paired device can do everything you can do in a terminal on this computer
+  • Trust a device only if it is yours, and if nobody else has an account on this computer
+  • Take the port out of the proxy while the remote access is off
   • Use ssh-agent for key management (recommended over key files)
   • auth.json must be readable only by you (chmod 600)
-  • Do not share your auth token — use 'lasterm pair' for another browser on this machine
+  • Do not share your auth token — use 'lasterm pair' for another browser or device
   • Terminal output is stored locally in the state dir (see SPEC.md § 7 for platform paths)
   • Stored data is not encrypted at rest (SQLCipher is a P2 idea, not a feature)
 ```
@@ -866,7 +952,7 @@ Security notes:
 |---------|----------|-------------|
 | SQLCipher | P2 | Encrypt meta.db and spool.db at rest |
 | OS keychain | P1 | Store auth token in OS keychain (keytar) |
-| TLS for non-localhost | P2 | If hub exposed beyond loopback |
+| A listener the network reaches directly | P2 | With its own HTTPS, for devices without a private network or a proxy (#96) |
 | mTLS | P2 | Mutual TLS for hub ↔ remote |
 
 Features only organisations need are not planned in this repository: single sign-on (OIDC, SAML),

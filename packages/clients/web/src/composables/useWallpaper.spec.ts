@@ -128,6 +128,13 @@ describe("useWallpaper", () => {
 			);
 			expect(wallpaperStyle.value?.backgroundSize).toBe("cover");
 			expect(wallpaperStyle.value?.backgroundPosition).toBe("center");
+
+			// The hub started again: the address on screen takes its new key (#96).
+			setAssetTokenForTests("next-token");
+			await flush();
+			expect(wallpaperStyle.value?.backgroundImage).toBe(
+				'url("/public/wallpapers/mountains.jpg?asset_token=next-token")',
+			);
 		});
 
 		it("should include blur filter when wallpaperBlur > 0", async () => {

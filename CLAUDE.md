@@ -311,17 +311,19 @@ Agent (local or remote, same binary):
 may not be the hub it launched. A gesture that ends things — quit, stop — acts on
 the hub the client *owns*, i.e. launched; never on one it merely connected to,
 whose terminals belong to other people (#142). The hub enforces it: `/api/quit`
-and `/api/shutdown` require a loopback connection **and** the owner token from
-`runtime.json`, which only a process of the hub's own OS user on its machine can
+and `/api/shutdown` require a loopback connection, not one of the remote access, **and** the owner
+token from `runtime.json`, which only a process of the hub's own OS user on its machine can
 read. A paired client, browser or remote, cannot end the hub. The desktop's hub
 also ends with the desktop (`--exit-with-stdin`, #188). When a client can drive a
 hub it did not launch (#193), its close gesture for that hub is **Disconnect**;
 Quit stays for the hub it owns.
 
-The hub binds `127.0.0.1` today. That is a stopgap, not the design: pairing
-exists because clients are meant to reach a hub across the network, and #96
-covers hardening it for a non-local interface. Do not read the current binding as
-the architecture.
+The hub binds `127.0.0.1`, on two listeners at most: this computer's own, and the
+remote access's (`[access]`, off by default, #96), which takes what a private
+network or a proxy of this computer sends it. Judge what a request may do by the
+listener that accepted its socket (`isRemoteRequest`), never by its address: a proxy
+makes every request look local. A listener the network reaches directly is still to
+come (#96).
 
 ### Why quitting kills process trees when an API exists
 

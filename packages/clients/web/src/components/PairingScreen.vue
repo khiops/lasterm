@@ -27,6 +27,22 @@
 					/>
 				</div>
 
+				<div v-if="trustDays !== null" class="pairing-trust">
+					<label class="app-check">
+						<input
+							v-model="trust"
+							type="checkbox"
+							aria-describedby="pairing-trust-advice"
+							:disabled="loading"
+						/>
+						{{ trustLabel }}
+					</label>
+					<p id="pairing-trust-advice" class="pairing-trust-advice">
+						{{ text(copy.trustAdvice) }}
+						<template v-if="trustDays !== 0">{{ text(copy.trustRenewed) }}</template>
+					</p>
+				</div>
+
 				<p v-if="errorMsg" id="pairing-error" class="pairing-note text-error" role="alert">{{ errorMsg }}</p>
 				<p v-if="authenticated" class="pairing-note text-success" role="status">{{ text(copy.authenticated) }}</p>
 
@@ -40,8 +56,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, onMounted } from "vue";
-import { type LocalizedMessage, message } from "../i18n/messages.js";
+import { computed, nextTick, ref, onMounted, onUnmounted } from "vue";
+import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { type PairingFailure, pairingFailureText, pairingMessages as copy, readPairingFailure } from "../i18n/pairing-messages.js";
 import { browserName } from "../utils/browser-name.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
@@ -75,8 +91,50 @@ const errorMsg = computed(() => failure.value && pairingFailureText(language.loc
 const authenticated = ref(false);
 const codeInputRef = ref<HTMLInputElement | null>(null);
 
+/** How long the hub would trust this device without use, 0 for no end; null when it offers no trust. */
+const trustDays = ref<number | null>(null);
+const trust = ref(false);
+const trustLabel = computed(() => {
+	const days = trustDays.value;
+	if (days === null || days === 0) return text(copy.trustUntilRemoved);
+	if (days === 1) return text(copy.trustOneDay);
+	return message(language.locale, copy.trustDays, { days: formatCount(language.locale, days) });
+});
+
+const TRUST_RETRY_MS = 3_000;
+let trustRequest = 0;
+let trustRetry: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Ask the hub whether it can trust this device (#96), until it answers: the code can be typed
+ * meanwhile. A box ticked under another offer is ticked no longer.
+ */
+async function readTrustOffer(): Promise<void> {
+	const request = ++trustRequest;
+	clearTimeout(trustRetry);
+	let days: number | null = null;
+	try {
+		const res = await hubFetch(`${hubBaseUrl()}/api/health`);
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		const { trust_days: offered } = (await res.json()) as { trust_days?: unknown };
+		if (typeof offered === "number") days = offered;
+	} catch {
+		if (request === trustRequest) trustRetry = setTimeout(readTrustOffer, TRUST_RETRY_MS);
+		return;
+	}
+	if (request !== trustRequest) return;
+	if (days !== trustDays.value) trust.value = false;
+	trustDays.value = days;
+}
+
 onMounted(() => {
 	codeInputRef.value?.focus();
+	void readTrustOffer();
+});
+
+onUnmounted(() => {
+	trustRequest++;
+	clearTimeout(trustRetry);
 });
 
 /** The field, disabled while the code was checked, takes the keyboard again, unless it went elsewhere. */
@@ -110,11 +168,13 @@ async function handleSubmit(): Promise<void> {
 		const res = await hubFetch(`${hubBaseUrl()}/api/pair/verify`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ code: code.value, ...(name !== null && { name }) }),
+			body: JSON.stringify({ code: code.value, ...(name !== null && { name }), ...(trust.value && { trust: true }) }),
 		});
 
 		if (!res.ok) {
 			reportFailure(await readPairingFailure(res));
+			// The hub may have started again since, with another offer.
+			void readTrustOffer();
 			return;
 		}
 
@@ -207,6 +267,16 @@ async function handleSubmit(): Promise<void> {
 
 .code-input::placeholder {
 	font-weight: 400;
+}
+
+.pairing-trust {
+	text-align: left;
+}
+
+.pairing-trust-advice {
+	margin: 4px 0 0;
+	color: var(--s-soft);
+	font-size: 12px;
 }
 
 .pairing-note {

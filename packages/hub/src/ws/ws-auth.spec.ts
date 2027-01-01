@@ -403,17 +403,22 @@ describe("WebSocket authentication against the token store", () => {
 				expiresAt: new Date(start + 86_400_000).toISOString(),
 			});
 			const { ws, observed } = await connect(paired.token);
+			// A PING alone is no use of the token (#1562): it only shows the frame before it was acted on.
+			const use = async () => {
+				ws.send(encodeMessage({ type: "WRITE_RELEASE", channelId: "01HZZZZZZZZZZZZZZZZZZZZZZZ" }));
+				await ping(ws, observed);
+			};
 			const authenticatedAt = lastUsedAt(paired.id);
 			expect(Date.parse(authenticatedAt ?? "")).toBeLessThan(start + 30_000);
 
 			vi.setSystemTime(start + 30_000);
-			await ping(ws, observed);
+			await use();
 			expect(lastUsedAt(paired.id)).toBe(authenticatedAt);
 
 			// Past the interval the socket's activity counts as use again, and slides
 			// the expiry as a REST request would.
 			vi.setSystemTime(start + 61_000);
-			await ping(ws, observed);
+			await use();
 			expect(Date.parse(lastUsedAt(paired.id) ?? "")).toBeGreaterThanOrEqual(start + 61_000);
 		});
 	});

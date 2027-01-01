@@ -804,8 +804,10 @@ describe("Settings › Devices: the remote access", () => {
 			await submit();
 			expect(changes).toEqual([{ enabled: true, address: ADDRESS, port: 5000 }]);
 			// Nothing is open until the hub says so.
-			expect(said()).not.toContain("Open, port");
+			expect(state()).toBe("Off");
 			expect(section().querySelector("form")).not.toBeNull();
+			// Nothing typed meanwhile is lost: the fields wait for the answer.
+			expect([field("port").readOnly, field("address").readOnly]).toEqual([true, true]);
 			await submit();
 			expect(changes).toHaveLength(1);
 
@@ -907,6 +909,19 @@ describe("Settings › Devices: the remote access", () => {
 		expect(state()).toBe("Off");
 	});
 
+	it("shows the access open when turning it on got no answer", async () => {
+		await mount();
+		await click("Turn on…", section());
+		await type("address", ADDRESS);
+		reply("PUT access", () => {
+			access = open();
+			return Promise.reject(new Error("connection lost"));
+		});
+		await submit();
+		expect(alerts(section())).toEqual(["Not confirmed: connection lost"]);
+		expect(state()).toBe("Open, port 4300 on this computer");
+	});
+
 	it("says why the access could not be read", async () => {
 		reply("GET access", () => refusal(503, "the file is busy"));
 		await mount();
@@ -915,12 +930,18 @@ describe("Settings › Devices: the remote access", () => {
 	});
 
 	it("gives both helps the port typed, and what each needs", async () => {
+		vi.stubGlobal("navigator", { clipboard: { writeText: async () => {} } });
+		onTestFinished(() => void vi.unstubAllGlobals());
 		await mount();
 		await click("Turn on…", section());
 		const commands = () => [...section().querySelectorAll("code")].map(words);
 		expect(commands()).toEqual(["tailscale serve --bg 4300", "http://127.0.0.1:4300"]);
+		await click("Copy", section());
+		expect(buttons(section())[0]).toBe("Copied!");
 		await type("port", "4567");
 		expect(commands()).toEqual(["tailscale serve --bg 4567", "http://127.0.0.1:4567"]);
+		// The command copied is not this one.
+		expect(buttons(section())[0]).toBe("Copy");
 
 		expect(said()).toContain("needed on this computer and on your device");
 		expect(section().querySelector("a")?.href).toBe(
@@ -989,6 +1010,13 @@ describe("Settings › Devices: the remote access", () => {
 		expect(notes("port")).toBe(
 			"The proxy must follow: send it to the new port, or run the command below again, and take port 4300 out of it.",
 		);
+	});
+
+	it("says nothing of a proxy when the first port is chosen", async () => {
+		await mount();
+		await click("Turn on…", section());
+		await type("port", "4301");
+		expect(notes("port")).toBe("");
 	});
 
 	it("only shows the access on a device that came through it", async () => {

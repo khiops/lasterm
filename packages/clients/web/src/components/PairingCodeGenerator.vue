@@ -95,12 +95,12 @@ onUnmounted(() => {
 	if (copyTimer !== null) clearTimeout(copyTimer);
 });
 
-/** The button that had the keyboard is disabled: the keyboard goes to the next one of use. */
+/** The button that had the keyboard is disabled or gone: the keyboard goes to the code's, or back. */
 async function keepKeyboard(): Promise<void> {
 	await nextTick();
 	const active = document.activeElement;
 	if (active !== null && active !== document.body && !active.matches(":disabled")) return;
-	root.value?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+	root.value?.querySelector<HTMLElement>(activeCode.value === null ? ".gen-btn" : ".copy-btn")?.focus();
 }
 
 async function generate(): Promise<void> {

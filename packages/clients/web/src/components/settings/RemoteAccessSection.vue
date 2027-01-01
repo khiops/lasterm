@@ -6,6 +6,11 @@
 		</p>
 		<p v-else-if="access === null" class="note">{{ text(copy.loading) }}</p>
 
+		<p v-if="access !== null" class="remote-state" role="status" :data-state="access.state">
+			<AppIcon v-if="access.state === 'open'" name="check" class="text-success" />
+			<span :class="{ 'text-error': access.state === 'blocked' }">{{ stateText }}</span>
+		</p>
+
 		<form v-if="access !== null && draft !== null" class="remote-form" novalidate @submit.prevent="submit">
 			<p class="note">{{ text(copy.way) }}</p>
 			<p class="note">{{ text(copy.trustAdvice) }}</p>
@@ -18,6 +23,7 @@
 					class="app-field remote-port"
 					data-control="port"
 					inputmode="numeric"
+					:readonly="saving"
 					autocomplete="off"
 					:aria-invalid="failure?.kind === 'port' || undefined"
 					:aria-describedby="`${titleId}-port-note`"
@@ -27,7 +33,7 @@
 					<p v-if="failure?.kind === 'port'" class="remote-error text-error" role="alert">
 						{{ text(copy.portRefused, { detail: failure.detail }) }}
 					</p>
-					<p v-if="port !== String(access.port)" class="note">
+					<p v-if="access.address !== null && port !== String(access.port)" class="note">
 						{{ text(copy.portChanged, { port: access.port }) }}
 					</p>
 				</div>
@@ -64,6 +70,7 @@
 					class="app-field"
 					data-control="address"
 					inputmode="url"
+					:readonly="saving"
 					autocomplete="off"
 					autocapitalize="off"
 					spellcheck="false"
@@ -92,10 +99,6 @@
 		</form>
 
 		<template v-else-if="access !== null">
-			<p class="remote-state" role="status" :data-state="access.state">
-				<AppIcon v-if="access.state === 'open'" name="check" class="text-success" />
-				<span :class="{ 'text-error': access.state === 'blocked' }">{{ stateText }}</span>
-			</p>
 			<p v-if="access.address !== null && access.state !== 'off'" class="remote-address">
 				<code>{{ access.address }}</code>
 			</p>

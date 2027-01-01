@@ -7,7 +7,7 @@
 
 <script setup lang="ts">
 /** Copies `text`, and says so for 2 s. `label` names what it copies. */
-import { onUnmounted, ref } from "vue";
+import { onUnmounted, ref, watch } from "vue";
 import { message } from "../i18n/messages.js";
 import { pairingMessages } from "../i18n/pairing-messages.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
@@ -19,6 +19,13 @@ const language = useDisplayLanguageStore();
 const copied = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 onUnmounted(() => clearTimeout(timer));
+// Another text is not the one copied.
+watch(
+	() => props.text,
+	() => {
+		copied.value = false;
+	},
+);
 
 async function copy(): Promise<void> {
 	try {

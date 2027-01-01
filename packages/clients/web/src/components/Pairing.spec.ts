@@ -322,6 +322,18 @@ describe("the dialog that gives a code", () => {
 		);
 	});
 
+	it("gives the keyboard to the code's copy button, not to the address's", async () => {
+		access = { state: "open", address: "https://desk.example.ts.net" };
+		answers.push(Response.json({ code: "00428670" }, { status: 201 }));
+		mount(PairingCodeGenerator);
+		await vi.waitFor(() => expect(address()).not.toBeNull());
+		const generate = root.querySelector<HTMLButtonElement>(".gen-btn");
+		generate?.focus();
+		generate?.click();
+		await vi.waitFor(() => expect(root.querySelector(".code-value")).not.toBeNull());
+		await vi.waitFor(() => expect(document.activeElement).toBe(root.querySelector(".copy-btn")));
+	});
+
 	it.each(["off", "blocked"])("gives the code alone while it is %s", async (state) => {
 		access = { state, address: "https://desk.example.ts.net" };
 		answers.push(Response.json({ code: "00428670" }, { status: 201 }));

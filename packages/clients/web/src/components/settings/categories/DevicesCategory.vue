@@ -1,108 +1,120 @@
 <template>
-	<section ref="rootEl" class="devices-category surface-card" tabindex="-1" :aria-labelledby="titleId">
-		<h3 :id="titleId" class="section-title">{{ text(settingsCategoryMessages.devices) }}</h3>
-		<p class="note">{{ text(copy.help) }}</p>
-
-		<p v-if="readError !== null" class="devices-error text-error" role="alert">
-			{{ text(copy.readFailed, { detail: readError }) }}
-		</p>
-		<p v-else-if="devices === null" class="note">{{ text(copy.loading) }}</p>
-
-		<template v-if="devices !== null">
-			<div class="devices-bar" data-device="">
-				<span class="note" role="status">{{ statusText }}</span>
-				<template v-if="ticked.length > 0">
-					<AppButton
-						data-control="disconnect"
-						:disabled="!ticked.some((device) => device.windows > 0)"
-						:aria-disabled="acting || undefined"
-						@click="disconnect(ticked)"
-					>
-						{{ text(copy.disconnect) }}
-					</AppButton>
-					<AppButton
-						v-if="!ticked.some((device) => device.id === DESKTOP)"
-						kind="danger"
-						data-control="remove"
-						:aria-disabled="acting || undefined"
-						@click="askRemoval(ticked)"
-					>
-						{{ text(copy.remove) }}
-					</AppButton>
-					<AppButton kind="quiet" data-control="untick" @click="untickAll">{{ text(copy.untickAll) }}</AppButton>
-				</template>
-				<AppButton
-					v-else-if="others.length > 0"
-					data-control="disconnect-others"
-					:aria-disabled="acting || undefined"
-					@click="disconnect(others)"
-				>
-					{{ text(copy.disconnectOthers) }}
-				</AppButton>
-			</div>
-
-			<template v-for="group in groups" :key="group.id">
-				<h4 v-if="group.id === 'away'" :id="`${titleId}-away`" class="devices-group">
-					{{ text(copy.notConnected) }}
-				</h4>
-				<ul class="devices" :aria-labelledby="group.id === 'away' ? `${titleId}-away` : titleId">
-					<li v-for="device in group.devices" :key="device.id" :data-device="device.id">
-						<label v-if="!device.current" class="app-check">
-							<input
-								type="checkbox"
-								data-control="tick"
-								:aria-label="text(copy.tick, { name: device.name })"
-								:checked="tickedIds.has(device.id)"
-								@change="tick(device.id, ($event.target as HTMLInputElement).checked)"
-							/>
-						</label>
-						<span v-else class="devices-no-tick" />
-						<div class="device-text">
-							<b>{{ device.name }}</b>
-							<span v-if="device.current" class="device-current">{{ text(copy.thisWindow) }}</span>
-							<p class="note">{{ whenText(device) }}</p>
-							<p v-if="errors[device.id] !== undefined" class="devices-error text-error" role="alert">
-								{{ errors[device.id] }}
-							</p>
-						</div>
-						<div v-if="!device.current" class="device-actions">
-							<AppButton
-								v-if="device.windows > 0"
-								kind="quiet"
-								size="small"
-								data-control="disconnect"
-								:label="text(copy.disconnectNamed, { name: device.name })"
-								:aria-disabled="acting || undefined"
-								@click="disconnect([device])"
-							>
-								{{ text(copy.disconnect) }}
-							</AppButton>
-							<AppButton
-								v-if="device.id !== DESKTOP"
-								kind="quiet"
-								size="small"
-								data-control="remove"
-								:label="text(copy.removeNamed, { name: device.name })"
-								:aria-disabled="acting || undefined"
-								@click="askRemoval([device])"
-							>
-								{{ text(copy.remove) }}
-							</AppButton>
-						</div>
-					</li>
-				</ul>
-			</template>
-		</template>
-
-		<ConfirmDialog
-			:visible="removing.length > 0"
-			:title="removalTitle"
-			:message="removalHelp"
-			:confirm-label="text(copy.remove)"
-			@confirm="confirmRemoval"
-			@cancel="removing = []"
+	<div class="devices-page">
+		<RemoteAccessSection
+			:access="access"
+			:read-error="accessError"
+			:paired="devices?.some((device) => device.id !== DESKTOP) ?? true"
+			:save="saveAccess"
 		/>
-	</section>
+		<section ref="rootEl" class="devices-category surface-card" tabindex="-1" :aria-labelledby="titleId">
+			<div class="devices-head">
+				<h3 :id="titleId" class="section-title">{{ text(settingsCategoryMessages.devices) }}</h3>
+				<AppButton data-control="pair" @click="emit('pairDevice')">{{ text(appMessages.pairDevice) }}</AppButton>
+			</div>
+			<p class="note">{{ text(copy.help) }}</p>
+
+			<p v-if="readError !== null" class="devices-error text-error" role="alert">
+				{{ text(copy.readFailed, { detail: readError }) }}
+			</p>
+			<p v-else-if="devices === null" class="note">{{ text(copy.loading) }}</p>
+
+			<template v-if="devices !== null">
+				<div class="devices-bar" data-device="">
+					<span class="note" role="status">{{ statusText }}</span>
+					<template v-if="ticked.length > 0">
+						<AppButton
+							data-control="disconnect"
+							:disabled="!ticked.some((device) => device.windows > 0)"
+							:aria-disabled="acting || undefined"
+							@click="disconnect(ticked)"
+						>
+							{{ text(copy.disconnect) }}
+						</AppButton>
+						<AppButton
+							v-if="!ticked.some((device) => device.id === DESKTOP)"
+							kind="danger"
+							data-control="remove"
+							:aria-disabled="acting || undefined"
+							@click="askRemoval(ticked)"
+						>
+							{{ text(copy.remove) }}
+						</AppButton>
+						<AppButton kind="quiet" data-control="untick" @click="untickAll">{{ text(copy.untickAll) }}</AppButton>
+					</template>
+					<AppButton
+						v-else-if="others.length > 0"
+						data-control="disconnect-others"
+						:aria-disabled="acting || undefined"
+						@click="disconnect(others)"
+					>
+						{{ text(copy.disconnectOthers) }}
+					</AppButton>
+				</div>
+
+				<template v-for="group in groups" :key="group.id">
+					<h4 v-if="group.id === 'away'" :id="`${titleId}-away`" class="devices-group">
+						{{ text(copy.notConnected) }}
+					</h4>
+					<ul class="devices" :aria-labelledby="group.id === 'away' ? `${titleId}-away` : titleId">
+						<li v-for="device in group.devices" :key="device.id" :data-device="device.id">
+							<label v-if="isChoosable(device)" class="app-check">
+								<input
+									type="checkbox"
+									data-control="tick"
+									:aria-label="text(copy.tick, { name: device.name })"
+									:checked="tickedIds.has(device.id)"
+									@change="tick(device.id, ($event.target as HTMLInputElement).checked)"
+								/>
+							</label>
+							<span v-else class="devices-no-tick" />
+							<div class="device-text">
+								<b>{{ device.name }}</b>
+								<span v-if="device.current" class="device-current">{{ text(copy.thisWindow) }}</span>
+								<p class="note">{{ whenText(device) }}</p>
+								<p v-if="device.id !== DESKTOP" class="note" data-part="pairing">{{ pairingText(device) }}</p>
+								<p v-if="errors[device.id] !== undefined" class="devices-error text-error" role="alert">
+									{{ errors[device.id] }}
+								</p>
+							</div>
+							<div v-if="isChoosable(device)" class="device-actions">
+								<AppButton
+									v-if="device.windows > 0"
+									kind="quiet"
+									size="small"
+									data-control="disconnect"
+									:label="text(copy.disconnectNamed, { name: device.name })"
+									:aria-disabled="acting || undefined"
+									@click="disconnect([device])"
+								>
+									{{ text(copy.disconnect) }}
+								</AppButton>
+								<AppButton
+									v-if="device.id !== DESKTOP"
+									kind="quiet"
+									size="small"
+									data-control="remove"
+									:label="text(copy.removeNamed, { name: device.name })"
+									:aria-disabled="acting || undefined"
+									@click="askRemoval([device])"
+								>
+									{{ text(copy.remove) }}
+								</AppButton>
+							</div>
+						</li>
+					</ul>
+				</template>
+			</template>
+
+			<ConfirmDialog
+				:visible="removing.length > 0"
+				:title="removalTitle"
+				:message="removalHelp"
+				:confirm-label="text(copy.remove)"
+				@confirm="confirmRemoval"
+				@cancel="removing = []"
+			/>
+		</section>
+	</div>
 </template>
 
 <script setup lang="ts">
@@ -112,19 +124,27 @@
  * after each action. One request per device, as the routes take them.
  */
 import { computed, nextTick, onUnmounted, ref, shallowRef, useId, watch } from "vue";
+import {
+	type RemoteAccessFailure,
+	type RemoteAccessUpdate,
+	useRemoteAccess,
+} from "../../../composables/useRemoteAccess.js";
+import { appMessages } from "../../../i18n/app-messages.js";
 import { devicesMessages as copy } from "../../../i18n/devices-messages.js";
 import { formatCount, isSingular, type LocalizedMessage, message } from "../../../i18n/messages.js";
 import { settingsCategoryMessages } from "../../../i18n/settings-navigation-messages.js";
-import { useAuthStore } from "../../../stores/auth.js";
 import { useDisplayLanguageStore } from "../../../stores/display-language.js";
 import { useSessionStore } from "../../../stores/session.js";
+import { askHub } from "../../../utils/ask-hub.js";
 import { isFocusable } from "../../../utils/focusable.js";
 import { hubRefusal } from "../../../utils/hub-answer.js";
-import { hubFetch } from "../../../utils/hub-fetch.js";
-import { hubBaseUrl } from "../../../utils/hub-url.js";
 import { runtimeDiagnostic } from "../../../utils/runtime-error.js";
 import AppButton from "../../AppButton.vue";
 import ConfirmDialog from "../../ConfirmDialog.vue";
+import RemoteAccessSection from "../RemoteAccessSection.vue";
+
+/** `pairDevice`: the dialog that gives a code is the window's own. */
+const emit = defineEmits<{ pairDevice: [] }>();
 
 /** A credential, as `GET /api/auth/tokens` gives it (PROTOCOL.md). */
 interface Credential {
@@ -138,16 +158,15 @@ interface Credential {
 	windows: number;
 	connected_since: string | null;
 	current: boolean;
+	/** The box "Trust this device" was ticked when it paired. */
+	trusted: boolean;
 }
 type Device = Credential & { name: string };
 
 /** The credential the desktop application holds: the hub's own, which cannot be removed. */
 const DESKTOP = "primary";
 const READ_EVERY_MS = 5_000;
-/** The browser's limit. The desktop's relay ignores it and gives up by itself, after its own. */
-const ANSWER_WITHIN_MS = 27_000;
 
-const auth = useAuthStore();
 const session = useSessionStore();
 const language = useDisplayLanguageStore();
 const titleId = `devices-${useId()}`;
@@ -163,24 +182,30 @@ function counted(one: LocalizedMessage, other: LocalizedMessage, count: number):
 	});
 }
 
-/** Ask the hub, take its answer, and give up when it is too long to come. */
-async function request<T>(
+function request<T>(
 	path: string,
 	method: string,
 	take: (response: Response) => T | Promise<T>,
-	giveUp = new AbortController(),
+	giveUp?: AbortController,
 ): Promise<T> {
-	const limit = setTimeout(() => giveUp.abort(), ANSWER_WITHIN_MS);
-	try {
-		const response = await hubFetch(`${hubBaseUrl()}/api/auth/tokens${path}`, {
-			method,
-			headers: { Authorization: `Bearer ${auth.token ?? ""}` },
-			signal: giveUp.signal,
-		});
-		return await take(response);
-	} finally {
-		clearTimeout(limit);
-	}
+	return askHub(`/api/auth/tokens${path}`, method, take, giveUp === undefined ? {} : { giveUp });
+}
+
+// ─── The remote access ───────────────────────────────────────────────────────
+
+const {
+	access,
+	readError: accessError,
+	read: readAccess,
+	giveUpReading: giveUpReadingAccess,
+	save: changeAccess,
+} = useRemoteAccess();
+
+async function saveAccess(update: RemoteAccessUpdate): Promise<RemoteAccessFailure | null> {
+	const failure = await changeAccess(update);
+	// Without an answer, only a reading tells what the hub did.
+	if (session.authenticated && !left) void readAccess();
+	return failure;
 }
 
 // ─── The list ────────────────────────────────────────────────────────────────
@@ -219,7 +244,16 @@ const devices = computed<Device[] | null>(
 		null,
 );
 const connected = computed(() => devices.value?.filter((device) => device.windows > 0) ?? []);
-const others = computed(() => connected.value.filter((device) => !device.current));
+const others = computed(() => connected.value.filter(isChoosable));
+
+/**
+ * What this page may disconnect or remove: not itself, nor the desktop application from a page of
+ * the remote access, where the hub refuses it. Until the hub said which this page is, neither.
+ */
+function isChoosable(device: Device): boolean {
+	return !device.current && (device.id !== DESKTOP || access.value?.may_change === true);
+}
+
 const groups = computed(() =>
 	[
 		{ id: "here", devices: connected.value },
@@ -269,9 +303,14 @@ watch(
 	(isConnected) => {
 		clearInterval(timer);
 		giveUpReading();
+		giveUpReadingAccess();
 		if (!isConnected) return;
-		void read();
-		timer = setInterval(() => void read(), READ_EVERY_MS);
+		const readAll = () => {
+			void read();
+			void readAccess();
+		};
+		readAll();
+		timer = setInterval(readAll, READ_EVERY_MS);
 	},
 	{ immediate: true },
 );
@@ -279,6 +318,7 @@ onUnmounted(() => {
 	left = true;
 	clearInterval(timer);
 	giveUpReading();
+	giveUpReadingAccess();
 });
 
 /** Show a new list, without what was ticked or refused on the rows that are gone. */
@@ -343,6 +383,14 @@ function whenText(device: Device): string {
 	return device.last_used_at === null
 		? text(copy.pairedOn, { date: dayText(new Date(device.created_at)) })
 		: text(copy.lastSeen, { date: dateText(device.last_used_at, false) });
+}
+
+/** How long the pairing lasts. */
+function pairingText({ trusted, expires_at }: Device): string {
+	if (!trusted) return text(copy.untilRestart);
+	return expires_at === null
+		? text(copy.trustedUntilRemoved)
+		: text(copy.trustedUntil, { date: dayText(new Date(expires_at)) });
 }
 
 // ─── Choosing several ────────────────────────────────────────────────────────
@@ -482,8 +530,22 @@ function confirmRemoval(): void {
 </script>
 
 <style scoped>
+.devices-page {
+	display: flex;
+	flex-direction: column;
+	gap: 26px;
+}
+
 .devices-category {
 	color: var(--s-text);
+}
+
+.devices-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
 }
 
 .section-title,
@@ -506,7 +568,7 @@ function confirmRemoval(): void {
 	color: var(--s-soft);
 }
 
-.section-title + .note {
+.devices-head + .note {
 	margin-top: 4px;
 }
 

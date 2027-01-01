@@ -1,8 +1,8 @@
 import { computed, ref } from "vue";
+import { appMessages } from "../i18n/app-messages.js";
 import { hostModalMessages } from "../i18n/host-modal-messages.js";
 import { hostPickerMessages as copy } from "../i18n/host-picker-messages.js";
 import { type LocalizedMessage, message } from "../i18n/messages.js";
-import { pairingMessages } from "../i18n/pairing-messages.js";
 import { shortcutRowMessages } from "../i18n/shortcut-messages.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useChannelsStore } from "../stores/channels.js";
@@ -344,7 +344,7 @@ export function useCommandPalette() {
 				},
 				{
 					id: "action:pairing-code",
-					label: t(pairingMessages.generate),
+					label: t(appMessages.pairDevice),
 					type: "action",
 					icon: "link",
 				},

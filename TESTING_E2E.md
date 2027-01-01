@@ -789,7 +789,7 @@ Precondition: 1 host "local", 2 channels (A, B), both alive.
 
 ### 97. Pairing code preserves current session (regression: b037c40)
 
-- Command palette → "Generate Pairing Code" → modal appears with 8-digit code
+- Command palette → "Pair a device" → "Generate Pairing Code" → an 8-digit code appears
 - Current session NOT interrupted (auth token preserved)
 - Code expires after 60s (countdown bar visible)
 - Copy button works, code can be used on another browser

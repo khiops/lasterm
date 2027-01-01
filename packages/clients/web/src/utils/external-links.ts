@@ -15,4 +15,5 @@ export const EXTERNAL_LINKS = {
 	keepingTheAgentRunning:
 		"https://github.com/khiops/lasterm/blob/main/docs/SSH_SERVER.md#keeping-the-agent-running-79",
 	updatePathIssue: "https://github.com/khiops/lasterm/issues/94",
+	tailscaleServe: "https://tailscale.com/docs/features/tailscale-serve",
 } as const;

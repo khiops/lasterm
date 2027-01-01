@@ -4,8 +4,13 @@
 			<div class="pairing-logo">lasterm</div>
 			<h2 class="pairing-title">{{ text(copy.title) }}</h2>
 			<p class="pairing-subtitle">
-				{{ text(copy.instructions) }}
+				{{ text(copy.instructions, {
+					settings: text(settingsMessages.title),
+					devices: text(settingsCategoryMessages.devices),
+					pair: text(appMessages.pairDevice),
+				}) }}
 			</p>
+			<p class="pairing-subtitle">{{ text(copy.withoutScreen) }} <code>./lasterm-hub pair</code></p>
 
 			<form class="pairing-form" @submit.prevent="handleSubmit">
 				<div class="code-input-row">
@@ -57,8 +62,11 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, onMounted, onUnmounted } from "vue";
+import { appMessages } from "../i18n/app-messages.js";
 import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { type PairingFailure, pairingFailureText, pairingMessages as copy, readPairingFailure } from "../i18n/pairing-messages.js";
+import { settingsMessages } from "../i18n/settings-messages.js";
+import { settingsCategoryMessages } from "../i18n/settings-navigation-messages.js";
 import { browserName } from "../utils/browser-name.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { hubFetch } from "../utils/hub-fetch.js";
@@ -80,8 +88,8 @@ const authStore = useAuthStore();
 const sessionStore = useSessionStore();
 const language = useDisplayLanguageStore();
 
-function text(value: LocalizedMessage): string {
-	return message(language.locale, value);
+function text(value: LocalizedMessage, parameters?: Readonly<Record<string, string>>): string {
+	return message(language.locale, value, parameters);
 }
 
 const code = ref("");
@@ -245,6 +253,15 @@ async function handleSubmit(): Promise<void> {
 .pairing-subtitle {
 	margin: 0 0 24px;
 	color: var(--s-soft);
+}
+
+.pairing-subtitle:has(+ .pairing-subtitle) {
+	margin-bottom: 8px;
+}
+
+.pairing-subtitle code {
+	white-space: nowrap;
+	user-select: text;
 }
 
 .pairing-form {

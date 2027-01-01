@@ -1,5 +1,13 @@
 <template>
 	<div ref="root" class="generator">
+		<div v-if="address !== null" class="device-address">
+			<p>{{ text(remoteAccessMessages.openOnDevice) }}</p>
+			<div class="code-row">
+				<code>{{ address }}</code>
+				<CopyButton :text="address" :label="text(remoteAccessMessages.copyAddress)" />
+			</div>
+			<p class="countdown-label">{{ text(remoteAccessMessages.certificateAdvice) }}</p>
+		</div>
 		<AppButton kind="main" size="large" class="gen-btn" :disabled="!!activeCode" :aria-disabled="loading || undefined" @click="generate">
 			<span v-if="loading" class="spinner" aria-hidden="true" />
 			{{ text(loading ? copy.generating : copy.generate) }}
@@ -29,14 +37,17 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, onUnmounted } from "vue";
+import { readRemoteAccess } from "../composables/useRemoteAccess.js";
 import { formatCount, type LocalizedMessage, message } from "../i18n/messages.js";
 import { type PairingFailure, pairingFailureText, pairingMessages as copy, readPairingFailure } from "../i18n/pairing-messages.js";
+import { remoteAccessMessages } from "../i18n/remote-access-messages.js";
 import { hubBaseUrl } from "../utils/hub-url.js";
 import { hubFetch } from "../utils/hub-fetch.js";
 import { useAuthStore } from "../stores/auth.js";
 import { useDisplayLanguageStore } from "../stores/display-language.js";
 import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";
+import CopyButton from "./CopyButton.vue";
 
 const authStore = useAuthStore();
 const language = useDisplayLanguageStore();
@@ -46,6 +57,26 @@ function text(value: LocalizedMessage): string {
 }
 
 const root = ref<HTMLElement | null>(null);
+
+/** What the other device opens, while the remote access is open (#96). Without it, the code alone. */
+const address = ref<string | null>(null);
+let addressRead: AbortController | null = null;
+let closed = false;
+async function readAddress(): Promise<void> {
+	addressRead?.abort();
+	const mine = new AbortController();
+	addressRead = mine;
+	const access = await readRemoteAccess(mine);
+	// The desktop's relay ends no request: an older answer never replaces a newer one.
+	if (addressRead === mine) address.value = access.state === "open" ? access.address : null;
+}
+// Read again with each code: one that fails here says so then.
+readAddress().catch(() => {});
+onUnmounted(() => {
+	closed = true;
+	addressRead?.abort();
+});
+
 const loading = ref(false);
 const activeCode = ref<string | null>(null);
 const secondsLeft = ref(60);
@@ -72,12 +103,12 @@ onUnmounted(() => {
 	if (copyTimer !== null) clearTimeout(copyTimer);
 });
 
-/** The button that had the keyboard is disabled: the keyboard goes to the next one of use. */
+/** The button that had the keyboard is disabled or gone: the keyboard goes to the code's, or back. */
 async function keepKeyboard(): Promise<void> {
 	await nextTick();
 	const active = document.activeElement;
 	if (active !== null && active !== document.body && !active.matches(":disabled")) return;
-	root.value?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+	root.value?.querySelector<HTMLElement>(activeCode.value === null ? ".gen-btn" : ".copy-btn")?.focus();
 }
 
 async function generate(): Promise<void> {
@@ -91,6 +122,9 @@ async function generate(): Promise<void> {
 	clearCountdown();
 
 	try {
+		// The access may have changed since, and the code never shows before its address and advice.
+		await readAddress();
+		if (closed) return;
 		const res = await hubFetch(`${hubBaseUrl()}/api/pair`, {
 			method: "POST",
 			headers: {
@@ -152,6 +186,24 @@ async function copyCode(): Promise<void> {
 	flex-direction: column;
 	align-items: flex-start;
 	gap: 12px;
+}
+
+.device-address {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
+}
+
+.device-address p {
+	margin: 0;
+}
+
+.device-address code {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: 13px;
+	user-select: text;
 }
 
 .code-display {

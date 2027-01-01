@@ -195,7 +195,7 @@ shim is needed at all.
 
 Local daemon, single process, binds to 127.0.0.1.
 
-**Remote access (off by default, #96):** with `[access]` in `config.toml` (CONFIG_REFERENCE.md), a second listener serves the same application in plain HTTP on `127.0.0.1` and a fixed port, for what a private network or a proxy of this computer sends it. A request belongs to the listener whose socket it came by, which decides what it may do (SECURITY.md § 2.4). `RemoteAccess` (`remote-access.ts`) opens and closes it while the hub runs; whatever goes wrong with it leaves the first listener alone.
+**Remote access (off by default, #96):** turned on in Settings › Devices, or with `[access]` in `config.toml` (CONFIG_REFERENCE.md), a second listener serves the same application in plain HTTP on `127.0.0.1` and a fixed port, for what a private network or a proxy of this computer sends it. A request belongs to the listener whose socket it came by, which decides what it may do (SECURITY.md § 2.4). `RemoteAccess` (`remote-access.ts`) opens and closes it while the hub runs; whatever goes wrong with it leaves the first listener alone.
 
 **Responsibilities:**
 

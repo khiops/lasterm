@@ -347,7 +347,8 @@ you can do in a terminal here.
 | address | string | — | What the devices open, e.g. `"https://desk.example.com"`: `https`, a name rather than an IP address, a port if it is not 443, and no path, user, query or fragment. Needed when `enabled` is true |
 | port | number | `4300` | Where the hub listens, in plain HTTP on `127.0.0.1`, from 1 to 65535: what the private network or the proxy forwards to. The hub never takes another; one that is taken is tried again every minute |
 
-The file is read at the hub's start. A wrong value leaves the access closed, and the hub starts. A
+Settings › Devices › Remote access writes this section and applies it at once. Edited by hand, the
+file is read at the hub's start. A wrong value leaves the access closed, and the hub starts. A
 development build reads this section from its own `config.toml` only. `GET /api/access` says the state
 and why it is closed (PROTOCOL.md § 6).
 

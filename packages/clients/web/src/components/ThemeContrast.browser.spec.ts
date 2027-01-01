@@ -1235,25 +1235,31 @@ describe.each(Object.entries(EVERY_THEME))("the calm look in %s", (name, theme) 
 	});
 
 	it("reads the code made to pair a device", async () => {
-		let answer = (_: Response) => {};
-		// Only the pairing request is answered: another one must not take its answer.
+		let asked: ((response: Response) => void) | null = null;
+		// The code comes after the state of the remote access, and only its request waits for the test.
 		vi.spyOn(globalThis, "fetch").mockImplementation(
 			(input) =>
 				new Promise((done) => {
-					if (String(input).endsWith("/api/pair")) answer = done;
+					if (String(input).endsWith("/api/access")) done(json({ state: "off", address: null }));
+					if (String(input).endsWith("/api/pair")) asked = done;
 				}),
 		);
+		const answer = async (response: Response) => {
+			await vi.waitFor(() => expect(asked).not.toBeNull());
+			asked?.(response);
+			asked = null;
+		};
 		mount(() => h("div", { class: "app-float surface-float" }, h(PairingCodeGenerator)));
 		await showTheme();
 		await userEvent.click(one(".gen-btn"));
 		await vi.waitFor(() => one(".gen-btn .spinner"));
 		expectText(one(".gen-btn"), "Generating");
-		answer(new Response(JSON.stringify({ error: "no" }), { status: 500 }));
+		await answer(new Response(JSON.stringify({ error: "no" }), { status: 500 }));
 		await vi.waitFor(() => one('[role="alert"]'));
 		expectReadable(one('[role="alert"]'), "the refusal");
 		await userEvent.click(one(".gen-btn"));
 		await vi.waitFor(() => one(".gen-btn .spinner"));
-		answer(json({ code: "12345678", expires_at: "2099-01-01T00:00:00Z" }));
+		await answer(json({ code: "12345678", expires_at: "2099-01-01T00:00:00Z" }));
 		await vi.waitFor(() => one(".code-value"));
 		expectReadable(one(".code-display"), "the code");
 		const copyButton = one(".copy-btn");
